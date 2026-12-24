@@ -1,6 +1,6 @@
 // Trust mode (docs/SECURITY.md "Trust mode"), bridge side. Real bridge + FakeRelay + a signing FakeApp. Each test names one
 // claim from the PR text: who may switch it, what it relaxes, what it must not, and that the owner is told.
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type CardT, CONFIG_PROPOSE_FEATURE, trustOn } from '@talos-app/protocol'
@@ -9,6 +9,8 @@ import { agentInstructions, INSTRUCTIONS, TRUST_INSTRUCTIONS, WORKER_INSTRUCTION
 import { runCli } from '../src/cli.ts'
 import { ConfigFile } from '../src/config-file.ts'
 import { type Harness, pushConfigPatchPastRelay, startHarness, tempHome, waitFor } from './helpers.ts'
+
+setDefaultTimeout(t(30_000)) // above the waits of one test, on a slow machine too
 
 let h: Harness | undefined
 afterEach(async () => {
@@ -58,7 +60,7 @@ describe('who switches it: the owner, from the Mac or from the app; never the ag
       expect('trust_mode' in onDisk(h), `off=${off}`).toBe(false)
       expect(trustOn(h.bridge.ctx.config.config)).toBe(false)
       await h.bridge.poll()
-      await waitFor(() => h?.notes.some((n) => /Trust mode is off/.test(n.content)) === true, 4000, 'the off note')
+      await waitFor(() => h?.notes.some((n) => /trust mode. is off/.test(n.content)) === true, t(4000), 'the off note')
       await h.stop()
       h = undefined
     }
@@ -169,11 +171,11 @@ describe('the thread note on every flip', () => {
     await h.bridge.poll()
     await h.bridge.poll()
     const said = (re: RegExp) => h?.notes.filter((n) => re.test(n.content)).length
-    await waitFor(() => said(/Trust mode is on/) === 1, 4000, 'the on note')
+    await waitFor(() => said(/trust mode. is on/) === 1, t(4000), 'the on note')
     cfg.update(({ trust_mode: _t, ...c }) => c as never, { setsTrustMode: true })
     await h.bridge.poll()
-    await waitFor(() => said(/Trust mode is off/) === 1, 4000, 'the off note')
-    expect(said(/Trust mode is on/)).toBe(1)
+    await waitFor(() => said(/trust mode. is off/) === 1, t(4000), 'the off note')
+    expect(said(/trust mode. is on/)).toBe(1)
   })
 })
 

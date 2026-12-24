@@ -134,6 +134,7 @@ export async function startReplay(
     finish() {
       const aliases = new Map<string, string>([
         [h.home, '<home>'],
+        [bridge.ctx.env.userHome, '<user home>'], // in a permission card's `seen`; after h.home, which may lie under it
         [h.app.device.deviceId, '<device>'],
         [h.relay.bridgeKey.keyId, '<bridge-key>'],
       ])

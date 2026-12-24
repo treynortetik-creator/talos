@@ -133,6 +133,9 @@ final class GuardedMessageHandler: NSObject, WKScriptMessageHandler {
     private let guardian: BridgeGuard
     let trust: RelayTrust
     private var dropped = 0
+    /// Listeners the page asked for before its Mac was checked (`BridgeGuard.waitsForMacCheck`). None reaches a plugin before the check passes.
+    private var held: [WKScriptMessage] = []
+    private static let mostHeld = 32
 
     init(inner: WKScriptMessageHandler, guardian: BridgeGuard, trust: RelayTrust) {
         self.inner = inner
@@ -141,10 +144,11 @@ final class GuardedMessageHandler: NSObject, WKScriptMessageHandler {
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        // Capacitor's own cookie and HTTP plugins are never reachable (BridgeGuard.blockedPluginIds).
+        // Only the app's own plugins and the few stock calls the page makes (BridgeGuard.appPluginIds, stockPluginMethods).
         guard !BridgeGuard.blocksPluginCall(body: message.body) else {
             dropped += 1
-            CAPLog.print("Talos bridge guard: dropped call #\(dropped) to a blocked plugin")
+            CAPLog.print("Talos bridge guard: dropped call #\(dropped) to a plugin that is not allowed")
+            refuse(message)
             return
         }
         let frame = message.frameInfo
@@ -153,12 +157,40 @@ final class GuardedMessageHandler: NSObject, WKScriptMessageHandler {
         // The top frame's URL decides the path; frameInfo.request is the fallback.
         let page = message.webView?.url ?? frame.request.url
         guard guardian.allowsPluginCall(isMainFrame: frame.isMainFrame, frameOrigin: origin, pageURL: page, trust: trust.state) else {
+            if held.count < Self.mostHeld,
+               guardian.waitsForMacCheck(body: message.body, isMainFrame: frame.isMainFrame, frameOrigin: origin, pageURL: page, trust: trust.state) {
+                held.append(message)
+                return
+            }
             dropped += 1
             let who = origin.map { "\($0.scheme)://\($0.host)" } ?? "unknown origin"
             CAPLog.print("Talos bridge guard: dropped call #\(dropped) from \(who)")
             return
         }
         inner.userContentController(userContentController, didReceive: message)
+    }
+
+    /// The Mac's check passed: what the page asked to hear goes through once, each past the same guard as a new call.
+    func deliverHeld() {
+        let messages = held
+        held = []
+        for message in messages {
+            guard let controller = message.webView?.configuration.userContentController else { continue }
+            userContentController(controller, didReceive: message)
+        }
+    }
+
+    /// The page that asked is gone.
+    func forgetHeld() { held = [] }
+
+    /// Answers a refused call with an error, so a page that waits for it goes on. The id is the page's own text: it travels as a value,
+    /// never as script. A call that waits for nothing ("-1") gets no answer.
+    private func refuse(_ message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, let id = (message.body as? [String: Any])?["callbackId"] as? String,
+              id != "-1", id.utf8.count <= 32 else { return }
+        message.webView?.callAsyncJavaScript(
+            "window.Capacitor?.fromNative?.({ callbackId: id, success: false, save: false, error: { message: 'Not available here.' } })",
+            arguments: ["id": id], in: nil, in: .page, completionHandler: nil)
     }
 }
 

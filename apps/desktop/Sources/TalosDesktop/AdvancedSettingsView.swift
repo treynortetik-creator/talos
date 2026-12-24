@@ -136,7 +136,7 @@ extension SettingsView {
       }
       VStack(alignment: .leading, spacing: 4) {
         if !canChange { SettingsCaption(HostChoice.lockedNote, color: SP.orange, size: 12) }
-        SettingsCaption(HostChoice.runningLine(tmux: model.hostKind == .tmux), size: 12)
+        SettingsCaption(HostChoice.runningLine(tmux: model.hostKind == .tmux, onSdk: model.mainOnSdk), size: 12)
         if let c = HostChoice.caveat(choice: cfg.host, tmuxUsable: model.tmuxUsable) { SettingsCaption(c, color: SP.orange, size: 12) }
         SettingsCaption(HostChoice.appliesNote, size: 12)
       }
@@ -179,7 +179,7 @@ extension SettingsView {
     }
   }
 
-  /// The Join a server sheet, the same one from Advanced, Phone & Mac and the chat window's "Get the full app". The window puts it up
+  /// The Join a server sheet, the same one from Advanced, Phone & Mac and the chat window's "Add invite link". The window puts it up
   /// (`SettingsView.body`), so it does not depend on which tab shows.
   var joinSheet: some View {
     let up = model.sessionIsUp || model.status.sdkMainUp
@@ -361,9 +361,11 @@ struct SessionView: View {
       }
       Divider()
       Text(
-        model.hostKind == .tmux
-          ? "The agent runs in tmux and keeps running when Talos quits."
-          : "tmux 3.2+ not found: the agent stops when Talos quits."
+        model.mainOnSdk
+          ? "The agent runs in the background and keeps running when Talos quits."
+          : model.hostKind == .tmux
+            ? "The agent runs in tmux and keeps running when Talos quits."
+            : "tmux 3.2+ not found: the agent stops when Talos quits."
       )
       .font(.caption).foregroundStyle(.secondary)
     }

@@ -12,7 +12,7 @@ import { renderWith, setup } from '../cards/helpers.tsx'
 afterEach(cleanup)
 const withConfig = (client: ReturnType<typeof setup>, over: Record<string, unknown>) =>
   client.store.setState((s) => (s.config ? { ...s, config: { ...s.config, ...over } } : s))
-const sw = () => screen.getByRole('switch', { name: /Trust mode/ })
+const sw = () => screen.getByRole('switch', { name: /Fewer questions/ })
 
 describe('Settings: trust mode switch', () => {
   it('says what it changes in one line, never mentions a passkey or Face ID, and starts Off on a config without trust_mode', () => {
@@ -20,9 +20,9 @@ describe('Settings: trust mode switch', () => {
     expect(sw().getAttribute('aria-checked')).toBe('false')
     const text = screen.getByTestId('trust-mode-state').textContent
     expect(text).toMatch(/without a card/)
-    expect(text).toMatch(/send as you, spend money or delete for good/)
-    expect(text).toMatch(/next restart/)
-    expect(text).toMatch(/permission prompts \(Ask me\) are unchanged/)
+    expect(text).toMatch(/sends or posts in your name, spends money or deletes for good/)
+    expect(text).toMatch(/after your agent restarts/)
+    expect(text).toMatch(/If your Mac is set to "Ask me", those questions stay too/)
     expect(text).not.toMatch(/passkey|face id/i)
   })
 
@@ -56,8 +56,7 @@ describe('Settings: trust mode switch', () => {
     }
     renderWith(<TrustModeSwitch />, client, '/settings/account')
     fireEvent.click(sw())
-    expect((await screen.findByRole('alert')).textContent).toMatch(/older than this setting/)
-    expect(screen.getByRole('alert').textContent).toMatch(/redeploy your Talos server/)
+    expect((await screen.findByRole('alert')).textContent).toMatch(/on your Mac and your server.*If someone else runs/)
     expect(sw().getAttribute('aria-checked')).toBe('false')
   })
 

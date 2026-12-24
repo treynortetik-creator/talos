@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
@@ -17,6 +17,8 @@ import { runCli } from '../src/cli.ts'
 import { paths } from '../src/config.ts'
 import { EnrollFiles } from '../src/enroll-files.ts'
 import { addPinnedDevice, advanceSteps, type Harness, sleep, startHarness, tempHome, waitFor } from './helpers.ts'
+
+setDefaultTimeout(t(10_000)) // above the waits of one test, on a slow machine too
 
 let h: Harness
 afterEach(async () => h?.stop())
@@ -121,14 +123,11 @@ describe('enrollment (Mac side)', () => {
     })
     expect(pinned.ok).toBe(true)
     const sys = await h.relay.expectFrame('reply', (f) => f.message.author === 'system', { direction: 'from_bridge' })
-    // the four words are the device's real fingerprint (they can be capitalized: "Athens"), not just [a-z]+
     expect(sys.message.text).toMatch(
-      new RegExp(
-        `^New device pinned \\(${fingerprintWords(dev.deviceId).join(' ')}\\), device-supplied name \\(untrusted text\\): "iPhone \\(Home Screen\\)", \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2} UTC\\.$`,
-      ),
+      /^New device connected: "iPhone \(Home Screen\)", [A-Z][a-z]{2} \d{1,2} at \d{1,2}:\d{2} [AP]M\. If this wasn't you, remove it in Settings under Account & devices\.$/,
     )
-    await h.waitNotes(1)
-    expect(h.notes[0]?.meta.kind).toBe('system')
+    const read = await h.bridge.callTool('read_thread', { thread_id: 'general' })
+    expect(JSON.stringify(read)).toContain('device-supplied name (untrusted text): ')
     // the pending files are gone, and the stored entry carries the fingerprint
     expect(readdirSync(paths(h.home).enrollPending)).toEqual([])
     const stored = JSON.parse(readFileSync(paths(h.home).devicesJson, 'utf8')).devices.find(
@@ -140,7 +139,14 @@ describe('enrollment (Mac side)', () => {
     const app2 = new FakeApp({ relayWs: h.relay.wsBase, deviceKey: dev })
     await app2.connect()
     await app2.sendMessage('general', 'hello from the new device')
-    await waitFor(() => h.notes.some((n) => n.content === 'hello from the new device'))
+    await waitFor(() => h.notes.length > 0)
+    // the pairing started no turn of its own: the agent's line comes with the next message, the device's own name still marked
+    expect(h.notes[0]?.content).toBe('hello from the new device')
+    expect(h.notes[0]?.meta.system_notice).toMatch(
+      new RegExp(
+        `^New device pinned \\(${fingerprintWords(dev.deviceId).join(' ')}\\), device-supplied name \\(untrusted text\\): .iPhone \\(Home Screen\\)., \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2} UTC\\.$`,
+      ),
+    )
     await app2.close()
   })
 

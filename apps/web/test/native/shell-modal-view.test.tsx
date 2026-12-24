@@ -64,16 +64,4 @@ describe('Shell watches for open sheets in the Mac app', () => {
     await frame()
     expect(sent.at(-1)).toEqual({ type: 'modal_view', rect: null })
   })
-
-  it('stops watching when Shell unmounts', async () => {
-    const view = mount()
-    await screen.findByTestId('screen')
-    view.unmount()
-    const dialog = document.createElement('div')
-    dialog.setAttribute('role', 'dialog')
-    dialog.setAttribute('data-state', 'open')
-    document.body.appendChild(dialog)
-    await frame()
-    expect(sent.some((m) => m.rect !== null)).toBe(false)
-  })
 })

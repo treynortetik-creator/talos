@@ -438,8 +438,9 @@ export interface SupervisorCapabilities {
 export const capabilityOn = (supervisor: unknown, name: keyof SupervisorCapabilities): boolean =>
   typeof supervisor === 'object' && supervisor !== null && (supervisor as Record<string, unknown>)[name] === true
 
-// `pointer_owed_until` and `enter_owed` (the pointer guard's debt) are each supervisor's own state: nothing outside a supervisor
-// reads them, so they are not in WorkerEntry (which strips them); each supervisor keeps them in its own copy of workers.json.
+// `pointer_owed_until` and `enter_owed` (the pointer guard's debt) are each supervisor's own state, so they are not in WorkerEntry
+// (which strips them); each supervisor keeps them in its own copy of workers.json. Outside a supervisor only the hub reads them, at the
+// end of a terminal thread's turn (apps/bridge/src/worker/files.ts pointerOwedUntil).
 // The numbers they run on are shared: WORKER_POINTER.
 
 /**

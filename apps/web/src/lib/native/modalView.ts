@@ -2,7 +2,8 @@
 // With no sheet open, the rectangle is the message composer's box instead (its Send button sits at the bottom right, where the
 // companion stands by default; issue 1416). The page sends geometry only, when it changes, and `null` once neither is on screen. Nothing is sent to a Mac app that does
 // not list `modal-view` in its user agent, and nothing from a browser.
-// `controls_view` says where every other button, switch, link and field on screen is, so he covers none of them (issue 1581).
+// `controls_view` says where every other button, switch, link and field on screen is, so he covers none of them (issue 1581), and
+// where the words of a conversation are.
 import {
   CONTROLS_VIEW_MAX,
   SHELL_FEATURE_CONTROLS_VIEW,
@@ -64,6 +65,10 @@ const CONTROLS = [
 /** The wk and ctx numbers at the top right. Worth reading even while a sheet stops the page behind it. */
 const USAGE_TEXT = '[data-testid="session-trigger"]'
 
+/** A conversation: its messages and notices are there to be read, so he keeps off their words too. */
+const MESSAGES = '[data-testid="timeline"]'
+const TEXT_BLOCK = 'p, li, pre, td, th, h1, h2, h3, h4, h5, h6, blockquote, div, article'
+
 type Box = { left: number; top: number; right: number; bottom: number }
 const cut = (a: Box, b: Box): Box => ({
   left: Math.max(a.left, b.left),
@@ -105,21 +110,44 @@ function controlRects(): Array<{ x: number; y: number; width: number; height: nu
     return (!pageStopped || el.matches(USAGE_TEXT)) && !sheetBoxes.some((s) => holds(s, r))
   }
   const out: Array<{ x: number; y: number; width: number; height: number }> = []
-  for (const el of document.querySelectorAll(CONTROLS)) {
-    const r = el.getBoundingClientRect()
-    if (r.width <= 0 || r.height <= 0) continue
+  const add = (el: Element, r: Box, within: Element | null) => {
+    if (r.right <= r.left || r.bottom <= r.top) return
     const style = getComputedStyle(el)
-    if (style.visibility === 'hidden' || !reachable(el, style, r)) continue
-    const b = cut(r, style.position === 'fixed' ? page : shownIn(el.parentElement))
+    if (style.visibility === 'hidden' || !reachable(el, style, r)) return
+    const b = cut(r, style.position === 'fixed' ? page : shownIn(within))
     const x = clamp(b.left)
     const y = clamp(b.top)
     const width = clamp(b.right) - x
     const height = clamp(b.bottom) - y
-    if (width <= 0 || height <= 0) continue
-    out.push({ x, y, width, height })
-    if (out.length === CONTROLS_VIEW_MAX) break
+    if (width > 0 && height > 0 && out.length < CONTROLS_VIEW_MAX) out.push({ x, y, width, height })
+  }
+  for (const el of document.querySelectorAll(CONTROLS)) add(el, el.getBoundingClientRect(), el.parentElement)
+  // After the controls, so a long conversation never pushes a button out of the list.
+  const range = document.createRange()
+  for (const el of textBlocks()) {
+    range.selectNodeContents(el) // the words, not the empty room beside a short line
+    add(el, range.getBoundingClientRect(), el)
   }
   return out
+}
+
+/** The paragraphs, list items and notice lines of the conversation that are on screen. Words inside a control are left out: it counts already. */
+function textBlocks(): Set<Element> {
+  const blocks = new Set<Element>()
+  for (const list of document.querySelectorAll(MESSAGES)) {
+    const walk = document.createTreeWalker(list, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, (n) => {
+      if (!(n instanceof Element)) return n.nodeValue?.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP
+      if (n.matches(CONTROLS) || n.matches('.sr-only')) return NodeFilter.FILTER_REJECT
+      const r = n.getBoundingClientRect()
+      const away = r.height > 0 && (r.bottom <= 0 || r.top >= window.innerHeight)
+      return away ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP
+    })
+    while (walk.nextNode()) {
+      const block = walk.currentNode.parentElement?.closest(TEXT_BLOCK)
+      if (block) blocks.add(block)
+    }
+  }
+  return blocks
 }
 
 /** How long the page must be still before the controls are measured, and the longest that waits on a page that never is (a reply being written). */

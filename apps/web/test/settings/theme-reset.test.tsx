@@ -1,9 +1,8 @@
 // @vitest-environment jsdom
-// The way back from a theme the owner cannot read: `?theme=default`, and a "Reset theme" link on the sign-in screen. It
+// The way back from a theme the owner cannot read: `?theme=default`. It
 // repaints THIS device only. It never writes the config, and it leaves nothing behind that could write it later.
 import { STOCK_THEMES } from '@talos-app/protocol'
-import { cleanup, render, screen } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
+import { cleanup, render } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LoginPage } from '../../src/features/auth/LoginPage.tsx'
@@ -40,7 +39,7 @@ describe('?theme=default', () => {
 })
 
 describe('sign-in screen', () => {
-  it('has a visible Reset theme link that puts talos back on this device without writing anything', async () => {
+  it('the address puts talos back on this device without writing anything', async () => {
     setStockTheme('hearth')
     const client = createFakeClient()
     const patch = vi.spyOn(client, 'patchConfig')
@@ -53,7 +52,8 @@ describe('sign-in screen', () => {
         </ClientProvider>
       </StorageProvider>,
     )
-    await userEvent.click(screen.getByRole('button', { name: 'Reset theme' }))
+    history.replaceState(null, '', '/login?theme=default')
+    resetThemeFromUrl()
     expect(getStockTheme()).toBe('talos')
     expect(accent()).toBe('')
     expect(patch).not.toHaveBeenCalled()

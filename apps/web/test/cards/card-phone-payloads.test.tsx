@@ -57,7 +57,13 @@ const permission = (): CardT => {
     deny_note: true,
     session_allow: { rules },
   })
-  return { ...c, session_allow: { rules, always_scope: 'main' } } as CardT
+  // Talos and the explanation both know this one, so its button says Allow
+  return {
+    ...c,
+    session_allow: { rules, always_scope: 'main' },
+    seen: { finds: [] },
+    explain: { status: 'ready', tag: 'Reads files', sentence: 'Shows what changed.', mismatch: false },
+  } as CardT
 }
 const dialog = (): CardT =>
   composeDialogCard({
@@ -99,9 +105,9 @@ const el = (selector: string) => {
 const button = (name: string | RegExp) => screen.getByRole('button', { name })
 const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-/** The phone keeps some buttons behind "More choices". */
+/** Some buttons of a permission card are behind Details, at every width. */
 const more: Press = async (_c, user) => {
-  const b = screen.queryByRole('button', { name: 'More choices' })
+  const b = screen.queryByRole('button', { name: 'Details' })
   if (b) await user.click(b)
 }
 const primary: Press = async (_c, user) => user.click(armed(el('[data-card-primary]')))
@@ -124,7 +130,7 @@ const session: Press = async (c, user) => {
 }
 const denyNote: Press = async (c, user) => {
   await more(c, user)
-  await user.click(button('Deny with a note'))
+  await user.click(button('Deny and tell your agent why'))
   await user.type(screen.getByRole('textbox', { name: 'Note for Claude' }), 'use the other one')
   await user.click(armed(button('Send deny')))
 }
@@ -132,8 +138,7 @@ const sheet =
   (name: string): Press =>
   async (c, user) => {
     await more(c, user)
-    await user.click(screen.getByTestId('permission-open'))
-    const b = [...screen.getByTestId('approval-sheet').querySelectorAll('button')].find((x) => x.textContent === name)
+    const b = screen.getAllByRole('button').find((x) => x.textContent === name)
     await user.click(armed(b as HTMLElement))
   }
 

@@ -1,5 +1,5 @@
 // R2 (D24, D25): an approval ("Needs you") reaches the phone while a desktop window is open, and goes out urgent and
-// long-lived on both transports; a reply does neither. Real CorePush, real HTTP/2 APNs sender against a local fake, and the
+// long-lived on both transports; a reply is not urgent. Real CorePush, real HTTP/2 APNs sender against a local fake, and the
 // real web-push transport with only `sendNotification` (the network call) replaced.
 import {
   type AgentConfigT,
@@ -67,6 +67,7 @@ async function rig(over: Partial<AgentConfigT> = {}) {
     transport: web,
     config: () => cfg,
     apns: createApnsSender({
+      collapseKey: 'relay-one',
       config: { keyId: 'KEYID12345', teamId: 'TEAMID1234', keyP8: key.p8, bundleId: 'com.example.talos' },
       clock,
       log: quietLog,
@@ -95,7 +96,7 @@ describe('an approval and a reply both reach the phone whatever else is open', (
 })
 
 describe('D25: card pushes are urgent and keep longer, on both transports', () => {
-  it('APNs: a card is time-sensitive with a 24 h expiry; a reply is a plain alert with the 1 h expiry', async () => {
+  it('APNs: a card is time-sensitive with a 24 h expiry; a reply is a plain alert with a 12 h expiry', async () => {
     const x = await rig()
     const t0 = Math.floor(x.clock.now() / 1000)
     await x.push.notify({ template: 'needs_you', thread_id: 'general', card_id: CARD })
@@ -104,11 +105,11 @@ describe('D25: card pushes are urgent and keep longer, on both transports', () =
     expect(card?.priority).toBe('10')
     expect(Number(card?.expiration)).toBe(t0 + 86_400)
     expect(card?.body.aps).toMatchObject({ 'interruption-level': 'time-sensitive' })
-    expect(Number(reply?.expiration)).toBe(t0 + 3600)
+    expect(Number(reply?.expiration)).toBe(t0 + 43_200)
     expect(reply?.body.aps as Record<string, unknown>).not.toHaveProperty('interruption-level')
   })
 
-  it('web push: urgency high and a 24 h TTL for a card, 12 h for "the Mac stopped", 1 h for a reply', async () => {
+  it('web push: urgency high and a 24 h TTL for a card, 12 h for "the Mac stopped" and for a reply', async () => {
     const spy = vi.spyOn(webpush, 'sendNotification').mockResolvedValue({ statusCode: 201, body: '', headers: {} })
     const transport = createWebPushTransport({ publicKey: 'k', privateKey: 'p', subject: 'mailto:a@example.com' })
     const sub = { endpoint: 'https://push.example/one', keys: { p256dh: 'a', auth: 'b' } }
@@ -124,7 +125,7 @@ describe('D25: card pushes are urgent and keep longer, on both transports', () =
     const opts = spy.mock.calls.map((c) => c[2] as { TTL: number; urgency: string })
     expect(opts.map((o) => [o.urgency, o.TTL])).toEqual([
       ['high', 86_400],
-      ['normal', 3600],
+      ['normal', 43_200],
       ['normal', 43_200],
       ['normal', 43_200],
     ])
@@ -156,9 +157,11 @@ describe('D25: card pushes are urgent and keep longer, on both transports', () =
       expires_at: new Date(x.clock.now() - 5000).toISOString(),
     })
     expect(Number(x.fake.requests[3]?.expiration)).toBe(t0)
-    // only a card push is capped: a reply keeps its hour whatever it is told
+    // only a card push is capped: a reply keeps its 12 hours whatever it is told
     expect(pushTtlSeconds(buildPushPayload({ template: 'reply', thread_id: 'general' }, DEFAULT_AGENT_CONFIG), 5)).toBe(
-      3600,
+      43_200,
     )
+    // a heads-up like a sign-in alert keeps its hour
+    expect(pushTtlSeconds(buildPushPayload({ template: 'sign_in' }, DEFAULT_AGENT_CONFIG))).toBe(3600)
   })
 })

@@ -44,7 +44,7 @@ import { carryOutControl } from './control-notice.ts'
 import { workerRuntime } from './default-runtime.ts'
 import { createOwnerCardSink, type OwnerCardDeps } from './owner-card.ts'
 import { ownerStopTurn } from './owner-stop.ts'
-import type { Clock, SdkQueryFn, SdkThreadPort } from './port.ts'
+import type { Clock, SdkMessage, SdkQueryFn, SdkThreadPort } from './port.ts'
 import { DRAIN_MS, SdkThreadRunner } from './runner.ts'
 import { SLASH_WORDS } from './slash.ts'
 import { fileSdkStore } from './store.ts'
@@ -68,6 +68,7 @@ export type SdkWiringPieces = {
   sessionSaved: WorkerPort['launch']['sessionSaved']
   newSessionId: () => string
   maxLive: () => number | null
+  keepLive?: SdkThreadPort['keepLive']
   /** Slots the pane engine holds now. */
   liveElsewhere: () => number
   /** Does the pane engine still hold this thread? A start waits for it (one owner at a time). */
@@ -84,6 +85,8 @@ export type SdkWiringPieces = {
   onUsage?: (e: SdkUsageEventT) => void
   /** A session read `authentication_failed`: the line the owner is to be told, or null (auth-expiry.ts). */
   authExpired?: (thread: string) => ExpiryLine | null
+  /** Every session message, for the flag that says Claude needs a sign-in. */
+  signInHeard?: (m: SdkMessage) => void
   /** Claude Code's projects folders the token ledger backfills from (default: `projects` in the login env's CLAUDE_CONFIG_DIR, else its `$HOME/.claude`). */
   projectsRoots?: () => string[]
   /** The live bridge's hub socket: a tool ask of an SDK thread becomes the owner's card through it (owner-card.ts). None: every ask is denied at once. */
@@ -153,6 +156,7 @@ export function createSdkRunner(p: SdkWiringPieces) {
     },
     release: (id) => releaseWorkerFiles(p.home, id),
     maxLive: p.maxLive,
+    ...(p.keepLive ? { keepLive: p.keepLive } : {}),
     liveElsewhere: p.liveElsewhere,
     ...(p.paneHolds ? { paneHolds: p.paneHolds } : {}),
     messageWaits: (id) => messageWaits(p.home, id, p.clock.now()),
@@ -173,6 +177,7 @@ export function createSdkRunner(p: SdkWiringPieces) {
     audit: p.audit,
     signInTold: (t) => signInTold.delete(t),
     usage: (t, s, m, q) => {
+      p.signInHeard?.(m)
       if (expired?.(t, m)) signInTold.add(t) // only a line that was told, a sub-agent's too
       noteInit(p.home, t, m) // what a start shows of Nyx, for an agent the owner added it to
       usage.onMessage(t, s, m, q)

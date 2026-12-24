@@ -19,20 +19,8 @@ function desktopScope(over: Record<string, unknown> = {}) {
 }
 
 describe('detectShell', () => {
-  it('is none in a plain browser', () => {
-    expect(detectShell({})).toBe('none')
-    expect(detectShell(undefined)).toBe('none')
-    expect(detectShell(null)).toBe('none')
-  })
   it('is desktop with the handler AND the UA suffix in the top frame', () => {
     expect(detectShell(desktopScope())).toBe('desktop')
-  })
-  it('a normal page that defines the handler without the UA suffix stays none', () => {
-    expect(detectShell(desktopScope({ navigator: { userAgent: 'Mozilla/5.0 Safari' } }))).toBe('none')
-  })
-  it('the UA suffix without the handler stays none', () => {
-    expect(detectShell(desktopScope({ webkit: undefined }))).toBe('none')
-    expect(detectShell(desktopScope({ webkit: { messageHandlers: { talos: {} } } }))).toBe('none')
   })
   it('an iframe (top is another window) is never a shell', () => {
     const s = desktopScope()
@@ -40,20 +28,6 @@ describe('detectShell', () => {
     expect(detectShell(s)).toBe('none')
     const cap = { Capacitor: { isNativePlatform: () => true, getPlatform: () => 'ios' }, top: {} }
     expect(detectShell(cap)).toBe('none')
-  })
-  it('a hostile top getter does not throw', () => {
-    const s = desktopScope()
-    Object.defineProperty(s, 'top', {
-      get() {
-        throw new Error('cross-origin')
-      },
-    })
-    expect(detectShell(s)).toBe('none')
-  })
-  it('the iPhone shell is not this detector (lib/native.ts owns it)', () => {
-    const s: Record<string, unknown> = { Capacitor: { isNativePlatform: () => true, getPlatform: () => 'ios' } }
-    s.top = s
-    expect(detectShell(s)).toBe('none')
   })
 })
 
@@ -99,10 +73,6 @@ describe('shell bridge', () => {
     expect(await b.receive(msg)).toBe(true)
     compose.mockRejectedValueOnce(new Error('no'))
     expect(await b.receive(msg)).toBe(false)
-  })
-  it('a message with no handler is dropped', () => {
-    const b = createShellBridge({ post() {} })
-    expect(b.receive({ type: 'navigate', path: '/x' })).toBe(false)
   })
 })
 

@@ -7,6 +7,7 @@ import { MAX_FRAME_BYTES, WS_CLOSE } from '@talos-app/protocol'
 import type { LoopWatchSeams } from '@talos-app/protocol/event-loop-stall'
 import { WebSocketServer } from 'ws'
 import { rollbackFailedStart } from './core/db.ts'
+import { closeLinks } from './core/http-link.ts'
 import { installConsoleScrub, logHashKeyFor, scrubError } from './core/log.ts'
 import { fileFatalProblem, installFatalHandlers, watchRelayLoop } from './core/problems.ts'
 import { type CreateOptions, createRelayServices, findRuntime, runtimeOf } from './core/runtime.ts'
@@ -60,7 +61,13 @@ export async function startRelay(
   await fileFatalProblem(services).catch((e) =>
     services.log.warn({ err: (e as Error).name }, 'fatal problem not filed'),
   )
-  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES })
+  const wss = new WebSocketServer({
+    noServer: true,
+    maxPayload: MAX_FRAME_BYTES, // counted after unpacking too
+    // A client that offers compression gets it; one that does not works as before. Only frames sent with `compress` are packed
+    // (Hub.sendApp: history pages), each on its own, so no socket keeps a zlib window between frames.
+    perMessageDeflate: { serverNoContextTakeover: true, clientNoContextTakeover: true },
+  })
   const server = serve({
     fetch: app.fetch,
     port: opts.port ?? services.env.PORT,
@@ -116,6 +123,8 @@ export async function startRelay(
           c.terminate()
         }
       }
+      // the same word for the apps that are here over HTTPS, and a moment for that answer to leave
+      if (closeLinks(services)) await new Promise<void>((r) => setTimeout(r, 50))
       const drainBy = Date.now() + 500
       while (wss.clients.size > 0 && Date.now() < drainBy) await new Promise<void>((r) => setTimeout(r, 20))
       for (const c of wss.clients) c.terminate()

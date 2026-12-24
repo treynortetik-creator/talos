@@ -67,7 +67,7 @@ describe('drop to attach', () => {
     }
     mount(client)
     fireEvent.drop(screen.getByTestId('zone'), { dataTransfer: dt([file('a.txt')]) })
-    expect(await screen.findByText("Couldn't upload: disk full")).toBeTruthy()
+    expect(await screen.findByText("Couldn't upload: the server is out of storage space")).toBeTruthy()
   })
 
   it('attaches a pasted image and inserts its caption', async () => {

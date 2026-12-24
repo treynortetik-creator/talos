@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { t } from '@talos-app/testkit'
+import { fakeClock, t } from '@talos-app/testkit'
 import { pgidOf } from '../src/hub/server.ts'
 import type { Notification } from '../src/notify.ts'
 import { ThreadRouter } from '../src/router/router.ts'
@@ -239,6 +239,64 @@ describe('BSUP-4: a fallback to main that a restart cut short', () => {
     expect(store.unclaimed('trip').map((r) => r.message_id)).toEqual(['m-g']) // still waiting: the owner is asked, not main
     expect(store.pendingMainHandovers()).toHaveLength(0)
     b.close()
+  })
+
+  test('(h) the process died after main took the message and before that was recorded: main gets it once, and the owner is asked', async () => {
+    const hh = await hub()
+    const id = 'm_fallback_once'
+    const store = seed(hh, { content: 'Book it', meta: { ...note(id, 'text').meta, trust: 'owner' } as never })
+    const main = recorder()
+    const before = new ThreadRouter(hh.bridge.ctx, main.emit, { store })
+    const end = store.endMainHandover.bind(store)
+    before.resume()
+    await waitFor(() => store.offer(id) !== undefined, 4000, 'parked')
+    store.endMainHandover = () => {} // it dies right here
+    await before.offers.take([id]) // the owner taps Have Main take it
+    expect(main.got).toHaveLength(1)
+    before.close()
+    store.endMainHandover = end
+    const asked = () =>
+      hh.bridge.ctx.store
+        .page({ thread_id: 'trip', limit: 50 })
+        .messages.filter((m) => m.author === 'system' && m.text?.includes("can't tell"))
+        .map((m) => m.text)
+    for (let start = 0; start < 2; start++) {
+      const after = new ThreadRouter(hh.bridge.ctx, main.emit, { store })
+      after.resume()
+      await waitFor(() => store.pendingMainHandovers().length === 0, 4000, 'asked')
+      // timing-ok: negative window: main never gets it again
+      await sleep(100)
+      after.close()
+    }
+    expect(main.got.map((n) => n.meta.message_id)).toEqual([id])
+    expect(asked()).toEqual([
+      'Talos restarted and can\'t tell if your agent got this: "Book it". If nothing happens, tell your agent again.',
+    ])
+  })
+
+  test('(i) an answered message is not asked about, and a question that cannot be queued is asked by the timer', async () => {
+    const hh = await hub()
+    const clock = fakeClock(new Date().toISOString())
+    const ctx = { ...hh.bridge.ctx, clock }
+    const owner = (id: string) => ({ content: id, meta: { ...note(id, 'text').meta, trust: 'owner' } as never })
+    const store = seed(hh, owner('m-done'))
+    seed(hh, owner('m-later'))
+    for (const id of ['m-done', 'm-later']) if (store.claimMainHandover(id, clock.now())) store.markSending(id, true)
+    ctx.seen.debt?.snapshot('trip') // the table is there
+    ctx.store.db.run(
+      "INSERT INTO reply_debt(message_id,session,thread_id,at,state) VALUES ('m-done','s','trip',0,'answered')",
+    )
+    const send = ctx.transport.sendDurable.bind(ctx.transport)
+    ctx.transport.sendDurable = async () => {
+      ctx.transport.sendDurable = send // only the first line fails, before it is in the outbox
+      throw new Error('not queued')
+    }
+    const router = new ThreadRouter(ctx, recorder().emit, { store })
+    router.resume()
+    await waitFor(() => (clock.advance(1_000), store.pendingMainHandovers().length === 0), 4000, 'asked later')
+    router.close()
+    const said = ctx.store.page({ thread_id: 'trip', limit: 50 }).messages.map((m) => m.text)
+    expect(said.filter((x) => x?.includes("can't tell")).map((x) => x?.split('"')[1])).toEqual(['m-later'])
   })
 
   /** The hand-over of a seeded message begins and a stop cuts it: main's claim and the hand-over row are left. */

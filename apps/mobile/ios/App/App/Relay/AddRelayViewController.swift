@@ -98,7 +98,8 @@ final class AddRelayViewController: UIViewController, AVCaptureMetadataOutputObj
         content.addArrangedSubview(spinner)
     }
 
-    private func showConfirm(_ p: PendingRelay) {
+    /// `replaces`: the pairings on this phone this one takes the place of, named before the owner says yes.
+    private func showConfirm(_ p: PendingRelay, replaces: [RelayProfile]) {
         pending = p
         reset(title: "Add this Talos server?")
         let host = label(p.host, style: .largeTitle, weight: .bold)
@@ -109,10 +110,40 @@ final class AddRelayViewController: UIViewController, AVCaptureMetadataOutputObj
         content.addArrangedSubview(host)
         content.addArrangedSubview(label("Check this address. It must be the address you set up for Talos. If it looks even slightly different, cancel.", style: .callout, color: .secondaryLabel))
         let kind = p.profile.kind == .hosted ? "Hosted Talos server" : "Your own Talos server"
-        content.addArrangedSubview(label("\(kind)\nServer ID: \(p.profile.id)", style: .footnote, color: .secondaryLabel))
+        content.addArrangedSubview(label(kind, style: .footnote, color: .secondaryLabel))
+        if !replaces.isEmpty {
+            let warning = label(Self.replaceWarning(replaces.map(\.label)), style: .callout, color: .systemOrange)
+            warning.accessibilityIdentifier = "addrelay.replaces"
+            content.addArrangedSubview(warning)
+        }
         if let note = p.note { content.addArrangedSubview(label(note, style: .callout, color: .systemOrange)) }
         content.addArrangedSubview(button("Add this Talos server", primary: true) { [weak self] in self?.save() })
         content.addArrangedSubview(button("Cancel", primary: false) { [weak self] in self?.dismiss(animated: true) })
+    }
+
+    static func replaceWarning(_ labels: [String]) -> String {
+        "This takes the place of \(labels.joined(separator: " and ")) on this phone. Messages waiting to be sent from this phone to it are lost."
+    }
+
+    static func saveError(_ error: Error) -> String {
+        if case let RelayStoreError.idTakenByAnother(label) = error {
+            return "This server says it is \(label), which is already on this phone, but its address and key are different. Nothing was added. If you moved that Mac to a new address, remove it from Your Macs first, then scan again."
+        }
+        return "Couldn't save the Talos server on this phone. Nothing was added."
+    }
+
+    /// True while a saved Mac waits at Done on top of the window: its code is still to be handed to the new page, so nothing may switch
+    /// Macs under it.
+    static func isWaitingAtDone() -> Bool {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        for root in scenes.flatMap(\.windows).compactMap(\.rootViewController) {
+            var top: UIViewController? = root
+            while let v = top {
+                if let add = v as? AddRelayViewController, add.isModalInPresentation { return true }
+                top = v.presentedViewController
+            }
+        }
+        return false
     }
 
     private func showSaved(_ p: PendingRelay) {
@@ -153,7 +184,8 @@ final class AddRelayViewController: UIViewController, AVCaptureMetadataOutputObj
         showChecking()
         Task { @MainActor in
             switch await flow.prepare(link: link) {
-            case let .success(p): showConfirm(p)
+            case let .success(p):
+                do { showConfirm(p, replaces: try runtime.replaced(by: p)) } catch { showError(Self.saveError(error)) }
             case let .failure(e): showError(e.message)
             }
         }
@@ -166,7 +198,7 @@ final class AddRelayViewController: UIViewController, AVCaptureMetadataOutputObj
             try runtime.save(p)
             showSaved(p)
         } catch {
-            showError("Couldn't save the Talos server on this phone. Nothing was added.")
+            showError(Self.saveError(error))
         }
     }
 

@@ -252,6 +252,16 @@ struct Review139CoreTests {
     #expect(HostChoice.startBlock(saved: .auto, runningTmux: false, tmuxUsable: false) == nil)
   }
 
+  // #1773: the background helper runs an agent on the SDK, so it outlives Talos whatever the saved host is
+  @Test func theKeepWorkingSwitchIsOnAndLockedWhileTheAgentRunsOnTheSdk() {
+    for c in [DesktopConfig.Host.auto, .tmux, .direct] {
+      #expect(KeepWorking.isOn(choice: c, tmuxUsable: false, onSdk: true))
+      #expect(KeepWorking.lockNote(sessionUp: false, workersRunning: true, helperAvailable: false, onSdk: true) == KeepWorking.onSdkNote)
+    }
+    #expect(!KeepWorking.isOn(choice: .direct, tmuxUsable: true), "in a terminal the saved choice decides")
+    #expect(KeepWorking.lockNote(sessionUp: false, workersRunning: false, helperAvailable: true) == nil)
+  }
+
   @Test func heldValuesAreOnlyLaidOverWhileThereIsNoFile() {
     let store = MemoryStore()
     var held = DesktopConfig.defaults

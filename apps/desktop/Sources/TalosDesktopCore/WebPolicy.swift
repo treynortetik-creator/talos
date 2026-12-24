@@ -113,6 +113,11 @@ public enum WebPolicy {
     relay.contains(url) && url.path(percentEncoded: true).wholeMatch(of: #/\/p\/pg_[0-9A-HJKMNP-TV-Z]{26}\/download/#) != nil
   }
 
+  /// The app's own PDF viewer page, exactly `/pdf/<media id>` on the relay. Read as written, with no decoding, like `isPageFrame`.
+  public static func isPdfViewer(_ url: URL, relay: RelayOrigin) -> Bool {
+    relay.contains(url) && url.path(percentEncoded: true).wholeMatch(of: #/\/pdf\/md_[0-9A-HJKMNP-TV-Z]{26}/#) != nil
+  }
+
   /// A path is in the media space when its decoded, dot-resolved form starts with /media (any case, any escaping).
   public static func isMediaPath(_ url: URL) -> Bool {
     guard let segs = normalizedSegments(url) else { return true }

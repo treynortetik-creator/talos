@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import TalosDesktopCore
+import TalosSupervisor
 
 /// Sign this Mac in: one action for the menu, Settings and the setup screen.
 @MainActor
@@ -43,7 +44,16 @@ enum SignInAction {
   static func wire(model: SupervisorController) {
     TerminalWindowController.shared.attach(model: model)
     let sup = model.supervisor
-    PairingController.shared.agentState = { sup.status.pairingState }
+    // read here, on the main actor: the state itself is also asked for off it
+    let onSdk = model.mainOnSdk || model.mainOnSdkNow
+    let statusFile = model.workersHome + "/" + SdkMainStop.statusFile
+    PairingController.shared.agentState = {
+      let status = sup.status
+      var signedOut = onSdk && SdkMainStop.signInNeeded(FileManager.default.contents(atPath: statusFile))
+      if case .dialog(let label)? = status.needsYou, Supervisor.isSignIn(label: label) { signedOut = true }
+      return status.pairingState.behindSignIn(signedOut)
+    }
+    PairingController.shared.signInToClaude = { [weak model] in model?.showSignIn(startNow: true) }
     PairingController.shared.startAgent = { [weak model] in _ = model?.start() }
   }
 

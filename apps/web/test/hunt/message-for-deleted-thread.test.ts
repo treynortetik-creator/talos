@@ -65,6 +65,7 @@ afterEach(async () => {
 })
 
 const gate = { up: true }
+const realFetch = globalThis.fetch
 function device(storage: Storage): SocketClient {
   class WS extends NodeWebSocket {
     constructor(url: string) {
@@ -129,9 +130,12 @@ async function run(deleted: boolean) {
   mac.send(mkFrame('error', { ref: f.id, code: 'bad_frame', message: 'unknown thread trip' }) as never)
   await until(
     () =>
-      Object.values(p.store.getState().messages)
-        .flat()
-        .some((m) => m.receipt === 'not_delivered'),
+      // a deleted thread's rows are gone from the device (#2247): there, only the line the owner can read says it
+      deleted
+        ? readable(p).some((x) => x.includes('did not take a message'))
+        : Object.values(p.store.getState().messages)
+            .flat()
+            .some((m) => m.receipt === 'not_delivered'),
     8000,
     'the refusal reached the phone',
   )
@@ -161,6 +165,40 @@ it(
       expect(told).toHaveLength(1)
       expect(told[0]).toMatch(/^general: .*Take the 9:40 and book two seats$/s)
     }
+  },
+  t(60_000),
+)
+
+// #2320: a network that refuses the WebSocket and lets HTTPS through, badly: every third answer is lost after the relay did the work.
+it(
+  'on a network that blocks WebSockets, messages and replies pass over HTTPS, once and in order',
+  async () => {
+    gate.up = false
+    let asked = 0
+    vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+      if (path === '/api/me') return Response.json({ device_pinned: true })
+      const headers = { ...(init.headers as Record<string, string>), ...r.appHeaders }
+      const res = await realFetch(`${r.httpBase}${path}`, { ...init, headers })
+      if (path !== '/api/link' && ++asked % 3 === 0) throw new TypeError('Failed to fetch')
+      return res
+    })
+    const p = device(createMemoryStorage())
+    mac.pin((await p.ensureDevice()) as never)
+    await p.start({ pinned: true })
+    const words = ['one', 'two', 'three', 'four']
+    for (const text of words) await p.sendMessage({ threadId: 'general', text })
+    await until(() => p.store.getState().connection === 'online', 30_000, 'online over HTTPS')
+    for (const w of words) reply('general', `re ${w}`)
+    const rows = () => (p.store.getState().messages.general ?? []).map((m) => m.text)
+    await until(
+      () => rows().filter((x) => x?.startsWith('re ')).length >= 4 && p.outboxSize() === 0,
+      20_000,
+      'all through',
+    )
+    const atMac = () => mac.notified.flatMap((f) => (f.type === 'message' ? [f.text] : []))
+    await until(() => atMac().length >= words.length, 8000, 'the Mac has them')
+    expect(atMac()).toEqual(words)
+    expect(rows().filter((x) => x?.startsWith('re '))).toEqual(words.map((w) => `re ${w}`))
   },
   t(60_000),
 )

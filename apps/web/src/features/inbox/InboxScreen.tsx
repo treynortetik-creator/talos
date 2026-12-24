@@ -27,6 +27,8 @@ import { showThread } from '../threads/showThread.ts'
 import { DoneList } from './DoneList.tsx'
 import { EventRow, sourceLabel } from './EventRow.tsx'
 import {
+  expiringNotice,
+  FULL_NOTICE,
   type InboxTab,
   openLinkLabel,
   safeHref,
@@ -45,7 +47,10 @@ export function InboxScreen(_props: InboxScreenProps) {
 
 const DOUBLE_TAP_MS = 500
 
-type InboxLoad = { status: 'loading' } | { status: 'failed' } | { status: 'loaded'; unreadable: number }
+type InboxLoad =
+  | { status: 'loading' }
+  | { status: 'failed' }
+  | { status: 'loaded'; unreadable: number; full: boolean; expiring?: Record<InboxTab, number> | undefined }
 
 function InboxScreenInner({ navigate }: { navigate: NavigateFunction }) {
   const client = useTalosClient()
@@ -64,6 +69,10 @@ function InboxScreenInner({ navigate }: { navigate: NavigateFunction }) {
   const [load, setLoad] = useState<InboxLoad>({ status: 'loading' })
   const unreadable = load.status === 'loaded' ? load.unreadable : 0
 
+  const otherTab = tab === 'priority' ? 'other' : 'priority'
+  const elsewhere = load.status === 'loaded' ? (load.expiring?.[otherTab] ?? 0) : 0
+  const expiring = tab === 'done' ? null : expiringNotice(items, tab, elsewhere)
+
   const loadTab = (tab: InboxTab | 'done') => {
     setLoad({ status: 'loading' })
     setRequest({ tab })
@@ -75,7 +84,8 @@ function InboxScreenInner({ navigate }: { navigate: NavigateFunction }) {
     // The real client refreshes the rows, counts and truncation flag. The fake answers from memory.
     void client.api.inbox(request.tab).then(
       (r) => {
-        if (active) setLoad({ status: 'loaded', unreadable: r.unreadable ?? 0 })
+        if (!active) return
+        setLoad({ status: 'loaded', unreadable: r.unreadable ?? 0, full: r.full === true, expiring: r.expiring })
       },
       () => {
         if (active) setLoad({ status: 'failed' })
@@ -161,6 +171,20 @@ function InboxScreenInner({ navigate }: { navigate: NavigateFunction }) {
         {truncated && tab !== 'done' ? (
           <p role="status" className="rounded-card border border-warn p-3 text-sm text-warn">
             {TRUNCATED_NOTICE}
+          </p>
+        ) : null}
+        {load.status === 'loaded' && load.full ? (
+          <p role="status" className="rounded-card border border-warn p-3 text-sm text-warn">
+            {FULL_NOTICE}
+          </p>
+        ) : null}
+        {expiring ? (
+          <p
+            role="status"
+            data-testid="inbox-expiring"
+            className="rounded-card border border-warn p-3 text-sm text-warn"
+          >
+            {expiring}
           </p>
         ) : null}
         {load.status === 'failed' ? (

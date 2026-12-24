@@ -2,13 +2,15 @@
 // and thread list, so an SDK session is launched from exactly the plan a pane would get), then restored from its own file.
 import { randomUUID } from 'node:crypto'
 import { statSync } from 'node:fs'
+import { totalmem } from 'node:os'
 import { join } from 'node:path'
 import { query as sdkQuery } from '@anthropic-ai/claude-agent-sdk'
 import type { SdkHostPort, WorkerPort, WorkerThread } from '@talos-app/protocol'
 import type { ExpiryLine } from '../sdk-thread/auth-expiry.ts'
+import { keepLiveFor } from '../sdk-thread/cap-room.ts'
 import { sdkDesktopPath } from '../sdk-thread/default-runtime.ts'
 import type { MacGate } from '../sdk-thread/host-gate.ts'
-import type { Clock, SdkQueryFn } from '../sdk-thread/port.ts'
+import type { Clock, SdkMessage, SdkQueryFn } from '../sdk-thread/port.ts'
 import { createSdkRunner, detachedTick } from '../sdk-thread/wiring.ts'
 import type { WorkerLifecycle } from '../worker-lifecycle/index.ts'
 
@@ -25,6 +27,7 @@ export type SdkRunnerPieces = {
   host?: { facts: SdkHostPort; gate: MacGate; realFile: (program: string) => string }
   /** An SDK session read `authentication_failed`: the line the owner is to be told, or null (sdk-thread/auth-expiry.ts). */
   authExpired?: (thread: string) => ExpiryLine | null
+  signInHeard?: (m: SdkMessage) => void
   /** Test seams: the SDK's query and the clock (default: the real ones). */
   queryFn?: SdkQueryFn
   clock?: Clock
@@ -142,6 +145,7 @@ export function startSdkRunner(d: SdkRunnerPieces) {
           claudePath: h.facts.claudePath,
           startGate: h.gate.startGate,
           sealWhy: h.gate.sealWhy,
+          keepLive: () => keepLiveFor(totalmem()),
           options: { realFile: h.realFile },
           queryFn: h.gate.query(d.queryFn ?? (sdkQuery as unknown as SdkQueryFn)),
         }
@@ -161,6 +165,7 @@ export function startSdkRunner(d: SdkRunnerPieces) {
     // an ask of a tool the SDK cannot decide alone is the owner's card, raised through the live bridge's hub socket
     hubSock: join(d.home, 'run', 'hub.sock'),
     ...(d.authExpired ? { authExpired: d.authExpired } : {}),
+    ...(d.signInHeard ? { signInHeard: d.signInHeard } : {}),
   })
   d.link.bind(sdk.runner)
   void sdk.runner.restore().catch((e) => d.audit('sdk_restore_failed', { error: (e as Error).message, runtime: 'sdk' }))

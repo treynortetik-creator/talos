@@ -27,6 +27,18 @@ export function createSocketSecret(d: SocketSecretDeps): SecretClient {
     if (!available()) throw new TalosClientError('mac_offline', 'Update Talos, or wait for your Mac to be reachable.')
     return d.ask({ type: 'secret.keys', request_id: newUlid(), ...body }, 'secret.keys_result')
   }
+  const prepared = (f: Record<string, unknown>): SecretPrepared => {
+    const p = f.prepared as Record<string, unknown> | undefined
+    if (f.ok !== true || !p || typeof p.card_id !== 'string' || typeof p.pub !== 'string')
+      throw new TalosClientError('internal', words(f.text, 300, "That key isn't saved any more."))
+    return {
+      cardId: p.card_id,
+      pub: p.pub,
+      name: words(p.name, 64, ''),
+      agent: words(p.agent, 80, ''),
+      path: words(p.path, 500, ''),
+    }
+  }
   return {
     available,
     async give(t: SecretTarget, value: string): Promise<SecretAnswer> {
@@ -63,17 +75,11 @@ export function createSocketSecret(d: SocketSecretDeps): SecretClient {
       })
     },
     async prepare(row): Promise<SecretPrepared> {
-      const f = await keys({ op: 'prepare', agent_key: row.agent_key, name: row.name })
-      const p = f.prepared as Record<string, unknown> | undefined
-      if (f.ok !== true || !p || typeof p.card_id !== 'string' || typeof p.pub !== 'string')
-        throw new TalosClientError('internal', words(f.text, 300, "That key isn't saved any more."))
-      return {
-        cardId: p.card_id,
-        pub: p.pub,
-        name: row.name,
-        agent: words(p.agent, 80, ''),
-        path: words(p.path, 500, ''),
-      }
+      const p = prepared(await keys({ op: 'prepare', agent_key: row.agent_key, name: row.name }))
+      return { ...p, name: row.name }
+    },
+    async prepareNew(threadId, label): Promise<SecretPrepared> {
+      return prepared(await keys({ op: 'new', thread_id: threadId, label }))
     },
     async remove(row): Promise<string> {
       const f = await keys({ op: 'delete', agent_key: row.agent_key, name: row.name })

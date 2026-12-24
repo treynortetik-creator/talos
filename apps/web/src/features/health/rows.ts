@@ -90,12 +90,15 @@ function macHealthRows(
 
   // Relay
   const full = s.relay_problems.includes('storage_full')
+  const since = `up since ${timeLabel(s.relay.up_since, now)}`
   rows.push({
     id: 'relay',
     label: 'Talos server',
     tone: full ? 'bad' : 'ok',
     // timeLabel names the day for a time before today: "up since 2:02 PM" today, "up since Sep 29, 2:02 PM" a month ago
-    detail: `${full ? 'Talos server storage is nearly full · ' : ''}up since ${timeLabel(s.relay.up_since, now)} · v${s.relay.version}`,
+    detail: full
+      ? `Storage is nearly full, and a full server takes no new files. Make its storage bigger, or free up space on the Mac if it runs there · ${since}`
+      : since,
   })
 
   // Mac bridge
@@ -114,26 +117,31 @@ function macHealthRows(
     })
   }
 
-  // Talos mod
+  // The plugin's own reports. `absent` also means none is expected (SDK Main), so it never says one is missing.
   switch (s.mod.state) {
     case 'alive':
-      rows.push({ id: 'mod', label: 'Talos mod', tone: 'ok', detail: `reporting · ${agoAt(s.mod.last_seen, now)}` })
+      rows.push({
+        id: 'mod',
+        label: 'Link to your agent',
+        tone: 'ok',
+        detail: `OK · heard ${agoAt(s.mod.last_seen, now)}`,
+      })
       break
     case 'quiet':
       rows.push({
         id: 'mod',
-        label: 'Talos mod',
+        label: 'Link to your agent',
         tone: 'warn',
-        detail: s.mod.last_seen ? `quiet · last heard ${agoAt(s.mod.last_seen, now)}` : 'quiet',
+        detail: s.mod.last_seen ? `no answer lately · last heard ${agoAt(s.mod.last_seen, now)}` : 'no answer lately',
       })
       break
     case 'absent':
-      rows.push({ id: 'mod', label: 'Talos mod', tone: 'idle', detail: 'Not installed' })
+      rows.push({ id: 'mod', label: 'Link to your agent', tone: 'idle', detail: 'Not in use' })
       break
     default:
       rows.push({
         id: 'mod',
-        label: 'Talos mod',
+        label: 'Link to your agent',
         tone: 'idle',
         detail: extra.agentAway
           ? 'Unknown while the agent is disconnected'
@@ -200,7 +208,7 @@ function macHealthRows(
   } else {
     const parts: string[] = []
     if (s.push.subscriptions > 0) parts.push('push on this device')
-    if (s.ntfy) parts.push('ntfy on')
+    if (s.ntfy) parts.push('backup alerts on')
     const failed =
       s.push.last_error_at !== null &&
       (s.push.last_ok_at === null || Date.parse(s.push.last_error_at) > Date.parse(s.push.last_ok_at))
@@ -218,10 +226,13 @@ const VOICE_ENGINE_WORDS: Record<string, string> = {
 }
 
 /** The two things the Mac's beat can say that are not a problem with a row. */
-export function healthNotes(s: HealthStatusT, host: Host | null = 'mac'): string[] {
-  const out: string[] = []
-  if (s.beat?.tts === false) out.push(placeWords('Voice replies need a TTS command on your Mac', host))
-  if (s.beat?.sqlite?.fts5 === false) out.push(placeWords("Search is off: this Mac's SQLite has no FTS5", host))
+export function healthNotes(s: HealthStatusT, host: Host | null = 'mac'): Array<{ text: string; why: string }> {
+  const out: Array<{ text: string; why: string }> = []
+  const add = (text: string, why: string) => out.push({ text: placeWords(text, host), why: placeWords(why, host) })
+  if (s.beat?.tts === false)
+    add("Voice replies aren't set up on your Mac", 'Voice replies need a TTS command on your Mac.')
+  if (s.beat?.sqlite?.fts5 === false)
+    add("Search and the memory browser don't work on this Mac", "This Mac's SQLite has no FTS5.")
   return out
 }
 
@@ -305,7 +316,7 @@ function ownMacWords(
     case 'key_refused':
       return {
         kind,
-        cause: "Talos on this Mac can't connect: the server turned away its key.",
+        cause: "This Mac can't connect: your Talos server doesn't recognize it.",
         next: hostSteps('mac').keyFix,
       }
     default:
@@ -358,7 +369,7 @@ function macWords(
     case 'key_refused':
       return {
         kind,
-        cause: "Your Mac is offline: the server turned away its key, so it can't connect.",
+        cause: "Your Mac can't connect: your Talos server doesn't recognize it.",
         next: hostSteps('mac').keyFix,
       }
     case 'superseded':
@@ -370,7 +381,7 @@ function macWords(
     case 'mod_quiet':
       return {
         kind,
-        cause: 'Your mod stopped reporting.',
+        cause: 'Your agent may have stopped.',
         next: hostSteps('mac').modQuiet,
       }
   }
@@ -429,7 +440,7 @@ export function bannerFor(
   return null
 }
 
-export const NOBODY = 'Nobody to alert: no subscribed device and ntfy off.'
+export const NOBODY = 'No device gets alerts yet. Turn on notifications on your phone.'
 
 type TestBody = { push?: { sent: number; ok: number }; ntfy?: string } | undefined
 
@@ -444,9 +455,13 @@ export function testOutcome(body: TestBody, noAlertPath: boolean): { kind: 'sent
   const pushOk = (body.push?.ok ?? 0) > 0
   const ntfyOk = body.ntfy === 'sent'
   if (pushOk || ntfyOk) {
-    const via = [pushOk ? 'push' : '', ntfyOk ? 'ntfy' : ''].filter(Boolean).join(' and ')
-    return { kind: 'sent', text: `Test alert sent by ${via}. It should arrive in a few seconds.` }
+    return { kind: 'sent', text: 'Test alert sent. It should arrive in a few seconds.' }
   }
   if ((body.push?.sent ?? 0) === 0 && body.ntfy !== 'failed') return { kind: 'failed', text: NOBODY }
-  return { kind: 'failed', text: "The test alert didn't go through. Check the push subscription and ntfy." }
+  if ((body.push?.sent ?? 0) === 0)
+    return { kind: 'failed', text: "The backup alert didn't go through. Turn on notifications on your phone." }
+  return {
+    kind: 'failed',
+    text: "The test alert didn't go through. On your phone, turn notifications off and on again, then send another test.",
+  }
 }

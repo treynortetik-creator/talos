@@ -54,6 +54,8 @@ export function overFrameLimit(frame: string): boolean {
  */
 export const SEND_PROBE_FRESH_MS = 3_000 // a pong this fresh proves the link; any older one is checked when the owner sends
 export const WAKE_PROBE_MS = 10_000
+/** More than this still leaving over HTTPS is a big send, not only the probe's ping and a few small frames. */
+export const BIG_SEND_BYTES = 16 * 1024
 /**
  * How long a stale 'online' (no new `ready` since the screen opened) is trusted before a missing card or thread is called gone. Longer than
  * the wake probe: a dead socket is only replaced after that, and the replacement's `ready` may still carry it.

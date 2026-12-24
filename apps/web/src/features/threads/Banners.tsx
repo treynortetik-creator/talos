@@ -173,7 +173,18 @@ export function Banners() {
       kind: health.kind,
       icon: 'worried',
       cause: health.text,
-      detail: health.kind === 'key_refused' ? `${health.next} ${hostSteps(host).keyDetail}` : health.next,
+      detail:
+        health.kind === 'key_refused' ? (
+          <>
+            {health.next}
+            <details>
+              <summary>Details</summary>
+              {hostSteps(host).keyDetail}
+            </details>
+          </>
+        ) : (
+          health.next
+        ),
       // in a narrow column its two words stack, so the line keeps room for what is wrong
       action: (
         <HealthLink className="inline-flex min-h-11 w-min shrink-0 items-center px-1 font-semibold leading-tight underline @md:w-auto" />

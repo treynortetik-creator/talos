@@ -16,7 +16,7 @@ import { capital, type HostWords } from '../../lib/hostWords.ts'
 import { connectionRefusal } from '../threads/manage/useThreadPatch.ts'
 
 export const recoverOfflineText = (w: HostWords) =>
-  `${capital(w.computer)} is offline. Recovery needs ${w.app} running; try again when it's back.`
+  `${w.offline} Recovery needs ${w.app} running; try again when it's back.`
 const noAnswerText = (w: HostWords) => `${capital(w.computer)} did not answer. Check that it is awake and try again.`
 export const WAIT_MS = 30_000
 /** A restart that has not brought the agent back by then: longer than the two minutes the Mac keeps between restarts. */

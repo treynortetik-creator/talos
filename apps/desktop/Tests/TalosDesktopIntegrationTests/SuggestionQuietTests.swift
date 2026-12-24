@@ -91,8 +91,4 @@ struct SuggestionQuietTests {
     try SuggestionScreen.show(try SuggestionScreen.draft(), in: r.root)
     #expect(r.wait(5) { !quiet() }, "the same words at normal intensity are a draft")
   }
-
-  static func driveCatchUp(_ r: AutoUpdaterTests.Rig, look: @escaping @Sendable () -> [String]) {
-    AutoUpdaterCatchupTests.drive(r, AutoUpdaterCatchupTests.launch(r, commit: r.b, hooks: { $0.look = look }), max: 8)
-  }
 }

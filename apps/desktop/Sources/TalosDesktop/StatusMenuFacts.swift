@@ -31,7 +31,7 @@ extension SupervisorController {
     if configured {
       let running: Bool = { if case .running = helper.state { return true } else { return false } }()
       helperNeedsLook =
-        !helper.notice.isEmpty || SuperviseAgent.menuOffersReplace(helper.state, problem: helper.lastProblem)
+        SuperviseAgent.menuOffersReplace(helper.state, problem: helper.lastProblem)
         || (!running && SuperviseAgent.problemLine(helper.lastProblem) != nil)
     }
     f.needsALook = f.needsALook || SupervisorNotice.needsALook(liveNotice) || helperNeedsLook || !threadNotice.isEmpty

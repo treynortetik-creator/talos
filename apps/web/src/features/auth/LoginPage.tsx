@@ -3,10 +3,11 @@ import { useLocation, useNavigate } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { hostSteps, MAC_APP_CONNECT, MAC_PHONE_LINK, PAIR_WAYS, useHost } from '../../lib/hostWords.ts'
 import { HttpError } from '../../lib/http.ts'
+import { useStripRoom } from '../../lib/macInfo.ts'
 import { getShell, inShell } from '../../lib/native/shell.ts'
 import { useStorage } from '../../lib/storageContext.tsx'
-import { resetStockTheme } from '../../lib/theme.ts'
 import { countUnsent, discardUnsent } from '../../lib/unsent.ts'
+import { cn } from '../../ui/cn.ts'
 import { Button } from '../../ui/index.ts'
 import { Link } from '../../ui/link.tsx'
 import { Mascot } from '../../ui/Mascot.tsx'
@@ -15,6 +16,8 @@ import { HELP_PATH } from '../help/path.ts'
 import { signInWithPasskey } from './passkeys.ts'
 import { pendingWipe, retryPendingWipe } from './session.ts'
 import { useLeaveIfPaired } from './stillPaired.ts'
+
+const CONNECT_LINK = 'First time on this device? Connect it'
 
 export function LoginPage() {
   const nav = useNavigate()
@@ -58,6 +61,7 @@ export function LoginPage() {
   // The iPhone shell cannot do passkeys in its web view: it signs in with a setup code from the Mac (WP-N0).
   const shell = inShell()
   const macApp = getShell() !== null
+  const stripRoom = useStripRoom()
   const from = (loc.state as { from?: string } | null)?.from ?? '/'
   const target = from.startsWith('/') && !from.startsWith('//') ? from : '/'
   // Another tab may have finished pairing while this one sat here: a signed-in, paired browser has no business signing in.
@@ -76,14 +80,14 @@ export function LoginPage() {
           ? 'Sign-in was cancelled.'
           : body?.error === 'device_proof_required' || body?.error === 'device_proof_invalid'
             ? hostSteps(host).loginProof
-            : "Couldn't sign in with a passkey.",
+            : `Couldn't sign in. If this is your first time on this device, press "${CONNECT_LINK}" below.`,
       )
     } finally {
       setBusy(false)
     }
   }
   return (
-    <main className="grid min-h-dvh place-items-center bg-bg p-4">
+    <main className={cn('grid min-h-dvh place-items-center bg-bg p-4', stripRoom)}>
       <div className="flex w-full max-w-[420px] flex-col items-center gap-4 incised rounded-card bg-surface p-7 text-center">
         <Mascot state={error ? 'worried' : 'pleased'} size={112} name={agent} decorative />
         <h1 className="m-0 text-2xl">
@@ -108,7 +112,7 @@ export function LoginPage() {
           </>
         ) : (
           <Button className="w-full" onClick={() => void go()} disabled={busy}>
-            Sign in with passkey
+            Sign in
           </Button>
         )}
         {wipeFailed && (
@@ -144,19 +148,12 @@ export function LoginPage() {
         )}
         {!shell && (
           <Link to="/enroll" className="inline-flex min-h-11 items-center px-2 text-sm text-text-2 underline">
-            Set up a new device
+            {CONNECT_LINK}
           </Link>
         )}
         <Link to={HELP_PATH} className="inline-flex min-h-11 items-center px-2 text-sm text-text-2 underline">
           Help
         </Link>
-        <button
-          type="button"
-          onClick={resetStockTheme}
-          className="inline-flex min-h-11 items-center px-2 text-sm text-text-2 underline"
-        >
-          Reset theme
-        </button>
       </div>
     </main>
   )

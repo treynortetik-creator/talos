@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import Security
 import TalosRelayCore
+import TalosShareCore
 import XCTest
 @testable import TalosPushCore
 
@@ -38,6 +39,45 @@ final class NativeKeyStoreTests: XCTestCase {
         XCTAssertEqual(first.actPub, second.actPub)
         XCTAssertNotNil(NativeKeyStore.encKey(keyId: keyA))
         XCTAssertNotNil(NativeKeyStore.actKey(keyId: keyA))
+    }
+
+    /// The share token, in the simulator's own Keychain with made-up tokens: an old single token moves to its pairing, the extension's
+    /// query finds it there, a second pairing never sees it, and a move cut off halfway loses nothing.
+    func testAnOldShareTokenMovesToItsPairingAndNoOtherPairingSeesIt() throws {
+        func token(_ c: Character) -> Data {
+            StoredShareToken.encode(secret: "talos_share_" + String(repeating: c, count: 43), scopes: ["text"])!
+        }
+        // The same query the share extension makes.
+        func raw(_ keyId: String?) -> Data? {
+            let q: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: "app.talos.share",
+                                      kSecAttrAccount: keyId.map { "token.\($0)" } ?? "token",
+                                      kSecAttrAccessGroup: KeychainTokenStore.group() as Any, kSecReturnData: true]
+            var out: CFTypeRef?
+            return SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess ? out as? Data : nil
+        }
+        defer { for id in [keyA, keyB, nil] as [String?] { try? KeychainTokenStore.clear(keyId: id) } }
+        let old = token("a"), other = token("b")
+        try KeychainTokenStore.save(old, keyId: nil)
+        KeychainTokenStore.adoptUnnamed(keyId: keyA)
+        XCTAssertEqual(raw(keyA), old)
+        XCTAssertNil(raw(nil), "nothing is left under the old name")
+        XCTAssertNotNil(KeychainTokenStore.load(keyId: keyA))
+        XCTAssertNil(KeychainTokenStore.load(keyId: keyB))
+        XCTAssertNil(raw(keyB))
+        // Cut off after the copy and before the old one was deleted: the next launch finishes it, and the token stays.
+        try KeychainTokenStore.save(old, keyId: nil)
+        KeychainTokenStore.adoptUnnamed(keyId: keyA)
+        XCTAssertEqual(raw(keyA), old)
+        XCTAssertNil(raw(nil))
+        // A token the pairing already has is never written over.
+        try KeychainTokenStore.save(other, keyId: keyB)
+        try KeychainTokenStore.save(old, keyId: nil)
+        KeychainTokenStore.adoptUnnamed(keyId: keyB)
+        XCTAssertEqual(raw(keyB), other)
+        // A removed pairing's token goes, a listed one's stays.
+        KeychainTokenStore.removeTokens(exceptKeyIds: [keyA])
+        XCTAssertNil(raw(keyB))
+        XCTAssertEqual(raw(keyA), old)
     }
 
     func testAGrantThatNamesOtherKeysIsNotKept() throws {

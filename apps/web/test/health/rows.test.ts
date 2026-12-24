@@ -6,25 +6,12 @@ import { statusOf } from './status.ts'
 
 const quiet = (on: boolean) => on
 
-describe('healthRows', () => {
-  it('bridge offline is amber, red after 12 h', () => {
-    const base = statusOf({
-      bridge: { online: false, last_seen: '2026-10-29T19:00:00.000Z', down_since: '2026-10-29T19:00:00.000Z' },
-    })
-    expect(healthRows(base, { scheduler: undefined }).find((x) => x.id === 'bridge')?.tone).toBe('warn')
-    const old = statusOf({
-      bridge: { online: false, last_seen: '2026-10-29T07:00:00.000Z', down_since: '2026-10-29T07:00:00.000Z' },
-    })
-    expect(healthRows(old, { scheduler: undefined }).find((x) => x.id === 'bridge')?.tone).toBe('bad')
-  })
-})
-
 describe('bannerFor', () => {
   it('mod_quiet always; bridge_offline only outside the quiet window', () => {
     expect(bannerFor(statusOf({ mac_problems: ['mod_quiet'] }), quiet(true))).toEqual({
       kind: 'mod_quiet',
-      text: 'Your mod stopped reporting.',
-      next: expect.stringContaining('Talos mod'),
+      text: 'Your agent may have stopped.',
+      next: expect.stringContaining('Restart my agent'),
     })
     expect(bannerFor(statusOf({ mac_problems: ['bridge_offline'] }), quiet(true))).toBeNull()
     expect(bannerFor(statusOf({ mac_problems: ['bridge_offline'] }), quiet(false))?.kind).toBe('bridge_offline')
@@ -49,6 +36,17 @@ describe('Mac disk row (D11)', () => {
       detail: expect.stringContaining('nearly full'),
     })
     expect(row(withFree(0))).toMatchObject({ tone: 'bad', detail: 'nearly full · 0 MB free' })
+  })
+})
+
+describe('the server row (#2327)', () => {
+  const row = (s: ReturnType<typeof statusOf>) => healthRows(s, { scheduler: undefined }).find((x) => x.id === 'relay')
+
+  it('nearly full: red, and it says what to do; otherwise only since when it runs', () => {
+    const full = row(statusOf({ relay_problems: ['storage_full'] }))
+    expect(full).toMatchObject({ tone: 'bad', detail: expect.stringContaining('Make its storage bigger') })
+    expect(full?.detail).toContain('up since')
+    expect(row(statusOf())).toMatchObject({ tone: 'ok', detail: expect.stringMatching(/^up since/) })
   })
 })
 

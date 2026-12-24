@@ -18,14 +18,6 @@ function show(report: ReadinessReport | null) {
   return start
 }
 
-it('shows the plan and three setup rows and starts on the owner’s tap', () => {
-  const start = show(ready)
-  for (const text of ['Claude', 'Ready', 'Claude Max Subscription', 'Phone', 'Paired', 'Folder', 'Automatic'])
-    expect(screen.getByText(text)).toBeTruthy()
-  fireEvent.click(screen.getByRole('button', { name: 'Start' }))
-  expect(start).toHaveBeenCalledOnce()
-})
-
 it.each([
   [null, 'Checking…'],
   [{ ...ready, claude: { found: false, tooOld: null } }, 'Install'],

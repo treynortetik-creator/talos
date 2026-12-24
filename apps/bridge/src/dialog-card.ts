@@ -899,7 +899,7 @@ export class DialogCards {
 
   /**
    * A dialog card nobody answered in time (CardExpiry calls this after it sent `expired`). The thread line the Mac used to post
-   * ("open this thread in Terminals on the Mac") is NOT posted at once: a Mac that offers a question again when its time is up
+   * (how to answer at the Mac) is NOT posted at once: a Mac that offers a question again when its time is up
    * replaces the dialog's id within moments, and a fresh card follows, so the line would be false. It is posted REOFFER_GRACE_MS
    * later, and only if that very dialog id is still on the pane (an older Mac never offers again; the id stays). AT MOST ONE per
    * dialog (the record is marked before the post, and a post that fails is logged, not retried); the worker is never stopped.

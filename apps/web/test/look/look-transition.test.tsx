@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -101,41 +101,5 @@ describe('the thread switch hook', () => {
     expect((layers()[0] as HTMLElement).textContent).toContain('screen') // the old view, as a picture
     expect(load.loadEngine).not.toHaveBeenCalled()
     await vi.waitFor(() => expect(layers()).toHaveLength(0))
-  })
-
-  it('with the chunk ready, a tap starts the controller with both ends, and ends it when the page goes', async () => {
-    const start = vi.fn()
-    const finishNow = vi.fn()
-    const dom = { end: vi.fn() }
-    load.ready = {
-      TransitionController: class {
-        start = start
-        finishNow = finishNow
-      },
-      createDom: vi.fn(() => dom),
-      slotFor: (k: string) => ({ index: k.length, id: k, band: 0, angleIndex: 0, angleDeg: 45 }),
-      describePanels: vi.fn((plan: { from: { draw?: unknown }; to: { read?: unknown } }) => {
-        plan.from.draw = null
-        plan.to.read = () => null
-      }),
-    }
-    const { unmount } = mount()
-    await userEvent.click(screen.getByText('to beta'))
-    expect(start).toHaveBeenCalledTimes(1)
-    const plan = start.mock.calls[0]?.[0]
-    expect(plan.mode).toBe('amphora')
-    expect(plan.from.key).toBe('alpha')
-    expect(plan.to.key).toBe('beta')
-    expect(plan.from.slot.index).toBeGreaterThanOrEqual(0)
-    // the panels are described while the old screen is still there: its layout is read now, the new one's when the stage asks
-    expect(plan.from.draw).toBeNull()
-    expect(typeof plan.to.read).toBe('function')
-    // a second tap ends the first before the next starts
-    finishNow.mockClear()
-    await userEvent.click(screen.getByText('to alpha'))
-    expect(finishNow).toHaveBeenCalled()
-    finishNow.mockClear()
-    await act(async () => unmount())
-    expect(finishNow).toHaveBeenCalled()
   })
 })

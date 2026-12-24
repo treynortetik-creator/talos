@@ -29,7 +29,7 @@ it.each<[string, unknown, string]>([
   ['too large', new HttpError(413), 'Too big to send'],
   ['a refused type', new HttpError(415), "this file type isn't supported"],
   ['signed out', new HttpError(401, undefined, { error: 'unauthorized' }), 'you were signed out'],
-  ['a server error with no reason', new HttpError(502), 'server error 502'],
+  ['a server error with no reason', new HttpError(502), 'the server had a problem'],
   [
     'the client itself',
     new TalosClientError('too_large', 'Too big to send (max 50 MB).'),

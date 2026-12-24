@@ -26,4 +26,10 @@ enum SharedRelayOrigin {
             store: store, buildTimeURL: allowsBuildTimeFallback ? CompiledRelay.url(bundle: bundle) : nil,
             allowBuildTime: allowsBuildTimeFallback)
     }
+
+    /// The paired Macs, or nil when the list cannot be read.
+    static func pairings(bundle: Bundle = .main) -> [RelayProfile]? {
+        let store = KeychainTokenStore.group(in: bundle).map { RelayStore(backing: SystemKeychain(accessGroup: $0)) }
+        return try? store?.list()
+    }
 }

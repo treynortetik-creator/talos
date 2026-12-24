@@ -30,10 +30,10 @@ public enum SignInHelp {
 
   /// What the sign-in pane says when the command ended, or nil to leave its message alone: a run that showed a link says
   /// done, two different links keep their own message, and only a run that showed nothing is "ended before a link".
-  public static func exitMessage(sent: Bool, ambiguous: Bool, command: String) -> String? {
+  public static func exitMessage(sent: Bool, ambiguous: Bool) -> String? {
     if sent { return "Done. If the Talos window shows This device is ready, you're signed in." }
     if ambiguous { return nil }
-    return fallback(command: command, why: "The sign-in command ended before it showed a link.")
+    return noCode
   }
 
   /// What the sign-in panel offers right now. The button appears only when the page itself said the owner is signed out
@@ -54,13 +54,13 @@ public enum SignInHelp {
   /// Connecting this Mac needs the agent running (it is what pins the new device). Said BEFORE any words are shown, with one button.
   public static let noAgentTitle = "Talos isn't running on this Mac yet"
   public static let noAgentBody = "Connecting this Mac needs Talos running. Start it, then connect. Nothing was shown or sent."
+  public static let signedOutTitle = "Claude isn't signed in"
+  public static let signedOutBody = "Sign in to Claude, then connect. Nothing was shown or sent."
   public static let startTalos = "Start Talos"
   public static let tryAgain = "Try again"
   public static let startingTitle = "Talos is still starting"
   public static let startingBody = "Wait a moment, then try again. Nothing was shown or sent."
 
-  /// When the button could not start the command.
-  public static func fallback(command: String, why: String) -> String {
-    "\(why) You can run it yourself instead: \(command)"
-  }
+  /// No code came, whatever the reason. The command to run by hand stays in Advanced, and what the program said is behind Show details.
+  public static let noCode = "Talos couldn\u{2019}t make a code. Press Make a new code."
 }

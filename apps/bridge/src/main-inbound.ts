@@ -10,6 +10,7 @@ import { redelivered } from './main-resend.ts'
 import { MAIN_SWITCH_TOLD_FILE, mainSwitchState, raiseMainWake } from './main-wake.ts'
 import type { Notification } from './notify.ts'
 import { notePeerTaint } from './peer/service.ts'
+import { askIfArrived, ownerDecides, settled } from './router/handover-retry.ts'
 import { readSmallFile } from './small-file.ts'
 import { BridgeStopping } from './stopping.ts'
 import { isMacAppHome } from './supervisor/main-config.ts'
@@ -32,6 +33,8 @@ function prepare(db: Database, now = Date.now()) {
     }
     if (!fields.some((f) => f.name === 'batch_id')) db.run('ALTER TABLE main_inbound ADD COLUMN batch_id TEXT')
     if (!fields.some((f) => f.name === 'was_claimed')) db.run('ALTER TABLE main_inbound ADD COLUMN was_claimed INTEGER')
+    // which SDK session a row was handed to; null when it was none, or unknown
+    if (!fields.some((f) => f.name === 'handed_to')) db.run('ALTER TABLE main_inbound ADD COLUMN handed_to TEXT')
     db.run('CREATE INDEX IF NOT EXISTS main_inbound_owner_at ON main_inbound(owner_at) WHERE owner_at IS NOT NULL')
   }).immediate()
   prepared.add(db)
@@ -92,7 +95,20 @@ export function queueMainInbound(db: Database, home: string, n: Notification, no
     raiseMainWake(home)
   }).immediate()
 }
-export function claimMainInbound(db: Database, acknowledged?: string) {
+/** The owner's rows that a session may have had and no read may hand out: the owner is asked, and until then they stay. */
+function held(db: Database) {
+  return db
+    .query<{ id: number; notification: string }, []>(
+      'SELECT id,notification FROM main_inbound WHERE batch_id IS NULL AND was_claimed IS NOT NULL ORDER BY id',
+    )
+    .all()
+    .flatMap((r) => {
+      const n = decodeNotification(r.notification)
+      return n && ownerDecides(n) ? [{ id: r.id, n }] : []
+    })
+}
+/** `session` names the Main session that reads (it outlives the bridge, not a restart of Main); without it nothing is held for that. */
+export function claimMainInbound(db: Database, acknowledged?: string, session?: string) {
   prepare(db)
   return db
     .transaction(() => {
@@ -101,10 +117,28 @@ export function claimMainInbound(db: Database, acknowledged?: string) {
         db.query(
           'DELETE FROM main_inbound WHERE batch_id IS NOT NULL AND id <= (SELECT MAX(id) FROM main_inbound WHERE batch_id=?)',
         ).run(acknowledged)
-      db.query('UPDATE main_inbound SET batch_id=? WHERE batch_id IS NULL').run(randomUUID())
+      // After the acknowledgement: a resumed conversation can still confirm what it was handed before the restart.
+      const earlier = session
+        ? db
+            .query<{ id: number; notification: string }, [string]>(
+              'SELECT id,notification FROM main_inbound WHERE batch_id IS NOT NULL AND handed_to<>?',
+            )
+            .all(session)
+        : []
+      for (const row of earlier) {
+        const n = decodeNotification(row.notification)
+        if (n && ownerDecides(n))
+          db.query('UPDATE main_inbound SET batch_id=NULL, was_claimed=1 WHERE id=?').run(row.id)
+      }
+      db.query(
+        'UPDATE main_inbound SET batch_id=?, handed_to=? WHERE batch_id IS NULL AND id NOT IN (SELECT value FROM json_each(?))',
+      ).run(randomUUID(), session ?? null, JSON.stringify(held(db).map((r) => r.id)))
+      // a row from before this column, handed out again just now: from here it is this session's
+      if (session)
+        db.query('UPDATE main_inbound SET handed_to=? WHERE handed_to IS NULL AND batch_id IS NOT NULL').run(session)
       const rows = db
         .query<{ id: number; notification: string; batch_id: string }, []>(
-          'SELECT id,notification,batch_id FROM main_inbound ORDER BY id',
+          'SELECT id,notification,batch_id FROM main_inbound WHERE batch_id IS NOT NULL ORDER BY id',
         )
         .all()
       const messages = rows.map((row) => ({
@@ -198,8 +232,20 @@ export async function deliverMain(ctx: BridgeContext, emit: MainEmitter | undefi
   return emit ? emit(n, replay) : false
 }
 
+const removeRow = (db: Database, id: number) => db.query('DELETE FROM main_inbound WHERE id=?').run(id)
+/** A row the owner decides about goes: silently when Main surely got it, else once the question is queued. */
+function decide(ctx: BridgeContext, row: number, n: Notification) {
+  if (settled(ctx, n)) removeRow(ctx.store.db, row)
+  // not waited for: the relay may be away, and the next message must not wait
+  else void askIfArrived(ctx, n, n.meta.thread_id, () => void removeRow(ctx.store.db, row))
+}
+/** After a read by SDK Main: what it was not handed because an earlier session or a pane may have had it. */
+export function askAboutHeld(ctx: BridgeContext) {
+  for (const { id, n } of held(ctx.store.db)) decide(ctx, id, n)
+}
+
 /** An SDK bridge can exit with unread messages while Main changes back to a pane.
- * The pane takes over outstanding claims once the switch finishes and keeps each row until the channel accepts it. */
+ * The pane takes over once the switch finishes: what no session was handed is delivered, and what one was handed is the owner's to decide. */
 const paneRecovered = new WeakSet<Database>()
 const replaying = new WeakSet<Database>()
 export async function replayMainInbound(ctx: BridgeContext, emit?: MainEmitter) {
@@ -251,15 +297,26 @@ async function replay(ctx: BridgeContext, emit: MainEmitter) {
       )
       continue
     }
+    if (row.was_claimed && ownerDecides(message)) {
+      decide(ctx, row.id, message)
+      continue
+    }
     const notice = row.was_claimed
       ? redelivered({ ...message, meta: { ...message.meta, delivery_id: String(row.id) } }, 'handoff')
       : message
+    // marked while it is on its way: a crash in between leaves it as one Main may have
+    const mark = (claimed: number | null) =>
+      db.query('UPDATE main_inbound SET was_claimed=? WHERE id=?').run(claimed, row.id)
+    let delivered = false
     handing.add(row.id)
     try {
-      if (!(await deliverMain(ctx, emit, notice, true))) return
-      db.query('DELETE FROM main_inbound WHERE id=?').run(row.id)
+      mark(1)
+      delivered = await deliverMain(ctx, emit, notice, true)
+      if (!delivered) return
+      removeRow(db, row.id)
     } finally {
       handing.delete(row.id)
+      if (!delivered) mark(row.was_claimed)
     }
   }
 }

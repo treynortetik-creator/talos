@@ -136,6 +136,7 @@ export function ComposerToolbar(p: {
         onKeyDown={p.onKeyDown}
         onPaste={p.onPaste}
         placeholder={p.placeholder ?? 'Message'}
+        data-private-placeholder // the Mac's name may be in it: a bug picture leaves it out
         aria-label="Message"
         {...(picker.open && picker.items.length > 0
           ? { 'aria-controls': 'slash-list', 'aria-activedescendant': picker.items[picker.active]?.id }

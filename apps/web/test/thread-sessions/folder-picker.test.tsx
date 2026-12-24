@@ -100,7 +100,7 @@ const patches = (c: FakeClient) => c.sent.filter((f) => f.type === 'config.patch
 describe('the field shows the real folder', () => {
   it('unset: names the agent folder by its real path, with ~ for home, and not the old placeholder', async () => {
     await mount()
-    await waitFor(() => expect(screen.getByTestId('folder-current').textContent).toContain('~/agents/main'))
+    await waitFor(() => expect(screen.getByTestId('folder-current').textContent).toContain('agent folder'))
     expect(screen.getByTestId('folder-current').textContent).toMatch(/agent folder/i)
     expect(document.body.textContent).not.toContain('The agent folder')
     expect(screen.queryByPlaceholderText('The agent folder')).toBeNull()
@@ -108,7 +108,7 @@ describe('the field shows the real folder', () => {
 
   it('typing ~/… works and is saved as the full path', async () => {
     const c = await mount()
-    await waitFor(() => expect(screen.getByTestId('folder-current').textContent).toContain('~/agents/main'))
+    await waitFor(() => expect(screen.getByTestId('folder-current').textContent).toContain('agent folder'))
     const input = screen.getByLabelText('Folder')
     await userEvent.type(input, '~/Documents{Enter}')
     await waitFor(() => expect(savedCwd(c)).toBe(`${HOME}/Documents`))
@@ -141,7 +141,7 @@ describe('Choose… opens the browser', () => {
     expect(p.patch.threads.find((t) => t.id === 'trip')?.session_opts?.cwd).toBe(`${HOME}/Projects/alpha`)
     await waitFor(() => expect(savedCwd(c)).toBe(`${HOME}/Projects/alpha`))
     await waitFor(() => expect(screen.queryByTestId('folder-browser')).toBeNull())
-    expect(screen.getByTestId('folder-current').textContent).toContain('~/Projects/alpha')
+    expect(screen.getByTestId('folder-current').textContent).toContain('"alpha" folder')
   })
 
   it('the Mac says no: the browser says so in the Mac’s words and nothing is saved', async () => {

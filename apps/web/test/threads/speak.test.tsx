@@ -3,12 +3,12 @@
 // ids only, it never talks over Drive or another clip, it says so when the browser refuses sound, a late file does
 // not start playing after the owner was told it failed, and sign-out stops it. The audio element is a stub (no sound anywhere);
 // the fake client is the in-memory one with a scripted Mac behind `speak`.
-import { type AttachmentRefT, type MessageT, newId } from '@talos-app/protocol'
+import { type AttachmentRefT, type MessageT, newId, SPEAK_PARTIAL_POLL_MS } from '@talos-app/protocol'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { clearLocalData } from '../../src/features/auth/session.ts'
-import { __resetAudioForTests, getAudioState } from '../../src/features/threads/audioPlayer.ts'
+import { __resetAudioForTests, audioElement, getAudioState } from '../../src/features/threads/audioPlayer.ts'
 import { MessageView } from '../../src/features/threads/MessageView.tsx'
 import { NOW_PLAYING_TITLE, READY_HINT, resetSpeak, speakKey, speakView } from '../../src/features/threads/speak.ts'
 import { ClientProvider, type TalosClient, TalosClientError } from '../../src/lib/client.ts'
@@ -111,7 +111,9 @@ beforeEach(() => {
     plays++
     going.add(this)
     this.dispatchEvent(new Event('play'))
-    return playImpl()
+    const answer = playImpl()
+    if (going.has(this)) this.dispatchEvent(new Event('playing'))
+    return answer
   })
   vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(function (this: HTMLMediaElement) {
     going.delete(this)
@@ -173,6 +175,32 @@ describe('a tap', () => {
     expect(loaded.item?.title).toBe(NOW_PLAYING_TITLE)
     expect(JSON.stringify(loaded.item)).not.toContain(SECRET)
     expect(JSON.stringify(loaded.item)).not.toContain('deploy')
+  })
+
+  // the owner's iPhone: the voice was made, iOS took the first start back before a sound, and the button said Resume
+  it('is enough when iOS pauses the start before any sound: loading until it sounds, a tap meanwhile stops it for good', async () => {
+    const takenBack = async () => audioElement().pause()
+    for (const stopped of [false, true]) {
+      const r = rig([
+        { state: 'working', waitS: 30 },
+        { state: 'ready', media: ref() },
+      ])
+      mount(r.client, agentMsg())
+      plays = 0
+      playImpl = takenBack
+      await tap()
+      expect(listen().getAttribute('data-state')).toBe('loading')
+      await tick(600)
+      expect(plays).toBe(1)
+      expect(listen().getAttribute('data-state')).toBe('loading')
+      if (stopped) await tap()
+      playImpl = () => Promise.resolve()
+      await tick(5000)
+      expect(plays).toBe(stopped ? 1 : 2)
+      expect(listen().getAttribute('data-state')).toBe(stopped ? 'paused' : 'playing')
+      cleanup()
+      __resetAudioForTests()
+    }
   })
 
   it('a failure from the Mac, a refusal and an unknown answer all show words, never silence', async () => {
@@ -260,5 +288,88 @@ describe('sign-out reaches a tap that is still waiting', () => {
     expect(plays).toBe(0)
     expect(getAudioState().item).toBeNull()
     expect(r.calls).toHaveLength(2) // no further asks
+  })
+})
+
+// A long message in pieces: the first piece plays as soon as the Mac lists it, the next ones are added to the same player item and
+// played back to back in the SAME <audio> element, the player waits (loading) at the end of what is made and goes on by itself.
+const piece = (seconds: number): AttachmentRefT => ({ ...ref(), duration_ms: seconds * 1000 }) as AttachmentRefT
+const partial = (parts: AttachmentRefT[]): SpeakAnswer => ({ state: 'partial', parts, waitS: 600 })
+const ready = (parts: AttachmentRefT[]): SpeakAnswer => ({ state: 'ready', media: ref(), parts })
+const srcOf = () => audioElement().getAttribute('src') ?? ''
+/** The element plays its piece to the end (the browser's pause, then ended). */
+const end = () =>
+  act(() => {
+    audioElement().pause()
+    audioElement().dispatchEvent(new Event('ended'))
+  })
+
+describe('a long message plays piece after piece in one element', () => {
+  it('plays the first piece at once, asks again soon while partial, and goes on to each new piece in order', async () => {
+    const [p1, p2, p3] = [piece(4), piece(5), piece(6)]
+    const m = agentMsg()
+    const r = rig([partial([p1]), partial([p1, p2]), ready([p1, p2, p3])])
+    mount(r.client, m)
+    const el = audioElement()
+    await tap()
+    expect(plays).toBe(1)
+    expect(srcOf()).toContain((p1 as AttachmentRefT).media_id)
+    expect(listen().getAttribute('data-state')).toBe('playing')
+    // the next ask comes after the partial wait, not the usual 1.5 s
+    await tick(SPEAK_PARTIAL_POLL_MS - 1)
+    expect(r.calls).toHaveLength(1)
+    await tick(1)
+    expect(r.calls).toHaveLength(2)
+    expect(getAudioState().item?.parts?.map((p) => p.mediaId)).toEqual([p1, p2].map((p) => p.media_id))
+    expect(getAudioState().duration).toBe(9) // what is known so far
+    await end()
+    expect(audioElement()).toBe(el) // the same element (iOS lets it go on without a tap)
+    expect(srcOf()).toContain(p2.media_id)
+    expect(plays).toBe(2)
+    await tick(SPEAK_PARTIAL_POLL_MS)
+    expect(r.calls).toHaveLength(3)
+    expect(getAudioState().item?.partsDone).toBe(true)
+    expect(getAudioState().duration).toBe(15) // the whole length, fixed once done
+    await end()
+    expect(srcOf()).toContain(p3.media_id)
+    await end()
+    expect(getAudioState().item).toBeNull() // heard to the end
+    expect(plays).toBe(3)
+    await tick(5000)
+    expect(r.calls).toHaveLength(3) // done: no more asking
+  })
+
+  it('at the end of what is made it waits (loading), then goes on by itself when the next piece comes', async () => {
+    const [p1, p2] = [piece(4), piece(4)]
+    const r = rig([partial([p1]), partial([p1]), ready([p1, p2])])
+    mount(r.client, agentMsg())
+    await tap()
+    await end() // piece 1 heard before piece 2 exists
+    const st = getAudioState()
+    expect(st.buffering).toBe(true)
+    expect(st.playing).toBe(true) // still wanted: the button offers Pause, not Listen
+    expect(listen().getAttribute('data-state')).toBe('playing')
+    expect(plays).toBe(1)
+    await tick(SPEAK_PARTIAL_POLL_MS) // partial [p1] again: still waiting
+    expect(plays).toBe(1)
+    await tick(SPEAK_PARTIAL_POLL_MS) // ready with p2
+    expect(srcOf()).toContain(p2.media_id)
+    expect(plays).toBe(2)
+    expect(getAudioState().buffering).toBe(false)
+  })
+
+  it('a failure after the first piece: what was made plays out and the owner is told the rest is not coming', async () => {
+    const p1 = piece(4)
+    const r = rig([
+      partial([p1]),
+      { state: 'failed', reason: 'tts_failed', message: "Your Mac couldn't make the audio." },
+    ])
+    mount(r.client, agentMsg())
+    await tap()
+    await tick(SPEAK_PARTIAL_POLL_MS)
+    expect(screen.getByRole('alert').textContent).toContain('Only the start of the message was read')
+    expect(srcOf()).toContain(p1.media_id) // still playing what was made
+    await end()
+    expect(getAudioState().item).toBeNull() // nothing to wait for: it ends, never sits loading
   })
 })

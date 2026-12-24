@@ -30,7 +30,8 @@ const isHeavyModule = (id: string) => HEAVY_MODULES.some((m) => m.test(id.replac
 /** Files that are not chunks and that no start needs, by path in dist. */
 const DENY_PATHS = [
   /\.bcmap$/,
-  /^brand\/mascot\//,
+  // the worried still is on the "You're offline" page, where nothing can be fetched any more: it stays
+  /^brand\/mascot\/(?!talos-worried\.png$)/,
   /^brand\/mascot-pleased-512\.png$/,
   // read by the browser when the app is installed, never by the app (talos-icon-512.png is on the launch screen: it stays)
   /^brand\/[^/]+\/talos-icon-maskable-512\.png$/,

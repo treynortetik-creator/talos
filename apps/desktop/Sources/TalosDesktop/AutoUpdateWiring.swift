@@ -107,6 +107,7 @@ extension SupervisorController {
     o.auditLogPath = Self.auditPath
     o.bundledCommit = Bundle.main.object(forInfoDictionaryKey: "TalosSourceCommit") as? String
     o.applyScript = Bundle.main.path(forResource: "auto-update-apply", ofType: "sh")
+    let configPath = Self.configPath
     // `stale`: the launch catch-up's look, where a thread session's stale hold falls through (#1484)
     let lookAll: @Sendable (Double?) -> [String] = { stale in
       var why: [UpdateWaitReason] = []
@@ -120,6 +121,11 @@ extension SupervisorController {
       why += main.notQuiet
       // background work is told apart by whose pane it runs under: an Update now waits for both (Main's and a thread's, up to the same 2 hours), and only Update now anyway skips a thread's
       why += ProcTable.waitReasons(mainPane: main.pane, threadPanes: threadPanes)
+      // a person in the middle of setup: no swap under them (every look before the swap comes through here)
+      let user = NSHomeDirectory()
+      let unfinished = OnboardingMarker.isNeeded(
+        configured: FileManager.default.fileExists(atPath: configPath), pending: OnboardingMarker.isPending(home: user))
+      if SetupActivity.shared.holdsUpdate(unfinished: unfinished) { why.append(.setupInUse) }
       return why.map(\.logToken)
     }
     let looks = AutoUpdater.Hooks.looks(lookAll)

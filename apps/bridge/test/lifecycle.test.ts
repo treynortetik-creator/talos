@@ -64,6 +64,61 @@ describe('reconnect', () => {
     expect(h.relay.http.some((r) => r.path === '/bridge/post' && r.status === 200)).toBe(true)
   })
 
+  // #2222: the relay may have been put back to a backup from before the removal, where the lost phone is still signed in
+  test(
+    'nothing goes to the relay before it has taken every removal again, at each connect',
+    async () => {
+      const lost = 'd_cccccccccccccccccccc'
+      let taking = false
+      h = await startHarness({
+        startBridge: false,
+        bridge: {
+          random: () => 0,
+          fetchFn: async (url, init) =>
+            url.includes('/revoke') && !taking ? new Response('{}', { status: 503 }) : fetch(url, init),
+        },
+      })
+      const { ctx } = h.bridge
+      ctx.devices.revoke(lost, new Date().toISOString())
+      const seen = () => h.relay.frames.filter((r) => r.direction === 'from_bridge').length
+      const taken = () => h.relay.http.filter((r) => r.path === `/bridge/devices/${lost}/revoke`).length
+      h.bridge.start()
+      await h.bridge.callTool('reply', { thread_id: 'general', text: 'private' })
+      expect(ctx.store.outboxCount()).toBeGreaterThan(0)
+      await sleep(t(1500)) // past the first redial
+      expect([seen(), h.relay.http.filter((r) => r.path === '/bridge/post').length]).toEqual([0, 0])
+      taking = true
+      await waitFor(() => h.bridge.client?.connected === true && ctx.store.outboxCount() === 0, t(15_000))
+      expect(taken()).toBe(1)
+      h.relay.dropBridge()
+      await waitFor(() => taken() === 2 && h.bridge.client?.connected === true, t(15_000))
+    },
+    t(100_000),
+  )
+
+  // The socket's sign-in does not check the clock; a removal is a signed call that does.
+  test('a Mac whose clock is 10 minutes off still gets its removal taken and connects', async () => {
+    const answers: number[] = []
+    h = await startHarness({
+      startBridge: false,
+      bridge: {
+        fetchFn: async (url, init) => {
+          if (!url.includes('/revoke')) return fetch(url, init)
+          const relayNow = Date.now() + 600_000
+          const { authorization } = (init?.headers ?? {}) as Record<string, string>
+          const ts = parseBridgeAuthHeader(authorization ?? '')?.ts ?? 0
+          const status = Math.abs(relayNow / 1000 - ts) > 120 ? 401 : 200
+          answers.push(status)
+          return new Response('{"ok":true}', { status, headers: { date: new Date(relayNow).toUTCString() } })
+        },
+      },
+    })
+    h.bridge.ctx.devices.revoke('d_cccccccccccccccccccc', new Date().toISOString())
+    h.bridge.start()
+    await waitFor(() => h.bridge.client?.connected === true, t(10_000))
+    expect(answers).toEqual([401, 200])
+  })
+
   // The fake clock keeps the reconnect timer from firing, so the socket stays down for as long as the test needs.
   test('a reply written while the socket is down goes out over signed HTTP at once and is not queued', async () => {
     const clock = fakeClock(new Date().toISOString())

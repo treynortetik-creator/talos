@@ -296,13 +296,13 @@ describe('the owner taps Always allow', () => {
     // and the owner's tap granted it: the next Main launch writes it into Claude Code's settings
     expect(alwaysAllowRules(x.home, 'main')).toEqual(['Bash(git status)'])
     await waitFor(
-      () => lines(x).some((l) => l.message.text.startsWith('Always allowed in the main agent')),
+      () => lines(x).some((l) => l.message.text.startsWith('Always allowed for the main agent')),
       4000,
       'line',
     )
-    const said = lines(x).find((l) => l.message.text.startsWith('Always allowed in the main agent'))?.message.text
+    const said = lines(x).find((l) => l.message.text.startsWith('Always allowed for the main agent'))?.message.text
     expect(said).toContain(
-      'To stop: Settings → Privacy & sharing → Approvals → Always allowed (a running session keeps it until it ends).',
+      'or to stop it: Settings → Privacy & sharing → Approvals → Always allowed (a running session keeps it until it ends).',
     )
   })
 
@@ -316,7 +316,7 @@ describe('the owner taps Always allow', () => {
     await waitFor(() => stored(x)?.length === 1, 4000, 'stored')
     expect(stored(x)?.[0]?.scope).toBe('trip')
     await waitFor(
-      () => lines(x, 'trip').some((l) => l.message.text.includes('Always allowed in Trip: run `git status`')),
+      () => lines(x, 'trip').some((l) => l.message.text.includes('Always allowed for Trip: ')),
       4000,
       'line',
     )
@@ -445,13 +445,13 @@ describe('what the owner’s tap keeps, and when', () => {
     await tapAlways(x, card, secret, 'main')
     await call.result
     await waitFor(
-      () => lines(x).some((l) => l.message.text.startsWith('Always allowed in the main agent')),
+      () => lines(x).some((l) => l.message.text.startsWith('Always allowed for the main agent')),
       4000,
       'line',
     )
-    const said = lines(x).find((l) => l.message.text.startsWith('Always allowed in the main agent'))?.message.text ?? ''
-    expect(said).toContain('next start')
-    expect(said).not.toContain('hunter2xyz')
+    const said =
+      lines(x).find((l) => l.message.text.startsWith('Always allowed for the main agent'))?.message.text ?? ''
+    expect(said).not.toMatch(/hunter2xyz|curl/)
   })
 })
 

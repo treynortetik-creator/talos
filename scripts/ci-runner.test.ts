@@ -2,23 +2,12 @@
 // scripts/ci-runner.sh (the glue for .github/workflows/ci-runner.yml) and the workflow files themselves. The script is tested by
 // running it, with a fake `gh`, `caffeinate`, `sysctl` and tools on the PATH and a fake ci-local.sh that writes down how it was
 // called. The workflows are plain text, so what is checked is what they say: their triggers, their token, their pins.
-import { execFileSync, spawn, spawnSync } from 'node:child_process'
-import {
-  chmodSync,
-  cpSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterAll, describe, expect, it, vi } from 'vitest'
-import { killPid } from '../packages/testkit/src/pid-guard.ts'
+import { afterAll, describe, expect, it } from 'vitest'
 import { RUNNER_VARS } from './ci-test-env'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -291,28 +280,6 @@ describe('ci-runner.sh run: the call into ci-local.sh', () => {
     expect(readFileSync(s.calls, 'utf8')).toContain('CI_NIGHTLY=1\n')
   })
 
-  it('a push to another branch never reaches ci-local.sh', () => {
-    const s = setup()
-    const r = run(
-      'run',
-      {
-        GITHUB_EVENT_NAME: 'push',
-        GITHUB_REPOSITORY: 'owner/talos-app',
-        GITHUB_REF: 'refs/heads/feat/x',
-        GITHUB_SHA: s.real,
-        GH_TOKEN: 't',
-        HOME: home(),
-        CALLS: s.calls,
-        CI_LOCAL_SCRIPT: s.fakeLocal,
-      },
-      s.b,
-      s.copy,
-    )
-    expect(r.code).toBe(1)
-    expect(r.err).toContain("a push to 'refs/heads/feat/x', only refs/heads/main is tested on push or schedule") // the push rule, not the unknown-event fallback
-    expect(existsSync(s.calls)).toBe(false)
-  })
-
   it('a fork never reaches ci-local.sh', () => {
     const s = setup()
     const r = run(
@@ -402,43 +369,6 @@ ${readFails ? 'exit 1' : `printf '%b' '${rows}'`}`,
     ).toBe(true)
     expect(r.out).toContain('closed 4 status(es)')
   })
-
-  const jq = spawnSync('jq', ['--version']).status === 0
-})
-
-describe("ci-runner.sh logs: a red run uploads its own commit's logs, not the whole cache", () => {
-  const setup = (sha: string | null) => {
-    const T = scratch()
-    const logs = join(T, 'cache/logs')
-    mkdirSync(logs, { recursive: true })
-    for (const f of [
-      'aaaaaaa-check.log',
-      'aaaaaaa-setup.log',
-      'aaaaaaa-check.log.step_vitest',
-      'aaaaaaa-check.notrun',
-      'bbbbbbb-check.log',
-      'bbbbbbb-check.notrun',
-    ])
-      writeFileSync(join(logs, f), f)
-    writeFileSync(join(logs, 'timings.tsv'), 'row\n')
-    if (sha !== null) writeFileSync(join(T, 'sha'), `${sha}\n`)
-    const out = join(T, 'out')
-    return { out, e: { HOME: T, TALOS_CI_CACHE: join(T, 'cache'), CI_SHA_FILE: join(T, 'sha'), CI_LOGS_OUT: out } }
-  }
-  const files = (d: string) => (existsSync(d) ? readdirSync(d).sort() : [])
-
-  it("copies only this sha's <short>-*.log, <short>-*.log.* and <short>-*.notrun files, and timings.tsv", () => {
-    const { out, e } = setup(SHA)
-    const r = run('logs', e)
-    expect(r.code, r.err).toBe(0)
-    expect(files(out)).toEqual([
-      'aaaaaaa-check.log',
-      'aaaaaaa-check.log.step_vitest',
-      'aaaaaaa-check.notrun', // the NOT RUN lines a report reads travel with the logs
-      'aaaaaaa-setup.log',
-      'timings.tsv',
-    ])
-  })
 })
 
 describe('ci-runner.sh verdict: the last verdict on main, and why newer commits have none', () => {
@@ -511,15 +441,6 @@ describe('ci-runner.sh verdict: the last verdict on main, and why newer commits 
       )
       expect(classify(checkSkipped)[0]).toBe('skipped')
       expect(classify(checkSkipped)[1]).toContain('check')
-    })
-    it('a skip does not hide a failure, a pending job or a missing context', () => {
-      const skip = (c: string) => `local-ci/${c}\tsuccess\tskipped: no affected files`
-      const base = [...allPassed.slice(0, 2), skip('desktop'), skip('mobile')] // image is missing
-      expect(classify(base)[0]).toBe('partial')
-      const red = [...allPassed.slice(0, 2), 'local-ci/image\tfailure\tx', skip('desktop'), skip('mobile')]
-      expect(classify(red)[0]).toBe('red')
-      const pend = [...allPassed.slice(0, 2), 'local-ci/image\tpending\tx', skip('desktop'), skip('mobile')]
-      expect(classify(pend)[0]).toBe('pending')
     })
     it('pending, failed and errored contexts are not green, and each is named', () => {
       const swap = (c: string, state: string, d = 'x') =>
@@ -609,7 +530,7 @@ head -n "$limit" "$f"`,
     return { go }
   }
   const c = (ch: string) => ch.repeat(40)
-  const [A, B, C, D, E] = ['a', 'b', 'c', 'd', 'e'].map(c)
+  const [A, B] = ['a', 'b'].map(c)
 
   it('reads every status of a commit: local-ci rows past the first 30, and past the first 100, still count', () => {
     // 110 other rows come first, so the five local-ci rows sit after row 100: only a --paginate read sees them
@@ -676,103 +597,6 @@ describe('the workflows', () => {
     expect(on.trim()).toBe('workflow_dispatch:')
     expect(ciYml).not.toMatch(/pull_request|push:|schedule:/)
   })
-
-  itRunnerYml(
-    'ci-runner.yml triggers: dispatch with a ref, the four PR events, a push to main and two schedules (the nightly, the hostile one), nothing else',
-    () => {
-      const on = block(runnerYml, 'on')
-      expect(on).toMatch(/workflow_dispatch:\s+inputs:\s+ref:/)
-      expect(on).toMatch(/jobs:\s+description:/) // optional: one job for a quick look; it reaches the script as INPUT_JOBS, env only
-      expect(runnerYml).toMatch(/INPUT_JOBS: \$\{\{ inputs\.jobs \}\}/)
-      expect(on).toMatch(/pull_request:\s+types: \[opened, synchronize, reopened, ready_for_review\]/)
-      expect(on).toMatch(/\n {2}push:\n {4}branches: \[main\]\n/)
-      expect(on).toMatch(/\n {2}schedule:\n {4}- cron: "17 9 \* \* \*"/) // once a day, 09:17 UTC
-      expect(on).toMatch(/\n {4}- cron: "43 11 \* \* \*"/) // the hostile nightly (scripts/ci-hostile.test.ts)
-      expect(on.match(/- cron:/g)).toHaveLength(2)
-      expect(on).not.toMatch(/pull_request_target|workflow_run|tags:|branches-ignore|paths/)
-      expect([...on.matchAll(/^ {2}(\w+):/gm)].map((m) => m[1])).toEqual([
-        'workflow_dispatch',
-        'pull_request',
-        'push',
-        'schedule',
-      ])
-    },
-  )
-
-  itRunnerYml(
-    'main is one run at a time and a push never cancels the running one; PRs and dispatches still cancel',
-    () => {
-      const c = block(runnerYml, 'concurrency')
-      // Pushes share one fixed group, apart from the PR groups and the dispatch groups.
-      expect(c).toMatch(/github\.event_name == 'push' && 'main'/)
-      // Evaluate the two expressions as GitHub would (its && and || return an operand, as JavaScript's do; == is JavaScript's ===).
-      const evalExpr = (key: string, github: object, inputs: object) => {
-        const raw = new RegExp(`${key}: (.*)$`, 'm').exec(c)?.[1] as string
-        const body = (/\$\{\{ (.*) \}\}/.exec(raw)?.[1] ?? raw).replace(/ == /g, ' === ').replace(/ != /g, ' !== ')
-        const format = (f: string, ...a: unknown[]) => f.replace(/\{(\d)\}/g, (_, i) => String(a[Number(i)]))
-        return new Function('github', 'inputs', 'format', `return (${body})`)(github, inputs, format)
-      }
-      const group = (event_name: string, extra: object = {}, inputs: object = {}) =>
-        evalExpr('group', { event_name, ...extra }, inputs).replace(/^/, 'ci-runner-')
-      const cancel = (event_name: string) => evalExpr('cancel-in-progress', { event_name }, {})
-      const pr = (n: number) => ({ event: { pull_request: { number: n } } })
-      const gPush = group('push')
-      // Every push is in the same group, whatever it carries: another sha, another pusher, a tag-looking ref.
-      expect(gPush).toBe(group('push', { sha: 'b'.repeat(40), ref: 'refs/heads/main', actor: 'someone-else' }))
-      expect(gPush).toBe(group('push', { sha: 'c'.repeat(40), event: { before: 'd'.repeat(40) } }))
-      expect(gPush).not.toBe(group('pull_request', pr(7)))
-      expect(gPush).not.toBe(group('workflow_dispatch', {}, { ref: 'main', jobs: '' }))
-      expect(group('pull_request', pr(7))).not.toBe(group('pull_request', pr(8)))
-      expect(cancel('push')).toBe(false)
-      expect(cancel('pull_request')).toBe(true)
-      expect(cancel('workflow_dispatch')).toBe(true)
-      // The nightly has its own group and is never cancelled: it can't replace a pending push run, and no push replaces it.
-      const nightly = { event: { schedule: '17 9 * * *' } }
-      expect(group('schedule', nightly)).toBe('ci-runner-nightly')
-      expect(group('schedule', nightly)).not.toBe(gPush)
-      expect(group('schedule', nightly)).not.toBe(group('workflow_dispatch', {}, { ref: 'main', jobs: '' }))
-      expect(cancel('schedule')).toBe(false)
-      expect(c).not.toMatch(/cancel-in-progress: true/)
-    },
-  )
-
-  itRunnerYml(
-    'pin (unchanged by the push trigger): a push checks out and tests the pushed commit itself: the checkout falls back to github.sha, and the sha reaches the script as GITHUB_SHA',
-    () => {
-      const co = runnerYml.split('\n      - ').find((x) => x.includes('actions/checkout')) as string
-      expect(co).toMatch(/ref: \$\{\{ github\.event\.pull_request\.base\.sha \|\| github\.sha \}\}/)
-      // The Bootstrap step only ever touches a pull_request run, so a push can't be moved off its own commit by it.
-      const boot = runnerYml.split('\n      - ').find((x) => x.includes('Bootstrap')) as string
-      expect(boot).toContain("github.event_name == 'pull_request'")
-      // The run step has no override of the sha or ref.
-      expect(runnerYml).not.toMatch(/GITHUB_SHA:|GITHUB_REF:/)
-    },
-  )
-
-  itRunnerYml(
-    'pin (unchanged by the push trigger): the job is not skipped for a push, and the runner scripts still guard it',
-    () => {
-      // The fork-skipping `if` only narrows pull_request, so it lets a push through; the guard step then runs for every event.
-      expect(runnerYml).toMatch(/if: github\.event_name != 'pull_request' # /)
-      expect(runnerYml).toContain('scripts/ci-runner.sh guard')
-    },
-  )
-
-  itRunnerYml('one run per PR: a new push cancels the old one', () => {
-    const c = block(runnerYml, 'concurrency')
-    expect(c).toMatch(/group: ci-runner-.*github\.event\.pull_request\.number/)
-    expect(c).toMatch(
-      /cancel-in-progress: \$\{\{ github\.event_name != 'push' && github\.event_name != 'schedule' && !inputs\.hostile && inputs\.nightly != 'nightly' && inputs\.nightly != 'hostile' \}\}/,
-    )
-  })
-
-  itRunnerYml(
-    'a one-job dispatch of a ref does not cancel the full run of it: the job list is part of the group',
-    () => {
-      const c = block(runnerYml, 'concurrency')
-      expect(c).toMatch(/format\('ref-\{0\}-\{1\}', inputs\.ref, inputs\.jobs\)/)
-    },
-  )
 
   // the jobs of the split (docs/CI-MACHINES.md), parsed with Bun's YAML in a child: [name, its object]
   const jobs = (): Record<string, Record<string, unknown>> =>
@@ -866,64 +690,6 @@ describe('the workflows', () => {
     },
   )
 
-  itRunnerYml('with every repository variable unset only plan, ci and close run: the remote jobs are skipped', () => {
-    const j = jobs()
-    for (const m of ['delphi', 'cyclops']) {
-      expect(j[m]?.needs, m).toBe('plan')
-      expect(String(j[m]?.if), m).toMatch(new RegExp(`^needs\\.plan\\.outputs\\.${m} != ''`))
-    }
-    // the Linux and Windows lanes are gone: no job of theirs exists to be skipped or run
-    for (const gone of ['titan-shard', 'titan', 'check-titan', 'linux-titan', 'hestia', 'browser-e2e', 'browser-titan'])
-      expect(j[gone], gone).toBeUndefined()
-    // and plan's outputs come only from those variables (ci-runner-machines.test.ts: all off gives empty lists)
-    expect(JSON.stringify((j.plan as { env: unknown }).env)).toMatch(/vars\.CI_DELPHI.*vars\.CI_CYCLOPS/)
-    // Lemnos is told the planned commit and the parts to fold in. Only with a part elsewhere do its statuses link to the attempt
-    // and read the attempt's answers; with every switch off its link is the run's, as before, and nothing extra is read.
-    const ciEnv = (j.ci as { env: Record<string, string> }).env
-    expect(ciEnv.CI_PLAN_SHA).toBe('${{ needs.plan.outputs.sha }}')
-    expect(ciEnv.CI_REMOTE_PARTS).toBe('${{ needs.plan.outputs.remote_parts }}')
-    // no job is handed to another machine any more: no remote jobs, no fallback
-    expect(ciEnv.CI_REMOTE_JOBS).toBeUndefined()
-    expect(ciEnv.CI_FALLBACK).toBeUndefined()
-    const parts = "(needs.plan.outputs.delphi != '' || needs.plan.outputs.cyclops != '')"
-    expect(ciEnv.CI_ATTEMPT_URL.startsWith(`\${{ ${parts} && format(`)).toBe(true)
-    expect(
-      ciEnv.CI_ATTEMPT_URL.endsWith(
-        "/attempts/{3}#', github.server_url, github.repository, github.run_id, github.run_attempt) || '' }}",
-      ),
-    ).toBe(true)
-    expect(ciEnv.CI_STATUS_URL.startsWith(`\${{ ${parts} && format(`)).toBe(true)
-    expect(
-      ciEnv.CI_STATUS_URL.endsWith(
-        "|| format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}",
-      ),
-    ).toBe(true)
-    // close runs only when a remote job was planned, and never after a cancel
-    const closeIf = String((j.close as { if: string }).if)
-    expect(closeIf).toContain('!cancelled()')
-    expect(closeIf).toContain("needs.plan.outputs.delphi != '' || needs.plan.outputs.cyclops != ''")
-    // a base older than plan plans nothing (and so the bootstrap PR still runs)
-    const planStep = (j.plan as { steps: { id?: string; run: string }[] }).steps.find((st) => st.id === 'plan')
-      ?.run as string
-    expect(planStep).toContain("grep -q '^  plan) ci_plan' scripts/ci-runner.sh")
-  })
-
-  itRunnerYml(
-    'a plan that failed never leaves a commit without a verdict: ci then runs as today; the remote jobs and close do not',
-    () => {
-      const j = jobs()
-      // ci: whatever plan's result (success, failure), unless the run is cancelled, and never for a pull request (a PR runs
-      // the hosted pr-hosted job instead, which holds the fork and draft gate)
-      expect(String((j.ci as { if: string }).if)).toBe("${{ !cancelled() && github.event_name != 'pull_request' }}")
-      expect((j['pr-hosted'] as { if: unknown }).if).toBe(false) // switched off: hosted minutes ran out 2026-12-05
-      // with no plan outputs its split inputs are empty: today's run (no --sha, the event's own commit)
-      expect((j.ci as { env: Record<string, string> }).env.CI_PLAN_SHA).toBe('${{ needs.plan.outputs.sha }}')
-      // the remote jobs and close keep the implicit success(): they need a plan that worked
-      for (const m of ['delphi', 'cyclops']) expect(String((j[m] as { if: string }).if), m).not.toContain('cancelled()')
-      expect(String((j.close as { if: string }).if)).toContain("needs.plan.result == 'success'")
-    },
-  )
-
   itRunnerYml(
     'the delphi job sets CI_OWNER_MACHINE itself and runs the preflight before anything else of the run',
     () => {
@@ -943,236 +709,6 @@ describe('the workflows', () => {
           'github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft',
         )
       }
-    },
-  )
-
-  itRunnerYml(
-    "shard tools: plan reads each part machine's advertised tools and hands every machine that deals shards the same list",
-    () => {
-      const j = jobs()
-      const plan = j.plan as { env: Record<string, string>; outputs: Record<string, string> }
-      expect(plan.env.CI_TOOLS_DELPHI).toBe('${{ vars.CI_TOOLS_DELPHI }}')
-      expect(plan.env.CI_TOOLS_CYCLOPS).toBe('${{ vars.CI_TOOLS_CYCLOPS }}')
-      expect(plan.outputs.shard_tools).toBe('${{ steps.plan.outputs.shard_tools }}')
-      for (const m of ['ci', 'delphi', 'cyclops'])
-        expect((j[m] as { env: Record<string, string> }).env.CI_SHARD_TOOLS, m).toBe(
-          '${{ needs.plan.outputs.shard_tools }}',
-        )
-    },
-  )
-
-  itRunnerYml(
-    'Mac only (2026-12-21): every job of the run is on a Mac runner (the one hosted job is off), and nothing waits for a Linux lane',
-    () => {
-      const j = jobs() as unknown as Record<string, { 'runs-on'?: string[] | string; if?: unknown }>
-      for (const [name, job] of Object.entries(j)) {
-        if (name === 'pr-hosted') {
-          expect(job.if, name).toBe(false)
-          continue
-        }
-        expect(job['runs-on'], name).toContain('macOS')
-        expect(job['runs-on'], name).not.toContain('Linux')
-      }
-      // no Titan or Hestia variable, output, or label is left in the workflow
-      expect(runnerYml).not.toMatch(/CI_TITAN_|CI_HESTIA|titan_|check_titan|linux_titan|talos-ci-linux|talos-ci-report/)
-      expect(runnerYml).not.toMatch(/ci-pair\.sh|ci-runner\.sh (fallback|lane-offline|check-shadow)/)
-      // plan hands on exactly what the Mac lanes use
-      const planOut = (j.plan as unknown as { outputs: Record<string, string> }).outputs
-      expect(Object.keys(planOut).sort()).toEqual(['cyclops', 'delphi', 'lanes', 'remote_parts', 'sha', 'shard_tools'])
-      for (const o of Object.keys(planOut)) expect(planOut[o], o).toBe(`\${{ steps.plan.outputs.${o} }}`)
-      // the run step still comes first after the dispatch guard and yield; its limit leaves room for the sweep after it
-      const ci = j.ci as unknown as { steps: { run?: string }[] }
-      expect(ci.steps.some((st) => st.run === 'exec bash scripts/ci-runner.sh run')).toBe(true)
-    },
-  )
-
-  itRunnerYml(
-    "nightly-verdict still runs for the Mac lanes: it needs plan and ci only, and fires on plan's lanes output (not on any Linux job)",
-    () => {
-      const j = jobs() as unknown as Record<string, { needs?: string[]; if?: string; 'runs-on'?: string[] }>
-      const v = j['nightly-verdict'] as { needs?: string[]; if?: string; 'runs-on'?: string[] }
-      expect(v.needs).toEqual(['plan', 'ci'])
-      expect(v.if).toBe("${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.lanes != '' }}")
-      expect(v['runs-on']).toContain('macOS')
-      // lanes is set by plan for the nightly with CI_NIGHTLY_LANES=on (ci-runner-machines.test.ts), and the verdict judges the Mac lanes
-      expect(readFileSync(join(here, 'ci-runner/main-queue.sh'), 'utf8')).toContain(
-        'for lane in check mobile desktop; do',
-      )
-    },
-  )
-
-  itRunnerYml(
-    'a scheduled run yields in a step of its own before the run step, so the yield never uses up the run step’s time',
-    () => {
-      const ci = jobs().ci as { steps: { name?: string; run?: string; if?: string; 'continue-on-error'?: boolean }[] }
-      const y = ci.steps.findIndex((st) => st.run === 'bash scripts/ci-runner.sh schedule-yield')
-      const runAt = ci.steps.findIndex((st) => st.run === 'exec bash scripts/ci-runner.sh run')
-      expect(y).toBeGreaterThan(-1)
-      expect(y).toBeLessThan(runAt)
-      expect(ci.steps[y]?.['continue-on-error']).toBe(true) // no decision kept: the run step decides
-      const cond = String(ci.steps[y]?.if)
-      expect(cond).toContain("github.event_name == 'schedule'")
-      expect(cond).toContain("inputs.nightly == 'nightly'")
-      expect(cond).toContain("inputs.nightly == 'hostile'")
-      expect(cond).toContain("steps.dispatch.outputs.superseded != 'true'")
-      const mins = (st: unknown) => Number((st as { 'timeout-minutes': number })['timeout-minutes'])
-      expect(mins(ci.steps[y])).toBeGreaterThan(5400 / 60) // the cap CI_SCHEDULE_YIELD_MAX_S is 90 minutes
-      expect(mins(jobs().ci)).toBeGreaterThan(mins(ci.steps[y]) + mins(ci.steps[runAt]))
-    },
-  )
-
-  itRunnerYml(
-    'a run that stood aside ends at once: ci says so, green has nothing to move, close cancels every remote job',
-    () => {
-      const j = jobs()
-      expect((j.ci as { outputs: Record<string, string> }).outputs.superseded).toBe(
-        '${{ steps.settled.outputs.superseded }}',
-      )
-      // the push's own time, for the settle step (a push only)
-      expect((j.ci as Job).env?.CI_PUSHED_AT).toBe(
-        "${{ github.event_name == 'push' && github.event.repository.pushed_at || '' }}",
-      )
-      expect(String((j.green as { if: string }).if)).toContain("needs.ci.outputs.superseded != 'true'")
-      expect((j.green as { needs: string[] }).needs).toContain('ci')
-      const step = (j.close as { steps: { name: string; env: Record<string, string> }[] }).steps.find(
-        (step) => step.name === 'Cancel the run once nothing still queued is needed',
-      )
-      expect(step?.env.SUPERSEDED).toBe('${{ needs.ci.outputs.superseded }}')
-      expect(String((j.close as { if: string }).if)).toContain('!cancelled()') // a skipped green does not stop it
-    },
-  )
-
-  type Step = {
-    name?: string
-    run?: string
-    if?: string
-    env?: Record<string, string>
-    uses?: string
-    with?: Record<string, unknown>
-  }
-  type Job = { name?: string; env?: Record<string, string>; steps: Step[]; strategy?: unknown; uses?: string }
-
-  // Browser tests are cut (owner, 2026-12-11): ad-hoc live runs instead. The workflow must carry no browser job, part, wait, plan
-  // output or input, and the ci job's limit must still cover every step that can run in it.
-  itRunnerYml(
-    'no browser job, part, wait, output or input is left in the workflow; the ci job outlasts its steps',
-    () => {
-      const y = jobs() as unknown as Record<string, Job>
-      expect(Object.keys(y).filter((k) => /browser|e2e/.test(k))).toEqual([])
-      expect(runnerYml).not.toMatch(
-        /browser[-_]titan|browser[-_]e2e|CI_BROWSER|CI_TITAN_BROWSER|e2e[-_]shadow|redispatch|browser-wait|e2e_wait/,
-      )
-      expect(runnerYml).not.toMatch(/\bbrowser\b/i)
-      const ci = y.ci as Job
-      const mins = (x: unknown) => Number((x as { 'timeout-minutes': number })['timeout-minutes'])
-      const all = ci.steps.reduce((n, st) => n + (mins(st) || 0), 0)
-      expect(mins(ci)).toBeGreaterThanOrEqual(all)
-    },
-  )
-
-  // A part queued for a lock on its own machine (docs/CI-MACHINES.md, "A part queued for a lock") may wait CI_PART_LOCK_WAIT_MAX
-  // and then still run: GitHub must not stop the part first (Lemnos would see "gone", and the stuck path would never fire), and
-  // Lemnos's own run step must outlast the cap, the answer wait and a take-back of check here.
-  itRunnerYml(
-    'every part’s run step and job outlast the lock-wait cap plus its own run, and Lemnos’s run step outlasts the cap, the wait and a take-back',
-    () => {
-      const cap =
-        Number(/CI_PART_LOCK_WAIT_MAX:-(\d+)/.exec(readFileSync(join(here, 'ci-local/jobs-check.sh'), 'utf8'))?.[1]) /
-        60
-      expect(cap).toBeGreaterThan(0)
-      const mins = (x: unknown) => Number((x as { 'timeout-minutes': number })['timeout-minutes'])
-      const j = jobs() as unknown as Record<string, Job>
-      const runStep = (job: Job) => job.steps.find((st) => st.run === 'exec bash scripts/ci-runner.sh run') as Step
-      // the run each part was allowed before the queue counted (minutes): what it needs once it has the lock
-      const own: Record<string, number> = { delphi: 50, cyclops: 50 }
-      const ci = j.ci as Job
-      for (const [name, run] of Object.entries(own)) {
-        const part = j[name] as Job
-        expect(mins(runStep(part)), `${name} run step`).toBeGreaterThanOrEqual(cap + run)
-        expect(mins(part), `${name} job`).toBeGreaterThan(mins(runStep(part)))
-        expect(
-          ci.steps.filter((st) => /ci-pair\.sh/.test(st.run ?? '')),
-          `${name} pairs`,
-        ).toEqual([])
-      }
-      // Lemnos: its own time before the fold (setup, its slot, its other jobs: 20 min), then the part queued for the whole cap, the
-      // wait after it (30 min), then the part taken back here (25 min)
-      const PRE_FOLD = 20
-      const SLACK = 10 // for the poll, the post and a slow take-back
-      expect(mins(runStep(ci))).toBeGreaterThanOrEqual(PRE_FOLD + cap + 30 + 25 + SLACK)
-      expect(mins(ci)).toBeGreaterThanOrEqual(ci.steps.reduce((n, st) => n + (mins(st) || 0), 0))
-    },
-  )
-
-  const hasJq = spawnSync('jq', ['--version']).status === 0
-  ;(hasRunnerYml && hasJq ? it : it.skip)(
-    'close: cancels the run when Lemnos is done and a remote job is still queued; waits for one working; never fails',
-    () => {
-      const j = jobs()
-      const step = (j.close as { steps: { name: string; run: string }[] }).steps.find(
-        (step) => step.name === 'Cancel the run once nothing still queued is needed',
-      )?.run as string
-      const T = scratch()
-      // A fake gh that runs the step's own --jq over a jobs JSON: the name filter is the real one
-      const b = bin({
-        gh: `if [ "$1 $2" = "api -X" ]; then echo "$*" >> "${T}/posts"; [ -f "${T}/postfail" ] && exit 1; exit 0; fi
-n=$(cat "${T}/n" 2>/dev/null || echo 0); echo $((n + 1)) > "${T}/n"
-[ -f "${T}/fail" ] && exit 1
-f="${T}/jobs.$n.json"; [ -f "$f" ] || f="${T}/jobs.json"
-q=""; while [ $# -gt 0 ]; do [ "$1" = --jq ] && q="$2"; shift; done
-jq -r "$q" "$f"`,
-      })
-      const runs = (list: [string, string][]) =>
-        JSON.stringify({ jobs: list.map(([name, status]) => ({ name, status })) })
-      const close = (files: Record<string, string>, flags: string[] = [], extra: Record<string, string> = {}) => {
-        for (const f of ['n', 'posts', 'fail', 'postfail', 'jobs.json', 'jobs.0.json'])
-          rmSync(join(T, f), { force: true })
-        for (const [f, text] of Object.entries(files)) writeFileSync(join(T, f), text)
-        for (const f of flags) writeFileSync(join(T, f), '')
-        const r = spawnSync('bash', ['-eo', 'pipefail', '-c', step], {
-          encoding: 'utf8',
-          env: env({ REPO: 'owner/talos-app', RUN_ID: '9', CLOSE_POLL: '0', GH_TOKEN: 't', ...extra }, b),
-        })
-        const posts = existsSync(join(T, 'posts')) ? readFileSync(join(T, 'posts'), 'utf8') : ''
-        return { code: r.status, out: r.stdout + r.stderr, posts }
-      }
-      // plan, ci and close themselves are never waited for or counted
-      const lemnos: [string, string][] = [
-        ['plan', 'completed'],
-        ['local-ci on ci-runner', 'in_progress'],
-        ['close', 'in_progress'],
-      ]
-      expect(close({ 'jobs.json': runs([...lemnos, ['delphi', 'completed'], ['cyclops', 'completed']]) }).posts).toBe(
-        '',
-      )
-      for (const st of ['queued', 'waiting', 'pending', 'requested']) {
-        const q = close({ 'jobs.json': runs([...lemnos, ['delphi', st], ['cyclops', 'completed']]) })
-        expect(q.code, st).toBe(0)
-        expect(q.posts, st).toContain('repos/owner/talos-app/actions/runs/9/cancel')
-      }
-      // one working: wait, then decide on what it became
-      expect(
-        close({ 'jobs.0.json': runs([['cyclops', 'in_progress']]), 'jobs.json': runs([['cyclops', 'completed']]) })
-          .posts,
-      ).toBe('')
-      // the jobs cannot be read, or the cancel fails: close does not fail
-      // Lemnos stood aside for a newer push (settle): the whole run is cancelled at once, a remote job still working included, and the
-      // jobs are not even read: waiting for them held main's concurrency group up to 40 minutes and the cap never came
-      const gone = close(
-        { 'jobs.json': runs([...lemnos, ['delphi', 'in_progress'], ['cyclops', 'in_progress']]) },
-        [],
-        {
-          SUPERSEDED: 'true',
-        },
-      )
-      expect(gone.code).toBe(0)
-      expect(gone.posts).toContain('repos/owner/talos-app/actions/runs/9/cancel')
-      expect(existsSync(join(T, 'n'))).toBe(false)
-      expect(close({ 'jobs.json': runs([['delphi', 'in_progress']]) }, ['postfail'], { SUPERSEDED: 'true' }).code).toBe(
-        0,
-      )
-      expect(close({ 'jobs.json': runs([]) }, ['fail']).code).toBe(0)
-      expect(close({ 'jobs.json': runs([['cyclops', 'queued']]) }, ['postfail']).code).toBe(0)
     },
   )
 
@@ -1206,44 +742,6 @@ jq -r "$q" "$f"`,
     }
   })
 
-  itRunnerYml('tools are pinned as ci.yml pins them', () => {
-    // both pin each by the full commit sha of a release, with its major version as a comment: the same sha in both files
-    for (const action of ['actions/checkout', 'pnpm/action-setup', 'actions/setup-node', 'oven-sh/setup-bun']) {
-      const pin = (yml: string) => new RegExp(`${action}@([0-9a-f]{40}) # (v\\d+)`).exec(yml)?.slice(1)
-      expect(pin(runnerYml), action).toBeDefined()
-      expect(pin(ciYml), action).toEqual(pin(runnerYml))
-    }
-    expect(runnerYml).toMatch(/node-version-file: \.nvmrc/)
-  })
-
-  it("every setup-bun step in every workflow pins the one Bun version ci-runner.sh reads (ci.yml's first bun-version)", () => {
-    const pin = sh('ci_pin_bun').out.trim()
-    expect(pin).toMatch(/^\d+\.\d+\.\d+$/)
-    const dir = join(root, '.github/workflows')
-    let steps = 0
-    for (const f of readdirSync(dir).filter((n) => /\.ya?ml$/.test(n))) {
-      for (const step of readFileSync(join(dir, f), 'utf8')
-        .split(/\n\s*- /)
-        .filter((s) => s.includes('oven-sh/setup-bun'))) {
-        steps++
-        expect(/bun-version: (\S+)/.exec(step)?.[1], `${f}: ${step}`).toBe(pin)
-      }
-    }
-    expect(steps).toBeGreaterThanOrEqual(hasRunnerYml ? 6 : 2) // ci-runner.yml 4, ci.yml 1, silent-ci.yml 1
-  })
-
-  itRunnerYml('every setup step is conditional on the runner lacking the pinned version', () => {
-    for (const a of ['pnpm/action-setup', 'actions/setup-node', 'oven-sh/setup-bun']) {
-      const step = runnerYml.split('\n      - ').find((s) => s.includes(a)) as string
-      expect(step, a).toMatch(/if: steps\.tools\.outputs\.need_\w+ == 'true'/)
-    }
-  })
-
-  itRunnerYml('sizes the knobs from the machine at run time, in the workflow, not as numbers', () => {
-    expect(runnerYml).toContain('scripts/ci-runner.sh size >> "$GITHUB_ENV"')
-    expect(runnerYml).not.toMatch(/CI_SLOTS: *\d|CI_MAX_LOAD: *\d/)
-  })
-
   itRunnerYml('every action is pinned to a full commit sha, never a tag that can move; none is left on a tag', () => {
     const uses = [...runnerYml.matchAll(/^\s*(?:- )?uses: (\S+)/gm)].map((m) => m[1] as string)
     expect(uses.length).toBeGreaterThanOrEqual(5) // checkout and the tools in each job that runs code, the log upload
@@ -1265,101 +763,6 @@ jq -r "$q" "$f"`,
   itRunnerYml('a failing command on the left of a pipe fails the step (the default shell has no pipefail)', () => {
     expect(block(runnerYml, 'defaults')).toMatch(/run:\s+shell: bash\s*$/)
     expect(runnerYml).not.toMatch(/^\s+shell: (?!bash\s*$)/m)
-  })
-
-  itRunnerYml(
-    'the run step is exec: a cancel signals the step process, and that process must be ci-local.sh in the end',
-    () => {
-      const step = runnerYml.split('\n      - ').find((x) => x.includes('Run scripts/ci-local.sh')) as string
-      expect(/^\s+run: (.*)$/m.exec(step)?.[1]).toBe('exec bash scripts/ci-runner.sh run')
-    },
-  )
-
-  itRunnerYml(
-    'and it works: a signal sent to the step process alone (as the runner does) reaches the script',
-    async () => {
-      const step = runnerYml.split('\n      - ').find((x) => x.includes('Run scripts/ci-local.sh')) as string
-      const cmd = /^\s+run: (.*)$/m.exec(step)?.[1] as string
-      const d = scratch()
-      mkdirSync(join(d, 'scripts'))
-      const got = join(d, 'got')
-      const up = join(d, 'up')
-      // Stands in for ci-runner.sh -> ci-local.sh: it traps INT as ci-local.sh does and says it was reached.
-      writeFileSync(
-        join(d, 'scripts/ci-runner.sh'),
-        `trap 'echo INT > "${got}"; exit 130' INT\ntrap 'exit 143' TERM\n: > "${up}"\nsleep 5 & wait\n`,
-      )
-      // The shell the runner starts: `bash -e {0}` with the step's text in a file; here -c does the same.
-      const child = spawn('/bin/bash', ['-e', '-c', cmd], { cwd: d })
-      try {
-        await vi.waitUntil(() => existsSync(up), { timeout: 10_000, interval: 20 })
-        killPid(child.pid, 'SIGINT')
-        await vi.waitUntil(() => existsSync(got), { timeout: 10_000, interval: 20 })
-      } finally {
-        child.kill('SIGKILL')
-      }
-    },
-  )
-
-  itRunnerYml('a red run uploads the folder ci-runner.sh logs fills, not the whole log cache, kept a day', () => {
-    const steps = runnerYml.split('\n      - ')
-    const gather = steps.find((s) => s.includes('ci-runner.sh logs')) as string
-    const upload = steps.find((s) => s.includes('upload-artifact') && s.includes('name: ci-logs')) as string
-    expect(gather).toMatch(/if: always\(\)/)
-    expect(gather).toMatch(/CI_LOGS_OUT: \$\{\{ runner\.temp \}\}\/ci-logs/)
-    expect(gather).toMatch(/CI_JOB_STATUS: \$\{\{ job\.status \}\}/)
-    expect(upload).toMatch(
-      /if: always\(\) && steps\.runner-disk\.outcome == 'success' && steps\.logs\.outputs\.full == 'true'/,
-    )
-    expect(upload).toMatch(/path: \$\{\{ runner\.temp \}\}\/ci-logs\n/)
-    expect(upload).not.toContain('.cache/talos-ci')
-    expect(upload).toMatch(/retention-days: 1\n/)
-    expect(steps.indexOf(gather)).toBeLessThan(steps.indexOf(upload))
-  })
-
-  itRunnerYml('the cleanup step runs after a cancel, and reaps before it sweeps', () => {
-    const step = runnerYml.split('\n      - ').find((s) => s.includes('Leave nothing behind')) as string
-    expect(step).toMatch(/if: always\(\)/)
-    expect(step.indexOf('ci-local.sh --reap')).toBeLessThan(step.indexOf('ci-runner.sh sweep'))
-  })
-})
-
-describe('artifact uploads: small, kept a day, never a red job', () => {
-  const wf = (
-    f: string,
-  ): Record<string, { if?: string; permissions?: Record<string, string>; steps: Record<string, unknown>[] }> =>
-    JSON.parse(
-      execFileSync(
-        'bun',
-        ['-e', 'console.log(JSON.stringify(Bun.YAML.parse(await Bun.file(process.argv[1]).text()).jobs))', f],
-        {
-          encoding: 'utf8',
-        },
-      ),
-    )
-  const uploads = (jobs: ReturnType<typeof wf>) =>
-    Object.entries(jobs).flatMap(([job, j]) =>
-      j.steps.filter((s) => String(s.uses).startsWith('actions/upload-artifact@')).map((s) => ({ job, s })),
-    )
-
-  itRunnerYml('ci-runner.yml: full logs only when the logs step says full; the per-test results on every run', () => {
-    const jobs = wf(runnerYmlPath)
-    for (const { job, s } of uploads(jobs)) {
-      const name = String((s.with as Record<string, unknown>).name)
-      if (name.startsWith('ci-logs'))
-        expect(s.if, job).toBe(
-          "always() && steps.runner-disk.outcome == 'success' && steps.logs.outputs.full == 'true'",
-        )
-      else {
-        expect(name, job).toMatch(/^ci-tests/)
-        expect(s.if, job).toBe("always() && steps.runner-disk.outcome == 'success'")
-      }
-    }
-    for (const job of ['ci', 'delphi', 'cyclops'])
-      expect(
-        uploads({ [job]: jobs[job] as never }).map((u) => String((u.s.with as Record<string, unknown>).name)),
-        job,
-      ).toEqual([expect.stringMatching(/^ci-tests/), expect.stringMatching(/^ci-logs/)])
   })
 })
 

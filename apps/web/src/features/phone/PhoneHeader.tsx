@@ -5,6 +5,7 @@ import { useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router'
 import { useStore } from 'zustand'
 import { useTalos } from '../../lib/client.ts'
+import { openMacs, useMacName } from '../../lib/macInfo.ts'
 import { TEXT_SIZE_PERCENT, useTextSize } from '../../lib/theme.ts'
 import { cn } from '../../ui/cn.ts'
 import { IconSearch, IconThreads } from '../../ui/icons.tsx'
@@ -80,15 +81,12 @@ export function PhoneHeader({
   thread,
   state,
   statusLabel,
-  raw = false,
   searching = false,
   onSearch = () => {},
 }: {
   thread: ThreadT
   state: ThreadStatusT['state'] | undefined
   statusLabel?: string | undefined
-  /** The raw feed is on screen: it has no line that says the agent works. */
-  raw?: boolean | undefined
   /** The thread search is open over the thread; the button that opened it takes the focus back when it closes. */
   searching?: boolean | undefined
   onSearch?: (() => void) | undefined
@@ -112,11 +110,13 @@ export function PhoneHeader({
   // larger text leaves no room for the pill's word beside the name, as on the narrowest phones
   const markOnly = TEXT_SIZE_PERCENT[useTextSize()] > 100
   const headerRef = useRef<HTMLElement>(null)
+  // iPhone app with two or more Macs only: the open Mac's name under the thread's, which opens the app's list. Otherwise null.
+  const macName = useMacName()
   // The thread's own session, when it has one (Option C): a word on a pill that opens what it is doing and why.
   const sessionWords = useSessionWords(thread.id)
   // only when it has something to say: a plain idle session keeps the agent's own status (on a call, queued...)
   const session = rowShowsSession(sessionWords) ? sessionWords : null
-  const quiet = saysNothingNew(session, state, mark.word) && !(raw && state === 'working')
+  const quiet = saysNothingNew(session, state, mark.word)
   // a wait for the owner is said by the number on the menu
   const showMark = state !== 'needs_you' && !quiet
   const details = useSessionDetails(sessionWords)
@@ -141,7 +141,10 @@ export function PhoneHeader({
     <header
       ref={headerRef}
       data-testid="phone-header"
-      className="kb-hide-short frieze flex h-[calc(2.75rem+env(safe-area-inset-top))] shrink-0 items-center px-0.5 pt-[env(safe-area-inset-top)]"
+      className={cn(
+        'kb-hide-short frieze flex shrink-0 items-center px-0.5 pt-[env(safe-area-inset-top)]',
+        macName ? 'h-[calc(3.5rem+env(safe-area-inset-top))]' : 'h-[calc(2.75rem+env(safe-area-inset-top))]',
+      )}
     >
       <button
         type="button"
@@ -173,9 +176,27 @@ export function PhoneHeader({
         )}
       </button>
       <div className="flex min-w-0 flex-1 items-center gap-1 pl-0.5">
-        <h1 data-look-title className="m-0 min-w-[3.5ch] truncate font-display text-base font-semibold leading-tight">
-          {thread.name}
-        </h1>
+        <div className="flex min-w-0 flex-col">
+          <h1 data-look-title className="m-0 min-w-[3.5ch] truncate font-display text-base font-semibold leading-tight">
+            {thread.name}
+          </h1>
+          {macName && (
+            <button
+              type="button"
+              aria-haspopup="dialog"
+              aria-label={`${macName}. Your Macs`}
+              data-testid="phone-mac-name"
+              data-private // the Mac's name: a bug picture leaves it out
+              onClick={() => void openMacs().catch(() => {})}
+              className="-my-[13px] inline-flex min-h-[44px] items-center gap-1 self-start pr-3 text-sm font-medium leading-tight text-accent"
+            >
+              <span className="truncate">{macName}</span>
+              <svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true" className="shrink-0">
+                <path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+              </svg>
+            </button>
+          )}
+        </div>
         {session && !quiet ? (
           <SessionPill
             words={session}

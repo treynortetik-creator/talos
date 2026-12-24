@@ -26,5 +26,7 @@ export interface SecretClient {
   list(): Promise<SecretKeyRowT[]>
   /** A fresh private field for replacing a saved key. */
   prepare(row: Pick<SecretKeyRowT, 'agent_key' | 'name'>): Promise<SecretPrepared>
+  /** A fresh private field for a key the owner pasted in `threadId` and calls `label`. Only for a Mac and relay that take it (useSaveKey). */
+  prepareNew(threadId: string, label: string): Promise<SecretPrepared>
   remove(row: Pick<SecretKeyRowT, 'agent_key' | 'name'>): Promise<string>
 }

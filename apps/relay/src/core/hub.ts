@@ -355,7 +355,7 @@ export class Hub implements Bus {
       armSessionStopped: () => this.armSessionStopped(),
       bridgeGone: () => runHooks(this.bridgeGoneHooks, this.d.log, 'bridge-gone hook failed'),
       clearThreadLists: () => this.ephemeral.threadLists.clear(),
-      noteSupersede: (by) => this.alarms.noteSupersede(by),
+      noteSupersede: (by, quietMs) => this.alarms.noteSupersede(by, quietMs),
       noteStandby: (standby) => this.alarms.noteStandby(standby),
       setSuperseded: (on) => setBridgeSuperseded(this.d.store, on),
       sendBridge: (frame) => this.sendBridge(frame),
@@ -586,9 +586,9 @@ export class Hub implements Bus {
   }
 
   private sendApp(a: AppConn, frame: Record<string, unknown>): void {
-    const full = this.complete(frame)
+    const full = a.wideFeatures ? this.bridgeFeatures.widen(this.complete(frame)) : this.complete(frame)
     if (a.limited && !PAIRING_OUT.has(String(full.type))) return
-    a.conn.send(textFor(a, JSON.stringify(a.wideFeatures ? this.bridgeFeatures.widen(full) : full)))
+    a.conn.send(textFor(a, JSON.stringify(full)), full.type === 'history.page') // opening a thread: packed (#435)
   }
 
   /**

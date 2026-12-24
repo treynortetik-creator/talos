@@ -230,7 +230,8 @@ function sendQueuedAlert(this: ScheduleService) {
 
 /** Failures and holds the bridge has not yet reported (S3.6, S6.3). Each is reported once per cause. */
 export async function noticesFor(this: ScheduleService, snap: ScheduleSnapshotT) {
-  const cutoff = this.iso(this.now() - NOTICE_MAX_AGE_MS).slice(0, 10)
+  const cutoff = noticeCutoff(this)
+  const old: OldMiss[] = []
   for (const s of snap.schedules) {
     const r = s.last_run
     // `ds` is a run key (a date, or a slot like 2026-10-05T0945): its DATE is what ages out, never the whole string
@@ -249,7 +250,6 @@ export async function noticesFor(this: ScheduleService, snap: ScheduleSnapshotT)
       // a slot the plan's usage limit stopped (its own slot, not its day) is not one nobody was there for: an older Chronos still calls it missed once its window closes
       const limitedDay = !!r && isUsageLimitRun(r) && r.ds === slot
       if (
-        ds >= cutoff &&
         !limitedDay &&
         !keys.some((k) => this.sidecar.wasNotified(k)) &&
         !this.sidecar.wasNotified(quietMissKey(s.id, slot))
@@ -257,11 +257,43 @@ export async function noticesFor(this: ScheduleService, snap: ScheduleSnapshotT)
         // A quiet miss is marked as told, so it is not announced later, when the job is switched on or the session wakes. The
         // mark is of its slot alone: the day's key is for told misses, so a later slot the same day still gets its notice.
         if (this.quietMiss(s, snap.health, slot)) this.markAll([quietMissKey(s.id, slot)])
-        else await this.reportFailure(s, 'missed', ds, keys, slot)
+        else if (ds >= cutoff) await this.reportFailure(s, 'missed', ds, keys, slot)
+        else old.push({ name: s.name, ds, keys })
       }
     }
     if (s.today === 'held' && this.managed(snap)) await this.noticeHeld(s)
   }
+  await tellOldMisses(this, old)
+}
+
+/** The first date that is still news: a failure or miss of an earlier day gets no row of its own. */
+const noticeCutoff = (svc: ScheduleService): string => svc.iso(svc.now() - NOTICE_MAX_AGE_MS).slice(0, 10)
+
+type OldMiss = { name: string; ds: string; keys: string[] }
+const OLD_MISSES_NAMED = 5
+
+/**
+ * Misses first seen days later (the Mac was off): one line for all of them in the main chat, with no alert and no repair. They
+ * have the keys of a miss told at once, so none is told twice; asked again here, since another refresh may have told them meanwhile.
+ */
+async function tellOldMisses(svc: ScheduleService, old: OldMiss[]) {
+  const untold = old.filter((m) => !m.keys.some((k) => svc.sidecar.wasNotified(k)))
+  if (!untold.length || !svc.markAll(untold.flatMap((m) => m.keys))) return
+  await postSystemNotice(svc.ctx, oldMissesText(untold))
+}
+
+export function oldMissesText(old: ReadonlyArray<Pick<OldMiss, 'name' | 'ds'>>): string {
+  const day = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' })
+  const on = (m: Pick<OldMiss, 'ds'>) => day.format(new Date(`${m.ds}T00:00:00Z`))
+  const [only] = old
+  if (only && old.length === 1)
+    return `Scheduled job "${safeLine(only.name)}" was missed on ${on(only)}. Open Schedules.`
+  const named = old.slice(0, OLD_MISSES_NAMED).map((m) => `"${safeLine(m.name)}" (${on(m)})`)
+  const more = old.length - named.length
+  const list = more
+    ? `${named.join(', ')} and ${more} more`
+    : `${named.slice(0, -1).join(', ')} and ${named.at(-1) as string}`
+  return `${old.length} scheduled jobs were missed in the last week: ${list}. Open Schedules.`
 }
 
 /** The run key of the slot Chronos shows for a job (today's date when it showed none). */
@@ -330,9 +362,10 @@ export function quietMiss(
 export function missedJobs(this: ScheduleService): Array<{ id: string; name: string; ds: string }> {
   const snap = this.lastGood
   if (!snap) return []
+  const cutoff = noticeCutoff(this)
   return snap.schedules.flatMap((s) => {
     const slot = missOfJob(this, s)
-    if (slot === undefined) return []
+    if (slot === undefined || dateOfRunKey(slot) < cutoff) return []
     // the day-keyed mark is the one this code wrote before quiet misses were told apart by slot: marks already on disk still hide
     const marked = [slot, dateOfRunKey(slot)].some((k) => this.sidecar.wasNotified(quietMissKey(s.id, k)))
     if (this.quietMiss(s, snap.health, slot) || marked) return []

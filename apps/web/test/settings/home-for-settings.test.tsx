@@ -201,13 +201,13 @@ describe('Own session: model, effort, folder and idle time', () => {
     const box = await mount(client)
     const folder = within(box).getByLabelText('Folder')
     await userEvent.type(folder, 'projects/x{Enter}')
-    expect((await within(box).findByRole('alert')).textContent).toMatch(/starts with \//)
+    expect((await within(box).findByRole('alert')).textContent).toMatch(/full folder path/)
     expect(patches(client)).toHaveLength(0)
     await userEvent.clear(folder)
     client.failNextPatchWith('thread_session_refused', 'thread "trip": that folder does not exist on your Mac')
     await userEvent.type(folder, '/Users/example/gone{Enter}')
     expect((await screen.findAllByRole('alert')).map((a) => a.textContent).join(' ')).toMatch(
-      /Your Mac said no: thread "trip": that folder does not exist on your Mac/,
+      /Your Mac said no: That folder does not exist on your Mac/,
     )
     expect(opts(client)?.cwd).toBeUndefined()
     // the box is back on the saved value (the agent folder, empty), not the refused path; and leaving it sends nothing more

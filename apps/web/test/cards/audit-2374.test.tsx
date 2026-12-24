@@ -1,7 +1,7 @@
 // Issue 2374 (UI audit): a folded text says how much is hidden, "Ends with:" only when the call does not fit its box, one row
 // style for the facts, no thread name on a card in its own thread, and no "View details" that opens nothing.
 import { composePermissionCard } from '@talos-app/protocol'
-import { fireEvent, screen, within } from '@testing-library/react'
+import { fireEvent, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CardView } from '../../src/features/cards/CardView.tsx'
 import { makeCard, renderWith, setup } from './helpers.tsx'
@@ -83,28 +83,22 @@ describe('CD09: "Ends with:" only when the call is longer than what its box show
     return card
   }
 
-  it('one character more is cut in the box, so its end is shown', () => {
-    permission(`${'x'.repeat(157)}END!`)
-    expect(screen.getByTestId('permission-preview').textContent).not.toContain('END!')
-    expect(screen.getByTestId('permission-tail').textContent).toContain('END!')
-  })
-
   it('a card that cannot be allowed keeps the end when its box scrolls', () => {
     layout((el) => el.matches('[data-testid="permission-call"]'), { scroll: 900, client: 320 })
     permission('ls', { repeated: true })
+    fireEvent.click(screen.getByTestId('permission-open'))
     expect(screen.getByTestId('permission-tail').textContent).toContain('ls')
   })
 
   it.each([
     ['fits', 300, false],
     ['scrolls', 301, true],
-  ])('the Details sheet: the call area %s', (_n, scroll, shown) => {
-    layout((el) => el.matches('[data-testid="approval-scroll"]'), { scroll, client: 300 })
+  ])('the call in Details %s', (_n, scroll, shown) => {
+    layout((el) => el.matches('[data-testid="permission-call"]'), { scroll, client: 300 })
     permission('ls')
     fireEvent.click(screen.getByTestId('permission-open'))
-    const sheet = within(screen.getByTestId('approval-sheet'))
-    expect(sheet.getByTestId('permission-call').textContent).toBe('ls')
-    expect(sheet.queryByTestId('permission-tail') !== null).toBe(shown)
+    expect(screen.getByTestId('permission-call').textContent).toBe('ls')
+    expect(screen.queryByTestId('permission-tail') !== null).toBe(shown)
   })
 })
 

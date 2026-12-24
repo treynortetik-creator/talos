@@ -5,6 +5,7 @@
 import type { ThreadT } from '@talos-app/protocol'
 import { useLayoutEffect, useRef } from 'react'
 import { cn } from '../../../ui/cn.ts'
+import { FailureNote } from '../../../ui/FailureNote.tsx'
 import { Button, keepEscapeInBox, Sheet, SheetContent, SheetDescription, SheetTitle } from '../../../ui/index.ts'
 import { ThreadIcon } from '../../../ui/ThreadIcon.tsx'
 import { useMediaQuery } from '../../settings/useMedia.ts'
@@ -105,6 +106,7 @@ function EditorBody({
           </SheetDescription>
         </div>
       </div>
+      {!parent && <p className="m-0 text-sm text-text-2">A thread is one conversation about one topic.</p>}
 
       <NameField form={form} autoFocus onEnter={() => void create()} />
       {parent ? (
@@ -131,11 +133,7 @@ function EditorBody({
 
       <div className="sticky -bottom-4 z-10 -mx-4 mt-auto -mb-4 flex flex-wrap items-center gap-2 border-t border-line bg-surface px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
         {/* both notes sit beside the button, so they are in view without scrolling the sheet */}
-        {err && (
-          <p role="alert" className="m-0 w-full text-sm text-danger [overflow-wrap:anywhere]">
-            {err}
-          </p>
-        )}
+        {err && <FailureNote said={err} className="m-0 w-full text-sm text-danger [overflow-wrap:anywhere]" />}
         {full && (
           <p
             id="thread-limit-note"

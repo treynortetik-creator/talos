@@ -10,10 +10,20 @@ import {
 } from '@talos-app/protocol'
 import { useEffect, useRef, useState } from 'react'
 import { TalosClientError, useTalosClient } from '../../lib/client.ts'
+import { type Failure, failure, type Said } from '../../lib/failure.ts'
+import { isPlainReason } from '../../lib/plainReason.ts'
 import type { MemoryFolders } from '../../lib/v2Client.ts'
 import { useFeature } from '../../lib/v2Client.ts'
+import { FailureNote } from '../../ui/FailureNote.tsx'
 import { Button } from '../../ui/index.ts'
 import type { SectionProps } from './sections.tsx'
+
+/** The Mac's reason when it is written for a person; its broken-file sentence names a command, so it gets its own here. */
+const words = (why: string, fallback: string) => {
+  if (why === MEMORY_ROOTS_WORDING.broken)
+    return 'The folder settings on your Mac have a mistake in them. Tell the person who helps you with Talos.'
+  return isPlainReason(why) ? why : fallback
+}
 
 export const MEMORY_FOLDERS_TEXT = {
   title: 'Memory folders',
@@ -37,8 +47,8 @@ export function MemoryFoldersSection({ readOnly }: SectionProps) {
   const feature = useFeature(MEMORY_ROOTS_FEATURE)
   const [data, setData] = useState<MemoryFolders | null>(null)
   const [picked, setPicked] = useState<Set<string>>(new Set())
-  const [note, setNote] = useState<{ text: string; bad: boolean } | null>(null)
-  const [listError, setListError] = useState<string | null>(null)
+  const [note, setNote] = useState<({ bad: boolean } & Failure) | null>(null)
+  const [listError, setListError] = useState<Said | null>(null)
   const [busy, setBusy] = useState(false)
   const mf = client.memoryFolders
   // the latest listing and ticks, readable from the refresh effect: a refresh keeps the owner's unsaved edits on top of it
@@ -74,7 +84,9 @@ export function MemoryFoldersSection({ readOnly }: SectionProps) {
       (e) =>
         alive &&
         setListError(
-          e instanceof TalosClientError && e.code === 'mac_offline' ? MEMORY_FOLDERS_TEXT.offline : String(e.message),
+          e instanceof TalosClientError && e.code === 'mac_offline'
+            ? MEMORY_FOLDERS_TEXT.offline
+            : failure(e, words(String(e.message), "Talos couldn't load your folders.")),
         ),
     )
     return () => {
@@ -134,10 +146,15 @@ export function MemoryFoldersSection({ readOnly }: SectionProps) {
       })
     } catch (e) {
       setNote({
-        text:
+        ...failure(
+          e,
           e instanceof TalosClientError && e.code === 'mac_offline'
             ? MEMORY_FOLDERS_TEXT.notSaved
-            : String((e as Error).message),
+            : words(
+                String((e as Error).message),
+                "Talos can't tell whether your Mac saved that. Close Settings and open it again to check.",
+              ),
+        ),
         bad: true,
       })
     } finally {
@@ -204,18 +221,13 @@ export function MemoryFoldersSection({ readOnly }: SectionProps) {
           </div>
         </>
       )}
-      {listError && (
-        <p role="alert" className="m-0 text-sm text-danger">
-          {listError}
-        </p>
-      )}
+      {listError && <FailureNote said={listError} className="m-0 text-sm text-danger" />}
       {note && (
-        <p
+        <FailureNote
+          said={note}
           role={note.bad ? 'alert' : 'status'}
           className={note.bad ? 'm-0 text-sm text-danger' : 'm-0 text-sm text-ok'}
-        >
-          {note.text}
-        </p>
+        />
       )}
     </section>
   )

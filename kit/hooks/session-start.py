@@ -19,9 +19,8 @@ That is the difference between "I wrote a notes file" and "my agent wakes up kno
 INSTALL
 -------
 1. Put this file at:  <your-agent-folder>/hooks/session-start.py, with its siblings _talos_common.py and
-   _talos_session.py beside it (without _talos_session.py the IDENTITY and SETUP blocks are silently left out)
-2. chmod +x hooks/session-start.py
-3. In <your-agent-folder>/.claude/settings.json:
+   _talos_session.py beside it (without that one the IDENTITY and SETUP blocks are silently left out), chmod +x
+2. In <your-agent-folder>/.claude/settings.json:
 
     {
       "hooks": {
@@ -965,6 +964,7 @@ def main():
             pass  # if the guard itself fails, proceed rather than break startup
 
         refresh_index_in_background()
+        getattr(_session_mod(), "time_reranker", lambda *a: None)(PROJECT_DIR, CODE_ROOT, HEADLESS, _own_code, C.contained)
         refresh_gazetteer_in_background()
         _p = hook_payload()
         source = str(_p.get("source") or "")

@@ -702,6 +702,7 @@ async function update(
     by: 'cli',
     via: c.via,
     reason: 'still not on it after 10 minutes',
+    ...(shown === 'restarting' ? { took_down: true } : {}),
   })
   return fail(io, `your relay didn't update to ${target}: ${text}`)
 }

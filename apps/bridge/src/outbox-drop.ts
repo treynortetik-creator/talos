@@ -1,7 +1,7 @@
 // An outbox row the bridge gave up on: the relay refused it for good, it is too large to send, or (never a reply or a
 // card) it waited out the retention window. Nothing else will ever say so, so this does: the agent is told, in the thread
 // the frame was for, which reply or card it was; and for a reply or a card the owner gets a line in that thread too.
-import { type BridgeContext, defaultThreadRef, postSystemNotice, threadRef } from './context.ts'
+import { agentReads, type BridgeContext, defaultThreadRef, postSystemNotice, threadRef } from './context.ts'
 import { cardUpdateFrame } from './frames-out.ts'
 import { systemNotification } from './notify.ts'
 import type { DropReason } from './transport.ts'
@@ -44,7 +44,7 @@ function describe(
   if (row.type === 'reply') {
     const m = (f.message ?? {}) as Record<string, unknown>
     const id = str(m.id)
-    const said = excerpt(str(m.text) ?? '')
+    const said = excerpt((id ? agentReads(ctx, { id, text: str(m.text) }) : str(m.text)) ?? '')
     return {
       ...(str(m.thread_id) ? { thread: str(m.thread_id) as string } : {}),
       ...(id ? { replyId: id } : {}),
@@ -53,7 +53,7 @@ function describe(
       // one would raise the next.
       ...(m.author === 'system'
         ? {}
-        : { owner: `A reply from your agent could not be delivered${said ? `: "${said}"` : '.'}` }),
+        : { owner: `A reply from your agent couldn't be delivered${said ? `: "${said}"` : '.'}` }),
     }
   }
   if (row.type === 'card.create' || row.type === 'card.update') {
@@ -73,8 +73,8 @@ function describe(
           : `It was an update to ${named}${str(f.state) ? `, to state "${str(f.state)}"` : ''}. The app may still show the card as it was before.`,
       owner:
         row.type === 'card.create'
-          ? `A card from your agent could not be delivered${title ? `: "${excerpt(title)}"` : '.'}`
-          : `An update to ${title ? `the card "${excerpt(title)}"` : 'a card'} could not be delivered, so the card here may show an old state.`,
+          ? `A card from your agent couldn't be delivered${title ? `: "${excerpt(title)}"` : '.'}`
+          : `An update to ${title ? `the card "${excerpt(title)}"` : 'a card'} couldn't be delivered, so the card here may show an old state.`,
     }
   }
   return {}
@@ -90,6 +90,20 @@ function maybeCards(ctx: BridgeContext, queuedAt: number | undefined): string[] 
     .list('pending')
     .filter((c) => Math.abs(Date.parse(c.created_at) - queuedAt) <= SAME_TIME_MS)
     .map((c) => c.id)
+}
+
+/** Why, and what to do, as the owner reads it. A row that only waited too long may have arrived (its ack lost): say so. */
+function ownerWhy(row: Dropped): string {
+  if (row.reason === 'expired') return 'It may not have arrived. Check here before you ask your agent for it again.'
+  if (row.reason === 'refused' && row.cardKind)
+    return "Your server doesn't know this kind of card yet. Update your server, then ask your agent to send it again."
+  const why =
+    row.reason === 'refused'
+      ? 'Your server refused it.'
+      : row.reason === 'unreadable'
+        ? 'It could not be read back.'
+        : 'It was too large to send.'
+  return `${why} Ask your agent for it again if it still matters.`
 }
 
 /** An outbox row was given up on: the agent hears about it (the app and relay never will), and where it matters the owner. */
@@ -148,7 +162,7 @@ export function tellAgentOfDrop(ctx: BridgeContext, row: Dropped) {
     )
     .catch((e) => ctx.log.warn('outbox drop not told to the agent', { id: row.id, error: (e as Error).message }))
   if (what.owner)
-    void postSystemNotice(ctx, `${what.owner} (It ${why}.)`, { thread }).catch((e) =>
+    void postSystemNotice(ctx, `${what.owner.replace(/\.?$/, '.')} ${ownerWhy(row)}`, { thread }).catch((e) =>
       ctx.log.warn('outbox drop not shown to the owner', { id: row.id, error: (e as Error).message }),
     )
 }

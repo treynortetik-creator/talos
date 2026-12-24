@@ -58,7 +58,11 @@ export function cleanMeta(fields: Record<string, string | number | boolean | und
 }
 
 /** The owner's clock on a note (clock-meta.ts): their local time with offset, and the gap since their last message here. */
-export type ClockFields = { local_time?: string | undefined; since_last?: string | undefined }
+export type ClockFields = {
+  local_time?: string | undefined
+  since_last?: string | undefined
+  system_notice?: string | undefined
+}
 
 export type ThreadRef = { id: string; name: string }
 

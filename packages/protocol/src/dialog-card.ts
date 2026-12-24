@@ -189,18 +189,18 @@ export const DIALOG_WORDING = {
   phone: { devChannelsWaiting: 'Main is waiting at your Mac: answer the Talos popup there.' },
 } as const
 
-/** The same words the Mac's own thread line uses for the prompt (SessionSwitcher.promptName). */
-const DIALOG_PROMPT: Record<DialogKindT, string> = {
-  trust: 'trust this folder',
-  mcp_consent: 'approve a project MCP server',
-  login: 'sign in',
-  dev_channels: 'allow the development channel',
-  bypass: 'run with permission checks off',
-  tool_permission: 'allow a tool request',
-  agent_question: 'answer a question',
-  usage_limit: 'choose what to do at the usage limit',
-  generic_select: 'choose from a menu',
-  account_switch: 'answer an account-switch question',
+/** What the thread waits for, after "This thread is waiting for you" (the same words as worker-notices.ts). */
+const DIALOG_ASKS: Record<DialogKindT, string> = {
+  trust: 'to say whether to trust a folder',
+  mcp_consent: 'to approve a connected app',
+  login: 'to sign in',
+  dev_channels: 'to confirm a warning at start-up',
+  bypass: 'to say whether Claude may work without asking you first',
+  tool_permission: 'to say yes or no to something your agent wants to do',
+  agent_question: 'to answer a question from Claude',
+  usage_limit: 'to choose what to do at the usage limit',
+  generic_select: 'to choose from a menu',
+  account_switch: 'to answer a question about a change of account',
 }
 
 /** What a dialog card binds: the dialog, nothing else. */
@@ -332,17 +332,17 @@ export function dialogNothingPressedText(threadName: string): string {
 export type DialogWhere = { kind: 'mac' } | { kind: 'linux'; machine: string; attach: string }
 
 /**
- * The one thread line when a dialog waits out its day (and is not offered again). It is posted IN the thread, so it says "This thread's session" and
+ * The one thread line when a dialog waits out its day (and is not offered again). It is posted IN the thread, so it says "This thread" and
  * never names the thread; the rest is the supervisor's own wording for the same prompt (SupervisorNotice.swift on the Mac,
  * worker-notices.ts on Linux), so the owner reads one meaning wherever the session runs.
  */
 export function dialogFallbackLine(kind: DialogKindT, where: DialogWhere): string {
-  const what = `This thread's session is waiting on a '${DIALOG_PROMPT[kind]}' prompt`
+  const what = `This thread is waiting for you ${DIALOG_ASKS[kind]}.`
   // signed out: Talos signs in itself, in the app (the Mac) or on the computer's own sign-in (Linux); no terminal, no command
   if (kind === 'login')
     return where.kind === 'mac'
-      ? `Sign in to Claude again: ${what}. Choose Sign in to Claude in the Talos menu on the Mac.`
-      : `Sign in to Claude again: ${what}. Talos started the sign-in on ${where.machine}; its link is in this thread.`
+      ? `${what} Choose Sign in to Claude in the Talos menu on your Mac.`
+      : `${what} Talos started the sign-in on ${where.machine}; its link is in this thread.`
   // the converted questions (a card with buttons): nothing here sends the owner to a terminal. The card is the way to answer; once it has
   // expired nothing is pressed, and the line says so
   if (
@@ -355,10 +355,11 @@ export function dialogFallbackLine(kind: DialogKindT, where: DialogWhere): strin
     kind === 'generic_select' ||
     kind === 'account_switch'
   )
-    return `${what}. Its card expired without an answer, so nothing was pressed.`
+    return `${what} Its card expired without an answer, so nothing was pressed.`
+  // the folder question, the one that has to be answered on the agent's own screen
   return where.kind === 'mac'
-    ? `${what}; open this thread in Terminals on the Mac to answer.`
-    : `${what}; attach on ${where.machine} to answer: ${where.attach}`
+    ? "This thread is waiting for you: should it trust this folder? Answer on your Mac: Mac Permissions & Startup → Advanced → Show my agent's screen, then pick this thread."
+    : `${what} Attach on ${where.machine} to answer: ${where.attach}`
 }
 
 /**

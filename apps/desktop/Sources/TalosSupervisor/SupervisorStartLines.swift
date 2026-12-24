@@ -24,7 +24,7 @@ extension Supervisor {
 
   /// One line of `kind`, spaced like the request lines (at most one per `MainRestartCheck.phoneLineGap`, one post at a time) on this
   /// gate's own clock. A line that may not go is dropped and the audit log says so.
-  func postStartLine(_ kind: MainRestartCheck.PhoneLine, _ text: (String?) -> String) {
+  func postStartLine(_ kind: MainRestartCheck.PhoneLine, _ text: @escaping (String?) -> String) {
     // a restart the owner asked for that then stalls or fails already gets its own line (`followRequest`): two voices would disagree
     guard recovery.restartCheck.following == nil else { return audit("start_line_skipped", ["kind": kind.rawValue, "why": "restart_request"]) }
     guard recovery.startLines.take(kind, awake: options.awake()) else {
@@ -33,6 +33,61 @@ extension Supervisor {
     }
     audit("start_line_post", ["kind": kind.rawValue])
     let me = WeakRef(self)
-    postToPhone(text, done: { me.value?.recovery.startLines.finished() })
+    postStopLine(text, done: { me.value?.recovery.startLines.finished() })
   }
+
+  /// A line that says Main is not up. One that clearly failed to go out (a Mac that starts before its network is up) is sent again, waiting
+  /// longer each time, until it has gone out or Main is no longer stopped (#2090; the Mac twin of the bridge's `notice-outbox.ts`). A newer
+  /// one takes its place. A post that timed out may have gone through, so it is never sent again.
+  func postStopLine(_ text: @escaping (String?) -> String, done: (@Sendable () -> Void)? = nil) {
+    recovery.stopLineRun += 1
+    recovery.stopLine = StopLine(text: text)
+    sendStopLine(done: done)
+  }
+
+  private func sendStopLine(done: (@Sendable () -> Void)? = nil) {
+    guard let line = recovery.stopLine else { return }
+    recovery.stopLine?.retryAt = nil
+    let run = recovery.stopLineRun
+    let me = WeakRef(self)
+    postToPhone(line.text, done: done, settled: { me.value?.stopLineSettled(run, $0) })
+  }
+
+  private func stopLineSettled(_ run: Int, _ outcome: PostOutcome) {
+    guard run == recovery.stopLineRun, var line = recovery.stopLine else { return }
+    guard outcome == .failed else {
+      recovery.stopLine = nil
+      return
+    }
+    let wait = StopLine.wait(tries: line.tries)
+    line.tries += 1
+    line.retryAt = options.awake() + wait
+    recovery.stopLine = line
+    audit("stop_line_retry", ["tries": "\(line.tries)", "in_s": "\(Int(wait))"])
+  }
+
+  /// Each tick: the line that failed goes again when its wait is over, and is dropped when it is no longer true.
+  func stopLineTick() {
+    guard let at = recovery.stopLine?.retryAt else { return }
+    switch phase {
+    case .stopped(let r) where r != .user: break
+    case .starting where needsYou == .startStalled: break
+    case .starting, .cleaningUp, .waitingToRestart, .stopping: return  // on its way somewhere: decided when it has got there
+    default:
+      recovery.stopLine = nil
+      return audit("stop_line_dropped", ["why": "not_stopped"])
+    }
+    if options.awake() >= at { sendStopLine() }
+  }
+}
+
+/// The line `postStopLine` has not got out yet.
+struct StopLine {
+  let text: (String?) -> String
+  var tries = 0
+  /// When it goes again, on the awake clock; nil while a post is under way.
+  var retryAt: Double?
+
+  /// 5 s, 10, 20, ... up to 5 minutes, as on Linux.
+  static func wait(tries: Int) -> Double { min(300, 5 * pow(2, Double(min(tries, 6)))) }
 }

@@ -5,10 +5,11 @@ import TalosDesktopCore
 /// none), or the post failed. The Mac signs the system row itself with the bridge key (`SystemPost`), to the thread
 /// `desktop.json` names, else the one `config.json` names, else `inbox`. A post that timed out is never sent again: it may
 /// have gone through.
+/// `answered` hears on the queue how the row came out; it is not called when none was started (false).
 /// `text` must hold nothing the agent chose (see `postToPhone`): the row is drawn as Talos's own notice.
 extension Supervisor {
   @discardableResult
-  func postSystemRow(_ text: String, thread: String?, env: [String: String]) -> Bool {
+  func postSystemRow(_ text: String, thread: String?, env: [String: String], answered: (@Sendable (PostOutcome) -> Void)? = nil) -> Bool {
     let home = talosAppHome
     let target = thread.flatMap { WorkerSpec.isThreadId($0) ? $0 : nil } ?? SystemPost.fallbackThread
     guard let key = SystemPost.key(probe.readFile(home + "/bridge.key")) else {
@@ -27,7 +28,10 @@ extension Supervisor {
     let me = WeakRef(self)
     options.background {  // as the restore: not the shared dispatch pool
       let outcome = probe.send(request)
-      queue.sync { me.value?.audit("system_row", ["result": "\(outcome)", "thread": target]) }
+      queue.sync {
+        me.value?.audit("system_row", ["result": "\(outcome)", "thread": target])
+        answered?(outcome)
+      }
     }
     return true
   }

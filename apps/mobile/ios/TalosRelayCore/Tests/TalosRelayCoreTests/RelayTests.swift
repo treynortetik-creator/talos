@@ -4,10 +4,10 @@ import XCTest
 private let idA = "r_abcdefghijklmnopqrst"
 private let idB = "r_234567abcdefghijklmn"
 
-private func profile(_ id: String, label: String = "Home") -> RelayProfile {
+private func profile(_ id: String, label: String = "Home", origin: String = "https://relay.example.com", fp: String = "A") -> RelayProfile {
     RelayProfile(
-        id: id, origin: URL(string: "https://relay.example.com")!, kind: .self, label: label,
-        bridgeFp: String(repeating: "A", count: 43), deviceId: "d_abc", dataStoreId: UUID(),
+        id: id, origin: URL(string: origin)!, kind: .self, label: label,
+        bridgeFp: String(repeating: fp, count: 43), deviceId: "d_abc", dataStoreId: UUID(),
         pushHandle: "h_1", stepUpKeyRef: nil, addedAt: Date(timeIntervalSince1970: 1_700_000_000))!
 }
 
@@ -49,14 +49,34 @@ final class RelayStoreTests: XCTestCase {
         XCTAssertNil(try s.active())
     }
 
-    func testAddReplacesAndActivates() throws {
+    func testAddKeepsTheOthersAndActivates() throws {
         let s = RelayStore(backing: InMemoryKeychain())
-        try s.add(profile(idA, label: "One"))
+        try s.add(profile(idA, label: "One", origin: "https://a.example.com"))
         XCTAssertEqual(try s.activeId(), idA)
-        try s.add(profile(idB, label: "Two"))
-        XCTAssertEqual(try s.list().map(\.id), [idB])
+        try s.add(profile(idB, label: "Two", origin: "https://b.example.com"))
+        XCTAssertEqual(try s.list().map(\.id), [idA, idB])
         XCTAssertEqual(try s.activeId(), idB)
         XCTAssertEqual(try s.active()?.label, "Two")
+    }
+
+    /// Another pairing is never erased by a scan that only claims its id.
+    func testWithSeveralMacsAScanKeepsTheOthersAndOnlyAClaimedIdIsRefused() throws {
+        let kc = InMemoryKeychain()
+        let s = RelayStore(backing: kc, keepsOthers: true)
+        let a = profile(idA, label: "One", origin: "https://a.example.com")
+        let b = profile(idB, label: "Two", origin: "https://b.example.com", fp: "B")
+        try s.add(a)
+        try s.add(b)
+        XCTAssertEqual(try s.list().map(\.label), ["One", "Two"])
+        let before = try kc.read()
+        XCTAssertThrowsError(try s.add(profile(idA, origin: "https://b.example.com", fp: "C")))
+        XCTAssertEqual(try kc.read(), before, "nothing is written")
+        try s.add(profile(idA, label: "One again", origin: "https://a.example.com"))
+        XCTAssertEqual(try s.list().map(\.label), ["Two", "One again"])
+        try s.remove(id: idA)
+        XCTAssertEqual(try s.list().map(\.label), ["Two"])
+        XCTAssertEqual(try s.list().first?.name, "Mac 2", "a stored name is not renumbered when another Mac goes")
+        XCTAssertNil(try s.active(), "removing the open one chooses no other")
     }
 
     func testSetActive() throws {

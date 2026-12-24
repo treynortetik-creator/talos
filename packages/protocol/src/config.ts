@@ -6,6 +6,7 @@ import { LibraryPinList } from './library-pins.ts'
 import { cardKindFacts, MAX_THREADS_STORED, Thread } from './models.ts'
 import { NyxUrl } from './nyx.ts'
 import { PEER_MAX, PeerConfig, type PeerConfigT } from './peer.ts'
+import { SnoozedRows } from './snoozed.ts'
 import { STOCK_THEME_IDS, type Theme, validateTheme } from './theme.ts'
 import { DedicatedConfig } from './thread-sessions.ts'
 
@@ -138,6 +139,11 @@ export const AgentConfig = z.object({
    * drops the key when it reads the file.
    */
   library_pins: LibraryPinList,
+  /**
+   * The threads and cards the owner snoozed on Home (snoozed.ts), the same on every device. Written by the owner's signed tap on
+   * Snooze, Undo or Bring back now; the agent never writes it. Absent = none.
+   */
+  snoozed: SnoozedRows.optional().catch(undefined),
   /** "Always allow": the send kinds sent without a card (always-allow.ts). An unreadable list is no list. */
   always_allow: AlwaysAllowList.default([]).catch([]),
   /**

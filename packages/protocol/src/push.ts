@@ -178,6 +178,8 @@ function threadLabel(intent: PushIntent, config: PushConfig): string {
 
 export const MAC_ALERT_TAG = 'mac'
 export const MAC_MESSAGES_TAG = 'mac-messages'
+/** One tag, so a summary that is sent again (a send that ran out of time may still arrive) replaces itself. */
+export const QUIET_SUMMARY_TAG = 'quiet-summary'
 /**
  * "Stopped" and "back" share one tag, so a phone that comes back online shows only the newer one. "Your messages have not reached…" has
  * its own: the Mac being back for a moment does not mean they arrived, and that warning is sent once.
@@ -190,12 +192,12 @@ const MAC_ALERT_TAGS: Partial<Record<PushTemplate, string>> = {
 /**
  * How long a push may wait for a device that is offline or asleep, and how urgently it is delivered. A card push is the
  * one that waits on the owner (`needs_you`, kind `card`): it goes out with high urgency and keeps for a day. Everything
- * else is a heads-up that is stale within the hour, except a digest (the overnight items, the wake-up summary after the quiet
- * window) and the alerts that the Mac is gone, is back, or never got the owner's messages (MAC_ALERT_TAGS): each is sent once and settled,
+ * else is a heads-up that is stale within the hour, except a reply (a newer one in its thread replaces it: they share a tag), a
+ * digest (the overnight items, the wake-up summary after the quiet window) and the alerts that the Mac is gone, is back, or never got the owner's messages (MAC_ALERT_TAGS): each is sent once and settled,
  * so a phone that was offline when it went out (a flight) still gets it, for 12 hours. Both transports pick from the payload, so a template
  * cannot get one without the other. (How long a card itself lives is the owner's call, O2; this only keeps the push from dying first.)
  */
-export const PUSH_TTL_S = { normal: 3600, card: 86_400, digest: 43_200 } as const
+export const PUSH_TTL_S = { normal: 3600, card: 86_400, reply: 43_200, digest: 43_200 } as const
 export function pushIsCard(p: Pick<PushPayloadT, 'talos'>): boolean {
   return p.talos.kind === 'card'
 }
@@ -205,7 +207,13 @@ export function pushTtlSeconds(
 ): number {
   const tag = p.notification?.tag
   const digest = p.talos.kind === 'digest' || tag === MAC_ALERT_TAG || tag === MAC_MESSAGES_TAG
-  const base = pushIsCard(p) ? PUSH_TTL_S.card : digest ? PUSH_TTL_S.digest : PUSH_TTL_S.normal
+  const base = pushIsCard(p)
+    ? PUSH_TTL_S.card
+    : digest
+      ? PUSH_TTL_S.digest
+      : p.talos.kind === 'reply'
+        ? PUSH_TTL_S.reply
+        : PUSH_TTL_S.normal
   // A push must not outlive the card it is about: a phone that was out of signal for hours would otherwise get a
   // time-sensitive "Needs you" for a card that is long gone. Only a card push is capped; 0 means "now or never".
   if (!pushIsCard(p) || secondsLeft === undefined || !Number.isFinite(secondsLeft)) return base
@@ -310,6 +318,7 @@ export function buildPushPayload(intent: PushIntent, config: PushConfig, openOnl
     needs_you: { body: `Needs you in ${thread}`, kind: 'card' },
     overnight: { body: `Overnight: ${n} ${n === 1 ? 'item' : 'items'}`, kind: 'digest' },
     session_stopped: { body: `${agent}'s Mac session stopped`, kind: 'system' },
+    // Becomes 'New device connected' (as in the chat) once every Mac app accepts it; an older one shows "New activity" for it
     device_pinned: { body: 'New device pinned', kind: 'system' },
     bridge_key: { body: 'Your bridge key may be in use somewhere else', kind: 'system' },
     settings_changed: { body: `${agent} changed a setting that affects your alerts`, kind: 'system' },
@@ -373,6 +382,10 @@ export function buildPushPayload(intent: PushIntent, config: PushConfig, openOnl
   if (intent.template === 'card_expiring' && notification.tag) notification.renotify = true
   // A session's wait shares its thread's tag with the reply banner that usually came just before: it must still be heard.
   if (intent.template === 'session_waiting' && notification.tag) notification.renotify = true
+  if (intent.template === 'quiet_summary') {
+    notification.tag = QUIET_SUMMARY_TAG
+    notification.renotify = true
+  }
   const macTag = MAC_ALERT_TAGS[intent.template]
   if (macTag) {
     notification.tag = macTag

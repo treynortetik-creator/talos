@@ -263,7 +263,7 @@ function addsCommandLine(before: string, after: string): boolean {
     .some((l) => runsCommand(l) && !had.has(l))
 }
 
-const COMMAND_PATH = /(?:^|[\s'"=:(])[^\s'"]*\.claude\/(?:agents|skills|commands)(?:\/|[\s'")]|$)/i
+const COMMAND_PATH = /\.claude\/(?:agents|skills|commands)(?:\/|[\s'")]|$)/i
 
 /**
  * What a card for a file tool's edit under an agents, skills or commands folder, or for a Bash command naming one, says first

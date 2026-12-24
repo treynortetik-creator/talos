@@ -119,8 +119,8 @@ export function createClientSession(
           try {
             gone.close()
           } catch {}
-        // A resume-race candidate still dialling carries on as the dial (socketGone would discard it).
-        const next = detachCandidate(c)
+        // A resume-race candidate still dialling carries on as the dial (socketGone would discard it). Not where WebSockets are blocked.
+        const next = c.overHttps ? null : detachCandidate(c)
         c.socketGone(gone)
         if (next) return c.adoptCand(next)
       }

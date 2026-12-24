@@ -515,6 +515,15 @@ export const SETTINGS_TABLE = defineSettingsTable({
     refusedByName: true,
     default: [],
   },
+  // Snoozed threads and cards (snoozed.ts): the owner's own taps on Home. The agent has no rule to write it, so it cannot hide what
+  // waits on the owner: a proposal for it is refused by name.
+  snoozed: {
+    phone: 'leaf',
+    agent: false,
+    risk: 'low',
+    refusedByName: true,
+    default: undefined,
+  },
   // "Always allow" for Claude Code tool rules (always-allow-tools.ts): the owner's only. The bridge stores a rule from his signed tap on a
   // permission card; Settings > Always allowed removes one (a signed patch of the whole list). The agent has no rule here, so a
   // proposal for it is refused by name; it is also a CONFIG_TRUST_KEYS key, so no config card can ever carry it.

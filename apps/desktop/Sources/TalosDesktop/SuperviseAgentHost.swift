@@ -13,8 +13,6 @@ final class SuperviseAgentHost: ObservableObject {
   @Published private(set) var state: SuperviseAgent.State = .notLoaded
   /// The last thing that went wrong: the menu shows its first line under the state (`SuperviseAgent.menuLines`), the log all of it.
   @Published private(set) var lastProblem = ""
-  /// #1393: set when an install replaced an older helper (`SuperviseAgent.replacedLine`); a notice only, setup goes on.
-  @Published private(set) var notice = ""
   private var requestedHome: String?
   /// #1393 R1-2: the install now running, if any. One at a time per host: a second ask awaits this one and gets its result.
   private var installInFlight: Task<String, Never>?
@@ -72,7 +70,7 @@ final class SuperviseAgentHost: ObservableObject {
 
   /// #1393: the install, asked and taken in. Returns the problem it left ("" when it went through). One install at a time (R1-2): the
   /// launch ask, the poll, Start again, Replace and the menu button that come while one runs wait for it and share its result, so
-  /// its notice is kept and none starts on the half-done state of another.
+  /// none starts on the half-done state of another.
   private func install(config: DesktopConfig, home: String) async -> String {
     
     if let running = installInFlight { return await running.value }
@@ -85,7 +83,7 @@ final class SuperviseAgentHost: ObservableObject {
     defer { installInFlight = nil }
     tracker.asked(at: Date())
     let run = run, resolve = resolve, userHome = userHome
-    let (problem, output, now) = await Task.detached { () -> (String, String, SuperviseAgent.State) in
+    let (problem, _, now) = await Task.detached { () -> (String, String, SuperviseAgent.State) in
       let settings = SuperviseAgentRunner.ensureSettings(home: home, agentDir: config.expandedAgentDir(home: userHome), userHome: userHome)
       var problem = settings.ok ? "" : settings.note
       var output = ""
@@ -100,7 +98,6 @@ final class SuperviseAgentHost: ObservableObject {
       return (problem, output, SuperviseAgentRunner.state(via: run))
     }.value
     finish(problem: problem, state: now)
-    if let line = SuperviseAgent.replacedNotice(output: output) { notice = line }
     return problem
   }
 
@@ -115,9 +112,6 @@ final class SuperviseAgentHost: ObservableObject {
     startPolling()
     return await install(config: config, home: home)
   }
-
-  /// The replaced-a-helper note, shown once in the menu until the owner dismisses it.
-  func dismissNotice() { notice = "" }
 
   /// #1467: the owner's Stop was sent to the helper for SDK Main, and has not come back. `sdkStopAsked`: it did go through, so Main
   /// is stopped once its host no longer names a live process. A stop that failed holds nothing: the quit cannot do better.
@@ -197,7 +191,6 @@ final class SuperviseAgentHost: ObservableObject {
     timer = nil
     requestedHome = nil
     current = nil
-    notice = ""
     installInFlight = nil
     carriedPress = false
     tracker = SuperviseAgent.RestartTracker()
@@ -267,7 +260,7 @@ extension SupervisorController {
 }
 
 extension SupervisorController {
-  /// #1393: asks the helper's install again for the app's Talos home (Start again, and "Replace the old background helper"). Returns the
+  /// #1393: asks the helper's install again for the app's Talos home (Start again, and "Fix it"). Returns the
   /// problem it left, "" when none. Only for a set-up Talos, like `startSuperviseAgent`.
   @discardableResult
   func retrySuperviseAgent() async -> String {

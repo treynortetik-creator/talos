@@ -353,7 +353,10 @@ public final class AutoUpdater: @unchecked Sendable {
   /// Where the owner finds the details of a failure (the app's log, in the owner's words: the home folder as ~).
   var logPathForOwner: String { ((options.auditLogPath ?? dir + "/apply.log") as NSString).abbreviatingWithTildeInPath }
 
-  func fail(_ line: String) { setStatus(.failed(line: line, logPath: logPathForOwner)) }
+  /// `why`: the exact cause, which the window keeps behind Details.
+  func fail(_ line: String, why: AutoUpdate.Failure? = nil, detail: String? = nil) {
+    setStatus(.failed(line: line, logPath: logPathForOwner, cause: why.map { AutoUpdate.cause($0, detail: detail) }))
+  }
 
   /// "Check for Updates": one check now, whatever the clock says. A second ask while one is queued or running is the same ask.
   public func checkNow() {
@@ -380,12 +383,14 @@ public final class AutoUpdater: @unchecked Sendable {
     queue.async {
       switch self.phase {
       case .waiting where self.forced:
+        self.forcedThreads.byOwner = true
         return  // already asked: a second press (the window's Install again) never restarts the thread wait
       case .waiting(let r, _, _), .notice(let r, _, _):
         let now = self.hooks.awake()
         self.forced = true
         self.forcedThreads = ForcedThreads(pressedAt: now)
         self.forcedThreads.skip = true  // #1827: Restart now only skips the grace window
+        self.forcedThreads.byOwner = true
         self.graceOver = true
         self.forcedWait = QuietWait(since: now)
         self.forcedOwner = self.hooks.ownerActivity()
@@ -402,6 +407,7 @@ public final class AutoUpdater: @unchecked Sendable {
           self.forcedThreads = ForcedThreads(pressedAt: self.hooks.awake())
           self.forcedThreads.skip = true
         }
+        self.forcedThreads.byOwner = true
       default:
         return
       }
@@ -513,7 +519,7 @@ public final class AutoUpdater: @unchecked Sendable {
       case .go:
         if graceStart != nil { return graceQuiet(ready) }  // the agents ended their turns inside the window: the warning was given
         guard gateOK(ready) else { return }
-        // the notice, and the owner's activity as it is now: any change in the next 2 minutes postpones
+        // the notice, and the owner's activity as it is now: any change before the install postpones
         let owner = hooks.ownerActivity()
         hooks.post(AutoUpdate.noticeLine(ready.manifest.version))
         audit("notice", ["version": ready.manifest.version])
@@ -521,7 +527,7 @@ public final class AutoUpdater: @unchecked Sendable {
       case .wait, .gaveUp:
         if first, !why.isEmpty { audit("waiting", ["version": ready.manifest.version, "why": why.joined(separator: "; ")]) }
         phase = .waiting(ready, wait, notBefore: notBefore)
-        if why.contains(where: { $0 != UpdateWaitReason.mainDraft.logToken }), graceStep(ready, now: now) { return forcedLook(ready, now: now) }  // unsent text alone keeps its own 2-hour rule
+        if !why.contains(UpdateWaitReason.setupInUse.logToken), why.contains(where: { $0 != UpdateWaitReason.mainDraft.logToken }), graceStep(ready, now: now) { return forcedLook(ready, now: now) }  // unsent text alone keeps its own 2-hour rule
       }
     case .notice(let ready, let until, let owner):
       if let why = interrupted(owner: owner) { return postpone(ready, why: why) }
@@ -640,7 +646,7 @@ public final class AutoUpdater: @unchecked Sendable {
       let what: AutoUpdate.Failure =
         [.badSignature, .badSignatureEncoding, .nonCanonicalSignature, .unknownKid, .retiredKid].contains(r) ? .signature : .manifest
       let line = AutoUpdate.failedLine("a new version", why: what, old: running)
-      fail(line)
+      fail(line, why: what)
       return sayOnce("unsigned:" + SpecHash.hex(bytes), line)
     case .success(let v): m = v
     }
@@ -742,8 +748,8 @@ public final class AutoUpdater: @unchecked Sendable {
       options.checkTimeout)
     guard r.ok else {
       try? FileManager.default.removeItem(atPath: folder)
-      audit("app_check_failed", ["exit": "\(r.status)", "timed_out": r.timedOut ? "1" : "0"])
-      return refuse(m, r.status == 9 ? .notarized : AutoUpdate.installFailure(exit: r.status))
+      audit("app_check_failed", ["exit": "\(r.status)", "timed_out": r.timedOut ? "1" : "0", "said": String(r.err.suffix(300))])
+      return refuse(m, AutoUpdate.installFailure(exit: r.status), space: AutoUpdate.spaceDetail(fromInstallError: r.err))
     }
     audit("ready", ["version": m.version])
     // the 2 hours count from here, the moment it could have gone
@@ -788,11 +794,11 @@ public final class AutoUpdater: @unchecked Sendable {
   }
 
   /// A failed release: said once per version and reason, and not tried again for a day.
-  private func refuse(_ m: ReleaseManifest, _ why: AutoUpdate.Failure) {
+  private func refuse(_ m: ReleaseManifest, _ why: AutoUpdate.Failure, space: String? = nil) {
     audit("refused", ["version": m.version, "why": why.rawValue])
     noteFailed(m.version)
-    let line = AutoUpdate.failedLine(m.version, why: why, old: options.appVersion ?? "this version", detail: dirtyDetail)
-    fail(line)
+    let line = AutoUpdate.failedLine(m.version, why: why, old: options.appVersion ?? "this version", detail: space)
+    fail(line, why: why, detail: why == .dirty ? dirtyDetail : nil)
     sayOnce(m.version + "|" + why.rawValue, line)
   }
 
@@ -908,8 +914,8 @@ public final class AutoUpdater: @unchecked Sendable {
   private func refuseApply(_ m: ReleaseManifest, _ why: AutoUpdate.Failure) {
     audit("apply_refused", ["version": m.version, "why": why.rawValue])
     noteFailed(m.version)
-    let line = AutoUpdate.failedLine(m.version, why: why, old: options.appVersion ?? "this version", detail: dirtyDetail)
-    fail(line)
+    let line = AutoUpdate.failedLine(m.version, why: why, old: options.appVersion ?? "this version")
+    fail(line, why: why, detail: why == .dirty ? dirtyDetail : nil)
     sayOnce(m.version + "|" + why.rawValue, line)
   }
 
@@ -938,7 +944,7 @@ public final class AutoUpdater: @unchecked Sendable {
     case .updated:
       audit("updated", ["version": p.version, "from": p.old_version])
       noteKitWarning(result, version: p.version)  // before the line: the warning row first (AutoUpdaterRecords.swift)
-      hooks.post(AutoUpdate.updatedLine(p.version))
+      hooks.post(AutoUpdate.updatedLine(p.version, restarted: p.restartedMain))
       sayKitWarning(result, version: p.version)
       settleRestartedThreads(version: p.version, from: p.old_version)
       hooks.draftSettled(p.version, .updated)
@@ -979,7 +985,7 @@ public final class AutoUpdater: @unchecked Sendable {
         if back { fail(line); sayOnce(p.version + "|" + why.rawValue, line) }
       default:
         let line = AutoUpdate.failedLine(p.version, why: why, old: options.appVersion ?? p.old_version)
-        if back { fail(line); sayOnce(p.version + "|" + why.rawValue, line) }
+        if back { fail(line, why: why); sayOnce(p.version + "|" + why.rawValue, line) }
       }
     }
     // after any rollback restart of Main above: a swap that started and failed may have restarted Main, so the copy is OFFERED, not dropped

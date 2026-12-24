@@ -2,6 +2,8 @@
 // PARKED and OFFERED: one card in the thread, "Have Main take it" and "Keep waiting" (or "Drop it"), and nothing reaches Main until the
 // owner taps. Real hub and bridge over the FakeRelay on a fake clock; workers.json is written by the test as the supervisor would. No real
 // claude. The words are written out here on purpose: a test that imported them would pass when a sentence was changed by mistake.
+// Below it: a message for a thread that is restarting, or whose screen Talos does not type into, waits up to 60 s from its arrival
+// before it is parked and offered (router/hold.ts).
 import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -10,6 +12,7 @@ import {
   CLAIM_DEADLINE_MS,
   cardNotice,
   createPhoneKeys,
+  NEEDS_YOU_UNTYPEABLE,
   newUlid,
   noticeSubtitle,
   shownHash,
@@ -19,7 +22,6 @@ import {
 import { fakeClock, t } from '@talos-app/testkit'
 import type { Notification } from '../src/notify.ts'
 import { ThreadRouter } from '../src/router/router.ts'
-import { title } from '../src/router/thread-offer-words.ts'
 import { BridgeStopping } from '../src/stopping.ts'
 import { readInbound } from '../src/tools/read-inbound.ts'
 import { readWake } from '../src/worker/files.ts'
@@ -824,3 +826,101 @@ describe('an attachment that could not be given to the session', () => {
 })
 
 // ---- review of part A: the re-wake, the retry copy, an expiry the owner never made ----------------------------------------------------
+
+const SCREEN = { kind: NEEDS_YOU_UNTYPEABLE, since: '2031-01-01T00:00:00.000Z' }
+
+const restarting = { stopped_why: 'restart' }
+
+/** The 60 s hold, in the fake clock's own steps (the heartbeat renewed at each). */
+const later = (ms: number) => pastClaimDeadline(clock, ms, () => workers())
+
+const heldIds = () =>
+  store()
+    .unclaimed('trip')
+    .map((r) => r.message_id)
+
+describe('an owner message for a restarting session or a flagged screen waits 60 s before a card', () => {
+  for (const [name, state, over] of [
+    ['a restart stop', 'stopping', restarting],
+    ['a flagged screen', 'live', { needs_you: SCREEN }],
+  ] as const) {
+    test(`${name}: no card at once; the message is stored, unclaimed, named in the wake, and not given to Main`, async () => {
+      await hub()
+      workers(state, over)
+      await router().route(owner(A1))
+      await idle()
+      expect(cards()).toHaveLength(0)
+      expect(offerRows()).toHaveLength(0)
+      expect(heldIds()).toEqual([A1])
+      expect(store().claimedBy(A1)).toBeUndefined()
+      expect(readWake((h as Harness).home, 'trip')?.message_ids).toEqual([A1])
+      expect(mainGot(A1)).toHaveLength(0)
+    })
+
+    test(`${name}: the session takes it inside the 60 s: it goes to the session as usual, no card, ever`, async () => {
+      await hub()
+      workers(state, over)
+      await router().route(owner(A1))
+      await later(20_000)
+      workers('live', {}) // back, and typing works
+      expect(readInbound(ctx(), 'trip').messages.map((m) => m.meta.message_id)).toEqual([A1])
+      await later(120_000)
+      await idle()
+      expect(cards()).toHaveLength(0)
+      expect(store().claimedBy(A1)).toBe('worker:trip')
+      expect(mainGot(A1)).toHaveLength(0)
+    })
+
+    test(`${name}: still not reachable after 60 s: parked and offered once, with the new first sentence and the same reason`, async () => {
+      await hub()
+      workers(state, over)
+      await router().route(owner(A1))
+      await later(50_000)
+      await idle()
+      expect(cards()).toHaveLength(0) // not sooner than 60 s
+      await later(20_000)
+      const c = await pump(() => expect(cards()).toHaveLength(1), 4_000).then(() => cards()[0] as CardT)
+      expect(c.title).toStartWith("Your message hasn't reached Trip yet. It stays queued")
+      expect(c.title.length).toBeLessThanOrEqual(120)
+      expect(c.title).toContain(name === 'a restart stop' ? "its session isn't running" : "it couldn't take messages")
+      expect(c.primary_label).toBe('Have Main take it')
+      expect(c.kill_label).toBe('Keep waiting')
+      expect(mainGot(A1)).toHaveLength(0)
+      expect(offerRows()).toHaveLength(1)
+    })
+  }
+
+  test('a held message is still read before a later one, also when its 60 s end first', async () => {
+    await hub()
+    workers('stopping', restarting)
+    await router().route(owner(A1, 'do it'))
+    await later(5_000)
+    await router().route(owner(B1, 'only the first part'))
+    await later(15_000)
+    workers('live', {}) // back, but busy with something else: it reads nothing yet
+    await later(10_000)
+    await router().route(owner(C1, 'no, stop'))
+    await later(60_000)
+    await idle()
+    expect(cards()).toHaveLength(0)
+    expect(readInbound(ctx(), 'trip').messages.map((m) => m.meta.message_id)).toEqual([A1, B1, C1])
+  })
+
+  test('a bridge restart inside the 60 s loses nothing: the row and its deadline are kept, and the card still comes at 60 s', async () => {
+    await hub({ quiet: true })
+    workers('stopping', restarting)
+    await router().route(owner(A1))
+    const row = store().route(A1)
+    expect((row?.deadline_at ?? 0) - (row?.woke_at ?? 0)).toBe(60_000)
+    router().close()
+    clock.advance(30_000)
+    workers()
+    const { ThreadRouter: Router } = await import('../src/router/router.ts')
+    const b = new Router(ctx(), async () => {}, { store: store() })
+    b.resume()
+    expect(cards()).toHaveLength(0)
+    await later(40_000)
+    await pump(() => expect(cards()).toHaveLength(1), 4_000)
+    b.close()
+  })
+})

@@ -3,29 +3,33 @@
 // here; the first report in a window is the one that tells the owner (one line), every other session in that window only joins the list
 // of sessions to restart once Claude is signed in again. One window for all of them, so ten threads are one line and one card.
 
+import { signInWay } from './checks.ts'
+
 /** The line when a sign-in card will follow: T3's first sentence, then what Talos does about it. */
 export const SIGNED_OUT_LINE =
   'Claude could not authenticate. A sign-in card is on its way to your phone; once you have signed in, this session starts again.'
 
 /** The line when nobody took the earlier cards: the next one waits until the owner is heard from, which may be a moment away. */
-export const SIGN_IN_CARD_ONCE_HEARD_LINE =
-  'Claude could not authenticate. Nobody used the earlier sign-in cards, so a new card can follow on your phone only once Talos has seen a message from you. If none comes within a few minutes of your message, write again. You can also sign in on the computer: run `claude auth login` there, then start a new thread.'
+const onceHeardLine = (menu: boolean) =>
+  `Claude could not authenticate. Nobody used the earlier sign-in cards, so a new card can follow on your phone only once Talos has seen a message from you. If none comes within a few minutes of your message, write again. You can also ${signInWay(menu)}, then start a new thread.`
 
-/** The line when no card can follow (no phone to take a code, or a sign-in that is backing off or did not help): T3's message, as it words it. */
-export const SIGN_IN_ON_COMPUTER_LINE =
-  "Claude could not authenticate. For subscription login, run `claude auth login` on this environment's machine, then start a new thread. For API-key authentication, check this instance's configured credentials."
+/** The line when no card can follow (no phone to take a code, or a sign-in that is backing off or did not help). */
+const computerLine = (menu: boolean) =>
+  `Claude could not authenticate. To sign in again, ${signInWay(menu)}, then start a new thread.`
 
 /**
  * Which line a report earns: `card` (a sign-in card follows), `card_once_heard` (one follows once the owner is heard from) or
- * `computer` (the owner signs in on the computer).
+ * `computer` (the owner signs in on the computer). `_no_menu`: the Mac app's own sign-in would do nothing.
  */
-export type ExpiryLine = 'card' | 'card_once_heard' | 'computer'
-const LINES: Record<ExpiryLine, string> = {
-  card: SIGNED_OUT_LINE,
-  card_once_heard: SIGN_IN_CARD_ONCE_HEARD_LINE,
-  computer: SIGN_IN_ON_COMPUTER_LINE,
+export type ExpiryLine = 'card' | 'card_once_heard' | 'computer' | 'card_once_heard_no_menu' | 'computer_no_menu'
+const LINES: Record<ExpiryLine, () => string> = {
+  card: () => SIGNED_OUT_LINE,
+  card_once_heard: () => onceHeardLine(true),
+  computer: () => computerLine(true),
+  card_once_heard_no_menu: () => onceHeardLine(false),
+  computer_no_menu: () => computerLine(false),
 }
-export const expiryText = (k: ExpiryLine): string => LINES[k]
+export const expiryText = (k: ExpiryLine): string => LINES[k]()
 
 /** What `AuthExpiry.take` hands back: the reports to act on, as of one moment. */
 export type ExpirySnapshot = { seq: number; main: boolean; threads: string[] }

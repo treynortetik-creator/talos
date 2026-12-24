@@ -6,7 +6,7 @@ export const JOIN_WHY = {
   expired: 'This invite has expired. Ask the person who sent it for a new one.',
   revoked: 'This invite was cancelled. Ask the person who sent it for a new one.',
   hasMac:
-    'That server already has a Mac connected. If this is that Mac and you want it on a new key, join again with --replace. If that Mac is lost, the person who runs the server can set up an invite that replaces it.',
+    'A Mac is already connected to this Talos server. To use this Mac, ask the person who sent the invite for one that replaces the connected Mac.',
   hasMacReplace:
     "That server already has a Mac connected and wouldn't switch it to this Mac's new key. If that Mac is lost, the person who runs the server can set up an invite that replaces it. A server on an older Talos may need updating first.",
   older: (release: string) =>

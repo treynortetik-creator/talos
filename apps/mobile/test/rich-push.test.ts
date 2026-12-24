@@ -99,7 +99,7 @@ describe('rich notifications: native wiring', () => {
     expect(swiftBody(code, 'private static func fail')).toMatch(/content\.body = message\b/)
     // an Approve is checked against what the notification on the screen displayed, not against its data alone
     expect(code).toMatch(
-      /let content = response\.notification\.request\.content\s*let shown = RichPush\.Shown\(title: content\.title, subtitle: content\.subtitle, body: content\.body\)\s*run\(action, shown: shown, userInfo: content\.userInfo/,
+      /let content = response\.notification\.request\.content\s*let shown = RichPush\.displayed\(\s*title: content\.title, subtitle: content\.subtitle, body: content\.body, userInfo: content\.userInfo, ownName: [^\n]+\)\s*run\(action, shown: shown, userInfo: content\.userInfo/,
     )
     expect(swiftBody(code, 'static func run(')).toMatch(
       /guard let act = RichPush\.act\(for: action, shown: shown, userInfo: userInfo/,

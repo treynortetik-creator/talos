@@ -61,16 +61,11 @@ extension SettingsView {
             }
           }
           if model.configured {
-            // #1393: an install replaced an older helper; a notice only, until the owner dismisses it
-            if !helper.notice.isEmpty {
-              agentNowLine(helper.notice)
-              Button(OnboardingCopy.dismissNotice) { helper.dismissNotice() }.buttonStyle(SettingsLinkStyle())
-            }
             ForEach(Array(SuperviseAgent.menuLines(helper.state, problem: helper.lastProblem).enumerated()), id: \.offset) { _, line in
               agentNowLine(line)
             }
             if SuperviseAgent.menuOffersReplace(helper.state, problem: helper.lastProblem) {
-              Button(OnboardingCopy.replaceHelper) { Task { await model.retrySuperviseAgent() } }.buttonStyle(SettingsPillStyle())
+              Button(OnboardingCopy.replaceHelperOnly) { Task { await model.retrySuperviseAgent() } }.buttonStyle(SettingsPillStyle())
             }
             if let runtime = model.status.mainRuntime {
               agentNowLine(MainRuntimeChoice.menuLine(runtime, advanced: false))
@@ -267,12 +262,13 @@ extension SettingsView {
   // MARK: the four rows
 
   private var keepWorkingLock: String? {
-    KeepWorking.lockNote(sessionUp: model.sessionIsUp, workersRunning: model.workersRunning, helperAvailable: model.tmuxUsable)
+    KeepWorking.lockNote(
+      sessionUp: model.sessionIsUp, workersRunning: model.workersRunning, helperAvailable: model.tmuxUsable, onSdk: model.mainOnSdk)
   }
 
   private var keepWorkingBinding: Binding<Bool> {
     Binding(
-      get: { KeepWorking.isOn(choice: cfg.host, tmuxUsable: model.tmuxUsable) },
+      get: { KeepWorking.isOn(choice: cfg.host, tmuxUsable: model.tmuxUsable, onSdk: model.mainOnSdk) },
       set: { on in save { $0.host = KeepWorking.choice(turningOn: on) } })
   }
 

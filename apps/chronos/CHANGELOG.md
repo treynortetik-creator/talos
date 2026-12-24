@@ -2,11 +2,15 @@
 
 ## Next release
 
+- **More than 10 emails between two checks no longer vanish.** A Gmail trigger now reads up to 100 when the newest 10 are all new, and runs
+  the oldest first. If it still has to skip some, it tells you up to how many, through `notify` (#2142).
+- **A job made after its time of day did not miss it.** A daily 09:00 job made at 15:00 read `missed` at once, and `health` listed it. A time
+  that was over before the job was made now reads `not_due` (#2246).
 - **Changing the times of a job that already ran today neither repeats nor skips a run.** A daily 17:00 job that ran and was then given 09:00
   and 17:00 ran 17:00 a second time at once; a 09:00 job that ran and was then moved to 14:00 and 18:00 skipped 14:00. When a job goes from one
   time to several, each time that had come when today's run ended now counts as done, and each later one still runs (#2214).
 - **`snapshot` says which jobs were missed.** `misses` lists `{id, ds, quiet}`: today's miss, or that of the job's last scheduled day before
-  today (two days back at most). `today` has moved on by then, so a job whose window closes at midnight or later, or while the
+  today (seven days back at most). `today` has moved on by then, so a job whose window closes at midnight or later, or while the
   Mac sleeps past midnight, was never reported. `quiet` is true when nobody expected the run: the job was paused or held when the window
   closed, or was made or changed since. For that, a resume notes in `pauses.json` from when to when the pause was on.
 - **Talos's update reaches a scheduler that was set up from another Talos folder.** `refresh-live.sh` left it alone without a word at

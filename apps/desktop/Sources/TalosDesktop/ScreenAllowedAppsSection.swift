@@ -53,8 +53,14 @@ struct ScreenAllowedAppsSection: View {
           HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 1) {
               Text(row.name)
-              Text([row.bundleID, row.signedBy, row.added].filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption)
-                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+              if !row.added.isEmpty { Text(row.added).font(.caption).foregroundStyle(.secondary) }
+              // the app's id and signer: how the owner tells the real app from one that only has its name
+              DisclosureGroup("Details") {
+                Text([row.bundleID, row.signedBy].filter { !$0.isEmpty }.joined(separator: "\n")).font(.caption)
+                  .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                  .frame(maxWidth: .infinity, alignment: .leading)
+              }
+              .font(.caption).accessibilityLabel("Details of \(row.name)")
             }
             Spacer()
             Button("Remove") {
@@ -63,7 +69,7 @@ struct ScreenAllowedAppsSection: View {
             }
             .accessibilityLabel("Remove \(row.name)")
           }
-          .accessibilityElement(children: .combine)
+          .accessibilityElement(children: .contain)
         }
       } else {
         Text("Screen control runs only in the installed Talos app.").font(.caption).foregroundStyle(.secondary)

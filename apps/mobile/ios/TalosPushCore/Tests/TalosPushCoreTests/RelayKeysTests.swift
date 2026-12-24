@@ -94,6 +94,17 @@ final class RelayKeysTests: XCTestCase {
         }
     }
 
+    func testAnOpenedPushNamesItsPairingAndTheRelaysOwnMarkIsDropped() {
+        var forged = inbound()
+        forged.userInfo[PushCore.fromKey] = keyB
+        for active in [keyA, keyB, nil] as [String?] {
+            let d = RichPush.deliver(forged, opened: replyContent, keyId: keyA, sealKey: sealKey, activeKeyId: active)
+            XCTAssertEqual(d.userInfo[PushCore.fromKey] as? String, keyA, "the key that opened it says whose it is")
+        }
+        XCTAssertNil(RichPush.deliver(forged, opened: nil).userInfo[PushCore.fromKey])
+        XCTAssertNil(RichPush.deliver(forged, opened: replyContent).userInfo[PushCore.fromKey])
+    }
+
     // MARK: A button press
 
     func testAPressIsForTheActivePairingOnly() {
@@ -139,5 +150,16 @@ final class RelayKeysTests: XCTestCase {
         XCTAssertEqual(input, "talos-rich/v1\nr=1:k\nt=2:ab\nc=0:\nh=0:\nshown=1:s")
         XCTAssertNotEqual(RichPush.richMacInput(["t": "a", "c": "bc"]), RichPush.richMacInput(["t": "ab", "c": "c"]))
         XCTAssertEqual(RichPush.richMacInput(["t": "x", "m": "ignored"]), RichPush.richMacInput(["t": "x"]), "m is not covered")
+    }
+
+    /// A tap on a box names its Mac by the mark in the address, read as text from outside: only the exact form counts.
+    func testABoxAddressNamesItsMacOnlyInTheExactForm() throws {
+        let mark = Base64URL.encode(Data(repeating: 7, count: 16)), ref = "r_" + String(repeating: "a", count: 16)
+        let good = try XCTUnwrap(FollowCore.link(mark: mark, ref: ref))
+        XCTAssertEqual(FollowCore.parse(link: good)?.mark, mark)
+        XCTAssertEqual(FollowCore.parse(link: good)?.ref, ref)
+        for bad in ["talos-follow://open/\(mark)/\(ref)?x=1", "talos-follow://other/\(mark)", "talos-follow://open/short/\(ref)", "talos-follow://open/\(mark)/r_bad", "https://open/\(mark)"] {
+            XCTAssertNil(FollowCore.parse(link: URL(string: bad)!), bad)
+        }
     }
 }

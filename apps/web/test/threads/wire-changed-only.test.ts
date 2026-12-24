@@ -47,11 +47,6 @@ const appThreads: ThreadT[] = macThreads.map((t) => Thread.parse(t))
 const macView = (wire: unknown) => resolveThreadsPatch(macThreads, wire) as Array<Record<string, unknown>>
 
 describe('a thread patch carries only what the owner changed', () => {
-  it('the app did read fallbacks (the precondition)', () => {
-    expect(appThreads[1]?.session_opts?.idle_park_min).not.toBe(1000)
-    expect(appThreads[2]?.session_opts?.mcp_allow).toEqual([])
-  })
-
   it('renaming one thread leaves every setting the app could not read as the Mac had it', () => {
     const renamed = appThreads.map((t) => (t.id === 'inbox' ? { ...t, name: 'Mail' } : t))
     const wire = wireThreads(renamed, true, { base: appThreads })

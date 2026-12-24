@@ -139,7 +139,7 @@ struct UpdaterGitHardeningTests {
     #expect(r.downloads.get() == 0)
     #expect(
       r.posts.get() == [
-        "Talos couldn't update to 1.5.0: the Talos code folder has settings of its own that Talos does not trust, so it was left alone. It's still on 1.4.0."
+        "Talos couldn't update to 1.5.0: Talos's own files on this Mac were changed, so it left them alone. It's still on 1.4.0."
       ], "\(r.posts.get())")
     #expect(r.audit().contains("preflight_refused") && r.audit().contains("why=checkout-config"))
   }
@@ -148,11 +148,11 @@ struct UpdaterGitHardeningTests {
   /// auto-update-apply-test.sh; here the app's reading of them).
   @Test func eachPreflightRefusalIsMappedToPlainWordsAndStopsEverything() throws {
     let want: [(String, String)] = [
-      ("checkout", "the Talos code folder could not be moved to the new version"),
-      ("checkout-config", "the Talos code folder has settings of its own that Talos does not trust, so it was left alone"),
-      ("dirty", "the Talos code folder has changes of its own"),
-      ("local-commits", "the Talos code folder has changes of its own that are not in the new version"),
-      ("older-release", "the new version is older than the Talos code folder"),
+      ("checkout", "it couldn't be installed"),
+      ("checkout-config", "Talos's own files on this Mac were changed, so it left them alone"),
+      ("dirty", "Talos's own files on this Mac were changed, so it left them alone"),
+      ("local-commits", "Talos's own files on this Mac were changed, so it left them alone"),
+      ("older-release", "it couldn't be installed"),
     ]
     for (why, words) in want {
       let r = try Rig()
@@ -176,7 +176,7 @@ struct UpdaterGitHardeningTests {
       let u = Self.recording(r, calls, answer: { $0.contains("--preflight") ? broken : nil })
       u.tick()
       #expect(calls.get().filter { $0.isGit }.isEmpty && r.downloads.get() == 0)
-      #expect(r.posts.get().first?.contains("could not be moved") == true, "\(r.posts.get())")
+      #expect(r.posts.get().first?.contains("couldn't be installed") == true, "\(r.posts.get())")
     }
   }
 
@@ -207,7 +207,7 @@ struct UpdaterGitHardeningTests {
       u.tick()
       #expect(!calls.get().contains { $0.argv.contains("fetch") }, "\(url): nothing was fetched")
       #expect(r.downloads.get() == 0)
-      #expect(r.posts.get() == ["Talos couldn't update to 1.5.0: the new version's code is not in the public repository yet. It's still on 1.4.0."], Comment(rawValue: url))
+      #expect(r.posts.get() == ["Talos couldn't update to 1.5.0: the new version isn't fully available yet. It's still on 1.4.0."], Comment(rawValue: url))
     }
   }
 
@@ -232,7 +232,7 @@ struct UpdaterGitHardeningTests {
     #expect(r.posts.get().isEmpty, "the timer's check is made once more before anything is said")
     r.clock.edit { $0 += AutoUpdater.retryDelay }
     u.tick()
-    #expect(r.posts.get().first?.contains("not in the public repository yet") == true, "a failed fetch is said, not skipped: \(r.posts.get())")
+    #expect(r.posts.get().first?.contains("isn't fully available yet") == true, "a failed fetch is said, not skipped: \(r.posts.get())")
   }
 
   @Test func thePrepareNamesTheReleaseVersionSoAnOlderReleaseCheckoutCanMoveForward() throws {
@@ -336,7 +336,7 @@ struct UpdaterGitHardeningTests {
       r.clock.edit { $0 += 30 }
     }
     #expect(r.spawns.get().isEmpty, "the swap never started")
-    #expect(r.posts.get().filter { $0.hasPrefix("Talos couldn't") } == ["Talos couldn't update to 1.5.0: the Talos code folder could not be moved to the new version. It's still on 1.4.0."], "\(r.posts.get())")
+    #expect(r.posts.get().filter { $0.hasPrefix("Talos couldn't") } == ["Talos couldn't update to 1.5.0: it couldn't be installed. It's still on 1.4.0."], "\(r.posts.get())")
     #expect(!FileManager.default.fileExists(atPath: r.home + "/auto-update/pending.json"), "nothing is left pending")
     #expect(r.head() == r.a)
   }
@@ -557,7 +557,7 @@ extension UpdaterGitHardeningTests {
     r.git(["commit", "-q", "--allow-empty", "-m", "mine"], in: r.checkout)
     let calls = Box<[Call]>([])
     Self.recording(r, calls).tick()
-    #expect(r.posts.get() == ["Talos couldn't update to 1.5.0: the Talos code folder has changes of its own that are not in the new version. It's still on 1.4.0."], "\(r.posts.get())")
+    #expect(r.posts.get() == ["Talos couldn't update to 1.5.0: Talos's own files on this Mac were changed, so it left them alone. It's still on 1.4.0."], "\(r.posts.get())")
     #expect(!calls.get().contains { $0.argv.contains("--check-only") } && !r.log().contains("install "), "no install.sh ran")
     #expect(!FileManager.default.fileExists(atPath: r.home + "/auto-update/1.5.0"), "the download is gone")
   }
@@ -570,7 +570,7 @@ extension UpdaterGitHardeningTests {
     r.git(["commit", "-q", "--allow-empty", "-m", "after the release"], in: r.checkout)
     let calls = Box<[Call]>([])
     Self.recording(r, calls).tick()
-    #expect(r.posts.get() == ["Talos couldn't update to 1.5.0: the new version is older than the Talos code folder. It's still on 1.4.0."], "\(r.posts.get())")
+    #expect(r.posts.get() == ["Talos couldn't update to 1.5.0: it couldn't be installed. It's still on 1.4.0."], "\(r.posts.get())")
     #expect(!calls.get().contains { $0.argv.contains("--check-only") })
   }
 
@@ -599,7 +599,7 @@ extension UpdaterGitHardeningTests {
       let calls = Box<[Call]>([])
       let u = Self.recording(r, calls, options: { $0.applyScript = script })
       u.tick()
-      #expect(r.posts.get() == ["Talos couldn't update to 1.5.0: the new app could not be put in place. It's still on 1.4.0."], "\(script ?? "nil"): \(r.posts.get())")
+      #expect(r.posts.get() == ["Talos couldn't update to 1.5.0: it couldn't be installed. It's still on 1.4.0."], "\(script ?? "nil"): \(r.posts.get())")
       #expect(calls.get().isEmpty, "nothing ran, git included")
       #expect(!FileManager.default.fileExists(atPath: theirs), "the checkout's copy never ran")
       #expect(r.downloads.get() == 0)

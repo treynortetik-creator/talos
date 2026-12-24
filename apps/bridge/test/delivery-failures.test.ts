@@ -63,6 +63,16 @@ const reconnect = async () => {
   await waitFor(() => h.bridge.client?.connected === true, 10_000, 'the bridge socket to be authed')
 }
 
+/** A new bridge over the same home, and what its agent was told. */
+async function restarted() {
+  await h.bridge.stop()
+  const b2 = await Bridge.create({ env: h.bridge.ctx.env, logger: nullLogger, inbound: { settleMs: 20 } })
+  const told2: Notification[] = []
+  b2.setEmit(async (n) => void told2.push(n))
+  b2.start()
+  return { b2, told2 }
+}
+
 describe('a decision gets one attempt to reach the agent', () => {
   const stateOf = (id: string) => h.bridge.ctx.ledger.get(id)?.state
   const errors = () => h.relay.frames.filter((r) => r.direction === 'from_bridge' && r.frame.type === 'error')
@@ -103,13 +113,7 @@ describe('a decision gets one attempt to reach the agent', () => {
       expect(ch.told).toEqual([])
       expect(errors()).toEqual([]) // the replayed tap gets no error frame
       // a restart over the same home sends nothing either
-      await h.bridge.stop()
-      const b2 = await Bridge.create({ env: h.bridge.ctx.env, logger: nullLogger, inbound: { settleMs: 20 } })
-      const told2: Notification[] = []
-      b2.setEmit(async (n) => {
-        told2.push(n)
-      })
-      b2.start()
+      const { b2, told2 } = await restarted()
       try {
         await waitFor(() => b2.client?.connected === true, 10_000, 'the restarted bridge to connect')
         // timing-ok: negative window: the restarted bridge sends nothing
@@ -132,13 +136,7 @@ describe('a decision gets one attempt to reach the agent', () => {
       await h.waitNotes(1)
       await waitFor(() => tapsHeld() === 0, 8000, 'the tap to be consumed')
       expect(h.bridge.ctx.ledger.interrupted()).toEqual([])
-      await h.bridge.stop()
-      const b2 = await Bridge.create({ env: h.bridge.ctx.env, logger: nullLogger, inbound: { settleMs: 20 } })
-      const told2: Notification[] = []
-      b2.setEmit(async (n) => {
-        told2.push(n)
-      })
-      b2.start()
+      const { b2, told2 } = await restarted()
       try {
         await waitFor(() => b2.client?.connected === true, 10_000, 'the restarted bridge to connect')
         // timing-ok: negative window: a healthy approval leaves no notice or failure behind
@@ -176,7 +174,7 @@ describe('a decision gets one attempt to reach the agent', () => {
   )
 
   test(
-    'a stop in the middle of the write: the restarted bridge never sends it again, says it may not have arrived, and eats the replayed tap quietly',
+    'a stop in the middle of the write: the restarted bridge never sends it again, says it may not have arrived, eats the replayed tap quietly, and takes one late report',
     async () => {
       h = await startHarness({ bridge: { random: () => 0 } })
       const card = await makeCard()
@@ -195,13 +193,7 @@ describe('a decision gets one attempt to reach the agent', () => {
       await sleep(200)
       expect(writes).toBe(1)
       expect(tapsHeld()).toBe(1) // still being worked on, so still held
-      await h.bridge.stop()
-      const b2 = await Bridge.create({ env: h.bridge.ctx.env, logger: nullLogger, inbound: { settleMs: 20 } })
-      const told2: Notification[] = []
-      b2.setEmit(async (n) => {
-        told2.push(n)
-      })
-      b2.start()
+      const { b2, told2 } = await restarted()
       try {
         const upd = await failedUpdate(card.id)
         expect(upd.result?.text).toBe('This may not have reached your agent. Check before asking again.')
@@ -215,6 +207,14 @@ describe('a decision gets one attempt to reach the agent', () => {
         expect(errors()).toEqual([])
         expect(b2.ctx.ledger.get(card.id)?.state).toBe('failed')
         expect(b2.ctx.ledger.interrupted()).toEqual([])
+        // the agent had it after all: only the session that made the card may say so, within a day, and once
+        expect(b2.ctx.ledger.lateReportOpen(card.id, 'general', Date.now())).toBe(false)
+        expect(b2.ctx.ledger.lateReportOpen(card.id, '', Date.now() + 86_400_000)).toBe(false)
+        const report = () => b2.callTool('card_result', { card_id: card.id, ok: true, text: 'Sent.' })
+        expect((await report()).isError).toBeFalsy()
+        const done = await h.relay.expectFrame('card.update', (f) => f.card_id === card.id && f.state === 'done')
+        expect(done.result?.ran).toBeUndefined()
+        expect((await report()).isError).toBe(true)
       } finally {
         await b2.stop()
       }
@@ -715,7 +715,7 @@ describe('an outbox row the relay has not taken yet', () => {
     })
     expect(row.message.thread_id).toBe('inbox')
     expect(row.message.text).toContain('Refuse me: the quarterly numbers are in.')
-    expect(row.message.text).toContain('refused by the relay')
+    expect(row.message.text).toContain('Your server refused it.')
     // the agent: told in that thread, with the message named
     await waitFor(() => h.notes.length > before, 3000, 'agent told')
     const note = h.notes.slice(before).find((n) => n.content.includes('never reached the relay'))

@@ -29,6 +29,15 @@ import { cleanProblem, type FileOutcome, fileProblem, problemDirs } from './stor
  */
 export const SCREENSHOT_TRIES = 5
 
+/** Where a report came from, as the owner reads it. */
+const PLACE: Record<string, string> = {
+  web: 'the web app',
+  ios: 'the iPhone app',
+  mac: 'the Mac app',
+  relay: 'your server',
+  bridge: 'the part of Talos on your computer',
+}
+
 /** Log lines the tap leaves alone: the rejection handler reports with a stack through `recordError` itself. */
 const OWN_LINES = new Set(['problem not filed', 'problem notice not sent'])
 
@@ -50,7 +59,7 @@ export type ProblemServiceDeps = {
   bridgeVersion: string
   userHome?: string
   /** A line in the Inbox thread. No agent wake-up. */
-  notice: (text: string) => Promise<void>
+  notice: (text: string, agentText: string) => Promise<void>
   /** Wakes Main about an owner's own report: the report's fingerprint (its id is the first 12 characters) and what he typed. */
   wake?: (a: { fingerprint: string; summary: string }) => Promise<void>
   /** Fetches the screenshot a report names; throws when it cannot be had or verified. */
@@ -271,9 +280,12 @@ export class ProblemService {
     this.saveState(s)
     const id = fingerprint.slice(0, 12)
     // Fixed words and three values we computed ourselves. Nothing the report said.
-    const text = `Problem report ${id} from ${source}, seen ${count} time${count === 1 ? '' : 's'}. Nothing has been started. To read it: talos-app errors show ${id}`
+    const seen = `seen ${count} time${count === 1 ? '' : 's'}`
+    const where = PLACE[source] ?? source.replace(/^another install/, 'another copy of Talos')
+    const text = `Talos noticed a problem in ${where}, ${seen}. Nothing has been started. Ask your agent about it here if you want it looked at.`
+    const forAgent = `Problem report ${id} from ${source}, ${seen}. Nothing has been started. To read it: talos-app errors show ${id}`
     try {
-      await this.d.notice(text)
+      await this.d.notice(text, forAgent)
     } catch (e) {
       this.d.log.warn('problem notice not sent', { error: (e as Error).message })
     }
@@ -300,7 +312,8 @@ export class ProblemService {
         : '',
     ].filter(Boolean)
     try {
-      await this.d.notice(`Problem reports yesterday that hit a limit: ${parts.join('; ')}. Run: talos-app errors list`)
+      const line = `Problem reports yesterday that hit a limit: ${parts.join('; ')}.`
+      await this.d.notice(`${line} Ask your agent here to list them.`, `${line} Run: talos-app errors list`)
     } catch (e) {
       this.d.log.warn('problem notice not sent', { error: (e as Error).message })
     }

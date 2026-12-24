@@ -184,9 +184,9 @@ describe('the first use of an app asks the owner once', () => {
     expect(card.allow_edit).toBe(false)
     expect(card.allow_revise).toBe(false)
     expect(card.summary).toBe(
-      'Any session of yours on this Mac could then see its windows and click and type in it. Remove it any time on the Mac: Talos → Settings → Permissions → "Apps your agent may control".',
+      'Every agent you run on this Mac can then see this app, and click and type in it. To take this back: on your Mac, click the Talos icon at the top of the screen, then Mac Permissions & Startup → Privacy & access.',
     )
-    expect(SCREEN_CONSENT_TEXT.restarted).toContain('Settings → Permissions → "Apps your agent may control"')
+    expect(SCREEN_CONSENT_TEXT.restarted).toContain('Mac Permissions & Startup → Privacy & access')
     expect(card.body).toContain('App id: com.example.notes')
     expect(card.body).toContain('Signed by: developer team ABCDE12345')
     expect((card.payload as { screen_allow: unknown }).screen_allow).toEqual(NOTES)

@@ -4,11 +4,13 @@
 import type { Host, WorkerStatusItemT } from '@talos-app/protocol'
 import { placeWords } from '../../lib/hostWords.ts'
 import { needsYouWhy } from '../../lib/plainWords.ts'
-import { workerErrorText, workerFailureText } from './store.ts'
+import { missingFolder, workerErrorText, workerFailureText } from './store.ts'
 
 export type SessionTone = 'needs' | 'working' | 'long' | 'idle' | 'parked' | 'failed' | 'offline' | 'none'
 
 export type SessionWords = {
+  /** A missing folder's full path: shown only behind Details. */
+  folder?: string | undefined
   tone: SessionTone
   short: string
   long: string
@@ -150,6 +152,7 @@ function live(i: SessionWordsInput, item: WorkerStatusItemT): SessionWords {
       tone: 'failed',
       short: `Failed · ${code === 'start_failed' && item.folder_missing ? 'folder missing' : (SHORT_ERROR[code] ?? SHORT_ERROR.unknown)}`,
       long: `${workerFailureText(item, i.host ?? null, NAME) ?? why('unknown')}${item.error_at ? ` (${at(item.error_at)})` : ''}.`,
+      folder: missingFolder(item),
     }
   }
   if (i.pendingCard) {

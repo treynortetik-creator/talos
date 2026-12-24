@@ -148,11 +148,11 @@ describe('the MCP sign-in card', () => {
     expect(screen.queryByTestId('mcp-signin-paste')).toBeNull()
   })
 
-  it("a thread's note says to sign in from Main, and its tap is the start for Main (one argument: no thread)", async () => {
+  it("a thread's note says to sign in from the agent, by its name, and its tap is the start for Main (one argument: no thread)", async () => {
     stubTab()
     const { start } = mount({ action: { thread: 'trip' } })
     expect(screen.getByTestId('mcp-signin-from-main').textContent).toContain('/mcp reconnect docs')
-    expect(screen.getByTestId('mcp-signin-open').textContent).toBe('Sign in from Main')
+    expect(screen.getByTestId('mcp-signin-open').textContent).toBe('Sign in from Talos')
     await userEvent.click(screen.getByTestId('mcp-signin-open'))
     await waitFor(() => expect(start).toHaveBeenCalledTimes(1))
     expect(start.mock.calls[0]).toEqual(['docs'])

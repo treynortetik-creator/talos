@@ -33,7 +33,7 @@ it('starts with Main offline, recovers, and renders reply text literally', async
   expect(send.disabled).toBe(true)
   expect(notice.textContent).toContain('Waiting')
   await vi.advanceTimersToNextTimerAsync()
-  expect(document.querySelector('article')?.textContent).toBe('Main<b>Hello</b>')
+  expect(document.querySelector('article')?.textContent).toBe('Talos<b>Hello</b>')
   expect(document.querySelector('article b')).toBeNull()
   expect(notice.textContent).toBe('')
 })
@@ -65,7 +65,7 @@ it('shows bold and code marks from a reply as formatting, and anything else (HTM
   const text = '**Memory.** I keep `notes/` here.\n**<i>x</i>** and a lone ** stays, as does 2 * 3 * 4.'
   await open(async () => JSON.stringify({ thread: 'general', messages: [{ id: 'm', author: 'agent', text }] }))
   const article = document.querySelector('article')!
-  expect(article.textContent).toBe('MainMemory. I keep notes/ here.\n<i>x</i> and a lone ** stays, as does 2 * 3 * 4.')
+  expect(article.textContent).toBe('TalosMemory. I keep notes/ here.\n<i>x</i> and a lone ** stays, as does 2 * 3 * 4.')
   expect([...article.querySelectorAll('b')].map((b) => b.textContent)).toEqual(['Memory.', '<i>x</i>'])
   expect(article.querySelector('code')?.textContent).toBe('notes/')
   expect(article.querySelector('i')).toBeNull()

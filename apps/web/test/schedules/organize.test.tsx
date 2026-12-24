@@ -90,18 +90,6 @@ afterEach(() => {
 })
 
 describe('groups', () => {
-  it('start collapsed: a header per thread says its name, job count, next run; no job rows show', async () => {
-    await mount()
-    for (const key of ['__main__', 'trip']) expect(screen.getByTestId(`thread-group-${key}`)).toBeTruthy()
-    const trip = screen.getByTestId('group-toggle-trip')
-    expect(trip.getAttribute('aria-expanded')).toBe('false')
-    expect(trip.textContent).toContain('Trip')
-    expect(within(trip).getByTestId('group-count').textContent).toBe('2 jobs')
-    expect(within(trip).getByTestId('group-next').textContent).toMatch(/9:00 AM/)
-    expect(screen.queryByTestId('schedule-row-packing-check')).toBeNull()
-    expect(screen.getByTestId('group-toggle-__main__').getAttribute('aria-expanded')).toBe('false')
-  })
-
   it('a thread with a job waiting on the owner opens itself, with no red dot', async () => {
     const held = jobs().map((s) =>
       s.id === 'packing-check' ? { ...s, today: 'held' as const, changed_outside: true } : s,

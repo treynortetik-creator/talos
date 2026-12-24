@@ -1,20 +1,44 @@
 // "Behind the curtain": the sheet that lists what an SDK thread's session (or Main's, as 'main') did, item by item, newest at the bottom. It opens from the
-// thread's menu (desktop) or its agent drawer (phone), loads older items when scrolled to the top, follows the newest while the owner is
-// at the bottom, and keeps asking for new ones while it is open (useCurtain.ts). Owner-visible words only: no raw JSON.
-import { type ReactElement, type ReactNode, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+// thread's menu (desktop) or the thread's page (phone), says first whether the agent works (CurtainNow.tsx), loads older items when scrolled to the top, follows the newest while the owner is
+// at the bottom, and keeps asking for new ones while it is open (useCurtain.ts). The steps are in
+// plain words; "Raw" shows the same steps as they came.
+import {
+  type ReactElement,
+  type ReactNode,
+  useCallback,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
+import { useTalos } from '../../lib/client.ts'
 import { placeWords, useHost } from '../../lib/hostWords.ts'
 import { cn } from '../../ui/cn.ts'
 import { IconClose } from '../../ui/icons.tsx'
-import { Button, Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from '../../ui/index.ts'
+import {
+  Button,
+  Sheet,
+  SheetClose,
+  SheetContent,
+  SheetDescription,
+  SheetTitle,
+  SheetTrigger,
+  Switch,
+} from '../../ui/index.ts'
 import { ScrollRegion } from '../../ui/ScrollRegion.tsx'
 import { ShowDetails } from '../../ui/ShowDetails.tsx'
 import { PHONE_QUERY } from '../phone/PhoneChrome.tsx'
 import { useMediaQuery } from '../settings/useMedia.ts'
 import { useAgentName } from '../threads/useThreads.ts'
+import { CurtainNow } from './CurtainNow.tsx'
 import { type Chip, type Row, type RowKind, toRows } from './logic.ts'
+import { RawFeed } from './RawFeed.tsx'
 import { useCurtain } from './useCurtain.ts'
 
 export const CURTAIN_TITLE = 'Behind the curtain'
+/** The line under the title where it is opened from. */
+export const CURTAIN_LINE = 'What your agent is doing, step by step'
 /** The trace id of Main's own session (the bridge's `thread_id: 'main'`): it holds all of Main's turns, in whichever thread. */
 export const MAIN_TRACE_ID = 'main'
 
@@ -93,7 +117,17 @@ export function CurtainRow({ row }: { row: Row }) {
   )
 }
 
-function Body({ threadId, open }: { threadId: string; open: boolean }) {
+/** Kept on this device: whoever reads the raw form wants it the next time too. */
+const RAW_KEY = 'talos-curtain-raw'
+function readRaw(): boolean {
+  try {
+    return localStorage.getItem(RAW_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function Body({ threadId, chatId, open }: { threadId: string; chatId: string; open: boolean }) {
   const { state, retry, older } = useCurtain(threadId, open)
   const agent = useAgentName()
   const rows = useMemo(() => toRows(state.items, state.live), [state.items, state.live])
@@ -102,6 +136,15 @@ function Body({ threadId, open }: { threadId: string; open: boolean }) {
   const pinned = useRef(true)
   const anchor = useRef<{ row: HTMLElement; top: number; first: number } | null>(null)
   const [away, setAway] = useState(false)
+  const [raw, setRaw] = useState(readRaw)
+  const rawId = useId()
+  const chooseRaw = (next: boolean) => {
+    setRaw(next)
+    try {
+      if (next) localStorage.setItem(RAW_KEY, '1')
+      else localStorage.removeItem(RAW_KEY)
+    } catch {}
+  }
   const first = state.items[0]?.seq ?? 0
 
   const loadOlderByButton = useCallback(() => {
@@ -131,7 +174,7 @@ function Body({ threadId, open }: { threadId: string; open: boolean }) {
       if (first < saved.first && saved.row.isConnected) el.scrollTop += saved.row.offsetTop - saved.top
       if (!state.loadingOlder || first < saved.first) anchor.current = null
     } else if (pinned.current) el.scrollTop = el.scrollHeight
-  }, [rows.length, first, state.live, state.loadingOlder])
+  }, [rows.length, first, state.live, state.loadingOlder, raw])
 
   let content: ReactNode
   if (state.phase === 'loading')
@@ -172,16 +215,35 @@ function Body({ threadId, open }: { threadId: string; open: boolean }) {
             </Button>
           </div>
         )}
-        <ol className="m-0 flex list-none flex-col gap-1 p-2" aria-label="What the agent did, oldest first">
-          {rows.map((r) => (
-            <CurtainRow key={r.key} row={r} />
-          ))}
-        </ol>
+        {raw ? (
+          <RawFeed items={state.items} live={state.live} />
+        ) : (
+          <ol className="m-0 flex list-none flex-col gap-1 p-2" aria-label="What the agent did, oldest first">
+            {rows.map((r) => (
+              <CurtainRow key={r.key} row={r} />
+            ))}
+          </ol>
+        )}
       </>
     )
 
   return (
     <>
+      {state.phase !== 'loading' && (
+        <div className="flex flex-wrap items-center justify-between gap-x-3 border-b border-line px-4 py-2">
+          <CurtainNow
+            threadId={threadId === MAIN_TRACE_ID ? chatId : threadId}
+            main={threadId === MAIN_TRACE_ID}
+            state={state}
+          />
+          {state.phase === 'ready' && (
+            <label htmlFor={rawId} className="flex min-h-11 shrink-0 items-center gap-2 text-sm text-text-2">
+              Raw
+              <Switch id={rawId} data-testid="curtain-raw" checked={raw} onCheckedChange={chooseRaw} />
+            </label>
+          )}
+        </div>
+      )}
       {state.error && state.phase === 'ready' && (
         <p role="status" data-testid="curtain-stale" className="m-0 border-b border-line px-4 py-2 text-sm text-warn">
           {state.error} Trying again…
@@ -216,18 +278,26 @@ function Body({ threadId, open }: { threadId: string; open: boolean }) {
 
 export function CurtainSheet({
   threadId,
+  chatId = threadId,
   open,
   onOpenChange,
   onCloseAutoFocus,
   trigger,
 }: {
+  /** The trace: a thread's own, or `MAIN_TRACE_ID`. */
   threadId: string
+  /** The thread it was opened from. */
+  chatId?: string
   open: boolean
   onOpenChange: (open: boolean) => void
   trigger?: ReactElement
   onCloseAutoFocus?: (e: Event) => void
 }) {
   const phone = useMediaQuery(PHONE_QUERY)
+  // a sub-thread that its parent's session answers shows the parent's record
+  const parent = useTalos((s) =>
+    threadId === chatId || threadId === MAIN_TRACE_ID ? undefined : s.threads.find((t) => t.id === threadId)?.name,
+  )
   const agent = useAgentName()
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -248,7 +318,9 @@ export function CurtainSheet({
             <SheetDescription id="curtain-note" className="m-0 text-sm text-text-2">
               {threadId === MAIN_TRACE_ID
                 ? `What ${agent} did, step by step, in every thread it answers.`
-                : 'What the agent did in this thread, step by step.'}
+                : parent !== undefined
+                  ? `What the agent of \u201c${parent}\u201d did, step by step, in every thread it answers.`
+                  : 'What the agent did in this thread, step by step.'}
             </SheetDescription>
           </div>
           <SheetClose
@@ -258,7 +330,7 @@ export function CurtainSheet({
             <IconClose />
           </SheetClose>
         </div>
-        {open && <Body threadId={threadId} open={open} />}
+        {open && <Body threadId={threadId} chatId={chatId} open={open} />}
       </SheetContent>
     </Sheet>
   )

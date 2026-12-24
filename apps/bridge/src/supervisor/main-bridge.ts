@@ -1,11 +1,13 @@
 // The supervisor owns the installed stdio bridge. Each SDK query gets its own MCP connection to the same
 // tools, so closing a query leaves the signed phone connection and the bridge's inbox alive.
+import { randomUUID } from 'node:crypto'
 import type { Options } from '@anthropic-ai/claude-agent-sdk'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import { bridgeIdentity } from '../bridge-identity.ts'
+import { MAIN_SESSION_META } from '../call-note.ts'
 import { paths } from '../config.ts'
 import { processStartTime, sameStart } from '../proc-identity.ts'
 import { REPO_DIR, resolveVersion } from '../version.ts'
@@ -34,7 +36,7 @@ type Live = {
  */
 export const BRIDGE_RESTART = { baseMs: 1000, maxMs: 60_000, stableMs: 60_000, giveUpAfter: 8, slowMs: 15 * 60_000 }
 
-class Cancelled extends Error {
+export class Cancelled extends Error {
   constructor() {
     super('The bridge launch was cancelled.')
   }
@@ -100,6 +102,11 @@ export class MainBridge {
   owns(pid: number) {
     const live = this.live
     return !!live?.start && live.transport.pid === pid && sameStart(live.start, this.startOf(pid))
+  }
+
+  /** A bridge runs now. */
+  get up() {
+    return !!this.live?.ready && !this.live.dead
   }
 
   endSession() {
@@ -336,6 +343,8 @@ export class MainBridge {
     this.endSession()
     const session = new AbortController()
     this.session = session
+    // One per attach, so per start of Main (a resumed conversation too). A relaunched bridge is told the same one.
+    const mainSession = randomUUID()
     const instructions = client.getInstructions()
     const instance = new McpServer(client.getServerVersion() ?? { name: 'talos-app', version: '1' }, {
       capabilities: { tools: {} },
@@ -347,7 +356,8 @@ export class MainBridge {
     instance.server.setRequestHandler(CallToolRequestSchema, (req, extra) => {
       session.signal.throwIfAborted()
       const token = req.params._meta?.progressToken
-      return (this.live?.client ?? client).callTool(req.params, undefined, {
+      const params = { ...req.params, _meta: { ...req.params._meta, [MAIN_SESSION_META]: mainSession } }
+      return (this.live?.client ?? client).callTool(params, undefined, {
         signal: AbortSignal.any([session.signal, extra.signal]),
         timeout: 2_147_483_647, // caller cancellation and the query lifetime bound the call
         ...(token === undefined

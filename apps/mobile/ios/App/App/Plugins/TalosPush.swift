@@ -9,6 +9,22 @@ extension Notification.Name {
     static let talosPushFailed = Notification.Name("talos.push.failed")
 }
 
+/// The one place a delivered notification is removed; `pick` names which, from what PushCore decides.
+private func removeDelivered(pick: @escaping ([UNNotification]) -> [String], then done: @escaping () -> Void) {
+    let center = UNUserNotificationCenter.current()
+    center.getDeliveredNotifications { delivered in
+        let ids = pick(delivered)
+        if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
+        done()
+    }
+}
+
+/// The pairings on this phone and the key id of the one that is open (nil: none is).
+struct PairedMacs: Sendable {
+    var pairings: PushCore.Pairings?
+    var openKeyId: String?
+}
+
 /// Notification categories, the notification-center delegate and the tap hand-off. Lives for the whole process: a tap that
 /// launches the app arrives before any web page (or plugin instance) exists, so the last one waits here.
 final class TalosPushCenter: NSObject, UNUserNotificationCenterDelegate {
@@ -18,7 +34,11 @@ final class TalosPushCenter: NSObject, UNUserNotificationCenterDelegate {
     /// The thread the page is showing right now (or nil), set by the page through `setViewing`. Cleared when the page can no
     /// longer be showing it (`pageLeft`), so a stale one never silences a push.
     var viewingThread: String?
+    /// The pairing of the page that named `viewingThread`: General has the same name on every Mac.
+    var viewingKeyId: String?
     private var waiting: [String: Any]?
+    /// The pairing the last tap came from. Only that pairing's page gets it (`takesTap`).
+    private var tapFrom: String?
     /// The one-time tokens of Approve taps on high-risk card notifications (ApproveHandoff), in memory only.
     let approvals = ApproveHandoff()
     /// The last tap that went through to a page, and when. The page never says it acted on it, so a page that is replaced
@@ -41,20 +61,55 @@ final class TalosPushCenter: NSObject, UNUserNotificationCenterDelegate {
     /// The page is out of sight, or a new document (or none) replaced it: no thread is on screen until the page says so again.
     func pageLeft() {
         viewingThread = nil
+        viewingKeyId = nil
+    }
+
+    /// The pairings on this phone now. Tests replace it.
+    var paired: () -> PairedMacs = TalosPushCenter.readPaired
+
+    /// Read on the main thread, from any thread (the main thread never waits on a caller of this).
+    private static func readPaired() -> PairedMacs {
+        let read: () -> PairedMacs = {
+            MainActor.assumeIsolated {
+                let runtime = TalosBridgeViewController.runtime()
+                return PairedMacs(pairings: runtime.pairings(), openKeyId: (try? runtime.store()?.active())?.keyId)
+            }
+        }
+        return Thread.isMainThread ? read() : DispatchQueue.main.sync(execute: read)
+    }
+
+    /// Lets go of the phone's Apple registration unless a pairing other than `keyId` is left. iOS holds one registration for the whole
+    /// app, so giving it back would also silence every other Mac. A list that cannot be read is no proof that none is left.
+    func unregisterUnlessPaired(besides keyId: String?) {
+        guard let pairings = paired().pairings, pairings.keyIds.allSatisfy({ $0 == keyId }) else { return }
+        unregisterRemote()
+    }
+
+    /// Takes the opened words of one pairing off the lock screen and out of Notification Center (it left this phone).
+    static func removeWords(ofKeyId keyId: String) {
+        removeDelivered(pick: { words(ofKeyId: keyId, in: $0) }, then: {})
+    }
+
+    /// The notifications showing opened words, except those marked as another pairing's.
+    static func words(ofKeyId keyId: String, in delivered: [UNNotification]) -> [String] {
+        PushCore.identifiersShowingText(
+            delivered: delivered.map { (identifier: $0.request.identifier, userInfo: $0.request.content.userInfo) }
+                .filter { !PushCore.isMarkedForAnother(than: keyId, userInfo: $0.userInfo) })
     }
 
     /// Gives the phone's APNs registration back. Tests replace it.
     var unregisterRemote: () -> Void = { UIApplication.shared.unregisterForRemoteNotifications() }
 
-    /// The app moved to another relay: a tap or a thread from the old one means nothing to the new page, and the old relay's
-    /// APNs registration is let go (the old relay is told nothing: only a page on that relay could talk to it, and none is left).
-    /// The new relay's page registers again through its own normal flow (`register`), which asks iOS for a token afresh.
+    /// The app moved to another relay, or removed the one that was open: a tap or a thread from the old one means nothing to the new
+    /// page. The phone stays registered with Apple while any Mac is paired, so the one that was left can still ask for an approval; the
+    /// registration goes only when none is.
     func resetForRelaySwitch() {
         waiting = nil
         delivered = nil
-        viewingThread = nil
+        tapFrom = nil
+        pageLeft()
         approvals.clear()
-        unregisterRemote()
+        unregisterUnlessPaired(besides: nil)
     }
 
     /// Capacitor would take the delegate when its bridge is built (after launch) unless `ios.handleApplicationNotifications`
@@ -87,7 +142,9 @@ final class TalosPushCenter: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
-                                withCompletionHandler completionHandler: @escaping () -> Void) {
+                                withCompletionHandler finish: @escaping () -> Void) {
+        // A notice or a request answers on a thread of its own, and iOS stops the app when it is told "done" anywhere but on the main one.
+        let completionHandler: () -> Void = { DispatchQueue.main.async(execute: finish) }
         guard PushCore.isApproval(identifier: response.actionIdentifier) else {
             return handle(response, completionHandler: completionHandler)
         }
@@ -96,11 +153,18 @@ final class TalosPushCenter: NSObject, UNUserNotificationCenterDelegate {
             DispatchQueue.main.async {
                 let gate = PushCore.approvalGate(identifier: response.actionIdentifier, previews: settings.showPreviewsSetting)
                 if gate == .proceed { return self.handle(response, completionHandler: completionHandler) }
+                var macUnknown = false
                 if let path = PushCore.navigatePath(response.notification.request.content.userInfo) {
-                    self.tapped(action: "open", path: path)
+                    // `target` opens the list when it cannot tell the Mac: then there is no tap to hand on, and the owner is always told.
+                    switch self.target(response.notification, self.paired()) {
+                    case let .page(from): self.tapped(["action": "open", "navigate": path], from: from)
+                    case .unknown: macUnknown = true
+                    }
                 }
                 // a background Approve shows nothing by itself: without this the owner would think it was done (#445 R1-1)
-                guard gate == .openInsteadAndNotify else { return completionHandler() }
+                guard gate == .openInsteadAndNotify else {
+                    return macUnknown ? TalosQuickAct.notify(PushCore.unknownMacNotice, done: completionHandler) : completionHandler()
+                }
                 TalosQuickAct.notify(PushCore.previewsHiddenNotice, done: completionHandler)
             }
         }
@@ -111,6 +175,17 @@ final class TalosPushCenter: NSObject, UNUserNotificationCenterDelegate {
         if let quick = PushCore.quickAction(identifier: response.actionIdentifier) {
             return TalosQuickAct.handle(quick, response: response, done: completionHandler)
         }
+        // A dismissed notification, and one with nowhere to go (Talos's own notices), ask nothing of any Mac.
+        guard PushCore.actionName(
+            identifier: response.actionIdentifier, defaultIdentifier: UNNotificationDefaultActionIdentifier,
+            dismissIdentifier: UNNotificationDismissActionIdentifier) != nil,
+            PushCore.navigatePath(response.notification.request.content.userInfo) != nil else { return completionHandler() }
+        // Before any Approve token is made.
+        guard case let .page(from) = target(response.notification, paired()) else {
+            // The list is open and the card still waits: an Approve says that it was not done.
+            guard PushCore.isApproval(identifier: response.actionIdentifier) else { return completionHandler() }
+            return TalosQuickAct.notify(PushCore.unknownMacNotice, done: completionHandler)
+        }
         defer { completionHandler() }
         // Only here, where iOS hands over a real tap, can an Approve on a TALOS_CARD notification get its one-time token
         // (ApproveHandoff); `shown` is what that notification displayed.
@@ -119,16 +194,43 @@ final class TalosPushCenter: NSObject, UNUserNotificationCenterDelegate {
             identifier: response.actionIdentifier, defaultIdentifier: UNNotificationDefaultActionIdentifier,
             dismissIdentifier: UNNotificationDismissActionIdentifier, category: content.categoryIdentifier,
             userInfo: content.userInfo,
-            shown: RichPush.Shown(title: content.title, subtitle: content.subtitle, body: content.body),
+            shown: RichPush.displayed(
+                title: content.title, subtitle: content.subtitle, body: content.body, userInfo: content.userInfo,
+                ownName: NativeKeyStore.macName(forKeyId:)),
             approvals: approvals) else { return }
-        tapped(event)
+        tapped(event, from: from)
     }
 
-    /// A tap on a notification (or one of its buttons): kept until a page takes it.
-    func tapped(_ event: [String: String]) {
+    private enum TapTarget { case page(String?), unknown }
+
+    /// The Mac a tap goes to: the one that is open, or the one the notification is marked for, which is opened first. When that cannot be
+    /// told for sure the list of Macs opens instead and the tap goes nowhere, so it never lands on a wrong Mac (every Mac calls its first
+    /// thread General).
+    private func target(_ notification: UNNotification, _ now: PairedMacs) -> TapTarget {
+        let info = notification.request.content.userInfo
+        if PushCore.isFrom(page: now.openKeyId, userInfo: info, paired: now.pairings) {
+            return .page(now.openKeyId)
+        }
+        // Called on the main thread, like every handler here.
+        return MainActor.assumeIsolated {
+            if let pairings = now.pairings,
+               let keyId = PushCore.source(userInfo: info, paired: pairings), MacSwitcher.openMac(keyId: keyId) {
+                return .page(keyId)
+            }
+            MacSwitcher.presentFromRoot()
+            return .unknown
+        }
+    }
+
+    /// A tap on a notification (or one of its buttons): kept until a page of the Mac it came from (`from`) takes it.
+    func tapped(_ event: [String: String], from keyId: String? = nil) {
         waiting = event
+        tapFrom = keyId
         flush()
     }
+
+    /// Whether the page of this pairing may have the waiting tap: after a scan is saved, the old Mac's page is on screen until Done.
+    func takesTap(pageKeyId: String?) -> Bool { tapFrom == nil || tapFrom == pageKeyId }
 
     /// A tap with no token (tests, and every tap but a TALOS_CARD Approve).
     func tapped(action: String, path: String) {
@@ -137,8 +239,10 @@ final class TalosPushCenter: NSObject, UNUserNotificationCenterDelegate {
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
-        // The owner is looking at the thread this is about: the reply is already on screen, so no banner or sound.
-        if PushCore.suppressInForeground(notification.request.content.userInfo, viewing: viewingThread) {
+        // The owner is looking at the thread this is about, on the Mac it is from: the reply is already on screen, so no banner or sound.
+        let info = notification.request.content.userInfo
+        if let viewingThread, PushCore.suppressInForeground(info, viewing: viewingThread),
+           PushCore.concerns(page: viewingKeyId, tag: "thread:" + viewingThread, userInfo: info, paired: paired().pairings) {
             return completionHandler([])
         }
         completionHandler([.banner, .list, .sound, .badge])
@@ -191,7 +295,8 @@ public class TalosPushPlugin: CAPPlugin, CAPBridgedPlugin {
     public override func load() {
         TalosPushCenter.shared.install()
         TalosPushCenter.shared.deliver = { [weak self] event in
-            guard let self, TalosPluginGate.allows(self.bridge) else { return false }
+            guard let self, TalosPluginGate.allows(self.bridge),
+                  TalosPushCenter.shared.takesTap(pageKeyId: TalosPluginGate.keyId(self.bridge)) else { return false }
             self.notifyListeners("action", data: event, retainUntilConsumed: true)
             return true
         }
@@ -279,8 +384,10 @@ public class TalosPushPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func unregister(_ call: CAPPluginCall) {
         guard TalosPluginGate.allows(bridge) else { return call.reject("not allowed from this page") }
+        // This page's relay has already forgotten the phone. Other paired Macs may still need to reach it.
+        let keyId = TalosPluginGate.keyId(bridge)
         DispatchQueue.main.async {
-            UIApplication.shared.unregisterForRemoteNotifications()
+            TalosPushCenter.shared.unregisterUnlessPaired(besides: keyId)
             call.resolve()
         }
     }
@@ -294,35 +401,33 @@ public class TalosPushPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func setViewing(_ call: CAPPluginCall) {
         guard TalosPluginGate.allows(bridge) else { return call.reject("not allowed from this page") }
         let thread = call.getString("thread")
+        let keyId = TalosPluginGate.keyId(bridge)
         // On the main queue, where the notification checks and `pageLeft` read and write it.
         DispatchQueue.main.async {
             TalosPushCenter.shared.viewingThread = thread
+            TalosPushCenter.shared.viewingKeyId = keyId
             call.resolve()
         }
     }
 
     /// The thread (or card) was read: take its notifications off the lock screen and out of Notification Center. Matches on
-    /// the push's `thread-id` only, so it can remove nothing else this app has delivered.
+    /// the push's `thread-id`, and only on this page's own Mac, so it can remove nothing else this app has delivered.
     @objc func clearDelivered(_ call: CAPPluginCall) {
         guard TalosPluginGate.allows(bridge) else { return call.reject("not allowed from this page") }
         let tags = (call.getArray("tags") ?? []).compactMap { $0 as? String }
+        let keyId = TalosPluginGate.keyId(bridge)
+        let pairings = TalosPushCenter.shared.paired().pairings
         removeDelivered(
             pick: { delivered in
                 PushCore.identifiersToClear(
-                    delivered: delivered.map { (identifier: $0.request.identifier, threadIdentifier: $0.request.content.threadIdentifier) },
+                    delivered: delivered.filter {
+                        PushCore.concerns(
+                            page: keyId, tag: $0.request.content.threadIdentifier, userInfo: $0.request.content.userInfo,
+                            paired: pairings)
+                    }.map { (identifier: $0.request.identifier, threadIdentifier: $0.request.content.threadIdentifier) },
                     tags: tags)
             },
             then: { call.resolve() })
-    }
-
-    /// The one place a delivered notification is removed; `pick` names which, from what PushCore decides.
-    private func removeDelivered(pick: @escaping ([UNNotification]) -> [String], then done: @escaping () -> Void) {
-        let center = UNUserNotificationCenter.current()
-        center.getDeliveredNotifications { delivered in
-            let ids = pick(delivered)
-            if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
-            done()
-        }
     }
 
     @objc func nativeKeys(_ call: CAPPluginCall) {
@@ -394,11 +499,12 @@ public class TalosPushPlugin: CAPPlugin, CAPBridgedPlugin {
         guard let keyId = TalosPluginGate.keyId(bridge) else { return call.reject("no relay", "no relay") }
         NativeKeyStore.clearAll(keyId: keyId)
         // The words already on the lock screen and in Notification Center go with the keys: only notifications the extension
-        // marked as showing text (a fixed phrase is left alone).
+        // marked as showing text (a fixed phrase is left alone, and so are another Mac's words).
         removeDelivered(
             pick: { delivered in
                 PushCore.identifiersShowingText(
-                    delivered: delivered.map { (identifier: $0.request.identifier, userInfo: $0.request.content.userInfo) })
+                    delivered: delivered.map { (identifier: $0.request.identifier, userInfo: $0.request.content.userInfo) }
+                        .filter { !PushCore.isMarkedForAnother(than: keyId, userInfo: $0.userInfo) })
             },
             then: { call.resolve() })
     }

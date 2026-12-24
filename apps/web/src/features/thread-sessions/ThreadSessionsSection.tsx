@@ -11,11 +11,13 @@ import {
 } from '@talos-app/protocol'
 import { useId, useState } from 'react'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
+import type { Said } from '../../lib/failure.ts'
 import { placeWords, useHost } from '../../lib/hostWords.ts'
+import { FailureNote } from '../../ui/FailureNote.tsx'
 import { Input, Switch } from '../../ui/index.ts'
 import { Link } from '../../ui/link.tsx'
 import type { SettingsSectionProps } from '../contracts.ts'
-import { friendlyPatchError } from '../threads/manage/useThreadPatch.ts'
+import { patchFailure } from '../threads/manage/useThreadPatch.ts'
 import { useAgentName } from '../threads/useThreads.ts'
 import { useThreadSessionsSupported, useWorkersStatus, workerLine } from './store.ts'
 
@@ -32,7 +34,7 @@ export function ThreadSessionsSection({ readOnly }: SettingsSectionProps) {
   const threads = useTalos((s) => s.threads)
   const status = useWorkersStatus()
   const supported = useThreadSessionsSupported(status)
-  const [err, setErr] = useState<string | null>(null)
+  const [err, setErr] = useState<Said | null>(null)
   // written: what runs (the Mac reads a missing switch as off). Shown: on until the owner turns it off, where the Mac can run
   // thread sessions; elsewhere only what is written, so an older Mac is never shown a switch it would not honour
   const written = config ? dedicatedSettings(config).enabled : false
@@ -42,7 +44,7 @@ export function ThreadSessionsSection({ readOnly }: SettingsSectionProps) {
     try {
       await client.patchConfig({ dedicated: { enabled: v } })
     } catch (e) {
-      setErr(friendlyPatchError(e))
+      setErr(patchFailure(e))
     }
   }
   const g = status?.governor
@@ -72,11 +74,7 @@ export function ThreadSessionsSection({ readOnly }: SettingsSectionProps) {
         </div>
       )}
       {/* under the switch it is about: at the end of the section it was below the limits and the thread list */}
-      {err && (
-        <p role="alert" className="m-0 text-sm text-danger">
-          {err}
-        </p>
-      )}
+      {err && <FailureNote said={err} className="m-0 text-sm text-danger" />}
       {status && (
         <>
           <p className="m-0 text-sm text-text-2">
@@ -157,7 +155,7 @@ function Limits({ readOnly }: { readOnly: boolean }) {
   const config = useTalos((s) => s.config)
   const [typed, setTyped] = useState<Partial<Record<LimitKey, string>>>({})
   // each error under the box or switch it is about, not below them all
-  const [err, setErrAt] = useState<{ at: LimitKey | 'off'; text: string } | null>(null)
+  const [err, setErrAt] = useState<{ at: LimitKey | 'off'; said: Said } | null>(null)
   const idBase = useId()
   const offId = useId()
   if (!config) return null
@@ -165,7 +163,7 @@ function Limits({ readOnly }: { readOnly: boolean }) {
   const clear = (k: LimitKey) => setTyped(({ [k]: _x, ...rest }) => rest)
 
   const send = async (patch: Record<string, unknown>, at: LimitKey | 'off') => {
-    const setErr = (text: string | null) => setErrAt(text === null ? null : { at, text })
+    const setErr = (said: Said | null) => setErrAt(said === null ? null : { at, said })
     setErr(null)
     const after = applyMergePatch(config, patch) as AgentConfigT
     const shape = DedicatedConfigStrict.safeParse(after.dedicated)
@@ -175,7 +173,7 @@ function Limits({ readOnly }: { readOnly: boolean }) {
     try {
       await client.patchConfig(patch)
     } catch (e) {
-      setErr(friendlyPatchError(e))
+      setErr(patchFailure(e))
     }
   }
   const commit = async (l: (typeof LIMITS)[number]) => {
@@ -191,7 +189,7 @@ function Limits({ readOnly }: { readOnly: boolean }) {
     ) {
       setErrAt({
         at: l.key,
-        text: `${l.label}: use ${l.key === 'max_live' ? 'a whole number' : 'a number'} from ${l.min} to ${l.max}.`,
+        said: `${l.label}: use ${l.key === 'max_live' ? 'a whole number' : 'a number'} from ${l.min} to ${l.max}.`,
       })
       return clear(l.key)
     }
@@ -222,7 +220,7 @@ function Limits({ readOnly }: { readOnly: boolean }) {
               }}
             />
             <span className="text-xs text-text-2">{l.hint}</span>
-            {err?.at === l.key && <LimitsError text={err.text} />}
+            {err?.at === l.key && <LimitsError said={err.said} />}
           </div>
         )
       })}
@@ -238,13 +236,11 @@ function Limits({ readOnly }: { readOnly: boolean }) {
           onCheckedChange={(v) => void send({ dedicated: { governor: { off: v } } }, 'off')}
         />
       </div>
-      {err?.at === 'off' && <LimitsError text={err.text} />}
+      {err?.at === 'off' && <LimitsError said={err.said} />}
     </div>
   )
 }
 
-const LimitsError = ({ text }: { text: string }) => (
-  <p role="alert" className="m-0 text-sm text-danger" data-testid="limits-error">
-    {text}
-  </p>
+const LimitsError = ({ said }: { said: Said }) => (
+  <FailureNote said={said} className="m-0 text-sm text-danger" data-testid="limits-error" />
 )

@@ -70,7 +70,7 @@ import { OWNER_SPOKE_MS, ownerAskedAt, quietSince, SETTINGS_LOCKED } from '../tr
 import { keptInboxThreadIds, removeGoneInboxes } from '../worker/inbox.ts'
 import { folderIssue } from './folder-check.ts'
 import { isSetupChange, strictlyQuiet, touchesSetup } from './setup-gate.ts'
-import { setupLines } from './setup-lines.ts'
+import { setupLines, withFolderWords } from './setup-lines.ts'
 
 /** How recently the owner must have spoken in the thread for the agent to propose a setting there. */
 export { OWNER_SPOKE_MS, SETTINGS_LOCKED }
@@ -445,8 +445,14 @@ export class ConfigProposals {
         ? (shorteningNote(ctx, c.new, ctx.clock.now(), localClock(ctx, until).local_time ?? until.slice(11, 16)) ?? [])
         : [],
     )
-    const lines = setupLines(changes, ctx.config.config)
-    await postSystemNotice(ctx, [changedText(changes, ctx.config.config), ...lines, ...notes].join(' '), {
+    const config = ctx.config.config
+    const said = (shown: ConfigChange[], lines: string[]) => [changedText(shown, config), ...lines, ...notes].join(' ')
+    await postSystemNotice(ctx, said(withFolderWords(changes), setupLines(changes, config)), {
+      // the agent keeps the folder's full path
+      agentText: said(
+        changes,
+        setupLines(changes, config, (path) => path),
+      ),
       thread: ctx.config.thread(threadId) ? threadRef(ctx, threadId) : defaultThreadRef(ctx),
       ...(id ? { id } : {}),
       settingsChanged: changes.some((c) => decidesAlerts(c.path)),

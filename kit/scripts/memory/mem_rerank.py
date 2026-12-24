@@ -22,8 +22,9 @@ about..." questions a lot and slightly hurt exact name / file lookups. That is w
 Model dir: $TALOS_RERANK_MODEL_DIR or ${XDG_DATA_HOME:-~/.local/share}/talos/models/bge-reranker-v2-m3-int8 (about 571 MB).
 
 `mem_rerank.py --probe <agent_dir> [--force]` (run with the venv python) times one COLD rerank (a fresh worker process, the way recall.py makes it) and one WARM rerank of up to 15 of the agent's
-notes and keeps it in <agent_dir>/.index/rerank-time.json ({"seconds" (one warm rerank), "cold_seconds" (a fresh worker: start, load, rerank, exit), "n", "measured", "cpus"}). The install runs it once
-after the model download; the daily index job runs it at most once per 20 hours (--force measures again). recall.py reads it:
+notes and keeps it in <agent_dir>/.index/rerank-time.json ({"seconds" (one warm rerank), "cold_seconds" (a fresh worker: start, load, rerank, exit), "n", "measured", "cpus"}). It runs once per
+agent, at low priority and not on battery: in the background of the first session after the install that downloaded the model
+(which leaves .index/.rerank-time-wanted), or from the daily index job. --force measures again, at once. recall.py reads it:
 it reranks question-shaped queries by default only when this file's cold_seconds is under 8.0 (a plain recall.py run starts a fresh worker).
 """
 import json
@@ -228,7 +229,15 @@ def rerank(query, paths):
 
 # ------------------------------------------------------------------ speed probe
 PROBE_QUERY = "what did we decide about the next step"
-PROBE_MAX_AGE_H = 20
+
+
+def on_battery():
+    """True when this Mac runs on its battery now. False when that cannot be told (a Mac without one, no pmset)."""
+    try:
+        out = subprocess.run(["/usr/bin/pmset", "-g", "batt"], capture_output=True, text=True, timeout=10).stdout
+    except Exception:  # noqa: BLE001
+        return False
+    return "'Battery Power'" in out
 
 
 def _probe_notes(agent_dir):
@@ -270,22 +279,31 @@ def time_cold(query, paths):
     return time.monotonic() - t0
 
 
-def probe(agent_dir, force=False):
-    """Time one warm rerank and write <agent_dir>/.index/rerank-time.json. Prints one line; returns 0 on every path."""
+def probe(agent_dir, force=False, if_wanted=False):
+    """Time one warm rerank and write <agent_dir>/.index/rerank-time.json. Prints at most one line; returns 0 on every path.
+    if_wanted: only the run that takes the setup's mark goes on, so two sessions that start together time it once."""
     import datetime
     out = os.path.join(agent_dir, ".index", "rerank-time.json")
+    wanted = os.path.join(agent_dir, ".index", ".rerank-time-wanted")
     if not force:
         try:
             with open(out) as fh:
                 prev = json.load(fh)
             prev["cold_seconds"]        # a file from before the cold timing existed is measured again
-            when = datetime.datetime.strptime(prev["measured"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
-            age_h = (datetime.datetime.now(datetime.timezone.utc) - when).total_seconds() / 3600.0
-            if 0 <= age_h < PROBE_MAX_AGE_H:
-                print("reranking speed here: measured %.1f h ago (%s s); not timed again" % (age_h, prev["seconds"]))
-                return 0
+            line = "reranking speed here: measured %s (%s s); not timed again" % (prev["measured"], prev["seconds"])
         except Exception:
-            pass
+            line = None
+        if line is None and on_battery():
+            print("reranking speed here: not timed now (on battery)")     # the mark stays: a later session tries again
+            return 0
+        try:
+            os.remove(wanted)           # before the timing: one that fails or is cut off is not started at every session
+        except OSError:
+            if if_wanted:
+                return 0
+        if line is not None:
+            print(line)
+            return 0
     if not installed():
         print("reranking speed here: not timed (the reranker model is not downloaded)")
         return 0
@@ -321,6 +339,9 @@ if __name__ == "__main__":
     if "--worker" in sys.argv:
         _worker_main()
     elif "--probe" in sys.argv and sys.argv.index("--probe") + 1 < len(sys.argv):
-        sys.exit(probe(sys.argv[sys.argv.index("--probe") + 1], force="--force" in sys.argv))
+        forced = "--force" in sys.argv
+        if not forced:
+            os.nice(10)                 # nobody waits for this one; the worker child inherits it
+        sys.exit(probe(sys.argv[sys.argv.index("--probe") + 1], force=forced, if_wanted="--if-wanted" in sys.argv))
     else:
         sys.exit("mem_rerank.py is a library for recall.py (--rerank). `--worker` runs the child process.")

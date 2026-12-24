@@ -1,5 +1,5 @@
-// #936: after Copy setup link says "Copied", a replacement link opened in the same tab changes only the address fragment.
-// The card must offer Copy setup link again, because the clipboard still holds the previous link.
+// #936: after Copy link says "Copied", a replacement link opened in the same tab changes only the address fragment.
+// The card must offer Copy link again, because the clipboard still holds the previous link.
 import { newEnrollCode } from '@talos-app/protocol'
 import { act, cleanup, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
@@ -21,7 +21,7 @@ afterEach(() => {
 })
 
 describe('replacement setup link in the same tab', () => {
-  it('resets Copied to Copy setup link', async () => {
+  it('resets Copied to Copy link', async () => {
     render(
       <ClientProvider client={createFakeClient() as never}>
         <MemoryRouter>
@@ -30,14 +30,14 @@ describe('replacement setup link in the same tab', () => {
       </ClientProvider>,
     )
     await act(async () => {
-      screen.getByRole('button', { name: 'Copy setup link' }).click()
+      screen.getByRole('button', { name: 'Copy link' }).click()
     })
     expect(screen.getByRole('button', { name: 'Copied' })).toBeTruthy()
     await act(async () => {
       history.replaceState(null, '', `/enroll#${newEnrollCode()}`)
       dispatchEvent(new HashChangeEvent('hashchange'))
     })
-    expect(screen.getByRole('button', { name: 'Copy setup link' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Copy link' })).toBeTruthy()
     expect(screen.queryByText('Copied')).toBeNull()
   })
 })

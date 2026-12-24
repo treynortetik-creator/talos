@@ -13,6 +13,11 @@
   "registry_synced_folder": false,
   "misses": [
     {
+      "id": "legacy-both",
+      "ds": "2026-10-02",
+      "quiet": true
+    },
+    {
       "id": "hand-written",
       "ds": "2026-10-04",
       "quiet": true

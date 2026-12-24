@@ -16,13 +16,13 @@ export const TICK_MS = 30_000
 export const NTFY_TIMEOUT_MS = 5_000
 
 export const ALERT_TEXT = say({
-  mac: 'This Mac has had no connection to the relay for 10 minutes. Messages from your phone will not reach it until it reconnects.',
+  mac: "This Mac hasn't reached your server for 10 minutes. Messages from your phone won't get to it until it does.",
   linux:
-    'This computer has had no connection to the relay for 10 minutes. Messages from your phone will not reach it until it reconnects.',
+    "This computer hasn't reached your server for 10 minutes. Messages from your phone won't get to it until it does.",
 })
 export const BACK_TEXT = say({
-  mac: 'This Mac is connected to the relay again.',
-  linux: 'This computer is connected to the relay again.',
+  mac: 'This Mac is connected again.',
+  linux: 'This computer is connected again.',
 })
 
 export type RelaySilenceOptions = {

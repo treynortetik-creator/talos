@@ -10,8 +10,12 @@ struct ShareView: View {
                 case .loading:
                     ProgressView().frame(maxWidth: .infinity)
                 case .ready, .sending, .failed:
+                    if let mac = model.macName {
+                        // verbatim: the name is never read as markup or as a key to translate
+                        Text(verbatim: "To: \(mac)").font(.callout).lineLimit(1).accessibilityIdentifier("share-to")
+                    }
                     preview
-                    TextField("Note for \(model.agentLabel) (optional)", text: $model.note, axis: .vertical)
+                    TextField("Note for Talos (optional)", text: $model.note, axis: .vertical)
                         .lineLimit(1...4)
                         .textFieldStyle(.roundedBorder)
                         .disabled(model.phase == .sending)
@@ -19,7 +23,7 @@ struct ShareView: View {
                         Text(message).font(.callout).foregroundStyle(.red).accessibilityIdentifier("share-error")
                     }
                 case .sent:
-                    Label("Sent to \(model.agentLabel)", systemImage: "checkmark.circle.fill")
+                    Label("Sent to Talos", systemImage: "checkmark.circle.fill")
                         .font(.headline).foregroundStyle(.green).frame(maxWidth: .infinity)
                         .accessibilityIdentifier("share-sent")
                 case .blocked(let message):

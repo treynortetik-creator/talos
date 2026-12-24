@@ -55,13 +55,6 @@ describe('routes (fake mode, real App)', () => {
     render(<App client={createFakeClient(opts)} storage={createMemoryStorage()} />)
   }
 
-  it('health and share work with the Mac offline (no "Needs your Mac")', async () => {
-    await mount('/share', { macOffline: true })
-    // WP-V4 replaced the placeholder with the real /share page
-    expect(await screen.findByRole('heading', { name: /^Share to /, level: 1 })).toBeTruthy()
-    expect(screen.queryByText(/Needs your Mac/)).toBeNull()
-  })
-
   it('search shows "Needs your Mac" when the Mac is offline', async () => {
     await mount('/search', { macOffline: true })
     expect(await screen.findByText(/Needs your Mac/)).toBeTruthy()

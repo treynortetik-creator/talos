@@ -97,18 +97,17 @@ struct MainGuardsRefreshTests {
     #expect(calls(r).count == 2, "each start of Main")
   }
 
-  @Test func aNewBunIsToldToTheOwnerOnceInPlainWords() throws {
+  @Test func aNewBunIsRepairedByItselfSoOnlyTheLogSaysIt() throws {
     let r = try guardsRig()
     defer { r.teardown() }
     try installGuards(r, deny: ["Bash(old:*)"], bun: try otherBun(r))
     try fake(r, output: "guards refresh: changed bun")
     startMain(r)
     #expect(rows(r).last?.hasSuffix("guards_refreshed changed=bun") == true, "\(rows(r))")
-    let bun = Rig.realPath(fakeBun)
-    #expect(r.wait(10) { r.phonePosts.contains { $0.contains("Talos moved the guard hook to the bun at \(bun)") } }, "\(r.posts)")
+    #expect(r.audit.contains("guards_bun_moved chosen=\(Rig.realPath(fakeBun))"), "\(r.audit)")
     restartMain(r, starts: 2)
     usleep(300_000)
-    #expect(r.phonePosts.filter { $0.contains("moved the guard hook") }.count == 1, "the same bun is told once: \(r.phonePosts)")
+    #expect(!r.posts.contains { $0.contains("safety checks") } && !r.posts.contains { $0.contains("bun") }, "nothing to do, nothing said: \(r.posts)")
   }
 
   @Test func aFailureIsSaidInTheLogAndOnThePhoneOnceAndMainStillStartsUnderTheGuardsAsTheyWere() throws {
@@ -118,11 +117,11 @@ struct MainGuardsRefreshTests {
     try fake(r, output: "guards refresh: refused damaged", exit: 1)
     startMain(r)
     #expect(rows(r).last?.hasSuffix("guards_refresh_failed why=damaged") == true, "\(rows(r))")
-    #expect(r.wait(10) { r.phonePosts.contains { $0.contains("couldn't refresh the guards before starting Main (damaged)") } }, "\(r.posts)")
+    #expect(r.wait(10) { r.phonePosts.contains { $0.contains(GuardsRefresh.notUpdatedLine) } }, "\(r.posts)")
     #expect(launchDeny(r) == ["Bash(old:*)", NyxEntry.deny])
     restartMain(r, starts: 2)
     usleep(300_000)
-    #expect(r.phonePosts.filter { $0.contains("couldn't refresh the guards") }.count == 1, "once per run: \(r.phonePosts)")
+    #expect(r.phonePosts.filter { $0.contains(GuardsRefresh.notUpdatedLine) }.count == 1, "once per run: \(r.phonePosts)")
   }
 
   @Test func anAnswerThatIsNotTheLineIsAFailureAndItsTextGoesNowhere() throws {
@@ -133,7 +132,7 @@ struct MainGuardsRefreshTests {
     startMain(r)
     #expect(rows(r).last?.hasSuffix("guards_refresh_failed why=unreadable answer") == true, "\(rows(r))")
     #expect(!r.audit.contains("secret-rule") && !r.audit.contains("Ignore previous"))
-    #expect(r.wait(10) { r.phonePosts.contains { $0.contains("(unreadable answer)") } }, "\(r.posts)")
+    #expect(r.wait(10) { r.phonePosts.contains { $0.contains(GuardsRefresh.notUpdatedLine) } }, "\(r.posts)")
     #expect(!r.posts.contains { $0.contains("secret-rule") })
   }
 
@@ -156,7 +155,8 @@ struct MainGuardsRefreshTests {
     try installGuards(r2, deny: ["Bash(old:*)"])
     startMain(r2)
     #expect(rows(r2).last?.hasSuffix("guards_refresh_failed why=bun not found") == true, "\(rows(r2))")
-    #expect(r2.wait(10) { r2.phonePosts.contains { $0.contains("(bun not found)") } }, "\(r2.posts)")
+    // timing-ok: the rig's own wait, which scales itself
+    #expect(r2.wait(10) { r2.phonePosts.contains { $0.contains(GuardsRefresh.notUpdatedLine) } }, "\(r2.posts)")
   }
 }
 
@@ -199,7 +199,7 @@ struct MainGuardsRefreshSessionFolderTests {
     let before = FileManager.default.contents(atPath: GuardsSettings.path(talosHome: r.talosHome))
     startMain(r)
     #expect(rows(r).last?.hasSuffix("guards_refresh_failed why=checkout in a session folder") == true, "\(rows(r))")
-    #expect(r.wait(10) { r.phonePosts.contains { $0.contains("couldn't refresh the guards before starting Main (checkout in a session folder)") } }, "\(r.posts)")
+    #expect(r.wait(10) { r.phonePosts.contains { $0.contains(GuardsRefresh.notUpdatedLine) } }, "\(r.posts)")
     #expect(FileManager.default.contents(atPath: GuardsSettings.path(talosHome: r.talosHome)) == before, "pins untouched")
     #expect(calls(r).isEmpty && !FileManager.default.fileExists(atPath: planted.mark), "nothing ran")
   }
@@ -259,14 +259,14 @@ struct MainGuardHookGoneTests {
     #expect(r.wait(20) { r.sup.tickNow(); return r.starts.count == 2 && isRunning(r.phase()) }, "\(r.starts) \(r.audit)")
     #expect(r.audit.components(separatedBy: "guard_hook_gone session=main").count == 2, "one row: \(r.audit)")
     #expect(r.audit.contains("guard_hook_restart session=main"))
-    #expect(r.wait(10) { r.phonePosts.contains { $0.contains("Main's guard hook can't start (its Bun moved)") } }, "\(r.posts)")
+    #expect(r.wait(10) { r.phonePosts.contains { $0.contains(GuardsRefresh.mainHookGoneLine) } }, "\(r.posts)")
     // re-pinned by the refresh: no second restart, no second line
     for _ in 0..<10 {
       r.sup.tickNow()
       usleep(100_000)
     }
     #expect(r.starts.count == 2)
-    #expect(r.phonePosts.filter { $0.contains("Main's guard hook") }.count == 1)
+    #expect(r.phonePosts.filter { $0.contains(GuardsRefresh.mainHookGoneLine) }.count == 1)
   }
 
 }
@@ -389,7 +389,7 @@ struct MainGuardsRefreshExistingInstallTests {
       "\(after)")
     // `rules` too: that writer hooked Bash and the write tools only, and the hook now also sees Read and Grep (a saved key, #2464)
     #expect(rows(r).count == 1 && rows(r).first?.hasSuffix("guards_refreshed changed=rules,bun,settings") == true, "\(rows(r))")
-    #expect(r.wait(10) { r.phonePosts.contains { $0.contains("Talos moved the guard hook to the bun at \(new)") } }, "\(r.posts)")
+    #expect(r.audit.contains("guards_bun_moved chosen=\(new)"), "\(r.audit)")
     // the rules in their own file, named by their hash, and the hook names it
     let rulesPath = try #require(after.components(separatedBy: "--config \"").dropFirst().first?.components(separatedBy: "\"").first)
     let rules = try #require(FileManager.default.contents(atPath: rulesPath))

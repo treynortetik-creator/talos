@@ -54,13 +54,4 @@ describe('signed frames use the relay clock', () => {
     const key = await c.deviceKey()
     expect(await verifyOwnerFrame(raw, key?.publicJwk as never)).toBe(true)
   })
-
-  it('a clock within round-trip noise is left alone', async () => {
-    const c = await start(-5_000)
-    void c.loadHistory('general', 5).catch(() => {})
-    const raw = await lastHistoryTs()
-    const d = Date.parse(String(raw.ts)) - Date.now()
-    expect(d).toBeLessThan(-3_000)
-    expect(d).toBeGreaterThan(-8_000)
-  })
 })

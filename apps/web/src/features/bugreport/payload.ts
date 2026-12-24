@@ -1,7 +1,8 @@
 // The report, built in one place. The preview shows `JSON.stringify` of this same object, and `send` posts it, so the screen
 // cannot say one thing and the relay get another. The owner's own words are cleaned once more here (keys, tokens, home folder);
 // the Mac's log and error lines arrive already cleaned by its `redact`.
-import { BUG_REPORT_LIMITS, type BugReportBodyT, PROBLEM_LIMITS, redact, scrubOwnerText } from '@talos-app/protocol'
+import { BUG_REPORT_LIMITS, type BugReportBodyT, PROBLEM_LIMITS, redact } from '@talos-app/protocol'
+import { cleanWords } from '../../lib/cleanWords.ts'
 import type { BugContext } from '../../lib/v2Client.ts'
 
 export type ReportInputs = {
@@ -27,13 +28,6 @@ export type ReportInputs = {
 
 /** What the report's log field says when there is no log because the Mac did not answer. */
 export const NO_MAC_NOTE = 'Sent without Mac details.'
-
-const HOME = /(?:\/Users|\/home)\/[^/\s]+/g
-
-/** The owner's words with secrets and the home folder taken out: `talos-app report`'s redaction, then the owner-text scrub. */
-export function cleanWords(input: string, max: number): string {
-  return scrubOwnerText(redact(input.replace(HOME, '~')), max).trim()
-}
 
 /** The screen name from a route path: `/t/trip` -> `thread`, `/settings/help` -> `settings/help`. Ids never appear. */
 export function screenOf(pathname: string): string {

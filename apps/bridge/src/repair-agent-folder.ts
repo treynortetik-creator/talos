@@ -438,9 +438,11 @@ function layoutMove(dir: string, kitHome: string, apply: boolean): { needed: boo
     ],
     { encoding: 'utf8', env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } },
   )
-  return r.status === 0
-    ? { needed: true }
-    : { needed: true, error: `moving the file layout stopped: ${(r.stdout + r.stderr).trim().split('\n').pop()}` }
+  if (r.status === 0) return { needed: true }
+  const lines = (r.stdout + r.stderr).trim().split('\n')
+  // the move's own reason, which names the hook; the last line only says to read the lines above
+  const why = lines.find((l) => l.startsWith('plugin-move: stopped')) ?? lines.at(-1)
+  return { needed: true, error: `moving the file layout stopped: ${why}` }
 }
 
 export function repairAgentFolder(
@@ -469,7 +471,8 @@ export function repairAgentFolder(
   if (!existsSync(dir) || !statSync(dir).isDirectory()) return refuse(`${dir} is not a folder.`)
   if (homeAsAgentDir(env, dir)) return refuse('That is your home folder, not an agent folder.')
   const userHome = deps.userHome ?? homedir()
-  const todo: { say: string; run: () => string | undefined }[] = []
+  const todo: { say: string; run: () => string | undefined; moved?: () => boolean }[] = []
+  let stopped: string | undefined
   const entry = mcpEntry(BRIDGE_DIR, env.home, dir, pinnedBun())
   let plan: ReturnType<typeof installMcp>
   try {
@@ -535,17 +538,6 @@ export function repairAgentFolder(
       say: "added the kit's hooks that .claude/settings.json was missing",
       run: () => mergeHooks(dir, true, env.home).error,
     })
-  const kitHome =
-    deps.kitHome ??
-    process.env.TALOS_KIT_HOME ??
-    join(process.env.XDG_DATA_HOME || join(userHome, '.local', 'share'), 'talos', 'kit')
-  const layout = deps.noLayout ? { needed: false } : layoutMove(dir, kitHome, false)
-  if ('note' in layout && layout.note) res.notes.push(layout.note)
-  if (layout.needed)
-    todo.push({
-      say: 'moved the old file layout onto the plugin layout',
-      run: () => layoutMove(dir, kitHome, true).error,
-    })
   // the guards in the Talos home were installed from a clone (or a bun) that is gone: they stop every command, and no refresh can move them
   // (it never pins another clone). With the owner's yes, install-guards runs from THIS clone, as the owner would run it.
   const guards = inspectGuards(env.home)
@@ -567,6 +559,22 @@ export function repairAgentFolder(
         )
         return rc === 0 ? undefined : `the guard hook could not be re-installed (${lines.at(-1) ?? 'no reason given'})`
       },
+    })
+  const kitHome =
+    deps.kitHome ??
+    process.env.TALOS_KIT_HOME ??
+    join(process.env.XDG_DATA_HOME || join(userHome, '.local', 'share'), 'talos', 'kit')
+  const layout = deps.noLayout ? { needed: false } : layoutMove(dir, kitHome, false)
+  if ('note' in layout && layout.note) res.notes.push(layout.note)
+  // last: a stop here must not keep a stale guard hook from being re-installed or re-pinned
+  if (layout.needed)
+    todo.push({
+      say: 'moved the old file layout onto the plugin layout',
+      run: () => {
+        stopped = layoutMove(dir, kitHome, true).error
+        return undefined
+      },
+      moved: () => !stopped,
     })
   res.would_change = todo.map((t) => t.say)
   if (!apply) {
@@ -590,7 +598,7 @@ export function repairAgentFolder(
         res.why = `${err}. Run it again after fixing that.`
         return { result: res, code: 1 }
       }
-      res.changed.push(t.say)
+      if (t.moved?.() ?? true) res.changed.push(t.say)
     } catch (e) {
       res.ok = false
       res.why = `${(e as Error).message}. Run it again after fixing that.`
@@ -618,6 +626,15 @@ export function repairAgentFolder(
       refused === 'checkout-moved'
         ? 'The guard hook in the Talos home was installed from another clone of Talos, so it was not re-pinned and may still stop every command from this agent. Run talos-app install-guards from this clone, then check again.'
         : `The guard hook in the Talos home was not re-pinned (${refused}), so it may still stop every command from this agent. Run talos-app install-guards from this clone, then check again.`
+    return { result: res, code: 1 }
+  }
+  if (stopped) {
+    res.ok = false
+    // the move says "nothing was changed" of itself; after an earlier step of this repair only "nothing was moved" is true
+    const why = res.changed.length
+      ? `${stopped.replace('nothing was changed', 'nothing was moved')} Already done before that: ${res.changed.join('; ')}`
+      : stopped
+    res.why = `${why}. Run it again after fixing that.`
     return { result: res, code: 1 }
   }
   const bad = entryProblem(dir, userHome)

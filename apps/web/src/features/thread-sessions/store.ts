@@ -1,11 +1,14 @@
 // Option C in the app (docs/OPTION-C.md): the last `workers.status` the Mac sent (also in `ready.workers_status`), and
 // the park / resume / restart / fresh controls. One store per client, refcounted like the session controller.
+
 import {
   canBeDedicated,
   type ErrorCodeT,
   type FrameOf,
   type Host,
   newUlid,
+  SECRET_CARD_FEATURE,
+  SECRET_NEW_FEATURE,
   THREAD_SESSIONS_FEATURE,
   type ThreadSessionActionT,
   type ThreadT,
@@ -20,6 +23,7 @@ import { createStore } from 'zustand/vanilla'
 import { type TalosClient, TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
 import { hostSteps, placeWords } from '../../lib/hostWords.ts'
 import { rememberedMacAppFeatures, rememberMacAppFeatures } from '../../lib/macAppFeatures.ts'
+import { folderName } from './folders.ts'
 
 export type ControlOutcome = { ok: boolean; text: string; code?: ErrorCodeT }
 type State = {
@@ -163,6 +167,21 @@ export function useBridgeRewind(): 'on' | 'old' | 'waiting' {
   return status.rewind ? 'on' : 'old'
 }
 
+/**
+ * Whether a pasted key can be saved from the message box: the relay passes it and the Mac's own status says it takes it. With the Mac away
+ * its last status counts, and with none yet the button stays, to say that the Mac can't be reached.
+ */
+export function useSaveKey(): boolean {
+  const { status, statusHello } = useStore(useThreadSessionsController().store)
+  const presence = useTalos((s) => s.presence)
+  const relay = useTalos(
+    (s) => s.relayFeatures.includes(SECRET_NEW_FEATURE) && s.relayFeatures.includes(SECRET_CARD_FEATURE),
+  )
+  if (!relay) return false
+  if (!presence.bridge_online) return status ? status.save_key === true : true
+  return status?.save_key === true && statusHello === presence.features_at
+}
+
 /** What the app shows for one thread. */
 export type ThreadSessionView = {
   /** The switch may be offered at all: master switch on, the Mac supports workers, and the thread may have one. */
@@ -228,10 +247,14 @@ export function workerErrorText(code: string | undefined, host: Host | null, age
   return t === undefined ? undefined : placeWords(t, host).replace('{agent}', () => agent)
 }
 
+/** The full path of the folder a failed start did not find, for behind Details. */
+export const missingFolder = (w: WorkerStatusItemT | undefined) =>
+  w?.state === 'failed' && w.error === 'start_failed' && w.folder_missing ? w.cwd : undefined
+
 /** A failed worker's reason, naming the folder when that was what its start did not find. */
 export function workerFailureText(w: WorkerStatusItemT, host: Host | null, agent: string): string | undefined {
   if (w.error === 'start_failed' && w.folder_missing && w.cwd)
-    return `It didn't start because its folder, ${w.cwd}, was missing. Put the folder back (or connect its drive), then send a message or press Restart`
+    return `It didn't start because its folder, "${folderName(w.cwd)}", was missing. Put the folder back (or connect its drive), then send a message or press Restart`
   return workerErrorText(w.error, host, agent)
 }
 

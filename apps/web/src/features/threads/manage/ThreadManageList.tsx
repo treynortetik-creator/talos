@@ -5,6 +5,7 @@ import { useMemo } from 'react'
 import { useNavigate } from 'react-router'
 import { useFeature } from '../../../lib/v2Client.ts'
 import { cn } from '../../../ui/cn.ts'
+import { FailureNote } from '../../../ui/FailureNote.tsx'
 import { IconSettings } from '../../../ui/icons.tsx'
 import { ThreadIcon } from '../../../ui/ThreadIcon.tsx'
 import { withArchiveToggled } from '../archiveTree.ts'
@@ -96,9 +97,11 @@ export function ThreadManageList({
         </p>
       )}
       {err && (
-        <p role="alert" className={cn('m-0 px-2 text-xs', chrome ? 'text-chrome-accent-text' : 'text-danger')}>
-          {err}
-        </p>
+        <FailureNote
+          said={err}
+          className={cn('m-0 px-2 text-xs', chrome ? 'text-chrome-accent-text' : 'text-danger')}
+          detailsClassName={cn('px-2', chrome && '[&_div]:text-on-chrome-2 [&_summary]:text-chrome-accent-text')}
+        />
       )}
       {archived.length > 0 && (
         <div className="mt-2" data-testid="thread-archived">

@@ -135,7 +135,7 @@ export type ClientState = {
   windowCuts?: Record<string, number>
   /** The relay's newest seq at the last `ready` (0 before one). `lastSeq` stays 0 on a device that has not caught up. */
   serverSeq?: number
-  /** The last inbox load skipped items ("Some mail was skipped: more than 200 messages arrived at once"). */
+  /** The last inbox load left items out (the list has a limit). */
   inboxTruncated: boolean
   /** Schedules tab state (docs/SCHEDULES.md S5). */
   schedules: SchedulesSlice
@@ -238,6 +238,8 @@ export interface TalosClient {
     runWhere?: 'pane'
     /** Refuse (`NotSentError`, `mac_offline`) before anything is stored when the message could only be queued: a pane Run is never queued. */
     requireLive?: boolean
+    /** "Ask again" on this card: the message's id says which card (protocol ask-again.ts). */
+    aboutCard?: string
   }): Promise<SendResult>
   /**
    * Subscribes to a frame type as it arrives from the relay (`reply`,

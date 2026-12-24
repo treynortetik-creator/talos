@@ -3,9 +3,11 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { WorkerEntryT } from '@talos-app/protocol'
 import { claudeConfigDir } from '../claude-dir.ts'
+import { appSupportDir } from '../guards/rules.ts'
 import { probeAccount } from '../readiness-account.ts'
 import type { MainSupervisor } from './main.ts'
 import type { MainSignInLook } from './main-sign-in-need.ts'
@@ -98,6 +100,15 @@ export function mainSignInLook(
   }
 }
 
+/**
+ * Somebody is still in the Mac app's setup: its marker is there and the owner has not closed it (FirstHello.swift `setup-in-progress`,
+ * `setup-dismissed`). Setup has a sign-in step of its own, so the supervisor starts none beside it; who closed setup gets the phone card.
+ */
+export function macInSetup(userHome: string): boolean {
+  const app = appSupportDir(userHome)
+  return existsSync(join(app, 'setup-in-progress')) && !existsSync(join(app, 'setup-dismissed'))
+}
+
 export function signInDriverFor(a: {
   env: () => Record<string, string>
   claude: (env: Record<string, string>) => string | null
@@ -122,6 +133,8 @@ export function signInDriverFor(a: {
   /** The Talos home: without a given `startLogins`, a login starts only while its signin-app.json says a phone can take the code. */
   home: string
   startLogins?: boolean | (() => boolean)
+  /** The owner's home folder, where the Mac app's setup markers are. */
+  userHome?: string
   /** Test seam: the driver's clock (ms). */
   now?: () => number
   /** The whole sign-in gets this long (default 15 minutes). */
@@ -170,7 +183,7 @@ export function signInDriverFor(a: {
     audit: a.audit,
     // the owner sees the thread line and the tray's `main=signin`; this records why no restart followed
     tell: (what) => a.audit(what),
-    startLogins: a.startLogins ?? (() => appTakesSignInCode(a.home)),
+    startLogins: a.startLogins ?? (() => appTakesSignInCode(a.home) && !macInSetup(a.userHome ?? homedir())),
     ...(a.now ? { now: a.now } : {}),
     ...(a.limitMs !== undefined ? { limitMs: a.limitMs } : {}),
   })

@@ -62,7 +62,7 @@ struct LocalChatBannerGuiTests {
     #expect(local.window?.titlebarAccessoryViewControllers.contains { $0.view === strip } == true)
     #expect(strip.arrangedSubviews.compactMap { ($0 as? NSTextField)?.stringValue } == [LocalChatBanner.message])
     let button = try #require(strip.arrangedSubviews.compactMap { $0 as? NSButton }.first)
-    #expect(button.title == "Get the full app")
+    #expect(button.title == "Add invite link")
     click(button)
     #expect(actions == ["join"])
   }
@@ -313,6 +313,17 @@ struct SetupGuiTests {
     #expect(!FileManager.default.fileExists(atPath: SupervisorController.configPath))
   }
 
+  // #1627: the choice is about Main's terminal. Without a manager `workers.json` gets no heartbeat and the bridge says Talos isn't running
+  @Test func theThreadsManagerIsMadeWithKeepWorkingOffToo() {
+    for host in [DesktopConfig.Host.auto, .direct] {
+      var cfg = DesktopConfig.defaults
+      cfg.host = host
+      let m = SupervisorController.makeWorkers(
+        cfg: cfg, env: ["TALOS_APP_HOME": "/nonexistent-talos-home"], probe: LiveSystem(), mainPid: { 0 }, tmux: "/usr/bin/false", conf: "/dev/null")
+      #expect(m != nil, "\(host)")
+    }
+  }
+
   @Test func importMergesWhatWasHeldAndSaysItSaved() throws {
     let store = MemoryStore()
     store.setString("ctrl+opt+shift+k", forKey: PreSetup.hotkeyKey)
@@ -470,7 +481,6 @@ struct MacHomesScreensGuiTests {
     defer { removeScratchConfig() }
     let shots = ProcessInfo.processInfo.environment["TALOS_SHOT_DIR"]
     if let d = shots { try FileManager.default.createDirectory(atPath: d, withIntermediateDirectories: true) }
-    var sizes: [String: Int] = [:]
     for dark in [false, true] {
       for tab in SettingsNavigator.Tab.allCases {
         SettingsNavigator.shared.selected = tab
@@ -480,11 +490,13 @@ struct MacHomesScreensGuiTests {
         h.layoutSubtreeIfNeeded()
         let data = try png(h)
         #expect(data.count > 4_000, "\(tab) \(dark ? "dark" : "light") is not blank")
-        sizes["\(tab)-\(dark)"] = data.count
+        // the sidebar's own ground, near the left edge: the look follows the Mac (#1748)
+        let rep = try #require(NSBitmapImageRep(data: data))
+        let ground = try #require(rep.colorAt(x: 6, y: rep.pixelsHigh / 2)?.usingColorSpace(.sRGB))
+        #expect((ground.brightnessComponent < 0.3) == dark, "\(tab) \(dark ? "dark" : "light") ground")
         if let d = shots { try data.write(to: URL(fileURLWithPath: d + "/mac-\(tab.rawValue)-\(dark ? "dark" : "light").png")) }
       }
     }
-    #expect(sizes["agent-false"] == sizes["agent-true"], "Mac settings stay cream in the dark theme, like the About and update windows")
   }
 
 }

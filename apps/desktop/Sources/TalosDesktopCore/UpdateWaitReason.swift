@@ -30,6 +30,8 @@ public enum UpdateWaitReason: Equatable, Sendable {
 
   // the updater's own (`AutoUpdater`)
   case ownerWrote
+  /// The setup window is open, unfinished, and in use (`SetupInUse`). An automatic update waits on it; the owner's Update now does not.
+  case setupInUse
   case appNotHealthy
   case mainWouldNotRestart
   case interruptedListNotSaved
@@ -78,6 +80,7 @@ public enum UpdateWaitReason: Equatable, Sendable {
     // begins with `threadBackgroundPrefix`: it holds an update as background work under a thread does
     case .threadProcessListUnreadable: return "thread background work: the process list could not be read"
     case .ownerWrote: return "the owner wrote"
+    case .setupInUse: return "setup is in use"
     case .appNotHealthy: return "this app is not healthy itself"
     case .mainWouldNotRestart: return "Main would not come back from a restart"
     case .interruptedListNotSaved: return "the list of interrupted threads could not be saved"
@@ -97,7 +100,7 @@ public enum UpdateWaitReason: Equatable, Sendable {
   static let fixed: [UpdateWaitReason] =
     MainPhase.allCases.map(UpdateWaitReason.mainPhase) + [
       .mainNeedsOwner, .mainUnreadable, .mainBusy, .mainDraft, .mainKeys, .threadRestartUnderWay, .processListUnreadable,
-      .threadProcessListUnreadable, .ownerWrote, .appNotHealthy, .mainWouldNotRestart, .interruptedListNotSaved, .draftCopyNotKept,
+      .threadProcessListUnreadable, .ownerWrote, .setupInUse, .appNotHealthy, .mainWouldNotRestart, .interruptedListNotSaved, .draftCopyNotKept,
       .switchedOff, .notQuiet, .quietLooks, .draftPartialOrUnreadable, .draftPartial, .draftCannotKeep, .draftUnchanged,
     ]
 
@@ -146,7 +149,7 @@ public enum UpdateWaitReason: Equatable, Sendable {
 
   /// #1827: what still holds an update after the grace window or an Update now: only the owner's own hands (keys in an attached client, a message
   /// just sent). Agents at work, and unsent text (a copy is kept), do not.
-  public var holdsPastGrace: Bool { self == .mainKeys || self == .ownerWrote }
+  public var holdsPastGrace: Bool { self == .mainKeys || self == .ownerWrote || self == .setupInUse }
 
   /// Something runs in the background under a thread, with no thread named.
   public var isThreadBackground: Bool { logToken.hasPrefix(Self.threadBackgroundPrefix) }
@@ -199,6 +202,7 @@ public enum UpdateWaitReason: Equatable, Sendable {
     case .threadRestartUnderWay, .mainWouldNotRestart: return Self.restarting
     case .backgroundWork, .threadBackgroundWork, .threadProcessListUnreadable: return Self.background
     case .ownerWrote: return Self.typing
+    case .setupInUse: return Words(clause: "you are setting up Talos", headline: "Waiting: you are setting up Talos")
     case .draftUnchanged: return Self.draftElsewhere
     case .mainUnreadable, .mainBusy, .processListUnreadable, .appNotHealthy, .interruptedListNotSaved, .draftCopyNotKept, .switchedOff,
       .notQuiet, .quietLooks, .draftPartialOrUnreadable, .draftPartial, .draftCannotKeep:

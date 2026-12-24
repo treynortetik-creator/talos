@@ -11,6 +11,7 @@ import {
   SPEAK_FIRST_POLL_WINDOW_MS,
   SPEAK_PARTIAL_POLL_MS,
   SPEAK_POLL_MS,
+  type SpeakMark,
 } from '@talos-app/protocol'
 import { useSyncExternalStore } from 'react'
 import { type TalosClient, TalosClientError } from '../../lib/client.ts'
@@ -24,7 +25,7 @@ export type SpeakView = {
   message?: string
   /** Shown while this message's audio exists: the cap cut the message ("Reading the first 4,000 of 9,300 characters."). */
   note?: string
-  /** Why the audio is not playing although it is ready (the browser refused sound, or something else had the speaker). Cleared by the next tap. */
+  /** Why the audio is not playing although it is ready (something else had the speaker). Cleared by the next tap. */
   hint?: string
   /** The Mac has no voice: the row offers Settings > Voice instead of Try again, which could not help. */
   noVoice?: true
@@ -41,7 +42,6 @@ export const REHYDRATE_MS = 20_000
 const IDLE: SpeakView = { status: 'idle' }
 /** The words when the audio is made but nothing was started, because the owner moved on to something that needs the speaker. */
 export const READY_HINT = 'The audio is ready. Tap Listen to hear it.'
-export const REFUSED_HINT = 'Your browser blocked the sound. Tap Resume to hear it.'
 /** The lock screen title. Fixed on purpose: message text (code, tokens, untrusted content) never goes there. */
 export const NOW_PLAYING_TITLE = 'Message from Talos'
 
@@ -53,6 +53,9 @@ const listeners = new Set<() => void>()
 /** A running tap: bumping `gen` (cancel, reset, a newer tap) ends its loop at the next await. */
 const runs = new Map<string, number>()
 let epoch = 0
+/** Which line of the message in the player is read when (readMark.ts). */
+let marks: { id: string; lists: SpeakMark[][] | undefined } | null = null
+export const speakMarks = (id: string): SpeakMark[][] | undefined => (marks?.id === id ? marks.lists : undefined)
 
 function setView(id: string, v: SpeakView): void {
   if (v.status === 'idle' && !v.note && !v.hint) views.delete(id)
@@ -130,6 +133,7 @@ export function resetSpeak(): void {
   epoch++
   runs.clear()
   views.clear()
+  marks = null
   for (const off of registered.values()) off()
   registered.clear()
   for (const l of [...listeners]) l()
@@ -145,7 +149,7 @@ function watchPlayer() {
   subscribeAudio(() => {
     const st = audioPlayer.state()
     const cur = st.item?.key
-    // Playing now: a "blocked" or "ready" hint for this message is out of date.
+    // Playing now: a "ready" hint for this message is out of date.
     if (st.playing && cur?.startsWith('speak:')) {
       const id = cur.slice('speak:'.length)
       const v = views.get(id)
@@ -284,6 +288,7 @@ export function startSpeak(client: TalosClient, m: { id: string; thread_id: stri
   if (!speak) return
   const mine = ++epoch
   runs.set(m.id, mine)
+  audioPlayer.unlock() // now, inside the tap: the clip may come many seconds later
   const live = () => runs.get(m.id) === mine
   const prior = speakView(m.id).note
   setView(m.id, { status: 'loading', ...(prior ? { note: prior } : {}) })
@@ -340,6 +345,7 @@ export function startSpeak(client: TalosClient, m: { id: string; thread_id: stri
             runs.delete(m.id) // he put it away (another clip, a stop): nothing more to add; the Mac finishes and keeps it
             return
           }
+          marks = { id: m.id, lists: a.marks }
           audioPlayer.appendParts(key, toParts(pieces), done)
         } else {
           const note = countNote(a.chars, a.totalChars, a.truncated)
@@ -353,6 +359,7 @@ export function startSpeak(client: TalosClient, m: { id: string; thread_id: stri
           const first = pieces[0] as AttachmentRefT
           keepPiecesReachable(client, key, (msg) => setView(m.id, { status: 'failed', message: msg }))
           setView(m.id, base)
+          marks = { id: m.id, lists: a.marks }
           audioPlayer.open(
             {
               key,
@@ -365,7 +372,7 @@ export function startSpeak(client: TalosClient, m: { id: string; thread_id: stri
             },
             `${mediaUrl(first.media_id)}?c=2`,
             [],
-            { play: true, onRefused: () => setView(m.id, { ...speakView(m.id), hint: REFUSED_HINT }) },
+            { play: true },
           )
         }
         if (done || a.state !== 'partial') return
@@ -401,11 +408,12 @@ export function startSpeak(client: TalosClient, m: { id: string; thread_id: stri
         }
         keepFileReachable(client, key, a.media.media_id, (msg) => setView(m.id, { status: 'failed', message: msg }))
         setView(m.id, base)
+        marks = { id: m.id, lists: a.marks }
         audioPlayer.open(
           { key, mediaId: a.media.media_id, title: NOW_PLAYING_TITLE, mime: a.media.mime, size: a.media.size },
           `${mediaUrl(a.media.media_id)}?c=2`,
           [],
-          { play: true, onRefused: () => setView(m.id, { ...speakView(m.id), hint: REFUSED_HINT }) },
+          { play: true },
         )
         return
       }

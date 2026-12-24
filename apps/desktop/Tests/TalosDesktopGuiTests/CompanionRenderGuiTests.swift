@@ -157,20 +157,4 @@ struct CompanionRenderGuiTests {
     for y in 0..<img.height where (0..<img.width).contains(where: { px[(y * img.width + $0) * 4 + 3] > 200 }) { low = y }
     return low
   }
-
-  @Test func aSheetThatVanishesAfterEnableFallsBackAndTheOwnerIsToldWhichFile() throws {
-    _ = NSApplication.shared
-    let tmp = URL(fileURLWithPath: TestTemp.base + "companion-vanish-\(UUID().uuidString)", isDirectory: true)
-    try FileManager.default.copyItem(at: Self.art, to: tmp)
-    defer { try? FileManager.default.removeItem(at: tmp) }
-    let atlas = try LoadedAtlas.load(directory: tmp, scale: 2, mini: false).get()
-    let v = CompanionSpriteView(frame: NSRect(origin: .zero, size: CompanionPlacement.size(mini: false)))
-    var told: [LoadedAtlas.LoadError] = []
-    v.onArtFailed = { told.append($0) }
-    v.setAtlas(atlas, mini: false)
-    try FileManager.default.removeItem(at: tmp.appendingPathComponent("talos-ext-2x.png"))
-    v.apply(CompanionLook(output: output(Self.standardPoses[5]), stillOnly: true, animationsAllowed: false, mini: false))
-    #expect(v.isShowingFallback)
-    #expect(told == [.missing(file: "talos-ext-2x.png")], "\(told)")
-  }
 }

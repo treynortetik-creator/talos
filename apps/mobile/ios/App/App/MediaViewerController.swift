@@ -146,7 +146,10 @@ final class MediaViewerController: UIViewController, WKNavigationDelegate, WKUID
         switch outcome {
         case .show: decisionHandler(.allow)
         case .download: showLoading(); decisionHandler(.download)
-        case .failed(let message): showFailed(message); decisionHandler(.cancel)
+        case .failed(let message):
+            NSLog("Talos: a file was refused by the server, status %d", http?.statusCode ?? 0)  // the number is for a report, not for the screen
+            showFailed(message)
+            decisionHandler(.cancel)
         }
     }
 

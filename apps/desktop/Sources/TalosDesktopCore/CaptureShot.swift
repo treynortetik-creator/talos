@@ -191,7 +191,9 @@ public final class CaptureFlow {
     let raw: Data
     switch await picker.pick() {
     case .cancelled: return
-    case .failed(let why): return host.tell("Talos couldn't take the screenshot: \(why)")
+    case .failed(let why):
+      PlainFailure.log("screenshot", why)
+      return host.tell("Talos couldn\u{2019}t take the screenshot. Try again. \(PlainFailure.whereLine)")
     case .image(let data): raw = data
     }
     guard let shot = await Task.detached(operation: { CaptureImage.fit(raw) }).value else {

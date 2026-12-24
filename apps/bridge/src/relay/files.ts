@@ -348,6 +348,8 @@ export type Attempt = {
   failed_at?: number
   /** A failed attempt: the plain reason. */
   reason?: string
+  /** A failed attempt: the relay had not come back when it ended, so the bridge never sends this release again by itself. */
+  took_down?: true
   /** via "app": the app's own short text for a failure, shown by `relay status` only. */
   detail?: string
   /** The last time a look at the relay was made for it (the bridge looks at most every 20 s). */
@@ -395,6 +397,7 @@ export function readState(home: string): AutoState {
       ...(typeof a.id === 'string' ? { id: a.id } : {}),
       ...(typeof a.failed_at === 'number' ? { failed_at: a.failed_at } : {}),
       ...(typeof a.reason === 'string' ? { reason: a.reason.slice(0, 200) } : {}),
+      ...(a.took_down === true ? { took_down: true } : {}),
       ...(typeof a.detail === 'string' ? { detail: a.detail.slice(0, 120) } : {}),
       ...(typeof a.polled_at === 'number' ? { polled_at: a.polled_at } : {}),
     }

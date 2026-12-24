@@ -1,11 +1,13 @@
 // #2327. "Relay storage is nearly full" looks at the volume, not at a fixed 800 MB, and an upload never takes the free space
 // the database needs (507 with a sentence the owner can act on).
-import { readdirSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { RELAY_STORAGE_LOW } from '@talos-app/protocol'
 import { fakeClock, t } from '@talos-app/testkit'
+import Database from 'better-sqlite3'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { type DiskSpace, hasRoomFor, readDiskSpace, UPLOAD_RESERVE_BYTES } from '../../src/core/volume.ts'
+import { listSnapshots, takeSnapshot } from '../../src/snapshot.ts'
 import { startTestRelay, type TestRelay } from './harness.ts'
 import { bridgeFetch, kit } from './helpers.ts'
 
@@ -79,6 +81,72 @@ describe('the "nearly full" warning', () => {
     expect(s?.total).toBeGreaterThan(0)
     expect(s?.free).toBeLessThanOrEqual(s?.total as number)
     expect(readDiskSpace(join(process.cwd(), 'no-such-folder'))).toBeNull()
+  })
+})
+
+describe('a nearly full volume first gives back the old database copies', () => {
+  /** Four copies; the first is from before the last database change, so it is the way back. */
+  async function withCopies(diskOf: (copies: number) => DiskSpace) {
+    const w = await world({ disk: { free: 900 * MB, total: GB } })
+    const { r, clock } = w
+    const db = r.runtime.store.db
+    db.exec('create table keep_me (body text)')
+    db.exec("insert into keep_me values ('a message')")
+    const upload = await fetch(`${r.httpBase}/api/media`, {
+      method: 'POST',
+      headers: { ...r.appHeaders, 'content-type': 'image/jpeg' },
+      body: new Uint8Array(1000).fill(7),
+    })
+    const { media_id } = (await upload.json()) as { media_id: string }
+    let n = 0
+    const take = () => takeSnapshot(db, r.dir, { version: 'x', now: () => new Date(clock.now() + 1000 * n++) }).name
+    const names = [take(), take(), take(), take()] as const
+    const first = new Database(join(r.dir, 'snapshots', names[0]))
+    first.exec('delete from _migrations where rowid = (select max(rowid) from _migrations)')
+    first.close()
+    const files = readdirSync(join(r.dir, 'media'))
+    Object.defineProperty(w.vol, 'now', { get: () => diskOf(listSnapshots(r.dir).length) })
+    /** Nothing but the two spare copies went: not the newest one, not the way back, no message, no file. */
+    const onlyTheSpareWent = () => {
+      expect(listSnapshots(r.dir)).toEqual([names[0], names[3]])
+      expect(db.prepare('select body from keep_me').all()).toEqual([{ body: 'a message' }])
+      expect(readdirSync(join(r.dir, 'media'))).toEqual(files)
+      expect(r.runtime.media.read(media_id)?.bytes.length).toBe(1000)
+      for (const name of [names[0], names[3]]) {
+        const copy = new Database(join(r.dir, 'snapshots', name), { readonly: true })
+        expect(copy.prepare('select body from keep_me').all()).toEqual([{ body: 'a message' }])
+        copy.close()
+      }
+    }
+    return { ...w, names, onlyTheSpareWent }
+  }
+
+  it('enough comes free: the owner hears nothing, and the way back, the messages and the files stay', async () => {
+    const { clock, pushes, row, onlyTheSpareWent } = await withCopies((n) => ({
+      free: n > 2 ? 100 * MB : 300 * MB,
+      total: GB,
+    }))
+    clock.advance(HOUR)
+    onlyTheSpareWent()
+    expect(pushes()).toBe(0)
+    expect(await row()).toBe(false)
+  })
+
+  it('not enough comes free: one push, and nothing more is deleted', async () => {
+    const { clock, pushes, onlyTheSpareWent } = await withCopies(() => ({ free: 100 * MB, total: GB }))
+    clock.advance(HOUR)
+    onlyTheSpareWent()
+    expect(pushes()).toBe(1)
+    clock.jump(25 * HOUR)
+    onlyTheSpareWent()
+    expect(pushes()).toBe(2)
+  })
+
+  it('with room, every copy stays', async () => {
+    const { r, clock, names } = await withCopies(() => ({ free: 900 * MB, total: GB }))
+    clock.advance(HOUR)
+    expect(listSnapshots(r.dir)).toEqual([...names])
+    expect(existsSync(join(r.dir, 'snapshots', names[1]))).toBe(true)
   })
 })
 

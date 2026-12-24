@@ -2,7 +2,7 @@ import Foundation
 
 /// The agent's first hello (the Hello screen of the new setup), asked for from the bridge, never typed into a chat. When setup ends the
 /// app writes one small request file in the Talos home, `onboarding/hello.json`, which only the owner's user can write, and the bridge
-/// (apps/bridge/src/onboarding-hello.ts) makes the hello from its own fixed template: a quiet "Setting up your agent…" row in the chat, and
+/// (apps/bridge/src/onboarding-hello.ts) makes the hello from its own fixed template: a quiet "Your agent is ready." row in the chat, and
 /// the agent greets as its first turn. The file chooses only the phone variant (`connected` or `not_connected`); it carries no text, so
 /// nothing here can change what the agent is told. The bridge makes it once per install and never after the owner wrote in the chat.
 ///
@@ -106,6 +106,7 @@ public enum OnboardingMarker {
     try? FileManager.default.removeItem(atPath: path(home: home))
     try? FileManager.default.removeItem(atPath: localOnlyPath(home: home))
     try? FileManager.default.removeItem(atPath: permissionModePath(home: home))
+    SetupResume.clear(home: home)
   }
 }
 
@@ -209,6 +210,7 @@ public enum OnboardingDismissal {
   public static func set(home: String) {
     try? FileManager.default.createDirectory(atPath: (path(home: home) as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
     FileManager.default.createFile(atPath: path(home: home), contents: Data())
+    SetupResume.clear(home: home)  // closed on purpose: the kept place and invite link go
   }
   public static func clear(home: String) { try? FileManager.default.removeItem(atPath: path(home: home)) }
 }

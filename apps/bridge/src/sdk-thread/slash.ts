@@ -73,8 +73,9 @@ export const SLASH_WORDS = {
   stale: 'That command was too old to run. Send it again.',
   moved: 'This thread moved to the terminal before that command ran, so it was not run. Send it again.',
   sent: (name: string) => `Sent /${name} to the session.`,
-  context: (used: string, window: string, percent: number) => `Context: ${used} of ${window} tokens (${percent}%).`,
-  mcpNone: 'The session has no MCP servers.',
+  context: (percent: number, used: string, window: string) =>
+    `This conversation is ${percent}% full (${used} of ${window} tokens).`,
+  mcpNone: 'No services are connected (no MCP servers).',
   mcpLine: (name: string, status: string) =>
     needsSignIn({ status }) ? `${name}: ${status} (${MCP_SIGN_IN_WORDS.needsAuthMark})` : `${name}: ${status}`,
   mcpNoServer: (name: string) => `The session has no MCP server called ${name}.`,
@@ -177,7 +178,7 @@ async function answerContext(seat: SlashSeat, args: string): Promise<SlashAnswer
     if (!Number.isFinite(u?.maxTokens) || !(u.maxTokens > 0) || !Number.isFinite(u.totalTokens) || u.totalTokens < 0)
       return undefined // no usable figure: never a 0% or an error, the line is typed in as before
     const percent = Math.min(100, Math.round((u.totalTokens / u.maxTokens) * 100))
-    return { ok: true, text: SLASH_WORDS.context(tokenWords(u.totalTokens), tokenWords(u.maxTokens), percent) }
+    return { ok: true, text: SLASH_WORDS.context(percent, tokenWords(u.totalTokens), tokenWords(u.maxTokens)) }
   } catch {
     return undefined
   }

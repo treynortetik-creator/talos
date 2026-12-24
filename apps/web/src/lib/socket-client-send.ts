@@ -1,6 +1,6 @@
 // The client methods that send, retry and discard messages.
 
-import { newId } from '@talos-app/protocol'
+import { askAgainMessageId, newId } from '@talos-app/protocol'
 import { NotSentError, TalosClientError } from './client.ts'
 import { MAX_MESSAGE_CHARS, overFrameLimit } from './socket-constants.ts'
 import type { SocketCtx } from './socket-ctx.ts'
@@ -61,7 +61,17 @@ export function createClientSend(
       listeners.set(type, s)
       return () => void s.delete(listener as never)
     },
-    async sendMessage({ threadId, text, attachments = [], replyTo, intent, runBlock, runWhere, requireLive }) {
+    async sendMessage({
+      threadId,
+      text,
+      attachments = [],
+      replyTo,
+      intent,
+      runBlock,
+      runWhere,
+      requireLive,
+      aboutCard,
+    }) {
       // Checked before anything is stored: a retry of a message the protocol can never accept would fail forever.
       if (text.length > MAX_MESSAGE_CHARS)
         throw new TalosClientError(
@@ -70,7 +80,7 @@ export function createClientSend(
         )
       if (requireLive && !(store.getState().devicePinned && c.canSend()))
         throw new NotSentError('mac_offline', "You're offline.")
-      const clientMsgId = newId('m')
+      const clientMsgId = aboutCard ? askAgainMessageId(aboutCard) : newId('m')
       const owned = attachments.map(c.ownerAttachment)
       c.upsertMessage({
         id: clientMsgId,

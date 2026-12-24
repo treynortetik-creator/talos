@@ -35,7 +35,7 @@ enum PairingPhase: Equatable {
 /// does not have to see: reads the link it prints, hands the code to the page once, then shows the four words (read from the
 /// program's own question) in the app's sign-in window with Confirm and Cancel. Confirm writes `y` and Return to that pty,
 /// once; Cancel writes `n`, ends the child and cleans up. The terminal pane (tab 2 of the Terminals window) is only a
-/// "Show details" option.
+/// "Show details" option after a failure.
 @MainActor
 final class PairingController: NSObject, ObservableObject, NSWindowDelegate, LocalProcessTerminalViewDelegate {
   static let shared = PairingController()
@@ -75,6 +75,8 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
   var writeOverride: (([UInt8]) -> Void)?
   /// Starts the agent (the menu's Start): set by whoever opens the window. nil: only Try again is offered.
   var startAgent: (() -> Void)?
+  /// The app's own "Sign in to Claude" action, for the block that says it isn't signed in.
+  var signInToClaude: (() -> Void)?
   var canStartAgent: Bool { startAgent != nil }
   /// The supervisor's own word on whether the agent runs (its phase). nil: cannot tell, which never blocks.
   var agentState: (@Sendable () -> PairingBlock.AgentState)?
@@ -130,16 +132,14 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
     signedInAgain = false
     phase = .starting
     confirmEnabled = false
-    if purpose == .thisMac { web.show() }  // the page must be up to receive the code
+    if purpose == .thisMac { web.showUnlessSettingUp(.connectThisMac) }  // the page must be up to receive the code
     Task.detached {
       let r = TalosAppCLI.resolve(config: config)
       await MainActor.run {
         self.starting = false
         guard let r else {
-          self.phase = .failed(
-            SignInHelp.fallback(
-              command: SignInHelp.command(resolved: nil), why: "Talos couldn't find the talos-app command.")
-              + "\n" + TalosAppLocator.notFoundMessage)
+          PlainFailure.log("pairing", TalosAppLocator.notFoundMessage)
+          self.phase = .failed(SignInHelp.noCode)
           self.frontPanel()
           return
         }
@@ -201,7 +201,7 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
     let code = s.update(screen: text, now: now())
     if let code {
       // This Mac's own window gets the code; a phone's code is only ever shown as the QR the phone scans.
-      if purpose == .thisMac { web?.sendWhenReady(.enrollCode(code)) } else { link = s.link }
+      if purpose == .thisMac { web?.sendWhenReady(.enrollCode(code), reveal: !SetupHold.holds(.connectThisMac)) } else { link = s.link }
       phase = .waiting
     } else if s.ambiguous {
       phase = .failed("Two different setup links appeared, so nothing was sent. Close this and try again.")
@@ -508,6 +508,9 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
     front(p)
   }
 
+  /// Whether there is a pane for "Show details" to open.
+  var hasDetails: Bool { terminal != nil }
+
   /// The "Show details" option: the terminal pane in the Terminals window, in front.
   func showDetails() {
     guard let t = terminal else { return }
@@ -554,10 +557,8 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
     case .done, .failed, .idle, .mismatch, .blocked: return
     default: break
     }
-    if let m = SignInHelp.exitMessage(
-      sent: session?.sent == true, ambiguous: session?.ambiguous == true, command: SignInHelp.command(resolved: launched, env: launchedEnv))
-    {
-      phase = session?.sent == true ? .failed("The sign-in command ended before you confirmed. Nothing was signed in. Try again.") : .failed(m)
+    if let m = SignInHelp.exitMessage(sent: session?.sent == true, ambiguous: session?.ambiguous == true) {
+      phase = session?.sent == true ? .failed("The sign-in stopped before you confirmed. Nothing was signed in. Try again.") : .failed(m)
     }
   }
 }

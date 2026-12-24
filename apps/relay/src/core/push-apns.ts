@@ -4,7 +4,7 @@
 //
 // What this never does: log the key, the JWT, a device token or a response body. Logs carry the HTTP status and Apple's
 // short `reason` code (letters only), the environment and nothing else.
-import { createPrivateKey, type KeyObject, sign } from 'node:crypto'
+import { createHmac, createPrivateKey, type KeyObject, sign } from 'node:crypto'
 import { type ClientHttp2Session, connect, constants as h2 } from 'node:http2'
 import {
   type ApnsEnvT,
@@ -83,6 +83,15 @@ export interface ApnsSender {
     payload: PushPayloadT,
     opts?: { timeoutMs?: number; secondsLeft?: number; seal?: SealEnvelopeT; openOnly?: boolean; gate?: SendGate },
   ): Promise<ApnsSendResult>
+  /**
+   * A Live Activity push (the Lock Screen box): `aps` is the whole `aps` dictionary (event, content-state, dates). Never an alert:
+   * the box makes no sound. Optional so a test fake that only knows `send` still fits; a sender without it leaves the box alone.
+   */
+  sendActivity?(
+    device: { token: string; env: ApnsEnvT },
+    aps: Record<string, unknown>,
+    opts?: { timeoutMs?: number; priority?: 5 | 10; ttlS?: number },
+  ): Promise<ApnsSendResult>
   close(): void
 }
 
@@ -116,8 +125,74 @@ export function parseP8(raw: string): KeyObject | null {
   }
 }
 
+/** One Live Activity request on an open connection; resolves with Apple's status and short reason code (letters only), never a body. */
+function postActivity(
+  session: ClientHttp2Session,
+  headers: Record<string, string | number>,
+  body: string,
+  timeoutMs: number,
+  onSilence: () => void,
+): Promise<OnceResult> {
+  return new Promise<OnceResult>((resolve) => {
+    let settled = false
+    const done = (r: OnceResult) => {
+      if (settled) return
+      settled = true
+      resolve(r)
+    }
+    try {
+      const req = session.request(headers)
+      let status = 0
+      let text = ''
+      req.setEncoding('utf8')
+      req.on('response', (h) => {
+        status = Number(h[h2.HTTP2_HEADER_STATUS] ?? 0)
+      })
+      req.on('data', (c: string) => {
+        if (text.length < 2048) text += c
+      })
+      req.on('end', () => {
+        let reason: string | undefined
+        try {
+          const r = (JSON.parse(text) as { reason?: unknown }).reason
+          if (typeof r === 'string' && /^[A-Za-z]{1,40}$/.test(r)) reason = r
+        } catch {
+          /* an empty body on 200 */
+        }
+        done({ status, ...(reason ? { reason } : {}) })
+      })
+      req.on('error', () => done({ status: 0, reason: 'ConnectionError' }))
+      req.setTimeout(timeoutMs, () => {
+        done({ status: 0, reason: 'Timeout' })
+        onSilence()
+      })
+      req.end(body)
+    } catch {
+      done({ status: 0, reason: 'ConnectionError' })
+    }
+  })
+}
+
+/**
+ * The key one relay makes its collapse ids with. It holds the relay's secret, not only its public id, so no other relay paired with
+ * the same phone can work out an id of this one and replace its notifications.
+ */
+export function apnsCollapseKey(dataKey: string, relayId: string): string {
+  return createHmac('sha256', dataKey).update(`apns-collapse-v1\n${relayId}`).digest('hex')
+}
+/**
+ * Apple shows only the newest notification of one collapse id per phone and app, whoever sent it. Every relay calls its first
+ * threads General and Inbox, so the bare tag would let one Mac's notification replace another's. The tag itself still goes out as
+ * the `thread-id`, which grouping and "read" go by.
+ */
+export function apnsCollapseId(collapseKey: string, tag: string): string {
+  return createHmac('sha256', collapseKey).update(tag).digest('hex').slice(0, 32)
+}
+
 export type ApnsOptions = {
   config: ApnsConfig
+  /** This relay's own (`apnsCollapseKey`). */
+  collapseKey: string
   clock: Clock
   log: Logger
   /** Tests point this at a local HTTP/2 server. Default: Apple's hosts, chosen by the device's environment. */
@@ -298,7 +373,7 @@ export function createApnsSender(o: ApnsOptions): ApnsSender | null {
           'apns-expiration': Math.floor(o.clock.now() / 1000) + ttlS,
           'content-type': 'application/json',
         }
-        if (collapse && Buffer.byteLength(collapse) <= 64) headers['apns-collapse-id'] = collapse
+        if (collapse) headers['apns-collapse-id'] = collapse
         const req = session.request(headers)
         let status = 0
         let text = ''
@@ -332,7 +407,62 @@ export function createApnsSender(o: ApnsOptions): ApnsSender | null {
     })
   }
 
+  /** One Live Activity request, with the same connection, provider token and answer reading as `once`. */
+  const onceActivity = async (
+    device: { token: string; env: ApnsEnvT },
+    body: string,
+    priority: 5 | 10,
+    ttlS: number,
+    jwtValue: string,
+    timeoutMs: number,
+  ): Promise<OnceResult> => {
+    const authority = authorityOf(device.env)
+    let session: ClientHttp2Session
+    try {
+      session = await sessionFor(authority)
+      await connected(session, timeoutMs)
+    } catch {
+      const stuck = sessions.get(authority)
+      if (stuck?.connecting) dropSession(authority, stuck)
+      return { status: 0, reason: 'ConnectionError' }
+    }
+    return postActivity(
+      session,
+      {
+        [h2.HTTP2_HEADER_METHOD]: 'POST',
+        [h2.HTTP2_HEADER_PATH]: `/3/device/${device.token}`,
+        authorization: `bearer ${jwtValue}`,
+        'apns-topic': `${o.config.bundleId}.push-type.liveactivity`,
+        'apns-push-type': 'liveactivity',
+        'apns-priority': String(priority),
+        'apns-expiration': Math.floor(o.clock.now() / 1000) + ttlS,
+        'content-type': 'application/json',
+      },
+      body,
+      timeoutMs,
+      () => dropSession(authority, session),
+    )
+  }
+
   return {
+    async sendActivity(device, aps, opts) {
+      const body = JSON.stringify({ aps })
+      // Apple refuses a Live Activity body over 4 KiB; the caller fits its rows, this only refuses to send what cannot be taken.
+      if (Buffer.byteLength(body) > APNS_MAX_BODY_BYTES) return { ok: false, gone: false, status: 0, reason: 'TooBig' }
+      const timeoutMs = opts?.timeoutMs ?? defaultTimeoutMs
+      const args = [device, body, opts?.priority ?? 10, opts?.ttlS ?? 3600] as const
+      let r = await onceActivity(...args, token(), timeoutMs)
+      if (r.status === 403 && r.reason === 'ExpiredProviderToken')
+        r = await onceActivity(...args, token(true), timeoutMs)
+      const ok = r.status === 200
+      const gone = r.status === 410
+      if (!ok)
+        o.log.warn(
+          { status: r.status, reason: r.reason ?? null, env: device.env, gone, via: 'activity' },
+          'apns send failed',
+        )
+      return { ok, gone, status: r.status, ...(r.reason ? { reason: r.reason } : {}) }
+    },
     async send(device, payload, opts) {
       const timeoutMs = opts?.timeoutMs ?? defaultTimeoutMs
       const shape = { openOnly: opts?.openOnly === true }
@@ -341,7 +471,8 @@ export function createApnsSender(o: ApnsOptions): ApnsSender | null {
       // as the plain template (the owner still hears about it; only the text is missing).
       const sealed = opts?.seal ? JSON.stringify(attachSeal(buildApnsBody(payload, shape), opts.seal)) : null
       const bodies = { sealed: sealed && Buffer.byteLength(sealed) <= APNS_MAX_BODY_BYTES ? sealed : null, plain }
-      const collapse = payload.notification.tag
+      const { tag } = payload.notification
+      const collapse = tag ? apnsCollapseId(o.collapseKey, tag) : undefined
       const ttlS = pushTtlSeconds(payload, opts?.secondsLeft)
       const gate = opts?.gate
       let r = await once(device, bodies, gate, collapse, ttlS, token(), timeoutMs)

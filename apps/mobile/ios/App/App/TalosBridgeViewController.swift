@@ -56,6 +56,14 @@ final class TalosBridgeViewController: CAPBridgeViewController {
     private let repinPrompt = RepinPrompt()
     private var trustBanner: TrustBannerView?
     private var trustBlock: TrustBlockView?
+    /// The native way to the list of Macs, up only while the page has none (`updateMacBar`).
+    private var macBar: MacBarView?
+    private var macBarHeight: NSLayoutConstraint?
+    /// The page on screen said it has its own way to the list. A new document, a lost web process and a new Mac check forget it.
+    private var pageHasMacs = false
+    /// The page has had its time to say so, or it cannot (the offline page).
+    private var macBarDue = false
+    private var macBarTimer: Timer?
     private var attestTimer: Timer?
     /// Fires once at last-verified + 24 h so the block screen shows on time even when no check runs (a check that cannot answer is not needed for it).
     private var hardBlockTimer: Timer?
@@ -122,6 +130,8 @@ final class TalosBridgeViewController: CAPBridgeViewController {
         pathGate.releaseWaiters()
         hardBlockTimer?.invalidate()
         hardBlockTimer = nil
+        macBarTimer?.invalidate()
+        macBarTimer = nil
     }
 
     override func viewDidLoad() {
@@ -161,6 +171,7 @@ final class TalosBridgeViewController: CAPBridgeViewController {
         let show = revivalWaiting || recovering
         guard show == reconnectNotice.isHidden else { return }
         reconnectNotice.isHidden = !show
+        updateMacBar()
         if show {
             view.bringSubviewToFront(reconnectNotice)
             reconnectNotice.start()
@@ -244,6 +255,7 @@ final class TalosBridgeViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(TalosAudioPlugin())
         bridge?.registerPluginInstance(TalosSharePlugin())
         bridge?.registerPluginInstance(TalosPushPlugin())
+        bridge?.registerPluginInstance(TalosFollowPlugin())
         bridge?.registerPluginInstance(TalosCrashPlugin())
         bridge?.registerPluginInstance(TalosSnapshotPlugin())
         bridge?.registerPluginInstance(TalosPickerPlugin())
@@ -297,9 +309,11 @@ final class TalosBridgeViewController: CAPBridgeViewController {
             inner: handler, guardian: guardian, trust: trust,
             openOutside: { [weak self] url in self?.openOutside(url) },
             showMedia: { [weak self] url in self?.showMedia(url, guardian: guardian) },
-            pageDidReset: {
+            pageDidReset: { [weak self] in
                 TalosAudioPlugin.resetSession()
                 TalosPushCenter.shared.pageLeft()
+                self?.guardedMessageHandler?.forgetHeld()
+                self?.forgetPageHasMacs()
             },
             pageLoadAllowed: { [weak trust] in trust?.allowsPageLoad ?? false },
             retry: { [weak self] in self?.retryIfNeeded(tapped: true) },
@@ -347,9 +361,11 @@ final class TalosBridgeViewController: CAPBridgeViewController {
     /// set only by the scan inside that sheet. (This controller's view is the web view, so the screen is a subview of it.)
     private func showFirstRun() {
         launchSpinner.stopAnimating()
-        let screen = FirstRunView { [weak self] in
+        // Macs can be paired with none open: the one that was open was removed. The button then opens the list (`MacSwitcher.present`).
+        let macs = (try? TalosBridgeViewController.runtime().store()?.list()) ?? []
+        let screen = FirstRunView(hasMacs: !macs.isEmpty) { [weak self] in
             guard let self, self.presentedViewController == nil else { return }
-            AddRelayViewController.present(from: self)
+            MacSwitcher.present(from: self)
         }
         screen.frame = view.bounds
         screen.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -420,7 +436,16 @@ final class TalosBridgeViewController: CAPBridgeViewController {
         let state = trust.state
         switch state {
         case .pass:
+            let wasUnverified = trustBanner != nil
             removeBanner(); removeBlock()
+            // A page that loaded before its Mac answered hears taps and Mac changes from here on, without a reload.
+            guardedMessageHandler?.deliverHeld()
+            if wasUnverified {
+                // While the Mac was unverified nothing the page said got through, a sign-out included: it is asked again.
+                forgetPageHasMacs()
+                if relayPageFinished || showingFallback { waitForPageMacs() }
+                NotificationCenter.default.post(name: .talosMacsChanged, object: nil)
+            }
         case let .unverified(lastVerified, reason):
             removeBlock()
             showBanner(
@@ -470,10 +495,72 @@ final class TalosBridgeViewController: CAPBridgeViewController {
         "running=\(isLaunchWatchdogRunning) paused=\(watchdogPaused) finished=\(relayPageFinished) fallback=\(showingFallback) appState=\(UIApplication.shared.applicationState.rawValue)"
     }
 
+    /// Whether the phone is paired with more than one Mac: only then is there another one to switch to.
+    static var hasSeveralMacs: Bool { (((try? runtime().store()?.list()) ?? nil)?.count ?? 0) > 1 }
+
+    // MARK: Switch Mac when the page has no button for it
+
+    /// The page says it does, or does not, have its own way to the list on screen (`TalosRelay.macsShown`, `macsHidden`). A page that says
+    /// nothing gets the native one. A page that lies hides this one until its next load, never the app icon's "Your Macs" (SceneDelegate).
+    func pageSaysMacs(shown: Bool) {
+        forgetPageHasMacs()
+        pageHasMacs = shown
+        if !shown { waitForPageMacs() }
+    }
+
+    private func forgetPageHasMacs() {
+        macBarTimer?.invalidate()
+        macBarTimer = nil
+        pageHasMacs = false
+        macBarDue = false
+        updateMacBar()
+    }
+
+    /// A signed-in page speaks within moments of loading: without this wait the strip would flash over every chat.
+    private func waitForPageMacs() {
+        macBarTimer?.invalidate()
+        macBarTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.macBarDue = true
+                self?.updateMacBar()
+            }
+        }
+    }
+
+    /// The banner's Details and the full-screen screens have their own Switch Mac, so the strip is never up with them.
+    private func updateMacBar() {
+        let show = macBarDue && !pageHasMacs && trustBanner == nil && trustBlock == nil && reconnectNotice.isHidden
+            && relayContext?.active.profile != nil && Self.hasSeveralMacs
+        guard show != (macBar != nil) else { return }
+        guard show else {
+            macBar?.removeFromSuperview()
+            macBar = nil
+            macBarHeight = nil
+            additionalSafeAreaInsets.top = 0
+            return
+        }
+        let bar = MacBarView { [weak self] in self?.switchMacTapped() }
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(bar)
+        let height = bar.heightAnchor.constraint(equalToConstant: bar.height)
+        NSLayoutConstraint.activate([
+            height,
+            bar.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            bar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            bar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+        ])
+        macBar = bar
+        macBarHeight = height
+        // The page reads this as a taller top safe area (env(safe-area-inset-top)) and moves its own header down.
+        additionalSafeAreaInsets.top = height.constant
+    }
+
     private func showBanner(line: String, details: String) {
         launchSpinner.stopAnimating()
         if trustBanner == nil {
-            let banner = TrustBannerView(onRetry: { [weak self] in self?.retryTapped() }, onRemove: { [weak self] in self?.askToRemoveRelay() })
+            let banner = TrustBannerView(
+                onRetry: { [weak self] in self?.retryTapped() }, onSwitch: { [weak self] in self?.switchMacTapped() },
+                onRemove: { [weak self] in self?.askToRemoveRelay() }, severalMacs: Self.hasSeveralMacs)
             banner.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(banner)
             NSLayoutConstraint.activate([
@@ -482,6 +569,7 @@ final class TalosBridgeViewController: CAPBridgeViewController {
                 banner.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             ])
             trustBanner = banner
+            updateMacBar()
         }
         if trustBanner?.message.text != line { UIAccessibility.post(notification: .announcement, argument: line) }
         trustBanner?.message.text = line
@@ -494,6 +582,7 @@ final class TalosBridgeViewController: CAPBridgeViewController {
         trustBanner?.removeFromSuperview()
         trustBanner = nil
         applyBannerInset()
+        updateMacBar()
     }
 
     /// The banner sits over the top of the web view, so the page is moved down by its height: the page's own header and links stay
@@ -512,6 +601,11 @@ final class TalosBridgeViewController: CAPBridgeViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         if trustBanner != nil { applyBannerInset() }
+        // another text size
+        if let bar = macBar, let height = macBarHeight, height.constant != bar.height {
+            height.constant = bar.height
+            additionalSafeAreaInsets.top = bar.height
+        }
     }
 
     private func showBlock(title: String, text: String, retry: Bool) {
@@ -520,16 +614,20 @@ final class TalosBridgeViewController: CAPBridgeViewController {
         launchWatchdog = nil
         removeBlock()
         let block = TrustBlockView(
-            title: title, text: text, onRetry: retry ? { [weak self] in self?.retryTapped() } : nil, onRemove: { [weak self] in self?.removeRelay() })
+            title: title, text: text, onRetry: retry ? { [weak self] in self?.retryTapped() } : nil,
+            onSwitch: { [weak self] in self?.switchMacTapped() }, onRemove: { [weak self] in self?.removeRelay() },
+            severalMacs: Self.hasSeveralMacs)
         block.frame = view.bounds
         block.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(block)
         trustBlock = block
+        updateMacBar()
     }
 
     private func removeBlock() {
         trustBlock?.removeFromSuperview()
         trustBlock = nil
+        updateMacBar()
     }
 
     /// The page goes: nothing of the relay stays in the web view under a block screen.
@@ -543,6 +641,12 @@ final class TalosBridgeViewController: CAPBridgeViewController {
     private func retryTapped() {
         trustBanner?.retry.isEnabled = false
         runAttest(.retry)
+    }
+
+    /// Switch Mac from the banner's Details or a full-screen screen: the page's own button needs a Mac that answers, this one does not.
+    private func switchMacTapped() {
+        guard presentedViewController == nil else { return }
+        MacSwitcher.present(from: self)
     }
 
     /// Remove from the banner's Details: the owner is asked first, and Cancel removes nothing. Remove then goes the way the full-screen
@@ -648,6 +752,10 @@ final class TalosBridgeViewController: CAPBridgeViewController {
                 }
             }
         }
+        // Another Mac was removed: with one left there is nothing to switch to.
+        leavingObservers.append(NotificationCenter.default.addObserver(forName: .talosMacsChanged, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateMacBar() }
+        })
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { [weak self] path in
             let satisfied = path.status == .satisfied
@@ -740,8 +848,14 @@ final class TalosBridgeViewController: CAPBridgeViewController {
             relayPageFinished = true
             showingFallback = false
             launchWatchdog?.invalidate()
+            if !pageHasMacs { waitForPageMacs() }
         } else {
             showingFallback = true
+            // The offline page says nothing. (`clearPage`'s empty page is under a full-screen screen and about to be replaced.)
+            if url.absoluteString != "about:blank" {
+                macBarDue = true
+                updateMacBar()
+            }
         }
     }
 

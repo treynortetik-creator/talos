@@ -38,6 +38,16 @@ async function run(verifyStatus: number, pinned: boolean, o: Opts = {}) {
   return { result, calls }
 }
 
+it('neither the setup code nor a key reaches the reason behind Details', async () => {
+  vi.stubGlobal('fetch', async () => json(200, { device_pinned: false, has_passkey: true }))
+  vi.spyOn(console, 'warn').mockImplementationOnce(() => {})
+  const [code, key] = [newEnrollCode(), ['sk', 'ant', 'abcd1234efgh'].join('-')]
+  const ensureDevice = async () => Promise.reject(new Error(`Refused ${code} from /enroll#${code} ${key}`))
+  const client = { ensureDevice, reconnect: () => {} } as unknown as SocketClient
+  const e = await runEnrollment(code, client).catch((e: unknown) => e as { why?: string })
+  expect(e).toHaveProperty('why', 'Refused [redacted] from /enroll#[redacted] [redacted]')
+})
+
 describe('runEnrollment retry after a lost device/verify response', () => {
   it.each([401, 403, 404, 410])(
     'a spent code (%i) on an already pinned session pairs, flagged alreadyPinned',

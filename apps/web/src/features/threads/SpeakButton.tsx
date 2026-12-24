@@ -1,5 +1,5 @@
 import type { MessageT } from '@talos-app/protocol'
-import { useLayoutEffect } from 'react'
+import { useEffect, useLayoutEffect } from 'react'
 import { useTalosClient } from '../../lib/client.ts'
 import { usePlaceWords } from '../../lib/hostWords.ts'
 import { cn } from '../../ui/cn.ts'
@@ -8,6 +8,7 @@ import { Link } from '../../ui/link.tsx'
 import { AudioLine, useAudioLine } from './AudioLines.tsx'
 import { audioPlayer, useAudio } from './audioPlayer.ts'
 import { REVEAL } from './messageRow.ts'
+import { useReadAlong } from './readMark.ts'
 import { cancelSpeak, forgetNoVoice, speakKey, startSpeak, useSpeak } from './speak.ts'
 
 const SETTINGS_VOICE = '/settings/notifications-voice?section=voice'
@@ -15,7 +16,8 @@ const ACTION =
   'inline-flex min-h-11 items-center gap-1.5 rounded-pill px-2.5 font-sans text-xs text-text-2 hover:bg-surface-2 hover:text-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px]'
 
 /**
- * The play button under an agent message: Listen -> (Preparing…) -> Pause/Resume in the app-level player. A failure says so in
+ * The play button under an agent message: Listen -> Preparing… (from the tap until it sounds; a tap stops it) -> Pause/Resume in the
+ * app-level player. A start that did not take offers Play again. A failure says so in
  * words under the message and the button turns into Try again; a Mac with no voice says that, and a link to Settings > Voice
  * takes the button's place until the row is left (then it is Listen again). The audio is made by the Mac's own voice command
  * (see speak.ts); nothing is spoken until this button is tapped.
@@ -33,21 +35,32 @@ export function SpeakButton({ m }: { m: MessageT }) {
   const mine = useAudio((s) => s.item?.key === key)
   const playing = useAudio((s) => s.item?.key === key && s.playing)
   const dockFailed = useAudio((s) => s.item?.key === key && s.failed)
+  const starting = useAudio((s) => s.item?.key === key && s.starting)
+  const unheard = useAudio((s) => s.item?.key === key && (s.refused || s.cur === 0))
   const audioLine = useAudioLine(key)
-  const loading = view.status === 'loading'
+  const asking = view.status === 'loading'
+  const loading = asking || starting
   const failed = view.status === 'failed' || dockFailed
+  const along = useReadAlong()
+  const live = loading || (mine && !dockFailed)
+  useEffect(() => (live ? () => along?.over(m.id) : undefined), [live, along, m.id])
   const label = loading
     ? 'Cancel preparing audio'
     : playing
       ? 'Pause'
       : mine && !dockFailed
-        ? 'Resume'
+        ? unheard
+          ? 'Play'
+          : 'Resume'
         : failed
           ? 'Try again'
           : 'Listen'
   const onClick = () => {
-    if (loading) return cancelSpeak(m.id)
-    if (mine && !dockFailed) return playing ? audioPlayer.pause() : audioPlayer.resume()
+    if (asking) return cancelSpeak(m.id)
+    if (starting) return audioPlayer.pause()
+    if (mine && playing && !dockFailed) return audioPlayer.pause()
+    along?.press(m.id)
+    if (mine && !dockFailed) return audioPlayer.resume()
     startSpeak(client, m)
   }
   const setUp = Boolean(view.noVoice) && label === 'Try again'
@@ -83,9 +96,8 @@ export function SpeakButton({ m }: { m: MessageT }) {
           <span>{shown}</span>
         </button>
       )}
-      {/* A refusal says so in the hint when the first start was refused; every other refusal and a wait for data say it here. */}
       <AudioLine
-        line={audioLine === 'refused' && view.hint ? null : audioLine}
+        line={starting && audioLine === 'buffering' ? null : audioLine}
         className="m-0 w-full font-sans text-sm text-text-2"
       />
       {(failed && (view.message || dockFailed)) || view.note || (view.hint && !playing) ? (

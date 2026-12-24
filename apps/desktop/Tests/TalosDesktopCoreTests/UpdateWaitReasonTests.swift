@@ -98,7 +98,7 @@ struct UpdateWaitReasonTests {
     (.threadRestartUnderWay, "a thread restart is under way"), (.backgroundWork("sleep (pid 4)"), "background work: sleep (pid 4)"),
     (.threadBackgroundWork("zsh (pid 4242)"), "thread background work: zsh (pid 4242)"),
     (.processListUnreadable, "the process list could not be read"),
-    (.threadProcessListUnreadable, "thread background work: the process list could not be read"), (.ownerWrote, "the owner wrote"),
+    (.threadProcessListUnreadable, "thread background work: the process list could not be read"), (.ownerWrote, "the owner wrote"), (.setupInUse, "setup is in use"),
     (.appNotHealthy, "this app is not healthy itself"), (.mainWouldNotRestart, "Main would not come back from a restart"),
     (.interruptedListNotSaved, "the list of interrupted threads could not be saved"),
     (.draftCopyNotKept, "a copy of the unsent text could not be kept whole"), (.switchedOff, "switched off"), (.notQuiet, "not quiet"),
@@ -123,6 +123,7 @@ struct UpdateWaitReasonTests {
     case .processListUnreadable: return "processListUnreadable"
     case .threadProcessListUnreadable: return "threadProcessListUnreadable"
     case .ownerWrote: return "ownerWrote"
+    case .setupInUse: return "setupInUse"
     case .appNotHealthy: return "appNotHealthy"
     case .mainWouldNotRestart: return "mainWouldNotRestart"
     case .interruptedListNotSaved: return "interruptedListNotSaved"

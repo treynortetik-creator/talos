@@ -30,7 +30,7 @@ export const BUG_TEXT = {
   previewTitle: 'Everything that will be sent',
   previewClose: 'Close preview',
   privacy:
-    'Keys, sign-in codes and your home folder are removed. Blur anything else on the screenshot. Nothing leaves this Mac until you press Send.',
+    'Keys, sign-in codes and your home folder are removed. Blur anything else on the screenshot. Opening this form brings recent errors and log lines from your Mac to this screen, through your Talos server, which doesn’t store them. The report is sent only when you press Send.',
   /** Where the report goes, as the relay says (`null` while it has not said, or could not). */
   goesTo: (d: BugReportDestinationT | null): string => {
     if (d === null) return 'Goes to: your Talos server and your Mac. Talos has not said whether it passes reports on.'
@@ -65,7 +65,8 @@ export const BUG_TEXT = {
     send: 'Send',
     previewRow: 'Versions, recent errors, cleaned logs',
     previewAction: 'Preview',
-    privacy: 'Keys and sign-in codes are removed. Nothing is sent until you tap Send.',
+    privacy:
+      'Keys and sign-in codes are removed. Opening this form brings recent errors and log lines from your Mac to this phone, through your Talos server, which doesn’t store them. The report is sent only when you tap Send.',
   },
 } as const
 

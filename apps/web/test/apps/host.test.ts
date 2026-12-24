@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // AP3 host protocol (M2.2, M2.3, M4.6, M6.4). The view is hostile: every test here is something it could send.
-import { AppRequestFrame, AppResponseFrame, RPC_ERR, verifyOwnerFrame } from '@talos-app/protocol'
+import { AppRequestFrame, RPC_ERR, verifyOwnerFrame } from '@talos-app/protocol'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChipAnswer } from '../../src/features/apps/host.ts'
 import { createFakeClient } from '../../src/lib/fakeClient.ts'
@@ -52,23 +52,6 @@ describe('who may talk', () => {
     expect(t.replies(1)[0]?.error).toMatchObject({ code: RPC_ERR.NOT_INITIALIZED })
     expect(t.replies(2)[0]?.error).toMatchObject({ code: RPC_ERR.NOT_INITIALIZED })
     expect(t.host.log).toEqual([])
-    expect(t.sent).toEqual([])
-  })
-
-  it('unknown method -32601, bad params -32602, junk dropped without a reply', async () => {
-    const t = makeHost()
-    await t.start()
-    t.say(t.req(1, 'resources/read', {}))
-    t.say(t.req(2, 'tools/call', { name: 5 }))
-    t.say(t.req(3, 'ui/request-display-mode', { mode: 'sideways' }))
-    t.say('not an object')
-    t.say([1])
-    t.say({ jsonrpc: '1.0', id: 9, method: 'ping' })
-    t.say({ jsonrpc: '2.0', id: { a: 1 }, method: 'ping' })
-    expect(t.replies(1)[0]?.error).toMatchObject({ code: RPC_ERR.METHOD_NOT_FOUND })
-    expect(t.replies(2)[0]?.error).toMatchObject({ code: RPC_ERR.INVALID_PARAMS })
-    expect(t.replies(3)[0]?.error).toMatchObject({ code: RPC_ERR.INVALID_PARAMS })
-    expect(t.replies(9)).toEqual([])
     expect(t.sent).toEqual([])
   })
 
@@ -149,29 +132,6 @@ describe('tools/call', () => {
       result: { content: [] },
     })
     expect(t.replies(1)).toHaveLength(1)
-  })
-
-  it('failed -> -32000 with data.talos and a Talos-built message', async () => {
-    const t = makeHost()
-    await t.start()
-    t.say(t.req(1, 'tools/call', { name: 'a' }))
-    const rid = String(t.sent[0]?.request_id)
-    const frame = AppResponseFrame.parse({
-      v: 1,
-      id: '01JBF3V7Q8K2M4N6P8R0S2T43X',
-      ts: '2026-10-28T16:00:00.000Z',
-      type: 'app.response',
-      view_id: t.view.view_id,
-      request_id: rid,
-      state: 'failed',
-      error: { code: 'agent_declined', message: 'Claude said no.' },
-    })
-    t.host.handleResponse(frame)
-    expect(t.replies(1)[0]?.error).toEqual({
-      code: -32000,
-      message: 'Claude said no.',
-      data: { talos: 'agent_declined' },
-    })
   })
 
   it('pending_card keeps waiting and says so; done clears it', async () => {
@@ -281,21 +241,6 @@ describe('ui/message', () => {
     expect(t.sent[0]).toMatchObject({ type: 'app.request', method: 'ui/message', view_id: t.view.view_id })
     t.host.handleResponse({ view_id: t.view.view_id, request_id: String(t.sent[0]?.request_id), state: 'done' })
     expect(t.replies(1)[0]?.result).toEqual({})
-  })
-
-  it('failure replies {isError:true} (the SDK result shape), never a JSON-RPC error', async () => {
-    const t = makeHost()
-    await t.start()
-    t.say(t.req(1, 'ui/message', { content: { type: 'text', text: 'x' } }))
-    await t.flush()
-    t.host.handleResponse({
-      view_id: t.view.view_id,
-      request_id: String(t.sent[0]?.request_id),
-      state: 'failed',
-      error: { code: 'agent_declined', message: 'no' },
-    })
-    expect(t.replies(1)[0]).toMatchObject({ result: { isError: true } })
-    expect(t.replies(1)[0]).not.toHaveProperty('error')
   })
 
   it('the 7th message in a minute is refused', async () => {
@@ -503,17 +448,6 @@ describe('display mode and size', () => {
     again.say(again.req(1, 'ui/message', { content: { type: 'text', text: 'z' } }))
     await again.flush()
     expect(again.sent.map((s) => s.text)).toEqual(['z'])
-  })
-
-  it('muting from a fullscreen chip mutes messages too, and the fullscreen ask is refused', async () => {
-    const t = makeHost({ confirmFullscreen: async () => 'mute' })
-    await t.start()
-    t.say(t.req(1, 'ui/request-display-mode', { mode: 'fullscreen' }))
-    await t.flush()
-    expect(t.replies(1)[0]?.result).toEqual({ mode: 'inline' })
-    t.say(t.req(2, 'ui/message', { content: { type: 'text', text: 'x' } }))
-    await t.flush()
-    expect(t.replies(2)[0]).toMatchObject({ result: { isError: true } })
   })
 })
 

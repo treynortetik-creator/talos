@@ -23,6 +23,7 @@ describe('http route table', () => {
       '/api/share': 'share-token',
       '/api/native/act': 'native-act',
       '/api/bug-inbox': 'bug-inbox',
+      '/api/push/activity/box': 'box-ticket', // the Lock Screen box's own token: a one-time ticket, no cookie
     }
     for (const r of ROUTE_LIST) {
       if (!r.path.startsWith('/api/') || open.has(r.path)) continue

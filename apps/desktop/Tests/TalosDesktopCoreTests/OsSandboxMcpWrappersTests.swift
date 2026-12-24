@@ -45,16 +45,6 @@ struct OsSandboxMcpWrappersTests {
   static let wrappers: [(String, [String])] = [
     ("caffeinate", ["-i"]), ("arch", ["-arm64"]), ("time", ["-p"]), ("script", ["-q", "/dev/null"]), ("find", ["/", "-xdev", "-exec"]), ("env", []),
   ]
-  /// what the wrapper is given for a stdio server, then for a helper line (plain words only: a flag or an absolute path)
-  func payloads(_ t: SbxTree, helper: Bool) -> [(String, [String])] {
-    let b = t.root + "/Bin/", o = t.root + "/Opt/example/"
-    return [
-      ("python3 -c", [b + "python3", "-c", helper ? "-x" : "import os"]),
-      ("sh -c", [b + "sh", "-c", o + "x.sh"]),
-      ("perl -e", [b + "perl", "-e", helper ? "-x" : "1"]),
-    ]
-  }
-
   @Test func aPlainHelperIsKeptThroughTheLauncher() throws {
     let t = try tree()
     defer { t.cleanup() }

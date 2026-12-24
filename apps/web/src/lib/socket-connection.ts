@@ -3,6 +3,7 @@
 import { newId, newUlid, parseFrame, WS_CLOSE } from '@talos-app/protocol'
 import { NoAnswerError } from './client.ts'
 import { doneOnReady } from './endNeedsYou.ts'
+import { HttpsSocket } from './https-socket.ts'
 import { releaseAllAcks } from './reloadHold.ts'
 import { createBlockedWatch } from './socket-blocked.ts'
 import {
@@ -39,6 +40,54 @@ const DIAL_TIMEOUT_CODE = 4001
 /** How long after a 1012 close the client keeps retrying on the short delay before the normal backoff resumes. */
 const RESTART_WINDOW_MS = 30_000
 
+/** While the link runs over HTTPS, a WebSocket is tried beside it this often: it takes over as soon as one opens. */
+const TRY_SOCKET_MS = 60_000
+
+function wsUrl(c: SocketCtx): string {
+  if (c.opts.wsUrl) return c.opts.wsUrl
+  const l = location
+  return `${l.protocol === 'https:' ? 'wss:' : 'ws:'}//${l.host}/ws`
+}
+
+/** HTTPS got no link either (not while the relay restarts): the next dial is a WebSocket again. Only those tell the watch about the network. */
+function dialFailed(c: SocketCtx, overHttps: boolean, code: number) {
+  if (!overHttps) c.blocked.dialFailed(code)
+  else if (c.now() >= c.restartUntil) c.overHttps = false
+}
+
+function endProbe(c: SocketCtx) {
+  if (c.raceTimer) clearTimeout(c.raceTimer)
+  c.raceTimer = null
+  if (c.wakeTimer) clearTimeout(c.wakeTimer)
+  c.wakeTimer = null
+  c.probeNonce = null
+}
+
+/** The probe, the handshake timer and the stable timer belong to one socket: they end when it does (it closed, was replaced, went offline, or the client closed). */
+function clearLinkTimers(c: SocketCtx) {
+  endProbe(c)
+  discardCandidate(c)
+  if (c.dialTimer) clearTimeout(c.dialTimer)
+  c.dialTimer = null
+  if (c.stableTimer) clearTimeout(c.stableTimer)
+  c.stableTimer = null
+  if (c.socketTimer) clearInterval(c.socketTimer)
+  c.socketTimer = null
+}
+
+function stopPing(c: SocketCtx) {
+  if (c.pingTimer) clearInterval(c.pingTimer)
+  c.pingTimer = null
+}
+
+function rejectAllPending(c: SocketCtx, err: Error) {
+  for (const [id, p] of c.pending) {
+    clearTimeout(p.timer)
+    p.reject(err)
+    c.pending.delete(id)
+  }
+}
+
 export function createSocketConnection(c: SocketCtx) {
   const { WS, isOnline, now, pending, set, setMeta, store } = c
 
@@ -48,12 +97,6 @@ export function createSocketConnection(c: SocketCtx) {
   function send(fields: Record<string, unknown>) {
     if (!canSend()) return
     c.ws?.send(JSON.stringify({ v: 1, id: newUlid(), ts: new Date(now()).toISOString(), ...fields }))
-  }
-
-  function wsUrl(): string {
-    if (c.opts.wsUrl) return c.opts.wsUrl
-    const l = location
-    return `${l.protocol === 'https:' ? 'wss:' : 'ws:'}//${l.host}/ws`
   }
 
   /** `candidate`: dial beside the live socket (the resume race), which stays current until this one's `ready` beats its probe. */
@@ -70,7 +113,9 @@ export function createSocketConnection(c: SocketCtx) {
       setMeta({ networkOffline: false, retryAt: null })
       set(() => ({ connection: 'connecting' }))
     }
-    const sock = new WS(wsUrl())
+    // A candidate is always a WebSocket: beside a link over HTTPS it is the way back to the live connection.
+    const overHttps = !candidate && c.overHttps
+    const sock = overHttps ? (new HttpsSocket(c.http) as unknown as WebSocket) : new WS(wsUrl(c))
     if (candidate) {
       startCandidate(c, sock)
     } else {
@@ -113,6 +158,8 @@ export function createSocketConnection(c: SocketCtx) {
       // A candidate says nothing that counts until its `ready`; that one, if the probe has not answered first, makes it current.
       if (c.cand === sock) {
         if (frame.type !== 'ready') return
+        // Over HTTPS the link in use may still carry the answer to a tap: taking over would fail it. The next minute tries again.
+        if (c.ws instanceof HttpsSocket && pending.size > 0) return discardCandidate(c)
         promoteCandidate(c, sock)
       }
       // Let go of but left open for its inbox answers (inboxLetGo): nothing else on it is ours any more.
@@ -131,7 +178,7 @@ export function createSocketConnection(c: SocketCtx) {
         // The answer to the probe of this socket (its own nonce: a frame the browser held while the page slept proves nothing).
         if (c.probeNonce !== null && frame.nonce === c.probeNonce) {
           c.readsHeard(c.probeBeganAt)
-          endProbe()
+          endProbe(c)
           discardCandidate(c) // the old link is alive: the one dialled beside its probe is not needed
         }
         // The answer to the latest keepalive ping: what the stable reset counts as proof that the link was alive (below).
@@ -159,6 +206,8 @@ export function createSocketConnection(c: SocketCtx) {
         c.dialTimer = null
         c.ready = true
         c.connection++
+        c.overHttps = overHttps
+        if (overHttps) trySocketLater()
         armStable(c, sock) // the backoff starts over only if this link lasts (below), not now
         c.restartUntil = 0
         c.lastPong = now()
@@ -190,7 +239,8 @@ export function createSocketConnection(c: SocketCtx) {
       const wasReady = c.ready
       c.ws = null
       releaseAllAcks() // what was written to it will be written again on the next socket, which takes its own holds
-      const next = ev.code === 4401 || ev.code === 4403 ? null : detachCandidate(c)
+      // beside a link over HTTPS the candidate is a WebSocket, likely blocked: the next dial goes over HTTPS at once instead
+      const next = overHttps || ev.code === 4401 || ev.code === 4403 ? null : detachCandidate(c)
       socketGone(sock)
       if (c.closed) return
       // only a socket that was up opens the window: a 1012 at every dial (a proxy, a broken relay) must not redial for ever
@@ -198,7 +248,7 @@ export function createSocketConnection(c: SocketCtx) {
       if (next) return c.adoptCand(next) // the dial beside it carries on: no backoff wait, no new socket (and no drop to log)
       setMeta({ lastCloseCode: ev.code })
       noteDrop(ev.code, ev.reason, wasReady)
-      if (!wasReady) c.blocked.dialFailed(ev.code)
+      if (!wasReady) dialFailed(c, overHttps, ev.code)
       if (ev.code === 4401 || ev.code === 4403) {
         set(() => ({ connection: 'offline' }))
         setMeta({ authFailed: true, authReason: ev.reason ? ev.reason : null })
@@ -209,6 +259,32 @@ export function createSocketConnection(c: SocketCtx) {
       if (!wasReady && c.attempt >= 2) void probeSession(c)
     }
     sock.onerror = () => {}
+  }
+
+  /**
+   * This network blocks the WebSocket, and HTTPS works: go on over HTTPS. A dial that hangs is cut for the first try only, so
+   * a link that is just slow still gets its time if HTTPS brings nothing.
+   */
+  function goOverHttps(first: boolean) {
+    if (c.closed || c.ready || c.overHttps || (c.ws && !first)) return
+    const hung = c.ws
+    c.ws = null
+    clearLinkTimers(c)
+    try {
+      hung?.close()
+    } catch {}
+    if (c.retryTimer) clearTimeout(c.retryTimer)
+    c.retryTimer = null
+    c.overHttps = true
+    connect()
+  }
+
+  function trySocketLater() {
+    if (c.socketTimer) clearInterval(c.socketTimer)
+    c.socketTimer = setInterval(() => {
+      // not under a request that waits for its answer: the change of links would fail it
+      if (canSend() && c.isVisible() && pending.size === 0) connect(true)
+    }, TRY_SOCKET_MS)
   }
 
   /**
@@ -235,7 +311,7 @@ export function createSocketConnection(c: SocketCtx) {
   }
 
   function startPing(ms: number) {
-    stopPing()
+    stopPing(c)
     c.pingMs = ms
     // A tick that fires far later than due (a hidden tab runs its timers about once a minute, a phone app is suspended) says
     // nothing about the link: with a 5 s ping it would otherwise read as a minute of silence and close a healthy socket. Such
@@ -275,31 +351,9 @@ export function createSocketConnection(c: SocketCtx) {
       } catch {}
     socketGone(sock)
     noteDrop(code, reason, wasReady)
-    if (!wasReady) c.blocked.dialFailed(code)
+    if (!wasReady) dialFailed(c, sock instanceof HttpsSocket, code)
     setMeta({ lastCloseCode: code })
     scheduleReconnect(c)
-  }
-
-  function endProbe() {
-    if (c.raceTimer) clearTimeout(c.raceTimer)
-    c.raceTimer = null
-    if (c.wakeTimer) clearTimeout(c.wakeTimer)
-    c.wakeTimer = null
-    c.probeNonce = null
-  }
-  /** The probe, the handshake timer and the stable timer belong to one socket: they end when it does (it closed, was replaced, went offline, or the client closed). */
-  function clearLinkTimers() {
-    endProbe()
-    discardCandidate(c)
-    if (c.dialTimer) clearTimeout(c.dialTimer)
-    c.dialTimer = null
-    if (c.stableTimer) clearTimeout(c.stableTimer)
-    c.stableTimer = null
-  }
-
-  function stopPing() {
-    if (c.pingTimer) clearInterval(c.pingTimer)
-    c.pingTimer = null
   }
 
   /**
@@ -308,31 +362,24 @@ export function createSocketConnection(c: SocketCtx) {
    */
   function socketGone(sock: WebSocket | null) {
     c.ready = false
-    stopPing()
-    clearLinkTimers()
+    stopPing(c)
+    clearLinkTimers(c)
     c.inboxSocketGone(sock)
     const error = new NoAnswerError('internal', 'Connection lost')
-    rejectAllPending(error)
+    rejectAllPending(c, error)
     // A history page is sent back to the socket that asked for it: with that socket gone it will not come. Failing the
     // request also clears what it left behind (the `latestRequests` entry a newest-page request holds until it ends).
     for (const fail of [...c.historyErrors.values()]) fail(error)
-  }
-
-  function rejectAllPending(err: Error) {
-    for (const [id, p] of pending) {
-      clearTimeout(p.timer)
-      p.reject(err)
-      pending.delete(id)
-    }
   }
 
   c.blocked = createBlockedWatch(c)
   c.adoptCand = (sock) => adoptCandidate(c, sock, (s) => giveUpOn(s, DIAL_TIMEOUT_CODE, 'no handshake', false))
   c.canSend = canSend
   c.connect = connect
-  c.rejectAllPending = rejectAllPending
+  c.goOverHttps = goOverHttps
+  c.rejectAllPending = (err) => rejectAllPending(c, err)
   c.send = send
   c.socketGone = socketGone
-  c.stopPing = stopPing
-  c.clearLinkTimers = clearLinkTimers
+  c.stopPing = () => stopPing(c)
+  c.clearLinkTimers = () => clearLinkTimers(c)
 }

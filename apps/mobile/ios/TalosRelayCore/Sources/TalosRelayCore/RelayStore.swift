@@ -65,16 +65,29 @@ public struct SystemKeychain: KeychainBacking {
     }
 }
 
-/// The relay list. Phase 3 holds ONE relay: `add` replaces the existing one and makes it active. Phase 4 lifts that to many
-/// (the stored shape is already a list). A damaged blob throws; it never reads as an empty list.
+public enum RelayStoreError: Error, Equatable {
+    /// Another stored relay has this relay id, and neither the address nor the Mac's key says the two are the same one.
+    case idTakenByAnother(label: String)
+}
+
+/// The relay list: every relay this phone is paired with, one of them active. A damaged blob throws; it never reads as an empty
+/// list.
 public final class RelayStore {
     private struct Blob: Codable {
         var relays: [RelayProfile]
         var active: String?
     }
 
+    /// The one switch for several Macs on a phone. While it is false, `add` replaces the whole list, as the builds before the Mac list did.
+    /// True now that the app can choose between Macs (`MacSwitcher`).
+    public static let keepsOtherMacs = true
+
     private let backing: KeychainBacking
-    public init(backing: KeychainBacking) { self.backing = backing }
+    private let keepsOthers: Bool
+    public init(backing: KeychainBacking, keepsOthers: Bool = RelayStore.keepsOtherMacs) {
+        self.backing = backing
+        self.keepsOthers = keepsOthers
+    }
 
     private static var encoder: JSONEncoder { let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601; return e }
     private static var decoder: JSONDecoder { let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601; return d }
@@ -93,8 +106,59 @@ public final class RelayStore {
         return b.relays.first { $0.id == b.active }
     }
 
+    /// A damaged item is started again, or a phone holding one could never pair. A Keychain that cannot be read throws, so the other
+    /// pairings are never written over.
+    private func loadForAdd() throws -> Blob {
+        do { return try load() } catch is DecodingError { return Blob(relays: [], active: nil) }
+    }
+
+    /// The stored pairings `add` would replace: the ones with the same relay id or the same address. A relay id is public and chosen by the
+    /// relay, so on its own it proves nothing: the address (the relay answered there) or the Mac's key (it signed for this scan) must
+    /// match too. When neither does, this throws, so a relay that claims another's id can never push that Mac off the phone.
+    /// While `keepsOthers` is false that is every stored pairing.
+    public func replaced(by profile: RelayProfile) throws -> [RelayProfile] {
+        let stored = try loadForAdd().relays
+        return keepsOthers ? try Self.replaced(by: profile, in: stored) : stored
+    }
+
+    private static func replaced(by new: RelayProfile, in relays: [RelayProfile]) throws -> [RelayProfile] {
+        let same = relays.filter { $0.id == new.id || $0.originText == new.originText || $0.keyId == new.keyId }
+        if let other = same.first(where: { $0.originText != new.originText && $0.bridgeFp != new.bridgeFp }) {
+            throw RelayStoreError.idTakenByAnother(label: other.label)
+        }
+        return same
+    }
+
+    /// Adds a new pairing and makes it active: beside the others when `keepsOthers`, else in place of the whole list. Beside the others it
+    /// replaces only what `replaced(by:)` names, so ids stay unique in the list. Nothing is written when that throws.
     public func add(_ profile: RelayProfile) throws {
-        try save(Blob(relays: [profile], active: profile.id))
+        guard keepsOthers else { return try save(Blob(relays: [profile], active: profile.id)) }
+        var b = try loadForAdd()
+        let replaced = try Self.replaced(by: profile, in: b.relays)
+        let gone = Set(replaced.map(\.keyId))
+        b.relays.removeAll { gone.contains($0.keyId) }
+        // The same Mac (same key) scanned again keeps the name it has; another Mac at the same address does not; a new one is named once, here, and keeps that name.
+        var profile = profile
+        // With no other Mac on the phone nothing is stored: a lone Mac reads as before.
+        let kept = replaced.first { $0.bridgeFp == profile.bridgeFp }?.name
+        if !b.relays.isEmpty || profile.name != nil || kept != nil {
+            profile.name = MacNames.unique(kept ?? profile.name ?? MacNames.fallback, among: b.relays)
+        }
+        b.relays.append(profile)
+        b.active = profile.id
+        try save(b)
+    }
+
+    /// Gives the Mac with this key id a name typed on this phone (cleaned; a number is added when another Mac has it). False, and nothing
+    /// changes, when it is not on the phone or nothing is left of the name.
+    @discardableResult
+    public func rename(keyId: String, to raw: String) throws -> Bool {
+        guard let name = MacNames.clean(raw) else { return false }
+        var b = try load()
+        guard let i = b.relays.firstIndex(where: { $0.keyId == keyId }) else { return false }
+        b.relays[i].name = MacNames.unique(name, among: b.relays.filter { $0.keyId != keyId })
+        try save(b)
+        return true
     }
 
     /// Changes the profile with this key id (the pairing the phone minted, never the relay's own id) and nothing else: of what `change`
@@ -115,10 +179,11 @@ public final class RelayStore {
     /// Deletes the stored item outright, so a damaged one (which makes every other call throw) can be cleared.
     public func reset() throws { try backing.delete() }
 
+    /// Removing the active relay leaves none active, whatever else is in the list: only the owner's tap or a scan chooses the next one.
     public func remove(id: String) throws {
         var b = try load()
         b.relays.removeAll { $0.id == id }
-        if b.active == id { b.active = b.relays.first?.id }
+        if b.active == id { b.active = nil }
         if b.relays.isEmpty { try backing.delete() } else { try save(b) }
     }
 

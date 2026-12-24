@@ -239,11 +239,19 @@ export function ReportProblem({
       </div>
       <section aria-label="What will be sent" className="flex flex-col gap-1">
         <h4 className="m-0 text-sm font-medium">What will be sent</h4>
-        <ul data-testid="report-preview" className="m-0 list-none p-0 text-sm text-text-2 [overflow-wrap:anywhere]">
-          {previewLines(report, shot).map((l) => (
-            <li key={l}>{l}</li>
-          ))}
-        </ul>
+        <p className="m-0 text-sm text-text-2">
+          Your note, your app version, your kind of device and the screens you opened
+          {error ? ', and what went wrong' : ''}
+          {shot ? ', plus your screenshot' : ''}.
+        </p>
+        <details className="text-sm text-text-2">
+          <summary className="flex min-h-11 cursor-pointer items-center">Details</summary>
+          <ul data-testid="report-preview" className="m-0 list-none p-0 [overflow-wrap:anywhere]">
+            {previewLines(report, shot).map((l) => (
+              <li key={l}>{l}</li>
+            ))}
+          </ul>
+        </details>
         <p className="m-0 text-xs text-text-2">Your messages and cards are never included.</p>
       </section>
       {outcome.kind === 'saved' && (

@@ -19,3 +19,15 @@ export const HubNotify = z.looseObject({
   session_id: z.string().max(100).optional(),
 })
 export type HubNotifyT = z.infer<typeof HubNotify>
+
+/**
+ * hook → hub: a thread's terminal session is at the end of its turn and asks whether a message waits for it (kit/hooks/permission-relay.py on
+ * `Stop`). The answer is `{t:"turn_end_result", id, waiting}` and nothing else (apps/bridge/src/hub/turn-end.ts).
+ */
+export const HubTurnEnd = z.looseObject({
+  t: z.literal('turn_end'),
+  id: z.string().min(1).max(64),
+  thread_id: ThreadId,
+  pid: z.number().int().positive(),
+  nonce: z.string().min(16).max(64),
+})

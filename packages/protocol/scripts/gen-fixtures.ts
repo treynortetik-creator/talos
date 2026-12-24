@@ -308,7 +308,7 @@ const health = {
     {
       code: 'session_runner_conflict',
       severity: 'error',
-      text: "Chronos's own session timers are still on, so Talos won't run jobs (to avoid running them twice).",
+      text: "Another timer on your computer still runs your jobs, so Talos doesn't, to avoid running them twice.",
       fix: 'At the Mac run `talos-app schedules adopt`, then restart your session.',
       schedule_id: null,
       since: chronosSnap.as_of,
@@ -628,6 +628,14 @@ unsigned['turn.push'] = {
   thread_id: 'general',
   text: 'The draft is ready in the shared folder.\nThree sections, 212 words.',
   outcome: 'done',
+}
+unsigned['follow.state'] = {
+  ...env('follow.state', 241),
+  n: 7,
+  rows: [
+    { thread_id: 'general', state: 'waits', since: '2026-12-23T16:38:10.000Z' },
+    { thread_id: 'research', state: 'working', since: '2026-12-23T16:36:00.000Z' },
+  ],
 }
 unsigned['workers.status'] = {
   ...env('workers.status', 122),

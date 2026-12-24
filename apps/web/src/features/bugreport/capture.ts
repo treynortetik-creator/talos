@@ -166,6 +166,8 @@ async function copyNode(src: Node, ctx: CopyCtx): Promise<Node | null> {
   if (src.hasAttribute('data-no-capture')) return null // the Report a bug button itself (BugButton.tsx)
   const cs = getComputedStyle(src)
   if (cs.display === 'none') return null
+  // text the owner would not want in a bug picture (the name of a Mac, often the owner's own): a plain block takes its place
+  if (src.hasAttribute('data-private')) return placeholder(src, ctx.token)
   if (tag === 'video' || tag === 'iframe' || tag === 'object' || tag === 'embed' || tag === 'audio') {
     ctx.skipped++
     return placeholder(src, ctx.token)
@@ -203,6 +205,7 @@ async function copyNode(src: Node, ctx: CopyCtx): Promise<Node | null> {
   for (const a of Array.from(src.attributes)) {
     if (a.name === 'class' || a.name === 'style' || a.name.startsWith('on')) continue
     if (a.name === 'href' || a.name === 'src' || a.name === 'srcset') continue
+    if (a.name === 'placeholder' && src.hasAttribute('data-private-placeholder')) continue
     try {
       out.setAttribute(a.name, a.value)
     } catch {

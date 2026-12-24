@@ -5,6 +5,13 @@ import { useEffect, useState } from 'react'
 import { useTalosClient } from '../../lib/client.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 
+/** A folder by its own name, without the way to it. */
+export const folderName = (path: string) =>
+  path
+    .replace(/(?<=.)[/\\]+$/, '')
+    .split(/[/\\]/)
+    .pop() || path
+
 /** Every word the Folder field and its browser say, in one place. The Mac's own refusals are shown as the Mac wrote them. */
 export const FOLDER_TEXT = {
   label: 'Folder',
@@ -18,16 +25,12 @@ export const FOLDER_TEXT = {
   recent: 'Recent',
   placeholderUnknown: 'The agent folder',
   hint: 'Leave empty to use the agent folder. Your Mac checks that it exists.',
-  badPath: 'Use a full folder path that starts with /, like /Users/you/project.',
+  badPath: "That isn't a full folder path. Pick the folder with Choose…, or start the path with a slash.",
   notNow: "The Mac app can't show the folder panel right now. Try again in a moment.",
   badName: "That folder's name has a character Talos can't use, so it can't be chosen. Pick another folder.",
   noHome: "Your Mac hasn't said where your home folder is yet, so ~ can't be used. Type the full path.",
   current: (shown: string | null, agent: boolean) =>
-    shown === null
-      ? 'Working in the agent folder.'
-      : agent
-        ? `Working in ${shown}, the agent folder.`
-        : `Working in ${shown}.`,
+    agent || shown === null ? 'Working in the agent folder.' : `Working in the "${folderName(shown)}" folder.`,
 } as const
 
 /** Where the recent folders are kept. Per device (this browser or this phone), not in the Mac's config: a different device has its own. */

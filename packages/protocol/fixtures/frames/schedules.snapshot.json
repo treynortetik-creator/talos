@@ -23,7 +23,7 @@
         {
           "code": "session_runner_conflict",
           "severity": "error",
-          "text": "Chronos's own session timers are still on, so Talos won't run jobs (to avoid running them twice).",
+          "text": "Another timer on your computer still runs your jobs, so Talos doesn't, to avoid running them twice.",
           "fix": "At the Mac run `talos-app schedules adopt`, then restart your session.",
           "schedule_id": null,
           "since": "2026-10-05T07:45:00-04:00"

@@ -50,6 +50,7 @@ import {
   type HookDecision,
   type HookOffer,
   type HookRequest,
+  normPreview,
   PATH_EDIT_TOOLS,
   type Pending,
   type PreCheck,
@@ -57,6 +58,7 @@ import {
   type ResolveOutcome,
 } from './relay-types.ts'
 import { sdkSessionOk } from './sdk-ask.ts'
+import { besideCall } from './seen.ts'
 import { ResultWatch, safeTranscriptPath } from './transcript-watch.ts'
 
 export type { HookDecision, HookRequest, PreCheck, ResolveOutcome }
@@ -82,21 +84,6 @@ const RECENT_RELAY_MS = 15_000
 /** How long a channel request is remembered in `seen`: far longer than any card send can wait (an 8 s ack plus the HTTP fallback), so a held send never loses its own entry. */
 const SEEN_KEEP_MS = 120_000
 const ID_LETTERS = 'abcdefghijkmnopqrstuvwxyz' // a-z without `l`, like PermissionRequestId
-
-/**
- * A preview in one comparable form. Whitespace runs become ONE space (never nothing: `rm -rf a b` is not `rm -rf ab`). A preview
- * that is JSON is re-serialised first, so the relay's spacing between keys and values does not matter; one that is not (cut, or
- * reshaped) stays as text and so matches nothing.
- */
-const normPreview = (s: string): string => {
-  let t = s
-  try {
-    t = JSON.stringify(JSON.parse(s))
-  } catch {
-    // not JSON: compared as text
-  }
-  return t.replace(/\s+/g, ' ').trim()
-}
 
 export class PermissionRelay {
   private readonly ids = new OpenPermissionIds()
@@ -302,7 +289,7 @@ export class PermissionRelay {
         thread_id: ctx.config.config.default_thread,
         now: nowMs,
         repeated,
-        ...(this.explainer ? { explain: true } : {}),
+        ...besideCall(this.explainer !== undefined, request.tool_name, request.input_preview, undefined, ctx.env),
         ...(this.otherChannels.length > 0 ? { other_channels: this.otherChannels } : {}),
         ...(this.clientVersion() !== undefined ? { client_version: this.clientVersion() as string } : {}),
       })
@@ -569,10 +556,11 @@ export class PermissionRelay {
     const { ctx } = this
     const p = this.pending.get(row.id)
     if (p) this.drop(row.id, p.requestId, reason)
+    const told = reason === 'timeout' && p?.askAgain ? 'timeout_ask_again' : reason
     if (!ctx.ledger.expire(row.id)) return
     ctx.expiry?.cancel(row.id)
     ctx.transport
-      .sendDurable(cardUpdateFrame(ctx.clock.now(), { card_id: row.id, state: 'expired', reason }))
+      .sendDurable(cardUpdateFrame(ctx.clock.now(), { card_id: row.id, state: 'expired', reason: told }))
       .catch((e) => ctx.log.warn('card.update not sent', { error: (e as Error).message }))
   }
 
@@ -796,8 +784,7 @@ export class PermissionRelay {
       req.thread === undefined && req.pid !== undefined
         ? `[asked by pid ${req.pid}${req.cwd ? ` in ${req.cwd}` : ''}]`
         : ''
-    // an edit of an agent, skill or command file (or a command naming one): the card says first what it could change, in the
-    // description, which the card shows whole
+    // an edit of an agent, skill or command file (or a command naming one): the description says first what it could change
     const found = agentFileWarning(req.tool_name, req.tool_input, req.cwd, [
       ...(ctx.env.claudeConfigDir ? [ctx.env.claudeConfigDir] : []),
       join(ctx.env.userHome, '.claude'),
@@ -838,7 +825,7 @@ export class PermissionRelay {
       ...(req.suggest && !onceOnly && sdkSessionOk(req, request) ? { session_allow: req.suggest } : {}),
       ...(req.default_no ? { default_no: true } : {}),
       ...(this.askedWhy(req, mainSession) ? { asked_why: 'your_rule' as const } : {}),
-      ...(this.explainer ? { explain: true } : {}),
+      ...besideCall(this.explainer !== undefined, req.tool_name, req.tool_input, req.cwd, ctx.env),
       // the relay may be asking the same thing in a card of its own (its preview did not match exactly): say so, keep Allow
       // (said unless this card took the twin: a channel request that comes later is not made into a card, but nothing says it will)
       ...(relayMayCarry && !twin ? { other_channels: ['Another card for this call'] } : {}),
@@ -860,6 +847,8 @@ export class PermissionRelay {
     ctx.ledger.create(card)
     const ended = ctx.hookCards?.open(req, nowMs + this.hookMaxWaitMs)
     this.pending.set(card.id, { card, requestId, hook: true, ended, ...(scope ? { scope } : {}), ack: req.ack })
+    const open = this.pending.get(card.id)
+    if (open && req.ask_again) open.askAgain = true
     this.watchResult(card.id, req)
     if (hookWins && !twin)
       this.hookOffers.set(card.id, { tool: req.tool_name, json: normPreview(call.json), at: nowMs })
@@ -873,7 +862,7 @@ export class PermissionRelay {
         done = true
         ctx.clock.clearTimeout(timer)
         signal.removeEventListener('abort', onAbort)
-        resolve(d)
+        resolve(d.reason === 'timeout' && req.ask_again ? { ...d, card_id: card.id } : d)
         return !signal.aborted
       }
       this.hookWaiters.set(card.id, settle)
@@ -906,7 +895,7 @@ export class PermissionRelay {
               ? (req.tool_input as { description: string }).description
               : ''
           // only after the create frame is sent: the explanation's update refers to the card
-          this.explainCard(card.id, explainRequestOf(req.tool_name, call.json, own))
+          this.explainCard(card.id, explainRequestOf(req.tool_name, call.json, own, req.cwd))
         }),
       (e) => {
         // the app will never see it: nothing may answer it, and the prompt stays at the Mac. First, so the waiter is answered;

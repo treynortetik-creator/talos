@@ -11,6 +11,7 @@ import {
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { Composer } from '../../src/features/composer/Composer.tsx'
 import type { FakeClient } from '../../src/lib/fakeClient.ts'
 import { armed, keysTaken, ONLY_IN_SIGHT } from '../helpers/arm.ts'
 import { LiveCard, renderWith, setup } from './helpers.tsx'
@@ -31,6 +32,11 @@ async function ask(o: Parameters<FakeClient['secret']['raise']>[0] = {}, client:
 const field = () => screen.getByTestId('secret-field') as HTMLInputElement
 const save = () => screen.getByTestId('secret-save') as HTMLButtonElement
 const type = (v = VALUE) => fireEvent.change(field(), { target: { value: v } })
+const pass = (ms: number) => act(() => void vi.advanceTimersByTime(ms))
+const typeAndSave = (v?: string) => {
+  type(v)
+  fireEvent.click(armed(save()))
+}
 /** Everything the page keeps or sends that a leak could be in. */
 const everywhere = (c: FakeClient) =>
   JSON.stringify([c.store.getState(), c.sent, c.secret.calls, { ...localStorage }, { ...sessionStorage }])
@@ -63,9 +69,7 @@ describe('asking', () => {
   it('the field hides what is typed, is not offered to password managers, and its Show button flips it', async () => {
     await ask()
     expect(field().type).toBe('password')
-    expect(field().getAttribute('autocomplete')).toBe('off')
-    expect(field().getAttribute('autocorrect')).toBe('off')
-    expect(field().getAttribute('autocapitalize')).toBe('off')
+    for (const a of ['autocomplete', 'autocorrect', 'autocapitalize']) expect(field().getAttribute(a)).toBe('off')
     expect(field().getAttribute('spellcheck')).toBe('false')
     expect(field().closest('[data-no-capture]')).toBeTruthy()
     type()
@@ -95,8 +99,7 @@ describe('asking', () => {
     const client = setup()
     const first = await client.secret.raise()
     renderWith(<LiveCard id={first.id} />, client)
-    type('first')
-    fireEvent.click(armed(save()))
+    typeAndSave('first')
     await waitFor(() => expect(screen.getByTestId('secret-ended').textContent).toContain('Saved: Weather key'))
     const second = await client.secret.raise()
     renderWith(<LiveCard id={second.id} />, client)
@@ -112,8 +115,7 @@ describe('asking', () => {
 describe('saving', () => {
   it('seals for the card, the fake Mac opens exactly what was typed, the card says Saved, and the value is nowhere else', async () => {
     const { client } = await ask()
-    type()
-    fireEvent.click(armed(save()))
+    typeAndSave()
     await waitFor(() => expect(screen.getByTestId('secret-ended').textContent).toContain('Saved: Weather key'))
     expect(client.secret.opened()).toBe(VALUE)
     expect(screen.queryByTestId('secret-field')).toBeNull()
@@ -124,15 +126,14 @@ describe('saving', () => {
 
   it('a paste with a line end saves without it', async () => {
     const { client } = await ask()
-    type('abc \n')
-    fireEvent.click(armed(save()))
+    typeAndSave('abc \n')
     await waitFor(() => expect(client.secret.opened()).toBe('abc '))
   })
 
   it('Enter in the field saves, like Save', async () => {
     const { client } = await ask()
     type('from-enter')
-    passArm()
+    armed(null)
     fireEvent.keyDown(field(), { key: 'Enter' })
     await waitFor(() => expect(client.secret.opened()).toBe('from-enter'))
   })
@@ -140,8 +141,7 @@ describe('saving', () => {
   it('offline: nothing is sent, the value stays in the field, and the card says so', async () => {
     const client = setup({ macOffline: true })
     await ask({}, client)
-    type()
-    fireEvent.click(armed(save()))
+    typeAndSave()
     await waitFor(() => expect(screen.getByTestId('secret-error').textContent).toBe(SECRET_WORDING.offline))
     expect(field().value).toBe(VALUE)
     expect(client.secret.calls.filter((c) => c.startsWith('give'))).toEqual([])
@@ -152,8 +152,7 @@ describe('saving', () => {
     const client = setup()
     client.store.setState((s) => ({ ...s, relayFeatures: s.relayFeatures.filter((f) => f !== SECRET_CARD_FEATURE) }))
     await ask({}, client)
-    type()
-    fireEvent.click(armed(save()))
+    typeAndSave()
     await waitFor(() => expect(screen.getByTestId('secret-error').textContent).toBe(SECRET_WORDING.offline))
     expect(field().value).toBe(VALUE)
   })
@@ -161,8 +160,7 @@ describe('saving', () => {
   it('an entry the Mac could not read is said in words, and stays so it can be tried again', async () => {
     const { client } = await ask()
     client.secret.next('unreadable')
-    type()
-    fireEvent.click(armed(save()))
+    typeAndSave()
     await waitFor(() =>
       expect(screen.getByTestId('secret-error').textContent).toBe("Your entry couldn't be read. Try again."),
     )
@@ -172,8 +170,7 @@ describe('saving', () => {
   it('a failed save says what happened and that the old value is unchanged, and the field is gone', async () => {
     const { client } = await ask()
     client.secret.next('fail')
-    type()
-    fireEvent.click(armed(save()))
+    typeAndSave()
     await waitFor(() => expect(screen.getByTestId('secret-ended').textContent).toContain('The old value is unchanged.'))
     expect(screen.queryByTestId('secret-field')).toBeNull()
     expect(client.secret.opened()).toBeUndefined()
@@ -231,13 +228,9 @@ describe('the field forgets', () => {
     await ask()
     type()
     expect(field().value).toBe(VALUE)
-    act(() => {
-      vi.advanceTimersByTime(SECRET_FIELD_IDLE_MS - 1000)
-    })
+    pass(SECRET_FIELD_IDLE_MS - 1000)
     expect(field().value).toBe(VALUE)
-    act(() => {
-      vi.advanceTimersByTime(2000)
-    })
+    pass(2000)
     expect(field().value).toBe('')
   })
 
@@ -245,13 +238,9 @@ describe('the field forgets', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     await ask()
     type('one')
-    act(() => {
-      vi.advanceTimersByTime(SECRET_FIELD_IDLE_MS - 1000)
-    })
+    pass(SECRET_FIELD_IDLE_MS - 1000)
     type('two')
-    act(() => {
-      vi.advanceTimersByTime(SECRET_FIELD_IDLE_MS - 1000)
-    })
+    pass(SECRET_FIELD_IDLE_MS - 1000)
     expect(field().value).toBe('two')
   })
 
@@ -260,9 +249,7 @@ describe('the field forgets', () => {
     const card = await client.secret.raise()
     const view = renderWith(<LiveCard id={card.id} />, client)
     type()
-    act(() => {
-      window.dispatchEvent(new Event('pagehide'))
-    })
+    act(() => void window.dispatchEvent(new Event('pagehide')))
     expect(field().value).toBe('')
     type()
     view.unmount()
@@ -281,7 +268,20 @@ describe('the field forgets', () => {
   })
 })
 
-/** The answer buttons wait a moment after they appear (lib/pressArm.ts): the clock moves past it. */
-function passArm() {
-  armed(null)
-}
+describe('a key pasted into the message box (#2500)', () => {
+  it('stays out of the box, the draft and the message; Save privately gives it to the Mac alone', async () => {
+    const KEY = ['sk-', 'aB3dE6gH9jK2mN5pQ8rS', 'T3Blbk', 'FJ', 'tU1vW4xY7zA0bC3dE6fG'].join('') // made up
+    const client = setup()
+    renderWith(<Composer threadId="general" />, client)
+    const box = screen.getByLabelText('Message') as HTMLTextAreaElement
+    fireEvent.paste(box, { clipboardData: { files: [], getData: () => `Use this one: ${KEY}` } })
+    expect(box.value).toBe('')
+    expect(screen.queryByText('Save privately')).toBeNull() // a Mac that has not said it takes one
+    act(() => client.emit('workers.status', { status: { threads: [], save_key: true } } as never))
+    fireEvent.click(screen.getByText('Save privately'))
+    fireEvent.click(armed(screen.getByText('Save')))
+    await waitFor(() => expect(box.value).toBe('Use this one:\n\nI saved a key called "OpenAI key" privately.'))
+    expect(client.secret.opened()).toBe(KEY)
+    expect(everywhere(client) + document.body.innerHTML).not.toContain(KEY)
+  })
+})

@@ -142,7 +142,7 @@ describe('talos-app join against the real relay', () => {
     const second = another()
     const stranger = await runJoin(tmp(), second)
     expect(stranger).toMatchObject({ ok: false })
-    expect(stranger.why).toContain('already has a Mac connected')
+    expect(stranger.why).toContain('already connected to this Talos server')
     expect(await runJoin(tmp(), second, '--replace')).toMatchObject({ ok: false })
     expect(trusted()).toEqual([key])
     expect(publicKey(home)).toBe(key)

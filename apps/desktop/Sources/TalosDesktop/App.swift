@@ -48,6 +48,12 @@ struct TalosApp: App {
     // New = no desktop.json and no supervisor.json THIS app stamped in the Talos home (a leftover one is not an upgrade, #1362); nothing above made either file.
     let appHome = SupervisorController.talosHome(cfg: cfg, env: ProcessInfo.processInfo.environment)
     let isNewInstall = NewInstall.isNew(desktopJson: SupervisorController.configPath, supervisorJson: appHome + "/supervisor.json")
+    // before anything can show the big window: it stays out of the way of an unfinished setup
+    SetupHold.holds = { door in
+      OnboardingLaunch.holdsMainWindow(
+        home: NSHomeDirectory(), configured: FileManager.default.fileExists(atPath: SupervisorController.configPath), door: door)
+    }
+    _ = SetupResume.load(home: NSHomeDirectory())  // an invite link past its time goes at launch, setup opened or not
     WebController.shared.configure(relayUrl: cfg.relayUrl, configEnv: cfg.env)
     KeepAwake.shared.start(enabled: cfg.keepAwakeOnAC)
     WebController.shared.prepare()

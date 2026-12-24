@@ -389,7 +389,7 @@ struct AutoUpdaterTests {
     let u = r.updater()
     u.tick()
     #expect(r.downloads.get() == 0)
-    #expect(r.posts.get() == ["Talos couldn't update to a new version: the release's signature did not check out. It's still on 1.4.0."])
+    #expect(r.posts.get() == ["Talos couldn't update to a new version: the update couldn't be verified, so Talos didn't use it. It's still on 1.4.0."])
     r.clock.edit { $0 += AutoUpdate.checkEvery + 1 }
     u.tick()
     #expect(r.fetches.get() == 4, "the next check looked again")
@@ -419,7 +419,7 @@ struct AutoUpdaterTests {
     try r.publish(key: "other")
     r.updater().tick()
     #expect(r.downloads.get() == 0 && r.spawns.get().isEmpty)
-    #expect(r.posts.get().first?.contains("signature did not check out") == true)
+    #expect(r.posts.get().first?.contains("couldn't be verified") == true)
     #expect(r.audit().contains("refused why=unknown_kid"))
   }
 
@@ -504,9 +504,11 @@ struct AutoUpdaterTests {
     let r = try Rig()
     try r.publish()
     try r.write(r.checkout + "/notes.txt", "mine")
-    r.updater().tick()
+    let u = r.updater()
+    u.tick()
     #expect(r.downloads.get() == 0)
-    #expect(r.posts.get() == ["Talos couldn't update to 1.5.0: the Talos code folder has changes of its own (notes.txt). It's still on 1.4.0."])
+    #expect(r.posts.get() == ["Talos couldn't update to 1.5.0: Talos's own files on this Mac were changed, so it left them alone. It's still on 1.4.0."])
+    #expect(u.status.words.more?.contains("(notes.txt)") == true && r.audit().contains("notes.txt"), "the files: behind Details and in the log")
   }
 
   // MARK: the checkout must be a repository of its own, and a recorded clone must have been accepted
@@ -519,7 +521,7 @@ struct AutoUpdaterTests {
     r.git(["init", "-q"], in: r.root)
     r.updater().tick()
     #expect(r.downloads.get() == 0, "nothing was downloaded for it")
-    #expect(r.posts.get().first?.contains("the Talos code folder could not be moved") == true, "\(r.posts.get())")
+    #expect(r.posts.get().first?.contains("couldn't be installed") == true, "\(r.posts.get())")
   }
 
   /// ROOT CAUSE of the stall on the first self-update: the question used to be asked once per clone and remembered on disk, while the
@@ -579,7 +581,7 @@ struct AutoUpdaterTests {
     try r.publish(sha: String(repeating: "b", count: 64))
     r.updater().tick()
     #expect(r.downloads.get() == 1)
-    #expect(r.posts.get().first?.contains("the download is not the file the release names") == true)
+    #expect(r.posts.get().first?.contains("couldn't be verified") == true)
     #expect(!FileManager.default.fileExists(atPath: r.home + "/auto-update/1.5.0"), "the download is gone")
     #expect(!r.log().contains("install A"), "install.sh is never asked about a file that is not the release's")
   }
@@ -602,7 +604,7 @@ struct AutoUpdaterTests {
     #expect(ProcessRunner.run(["/usr/bin/ditto", "-c", "-k", "--keepParent", app, zip], timeout: 60).ok)
     try r.publish(zipBytes: Data(contentsOf: URL(fileURLWithPath: zip)))
     r.updater().tick()
-    #expect(r.posts.get() == ["Talos couldn't update to 1.5.0: the app in the release is not signed and notarized by its publisher. It's still on 1.4.0."])
+    #expect(r.posts.get() == ["Talos couldn't update to 1.5.0: the update couldn't be verified, so Talos didn't use it. It's still on 1.4.0."])
     #expect(r.spawns.get().isEmpty && r.audit().contains("app_check_failed exit=9"))
   }
 
@@ -654,7 +656,7 @@ struct AutoUpdaterTests {
       u.tick()
       r.clock.edit { $0 += 30 }
     }
-    #expect(r.posts.get().last?.hasPrefix("Talos will update to 1.5.0 in 2 minutes") == true)
+    #expect(r.posts.get().last?.hasPrefix("Talos will update to 1.5.0 in about 3 minutes") == true)
     r.owner.set("2026-11-14T20:05:00Z")  // the owner writes
     u.tick()
     #expect(r.posts.get().last == "Talos postponed the update to 1.5.0; it tries again when nothing is going on.")
@@ -668,6 +670,24 @@ struct AutoUpdaterTests {
     r.clock.edit { $0 += AutoUpdate.postponeFor }
     r.driveToSwap(u)
     #expect(r.spawns.get().count == 1, "it goes in the next quiet window")
+  }
+
+  /// #2070: the notice said 2 minutes and the install came after 3. The minutes it names are the wait the updater really makes.
+  @Test func theNoticeNamesTheRealWait() throws {
+    let r = try Rig()
+    try r.publish()
+    let u = r.updater()
+    var told: Double?
+    var swapped: Double?
+    for _ in 0..<20 where swapped == nil {
+      u.tick()
+      if told == nil, r.posts.get().contains(AutoUpdate.noticeLine("1.5.0")) { told = r.clock.get() }
+      if !r.spawns.get().isEmpty { swapped = r.clock.get() }
+      r.clock.edit { $0 += AutoUpdate.quietPoll }
+    }
+    let end = try #require(swapped)
+    let start = try #require(told)
+    #expect(AutoUpdate.noticeLine("1.5.0").contains("about \(Int((end - start) / 60)) minutes"), "the real wait was \(end - start) s")
   }
 
   @Test func busyAtTheLastLookPutsTheCheckoutBack() throws {
@@ -772,7 +792,7 @@ struct AutoUpdaterTests {
     #expect(r.audit().contains("auto_update healthy version=1.5.0"))
     next.tick()
     // the rig's checkout has no kit, so the swap's kit step warned (#1893): that is the third line, after the "updated" line
-    #expect(r.posts.get()[1] == "Talos updated to 1.5.0. The relay updates separately.")
+    #expect(r.posts.get()[1] == "Updated to 1.5.0, your agent restarted.")
     #expect(r.posts.get().count == 3)
     #expect(!FileManager.default.fileExists(atPath: r.home + "/auto-update/pending.json"))
     #expect(!FileManager.default.fileExists(atPath: r.home + "/auto-update/healthy-1.5.0.json"))
@@ -792,7 +812,7 @@ struct AutoUpdaterTests {
     #expect(r.audit().contains("auto_update kit_warning level=warn version=1.5.0 why="), "\(r.audit())")
     let posts = r.posts.get()
     #expect(posts.count == 3, "\(posts)")
-    #expect(posts[1] == "Talos updated to 1.5.0. The relay updates separately.")
+    #expect(posts[1] == "Updated to 1.5.0, your agent restarted.")
     #expect(
       posts[2]
         == "Updated to 1.5.0, but your agent's tools could not be updated, so it keeps the previous ones. Talos will try again with the next update.")
@@ -859,7 +879,7 @@ struct AutoUpdaterTests {
     let now = r.updater(version: "1.5.0")
     now.tick()
     #expect(r.posts.get().last == AutoUpdate.rollbackFailedLine("1.5.0", old: "1.4.0"))
-    #expect(!r.posts.get().contains { $0.hasPrefix("Talos updated") })
+    #expect(!r.posts.get().contains { $0.hasPrefix("Talos updated") || $0 == AutoUpdate.restartedLine("1.5.0") })
   }
 
   @Test func aRolledBackVersionIsNotTriedAgainButANewerOneIs() throws {
@@ -996,7 +1016,7 @@ struct AutoUpdaterTests {
     let again = r.updater(version: "1.4.0")
     again.tick()
     #expect(
-      r.posts.get().last == "Talos couldn't update to 1.5.0: the app in the release is not signed and notarized by its publisher. It's still on 1.4.0.")
+      r.posts.get().last == "Talos couldn't update to 1.5.0: the update couldn't be verified, so Talos didn't use it. It's still on 1.4.0.")
   }
 
   /// A swap that never says how it ended: at `applyCap` its process group is asked to stop; two minutes on, the checkout goes back

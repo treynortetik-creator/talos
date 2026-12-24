@@ -191,8 +191,8 @@ public struct SetupFailure: Equatable, Sendable {
 
   public static func versionCheck(log: String) -> SetupFailure {
     SetupFailure(
-      kind: .versionCheck, log: log, heading: "Talos couldn\u{2019}t check Claude Code",
-      sentence: "Talos couldn\u{2019}t confirm that Claude Code is new enough, so it stopped before changing anything. Press Try again.")
+      kind: .versionCheck, log: log, heading: "Talos couldn\u{2019}t check Claude",
+      sentence: "Nothing is lost. Press Try again. If it stops again, use Report a bug.")
   }
 
   public static func needsChoice(log: String, sentence: String? = nil) -> SetupFailure {
@@ -204,7 +204,7 @@ public struct SetupFailure: Equatable, Sendable {
   public static func other(log: String) -> SetupFailure {
     SetupFailure(
       kind: .other, log: log, heading: "Setup hit a problem",
-      sentence: "Talos ran into a problem it didn\u{2019}t expect. Nothing was deleted. Use Report a bug and Talos will look at it.")
+      sentence: "Nothing was deleted. Press Report a bug. It shows you a file to send to the person who helps you with Talos.")
   }
 
   public static func folderNeedsUpdate(_ u: FolderUpdate, log: String) -> SetupFailure {

@@ -85,7 +85,7 @@ describe('problem.item on a live bridge', () => {
     await waitFor(() => systemRows(h as Harness) === 1, 5000, 'notice')
     const reply = h.relay.rec.of('reply', 'from_bridge').find((r) => r.message.author === 'system')
     const text = reply?.message.text ?? ''
-    expect(text).toMatch(/^Problem report [0-9a-f]{12} from web, seen 1 time\. Nothing has been started\./)
+    expect(text).toMatch(/^Talos noticed a problem in the web app, seen 1 time\. Nothing has been started\./)
     expect(text).not.toContain(CANARY)
     expect(text).not.toContain('WeirdError')
     expect(h.relay.rec.of('reply', 'from_bridge').every((r) => r.message.thread_id === 'inbox')).toBe(true)
@@ -519,7 +519,7 @@ describe('a report from another install (the bug inbox)', () => {
     expect(rec).toMatchObject({ trust: 'external', source: 'install', install: 'beta1', kind: 'owner' })
     expect(rec.versions_seen).toEqual([{ app: '1.4.0', bridge: '1.4.0', relay: '1.4.0' }]) // not this Mac's 0.0.0-test
     expect(rec.attached.logs).toBe('line one\nline two')
-    expect(notices[0]).toContain('from another install (beta1)')
+    expect(notices[0]).toContain('in another copy of Talos (beta1)')
   })
 
   test('a thread session sees the error lines only: her words, log and messages are withheld', async () => {

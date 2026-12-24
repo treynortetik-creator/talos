@@ -139,7 +139,7 @@ const answerByCommand = (w: Where) => `To answer, attach on ${w.machine} with th
 const DIALOG_ASKS: Partial<Record<Screen['kind'], string>> = {
   trust: 'to say whether to trust a folder',
   mcp_consent: 'to approve a connected app',
-  bypass_disclaimer: 'to accept working without asking',
+  bypass_disclaimer: 'to say whether Claude may work without asking you first',
   login_expired: 'to sign in',
   dev_channels: 'to confirm a warning at start-up',
 }

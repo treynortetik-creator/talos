@@ -641,7 +641,7 @@ export const cardsFrames = {
   /**
    * At startup: a decision whose write was in flight when the process stopped or died. We cannot know whether the agent got
    * it, so it is never sent again. The card ends, the owner is told to check, and the tap that made the decision is marked
-   * seen so the relay's replay of it is consumed quietly.
+   * seen so the relay's replay of it is consumed quietly. The agent's own late word on an approved card replaces ours.
    */
   sweepInterrupted(this: Inbound) {
     const { ctx } = this
@@ -650,14 +650,17 @@ export const cardsFrames = {
       if (frameId) ctx.store.markSeen(frameId, ctx.clock.now())
       const row = ctx.ledger.get(cardId)
       if (row?.state !== 'resolved' || !row.resolution) continue
+      const cli = hasCliField(row.binding)
       this.endUndelivered(
         row,
         row.resolution,
-        hasCliField(row.binding)
+        cli
           ? 'Talos stopped while running this card. Some of it may have run: check before asking again.'
           : 'This may not have reached your agent. Check before asking again.',
         true,
       )
+      // the agent may have it after all (its session is picked up where it was): it can still say once how that went (`card_result`)
+      if (row.resolution.action === 'primary' && !cli) ctx.ledger.allowLateReport(cardId, ctx.clock.now())
     }
   },
 

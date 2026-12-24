@@ -290,6 +290,31 @@ describe('cards', () => {
     expect(h.bridge.ctx.ledger.get(card.id)?.state).toBe('resolved')
   })
 
+  // #2225: the relay is put back to a backup from before the card
+  test(
+    'a waiting card the relay lost is sent again after a reconnect and can be answered; an answered one is not',
+    async () => {
+      h = await startHarness()
+      const creates = (id: string) =>
+        h.relay.rec.of('card.create', 'from_bridge').filter((f) => (f as { card: CardT }).card.id === id)
+      const answered = await makeCard({ title: 'Answered' })
+      const waiting = await makeCard()
+      await h.app.resolveCard(answered, 'kill', answered.payload_hash)
+      await waitFor(() => h.bridge.ctx.ledger.get(answered.id)?.state !== 'pending', t(5000))
+      await waitFor(() => h.bridge.ctx.store.outboxCount() === 0, t(5000))
+      const relay = h.relay as unknown as { cards: { cards: Map<string, unknown> }; seenBridgeIds: Map<string, number> }
+      relay.cards.cards.clear()
+      relay.seenBridgeIds.clear()
+      h.relay.dropBridge()
+      await waitFor(() => creates(waiting.id).length === 2, t(15_000))
+      expect(creates(waiting.id)[1]).toEqual(creates(waiting.id)[0] as never)
+      await h.app.resolveCard(waiting, 'primary', waiting.payload_hash)
+      await waitFor(() => h.bridge.ctx.ledger.get(waiting.id)?.state === 'resolved', t(5000))
+      expect(creates(answered.id)).toHaveLength(1)
+    },
+    t(100_000),
+  )
+
   test('a resolve arriving 11 minutes after its ts is expired, not run', async () => {
     h = await startHarness()
     const card = await makeCard()

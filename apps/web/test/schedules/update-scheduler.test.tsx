@@ -30,7 +30,7 @@ function mount(fix: string | null = null) {
   render(
     <ClientProvider client={client}>
       <MemoryRouter>
-        <HealthBanner banner={banner} snapshot={snapshot} onNotice={(t) => notices.push(t)} />
+        <HealthBanner banner={banner} snapshot={snapshot} onNotice={(t) => notices.push(Object(t).text ?? t)} />
       </MemoryRouter>
     </ClientProvider>,
   )

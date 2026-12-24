@@ -127,13 +127,16 @@ export class ReplyDebt {
     })
   }
 
-  /** A post in `thread` (or the no-answer tool) settles the messages of `ids`, or all of that thread's when `ids` is not given. */
+  /**
+   * A post in `thread` (or the no-answer tool) settles the messages of `ids`, or all of that thread's when `ids` is not given. One that a
+   * new start gave up counts when `ids` names it: the resumed session went on and answered, so the owner is not asked about it (#721).
+   */
   settle(thread: string, ids?: ReadonlySet<string>, as: 'answered' | 'no_answer' = 'answered'): number {
     if (ids?.size === 0) return 0
     return this.run('settle', 0, (db) => {
       let n = 0
       const q = db.query(
-        `UPDATE reply_debt SET state=? WHERE message_id=? AND thread_id=? AND state IN ('open','nudged','due')`,
+        `UPDATE reply_debt SET state=? WHERE message_id=? AND thread_id=? AND state IN ('open','nudged','due','abandoned')`,
       )
       const all = ids ?? this.snapshot(thread)
       for (const id of all) n += q.run(as, id, thread).changes

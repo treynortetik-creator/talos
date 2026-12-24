@@ -15,7 +15,9 @@ import {
   SESSION_PROOF_CODE_ID,
   signDeviceProof,
 } from '@talos-app/protocol'
+import { TalosClientError } from '../../lib/client.ts'
 import { DeviceKeyUnreadableError, loadDeviceKey } from '../../lib/deviceKey.ts'
+import { failure } from '../../lib/failure.ts'
 import { createHttp, HttpError } from '../../lib/http.ts'
 import { getShell, inShell } from '../../lib/native/shell.ts'
 import { cleanPasted } from '../../lib/pastedText.ts'
@@ -30,10 +32,13 @@ type AuthOpts = Parameters<typeof startAuthentication>[0]['optionsJSON']
 
 export class EnrollError extends Error {
   readonly kind: 'expired' | 'cancelled' | 'failed' | 'invalid_link' | 'rate_limited'
-  constructor(kind: EnrollError['kind'], message: string) {
+  /** The exact reason, cleaned, for behind Details. */
+  readonly why: string | undefined
+  constructor(kind: EnrollError['kind'], message: string, why?: string) {
     super(message)
     this.name = 'EnrollError'
     this.kind = kind
+    this.why = why
   }
 }
 
@@ -109,6 +114,17 @@ function deviceName(): string {
 
 const isDomError = (e: unknown, name: string) => e instanceof Error && e.name === name
 
+export const SETUP_FAILED = "Talos couldn't finish setting up this device."
+
+/** Why setup stopped, as far as the error itself tells. */
+function failureWords(e: unknown): string {
+  // what fetch throws when nothing answered, in the browsers' own words
+  if (e instanceof TypeError && /fetch|network|load failed/i.test(e.message))
+    return "Talos couldn't reach its server. Check your internet connection."
+  if (e instanceof HttpError && e.status >= 500) return 'The Talos server had a problem. Wait a minute, then try again.'
+  return SETUP_FAILED
+}
+
 /** Half 1 then half 2. Resolves with the new device id; the caller then waits for the Mac's y/N. */
 export async function runEnrollment(
   code: string,
@@ -117,6 +133,10 @@ export async function runEnrollment(
   const normalized = normalizeEnrollCode(code)
   if (!normalized) throw new EnrollError('invalid_link', 'This setup link is not valid.')
   const codeAuth = deriveEnrollAuth(normalized)
+  const failed = (e: unknown, words: string) => {
+    const { text, why } = failure(e, words, [code, normalized, codeAuth])
+    return new EnrollError('failed', text, why)
+  }
   let pinKey: DeviceKey | null = null
   try {
     // A session that already exists (earlier passkey) skips registration entirely.
@@ -131,7 +151,11 @@ export async function runEnrollment(
       // (WP-N0). The device key below and the Mac's `y` pin it, exactly as for a passkey session.
       await http.json('POST', routes.enrollSession.path, { code_auth: codeAuth })
       status = await useSession.getState().refresh()
-      if (status !== 'authed') throw new EnrollError('failed', 'Could not sign in with the setup code.')
+      if (status !== 'authed')
+        throw new EnrollError(
+          'failed',
+          "Talos couldn't sign you in on this device. Make a new setup link on your computer and use that.",
+        )
       // An earlier limited socket may still be open on the old session (it gets closed 4401 on its next ping and does not
       // retry): open a fresh one on the new session so a Mac `N` reaches the confirm screen.
       client.reconnect()
@@ -143,7 +167,11 @@ export async function runEnrollment(
           response = await startRegistration({ optionsJSON })
         } catch (e) {
           // This keychain already holds the passkey (excludeCredentials): sign in with it instead.
-          if (!isDomError(e, 'InvalidStateError')) throw e
+          if (!isDomError(e, 'InvalidStateError')) {
+            if (isDomError(e, 'NotAllowedError') || isDomError(e, 'AbortError')) throw e
+            console.warn('passkey refused:', e)
+            throw failed(e, "This browser couldn't make a passkey for this device. Try another browser.")
+          }
         }
         if (response) {
           await http.json('POST', routes.enrollVerify.path, {
@@ -160,7 +188,8 @@ export async function runEnrollment(
         throw e
       }
       status = await useSession.getState().refresh()
-      if (status !== 'authed') throw new EnrollError('failed', 'Could not sign in after registering the passkey.')
+      if (status !== 'authed')
+        throw new EnrollError('failed', "Your passkey is saved, but Talos couldn't sign you in on this device.")
     }
     const pinDevice = async (key: DeviceKey) => {
       const binding = bindingMac(deriveEnrollBind(normalized), key.deviceId, key.publicJwk)
@@ -216,9 +245,11 @@ export async function runEnrollment(
         if (me?.device_pinned === true && me.device_id === pinKey.deviceId)
           return { deviceId: pinKey.deviceId, words: [...fingerprintWords(pinKey.deviceId)], alreadyPinned: true }
       }
-      throw new EnrollError('expired', 'This link expired.')
+      throw new EnrollError('expired', 'This link expired.', failed(e, 'This link expired.').why)
     }
     if (e instanceof HttpError && e.status === 429) throw new EnrollError('rate_limited', 'Too many tries.')
-    throw new EnrollError('failed', e instanceof Error ? e.message : 'Setup failed.')
+    if (e instanceof TalosClientError && e.code === 'rate_limited') throw new EnrollError('rate_limited', e.message)
+    console.warn('device setup failed:', e)
+    throw failed(e, failureWords(e))
   }
 }

@@ -212,7 +212,7 @@ describe('/context on an SDK thread (#1531)', () => {
     const r = mk({ contextUsage: USAGE })
     const child = await idle(r)
     const a = await r.runner.slash('trip', '/context')
-    expect(a).toEqual({ ok: true, text: 'Context: 89k of 400k tokens (22%).' })
+    expect(a).toEqual({ ok: true, text: 'This conversation is 22% full (89k of 400k tokens).' })
     expect(typed(child)).toHaveLength(1) // only the pointer
   })
 })

@@ -54,6 +54,7 @@ targets:
           - AppPush.entitlements
       - path: ../TalosShareShared
       - path: ../TalosPushShared
+      - path: ../TalosFollowShared
       - path: App/public
         type: folder
         buildPhase: resources
@@ -82,6 +83,8 @@ targets:
         embed: true
       - target: TalosPushExtension
         embed: true
+      - target: TalosFollowWidget
+        embed: true
     # The entitlements file is NOT generated for this target (a generated one would pin CODE_SIGN_ENTITLEMENTS and a
     # paid-program build could not swap it): App/App.entitlements (default, Keychain sharing only, free-tier) and
     # App/AppPush.entitlements (opt-in) are committed files, chosen by TALOS_APP_ENTITLEMENTS in Signing.xcconfig.
@@ -103,6 +106,9 @@ targets:
         # Voice replies keep playing when the phone locks. Not "remote-notification": alert pushes need no background mode.
         ITSAppUsesNonExemptEncryption: false
         UIBackgroundModes: [audio]
+        # The Lock Screen box (#1713): a Live Activity the relay starts by push. No URL scheme is registered for it (apps/mobile/test/config.test.ts
+        # forbids one): a tap launches the app with the system's own NSUserActivity (SceneDelegate), and the app reads the box it knows.
+        NSSupportsLiveActivities: true
         UIRequiredDeviceCapabilities: [arm64]
         UILaunchStoryboardName: LaunchScreen
         UIApplicationSceneManifest:
@@ -261,6 +267,54 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(TALOS_BUNDLE_ID).push
         CODE_SIGN_STYLE: Automatic
         SKIP_INSTALL: YES
+  # The Lock Screen box and the Dynamic Island mark (#1713): a Live Activity the relay starts and updates by push. It opens each row's
+  # sealed name itself, with the notification keys in the shared Keychain group (no App Group, no new capability beyond a bundle id of
+  # its own: docs/IOS-PUSH.md "Lock Screen box"). No sound, no network of its own.
+  TalosFollowWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ../TalosFollowWidget
+        excludes:
+          - Info.plist
+          - TalosFollowWidget.entitlements
+      - path: ../TalosPushShared
+      - path: ../TalosFollowShared
+    dependencies:
+      - package: TalosPushCore
+        product: TalosPushCore
+      - package: TalosRelayCore
+        product: TalosRelayCore
+      - sdk: SwiftUI.framework
+      - sdk: WidgetKit.framework
+      - sdk: ActivityKit.framework
+    entitlements:
+      path: ../TalosFollowWidget/TalosFollowWidget.entitlements
+      properties:
+        keychain-access-groups: ["$(AppIdentifierPrefix)app.talos.shared"]
+    info:
+      path: ../TalosFollowWidget/Info.plist
+      properties:
+        CFBundleDevelopmentRegion: en
+        CFBundleDisplayName: Talos
+        CFBundleExecutable: $(EXECUTABLE_NAME)
+        CFBundleIdentifier: $(PRODUCT_BUNDLE_IDENTIFIER)
+        CFBundleInfoDictionaryVersion: "6.0"
+        CFBundleName: $(PRODUCT_NAME)
+        CFBundlePackageType: XPC!
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        TalosKeychainGroup: $(AppIdentifierPrefix)app.talos.shared
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(TALOS_BUNDLE_ID).follow
+        CODE_SIGN_STYLE: Automatic
+        SKIP_INSTALL: YES
+      configs:
+        Debug:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG
 schemes:
   App:
     build:

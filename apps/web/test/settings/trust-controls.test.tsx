@@ -38,7 +38,7 @@ describe('Approvals: the permission relay switch', () => {
     withConfig(client, { permission_relay: false })
     renderWith(<Approvals />, client, '/settings/privacy-sharing')
     const row = screen.getByTestId('permission-relay-state')
-    expect(row.textContent).toMatch(/approval cards: Off/)
+    expect(row.textContent).toMatch(/Show questions as cards: Off/)
     const sw = within(row).getByRole('switch')
     expect(sw.getAttribute('aria-checked')).toBe('false')
     fireEvent.click(sw)
@@ -72,7 +72,7 @@ describe('Approvals: the permission relay switch', () => {
     withConfig(client, { permission_relay: true })
     renderWith(<Approvals />, client, '/settings/privacy-sharing')
     const row = screen.getByTestId('permission-relay-state')
-    await waitFor(() => expect(row.textContent).toMatch(/approval cards: On after restart/))
+    await waitFor(() => expect(row.textContent).toMatch(/Show questions as cards: On after restart/))
     expect(row.textContent).toMatch(/Restart my agent/)
     // not every session was started by the Mac app (its menu item is then off): the terminal way is named too
     expect(row.textContent).toMatch(/Restart my agent/)

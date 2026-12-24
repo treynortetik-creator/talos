@@ -1,8 +1,15 @@
 // The page coming and going: online/offline, the app back in front or focused (the socket probe), and the activity report.
 import { newId, newUlid } from '@talos-app/protocol'
 import { NoAnswerError } from './client.ts'
+import { HttpsSocket } from './https-socket.ts'
 import { armRace } from './socket-candidate.ts'
-import { ACTIVITY_REPORT_MS, EAGER_DIAL_MS, RESUME_RACE_AFTER_MS, SEND_PROBE_FRESH_MS } from './socket-constants.ts'
+import {
+  ACTIVITY_REPORT_MS,
+  BIG_SEND_BYTES,
+  EAGER_DIAL_MS,
+  RESUME_RACE_AFTER_MS,
+  SEND_PROBE_FRESH_MS,
+} from './socket-constants.ts'
 import type { SocketCtx } from './socket-ctx.ts'
 import { netKey } from './socket-network.ts'
 
@@ -22,6 +29,7 @@ export function createSocketLifecycle(c: SocketCtx) {
     const key = netKey()
     if (key === c.netKey) return
     c.netKey = key
+    c.overHttps = false // another network may let the WebSocket through
     if (c.ws && c.ready && !c.closed) probeSocket('online')
   }
   /** The native shell came back to the front (Capacitor's `resume`): the same as the page coming back. */
@@ -40,6 +48,7 @@ export function createSocketLifecycle(c: SocketCtx) {
   }
   function onOffline() {
     setMeta({ networkOffline: true })
+    c.overHttps = false // it may come back as another network
     set(() => ({ connection: 'offline' }))
     // Close the zombie socket so sends queue now instead of claiming "sent" until the ping times out.
     if (c.retryTimer) clearTimeout(c.retryTimer)
@@ -134,7 +143,9 @@ export function createSocketLifecycle(c: SocketCtx) {
       if (c.ws !== sock) return // it closed, or was replaced, meanwhile: nothing left to decide
       // No pong is not death. Bytes still leaving (a big send on a slow uplink), an upload running, or any frame heard since the
       // probe began mean the link works: replacing it would cut the send off to start over (#2054). The keepalive judges it later.
-      if (sock.bufferedAmount > 0 || c.uploads > 0 || c.lastRxAt > began) return
+      // Over HTTPS a frame counts as leaving until its request is answered, the probe's own ping too: only a big send is one.
+      const leaving = sock instanceof HttpsSocket ? BIG_SEND_BYTES : 0
+      if (sock.bufferedAmount > leaving || c.uploads > 0 || c.lastRxAt > began) return
       replaceSocket(sock)
     }, c.wakeProbeMs)
     // Back after a long absence: a socket that died asleep says nothing for the whole probe window, so if the pong is not back

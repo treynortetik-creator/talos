@@ -172,7 +172,7 @@ describe('talos-app join', () => {
       'has_mac',
       { ok: false, reason: 'has_mac' },
       409,
-      'That server already has a Mac connected. If this is that Mac and you want it on a new key, join again with --replace. If that Mac is lost, the person who runs the server can set up an invite that replaces it.',
+      'A Mac is already connected to this Talos server. To use this Mac, ask the person who sent the invite for one that replaces the connected Mac.',
     ],
     ['invalid', { ok: false, reason: 'invalid' }, 403, "That doesn't look like a Talos invite link."],
     [

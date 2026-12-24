@@ -11,9 +11,11 @@ import {
 import { useEffect, useId, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
+import type { Failure } from '../../lib/failure.ts'
 import { placeWords, useHost } from '../../lib/hostWords.ts'
 import { useHoldUnsaved } from '../../lib/useHoldUnsaved.ts'
 import { cn } from '../../ui/cn.ts'
+import { FailureNote } from '../../ui/FailureNote.tsx'
 import { IconBack } from '../../ui/icons.tsx'
 import { Button, Input, Textarea } from '../../ui/index.ts'
 import { ScrollRegion } from '../../ui/ScrollRegion.tsx'
@@ -26,7 +28,9 @@ import {
   fieldOfPath,
   formFromSchedule,
   slug,
+  takeOverWords,
   touchedSet,
+  unapprovedJobs,
   utf8Len,
   WEEKDAYS,
   type WhenKind,
@@ -36,6 +40,7 @@ import {
 import { MemoryToggle } from './MemoryToggle.tsx'
 import { ProposalCard, proposeError, useCardFor } from './Proposal.tsx'
 import { CAPS, FIELD, Field, useSchedTime } from './shared.tsx'
+import { refreshSchedules } from './sync.ts'
 
 const KINDS: Array<{ id: WhenKind; label: string }> = [
   { id: 'daily', label: 'Every day' },
@@ -70,6 +75,9 @@ const ERROR_OF: Partial<Record<keyof FormState, string>> = {
   permissions: 'tools',
   allowedTools: 'tools',
 }
+
+/** The question before Save takes the focus, so a second press of Enter cannot answer it. */
+const focusNow = (el: HTMLElement | null) => el?.focus()
 
 type Props =
   | { mode: 'create'; schedule?: undefined; detail?: undefined; onCancel?: () => void; onDone?: () => void }
@@ -112,7 +120,7 @@ export function ScheduleForm(p: Props) {
   const { opened, original } = base
   const [f, setF] = useState<FormState>(original)
   const [errors, setErrors] = useState<Record<string, string>>({})
-  const [formError, setFormError] = useState<string | null>(null)
+  const [formError, setFormError] = useState<Failure | null>(null)
   // counts Saves that ended with a field error: each one moves focus to the first invalid field (a phone shows one screenful)
   const [failedSaves, setFailedSaves] = useState(0)
   const formRef = useRef<HTMLFormElement>(null)
@@ -125,6 +133,10 @@ export function ScheduleForm(p: Props) {
   // A create keeps its first id while the form lives (until the name changes): pressing Save again after a lost answer must never
   // become "name-2" because the refreshed list now holds the first job.
   const createId = useRef<{ name: string; id: string } | null>(null)
+  // The first Save also hands the scheduler to Talos (#1629): without that the Mac refuses every new job.
+  const handOver = p.mode === 'create' && snap?.health.issues.some((i) => i.code === 'session_runner_conflict')
+  const [asking, setAsking] = useState(false)
+  const [oldTimers, setOldTimers] = useState(false)
   const sending = useRef(false)
   const rereading = useRef(false)
   const reviewCard = useCardFor(review?.ref ?? null)
@@ -187,7 +199,7 @@ export function ScheduleForm(p: Props) {
     setSlow(false)
   }
 
-  const submit = async () => {
+  const submit = async (agreed = false) => {
     if (sending.current) return // two quick taps are one Save
     setFormError(null)
     const errs: Record<string, string> = {}
@@ -228,7 +240,7 @@ export function ScheduleForm(p: Props) {
       change = ScheduleChange.safeParse({ op: 'create', draft })
     } else {
       const set = touchedSet(original, f)
-      if (Object.keys(set).length === 0) return setFormError('Nothing changed.')
+      if (Object.keys(set).length === 0) return setFormError({ text: 'Nothing changed.' })
       change = ScheduleChange.safeParse({ op: 'update', id: p.schedule.id, base_etag: openedEtag as string, set })
     }
     if (!change.success) {
@@ -236,9 +248,18 @@ export function ScheduleForm(p: Props) {
       for (const i of change.error.issues) next[fieldOfPath(i.path.join('.'))] = i.message
       return showErrors(next)
     }
+    // asked only when a job that runs today would stop until it is approved
+    if (handOver && !agreed && unapprovedJobs(snap).some((j) => j.enabled)) return setAsking(true)
+    setAsking(false)
     sending.current = true
     setBusy(true)
     try {
+      if (handOver) {
+        const timers = snap?.schedules.some((j) => j.enabled && j.runner === 'session') ?? false
+        await client.schedules.controlSchedule('take_over', null)
+        setOldTimers(timers)
+        void refreshSchedules(client)
+      }
       const { clientRef, saved } = await client.schedules.proposeScheduleChange(change.data, thread, { formSave: true })
       setReview({ ref: clientRef, thread, ...(saved ? { saved } : {}) })
     } catch (e) {
@@ -253,8 +274,10 @@ export function ScheduleForm(p: Props) {
       const alreadyThere = p.mode === 'create' && (e as { code?: string } | null)?.code === 'schedule_conflict'
       setFormError(
         alreadyThere
-          ? 'A job with that name is already there. If your first Save went through, it is in Schedules: check Schedules before you save again.'
-          : pe.message,
+          ? {
+              text: 'A job with that name is already there. If your first Save went through, it is in Schedules: check Schedules before you save again.',
+            }
+          : { text: pe.message, why: pe.why },
       )
       const next: Record<string, string> = {}
       for (const fe of pe.fields) next[fieldOfPath(fe.path)] = fe.message
@@ -293,6 +316,11 @@ export function ScheduleForm(p: Props) {
                 {clocks ? (
                   <p className="m-0 text-sm text-text-2" data-testid="clock-note">
                     {clocks}
+                  </p>
+                ) : null}
+                {oldTimers ? (
+                  <p className="m-0 text-sm text-text-2">
+                    Restart your agent once so its old timers stop: Settings, Agent, Restart agent.
                   </p>
                 ) : null}
               </>
@@ -580,7 +608,7 @@ export function ScheduleForm(p: Props) {
 
               <Field
                 label="Tell me"
-                hint="This only decides whether Chronos sends its own outside notification. A failed or missed run always shows in the app."
+                hint="This only controls extra alerts. A failed or missed run always shows in the app."
               >
                 {(a) => (
                   <select
@@ -631,20 +659,32 @@ export function ScheduleForm(p: Props) {
             </fieldset>
 
             {formError ? (
-              <p role="alert" className="text-sm text-danger">
-                {placeWords(formError, host)}
+              <FailureNote
+                said={{ ...formError, text: placeWords(formError.text, host) }}
+                className="text-sm text-danger"
+              />
+            ) : null}
+            {asking ? (
+              <p ref={focusNow} tabIndex={-1} className="m-0 rounded-card border border-line p-3 text-sm">
+                {takeOverWords(unapprovedJobs(snap).length)}
               </p>
             ) : null}
             <div className="flex gap-2 pb-4">
-              <Button type="submit" disabled={busy || !macOnline}>
-                Save
-              </Button>
+              {asking ? (
+                <Button key="agree" type="button" disabled={busy || !macOnline} onClick={() => void submit(true)}>
+                  Save and let Talos run them
+                </Button>
+              ) : (
+                <Button key="save" type="submit" disabled={busy || !macOnline}>
+                  Save
+                </Button>
+              )}
               {busy ? (
                 <span role="status" className="self-center text-sm text-text-2">
                   Sending your change…
                 </span>
               ) : null}
-              <Button type="button" variant="ghost" onClick={cancel}>
+              <Button type="button" variant="ghost" onClick={asking ? () => setAsking(false) : cancel}>
                 Cancel
               </Button>
             </div>

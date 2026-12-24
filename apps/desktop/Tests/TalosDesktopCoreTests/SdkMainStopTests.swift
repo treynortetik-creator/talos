@@ -31,6 +31,14 @@ struct SdkMainStopTests {
     #expect(SdkMainStop.startId(of: file(startId: "c", at: base)) == "c" && SdkMainStop.startId(of: nil) == nil)
   }
 
+  /// The supervisor's own note names exit codes and files: never on screen (it is in Copy details), whatever it says.
+  @Test func aStopNoteIsNeverShownAsItIs() {
+    for note in ["Claude exited with code 1 while starting Main.", "ENOENT: no such file, open '/home/alex/x.json'"] {
+      let s = SdkMainStop.read(file(note: note, at: base), notBefore: base.addingTimeInterval(-1))
+      #expect(s?.sentence == OnboardingCopy.startDidNotStart && s?.note == note, "\(String(describing: s))")
+    }
+  }
+
   private let sealNote = "the host seal is not intact (the app says: the Talos app's code signature does not check out (a sealed resource is missing or invalid, -67054), so its permission hook can't be trusted)"
   private func bad(_ why: String) -> SdkMainHold.SealFacts { .init(seal: nil, why: why) }
   private let signatureWhy = "the Talos app's code signature does not check out (a sealed resource is missing or invalid, -67054), so its permission hook can't be trusted"

@@ -85,8 +85,14 @@ public struct JoinScreen: Equatable, Sendable {
     case .empty: return nil
     case .notALink: return JoinCopy.notALink
     case .noCode: return JoinCopy.noCode
-    case .ready(let p): return p.confirmLine
+    case .ready: return JoinCopy.confirm
     }
+  }
+
+  /// The server the question is about, shown small under it; nil when there is no question.
+  public var fieldHost: String? {
+    guard phase == .entering, case .ready(let p) = reading else { return nil }
+    return p.host
   }
 
   public var canJoin: Bool {

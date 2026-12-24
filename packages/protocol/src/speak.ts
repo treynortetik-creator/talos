@@ -2,7 +2,7 @@
 // the Mac turns THAT stored message into speech with the owner's own TTS command and answers `speak.result` with the audio
 // as a media ref. The text is never sent by the app: the Mac reads its own copy, so a request cannot make it speak
 // anything the agent did not write. Pure helpers here; the bridge and the app both import them.
-import { closesFence, fenceLine, markdownToPlain } from './markdown-plain.ts'
+import { closesFence, fenceLine, markdownToPlain, plainLines } from './markdown-plain.ts'
 import { stripExternalBlocks } from './untrusted.ts'
 
 export const SPEAK_FEATURE = 'speak/1'
@@ -26,6 +26,14 @@ export const SPEAK_FIRST_POLL_MS = 500
 export const SPEAK_FIRST_POLL_WINDOW_MS = 15_000
 /** The most pieces one message is read in (`parts` on `speak.result`). The Mac merges the rest into the last piece. */
 export const SPEAK_MAX_PARTS = 24
+/** The most `marks` one piece carries. Past it the last one stays marked until the next piece. */
+export const SPEAK_MAX_MARKS = 200
+/**
+ * In one piece of audio: from about `at` (0 to 1, a share of the piece's length) line `line` of the message is read (0 = the first
+ * line of its Markdown). The voice gives no times, so `at` is reckoned from the length of the words before it; only the start of a
+ * piece is exact.
+ */
+export type SpeakMark = { line: number; at: number }
 /** Never read more than this much of the message into memory before cleaning it. */
 const SPEAK_INPUT_CAP = 200_000
 
@@ -137,35 +145,37 @@ const INDENT = String.raw`^([^\S\n\r\u2028\u2029]*)`
 const TASK_BOX = new RegExp(String.raw`${INDENT}- \[[ xX]\]\s+`, 'gm')
 const BULLET = new RegExp(`${INDENT}- `, 'gm')
 
-/** Drops fenced code blocks entirely (an unclosed fence takes the rest of the message). */
-function dropFences(md: string): string {
+/** Drops fenced code blocks entirely (an unclosed fence takes the rest of the message). `kept`: the line each one left came from. */
+function dropFences(md: string): { text: string; kept: number[] } {
   const out: string[] = []
+  const kept: number[] = []
   let fence: { ch: string; len: number } | null = null
-  for (const line of md.replace(/\r\n?/g, '\n').split('\n')) {
+  for (const [i, line] of md.replace(/\r\n?/g, '\n').split('\n').entries()) {
     if (fence === null) {
       fence = fenceLine(line)
-      if (!fence) out.push(line)
+      if (!fence) {
+        out.push(line)
+        kept.push(i)
+      }
     } else if (closesFence(fence, line)) fence = null
   }
-  return out.join('\n')
+  return { text: out.join('\n'), kept }
 }
 
-/**
- * What the speaker reads for a stored message: no code blocks, no markdown marks, no link addresses, no untrusted-content
- * wrappers, no control characters, at most `SPEAK_MAX_CHARS` (cut at a sentence end when there is one near the cap).
- */
-export function speakableText(md: string): Speakable {
-  let s = stripExternalBlocks(md.length > SPEAK_INPUT_CAP ? md.slice(0, SPEAK_INPUT_CAP) : md)
-  s = dropComponentTags(dropFences(s))
-  s = s
+/** Tags, images and addresses go. Every line stays a line. */
+const dropMarkup = (s: string): string =>
+  dropComponentTags(s)
     .replace(HTML_TAG, ' ') // html tags
     .replace(/!\[[^\]\n]*\]\([^)\n]*\)/g, ' ') // images say nothing aloud
     .replace(/\[([^\]\n]+)\]\([^)\n]*\)/g, '$1') // a link reads as its words, not its address
     .replace(/\bhttps?:\/\/[^\s)>\]]+/gi, 'a link')
-    .replace(/\$\$[^$]*\$\$/g, ' ') // display math is not speakable
-  // The indent of a list mark is matched within its own line (INDENT). With `\s*` it ran on over every blank line below, once
-  // per line, and a message of many tag lines (blank by now) held the Mac's bridge for seconds.
-  s = markdownToPlain(s)
+
+const DISPLAY_MATH = /\$\$[^$]*\$\$/g // not speakable
+
+// The indent of a list mark is matched within its own line (INDENT). With `\s*` it ran on over every blank line below, once
+// per line, and a message of many tag lines (blank by now) held the Mac's bridge for seconds.
+const tidy = (plain: string): string =>
+  plain
     .replace(/`+/g, '')
     .replace(TASK_BOX, '$1- ') // task list boxes
     .replace(BULLET, '$1') // bullets are line breaks when spoken
@@ -174,7 +184,36 @@ export function speakableText(md: string): Speakable {
     .replace(/[ \t]+/g, ' ')
     .replace(/ *\n */g, '\n')
     .replace(/\n{2,}/g, '\n')
-    .trim()
+
+/** The whole message as it is read, before the cap. */
+const spoken = (prose: string): string => tidy(markdownToPlain(prose.replace(DISPLAY_MATH, ' '))).trim()
+
+const capInput = (md: string): string => (md.length > SPEAK_INPUT_CAP ? md.slice(0, SPEAK_INPUT_CAP) : md)
+
+/**
+ * For each line of `speakableText(md).text`, the line of `md` it came from; a text the cap cut has the first of them. Null when
+ * that cannot be told for certain (a formula over several lines inside a sentence, a block of untrusted content): then nothing
+ * is marked, never the wrong paragraph.
+ */
+export function spokenLines(md: string): number[] | null {
+  const input = capInput(md)
+  if (stripExternalBlocks(input) !== input) return null
+  const { text, kept } = dropFences(input)
+  const prose = dropMarkup(text)
+  const sameLines = prose.replace(DISPLAY_MATH, (m) => ` ${m.replace(/[^\n]/g, '')}`)
+  const read = plainLines(sameLines)
+    .map((l) => ({ text: tidy(l.text).replace(/^ +| +$/g, ''), line: kept[l.line] as number }))
+    .filter((l) => l.text !== '')
+  const whole = read.map((l) => l.text).join('\n')
+  return whole.trim() === spoken(prose) ? read.map((l) => l.line) : null
+}
+
+/**
+ * What the speaker reads for a stored message: no code blocks, no markdown marks, no link addresses, no untrusted-content
+ * wrappers, no control characters, at most `SPEAK_MAX_CHARS` (cut at a sentence end when there is one near the cap).
+ */
+export function speakableText(md: string): Speakable {
+  const s = spoken(dropMarkup(dropFences(stripExternalBlocks(capInput(md))).text))
   const chars = Array.from(s)
   if (chars.length <= SPEAK_MAX_CHARS) return { text: s, total: chars.length, truncated: false }
   const head = chars.slice(0, SPEAK_MAX_CHARS).join('')

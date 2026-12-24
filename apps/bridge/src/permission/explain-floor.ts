@@ -9,7 +9,17 @@
 // files"); the card says it aloud when it overrides the model.
 //
 // The tag list is ordered least to most severe (EXPLAIN_TAGS), so "more severe" is "later in the list".
-import { EXPLAIN_TAGS, type ExplainTag } from '@talos-app/protocol'
+import {
+  BLIND_FIND,
+  DATA_FIND,
+  deletesData,
+  EXPLAIN_TAGS,
+  type ExplainTag,
+  RUNS_FIND,
+  runnableFile,
+  SEEN_TEXT_MAX,
+  TOO_LONG_FIND,
+} from '@talos-app/protocol'
 import {
   CHANGE_CMDS,
   CLOUD_CMDS,
@@ -45,14 +55,25 @@ const D = (why: string): Floor => ({ tag: 'Deletes', why })
 const S = (why: string): Floor => ({ tag: 'Sends over the internet', why })
 const I = (why: string): Floor => ({ tag: 'Installs', why })
 const C = (why: string): Floor => ({ tag: 'Changes files', why })
+/** An operand that is no file: what runs comes through a pipe or out of another command. */
+const FROM_PIPE = /^(-|\/dev\/(stdin|fd\/\d+)|<\(.*)$/s
 /** A script or inline code that is run: a change at least, but the model can usually say what it does. */
-const CODE = C('runs code that is not plainly shown')
+export const CODE = C('runs a program')
+const INLINE = C('runs a small program that your agent wrote just now')
+export const DOWNLOAD = S('downloads from the internet')
+/** A setting that names a program: the program runs when git does. */
+const GIT_RUNS = C("makes the project's history tool run another program")
+/** `npx <tool>`, and what it is when the project already has that tool (call-places.ts). */
+export const PACKAGE = I('downloads a tool and runs it')
+export const PROJECT_TOOL = C('runs a tool of this project')
+const RUNNABLE = C(RUNS_FIND)
 const UNREAD = (why: string): Floor => ({ tag: 'Changes files', why, opaque: true })
-const BUILT = UNREAD('builds its command from text that is not shown')
-const TOO_DEEP = UNREAD('nests commands deeper than Talos follows')
+const BUILT = UNREAD(BLIND_FIND)
+/** What runs is not in the call as text Talos reads, so no explanation of it can be relied on (explainer.ts). */
+export const PIPED = UNREAD(BLIND_FIND)
+const TOO_DEEP = UNREAD(BLIND_FIND)
 
 const MAX_DEPTH = 6
-const MAX_CHARS = 200_000
 const rank = (t: ExplainTag) => EXPLAIN_TAGS.indexOf(t)
 
 // ---- results ------------------------------------------------------------------------------------------------------------------
@@ -106,16 +127,25 @@ function unwrap(name: string, args: Word[]): Word[] {
 }
 
 const GIT_VALUE_FLAGS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace'])
-const REMOTE = 'reaches out over the internet'
+export const REMOTE = 'reaches out over the internet'
 const PROJECT = "changes the project's files or history"
+
+const GIT_PROGRAM_KEYS =
+  /fsmonitor|pager|editor|sshcommand|askpass|hookspath|textconv|helper|proxy|\.(command|cmd|driver|process|clean|smudge|program)$|^(alias|include|includeif|url)\./i
+/** One git setting: a key that names a program, or an alias that is a command of its own (`!cmd`). */
+function gitSetting(key: string, value: string, depth: number): Found {
+  if (!GIT_PROGRAM_KEYS.test(key) || (/^alias\./i.test(key) && !value.startsWith('!'))) return []
+  const runs = analyze(value.replace(/^!/, ''), depth + 1)
+  return /^alias\./i.test(key) || /^(cat|less|more|vim?|nano|true|false|)$/.test(value) ? runs : [GIT_RUNS, ...runs]
+}
 
 function gitRules(args: string[], depth: number): R {
   // `git -c alias.x='!cmd' x` runs cmd
   const aliases: Found = []
   for (let j = 0; j < args.length - 1; j++) {
     if (args[j] !== '-c') continue
-    const m = /^alias\.[^=]*=!(.*)$/s.exec(args[j + 1] as string)
-    if (m) aliases.push(...analyze(m[1] as string, depth + 1))
+    const m = /^([^=]*)=(.*)$/s.exec(args[j + 1] as string)
+    if (m) aliases.push(...gitSetting(m[1] as string, m[2] as string, depth))
   }
   const { word: sub, rest } = firstOperand(args, GIT_VALUE_FLAGS)
   const has = (...f: string[]) => rest.some((x) => f.includes(x))
@@ -123,37 +153,57 @@ function gitRules(args: string[], depth: number): R {
   switch (sub) {
     case 'push': {
       const del = has('--delete', '-d') || rest.some((x) => /^:[^\s]/.test(x))
-      return sure(del ? D('deletes something on the remote') : S(REMOTE), true)
+      return sure(del ? D('deletes something from the shared copy of your project') : S(REMOTE), true)
+    }
+    case 'config': {
+      const at = rest.findIndex((x) => /^[a-z][\w-]*\..+/i.test(x))
+      aliases.push(...(at < 0 ? [] : gitSetting(rest[at] as string, rest[at + 1] ?? '', depth)))
+      return sure(C(PROJECT))
     }
     case 'fetch':
     case 'pull':
     case 'clone':
     case 'ls-remote':
-      return sure(S(REMOTE), true)
+      return sure(DOWNLOAD, true)
     case 'submodule':
       return has('update', 'add', 'init') ? sure(S(REMOTE), true) : many(aliases)
     case 'clean':
-      return sure(D('deletes untracked files'))
+      return sure(D("deletes files that were never saved in the project's history"))
     case 'rm':
       return sure(D('deletes files from the project'))
     case 'reset':
-      return sure(has('--hard') ? D('throws away uncommitted changes') : C(PROJECT))
+      return sure(has('--hard') ? D("throws away changes that aren't saved in the project's history") : C(PROJECT))
     case 'checkout':
       // `checkout -- path`, `checkout .` and `checkout -f` overwrite files in the working folder
-      return sure(has('--', '.', '-f', '--force') ? D('throws away uncommitted changes') : C(PROJECT))
+      return sure(
+        has('--', '.', '-f', '--force')
+          ? D("throws away changes that aren't saved in the project's history")
+          : C(PROJECT),
+      )
     case 'restore':
-      return sure(has('--staged', '-S') && !has('--worktree', '-W') ? C(PROJECT) : D('throws away uncommitted changes'))
+      return sure(
+        has('--staged', '-S') && !has('--worktree', '-W')
+          ? C(PROJECT)
+          : D("throws away changes that aren't saved in the project's history"),
+      )
     case 'switch':
-      return sure(has('--discard-changes', '-f', '--force') ? D('throws away uncommitted changes') : C(PROJECT))
+      return sure(
+        has('--discard-changes', '-f', '--force')
+          ? D("throws away changes that aren't saved in the project's history")
+          : C(PROJECT),
+      )
     case 'branch':
-      return sure(has('-D', '-d', '--delete') ? D('deletes a branch') : C(PROJECT))
+      // only lists them: a name would make one
+      if (rest.every((x) => /^(?:-a|-r|-v|-vv|--(?:all|remotes|list|show-current|no-color))$/.test(x)))
+        return many(aliases)
+      return sure(has('-D', '-d', '--delete') ? D("deletes one of the project's separate lines of work") : C(PROJECT))
     case 'tag':
-      return sure(has('-d', '--delete') ? D('deletes a tag') : C(PROJECT))
+      return sure(has('-d', '--delete') ? D('deletes a label on a saved version of the project') : C(PROJECT))
     case 'stash':
-      return sure(has('drop', 'clear') ? D('throws away stashed work') : C(PROJECT))
+      return sure(has('drop', 'clear') ? D('throws away work that was set aside for later') : C(PROJECT))
     case 'gc':
     case 'prune':
-      return sure(D('deletes unreachable git data'))
+      return sure(D('deletes old project history that nothing uses anymore'))
     case 'add':
     case 'commit':
     case 'merge':
@@ -166,7 +216,6 @@ function gitRules(args: string[], depth: number): R {
     case 'init':
     case 'worktree':
     case 'filter-branch':
-    case 'config':
     case 'remote':
     case 'notes':
       return sure(C(PROJECT))
@@ -180,9 +229,8 @@ function packageRules(base: string, args: string[]): R {
     const { word: sub } = firstOperand(args, NPM_VALUE_FLAGS)
     if (sub === undefined) return base === 'yarn' ? one(I('installs software')) : none()
     if (sub === 'publish') return one(S(REMOTE), true)
-    if (base === 'npm' && sub === 'exec') return one(I('downloads and runs a package'), true)
-    if (NPM_INSTALL.has(sub))
-      return one(I(sub === 'dlx' || sub === 'x' ? 'downloads and runs a package' : 'installs software'), true)
+    if (base === 'npm' && sub === 'exec') return one(PACKAGE, true)
+    if (NPM_INSTALL.has(sub)) return one(sub === 'dlx' || sub === 'x' ? PACKAGE : I('installs software'), true)
     if (REMOVE_SUBS.has(sub)) return one(D('removes installed software'))
     return none()
   }
@@ -236,7 +284,9 @@ function shellRules(args: Word[], depth: number, bodies: string[]): R {
     const inner = analyze(script.text, depth + 1)
     return many(script.dyn ? [BUILT, ...inner] : inner)
   }
-  if (j < args.length) return one(CODE)
+  const from = args[j]?.text
+  if (from !== undefined && !(FROM_PIPE.test(from) && bodies.length > 0))
+    return one(FROM_PIPE.test(from) ? PIPED : CODE)
   // a shell with no script reads its commands from stdin: a pipe into it, a here-document or a here-string is its script
   const fromBodies = bodies.flatMap((b) => analyze(b, depth + 1))
   return { found: fromBodies, network: false, stdinCode: true }
@@ -253,9 +303,13 @@ const SHELL_OUT =
   /os\.system|os\.popen|subprocess|popen|\bsystem\s*\(|\bexec\s*\(|execSync|execFileSync|spawnSync|spawn\s*\(|child_process|Open3|shell_exec|passthru|do shell script|`[^`]*`/
 const STRING_LITERAL = /"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'/g
 
-/** What inline code or a script's text does, as far as its strings and well-known calls show it. Always includes CODE. */
+/** What inline code or a script's text does, as far as its strings and well-known calls show it. Always includes INLINE. */
 function codeRules(code: string, depth: number, shellIsOpaque = false): Found {
-  const found: Found = [CODE]
+  const found: Found = [INLINE]
+  if (shellIsOpaque) {
+    if (/\b(delete|empty)\b/i.test(code)) found.push(D('deletes something'))
+    if (/\bsend\b/i.test(code)) found.push(S('sends a message'))
+  }
   if (CODE_DELETE.test(code)) found.push(D('deletes files'))
   if (CODE_NET.test(code) || URL_RE.test(code)) found.push(S(REMOTE))
   if (SHELL_OUT.test(code)) {
@@ -265,7 +319,7 @@ function codeRules(code: string, depth: number, shellIsOpaque = false): Found {
       if (lit.length >= 2) found.push(...analyze(lit, depth + 1))
     }
     // awk and AppleScript exist to run shell commands: what they build is not read
-    if (shellIsOpaque) found.push(UNREAD('runs shell commands from inside a script'))
+    if (shellIsOpaque) found.push(UNREAD(BLIND_FIND))
   }
   return found
 }
@@ -291,7 +345,9 @@ function interpreterRules(name: string, args: Word[], depth: number, bodies: str
     j++
   }
   if (code !== undefined) return many(codeRules(code, depth, shellIsOpaque))
-  if (j < args.length) return one(CODE)
+  const from = args[j]?.text
+  if (from !== undefined && !(FROM_PIPE.test(from) && bodies.length > 0))
+    return one(FROM_PIPE.test(from) ? PIPED : CODE)
   // no code and no file: the program is read from stdin (a here-document, a here-string, or a pipe)
   return { found: bodies.flatMap((b) => codeRules(b, depth, shellIsOpaque)), network: false, stdinCode: true }
 }
@@ -316,7 +372,8 @@ function redirectFloor(seg: Seg): Found {
     if (!(r.op.startsWith('>') || r.op === '&>') || !r.target) continue
     const t = r.target.text
     if (!r.target.dyn && /^\/dev\/(null|stdout|stderr|tty|fd\/\d+)$/.test(t)) continue
-    out.push(C('writes to a file'))
+    if (/^\/dev\/(tcp|udp)\//.test(t)) out.push(S(REMOTE))
+    else out.push(C('writes to a file'), ...(runnableFile(t) ? [RUNNABLE] : []))
   }
   return out
 }
@@ -334,18 +391,17 @@ function stringCommand(args: Word[], flags: readonly string[], depth: number): R
 
 function cloudRules(a: string[]): R {
   const destroy = a.some((x) => DESTROY_WORDS.has(x) || /^(delete|terminate|destroy)-/.test(x))
-  return destroy ? one(D('deletes something on a remote service'), true) : one(S(REMOTE), true)
+  return destroy ? one(D('deletes something on an online service'), true) : one(S(REMOTE), true)
 }
 
 function rsyncRules(a: string[]): R {
   if (a.some((x) => x.startsWith('--del'))) return one(D('deletes files at the destination'))
   if (a.some((x) => x.startsWith('--remove-source')))
     return one(
-      D('removes the files it copies from their source'),
-      a.some((x) => /^[\w.@-]+:[^/]/.test(x)),
+      D('removes the original files after copying them'),
+      a.some((x) => /^[\w.@-]+:/.test(x)),
     )
-  if (a.some((x) => !isFlag(x) && (/^rsync:\/\//.test(x) || /^[\w.@-]+:[^/]/.test(x) || /^[\w.-]+@[\w.-]+:/.test(x))))
-    return one(S(REMOTE), true)
+  if (a.some((x) => !isFlag(x) && (/^rsync:\/\//.test(x) || /^[\w.@-]+:/.test(x)))) return one(S(REMOTE), true)
   return one(C('copies files'))
 }
 
@@ -388,7 +444,7 @@ function commandOf(ws: Word[], depth: number, bodies: string[]): R {
   if (DELETE_CMDS.has(base)) return one(D('deletes files'))
   if (base === 'git') return gitRules(a, depth)
   if (base === 'docker' || base === 'podman') {
-    if (has('rm', 'rmi', 'prune')) return one(D('removes containers or images'))
+    if (has('rm', 'rmi', 'prune')) return one(D('removes things that Docker uses to run software'))
     if (has('pull', 'push', 'login')) return one(S(REMOTE), true)
     return none()
   }
@@ -400,16 +456,17 @@ function commandOf(ws: Word[], depth: number, bodies: string[]): R {
   }
   if (base === 'awk' || base === 'gawk' || base === 'mawk' || base === 'nawk') {
     if (a.some((x) => /\bsystem\s*\(|\|\s*getline|\|&/.test(x)))
-      return many([
-        UNREAD('runs commands from inside an awk program'),
-        ...a.flatMap((x) => codeRules(x, depth, true).slice(1)),
-      ])
+      return many([UNREAD(BLIND_FIND), ...a.flatMap((x) => codeRules(x, depth, true).slice(1))])
     return has('inplace') ? one(C('changes files')) : none()
   }
   if (base === 'sort') return has('-o') || a.some((x) => x.startsWith('--output')) ? one(C('writes to a file')) : none()
   if (base === 'tee') return a.some((x) => !isFlag(x) && x !== '/dev/null') ? one(C('writes to a file')) : none()
   if (base === 'crontab')
-    return has('-r') ? one(D('removes the crontab')) : has('-l') ? none() : one(C('changes the crontab'))
+    return has('-r')
+      ? one(D('removes your list of scheduled tasks'))
+      : has('-l')
+        ? none()
+        : one(C('changes your list of scheduled tasks'))
   if (base === 'tar')
     return /[cxru]/.test(a.find((x) => /^-?[A-Za-z]+$/.test(x) && !x.startsWith('--')) ?? '') ||
       has('--extract', '--create', '--append', '--update')
@@ -439,19 +496,35 @@ function commandOf(ws: Word[], depth: number, bodies: string[]): R {
       'remove',
       'submit',
     )
-      ? one(C('changes system services'))
+      ? one(C('starts, stops or changes background programs'))
       : none()
   if (base === 'diskutil')
-    return has('eraseDisk', 'eraseVolume', 'erase', 'partitionDisk', 'reformat', 'secureErase', 'zeroDisk')
+    return a.some((x) => /^(erase|delete|partition|reformat|secureErase|zero|randomDisk)/i.test(x))
       ? one(D('erases a disk'))
       : none()
   if (/^(mkfs|newfs)/.test(base)) return one(D('erases a disk'))
-  if (base === 'npx' || base === 'bunx' || base === 'pnpx' || base === 'uvx')
-    return one(I('downloads and runs a package'), true)
+  if (base === 'npx' || base === 'bunx' || base === 'pnpx' || base === 'uvx') return one(PACKAGE, true)
   if (NPM_LIKE.has(base) || Object.hasOwn(PKG_INSTALL, base)) {
     const r = packageRules(base, a)
     return r.found.length > 0 ? r : urlRule()
   }
+  if (base === 'alias')
+    return many(a.flatMap((x) => (x.includes('=') ? analyze(x.slice(x.indexOf('=') + 1), depth + 1) : [])))
+  if (base === 'tmutil') {
+    if (has('delete', 'deletelocalsnapshots', 'thinlocalsnapshots')) return one(D('deletes backups'))
+    return has('disable', 'removedestination') ? one(C('turns off backups')) : none()
+  }
+  if (base === 'dd' && a.some((x) => /^of=\/dev\/(?!null$)/.test(x))) return one(D('erases a disk'))
+  if (base === 'security' && a.some((x) => /^(find-.*-password|dump-keychain|export)$/.test(x)))
+    return one({ tag: 'Reads files', why: 'reads saved passwords' })
+  if (/^(sqlite3?|psql|mysql|duckdb)$/.test(base) && a.some((x) => /\b(delete\s+from|drop\s+\w+|truncate)\b/i.test(x)))
+    return one(D('deletes data'))
+  if (base === 'mv' && /(^|\/)\.Trash(\/|$)/.test(a.at(-1) ?? '')) return one(D('moves something to the Trash'))
+  if (base === 'cp' && a.includes('/dev/null')) return one(D('empties a file'))
+  if (base === 'chmod' && a.some((x) => /^([ugoa]*[+=][rwst]*x|0?[0-7]*[1357][0-7]*$)/.test(x)))
+    return many([C('changes files'), RUNNABLE])
+  if (/^(cp|mv|ln|install|ditto)$/.test(base) && runnableFile(a.at(-1) ?? ''))
+    return many([C('changes files'), RUNNABLE])
   if (CHANGE_CMDS.has(base)) return merge(one(C('changes files')), TEXT_CMDS.has(base) ? none() : urlRule())
   if (CLOUD_CMDS.has(base)) return cloudRules(a)
   if (SEND_CMDS.has(base)) return one(S(REMOTE), FETCHERS.has(base))
@@ -461,7 +534,9 @@ function commandOf(ws: Word[], depth: number, bodies: string[]): R {
 
 function analyzeSeg(seg: Seg, depth: number): R {
   const r = commandOf(seg.words, depth, seg.bodies)
-  return { ...r, found: [...r.found, ...redirectFloor(seg)] }
+  // `sh < file` runs the file
+  const fed = r.stdinCode && seg.redirs.some((x) => x.op === '<') ? [CODE] : []
+  return { ...r, found: [...r.found, ...fed, ...redirectFloor(seg)] }
 }
 
 /** A scan for the commands that matter in text the lexer could not cut (an unterminated quote). Over-matches on purpose. */
@@ -483,7 +558,7 @@ function coarse(src: string): Found {
     out.push(S(REMOTE))
   if (/\b(npm|pnpm|yarn|bun|pip3?|brew|cargo|gem|uv)\s+(install|add|i)\b/.test(src)) out.push(I('installs software'))
   if (/\b(curl|wget)\b[^\n]*\|\s*(?:sudo\s+)?(?:ba|z|da|k)?sh\b/.test(src))
-    out.push(I('downloads a script and runs it'))
+    out.push(I('downloads a program and runs it'))
   if (cmd('mv|cp|touch|mkdir|tee|chmod|chown|ln').test(src) || /\bsed\s+-[A-Za-z]*i/.test(src))
     out.push(C('changes files'))
   return out
@@ -501,8 +576,7 @@ function analyze(src: string, depth: number): Found {
     const r = analyzeSeg(seg, depth)
     out.push(...r.found)
     if (r.network) pipeFetch = true
-    if (seg.piped && r.stdinCode)
-      out.push(pipeFetch ? I('downloads a script and runs it') : C('runs commands piped into a shell'))
+    if (seg.piped && r.stdinCode) out.push(pipeFetch ? I('downloads a program and runs it') : PIPED)
   }
   return out
 }
@@ -537,19 +611,42 @@ function bashCommand(input: string): { cmd: string; alsoCoarse?: true } | null {
 export type CallFloor = Floor & { unreadable?: true }
 
 export function permissionFloor(tool: string, input: string): CallFloor | null {
+  return floorOf(permissionFindings(tool, input))
+}
+
+/** The worst of what was found, and whether any part could not be read. */
+export function floorOf(found: readonly Floor[]): CallFloor | null {
+  const best = found[0]
+  return best ? { ...best, ...(found.some((f) => f.opaque) ? { unreadable: true as const } : {}) } : null
+}
+
+/** Everything the floor sees in a call, each thing once, most severe first (of two alike, the one that could be read first). */
+export function permissionFindings(tool: string, input: string): Floor[] {
   let found: Found = []
   if (tool === 'Bash') {
     const b = bashCommand(input)
     if (b === null) found = []
-    else if (b.cmd.length > MAX_CHARS) found = [UNREAD('is too long for Talos to read')]
-    else found = [...analyze(b.cmd, 0), ...(b.alsoCoarse ? coarse(b.cmd) : [])]
+    else {
+      // the start of a very long command is read, and the card says that the rest is not
+      const long = b.cmd.length > SEEN_TEXT_MAX
+      const cmd = long ? b.cmd.slice(0, SEEN_TEXT_MAX) : b.cmd
+      found = [...(long ? [UNREAD(TOO_LONG_FIND)] : []), ...analyze(cmd, 0), ...(b.alsoCoarse ? coarse(cmd) : [])]
+    }
   } else if (tool === 'Write' || tool === 'Edit' || tool === 'MultiEdit' || tool === 'NotebookEdit')
     found = [C('writes to files')]
   else if (tool === 'WebFetch' || tool === 'WebSearch') found = [S(REMOTE)]
-  let best: Floor | null = null
-  for (const f of found)
-    if (best === null || rank(f.tag) > rank(best.tag) || (rank(f.tag) === rank(best.tag) && !f.opaque && best.opaque))
-      best = f
-  if (best === null) return null
-  return { ...best, ...(found.some((f) => f.opaque) ? { unreadable: true as const } : {}) }
+  else if (tool.startsWith('mcp__')) {
+    let value: unknown = input
+    try {
+      value = JSON.parse(input)
+    } catch {
+      // cut or not JSON: its text is looked at as it is
+    }
+    found = deletesData(value) ? [D(DATA_FIND)] : []
+  }
+  const once = new Map<string, Floor>()
+  for (const f of found) if (!once.has(f.why)) once.set(f.why, f)
+  return [...once.values()].sort(
+    (a, b) => rank(b.tag) - rank(a.tag) || Number(a.opaque ?? false) - Number(b.opaque ?? false),
+  )
 }

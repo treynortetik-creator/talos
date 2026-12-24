@@ -129,6 +129,14 @@ const activityWords = (row: AgentRowT, host: Host | null): string | undefined =>
   return placeWords(whole === WORKING ? toolPhrase(row.activity.split(' ')[0] ?? '') : whole, host)
 }
 
+/** A recent line is a tool line or the agent's own words for a command. Anything with code in it is never shown. */
+const lineWords = (text: string, host: Host | null): string => {
+  const first = text.split(' ')[0] ?? ''
+  const tool = toolPhrase(first === 'Search' ? 'Grep' : first)
+  if (tool !== WORKING) return placeWords(tool, host)
+  return /^[A-Z][a-z]+( [A-Za-z][a-z'-]*)+$/.test(text) ? text : WORKING
+}
+
 function RowLines({ node, now, snapAt }: { node: AgentNode; now: number; snapAt: string | undefined }) {
   const { row } = node
   const { who, title } = rowLabel(row)
@@ -267,7 +275,7 @@ function AgentDetail({
             {recent.map((l) => (
               <li key={`${l.at}:${l.text}`} className="flex min-w-0 items-baseline gap-2 text-xs">
                 <span className="w-14 shrink-0 font-mono tabular-nums text-text-2">{ago(l.at, now)}</span>
-                <span className="min-w-0 break-words font-mono">{l.text}</span>
+                <span className="min-w-0 break-words">{lineWords(l.text, host)}</span>
               </li>
             ))}
           </ol>
@@ -327,7 +335,7 @@ export function OfflineBadge({ offline }: { offline: AgentsView['offline'] }) {
   if (!offline) return null
   return (
     <Badge tone="neutral" data-testid="agents-offline" className="whitespace-nowrap">
-      {offline === 'link' ? 'Not connected' : offline === 'mac' ? placeWords('Mac offline', host) : 'Mod offline'}
+      {offline === 'link' ? 'Not connected' : offline === 'mac' ? placeWords('Mac offline', host) : 'Not reporting'}
     </Badge>
   )
 }
@@ -425,7 +433,7 @@ export function AgentsList({ threadId, view, className }: { threadId: string; vi
         </section>
       )}
       {g.shells.length > 0 && (
-        <section aria-label="Shells and monitors" className="flex flex-col gap-1">
+        <section aria-label="Background tasks" className="flex flex-col gap-1">
           <button
             type="button"
             aria-expanded={shellsOpen}
@@ -438,12 +446,10 @@ export function AgentsList({ threadId, view, className }: { threadId: string; vi
               height={16}
               className={cn('shrink-0 text-text-2 transition-transform', shellsOpen && 'rotate-90')}
             />
-            <span className="whitespace-nowrap text-xs font-semibold text-text-2">Shells & monitors</span>
+            <span className="whitespace-nowrap text-xs font-semibold text-text-2">Background tasks</span>
             <span className="ml-auto min-w-0 truncate text-xs text-text-2">{g.shellSummary}</span>
           </button>
-          {shellsOpen && (
-            <Rows nodes={g.shells} now={now} onOpen={onOpen} snapAt={snap.at} label="Shells and monitors" />
-          )}
+          {shellsOpen && <Rows nodes={g.shells} now={now} onOpen={onOpen} snapAt={snap.at} label="Background tasks" />}
         </section>
       )}
     </div>

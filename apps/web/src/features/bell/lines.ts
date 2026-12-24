@@ -4,10 +4,12 @@ import { RECENT_MS } from '../../lib/cardCache.ts'
 import type { ClientState } from '../../lib/client.ts'
 import { hostWords } from '../../lib/hostWords.ts'
 import { awaitsOwner, expiredReasonLine, isAltered } from '../cards/logic.ts'
-import { cardShownTitle, generalTitle } from '../cards/phonePermission.ts'
+import { cardShownTitle } from '../cards/phonePermission.ts'
+import { plainTitle } from '../cards/plainCall.ts'
 import { revealHidden } from '../cards/util.ts'
 import { buildHome, type HomeRow } from '../home/groups.ts'
-import { rowReason, rowTitle } from '../home/rowWords.ts'
+import { endedReason, rowReason, rowTitle } from '../home/rowWords.ts'
+import { cardBackAt } from '../home/snooze.ts'
 import type { MainWait } from '../thread-sessions/mainWait.ts'
 
 export type BellKind = 'main' | 'unverified' | 'card' | 'failed' | 'thread'
@@ -45,8 +47,6 @@ export type BellOptions = {
   localSnoozed: ReadonlyMap<string, number>
   host?: Host | null
   mainWait?: MainWait | undefined
-  /** `usePhoneCard()`: a line names a card as the card names itself at this width. */
-  phone?: boolean
   /** Failed cards already opened on this device. */
   opened?: ReadonlySet<string>
   /** Lines marked done in the open popup, not yet sent: each with the `since` of the wait that was marked. */
@@ -167,27 +167,21 @@ function cardFact(row: Extract<HomeRow, { kind: 'card' }>): string {
   const dialog = dialogOf(card)
   const question = dialog?.dialog_kind === 'agent_question' ? (dialog.questions?.[0]?.question ?? dialog.subject) : null
   const own = recipientOf(card) ?? priceOf(card) ?? question
-  // everything else reads as on Home
-  return own ? revealHidden(own) : rowReason(row)
+  if (own) return revealHidden(own)
+  // everything else reads as on Home, unless that only repeats the title
+  const reason = rowReason(row)
+  return reason === rowTitle(row) ? '' : reason
 }
 
-/**
- * Why it did not go through, or, without a reason, what the card was about. Never both: the card's own words after the reason
- * read as part of it. The title already says that it failed, and nothing it says is said again here.
- */
-function failedFact(row: Extract<HomeRow, { kind: 'card' }>, host: Host | null, title: string): string {
-  const { card } = row
-  const why = expiredReasonLine(card, host) ?? card.result?.text.trim()
-  if (why) return revealHidden(why)
-  // without its result, Home reads a row as the command, else the card's own words
-  const what = rowReason({ ...row, card: { ...card, result: undefined } })
-  return what === title || what === rowTitle(row) ? '' : what
+/** Why it did not go through, when plain words say it. What a tool or the computer answered is left to the card. */
+function failedFact(card: CardT, host: Host | null): string {
+  return revealHidden(expiredReasonLine(card, host) ?? endedReason(card))
 }
 
 /** A failed card's name after "Didn't go through:": no longer a question, and in plain words where its title names a tool. */
 function endedName(card: CardT, named: string): string {
   const tool = card.kind === 'permission' && !isAltered(card) && /^Allow [\w.-]+\?$/.test(named)
-  return (tool ? revealHidden(generalTitle(card)) : named).replace(/\?$/, '')
+  return (tool ? revealHidden(plainTitle(card)) : named).replace(/\?$/, '')
 }
 
 /** Why a thread waits, when there is more to say than that it does: the title says that much. */
@@ -196,15 +190,14 @@ function threadFact(row: HomeRow): string {
   return /^Waiting (for|on) you$/.test(why) ? '' : why
 }
 
-function lineOf(s: Input, o: BellOptions, row: HomeRow, kind: BellKind, host: Host | null = null): BellLine | null {
+function lineOf(s: Input, row: HomeRow, kind: BellKind, host: Host | null = null): BellLine | null {
   if (row.kind === 'snoozed') return null
   const threadId = row.kind === 'card' ? row.card.thread_id : row.thread.id
   const threadName = revealHidden(s.threads.find((t: ThreadT) => t.id === threadId)?.name ?? threadId)
   // Main's own wait is Talos waiting, whatever thread it answers in
   const main = row.kind === 'thread' && row.mainWait === true
   const who = main ? (s.config?.agent.name ?? 'Talos') : threadName
-  const named =
-    row.kind === 'card' ? revealHidden(cardShownTitle(row.card, o.phone ?? false, o.cardNowMs ?? o.nowMs)) : ''
+  const named = row.kind === 'card' ? revealHidden(cardShownTitle(row.card)) : ''
   const ended = row.kind === 'card' && kind === 'failed' ? `Didn't go through: ${endedName(row.card, named)}` : named
   return {
     key: `${row.kind}:${row.id}`,
@@ -218,7 +211,7 @@ function lineOf(s: Input, o: BellOptions, row: HomeRow, kind: BellKind, host: Ho
           ? rowReason(row)
           : kind === 'card'
             ? cardFact(row)
-            : failedFact(row, host, named),
+            : failedFact(row.card, host),
     ...(row.kind === 'card' && kind === 'card' && (recipientOf(row.card) ?? priceOf(row.card))
       ? { whole: true as const }
       : {}),
@@ -234,7 +227,7 @@ function lineOf(s: Input, o: BellOptions, row: HomeRow, kind: BellKind, host: Ho
 function waiting(s: Input, o: BellOptions) {
   const model = buildHome(s, o)
   const rows = (id: string) => model.groups.find((g) => g.id === id)?.rows ?? []
-  const of = (list: HomeRow[], kind: BellKind) => list.flatMap((r) => lineOf(s, o, r, kind) ?? [])
+  const of = (list: HomeRow[], kind: BellKind) => list.flatMap((r) => lineOf(s, r, kind) ?? [])
   const needs = rows('needs_you')
   return {
     snoozed: model.upNext
@@ -269,10 +262,13 @@ function snoozedLine(s: Input, o: BellOptions, row: HomeRow): SnoozedLine | null
       back: Number.isNaN(back) ? undefined : back,
     }
   }
-  const back = o.localSnoozed.get(row.id)
+  const back =
+    row.kind === 'card'
+      ? cardBackAt(o.localSnoozed, row.card, o.nowMs, o.cardNowMs ?? o.nowMs)
+      : o.localSnoozed.get(row.id)
   // Up next also holds queued threads that nobody snoozed
   if (back === undefined || back <= o.nowMs) return null
-  const line = lineOf(s, o, row, row.kind)
+  const line = lineOf(s, row, row.kind)
   if (!line) return null
   // a thread can be snoozed for new messages alone: it does not wait then
   const waits = row.kind !== 'thread' || row.mainWait || row.reason !== undefined || row.status?.state === 'needs_you'
@@ -291,7 +287,7 @@ export function buildBell(s: Input, o: BellOptions): Bell {
       const ended = failedAt(card)
       const at = ended <= cardNow ? new Date(ended).toISOString() : ''
       const row: HomeRow = { kind: 'card', id: card.id, card, thread: undefined, at }
-      return lineOf(s, o, row, 'failed', o.host ?? 'mac') ?? []
+      return lineOf(s, row, 'failed', o.host ?? 'mac') ?? []
     })
     .sort(oldestFirst)
   const shown = (l: BellLine) => !o.hidden?.has(l.key) || o.hidden.get(l.key) !== waitSince(l)

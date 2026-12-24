@@ -8,7 +8,13 @@ import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { clearAfterSessionEnd, clearLocalData, useSession } from '../../src/features/auth/session.ts'
 import { Composer } from '../../src/features/composer/Composer.tsx'
-import { type Chip, prefillComposer, useComposerStore } from '../../src/features/composer/composerStore.ts'
+import {
+  type Chip,
+  prefillComposer,
+  UPLOAD_STALL_MS,
+  uploadChip,
+  useComposerStore,
+} from '../../src/features/composer/composerStore.ts'
 import { AccountSection } from '../../src/features/settings/sections.tsx'
 import { ClientProvider, TalosClientError } from '../../src/lib/client.ts'
 import { deleteDeviceKey, ensureDeviceKey } from '../../src/lib/deviceKey.ts'
@@ -17,6 +23,7 @@ import { createSocketClient } from '../../src/lib/socketClient.ts'
 import { createMemoryStorage, type Storage } from '../../src/lib/storage.ts'
 import { StorageProvider } from '../../src/lib/storageContext.tsx'
 import { discardUnsent } from '../../src/lib/unsent.ts'
+import { UploadStalledError, uploadWithStallLimit } from '../../src/lib/uploadStall.ts'
 
 afterEach(() => {
   cleanup()
@@ -185,6 +192,45 @@ describe('a session end', () => {
     // the second file was never started: the loop saw the wipe
     expect(rejects.length).toBe(1)
     expect(useComposerStore.getState().chips.general ?? []).toEqual([])
+  })
+
+  it('an upload cut off part way is not sent again after the wipe', async () => {
+    const s = setup()
+    const upload = vi.spyOn(s.client, 'uploadMedia').mockImplementation((_blob, meta) => {
+      meta.onProgress?.(0.5)
+      return new Promise(() => {}) // the network is gone: no answer, no error
+    })
+    vi.useFakeTimers()
+    try {
+      const done = uploadChip(s.client, 'general', new File(['secret'], 'one.txt'))
+      await clearLocalData(s.storage) // sign-out, while the upload is silent
+      await vi.advanceTimersByTimeAsync(UPLOAD_STALL_MS * 3)
+      expect(await done).toBe(false)
+      expect(upload).toHaveBeenCalledTimes(1)
+      expect(useComposerStore.getState().chips.general ?? []).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('an upload from outside the message box is not sent again after the wipe either', async () => {
+    const s = setup()
+    const upload = vi.spyOn(s.client, 'uploadMedia').mockImplementation((_blob, meta) => {
+      meta.onProgress?.(0.5)
+      return new Promise(() => {})
+    })
+    vi.useFakeTimers()
+    try {
+      const rejected = expect(
+        uploadWithStallLimit(s.client, new File(['secret'], 'one.txt'), { name: 'one.txt' }),
+      ).rejects.toThrow(UploadStalledError)
+      await clearLocalData(s.storage)
+      await vi.advanceTimersByTimeAsync(UPLOAD_STALL_MS * 3)
+      await rejected
+      expect(upload).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('a draft not yet saved when the box goes away is not saved after the wipe', async () => {

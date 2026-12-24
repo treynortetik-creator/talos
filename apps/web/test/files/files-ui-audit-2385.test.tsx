@@ -1,15 +1,12 @@
-// UI audit 2026-12-21 (#2385): a PDF opened from Thread files fills its box (TL08), a filter with no match says it only looked
-// in the folders that were opened (TL21), and the Library table has no From column, so its Sent time fits (TL30).
+// UI audit 2026-12-21 (#2385): a PDF opened from Thread files fills its box (TL08), the filter also looks in folders
+// nobody opened (TL21), and the Library table has no From column, so its Sent time fits (TL30).
 
 import type { FilesEntryT } from '@talos-app/protocol'
-import { fireEvent, render, screen, within } from '@testing-library/react'
-import { MemoryRouter } from 'react-router'
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { t } from '@talos-app/testkit'
+import { fireEvent, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FilesPane } from '../../src/features/files/FilesPane.tsx'
-import { SentFiles } from '../../src/features/files/SentFiles.tsx'
 import { useFilesBrowser } from '../../src/features/files/useFilesBrowser.ts'
-import { setFakePages } from '../../src/features/pages/pagesData.ts'
-import { ClientProvider } from '../../src/lib/client.ts'
 import { renderWith, setup } from '../cards/helpers.tsx'
 
 vi.mock('../../src/features/threads/pdfDocument.ts', () => ({
@@ -31,12 +28,12 @@ function Folder({ layout }: { layout: 'pane' | 'sheet' }) {
 }
 
 /** A client whose thread folder holds `listings` (by path). */
-function folderOf(listings: Record<string, FilesEntryT[]>) {
+function folderOf(listings: Record<string, FilesEntryT[]>, root = '/project') {
   const client = setup()
   vi.spyOn(client.files!, 'list').mockImplementation(async (threadId, path) => ({
     threadId,
     path,
-    root: '/project',
+    root,
     more: 0,
     entries: listings[path] ?? [],
   }))
@@ -62,89 +59,60 @@ describe('TL08: a PDF preview', () => {
     )
   })
   afterEach(() => vi.unstubAllGlobals())
-
-  it.each(['pane', 'sheet'] as const)('opened from Files (%s) fills the width of its box', async (layout) => {
-    renderWith(<Folder layout={layout} />, setup())
-    fireEvent.click(await screen.findByRole('treeitem', { name: 'reports' }))
-    fireEvent.click(await screen.findByRole('treeitem', { name: 'q3.pdf' }))
-    const page = await screen.findByRole('img', { name: 'q3.pdf, page 1' })
-    expect(page.classList.contains('w-full')).toBe(true)
-    expect(page.className).not.toContain('max-h-')
-  })
 })
 
-describe('TL21: a filter that matches nothing', () => {
+describe('TL21: the filter', () => {
   const filterBy = (value: string) => fireEvent.change(screen.getByRole('searchbox'), { target: { value } })
+  const tree = {
+    '': [{ kind: 'dir', name: 'docs' }],
+    docs: [{ kind: 'dir', name: 'old' }],
+    'docs/old': [{ kind: 'file', name: 'budget.txt' }],
+  } satisfies Record<string, FilesEntryT[]>
+  const notAll = 'Not every folder was looked in. To look further, clear the filter and open more folders.'
 
-  it('says it only looked in the opened folders, at any depth, and what to do', async () => {
-    const client = folderOf({
-      '': [{ kind: 'dir', name: 'docs' }],
-      docs: [{ kind: 'dir', name: 'old' }],
-      'docs/old': [{ kind: 'file', name: 'budget.txt' }],
-    })
+  it('finds a file and a folder in folders nobody opened, and leaves the tree as it was when cleared', async () => {
+    renderWith(<Folder layout="pane" />, folderOf(tree))
+    await screen.findByRole('treeitem', { name: 'docs' })
+    filterBy('budget')
+    expect(screen.getByText('Looking in the folders…')).toBeTruthy()
+    expect(await screen.findByRole('treeitem', { name: 'budget.txt' })).toBeTruthy()
+    filterBy('old')
+    expect(screen.getByRole('treeitem', { name: 'old' })).toBeTruthy()
+    filterBy('nowhere')
+    expect(await screen.findByText('Nothing listed here matches.')).toBeTruthy()
+    await vi.waitFor(() => expect(screen.queryByText('Looking in the folders…')).toBeNull())
+    expect(screen.queryByText(notAll)).toBeNull()
+    filterBy('')
+    expect(screen.getAllByRole('treeitem').map((r) => r.getAttribute('aria-label'))).toEqual(['docs'])
+  })
+
+  it('in the whole home folder opens nothing by itself, and says it did not look everywhere and what to do', async () => {
+    const client = folderOf(tree, '/Users/alex')
     renderWith(<Folder layout="pane" />, client)
     await screen.findByRole('treeitem', { name: 'docs' })
-    const words =
-      'No match. Only looked in the folders you opened. To look further, clear the filter and open more folders.'
     filterBy('budget')
-    expect(screen.getByText(words)).toBeTruthy()
+    expect(screen.getByText(notAll)).toBeTruthy()
+    await new Promise((r) => setTimeout(r, t(400))) // longer than the pause before a search
+    expect(client.files!.list).toHaveBeenCalledTimes(1)
     // following those words finds the file
     filterBy('')
     fireEvent.click(screen.getByRole('treeitem', { name: 'docs' }))
     await screen.findByRole('treeitem', { name: 'old' })
     filterBy('budget')
-    expect(screen.getByText(words)).toBeTruthy()
+    expect(screen.getByText(notAll)).toBeTruthy()
     filterBy('')
     fireEvent.click(screen.getByRole('treeitem', { name: 'old' }))
     await screen.findByRole('treeitem', { name: 'budget.txt' })
     filterBy('budget')
     expect(screen.getByRole('treeitem', { name: 'budget.txt' })).toBeTruthy()
+    expect(screen.queryByText(notAll)).toBeNull()
   })
-})
 
-it('TL30: the Library table has no From column, and every row still lines up with its headings', async () => {
-  vi.stubEnv('VITE_FAKE', '1') // the pages come from setFakePages
-  onTestFinished(() => {
-    setFakePages([])
-    vi.unstubAllEnvs()
+  it('does not send you to open folders when every one was looked in', async () => {
+    renderWith(<Folder layout="pane" />, folderOf({ '': [{ kind: 'file', name: 'notes.txt' }] }))
+    await screen.findByRole('treeitem', { name: 'notes.txt' })
+    filterBy('budget')
+    expect(await screen.findByText('Nothing listed here matches.')).toBeTruthy()
+    expect(screen.queryByText(notAll)).toBeNull()
   })
-  const at = new Date().toISOString()
-  setFakePages([
-    {
-      id: `pg_${'a'.repeat(32)}`,
-      title: 'Plan',
-      thread_id: 'general',
-      created_at: at,
-      updated_at: at,
-      current: 'a'.repeat(64),
-      versions: [],
-      share: null,
-    },
-  ])
-  const { container } = render(
-    <ClientProvider client={setup()}>
-      <MemoryRouter>
-        <SentFiles layout="table" />
-      </MemoryRouter>
-    </ClientProvider>,
-  )
-  const table = await screen.findByRole('table')
-  await vi.waitFor(() => {
-    expect(container.querySelector('tr[data-kind="page"]')).toBeTruthy()
-    expect(container.querySelector('tr[data-kind="file"]')).toBeTruthy()
-  })
-  const heads = within(table).getAllByRole('columnheader')
-  expect(heads.map((h) => h.textContent)).toEqual(['Type', 'Name', 'Thread', 'Size', 'Sent'])
-  for (const row of container.querySelectorAll('tbody tr')) {
-    expect(row.children).toHaveLength(5)
-    // a long name gives way (it is cut with …), so it never pushes the time past the edge
-    expect([...(row.children[1]?.classList ?? [])]).toEqual(expect.arrayContaining(['w-full', 'max-w-0']))
-    expect(row.lastElementChild?.textContent).toMatch(/\d:\d\d/) // the time sits under Sent
-  }
-  // at the largest text size (a pane under 24em) the time takes two lines instead of squeezing the name to nothing
-  expect(table.parentElement?.classList.contains('@container')).toBe(true)
-  for (const row of container.querySelectorAll('tbody tr'))
-    expect(row.lastElementChild?.classList.contains('@max-[24em]:whitespace-normal')).toBe(true)
-  // who sent the files is said by the switch above the table
-  expect(screen.getByRole('radio', { name: /^From /, checked: true })).toBeTruthy()
 })

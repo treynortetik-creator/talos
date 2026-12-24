@@ -2,12 +2,14 @@
 // views a tap opens (wizard, connection page). Self-contained so it works under any route WP6 mounts it on.
 import { useId, useState } from 'react'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
+import type { Said } from '../../lib/failure.ts'
+import { FailureNote } from '../../ui/FailureNote.tsx'
 import { Badge, Button } from '../../ui/index.ts'
 import { Link } from '../../ui/link.tsx'
 import { relativeTime, useNow } from '../cards/util.ts'
 import { NOT_CONNECTED_LINE, useWriteBlock } from '../settings/offline.ts'
 import { AGENT_TOOLS_LINK } from '../settings/settingsIndex.ts'
-import { connectionRefusal, friendlyPatchError } from '../threads/manage/useThreadPatch.ts'
+import { patchFailure } from '../threads/manage/useThreadPatch.ts'
 import { ConnectionPanel } from './ConnectionPanel.tsx'
 import { type Conn, statusWord, useCatalog, useConnection, useConnections } from './data.ts'
 import { IDENTITY_LINE, identityOf } from './slackBot.ts'
@@ -147,7 +149,7 @@ function WorkThread({ readOnly }: { readOnly: boolean }) {
   const client = useTalosClient()
   const config = useTalos((s) => s.config)
   const threads = useTalos((s) => s.threads)
-  const [err, setErr] = useState<string | null>(null)
+  const [err, setErr] = useState<Said | null>(null)
   const id = useId()
   if (!config) return null
   const set = async (v: string) => {
@@ -155,7 +157,7 @@ function WorkThread({ readOnly }: { readOnly: boolean }) {
     try {
       await client.patchConfig({ work: { thread: v === '' ? null : v } })
     } catch (e) {
-      setErr(friendlyPatchError(e)) // the select is driven by the saved config, so it goes back
+      setErr(patchFailure(e)) // the select is driven by the saved config, so it goes back
     }
   }
   return (
@@ -183,11 +185,7 @@ function WorkThread({ readOnly }: { readOnly: boolean }) {
         The starting choice for new {config.work.label.toLowerCase()} connections. Connections you already added keep
         their own thread.
       </p>
-      {err && (
-        <p role="alert" className="m-0 text-sm text-danger">
-          {err}
-        </p>
-      )}
+      {err && <FailureNote said={err} className="m-0 text-sm text-danger" />}
     </div>
   )
 }

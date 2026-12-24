@@ -6,10 +6,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { FLEET_MODES, newFleetJobId } from '@talos-app/protocol'
-import { t, waitFor } from '@talos-app/testkit'
+import { type Clock, t, waitFor } from '@talos-app/testkit'
 import { mainLaunchArgs } from '../../src/guards/main-launch.ts'
 import { ledgerOf } from '../../src/peer/fleet.ts'
-import { callerLimit, isNarrower, landingMode, narrower, ownFleetMode } from '../../src/peer/fleet-mode.ts'
+import { isNarrower, landingMode, narrower, ownFleetMode } from '../../src/peer/fleet-mode.ts'
+import { superviseHost } from '../../src/supervisor/host-platform.ts'
 import {
   closeAll,
   fleetLink,
@@ -129,7 +130,7 @@ describe('ownFleetMode: this install’s own mode, from supervisor.json', () => 
     expect(own(['--allow-dangerously-skip-permissions'])).toBe('default')
   })
 
-  test('a mode this build cannot rank is not read as a mode at all: unknown here, and the plan stamp on a TASK', () => {
+  test('a mode this build cannot rank is not read as a mode at all: unknown here', () => {
     expect(own(['--permission-mode', 'yolo'])).toBeUndefined()
     expect(own(['--permission-mode', 'acceptedits'])).toBeUndefined()
   })
@@ -138,9 +139,6 @@ describe('ownFleetMode: this install’s own mode, from supervisor.json', () => 
     // Claude Code would run its default here; a TASK that claimed bypass would reach a bypass receiver in bypass
     for (const typo of ['acceptedits', 'yolo', 'bypass', 'AcceptEdits', ''])
       expect(settingsMode(typo), JSON.stringify(typo)).toBe('plan')
-    // the stamp of a machine that cannot rank its mode: the narrowest
-    const h = home({ agent_dir: '/home/alex/agent', args: ['--permission-mode', 'yolo'] })
-    expect(callerLimit(h as never)).toBe('plan')
   })
 
   test('the narrowest of the managed settings and Main’s own mode wins (the planner’s rule, not a second one)', () => {
@@ -264,13 +262,23 @@ describe('ownFleetMode on the real Main launch: owner arguments in supervisor.js
   })
 })
 
+/** The one-second wait between two looks at a window, on no real time; every other timer as it was. */
+const quickLooks = (w: { ctx: { clock: Clock } }) => {
+  const real = w.ctx.clock
+  w.ctx.clock = {
+    now: () => real.now(),
+    clearTimeout: (handle) => real.clearTimeout(handle),
+    setTimeout: (fn, ms) => real.setTimeout(fn, ms === 1000 ? 0 : ms),
+  }
+}
+
 const modeIn = (h: Install, label: string): unknown =>
   outbox(h)
     .filter((o) => JSON.parse(o.body).label === label)
     .map((o) => JSON.parse(o.body).mode_limit)[0]
 
 describe('what a sender stamps on its TASK', () => {
-  test('an unverified session with bypass available sends only the narrowest TASK', async () => {
+  test('an unverified session with bypass available sends no TASK', async () => {
     const A = await machine({ sessions: ['trip'] })
     const B = await machine({})
     await fleetLink(A.h, B.h, { a: 'alpha', b: 'beta' })
@@ -284,8 +292,73 @@ describe('what a sender stamps on its TASK', () => {
     const worker = A.sessions.trip!
     delete worker.ctx.panes
     const sent = await fsend(worker, { machine: 'beta', type: 'TASK', text: 'Check.' })
-    expect(sent.isError).toBeFalsy()
-    expect(modeIn(A.h, 'TASK')).toBe('plan')
+    expect(text(sent)).toContain("couldn't tell which permission mode")
+    expect(outbox(A.h)).toHaveLength(0)
+  })
+
+  test('a footer with a part Talos cannot read queues no TASK and says the mode was not read', async () => {
+    const A = await machine({ sessions: ['trip'], mode: 'bypassPermissions' })
+    const B = await machine({})
+    await fleetLink(A.h, B.h, { a: 'alpha', b: 'beta' })
+    const w = A.sessions.trip!
+    const rule = '─'.repeat(32)
+    let looks = 0
+    w.ctx.panes = {
+      ...modePane('bypassPermissions'),
+      captureEscaped: async () => {
+        looks++
+        return [rule, '❯ ', rule, '  ⏵⏵ bypass permissions on · 1. Yes']
+      },
+    }
+    quickLooks(w)
+    const sent = await fsend(w, { machine: 'beta', type: 'TASK', text: 'Check.' })
+    expect(sent.isError).toBe(true)
+    expect(text(sent)).toContain("couldn't tell which permission mode")
+    expect(outbox(A.h)).toHaveLength(0)
+    expect(jobs(A.h)).toHaveLength(0)
+    expect(looks).toBe(3)
+  })
+
+  test('one look that finds no input box does not decide: the next one counts', async () => {
+    const A = await machine({ sessions: ['trip'], mode: 'bypassPermissions' })
+    const B = await machine({})
+    await fleetLink(A.h, B.h, { a: 'alpha', b: 'beta' })
+    const w = A.sessions.trip!
+    const pane = modePane('bypassPermissions')
+    let looks = 0
+    w.ctx.panes = {
+      ...pane,
+      captureEscaped: async (session, id) => (++looks === 1 ? ['redrawing'] : pane.captureEscaped(session, id)),
+    }
+    quickLooks(w)
+    await fsend(w, { machine: 'beta', type: 'TASK', text: 'Check.' })
+    expect(modeIn(A.h, 'TASK')).toBe('bypassPermissions')
+    expect(looks).toBe(2)
+  })
+
+  test('on the Mac app’s own home the ceiling is what the owner chose for Main in desktop.json', async () => {
+    const A = await machine({ sessions: ['trip'], mode: 'bypassPermissions' })
+    const B = await machine({})
+    await fleetLink(A.h, B.h, { a: 'alpha', b: 'beta' })
+    const w = A.sessions.trip!
+    const userHome = mkdtempSync(join(tmpdir(), 'fleet-mac-'))
+    const app = join(userHome, 'Library', 'Application Support', 'Talos')
+    mkdirSync(app, { recursive: true })
+    w.ctx.env = { ...w.ctx.env, userHome }
+    writeFileSync(join(A.h.home, 'supervisor.json'), JSON.stringify({ agent_dir: A.h.home }))
+    const platform = superviseHost.platform
+    superviseHost.platform = 'darwin'
+    try {
+      for (const arg of ['--dangerously-skip-permissions', '--permission-mode=default']) {
+        const desktop = { agent_dir: A.h.home, env: { TALOS_APP_HOME: A.h.home }, args: [arg] }
+        writeFileSync(join(app, 'desktop.json'), JSON.stringify(desktop))
+        await fsend(w, { machine: 'beta', type: 'TASK', text: 'Check.' })
+      }
+    } finally {
+      superviseHost.platform = platform
+      rmSync(userHome, { recursive: true, force: true })
+    }
+    expect(outbox(A.h).map((o) => JSON.parse(o.body).mode_limit)).toEqual(['bypassPermissions', 'default'])
   })
 
   test('the active mode and local policy independently narrow the stamp', async () => {
@@ -301,15 +374,15 @@ describe('what a sender stamps on its TASK', () => {
   })
 
   test(
-    'a mode that cannot be read here is stamped as the narrowest, never the widest',
+    'a policy that cannot be read here queues no TASK',
     async () => {
       const A = await machine({ sessions: ['trip'] })
       const B = await machine({ sessions: ['trip'] })
       await fleetLink(A.h, B.h, { a: 'alpha', b: 'beta' })
       writeFileSync(join(A.h.home, 'supervisor.json'), '{broken')
       const sent = await fsend(A.sessions.trip as never, { machine: 'beta', type: 'TASK', text: 'Do a thing.' })
-      expect(sent.isError, text(sent)).toBeFalsy()
-      expect(modeIn(A.h, 'TASK')).toBe('plan')
+      expect(text(sent)).toContain("couldn't read how your main agent is set to start")
+      expect(outbox(A.h)).toHaveLength(0)
     },
     LONG,
   )

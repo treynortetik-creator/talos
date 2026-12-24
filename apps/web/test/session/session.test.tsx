@@ -89,7 +89,7 @@ describe('a control the connection stopped says so in the one sentence (settings
   }
   it('its answer lost to a dropped connection: "may not have changed", not "Connection lost"', async () => {
     mount({}, refusing(new NoAnswerError('internal', 'Connection lost')))
-    await userEvent.click(await screen.findByRole('button', { name: 'Make room' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Compact' }))
     await waitFor(() => expect(screen.getByTestId('session-outcome')).toHaveTextContent(DROPPED_MAYBE_CHANGED))
   })
 })
@@ -108,7 +108,7 @@ describe('controls build the right signed frame', () => {
     expect(typeof f.control_id).toBe('string')
     await waitFor(() => expect(screen.getByTestId('session-outcome')).toHaveTextContent('Stopped.'))
   })
-  it('offers idle Make room and a turn-bound Stop for SDK Main without the mod', async () => {
+  it('offers idle Compact and a turn-bound Stop for SDK Main without the mod', async () => {
     const client = mount()
     await screen.findByTestId('session-controls')
     const state = {
@@ -122,7 +122,7 @@ describe('controls build the right signed frame', () => {
     client.emit('session.state', {
       state: { ...state, rate_limits: [], surfaces: [], busy: false, capabilities: ['compact'] },
     })
-    await userEvent.click(await screen.findByRole('button', { name: 'Make room' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Compact' }))
     await waitFor(() => expect(sentControls(client)[0]).toMatchObject({ action: 'compact' }))
     client.emit('session.state', {
       state: { ...state, rate_limits: [], surfaces: [], busy: true, turn_id: 'shown', capabilities: ['stop'] },
@@ -200,7 +200,7 @@ describe('controls build the right signed frame', () => {
       const client = mount()
       await screen.findByTestId('session-controls')
       const gone = () => expect(screen.queryByRole('button', { name: /Stop background tasks/ })).toBeNull()
-      const settled = () => screen.findByRole('button', { name: 'Make room' })
+      const settled = () => screen.findByRole('button', { name: 'Compact' })
       idle(client, {})
       await settled()
       gone() // no snapshot yet
@@ -245,7 +245,7 @@ describe('failures show the result text', () => {
     const client = mount()
     await screen.findByTestId('session-controls')
     client.session.failNext(code, text)
-    await userEvent.click(screen.getByRole('button', { name: 'Make room' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Compact' }))
     const line = await screen.findByText(text)
     expect(line).toHaveAttribute('data-kind', 'error')
   })
@@ -259,14 +259,6 @@ describe('failures show the result text', () => {
     const o2 = await ctl.command('general', 'model', 'gpt-9')
     expect(o2).toMatchObject({ kind: 'error', local: true, code: 'model_not_allowed' })
     expect(sentControls(client)).toHaveLength(0)
-  })
-  it('a client that cannot send owner frames says so', async () => {
-    const client = setup()
-    const bare = { ...client, sendOwnerFrame: undefined } as never
-    const ctl = createSessionController(bare)
-    ctl.start()
-    await wait()
-    expect(await ctl.compact('general')).toMatchObject({ kind: 'error', local: true })
   })
 })
 
@@ -289,9 +281,9 @@ describe('composer / picker', () => {
     expect(screen.getByRole('listbox')).toBeInTheDocument()
     await userEvent.keyboard('{ArrowDown}{ArrowDown}')
     const opts = screen.getAllByRole('option')
-    expect(opts[2]).toHaveAttribute('aria-selected', 'true')
-    await userEvent.keyboard('{ArrowUp}')
     expect(opts[1]).toHaveAttribute('aria-selected', 'true')
+    await userEvent.keyboard('{ArrowUp}')
+    expect(opts[0]).toHaveAttribute('aria-selected', 'true')
     await userEvent.keyboard('{Escape}')
     expect(screen.queryByRole('listbox')).toBeNull()
   })

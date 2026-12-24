@@ -10,18 +10,14 @@ import {
   type AgentConfigT,
   ALWAYS_TOOLS_MAX,
   type AlwaysToolEntryT,
-  alwaysToolListWords,
   alwaysToolScopeWords,
   MAIN_SCOPE,
-  redact,
   type SessionRuleT,
   settingsPath,
 } from '@talos-app/protocol'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
 import { configSyncFrame } from '../frames-out.ts'
 import { grantToolRules } from '../tripwire.ts'
-
-const STOP = `To stop: ${settingsPath('alwaysAllowed')} (a running session keeps it until it ends).`
 
 /** The parent of a pid, or undefined when `ps` cannot say. */
 export function ppidViaPs(pid: number): number | undefined {
@@ -103,15 +99,6 @@ export function roomFor(ctx: Pick<BridgeContext, 'config'>, rules: readonly Sess
   return list.length + fresh.length <= ALWAYS_TOOLS_MAX
 }
 
-/**
- * The rules in words for a line in the thread: a command is stored and said there, so a credential in it (a -u user:pass, an ?api_key=)
- * goes first, rule by rule (redact reads a command, not the words around it).
- */
-const saidWords = (ctx: Pick<BridgeContext, 'env'>, rules: readonly SessionRuleT[]): string =>
-  alwaysToolListWords(
-    rules.map((r) => ({ ...r, content: redact(r.content, { userHome: ctx.env.userHome, appHome: ctx.env.home }) })),
-  )
-
 /** How the thread says the scope: the main agent, or the thread's name. */
 function scopeName(config: AgentConfigT, scope: string): string {
   return alwaysToolScopeWords(scope, config.threads.find((t) => t.id === scope)?.name)
@@ -188,7 +175,7 @@ export async function storeFromOwnerTap(
     .catch((e) => ctx.log.warn('config.sync not sent', { error: (e as Error).message }))
   await postSystemNotice(
     ctx,
-    `Always allowed in ${scopeName(after as AgentConfigT, scope)}: ${saidWords(ctx, rules)}. This session has it now; that session starts with it from its next start on. ${STOP}`,
+    `Always allowed for ${scopeName(after as AgentConfigT, scope)}: your agent won't ask again about requests like that one. To see exactly what is covered, or to stop it: ${settingsPath('alwaysAllowed')} (a running session keeps it until it ends).`,
     { thread, settingsChanged: true },
   ).catch(() => {})
   return 'stored'

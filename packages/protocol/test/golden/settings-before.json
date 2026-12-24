@@ -7595,6 +7595,7 @@
       "work.retention",
       "permission_relay",
       "library_pins",
+      "snoozed",
       "always_allow_tools",
       "trust_mode",
       "bug_webhook_url",

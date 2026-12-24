@@ -9,6 +9,7 @@ import {
   EXPLAIN_FAILED_TEXT,
   EXPLAIN_GIVE_UP_MS,
   explainShown,
+  ordinaryCommand,
   payloadHash,
   permissionCardAllowsPrimary,
 } from '../src/index.ts'
@@ -38,7 +39,7 @@ describe('the explanation shape', () => {
     const ready = { status: 'ready', tag: 'Reads files', mismatch: false, sentence: 'Lists.' } as const
     expect(explainShown(ready, created, NOW + 10 * EXPLAIN_GIVE_UP_MS)).toEqual({ kind: 'ready', explain: ready })
     expect(explainShown(undefined, created, NOW)).toEqual({ kind: 'none' })
-    expect(EXPLAIN_FAILED_TEXT).toBe("Couldn't explain this one")
+    expect(EXPLAIN_FAILED_TEXT).toBe("Talos can't tell what this does. If you're not sure, press Deny.")
   })
 })
 
@@ -78,4 +79,45 @@ describe('on the card', () => {
     const old = CardUpdateFrame.omit({ explain: true }).parse({ ...base, explain: { status: 'failed' } })
     expect(old).toEqual(CardUpdateFrame.omit({ explain: true }).parse(base))
   })
+})
+
+it('only plain commands are ordinary; anything a shell or an option could turn is not', () => {
+  const yes = [
+    'git status',
+    'ls ~/.claude/skills',
+    'git status && git log --oneline -5',
+    "ls | awk '{print $1}' | sort | uniq -c | head -n 5",
+  ]
+  const no = [
+    'git -c core.pager=x log',
+    'sort -o a b',
+    'cat ~/.aws/credentials',
+    'ls; make',
+    'ls $(x)',
+    'ls\nx',
+    'echo a > b',
+    'cd ~/.ssh && cat id',
+    'cat pass*.txt',
+    'git add .env',
+    'git add -A',
+    'git add .',
+    'git commit -am "Notes"',
+    'git commit -m "Notes"',
+    'git add src',
+    'grep -n x a.txt',
+    'cd work && ls',
+    'cat data.json',
+    'zip -r a.zip notes',
+    'git push',
+    'git diff',
+    'git show HEAD:config.yml',
+    'git log -p',
+    'git status -v',
+    'git add notes.md',
+    'cat notes.md',
+    'ls | head -n 5 notes.md',
+    'zip a.zip notes.md',
+  ]
+  expect(yes.filter((c) => !ordinaryCommand(c))).toEqual([])
+  expect(no.filter(ordinaryCommand)).toEqual([])
 })

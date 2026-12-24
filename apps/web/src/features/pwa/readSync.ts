@@ -95,6 +95,7 @@ export function startReadSync(
   let prevUnread = client.store.getState().unread
   let prevCards = client.store.getState().cards
   let pending = new Set(prevCards.filter((c) => c.state === 'pending').map((c) => c.id))
+  let decided = new Set(prevCards.filter((c) => c.state !== 'pending').map((c) => c.id))
   let lastBadge = -1
   let prevReady = client.store.getState().readySeq
 
@@ -164,8 +165,11 @@ export function startReadSync(
     if (s.cards !== prevCards) {
       prevCards = s.cards
       const nowPending = new Set(s.cards.filter((c) => c.state === 'pending').map((c) => c.id))
-      resolved = [...pending].filter((id) => !nowPending.has(id))
+      const nowDecided = new Set(s.cards.filter((c) => c.state !== 'pending').map((c) => c.id))
+      // A card made and decided while this device was away arrives already decided, never seen pending: its banner goes too.
+      resolved = [...new Set([...pending, ...nowDecided].filter((id) => !nowPending.has(id) && !decided.has(id)))]
       pending = nowPending
+      decided = nowDecided
     }
     clear(read, resolved)
     if (s.readySeq !== prevReady) {

@@ -1,21 +1,12 @@
 // Settings -> Your agent -> "Models your Claude supports": what the Claude Code installed on the Mac says it can run, and each model's
-// effort levels (`supported_models` in the session's inventory). Only a list: "Models offered" above decides what the picker switches to.
-import type { SessionInventoryT } from '@talos-app/protocol'
+// effort levels (`supported_models` in the session's inventory). "Models offered" above decides what the picker lists; it greys out
+// what this Claude cannot run (supported.ts).
 import { thinkingName } from './modelWords.ts'
 import { useSession } from './store.ts'
-
-type Supported = NonNullable<SessionInventoryT['supported_models']>
-
-/** The main agent's list, else any thread's: every session on the Mac runs the same installed Claude Code. */
-const listOf = (s: {
-  inventory: SessionInventoryT | undefined
-  threadInventories: Record<string, SessionInventoryT>
-}): Supported | undefined =>
-  s.inventory?.supported_models ??
-  Object.values(s.threadInventories).find((inv) => inv.supported_models)?.supported_models
+import { supportedList } from './supported.ts'
 
 export function SupportedModels() {
-  const models = useSession(listOf)
+  const models = useSession((s) => supportedList(s))
   if (!models?.length) return null
   return (
     <div className="flex flex-col gap-2" data-testid="supported-models">

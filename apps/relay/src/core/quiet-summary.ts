@@ -13,7 +13,7 @@ import type { Clock, Logger } from '../services.ts'
 import { markCardPushed, needsYouRefused } from './card-reminder.ts'
 import { DEFAULT_AGENT_CONFIG } from './default-config.ts'
 import type { PushCounts } from './push.ts'
-import { forgetTook } from './push-took.ts'
+import { forgetTook, pushRetryMs } from './push-took.ts'
 import type { Store } from './store.ts'
 import { threadHolds } from './thread-rule.ts'
 
@@ -22,8 +22,6 @@ const KEY = 'quiet_held'
 const EVENT = 'quiet_summary'
 /** How often the relay asks "is the window over?". A restart, a sleep or a changed window are all just the next look. */
 export const SUMMARY_TICK_MS = 60_000
-/** A summary every push service refuses is tried this many times, then dropped. */
-const MAX_TRIES = 5
 const MAX_CARD_IDS = 200
 
 /** `replies` is the total; `by` splits it per thread (older saved state has no `by`: its replies are all unattributed). */
@@ -33,7 +31,9 @@ export type QuietHeld = {
   /** Of `by`, the replies that ended waiting on the owner (kept only when there are some). */
   ny?: Record<string, number>
   cards: string[]
+  /** Sends refused so far, and when the next one is due (ms). */
   tries: number
+  next?: number
 }
 
 const empty = (): QuietHeld => ({ replies: 0, by: {}, cards: [], tries: 0 })
@@ -61,7 +61,8 @@ export function readQuietHeld(store: Store): QuietHeld {
       cards: Array.isArray(v.cards)
         ? v.cards.filter((x): x is string => typeof x === 'string').slice(0, MAX_CARD_IDS)
         : [],
-      tries: Number.isFinite(v.tries) ? Math.max(0, Math.trunc(v.tries as number)) : 0,
+      tries: whole(v.tries),
+      ...(whole(v.next) > 0 ? { next: whole(v.next) } : {}),
     }
   } catch {
     return empty() // unreadable state is "nothing held", never a crash in the push path
@@ -93,6 +94,9 @@ export function holdForSummary(store: Store, intent: PushIntent, cfg: AgentConfi
   } else if (intent.card_id && !h.cards.includes(intent.card_id) && h.cards.length < MAX_CARD_IDS)
     h.cards.push(intent.card_id)
   else return
+  // a new night's summary does not wait out the last one's hour
+  h.tries = 0
+  delete h.next
   writeQuietHeld(store, h)
 }
 
@@ -167,18 +171,19 @@ export class QuietSummary {
       this.settle(held)
       return
     }
+    if (now < (held.next ?? 0)) return
     const res = await this.d.push.notifyCounted(
       { template: 'quiet_summary', replies, cards: cards.length },
       { events: [EVENT] }, // a try again rings only the devices that have not had it
     )
     const refused = needsYouRefused(res)
     if (res && res.ok > 0 && !refused) for (const c of cards) markCardPushed(store, c.id)
-    // Nobody took it, or no phone did (a browser on the Mac is not the owner's pocket): try again next look, a few times. Anything else (sent, or held back because
-    // the owner is looking at the app, or nobody is subscribed) settles it.
+    // Nobody took it, or no phone did (a browser on the Mac is not the owner's pocket): try again after 1, 2, 4 and
+    // 8 minutes, then hourly while something in it is still unread or open. Anything else (sent, or nobody is subscribed) settles it.
     if (refused) {
       const cur = readQuietHeld(store)
-      if (cur.tries + 1 >= MAX_TRIES) this.settle(held)
-      else writeQuietHeld(store, { ...cur, tries: cur.tries + 1 })
+      const tries = cur.tries + 1
+      writeQuietHeld(store, { ...cur, tries, next: now + pushRetryMs(tries) })
       return
     }
     this.settle(held)

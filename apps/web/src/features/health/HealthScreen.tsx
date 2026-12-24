@@ -1,7 +1,8 @@
 // Settings -> Health (docs/V2-FEATURES.md V2.5). A relay feature: reachable, and honest, with the Mac offline.
-import { PROTOCOL_VERSION, SCHEDULES_FEATURE } from '@talos-app/protocol'
+import { SCHEDULES_FEATURE } from '@talos-app/protocol'
 import { useEffect, useState } from 'react'
 import { useTalos } from '../../lib/client.ts'
+import type { Said } from '../../lib/failure.ts'
 import { ago } from '../../lib/format.ts'
 import { computerLabel, useHost, useHostWords } from '../../lib/hostWords.ts'
 import { createHttp, HttpError } from '../../lib/http.ts'
@@ -9,8 +10,10 @@ import { useShownConnection } from '../../lib/linkShown.ts'
 import { getShell } from '../../lib/native/shell.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { cn } from '../../ui/cn.ts'
+import { FailureNote } from '../../ui/FailureNote.tsx'
 import { Button } from '../../ui/index.ts'
 import { Mascot } from '../../ui/Mascot.tsx'
+import { ShowDetails } from '../../ui/ShowDetails.tsx'
 import { StatusDot } from '../../ui/StatusDot.tsx'
 import { ReportProblem } from '../problems/ReportProblem.tsx'
 import { Ticks } from '../schedules/shared.tsx'
@@ -118,15 +121,13 @@ function ConnectionBlock({ agentAway }: { agentAway: boolean }) {
 
 /** Settings shown here: the tool-prompts switch, and the relay limits (set on the server, so only a line). */
 function ReadOnlySettings({ limits }: { limits: string | null }) {
+  if (!limits) return null
   return (
     <div data-testid="health-readonly" className="flex flex-col gap-1">
       <h3 className="m-0 text-base font-medium">Server limits</h3>
-      {limits && (
-        <p className="m-0 text-sm" data-testid="relay-limits">
-          <span className="font-medium">Talos server limits:</span>{' '}
-          <span className="text-text-2">{limits}. Set on your server.</span>
-        </p>
-      )}
+      <p className="m-0 text-sm text-text-2" data-testid="relay-limits">
+        {limits}. Set on your server.
+      </p>
     </div>
   )
 }
@@ -141,7 +142,7 @@ export function HealthScreen() {
   const schedules = useFeature(SCHEDULES_FEATURE)
   const cached = useTalos((s) => s.schedules.snapshot?.health.state ?? null)
   const behind = useTalos((s) => behindIssueOf(s.schedules.snapshot?.health))
-  const [updated, setUpdated] = useState('')
+  const [updated, setUpdated] = useState<Said>('')
   const host = useHost()
   const [test, setTest] = useState<{ kind: 'idle' | 'sending' | 'sent' | 'failed'; text: string }>({
     kind: 'idle',
@@ -189,7 +190,7 @@ export function HealthScreen() {
       rows,
       at: status?.at ?? null,
       relay: status?.relay.version ?? null,
-      notes: status ? healthNotes(status, host) : [],
+      notes: status ? healthNotes(status, host).map((n) => `${n.text} (${n.why})`) : [],
     })
     try {
       await navigator.clipboard.writeText(text)
@@ -265,30 +266,21 @@ export function HealthScreen() {
           {behind.fix ? <Ticks text={behind.fix} /> : <UpdateSchedulerButton onResult={setUpdated} />}
         </div>
       )}
-      {updated && (
-        <p role="status" className="m-0 text-sm text-text-2">
-          {updated}
-        </p>
-      )}
+      {updated && <FailureNote said={updated} role="status" className="m-0 text-sm text-text-2" />}
 
       <ReadOnlySettings limits={status ? limitsLine(status.limits) : null} />
 
       {notes.map((n) => (
-        <p key={n} data-testid="health-note" className="m-0 text-sm text-text-2">
-          {n}
-        </p>
+        <div key={n.text}>
+          <p data-testid="health-note" className="m-0 text-sm text-text-2">
+            {n.text}
+          </p>
+          <ShowDetails>
+            <span className="text-sm">{n.why}</span>
+          </ShowDetails>
+        </div>
       ))}
 
-      <dl data-testid="health-versions" className="m-0 flex flex-col gap-1 text-sm">
-        <div className="flex items-center justify-between gap-3">
-          <dt className="text-text-2">Protocol</dt>
-          <dd className="m-0 font-mono">v{PROTOCOL_VERSION}</dd>
-        </div>
-        <div className="flex items-center justify-between gap-3">
-          <dt className="text-text-2">App</dt>
-          <dd className="m-0 font-mono">{import.meta.env.VITE_APP_VERSION ?? '0.0.0'}</dd>
-        </div>
-      </dl>
       <div className="flex flex-wrap items-center gap-3">
         <Button variant="outline" onClick={() => void copyDiagnostics()}>
           Copy diagnostics
@@ -300,7 +292,7 @@ export function HealthScreen() {
         )}
         {copied === 'failed' && (
           <p role="alert" className="m-0 text-sm font-medium text-danger">
-            Couldn't copy. Copy the versions above by hand.
+            Couldn't copy. Nothing was copied.
           </p>
         )}
       </div>

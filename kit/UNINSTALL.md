@@ -89,7 +89,11 @@ What to remove, in order. Nothing here happens automatically; that is on purpose
    for the agent. Its `memory/` subfolder is Claude Code's built-in auto memory; this kit turns that off,
    but delete it too if it exists. Chronos keeps its own run logs and reports in `~/.chronos/logs` and
    `~/.chronos/state/reports`; `--purge-chronos` removes them, otherwise delete them by hand.
-7. **What you cannot delete from here.** Whatever the agent already sent to Anthropic is governed by your
+7. **Copies of files you sent.** Files you sent to a thread that has its own session were copied to the hidden folder
+   `~/.talos-inbox` in your home folder. The uninstaller does not touch it. Delete it if it is there.
+8. **What is on your Talos server.** Your server keeps messages and files for 7 days and bug reports for 90 days. Web pages your agent
+   published stay there, and the app can't delete them yet. If you run it on Railway, delete the project there. If someone else runs it, ask them.
+9. **What you cannot delete from here.** Whatever the agent already sent to Anthropic is governed by your
    agreement with them and their retention terms, not by anything on this machine. If that matters for
    your data, find out before, not after.
 

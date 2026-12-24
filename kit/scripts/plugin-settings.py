@@ -11,12 +11,14 @@
 Used by install.sh (fresh) and by migrations/*-plugin-move.sh (to-plugin / from-plugin). Not for hand use.
 
 What it changes in settings.json, and only that: two keys are added (extraKnownMarketplaces.talos-local, a local folder, and
-enabledPlugins["talos@talos-local"]) and the commands of the OWNER's own hooks (a script in hooks/ that the release does not ship)
-are pointed at custom/hooks/, in whatever spelling they were written ($CLAUDE_PROJECT_DIR/hooks/x, "$CLAUDE_PROJECT_DIR"/hooks/x,
+enabledPlugins["talos@talos-local"]) and the commands of the OWNER's own hooks and status line (a file in hooks/ or scripts/ that the release does
+not ship) are pointed at custom/, in whatever spelling they were written ($CLAUDE_PROJECT_DIR/hooks/x, "$CLAUDE_PROJECT_DIR"/hooks/x,
 ${CLAUDE_PROJECT_DIR}/hooks/x, hooks/x, ./hooks/x, hooks/sub/x, ~/<agent>/hooks/x, $HOME/<agent>/hooks/x, <agent folder>/hooks/x), with PYTHONPATH set so the moved script still finds
-_talos_common. The kit's own hook commands stay exactly as they are: they reach the active release through the hooks/ link, and
+_talos_common. A script follows only when it plainly stands on its own (NEEDS_PLACE and
+stands_alone below). One that does not, or is run from settings.local.json or ~/.claude/settings.json (neither is written), stops the
+move before anything is changed and is named. The kit's own hook commands stay exactly as they are: they reach the active release through the hooks/ link, and
 being fixed text they never change per release. (The plugin registers no hooks: a plugin that only project settings enable is
-skipped in a folder nobody trusted, which `claude -p` runs in, so guards must live here.) Permissions, statusLine, env, Chronos's
+skipped in a folder nobody trusted, which `claude -p` runs in, so guards must live here.) Permissions, env, Chronos's
 absolute-path hook and every other key stay as they are.
 
 Before changing the file it keeps a copy next to it (<file>.bak-<migration id>) and prints a line; if the Talos app's
@@ -28,12 +30,14 @@ kept too). Python 3.9, standard library only.
 import argparse
 import copy
 import datetime
+import functools
 import hashlib
 import json
 import os
 import re
 import shutil
 import sys
+import unicodedata
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _rooted  # noqa: E402  (the marker check the supervisor makes too)
@@ -44,7 +48,28 @@ MARKETPLACE = "talos-local"
 # compared as written (not resolved): a link to it, or the home vendor, is blocked and Main would lose its kit (_rooted.py).
 STATE_DIR = ".talos-pre-plugin"
 STATE_FILE = "plugin-move.json"
+SAYS = "it says the word "      # a stop whose way out is to reword the command
 PYPATH = 'export PYTHONPATH="$CLAUDE_PROJECT_DIR/hooks${PYTHONPATH:+:$PYTHONPATH}"; '
+DONE = re.compile(r"custom/(?:hooks|scripts)/[\w@+%,./-]+|\$CLAUDE_PROJECT_DIR/(?:hooks|scripts)\$\{PYTHONPATH|https?://[^\s;|&'\")]+")
+# a folder on its own (cd hooks, python3 hooks), a name the shell completes (hooks/*.sh), or python3 -m hooks.x
+WHOLE_FOLDER = r"(?<![\w.-])%s(?![\w.-]|/[\w@+%%,.-])|(?<![\w.-])%s/[^\s\"';|&]*[*?\[{$`]|-m\s+%s\."
+# What a script may not say if it is to follow to custom/: the two folder names, a way to ask where it is itself, a cd to a computed
+# place, and pulling another file in. Strict on purpose: a false stop costs the owner a step, a false pass costs the guard.
+NEEDS_PLACE = re.compile(r"""\b(?:hooks|scripts)\b|dirname|\$\{?0(?!\d)|BASH_SOURCE|BASH_ARGV|\$\{[^}\n]*(?:%|:[hAa]\b)|\$\w+:[hAa]\b|\$\{\(%
+    |__(?:file|dir|filename|path|spec)__|import\.meta|FindBin|readlink|realpath|argv\s*\[\s*0\s*\]|process\.argv|PROGRAM_NAME
+    |co_filename|getsourcefile|getfile|sys\.path|require_relative|(?:require|import|from)\s*\(?\s*["']\.|^\s*from\s+\.
+    |\b(?:cd|pushd|chdir)\b[^\n;|&]*[$`(]
+    |(?:^|[;&|({!]|\b(?:then|do|else|builtin|command)\b)[ \t]*(?:source|\.)[ \t]+\S""", re.I | re.M | re.X)
+# the one other file a moved Python script may import: Talos's own module, which PYPATH keeps in reach
+TALOS_IMPORT = re.compile(r"^[ \t]*(?:from (_talos_\w+) import [\w, ]+|import (_talos_\w+)(?: as \w+)?)[ \t]*$", re.M)
+# a kit command of this shape does nothing at all when its script is gone
+INERT = re.compile(r'f="\$CLAUDE_PROJECT_DIR/hooks/[\w.-]+"; \[ -f "\$f" \] \|\| exit 0; ')
+# env starting the program without our PYTHONPATH: env -i, env -, env -u PYTHONPATH
+ENV_DROPS = re.compile(r"\benv(?:\s+(?:-u\s*\w+|-\w+|--[\w=-]+|\w+=\S*))*?\s+(?:-\w*i(?![\w=])|--ignore-environment|-(?=\s)|(?:-u\s*|--unset[= ])PYTHONPATH\b)")
+INTERPRETER = re.compile(r"(?:python|node|ruby|perl)[\d.]*|bun|deno|bash|zsh|sh")
+BIG = 256 * 1024
+BIG_PROGRAM = 64 * 1024 * 1024
+NOT_SCRIPTS = (".md", ".json", ".jsonl", ".txt", ".log", ".yaml", ".yml", ".csv")
 SETTINGS = os.path.join(".claude", "settings.json")
 
 
@@ -97,11 +122,6 @@ def market_entry(kit_home):
     return _rooted.market_entry() if rooted() else {"source": {"source": "directory", "path": os.path.abspath(kit_home)}}
 
 
-def release_hook_scripts(release):
-    d = os.path.join(release, "hooks")
-    return {n for n in os.listdir(d) if re.fullmatch(r"[A-Za-z0-9_.-]+\.(py|sh)", n)} if os.path.isdir(d) else set()
-
-
 # --------------------------------------------------------------------------- settings transforms
 def with_plugin_keys(cfg, kit_home):
     """Add the marketplace and the enabled plugin. Returns (what the keys held before, for the reverse)."""
@@ -121,7 +141,7 @@ def with_plugin_keys(cfg, kit_home):
 
 
 def hook_ref_re(agent):
-    """A reference to <agent>/hooks/<script>, in any spelling a settings.json command can use: $CLAUDE_PROJECT_DIR/hooks/x,
+    """A reference to a file in <agent>/hooks/ or <agent>/scripts/, in any spelling a settings.json command can use: $CLAUDE_PROJECT_DIR/hooks/x,
     "$CLAUDE_PROJECT_DIR"/hooks/x, ${CLAUDE_PROJECT_DIR}/hooks/x, the agent folder's absolute path (as given or resolved), or a
     relative hooks/x (not preceded by a path character, so custom/hooks/x and other-folder/hooks/x are not matched)."""
     paths = sorted({os.path.abspath(agent), os.path.realpath(agent)}, key=len, reverse=True)
@@ -136,37 +156,317 @@ def hook_ref_re(agent):
         alts.append(r'(?:~|"?\$\{?HOME\}?"?)/(?:%s)/' % "|".join(re.escape(p) for p in homes))
     alts.append(r"(?<![\w./$}~-])\./")
     alts.append(r"(?<![\w./$}~-])")
-    return re.compile(r"(?P<pre>%s)hooks/(?P<name>(?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+\.(?:py|sh))" % "|".join(alts))
+    return re.compile(r"(?P<pre>%s)(?P<name>(?:hooks|scripts)/(?:[\w@+%%,.-]+/)*[\w@+%%,.-]+)" % "|".join(alts))
 
 
-def move_owner_hooks(cfg, scripts, agent):
-    """Point the owner's own hook commands (a script the release does not ship) at custom/hooks/. The kit's own commands are
-    not touched. Returns [{event, entry, hook, old, new}] for the reverse."""
-    rewritten = []
-    ref = hook_ref_re(agent)
-    hooks = cfg.get("hooks")
-    if not isinstance(hooks, dict):
-        return rewritten
-    for event, entries in hooks.items():
-        for ei, entry in enumerate(entries if isinstance(entries, list) else []):
-            hl = entry.get("hooks") if isinstance(entry, dict) else None
-            for hi, h in enumerate(hl if isinstance(hl, list) else []):
-                cmd = h.get("command") if isinstance(h, dict) else None
-                if not isinstance(cmd, str):
-                    continue
-                owner = [m for m in ref.finditer(cmd) if m.group("name") not in scripts]
-                if not owner:
-                    continue
-                new = ref.sub(lambda m: m.group(0) if m.group("name") in scripts else m.group("pre") + "custom/hooks/" + m.group("name"), cmd)
-                if any(m.group("name").endswith(".py") for m in owner):
-                    new = PYPATH + new
-                rewritten.append({"event": event, "entry": ei, "hook": hi, "old": cmd, "new": new})
+def owner_files(agent, release):
+    """{"hooks/<path>", "scripts/<path>"}: the owner's own files (the release does not ship them). plugin-move copies them to custom/."""
+    out = set()
+    for d in ("hooks", "scripts"):
+        top = os.path.join(agent, d)
+        for root, dirs, files in os.walk(top) if not os.path.islink(top) else ():
+            dirs[:] = [n for n in dirs if n != "__pycache__"]
+            for n in files + [n for n in dirs if os.path.islink(os.path.join(root, n))]:
+                rel = os.path.relpath(os.path.join(root, n), agent)
+                if n != ".DS_Store" and not os.path.lexists(os.path.join(release, rel)):
+                    out.add(rel)
+    return out
+
+
+def fold(s):
+    return unicodedata.normalize("NFC", s).casefold()       # a Mac disk takes a name in any letter case
+
+
+def script_text(path):
+    """The text of a regular, readable UTF-8 file of reasonable size, else None."""
+    try:
+        if not os.path.isfile(path) or os.path.getsize(path) > BIG:
+            return None
+        with open(path, "rb") as fh:
+            text = fh.read().decode("utf-8")
+    except (OSError, UnicodeError):
+        return None
+    return None if "\0" in text else text
+
+
+def mentions(text, name, is_file=True):
+    """Whether the folded `text` names the file `name`, or imports it by its stem (a folder counts only when imported)."""
+    n = fold(name)
+    return bool(is_file and re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(n), text)
+                or re.search(r"(?:import\w*|require\w*|from|use)\b[^\n;]*(?<![\w-])%s(?![\w-])" % re.escape(os.path.splitext(n)[0]), text))
+
+
+def is_python(rel, text):
+    first = text.split("\n", 1)[0]
+    return rel.endswith(".py") or first.startswith("#!") and "python" in first
+
+
+def stands_alone(agent, release, rel):
+    """Whether the owner's script `rel` plainly needs nothing from where it is now, so that it works the same from custom/."""
+    path = os.path.join(agent, rel)
+    text = script_text(path)
+    if text is None:
+        return False
+    if os.path.islink(path):        # relative, or into a folder that moves: the copy of the link would lead nowhere
+        real = os.path.realpath(path)
+        if not os.path.isabs(os.readlink(path)) or any(real.startswith(os.path.join(os.path.realpath(agent), d, "")) for d in ("hooks", "scripts")):
+            return False
+    if is_python(rel, text):
+        top = rel.split(os.sep)[0]
+        text = TALOS_IMPORT.sub(lambda m: "" if os.path.isfile(os.path.join(release, top, (m.group(1) or m.group(2)) + ".py")) else m.group(0), text)
+    if NEEDS_PLACE.search(text):
+        return False
+    text, own = fold(text), os.path.basename(rel)
+    for base in (agent, release):
+        for d in ("hooks", "scripts"):
+            for _, dirs, files in os.walk(os.path.join(base, d)):
+                if any(n != own and mentions(text, n) for n in files if n != ".DS_Store") or \
+                        any(mentions(text, n, False) for n in dirs if n != "__pycache__"):
+                    return False
+    return True
+
+
+@functools.lru_cache(maxsize=None)
+def other_scripts(agent):
+    """{file name: its path in the agent folder} for what lies outside the folders the move handles."""
+    out = {}
+    for root, dirs, files in os.walk(agent):
+        skip = {"__pycache__", ".git", ".venv", "node_modules"} | ({"hooks", "scripts", "custom", STATE_DIR} if root == agent else set())
+        dirs[:] = [n for n in dirs if n not in skip]
+        for n in files:
+            out.setdefault(n, os.path.relpath(os.path.join(root, n), agent))
+    return out
+
+
+def program_names(path, agent, owned):
+    """The owner's file that a program which is not text names in its bytes, None when it names none, "" when that can't be told."""
+    name, real = os.path.basename(path), os.path.realpath(path)
+    if INTERPRETER.fullmatch(name) and (".venv" in path.split(os.sep) or not real.startswith(os.path.join(os.path.realpath(agent), ""))):
+        return None
+    wanted = [(os.path.basename(f).encode("utf-8", "surrogateescape").lower(), f) for f in sorted(owned)]
+    if not wanted:
+        return None
+    try:
+        if not os.path.isfile(path) or os.path.getsize(path) > BIG_PROGRAM:
+            return ""
+        tail, binary = b"", False
+        with open(path, "rb") as fh:
+            for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                binary = binary or b"\0" in chunk
+                buf = tail + chunk.lower()
+                for n, f in wanted:
+                    if n in buf:
+                        return f
+                tail = buf[-max(len(n) for n, _ in wanted):]
+    except OSError:
+        return ""
+    return None if binary else ""       # no NUL byte: a script too long (or oddly encoded) to read as one
+
+
+def talos_missing(path, text, release):
+    """The first of Talos's own modules that the script at `path` names (or that one of them imports) and that is not beside it."""
+    need = re.findall(r"""(?<!/hooks/)(?<!/scripts/)(?<![\s"']hooks/)(?<![\s"']scripts/)\b_talos_[a-z]+\b""", text)
+    for n in need:                      # grows while it is read
+        for d, ext in (("hooks", ".py"), ("scripts", ".py"), ("scripts", ".sh")):
+            kit = os.path.join(release, d, n + ext)
+            if os.path.isfile(kit):
+                if not os.path.isfile(os.path.join(os.path.dirname(os.path.realpath(path)), n + ext)):
+                    return n + ext
+                need += [m for pair in TALOS_IMPORT.findall(script_text(kit) or "") for m in pair if m and m not in need]
+                break
+    return None
+
+
+def kits_own(hook, direct, release):
+    """True when nothing of the owner's is in this hook or status line: its command is today's, or one an earlier kit shipped whose script
+    is not a file of the owner's now (`direct`), or does nothing without its script. A copy of the script elsewhere doesn't matter then."""
+    p, cmd = os.path.join(release, "templates", "dot-claude", "settings.json"), hook["command"]
+    if hook.get("args"):
+        return False
+    today = []
+    if os.path.isfile(p):
+        with open(p, encoding="utf-8") as fh:
+            d = json.load(fh)
+        today = [(d.get("statusLine") or {}).get("command")] + [h["command"] for k, _, _, h in flat_hooks(d.get("hooks"))]
+    return cmd in today or shipped_by_kit(hook) and (not direct or bool(INERT.match(cmd)))
+
+
+def wrapper_breaks(cmd, agent, owned, release, loose=True, seen=None, beside=None):
+    """Why a script of the agent folder outside hooks/ and scripts/, run by `cmd`, would break (it names a file that will move,
+    or misses a Talos file it uses), or None. `loose`: also stop on a path too loosely written to follow that ends in a script's
+    name. A script's own text is looked through once more (`beside`: its folder), where what can't be read is let be."""
+    seen = set() if seen is None else seen
+    for p in sorted({os.path.abspath(agent), os.path.realpath(agent)}, key=len, reverse=True):
+        cmd = cmd.replace(p + "/", "$CLAUDE_PROJECT_DIR/")
+    words = re.findall(r"[^\s;|&<>()=]+", cmd.replace('"', "").replace("'", "")) + [a or b for a, b in re.findall(r"\"([^\"]+)\"|'([^']+)'", cmd)]
+    for w in words:
+        p = re.sub(r"^\$\{?CLAUDE_PROJECT_DIR\}?", lambda m: agent, w)
+        p = os.path.normpath(os.path.join(agent, os.path.expanduser(re.sub(r"^\$\{?HOME\}?", "~", p))))
+        rel = os.path.relpath(p, agent)
+        top = rel.split(os.sep)[0]
+        if top in ("hooks", "scripts", "custom") or p.lower().endswith(NOT_SCRIPTS):
+            continue
+        near = os.path.join(beside, os.path.basename(w)) if beside else ""
+        if not os.path.isfile(p) and os.path.isfile(near):      # "$(dirname "$0")/lib.sh"
+            p, rel = near, os.path.relpath(near, agent)
+        if not os.path.isfile(p):
+            # cd my-hooks && ./x.sh, "$D/x.sh", ${CLAUDE_PROJECT_DIR:-.}/x.sh: where it points can't be told
+            if loose and owned and "://" not in w and ("/" in w or os.path.splitext(w)[1]):
+                found = other_scripts(agent).get(os.path.basename(w))
+                if found:
+                    return "%s may be run by a path that can't be followed; write it as $CLAUDE_PROJECT_DIR/%s" % (found, found)
+            continue
+        if top == ".." or os.path.realpath(p) in seen:
+            continue
+        seen.add(os.path.realpath(p))
+        text = script_text(p)
+        if text is None:
+            f = program_names(p, agent, owned)
+            if f:
+                return "%s names %s" % (rel, f)
+            if f == "" and not beside:
+                return "%s can't be checked" % rel
+            continue
+        missing = talos_missing(p, text, release)
+        if missing:
+            return "%s needs Talos's %s beside it" % (rel, missing)
+        for f in sorted(owned):
+            if mentions(fold(text), os.path.basename(f)):
+                return "%s names %s" % (rel, f)
+        if owned and re.search(r"(?<!claude/)(?<![\w.-])(?:hooks|scripts)/[^\s\"';|&]*[*?\[{$`]", text):
+            return "%s picks files in hooks/ or scripts/ by pattern" % rel
+        why = None if beside else wrapper_breaks(text, agent, owned, release, loose, seen, os.path.dirname(p))
+        if why:
+            return why
+    return None
+
+
+def follow(cmd, ref, owned, agent, release):
+    """(the command with the owner's files under custom/, what in it may stop working after the move or None)."""
+    files = [m.group("name") for m in ref.finditer(cmd) if m.group("name") in owned]
+    bad = [f for f in files if not stands_alone(agent, release, f)]
+    if bad:
+        return cmd, bad[0]
+    # what is left without the files that are followed, the release's own, the web addresses and what an unfinished move wrote before
+    known = lambda m: " " if m.group("name") in owned or os.path.isfile(os.path.join(release, m.group("name"))) else m.group(0)
+    left = fold(ref.sub(known, DONE.sub(" ", cmd)))
+    for f in sorted(owned):
+        if re.search(r"(?<![\w-])" + re.escape(fold(os.path.basename(f))) + r"(?![\w-])", left) or \
+                any(f.startswith(m.group("name") + "/") for m in ref.finditer(cmd)):
+            return cmd, f
+    for d in ("hooks", "scripts"):
+        if any(f.startswith(d + "/") for f in owned) and re.search(WHOLE_FOLDER % (d, d, d), left):
+            used = r"(?:\b(?:cd|pushd|source|bash|sh|zsh|node|python[\d.]*)\s+|=|-m\s+)[\"']?(?:\./)?%s\b|%s/" % (d, d)
+            return cmd, "the whole %s folder" % d if re.search(used, left) else SAYS + d
+    if not files:
+        return cmd, None
+    cd = re.search(r"(?<![\w.-])(?:cd|pushd)\s", cmd)
+    for m in ref.finditer(cmd):
+        if cd and m.start() > cd.start() and m.group("pre") in ("", "./") and m.group("name") in owned:
+            return cmd, "%s after a cd" % m.group("name")
+    new = ref.sub(lambda m: m.group("pre") + "custom/" + m.group("name") if m.group("name") in owned else m.group(0), cmd)
+    for f in files:
+        text = script_text(os.path.join(agent, f))
+        if is_python(f, text):
+            run = cmd + "\n" + text.split("\n", 1)[0]
+            if re.search(r"python[\d.]*(?:\s+-\w+)*\s+-\w*[IE]", run) or ENV_DROPS.search(run):
+                return cmd, f           # python -I and -E ignore PYTHONPATH; env can drop it
+            return PYPATH.replace("/hooks", "/" + f.split("/")[0]) + new, None
+    return new, None
+
+
+def user_settings():
+    """The owner's own ~/.claude/settings.json, read and never written. {} when there is none or it is not valid JSON (said)."""
+    path = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "settings.json")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+    except FileNotFoundError:
+        return {}
+    except (OSError, UnicodeError):
+        raise SystemExit("plugin-move: stopped, nothing was changed. %s is there but can't be read, so its hooks could not be checked. "
+                         "Make it readable, then run the update again." % path)
+    try:
+        d = json.loads(text)
+        if isinstance(d, dict):
+            return d
+    except ValueError:
+        pass
+    print("plugin-move: note: %s is not valid settings JSON, so its hooks were not checked" % path)
+    return {}
+
+
+def move_owner_hooks(cfg, local, agent, release):
+    """Point the owner's own hooks and status line (a file in hooks/ or scripts/ that the release does not ship) at custom/. The kit's own
+    commands are not touched. settings.local.json (`local`) and ~/.claude/settings.json are never written. Returns ([{event, old, new}]
+    for the reverse, [what cannot be followed]); the second never holds a command's text, which can have a password in it."""
+    rewritten, stuck = [], []
+    owned, ref = owner_files(agent, release), hook_ref_re(agent)    # owned can be empty and a moved guard still broken
+    mine = user_settings()
+    for name, c in ((".claude/settings.json", cfg), (".claude/settings.local.json", local), ("~/.claude/settings.json", mine)):
+        hooks = c.get("hooks")
+        cmds = [("statusLine", c.get("statusLine"))]
+        for event, entries in hooks.items() if isinstance(hooks, dict) else ():
+            for entry in entries if isinstance(entries, list) else []:
+                hl = entry.get("hooks") if isinstance(entry, dict) else None
+                cmds += [(event, h) for h in (hl if isinstance(hl, list) else [])]
+        for event, h in cmds:
+            old = h.get("command") if isinstance(h, dict) else None
+            if not isinstance(old, str):
+                continue
+            args = [x for x in h["args"] if isinstance(x, str)] if isinstance(h.get("args"), list) else []
+            direct = [m.group("name") for text in [old] + args for m in ref.finditer(text) if m.group("name") in owned]
+            if kits_own(h, direct, release):
+                continue
+            new, why = old, wrapper_breaks(" ".join([old] + args), agent, owned, release, c is not mine)
+            if c is mine:                   # it serves every folder: only a path to a file of the owner's here counts
+                why = why or next(iter(direct), None)
+            elif not why:
+                new, why = follow(old, ref, owned, agent, release)
+                if not why and (args or c is local):        # a form that is not rewritten: any file of the owner's in it stops the move
+                    for text in [old] + args:
+                        why = why or follow(text, ref, owned, agent, release)[1]
+                    why = why or next(iter(direct), None)
+            if why:
+                stuck.append("%s in %s (%s)" % (event, name, why))
+            elif new != old:
+                rewritten.append({"event": event, "old": old, "new": new})
                 h["command"] = new
-    return rewritten
+    return rewritten, stuck
+
+
+def drop_retired_hooks(cfg, release):
+    """Take out the hooks that end with the move: exactly a command an earlier kit shipped, which does nothing without its script, and the
+    release has no such script. Left in, the next repair would ask for the owner's yes only to remove it. Returns restore_kit_hooks' `removed`."""
+    removed, hooks = [], cfg.get("hooks")
+    for event, entries in list(hooks.items()) if isinstance(hooks, dict) else ():
+        if not isinstance(entries, list):
+            continue
+        kept = []
+        for i, entry in enumerate(entries):
+            hl = entry.get("hooks") if isinstance(entry, dict) else None
+            gone = [h for h in (hl if isinstance(hl, list) else []) if isinstance(h, dict) and isinstance(h.get("command"), str)
+                    and not h.get("args") and INERT.match(h["command"]) and shipped_by_kit(h)
+                    and not os.path.isfile(os.path.join(release, "hooks", _kit_script(h) or ""))]
+            whole = bool(gone) and len(gone) == len(hl)
+            if gone:
+                removed.append({"event": event, "entry": i, "whole": whole, "matcher": entry.get("matcher"),
+                                "value": copy.deepcopy(entry if whole else gone)})
+                entry["hooks"] = [h for h in hl if h not in gone]
+            if not whole:
+                kept.append(entry)
+        if len(kept) != len(entries):
+            hooks[event] = kept
+            if not kept:
+                del hooks[event]
+    return removed
 
 
 def restore_kit_hooks(cfg, removed, rewritten):
-    for r in rewritten:                      # owner hook commands back to hooks/ (found by command: entry numbers shifted)
+    line = cfg.get("statusLine")
+    for r in rewritten:                      # owner commands back to hooks/ and scripts/ (found by command: entry numbers shifted)
+        if r["event"] == "statusLine" and isinstance(line, dict) and line.get("command") == r["new"]:
+            line["command"] = r["old"]
         for entries in (cfg.get("hooks") or {}).values():
             for e in entries if isinstance(entries, list) else []:
                 for h in (e.get("hooks") or []) if isinstance(e, dict) else []:
@@ -284,17 +584,34 @@ def cmd_to_plugin(a):
     agent = os.path.abspath(a.agent)
     path = os.path.join(agent, SETTINGS)
     state_path = os.path.join(agent, STATE_DIR, STATE_FILE)
-    scripts = release_hook_scripts(a.release)
     if os.path.exists(path):
         cfg = load(path)
         before = open(path, "rb").read()
     else:
         cfg, before = {}, None
     new = copy.deepcopy(cfg)
-    rewritten = move_owner_hooks(new, scripts, agent)
+    try:
+        local = load(os.path.join(agent, ".claude", "settings.local.json"))
+    except (OSError, ValueError, SystemExit):       # none, or one Claude Code can't read either
+        local = {}
+    rewritten, stuck = move_owner_hooks(new, local, agent, a.release)
+    if stuck:
+        ways = []
+        if any(SAYS not in s for s in stuck):
+            ways.append("Make a folder my-hooks in your agent folder, move the named files into it together with every helper file they "
+                        "use, and write the new place in the settings file and in any script that names them. Copy Talos's own files "
+                        "(their names start with _talos_) there too, never move them. Then test each check by having it refuse something once.")
+        if any(SAYS in s for s in stuck):
+            ways.append("Where a command only says the word hooks or scripts, reword the command.")
+        raise SystemExit("plugin-move: stopped, nothing was changed. The update moves your own files out of hooks/ and scripts/, and these "
+                         "might stop working without a word: %s. %s Then run the update again. Your agent can do this for you."
+                         % ("; ".join(stuck), " ".join(ways)))
+    removed = drop_retired_hooks(new, a.release)
     prev = with_plugin_keys(new, a.kit_home)
+    if a.check:                                             # the migration asks first, then copies the owner's files, then writes
+        return
     if before is not None and new == cfg:
-        print("plugin-move: settings.json already names the plugin and has no owner hooks to move; unchanged")
+        print("plugin-move: settings.json already names the plugin and has no owner commands to move; unchanged")
         return
     name = save_last_good(agent)
     if name:
@@ -314,10 +631,13 @@ def cmd_to_plugin(a):
         write_atomic(state_path, (json.dumps({
             "v": 1, "migration": a.migration, "settings_existed": before is not None,
             "original_sha256": sha(before) if before is not None else None, "after_sha256": sha(after),
-            "removed_hooks": [], "rewritten_hooks": rewritten, "previous": prev}, indent=2) + "\n").encode("utf-8"))
+            "removed_hooks": removed, "rewritten_hooks": rewritten, "previous": prev}, indent=2) + "\n").encode("utf-8"))
     write_atomic(path, after, os.stat(path).st_mode & 0o777 if before is not None else None)
-    print("plugin-move: settings.json: moved %d owner hook command%s to custom/hooks, added the %s marketplace and enabled %s" % (
+    print("plugin-move: settings.json: moved %d owner command%s to custom/, added the %s marketplace and enabled %s" % (
         len(rewritten), "" if len(rewritten) == 1 else "s", MARKETPLACE, PLUGIN_KEY))
+    for r in removed:
+        for h in r["value"]["hooks"] if r["whole"] else r["value"]:
+            print("plugin-move: settings.json: %s: Talos's own %s hook is out: this release no longer has it" % (r["event"], _kit_script(h)))
 
 
 def cmd_from_plugin(a):
@@ -358,6 +678,14 @@ def cmd_from_plugin(a):
 
 
 # --------------------------------------------------------------------------- reconcile: each release's hook list (R2-6)
+# Matchers an earlier kit gave a hook that has another one now: a hook still under one of these is moved, not registered a second time.
+OLD_MATCHERS = {
+    ("PreToolUse", "pre-tool-guard.py"): {"Bash"},
+    ("Notification", "notification-relay.py"): {"idle_prompt|elicitation_dialog"},
+    ("PostToolUse", "channel-debt.py"): {"mcp__plugin_telegram_telegram__reply|mcp__plugin_imessage_imessage__reply|mcp__talos-app__reply|Bash",
+                                         "mcp__plugin_imessage_imessage__reply|mcp__talos-app__reply|Bash"},
+    ("PostToolUse", "hands-free.py"): {"mcp__plugin_telegram_telegram__reply|mcp__plugin_imessage_imessage__reply|mcp__talos-app__reply"},
+}
 KIT_HOOK = re.compile(r"\$\{?CLAUDE_PROJECT_DIR\}?\"?/hooks/([A-Za-z0-9_.-]+\.(?:py|sh))")
 
 
@@ -367,14 +695,18 @@ def _kit_script(hook):
     return m.group(1) if m else None
 
 
-def flat_hooks(hooks):
-    """[(key, entry, index, hook)] for every hook command that runs a kit script; key = (event, matcher, script, nth)."""
+def flat_hooks(hooks, ref=None):
+    """[(key, entry, index, hook)] for every hook command that runs a kit script; key = (event, matcher, script, nth). With `ref`
+    (hook_ref_re): only the commands that name such a script in another spelling than the kit's own (~/agent/hooks/x)."""
     out, seen = [], {}
     for event, entries in (hooks.items() if isinstance(hooks, dict) else []):
         for entry in entries if isinstance(entries, list) else []:
             hl = entry.get("hooks") if isinstance(entry, dict) else None
             for i, h in enumerate(hl if isinstance(hl, list) else []):
                 script = _kit_script(h)
+                if ref:
+                    names = [m.group("name") for m in ref.finditer(str(h.get("command")))] if script is None and isinstance(h, dict) else []
+                    script = next((n[len("hooks/"):] for n in names if n.startswith("hooks/")), None)
                 if script is None:
                     continue
                 base = (event, entry.get("matcher"), script)
@@ -384,7 +716,15 @@ def flat_hooks(hooks):
     return out
 
 
-def reconcile_hooks(cfg, old_hooks, new_hooks):
+def shipped_by_kit(hook):
+    """True when the hook's (or status line's) command is exactly one an earlier kit shipped, so not the owner's own."""
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "_settings_old_commands.json"), encoding="utf-8") as fh:
+        d = json.load(fh)
+    cmd = hook.get("command", "")
+    return cmd in d["hooks"] + d["statusLine"] or hashlib.sha256(cmd.encode("utf-8", "surrogatepass")).hexdigest() in d["hooks_sha256"]
+
+
+def reconcile_hooks(cfg, old_hooks, new_hooks, agent=None):
     """Make the kit's hook entries in cfg match `new_hooks` (the release's template), three-way against `old_hooks` (the release
     the agent ran until now). Only hook commands that run a kit script ($CLAUDE_PROJECT_DIR/hooks/<name>) are ever touched.
       * in the new list, not in the file:    added, unless the old list had it (the owner removed it: stays removed)
@@ -392,31 +732,81 @@ def reconcile_hooks(cfg, old_hooks, new_hooks):
       * in both, file still equals the old:  command replaced by the new one (renamed, new flags)
       * in both, file differs from the old:  the owner edited it: kept, reported
       * in the old list, not in the new:     removed, unless the file differs from the old one (the owner edited it: kept)
+    `old_hooks` None: the old release is not known, so nobody can tell a hook the owner removed from one they never had: every missing one is
+    added. One that is there as an earlier kit shipped it gets today's command and matcher. One whose command or matcher may be the owner's
+    stays as it is and is named; if it is under another matcher, today's is added only for the tools it does not cover, so none runs twice.
+    Replacing a command changes `command` only: the owner's other fields (a timeout) stay, and those that can switch the hook off for some
+    calls (`async`, `if`) are named. With `agent`, a hook written with another path to the same script counts as there, too.
     Returns the report lines; cfg is changed in place."""
-    lines, touched = [], set()
+    lines, touched, unknown = [], set(), old_hooks is None
     old = {k: h for k, _, _, h in flat_hooks(old_hooks)}
     new_flat = flat_hooks(new_hooks)
     new = {k: h for k, _, _, h in new_flat}
     have = {k: (e, i, h) for k, e, i, h in flat_hooks(cfg.get("hooks"))}
+    respelled = {k: (e, i, h) for k, e, i, h in flat_hooks(cfg.get("hooks"), hook_ref_re(agent))} if agent else {}
+    if unknown:
+        have = {**respelled, **have}
     hooks = cfg.get("hooks")
     if not isinstance(hooks, dict):
         hooks = cfg["hooks"] = {}
     for key, tentry, _, th in new_flat:
         event, matcher, script, _ = key
+        said, moved, theirs, left = "added", {}, [], matcher
+        for k2, (e2, i2, h2) in have.items() if unknown and key not in have else ():       # the same hook, under another matcher
+            if (k2[0], k2[2]) != (event, script) or k2 in new:
+                continue
+            if k2[1] in (None, "", "*"):        # the owner has it run for everything: never narrowed
+                key = k2
+            elif k2[1] in OLD_MATCHERS.get((event, script), ()) and (h2.get("command") == th.get("command") or shipped_by_kit(h2)):
+                e2["hooks"][i2] = None
+                touched.add(event)
+                said, moved = "moved to this release's matcher", h2
+            else:                               # stays: today's is added only for the tools it does not cover
+                theirs.append(str(k2[1]))
+                left = "|".join(t for t in (left or "").split("|") if t and t not in str(k2[1]).split("|"))
+        # what to do about an entry that stays and may be an older kit's
+        fix = ("For today's, delete that entry from .claude/settings.json and the version= line from .talos-version, then run "
+               "talos update")
+        mine = have[key][2] if key in have else moved
+        extra = ", ".join(sorted(f for f in mine if f not in ("command", "timeout") and mine[f] != th.get(f)))
+        if unknown and extra:
+            lines.append("reconcile: %s %s: your entry also sets %s, which is kept, so this hook may not stop what it should. %s"
+                         % (event, script, extra, fix))
         if key in have:
             entry, i, cur = have[key]
-            if cur == th:
+            if cur == th or unknown and cur.get("command") == th.get("command"):
                 continue
             if key in old and cur == old[key]:
                 entry["hooks"][i] = copy.deepcopy(th)
                 lines.append("reconcile: %s %s: updated to this release's command" % (event, script))
+            elif unknown and shipped_by_kit(cur):
+                entry["hooks"][i] = dict(cur, command=th["command"])
+                lines.append("reconcile: %s %s: updated to this release's command" % (event, script))
+            elif unknown:
+                lines.append("reconcile: %s %s: left as it is. Talos can't tell if this command is an older one of its own or your "
+                             "change. %s" % (event, script, fix))
             else:
                 lines.append("reconcile: %s %s: kept your edit (this release's command differs)" % (event, script))
         elif key in old:
-            lines.append("reconcile: %s %s: kept your removal (not put back)" % (event, script))
+            there = [str(k[1]) for d in (have, respelled) for k in d if (k[0], k[2]) == (event, script) and not (d is have and k in new)]
+            if there:
+                lines.append("reconcile: %s %s: kept as you have it (under %s)" % (event, script, ", ".join(there)))
+            else:
+                lines.append("reconcile: %s %s: kept your removal (not put back)" % (event, script))
         else:
+            if theirs:
+                lines.append("reconcile: %s %s: your entry under %s is left as it is (an older one of Talos's, or your change). %s"
+                             % (event, script, ", ".join(theirs), fix))
+                if matcher in (None, "", "*"):  # today's runs for everything, theirs for a part: twice there is better than never elsewhere
+                    left = matcher
+                elif not left:
+                    continue
+                else:
+                    said = "added for %s only" % left
             ne = {k: copy.deepcopy(v) for k, v in tentry.items() if k != "hooks"}
-            ne["hooks"] = [copy.deepcopy(th)]
+            if theirs and left != matcher:
+                ne["matcher"] = left
+            ne["hooks"] = [dict(copy.deepcopy(th), **{k: v for k, v in moved.items() if k != "command"})]
             lst = hooks.setdefault(event, [])
             if not isinstance(lst, list):
                 lines.append("reconcile: %s is not a list in settings.json; %s was not added" % (event, script))
@@ -428,7 +818,7 @@ def reconcile_hooks(cfg, old_hooks, new_hooks):
                     at = next(n for n, e in enumerate(lst) if e is have[k2][0])
                     break
             lst.insert(at, ne)
-            lines.append("reconcile: %s %s: added" % (event, script))
+            lines.append("reconcile: %s %s: %s" % (event, script, said))
     for key, oh in old.items():
         if key in new or key not in have:
             continue
@@ -482,7 +872,9 @@ def cmd_reconcile(a):
     new_hooks, bad = template_hooks_of(a.new_release)
     if bad:
         raise SystemExit("plugin-settings: the new release has %s; nothing was changed" % bad)
-    old_hooks, _ = template_hooks_of(a.old_release)
+    old_hooks, bad = template_hooks_of(a.old_release)
+    if bad:         # not on this Mac, or its list cannot be read: not known, which is not the same as "it had none"
+        old_hooks = None
     if not os.path.exists(path):
         print("reconcile: there is no settings.json in %s; nothing to reconcile" % agent)
         return
@@ -494,7 +886,10 @@ def cmd_reconcile(a):
     if not isinstance(cfg, dict):
         raise SystemExit("plugin-settings: %s is not a JSON object; it was left alone" % path)
     new = copy.deepcopy(cfg)
-    lines = reconcile_hooks(new, old_hooks, new_hooks)
+    lines = reconcile_hooks(new, old_hooks, new_hooks, agent)
+    if cfg.get("disableAllHooks"):
+        lines.append("reconcile: your settings.json has disableAllHooks, so none of Talos's safety checks run in this folder. To turn them "
+                     "on, delete that line from .claude/settings.json")
     # on a Talos distro an older entry naming the home vendor is moved to root's kit (root's policy blocks any other path)
     mk = (new.get("extraKnownMarketplaces") or {}).get(MARKETPLACE)
     if rooted() and mk is not None and mk != _rooted.market_entry():
@@ -543,6 +938,7 @@ def main():
     ap.add_argument("--old-release")
     ap.add_argument("--new-release")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--check", action="store_true")
     ap.add_argument("--release")
     ap.add_argument("--kit-home")
     ap.add_argument("--migration", default="manual")

@@ -169,10 +169,11 @@ struct AutoUpdaterCheckNowTests {
     let (seen, tweak) = Self.recorder()
     let u = r.updater(hooks: tweak)
     u.tick()
-    guard case .failed(let line, let log) = u.status else { Issue.record("not failed: \(u.status) \(seen.get())"); return }
-    #expect(line == "Talos couldn't update to 1.5.0: the download is not the file the release names. It's still on 1.4.0.")
+    guard case .failed(let line, let log, let cause) = u.status else { Issue.record("not failed: \(u.status) \(seen.get())"); return }
+    #expect(line == "Talos couldn't update to 1.5.0: the update couldn't be verified, so Talos didn't use it. It's still on 1.4.0.")
     #expect(log.hasSuffix("/audit.log"), "where the details are")
-    #expect(u.status.words.detail.contains(log))
+    #expect(cause == AutoUpdate.cause(.sha256))
+    #expect(u.status.words.detail == line && u.status.words.more?.contains(log) == true, "the log and the cause are behind Details")
   }
 
   @Test func aFeedThatCannotBeReachedIsSaidNotSkipped() throws {

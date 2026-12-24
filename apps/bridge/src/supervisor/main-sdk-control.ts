@@ -150,14 +150,16 @@ export function mainResultLine(
   if (r.api_error_status === 529 || /overload/.test(errors)) return MAIN_SDK_ERROR_LINE.servers
   if (reason === 'blocking_limit' || reason === 'prompt_too_long' || /prompt too long|context window/.test(errors))
     return MAIN_SDK_ERROR_LINE.too_big
-  if (reason === 'budget_exhausted') return 'The main agent stopped because the turn reached its token budget.'
-  if (reason === 'malformed_tool_use_exhausted') return 'The main agent stopped after repeated invalid tool calls.'
+  if (reason === 'budget_exhausted')
+    return 'The main agent stopped: it used up its tokens for one turn. Send a message to carry on.'
+  if (reason === 'malformed_tool_use_exhausted')
+    return 'The main agent stopped: it kept getting a step wrong. Send a message to carry on.'
   if (reason === 'structured_output_retry_exhausted')
-    return 'The main agent could not produce the requested response format.'
+    return "The main agent couldn't put its answer in the form that was asked for."
   if (reason === 'tool_deferred_unavailable')
-    return 'The main agent stopped because a tool it was waiting for is unavailable.'
+    return 'The main agent stopped: what it needed to finish a step is gone. Send a message to carry on.'
   if (reason === 'image_error') return MAIN_SDK_ERROR_LINE.image
-  if (reason === 'turn_setup_failed') return 'The main agent could not start the turn.'
+  if (reason === 'turn_setup_failed') return "The main agent couldn't get started on this. Send a message to carry on."
   if (reason === 'rapid_refill_breaker') return MAIN_SDK_ERROR_LINE.too_big
   if (r.subtype !== 'success' || r.is_error || reason === 'api_error' || reason === 'model_error')
     return MAIN_SDK_ERROR_LINE.other('unknown')

@@ -3,10 +3,12 @@
 // loads them itself, and Talos cannot take a line out of the owner's own file, so the start is refused instead); (2) the SDK's own
 // account report must say a paid claude.ai login (the probe's v6 rule, proven on the owner's Max login, which the SDK names "Claude
 // Ultra"). Also here: the older-claude warning, which never refuses a start.
+
 import { lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { basename, dirname, join, resolve } from 'node:path'
 import { smallText } from '../fsutil.ts'
+import { say, TRAY } from '../owner-words.ts'
 import { sessionSettingsFolders } from '../worker/project-settings.ts'
 
 /** Shown to the owner when a loaded settings file would bill per token (the names are the setting's, never its value). */
@@ -213,19 +215,38 @@ export type AccountProblemCode =
   | 'not a paid plan'
 
 const SUBSCRIPTION = 'Talos runs on a Claude Pro or Max subscription.'
+const LOGIN = 'run `claude auth login`'
 
-/** One plain sentence per refusal code: why Talos will not start and what to do. The code stays for audit lines; the owner reads this. */
-const ACCOUNT_SENTENCES: Record<AccountProblemCode, string> = {
-  'no account report': `${SUBSCRIPTION} Talos could not read which Claude account this computer is using, so it won't start. Make sure \`claude\` runs here, then sign in with \`claude auth login\`.`,
-  'not a first-party login': `${SUBSCRIPTION} This computer's Claude is using another provider or a custom endpoint, so Talos won't start. Remove the provider setting (for example CLAUDE_CODE_USE_BEDROCK, CLAUDE_CODE_USE_VERTEX or ANTHROPIC_BASE_URL), then sign in with \`claude auth login\`.`,
-  'an API key is in use': `${SUBSCRIPTION} This computer's Claude is using an API key, so Talos won't start. Remove ANTHROPIC_API_KEY (or the apiKeyHelper setting), then sign in with \`claude auth login\`.`,
-  'not signed in': `${SUBSCRIPTION} This computer's Claude is not signed in yet, so Talos won't start. Sign in to Claude with your Pro or Max account using \`claude auth login\`.`,
-  'not the claude.ai login': `${SUBSCRIPTION} This computer's Claude is signed in some other way than a claude.ai account, so Talos won't start. Remove ANTHROPIC_AUTH_TOKEN and any other token setting, then sign in with \`claude auth login\`.`,
-  'not a paid plan': `${SUBSCRIPTION} This computer's Claude is on a free or API plan, so Talos won't start. Sign in with a Pro or Max account using \`claude auth login\`.`,
+/** How the owner signs in on this computer, inside a sentence. `menu` false: the Mac app's Sign in to Claude… would do nothing here. */
+export const signInWay = (menu = true): string =>
+  say({
+    mac: menu ? 'choose Sign in to Claude… in the Talos menu on your Mac' : `${LOGIN} in Terminal on your Mac`,
+    linux: `${LOGIN} on this computer`,
+    windows: `${TRAY} on the PC and choose Sign in to Claude…`,
+  })
+
+/** For a signed-in account without the plan: the app starts no new sign-in then, so only the command does. */
+const otherAccount = (): string => {
+  const get = 'Get Claude Pro or Max for this account'
+  return say({
+    mac: `${get}, or sign in with an account that has it: ${LOGIN} in Terminal. Then try again.`,
+    linux: `${get}, or sign in with an account that has it: ${LOGIN} on this computer. Then try again.`,
+    windows: `${get}, then try again.`,
+  })
 }
 
+/** One plain sentence per refusal code: why Talos will not start and what to do. The code stays for audit lines; the owner reads this. */
+const accountSentences = (): Record<AccountProblemCode, string> => ({
+  'no account report': `${SUBSCRIPTION} Talos could not read which Claude account this computer is using, so it won't start. Try again. If that does not help, ${signInWay()}.`,
+  'not a first-party login': `${SUBSCRIPTION} This computer's Claude is using another provider or a custom endpoint, so Talos won't start. Remove the provider setting (for example CLAUDE_CODE_USE_BEDROCK, CLAUDE_CODE_USE_VERTEX or ANTHROPIC_BASE_URL), then try again.`,
+  'an API key is in use': `${SUBSCRIPTION} This computer's Claude is using an API key, so Talos won't start. Remove ANTHROPIC_API_KEY (or the apiKeyHelper setting), then try again.`,
+  'not signed in': `${SUBSCRIPTION} This computer's Claude is not signed in yet, so Talos won't start. To sign in with your Pro or Max account, ${signInWay()}.`,
+  'not the claude.ai login': `${SUBSCRIPTION} This computer's Claude is signed in some other way than a claude.ai account, so Talos won't start. Remove ANTHROPIC_AUTH_TOKEN and any other token setting, then ${signInWay()}.`,
+  'not a paid plan': `${SUBSCRIPTION} This computer's Claude is on a free or API plan, so Talos won't start. ${otherAccount()}`,
+})
+
 /** The owner's sentence for a refusal code. */
-export const accountSentence = (code: AccountProblemCode): string => ACCOUNT_SENTENCES[code]
+export const accountSentence = (code: AccountProblemCode): string => accountSentences()[code]
 
 /** `accountProblem` as the owner's sentence, or null when the account is fine. */
 export function accountProblemSentence(account: unknown, o: { fileToken?: boolean } = {}): string | null {

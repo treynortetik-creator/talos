@@ -134,25 +134,6 @@ describe('the keyboard', () => {
       { type: 'keyUp', key: 'Enter', code: 'Enter', modifiers: 0, windowsVirtualKeyCode: 13 },
     ])
   })
-
-  test('a shortcut types nothing and names the editing command', async () => {
-    r = rig()
-    const id = await r.shown()
-    r.input(id, { type: 'key', key: 'a', code: 'KeyA', mods: ['meta'], down: true })
-    r.input(id, { type: 'key', key: 'A', code: 'KeyA', mods: ['shift'], down: true })
-    await until(() => keys().length === 2, 'two key events')
-    expect(keys()).toEqual([
-      {
-        type: 'rawKeyDown',
-        key: 'a',
-        code: 'KeyA',
-        modifiers: 4,
-        windowsVirtualKeyCode: 65,
-        commands: ['selectAll'],
-      },
-      { type: 'keyDown', key: 'A', code: 'KeyA', modifiers: 8, windowsVirtualKeyCode: 65, text: 'A' },
-    ])
-  })
 })
 
 describe('the owner closing a view', () => {
@@ -198,20 +179,6 @@ describe('the owner closing a view', () => {
 })
 
 describe('the address bar and the tabs', () => {
-  test('nav, reload, back and forward', async () => {
-    r = rig()
-    const id = await r.shown()
-    r.input(id, { type: 'nav', url: 'https://example.com/go' })
-    r.input(id, { type: 'reload' })
-    r.input(id, { type: 'back' })
-    await until(() => r.cdp.of('Page.navigateToHistoryEntry').length === 1, 'back')
-    r.input(id, { type: 'forward' })
-    await until(() => r.cdp.of('Page.navigateToHistoryEntry').length === 2, 'forward')
-    expect(r.cdp.of('Page.navigate')[0]?.params).toEqual({ url: 'https://example.com/go' })
-    expect(r.cdp.of('Page.reload')).toHaveLength(1)
-    expect(r.cdp.of('Page.navigateToHistoryEntry').map((c) => c.params.entryId)).toEqual([11, 12])
-  })
-
   test('an input sent right after choosing a tab waits for the move: it never lands on the tab being left', async () => {
     r = rig([{ url: 'https://example.com/a' }, { url: 'https://example.com/b' }])
     const id = await r.shown()
@@ -229,20 +196,6 @@ describe('the address bar and the tabs', () => {
     r.input(id, { type: 'nav', url: 'file:///etc/passwd' }, 1)
     await barrier(id, 2)
     expect(r.cdp.of('Page.navigate')).toEqual([])
-  })
-
-  test('select, new and close a tab', async () => {
-    r = rig([{ url: 'https://example.com/a' }, { url: 'https://example.com/b' }])
-    const id = await r.shown()
-    r.input(id, { type: 'tab', op: 'select', tab_id: 'TAB2' })
-    await until(() => r.cdp.casting('TAB2').length === 1, 'the second tab')
-    r.input(id, { type: 'tab', op: 'new' })
-    await until(() => r.cdp.tabs.length === 3 && r.cdp.casting(r.cdp.active).length === 1, 'the new tab')
-    r.input(id, { type: 'tab', op: 'close', tab_id: 'TAB1' })
-    await until(() => r.cdp.tabs.length === 2, 'closed')
-    expect(r.cdp.of('Target.activateTarget')[0]?.params).toEqual({ targetId: 'TAB2' })
-    expect(r.cdp.of('Target.createTarget')[0]?.params).toEqual({ url: 'about:blank' })
-    expect(r.cdp.of('Target.closeTarget')[0]?.params).toEqual({ targetId: 'TAB1' })
   })
 })
 

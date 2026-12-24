@@ -1,0 +1,151 @@
+// What Talos itself sees in a call, put on the permission card the moment it is made (protocol permission-seen.ts): every finding of
+// the floor for a command, and for a file tool whether it writes a start-up, sign-in or agent file, also through a link.
+import { isAbsolute, normalize, resolve } from 'node:path'
+import {
+  AGENT_FILE_FIND,
+  BLIND_FIND,
+  type CardSeenT,
+  controlFileFinds,
+  ordinaryCommand,
+  ordinaryFile,
+  PATH_MAX,
+  programFile,
+  RUNS_FIND,
+  runnableFile,
+  TOO_LONG_FIND,
+} from '@talos-app/protocol'
+import type { BridgeContext } from '../context.ts'
+import { commandFolders, commandLeads, isFolder, type Leads, landsAt, leads } from './call-places.ts'
+import { permissionFindings } from './explain-floor.ts'
+import { explainRequestOf, findingsOf } from './explainer.ts'
+import { resolvedPath } from './frontmatter-risk.ts'
+
+const WRITERS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit'])
+const READERS = new Set(['Read', 'Grep', 'Glob'])
+/** A call whose reading failed is never a call with nothing to say. */
+const NOT_READ = 'could not be read by Talos'
+
+const inside = (file: string, dir: string): boolean =>
+  `${file.toLowerCase()}/`.startsWith(`${dir.toLowerCase().replace(/\/+$/, '')}/`)
+
+const READS_AWAY = 'reads a different file, because a name here is a shortcut to another place'
+const WRITES_AWAY = 'writes to a different file, because a name here is a shortcut to another place'
+
+/** Whether a path names a file the app would call everyday; the home folder may be behind a link itself. */
+const everyday = (userHome: string) => (f: string) =>
+  ordinaryFile(f) || programFile(f, userHome) !== null || programFile(f, landsAt(userHome) ?? userHome) !== null
+
+const agentFile = (file: string, agentDirs: readonly string[]): boolean =>
+  agentDirs.some((d) => inside(file, d) || inside(file, resolvedPath(d)))
+
+/** Whether writing there is something a write would warn of. A folder itself is no file: what goes into it is asked by name. */
+const warnsAsTarget = (userHome: string, agentDirs: readonly string[]) => (to: string) =>
+  controlFileFinds(to, 'writes').length > 0 ||
+  runnableFile(to) ||
+  agentFile(to, agentDirs) ||
+  (!isFolder(to) && !everyday(userHome)(to))
+
+/** A folder of keys and sign-ins: every name in it is one of them, however plain it reads. */
+const KEY_FOLDER =
+  /\/(?:\.(?:ssh|aws|gnupg|kube|docker|azure|password-store|config\/(?:gh|gcloud))|Library\/Keychains)(?:\/|$)/i
+const inKeys = (folder: string | undefined): boolean => {
+  if (folder === undefined) return false
+  const at = landsAt(folder)
+  return at === undefined || KEY_FOLDER.test(at)
+}
+
+function writeFinds(input: unknown, cwd: string | undefined, userHome: string, agentDirs: readonly string[]): string[] {
+  const i = (typeof input === 'object' && input !== null ? input : {}) as Record<string, unknown>
+  const out = new Set<string>()
+  const content = [i.content, i.new_string].find((x) => typeof x === 'string') as string | undefined
+  for (const p of [i.file_path, i.notebook_path]) {
+    if (typeof p !== 'string' || p === '') continue
+    if (p.length > PATH_MAX) {
+      out.add(TOO_LONG_FIND)
+      continue
+    }
+    const given = isAbsolute(p) ? normalize(p) : resolve(cwd ?? '/', p)
+    const lands = landsAt(given) ?? given
+    const look = (file: string) => {
+      for (const f of controlFileFinds(file, 'writes')) out.add(f)
+      if (agentFile(file, agentDirs)) out.add(AGENT_FILE_FIND)
+    }
+    for (const file of [p, given]) look(file)
+    if (runnableFile(given, content)) out.add(RUNS_FIND)
+    const named = out.size
+    look(lands)
+    if (runnableFile(lands, content)) out.add(RUNS_FIND)
+    // a name the app would call an everyday file, that ends at one it would warn of
+    const plain = everyday(userHome)
+    const found = leads(p, cwd, cwd, userHome, (to) => (plain(p) || plain(given)) && !plain(to))
+    if (found === 'unknown' || found === 'untold') out.add(BLIND_FIND)
+    // where it lands has nothing more precise to say than the name had
+    else if (found === 'away' && out.size === named) out.add(WRITES_AWAY)
+  }
+  return [...out]
+}
+
+const leadFinds = (all: readonly Leads[]): string[] => [
+  ...(all.includes('away') ? [READS_AWAY] : []),
+  ...(all.includes('writes') ? [WRITES_AWAY] : []),
+  ...(all.includes('unknown') || all.includes('untold') ? [BLIND_FIND] : []),
+]
+
+/** The folders and file a search pattern names before its first wildcard, from the folder it searches. */
+function patternStart(pattern: unknown, path: unknown): string | undefined {
+  if (typeof pattern !== 'string') return undefined
+  const parts = pattern.split('/')
+  const wild = parts.findIndex((p) => /[*?[{]/.test(p))
+  const start = (wild < 0 ? parts : parts.slice(0, wild)).join('/')
+  if (start === '') return undefined
+  return typeof path === 'string' && !/^[/~]/.test(start) ? `${path}/${start}` : start
+}
+
+/** The names a file tool reads, followed to where they lead. */
+function readFinds(tool: string, input: unknown, cwd: string | undefined, home: string): string[] {
+  const i = (typeof input === 'object' && input !== null ? input : {}) as Record<string, unknown>
+  // a search with no path goes through the agent's folder itself
+  const searched = tool === 'Grep' && cwd !== undefined ? (i.path ?? '.') : i.path
+  const names = [i.file_path, searched, tool === 'Glob' ? patternStart(i.pattern, i.path) : undefined]
+  const filter = tool === 'Glob' ? i.pattern : tool === 'Grep' ? i.glob : undefined
+  const loose = cwd === undefined && i.path === undefined && typeof filter === 'string' && !/^[/~]/.test(filter)
+  return leadFinds([
+    loose ? 'unknown' : undefined,
+    ...names.map((p) => {
+      if (typeof p !== 'string' || p.length > PATH_MAX) return undefined
+      // an everyday document's name has to end at an everyday document
+      return leads(p, cwd, cwd, home, (to) => p === i.file_path && ordinaryFile(p) && !ordinaryFile(to))
+    }),
+  ])
+}
+
+export function seenIn(tool: string, input: unknown, cwd: string | undefined, env: BridgeContext['env']): CardSeenT {
+  let finds: string[] = []
+  let folders: (string | undefined)[] = tool === 'Bash' || READERS.has(tool) || WRITERS.has(tool) ? [cwd] : []
+  const agentDirs = [env.home, ...(env.claudeConfigDir ? [env.claudeConfigDir] : [])]
+  try {
+    const json = typeof input === 'string' ? input : JSON.stringify(input ?? {})
+    if (tool === 'Bash') {
+      const command = explainRequestOf(tool, json, '').input
+      folders = commandFolders(command, cwd, env.userHome)
+      finds = [
+        ...findingsOf({ tool, input: command, cwd }, env.userHome).map((f) => f.why),
+        ...leadFinds(commandLeads(command, cwd, env.userHome, warnsAsTarget(env.userHome, agentDirs))),
+        ...(ordinaryCommand(command) ? [] : controlFileFinds(command, 'names')),
+      ]
+    } else if (tool.startsWith('mcp__')) finds = permissionFindings(tool, json).map((f) => f.why)
+    else if (READERS.has(tool)) finds = readFinds(tool, JSON.parse(json), cwd, env.userHome)
+    else if (WRITERS.has(tool)) finds = writeFinds(JSON.parse(json), cwd, env.userHome, agentDirs)
+  } catch {
+    // a preview that was cut does not parse: the app then searches its text for the same names
+    if (tool === 'Bash') finds = [NOT_READ]
+  }
+  if (folders.some(inKeys)) finds.push(BLIND_FIND)
+  return { ...(env.userHome.length <= 300 ? { home: env.userHome } : {}), finds: [...new Set(finds)].slice(0, 60) }
+}
+
+/** What a card carries beside the call: what Talos saw, and that an explanation follows when an explainer is on. */
+export const besideCall = (explains: boolean, ...call: Parameters<typeof seenIn>) => ({
+  seen: seenIn(...call),
+  ...(explains ? { explain: true } : {}),
+})

@@ -17,9 +17,11 @@ import {
 } from '@talos-app/protocol'
 import { useState } from 'react'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
+import type { Said } from '../../lib/failure.ts'
 import { placeWords, useHost } from '../../lib/hostWords.ts'
+import { FailureNote } from '../../ui/FailureNote.tsx'
 import { Button } from '../../ui/index.ts'
-import { friendlyPatchError } from '../threads/manage/useThreadPatch.ts'
+import { patchFailure } from '../threads/manage/useThreadPatch.ts'
 import { NOT_CONNECTED_LINE, useWriteBlock } from './offline.ts'
 
 export const ALWAYS_ALLOWED_TITLE = SETTINGS_PLACES.alwaysAllowed[2]
@@ -67,7 +69,7 @@ export function AlwaysAllowedSection() {
   const config = useTalos((s) => s.config)
   const block = useWriteBlock()
   const host = useHost()
-  const [err, setErr] = useState<string | null>(null)
+  const [err, setErr] = useState<Said | null>(null)
   const [busy, setBusy] = useState(false)
   if (!offered || !config) return null
   // a config without the key (an older one) reads as empty, like the schema's default
@@ -92,7 +94,7 @@ export function AlwaysAllowedSection() {
       await client.patchConfig(patch)
     } catch (e) {
       // the list follows the saved config, so it is already back where it was
-      setErr(friendlyPatchError(e))
+      setErr(patchFailure(e))
     } finally {
       setBusy(false)
     }
@@ -178,11 +180,7 @@ export function AlwaysAllowedSection() {
         <p className="m-0 text-text-2">{placeWords('Your Mac has to be online to change this.', host)}</p>
       )}
       {block === 'link' && <p className="m-0 text-text-2">{NOT_CONNECTED_LINE}</p>}
-      {err && (
-        <p role="alert" className="m-0 text-danger">
-          {err}
-        </p>
-      )}
+      {err && <FailureNote said={err} className="m-0 text-danger" />}
     </div>
   )
 }

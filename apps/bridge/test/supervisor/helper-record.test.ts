@@ -37,7 +37,7 @@ it('only the supervisor that gets the lock writes its record', () => {
   expect(takeLockRecorded(home)).toBe(true)
   const first = JSON.parse(readFileSync(join(home, HELPER_RECORD), 'utf8'))
   expect(first.pid).toBe(process.pid)
-  expect(first.commit).toMatch(/^[0-9a-f]{7}$/) // the real 7-character BRIDGE_COMMIT, never null: null would read as stale and kick a healthy helper
+  expect(first.commit).toMatch(/^[0-9a-f]{7,40}$/) // the real BRIDGE_COMMIT (7 characters, more when git needs them to tell two commits apart), never null: null would read as stale and kick a healthy helper
   expect(first.commit).toBe(BRIDGE_COMMIT ?? null)
   writeHelperRecord(home, 'd'.repeat(40), 1, 0) // stands for the running helper's record
   expect(takeLockRecorded(home)).toBe(false) // this process holds the lock already: a second supervisor is refused

@@ -125,7 +125,7 @@ final class PairingPanel: NSPanel, NSWindowDelegate {
     switch c.phase {
     case .idle, .starting:
       stack.addArrangedSubview(label(c.purpose == .phone ? OnboardingCopy.pairMaking : "Starting the sign-in\u{2026}", secondary: true))
-      stack.addArrangedSubview(row([button("Cancel", action: #selector(cancelTapped)), button("Show details", action: #selector(detailsTapped))]))
+      stack.addArrangedSubview(row([button("Cancel", action: #selector(cancelTapped))]))
     case .waiting where c.purpose == .phone:
       stack.addArrangedSubview(label(OnboardingCopy.pairHint(link: c.link ?? "") + ", or open the link on your phone.", size: 14, weight: .semibold))
       if let link = c.link, let img = QRImage.make(for: link) {
@@ -139,14 +139,13 @@ final class PairingPanel: NSPanel, NSWindowDelegate {
         let left = label(c.expiryLabel, secondary: true)
         expiryField = left
         stack.addArrangedSubview(left)
-        let l = label(link, size: 11, secondary: true)
-        l.isSelectable = true
-        stack.addArrangedSubview(l)
+        stack.addArrangedSubview(label(OnboardingCopy.pairCopyHint, secondary: true))
+        stack.addArrangedSubview(row([button(OnboardingText.signInCopyLink, action: #selector(copyLinkTapped))]))
       }
-      stack.addArrangedSubview(row([button("Cancel", action: #selector(cancelTapped)), button("Show details", action: #selector(detailsTapped))]))
+      stack.addArrangedSubview(row([button("Cancel", action: #selector(cancelTapped))]))
     case .waiting:
       stack.addArrangedSubview(label("Sent to the Talos window. Waiting for it to show four words\u{2026}"))
-      stack.addArrangedSubview(row([button("Cancel", action: #selector(cancelTapped)), button("Show details", action: #selector(detailsTapped))]))
+      stack.addArrangedSubview(row([button("Cancel", action: #selector(cancelTapped))]))
     case .confirm(let words):
       stack.addArrangedSubview(label(c.purpose == .phone ? "Check that your phone shows these words:" : "Check that the Talos window shows these words:", size: 14, weight: .semibold))
       let chips = words.map { w -> NSTextField in
@@ -168,11 +167,15 @@ final class PairingPanel: NSPanel, NSWindowDelegate {
       yes.setAccessibilityElement(false)  // an Accessibility press must not approve (the click check refuses it too)
       declineButton = no
       approveButton = yes
-      stack.addArrangedSubview(row([button("Show details", action: #selector(detailsTapped)), no, yes]))
+      stack.addArrangedSubview(row([no, yes]))
     case .blocked(let decision):
       if let m = PairingBlock.message(for: decision) {
         stack.addArrangedSubview(label(m.title, size: 14, weight: .semibold))
         stack.addArrangedSubview(label(m.body, secondary: true))
+      }
+      if decision == .claudeSignedOut {
+        stack.addArrangedSubview(row([button(MacWords.signInToClaude, action: #selector(signInTapped))]))  // the one thing that helps
+        break
       }
       let fix: NSButton
       if case .notRunning = decision, c.canStartAgent {
@@ -189,7 +192,9 @@ final class PairingPanel: NSPanel, NSWindowDelegate {
       stack.addArrangedSubview(row([button("Close", action: #selector(closeTapped))]))
     case .failed(let m):
       stack.addArrangedSubview(label(m))
-      stack.addArrangedSubview(row([button("Close", action: #selector(closeTapped)), button("Make a new code", action: #selector(newCodeTapped))]))
+      // the command's own output, only here and only when there is some
+      let details: [NSView] = c.hasDetails ? [button("Show details", action: #selector(detailsTapped))] : []
+      stack.addArrangedSubview(row(details + [button("Close", action: #selector(closeTapped)), button("Make a new code", action: #selector(newCodeTapped))]))
     }
     stack.setAccessibilityElement(false)
     contentView = stack
@@ -200,8 +205,15 @@ final class PairingPanel: NSPanel, NSWindowDelegate {
   // MARK: actions
   @objc private func approveTapped(_ sender: NSButton) { _ = controller?.approve(clickedBy: handlingEvent(), on: sender) }
   @objc private func declineTapped() { controller?.mismatch() }
+  @objc private func copyLinkTapped() {
+    if let link = controller?.link { SignInAction.copy(link) }
+  }
   @objc private func cancelTapped() { controller?.cancel() }
   @objc private func closeTapped() { controller?.closeWindow() }
+  @objc private func signInTapped() {
+    controller?.closeWindow()
+    controller?.signInToClaude?()
+  }
   @objc private func startAgentTapped() { controller?.startAgentAndRetry() }
   @objc private func newCodeTapped() { controller?.newCode() }
   @objc private func detailsTapped() { controller?.showDetails() }

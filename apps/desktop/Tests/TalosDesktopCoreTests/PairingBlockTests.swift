@@ -37,6 +37,19 @@ struct PairingBlockTests {
     #expect(failed.slept == 1)
   }
 
+  @Test func claudeNotSignedInIsWhatGetsSaidNeverThatTalosIsNotRunning() {
+    for state in [PairingBlock.AgentState.starting, .notRunning(reason: nil), .notRunning(reason: "The agent couldn't start.")] {
+      #expect(PairingBlock.decide(state.behindSignIn(true)) == .claudeSignedOut)
+      #expect(PairingBlock.decide(state.behindSignIn(false)) == PairingBlock.decide(state))
+    }
+    #expect(PairingBlock.decide(PairingBlock.AgentState.running.behindSignIn(true)) == .proceed)
+    #expect(PairingBlock.message(for: .claudeSignedOut)?.title == "Claude isn't signed in")
+    // a start pressed earlier ends at once: it will not come up by waiting
+    var slept = 0.0
+    #expect(PairingBlock.waitForRunning(poll: { .claudeSignedOut }, bound: 30, interval: 1, sleep: { slept += $0 }) == .claudeSignedOut)
+    #expect(slept == 0)
+  }
+
   // MARK: the menu and the words
 
 }

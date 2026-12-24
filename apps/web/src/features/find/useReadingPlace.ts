@@ -25,6 +25,8 @@ export function useReadingPlace(
     stick: RefObject<boolean>
     leftEnd: RefObject<boolean>
     untouched: RefObject<boolean>
+    /** The reading aloud took the thread away from its end: its place is still the end. */
+    awayForIt: () => boolean
     pinToBottom: (el: HTMLDivElement) => void
     settleAt: (el: HTMLDivElement) => void
   },
@@ -35,7 +37,7 @@ export function useReadingPlace(
     if (!el) return
     if (finding) {
       place.current =
-        view.stick.current && !view.leftEnd.current
+        (view.stick.current && !view.leftEnd.current) || view.awayForIt()
           ? 'end'
           : rowAt(el, (row) => row.getBoundingClientRect().bottom > el.getBoundingClientRect().top)
       view.untouched.current = false

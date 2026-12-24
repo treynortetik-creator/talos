@@ -22,26 +22,21 @@ import {
   PeerName,
   parsePeerMessage,
   redactForPeer,
-  threadSessionMode,
 } from '@talos-app/protocol'
 import { OWNER_AT_PREFIX } from '../agent-quiet.ts'
 import type { BridgeContext } from '../context.ts'
 import { redact } from '../redact.ts'
-import { callerLimit } from './fleet-mode.ts'
-import { activeFleetMode } from './fleet-session.ts'
+import { fleetLeadThread } from './fleet-lead.ts'
+import { callerLimit, ownFleetMode } from './fleet-mode.ts'
+import { senderFleetMode } from './fleet-session.ts'
 import { PeerLedger } from './ledger.ts'
 import { relinkLine } from './relink.ts'
 import { peerCopyState } from './secret-store.ts'
 
+export { fleetLeadThread }
+
 const SENDER_NAME = 'linked'
 const DAY_MS = 24 * 3600_000
-
-/** The thread that is the fleet lead: the first live thread with its own session that the owner marked `fleet_lead`. */
-export function fleetLeadThread(config: AgentConfigT): string | undefined {
-  return config.threads.find(
-    (t) => !t.archived && t.session_opts?.fleet_lead === true && threadSessionMode(config, t.id) === 'dedicated',
-  )?.id
-}
 
 /**
  * Where a fleet message lands: the fleet lead, else the thread the owner marked (archived or without a session of its own: Main
@@ -87,7 +82,7 @@ export type FleetSendResult = { ok: boolean; text: string; job?: string; id?: st
  */
 export async function queueFleetSend(ctx: BridgeContext, a: FleetSendArgs): Promise<FleetSendResult> {
   ctx.config.refresh()
-  const active = a.type === 'TASK' && a.thread ? await activeFleetMode(ctx, a.thread) : undefined
+  const own = a.type === 'TASK' && a.thread ? await senderFleetMode(ctx, a.thread) : undefined
   const no = (text: string): FleetSendResult => ({ ok: false, text })
   ctx.config.refresh()
   const config = ctx.config.config
@@ -109,6 +104,7 @@ export async function queueFleetSend(ctx: BridgeContext, a: FleetSendArgs): Prom
   let replyTo: string | undefined
   let chain = 0
   let fromTask = false
+  let limit: FleetModeT | undefined
   let open: NonNullable<Parameters<PeerLedger['queue']>[3]>
   const now = ctx.clock.now()
   const id = newPeerMessageId()
@@ -117,6 +113,21 @@ export async function queueFleetSend(ctx: BridgeContext, a: FleetSendArgs): Prom
       return no(
         'Not sent: task is only for a RESULT or BLOCK that answers a job. For more work on an earlier job, send the TASK without task and name that job in its text; it gets a job id of its own.',
       )
+    // a mode that cannot be read is never guessed at, so nothing is recorded or sent
+    const policy = ownFleetMode(ctx)
+    if (!policy) {
+      ctx.log.warn('fleet TASK not sent', { unread: 'launch policy' })
+      return no(
+        "Not sent: Talos couldn't read how your main agent is set to start, so it can't tell the other machine what this job may do. Tell the owner.",
+      )
+    }
+    if (!own?.mode) {
+      ctx.log.warn('fleet TASK not sent', { unread: 'session mode', step: own?.missed })
+      return no(
+        "Not sent: Talos couldn't tell which permission mode this session runs in. Try again in a moment; if it stays like this, tell the owner.",
+      )
+    }
+    limit = callerLimit(policy, own.mode, a.modeLimit)
     // A TASK sent while working on a fleet message carries that message's chain plus one: the latest one that reached this thread
     // since the owner last spoke in it. One past FLEET_CHAIN_MAX is refused, so an A to B to A loop stops.
     const ownerAt = Number(ctx.store.kvGet(`${OWNER_AT_PREFIX}${a.thread}`))
@@ -175,7 +186,7 @@ export async function queueFleetSend(ctx: BridgeContext, a: FleetSendArgs): Prom
     kind: PEER_KIND_FLEET,
     job,
     // the caller's mode limit rides with the TASK only; the receiver can only narrow it (fleet-mode.ts)
-    ...(a.type === 'TASK' ? { mode_limit: callerLimit(ctx, active, a.modeLimit) } : {}),
+    ...(limit ? { mode_limit: limit } : {}),
   })
   if (!parsed.success) return no(`Not sent: ${parsed.error.issues[0]?.message ?? 'the message is not valid'}.`)
 

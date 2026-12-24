@@ -100,16 +100,6 @@ export function alwaysToolRuleWords(r: SessionRuleT): string {
 export const alwaysToolScopeWords = (scope: string, threadName?: string): string =>
   scope === MAIN_SCOPE ? 'the main agent' : (threadName ?? scope)
 
-/** The rules in one phrase ("run `git status`", "run `a`, run `b` and use Read on `/x`"). */
-export function alwaysToolListWords(rules: readonly SessionRuleT[]): string {
-  const each = rules.map(alwaysToolRuleWords)
-  return each.length > 1 ? `${each.slice(0, -1).join(', ')} and ${each[each.length - 1]}` : (each[0] ?? '')
-}
-
-/** The Always allow button's words on a card: "Always allow: run `git status` in General". */
-export const alwaysToolButtonWords = (rules: readonly SessionRuleT[], scopeName: string): string =>
-  `Always allow: ${alwaysToolListWords(rules)} in ${scopeName}`
-
 // ---- broad rules: offered, with a plain warning (the owner's rule: capability over safety; warn, never refuse) ----------------------
 
 const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'fish', 'csh', 'tcsh'])

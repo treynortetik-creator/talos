@@ -165,7 +165,10 @@ final class StatusCoordinator: ObservableObject {
       let sdk = SdkMenu.snapshot(threads: SdkMenu.configThreads(cfgData), workers: SdkWorkers.read(talosHome: home), bridge: h)
       await MainActor.run {
         self.setIfChanged(\.sdk, to: sdk)
+        // The agent just lost the Talos server: ask the server now, so the menu does not say "connected" for up to a minute (#1899).
+        let justCut = h == .relayDown && self.bridge == .healthy
         self.bridge = h
+        if justCut { self.pollRelay() }
         self.helperStopped = stopped
         self.helperStuck = stuck
         if let m = self.model, m.mainOnSdk { _ = self.sdkDownFor(running: m.sdkMainRunningNow) }

@@ -1,5 +1,6 @@
 import BridgeGuard
 import Foundation
+import TalosPushCore
 import TalosRelayCore
 import WebKit
 
@@ -52,16 +53,28 @@ struct RelayRuntime {
     var allowBuildTime: Bool
     /// False for the in-memory DEBUG stub, whose list is empty again on every launch: a sweep against it would delete real stores.
     var sweeps = true
-    /// Runs when a different relay is saved: whatever the old relay's page left in the shared Keychain (the share token) goes,
-    /// so the extension never acts against the new relay with the old relay's proof. The notification keys and grant are per
-    /// pairing (`NativeKeyStore`, named by `RelayProfile.keyId`), so they are not cleared here: they stay with their own pairing.
+    /// Runs when a different relay is saved: a share token that names no pairing goes, so the extension never acts against the new relay
+    /// with another relay's proof. The share token, notification keys and grant of a pairing are named by `RelayProfile.keyId`, so they
+    /// are not cleared here: they stay with their own pairing.
     var onSwitch: () -> Void = RelayRuntime.clearRelayBoundNativeState
-    /// Deletes one pairing's notification keys and grant, by key id (the relay was removed or replaced).
-    var clearKeys: (String) -> Void = { _ = NativeKeyStore.clearAll(keyId: $0) }
+    /// Deletes one pairing's notification keys, grant, share token and opened words on the lock screen, by key id (the relay was removed or
+    /// replaced). Its Lock Screen box ends at once and its mark goes too.
+    var clearKeys: (String) -> Void = {
+        _ = NativeKeyStore.clearAll(keyId: $0)
+        try? KeychainTokenStore.clear(keyId: $0)
+        TalosPushCenter.removeWords(ofKeyId: $0)
+        if #available(iOS 17.2, *) { let id = $0; Task { await FollowCleanup.forget(keyId: id) } }
+    }
     /// Deletes the notification keys the single-relay builds made. They are never adopted: a relay the owner has left may know them.
     var clearLegacyKeys: () -> Void = NativeKeyStore.clearLegacy
-    /// Deletes the keys of every pairing not in the set (the sweep at launch).
-    var pruneKeys: (Set<String>) -> Void = { NativeKeyStore.removeKeys(exceptKeyIds: $0) }
+    /// Deletes the keys and share token of every pairing not in the set (the sweep at launch).
+    var pruneKeys: (Set<String>) -> Void = {
+        NativeKeyStore.removeKeys(exceptKeyIds: $0)
+        KeychainTokenStore.removeTokens(exceptKeyIds: $0)
+        if #available(iOS 17.2, *) { let kept = $0; Task { await FollowCleanup.forgetAll(exceptKeyIds: kept) } }
+    }
+    /// Gives the one share token older builds kept to the pairing it came from.
+    var adoptShareToken: (String) -> Void = KeychainTokenStore.adoptUnnamed
     /// Holds the data stores whose removal failed (a web view still used them), so a later launch tries again.
     var defaults: UserDefaults = .standard
     private static let pendingKey = "talos.relay.pendingStoreRemovals"
@@ -71,8 +84,15 @@ struct RelayRuntime {
         nonmutating set { defaults.set(newValue.map(\.uuidString), forKey: Self.pendingKey) }
     }
 
+    /// The pairings a notification can be from. nil when the list cannot be read.
+    func pairings() -> PushCore.Pairings? {
+        guard let store = store() else { return PushCore.Pairings(keyIds: []) }
+        guard let profiles = try? store.list() else { return nil }
+        return PushCore.Pairings(keyIds: profiles.map(\.keyId))
+    }
+
     static func clearRelayBoundNativeState() {
-        try? KeychainTokenStore.clear()
+        try? KeychainTokenStore.clear(keyId: nil)
     }
 
     static var live: RelayRuntime {
@@ -95,20 +115,30 @@ struct RelayRuntime {
         ActiveRelay.resolve(store: store(), buildTimeURL: buildTimeURL, allowBuildTime: allowBuildTime)
     }
 
-    /// Saves a scanned relay and makes it active. A different relay (or the first pairing) clears the share token first-hand: it
-    /// came from another relay's page. The notification keys of the profile that was active go when it left the list, and also
-    /// when the new profile has another relay id or another origin (even if it somehow kept the same key id): a relay chooses its own
-    /// id, so a hostile one can claim an earlier relay's, and the new pairing must never reach the old one's keys or grant. A new
-    /// scan has a new key id (the phone mints it), so its keys are new either way. Nothing is cleared when the save fails.
+    /// The stored pairings saving this one would replace, for the owner to read first. Throws when it may not be saved
+    /// (`RelayStore.replaced(by:)`).
+    func replaced(by pending: PendingRelay) throws -> [RelayProfile] { try store()?.replaced(by: pending.profile) ?? [] }
+
+    /// Saves a scanned relay beside the others and makes it active. The keys and share token of every pairing that left the list go (the
+    /// same relay scanned again), and so do those of one whose address changed: the new pairing must never reach the old one's keys or
+    /// grant. A new scan has a new key id (the phone mints it), so its keys are new either way. The other pairings keep theirs, and a
+    /// relay that only claims another's id is refused. Nothing is cleared when the save fails.
     func save(_ pending: PendingRelay) throws {
         guard let store = store() else { throw RelayRuntimeError.noStore }
-        let before = try? store.active()
+        let before = (try? store.list()) ?? []
+        let old = try? store.active()
         try AddRelayFlow.save(pending, in: store)
-        if before?.id != pending.profile.id || before?.origin != pending.profile.origin { onSwitch() }
-        if let old = before {
-            let stillListed = ((try? store.list()) ?? []).contains { $0.keyId == old.keyId }
-            if old.id != pending.profile.id || old.origin != pending.profile.origin || !stillListed { clearKeys(old.keyId) }
-        }
+        if old?.id != pending.profile.id || old?.origin != pending.profile.origin { onSwitch() }
+        // An unreadable list is not proof that a pairing left it: the sweep at the next launch looks again.
+        guard let after = try? store.list() else { return }
+        for p in before where !after.contains(where: { $0.keyId == p.keyId && $0.origin == p.origin && $0.id == p.id }) { clearKeys(p.keyId) }
+    }
+
+    /// Makes another stored relay the active one. Every pairing keeps its keys, share token and data store. False (and nothing changes)
+    /// when `id` is not in the list.
+    func activate(id: String) throws -> Bool {
+        guard let store = store() else { throw RelayRuntimeError.noStore }
+        return try store.setActive(id)
     }
 
     /// Run at launch: keys from the single-relay builds are deleted, and so are the keys of any pairing no stored profile owns (a
@@ -117,6 +147,8 @@ struct RelayRuntime {
         guard sweeps else { return }
         clearLegacyKeys()
         guard let profiles = try? store()?.list() else { return }
+        // Those builds held one relay and cleared the token when it changed, so with one relay in the list the token is that relay's.
+        if profiles.count == 1 { adoptShareToken(profiles[0].keyId) }
         pruneKeys(Set(profiles.map(\.keyId)))
     }
 

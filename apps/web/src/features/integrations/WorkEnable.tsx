@@ -79,7 +79,7 @@ export function WorkEnableDialog({
               <span className="block">
                 {gate.retention === 'passthrough'
                   ? 'Passthrough: nothing is kept online once it reaches your Mac. Until then your Talos server keeps it, up to 7 days.'
-                  : `Buffered: your Talos server keeps events for up to ${days} until your Mac collects them.`}
+                  : `Buffered: your Talos server keeps these events for ${days}, also after your Mac has them. One you snooze can stay longer.`}
               </span>
             </>
           ) : (

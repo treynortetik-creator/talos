@@ -3,6 +3,7 @@
 // or Inbox). No card: it is a config.patch like any thread setting, under the cost note. Off by default. The first one turned on
 // on a config that never wrote the switch writes it on, and turns back to shared any thread left dedicated from before (shown
 // off here): the same change the bridge makes (writeSwitchOnFirstUse), sent here too for a Mac with an older bridge.
+
 import {
   DEFAULT_IDLE_PARK_MIN,
   effectiveSessionOpts,
@@ -13,13 +14,17 @@ import {
 import { useId, useState } from 'react'
 import { useTalos } from '../../lib/client.ts'
 import { placeWords, useHost } from '../../lib/hostWords.ts'
+import { FailureNote } from '../../ui/FailureNote.tsx'
 import { Button, Input, Switch } from '../../ui/index.ts'
+import { ShowDetails } from '../../ui/ShowDetails.tsx'
 import { useThreadPatch } from '../threads/manage/useThreadPatch.ts'
 import { useAgentName } from '../threads/useThreads.ts'
 import { FolderField } from './FolderField.tsx'
+import { folderName } from './folders.ts'
 import {
   type ControlOutcome,
   canRestartFailed,
+  missingFolder,
   useThreadSessionsController,
   useThreadSessionView,
   workerLine,
@@ -89,6 +94,11 @@ export function OwnSession({ thread }: { thread: ThreadT }) {
               ? `${placeWords("Your Mac isn't running thread agents right now, so", host)} ${agent} answers.`
               : workerLine(w, host, agent)}
           </p>
+          {!view.unsupported && missingFolder(w) && (
+            <ShowDetails>
+              <code>{missingFolder(w)}</code>
+            </ShowDetails>
+          )}
           {!view.unsupported && (
             <div className="flex flex-wrap gap-1 pt-2">
               {live && (
@@ -116,11 +126,7 @@ export function OwnSession({ thread }: { thread: ThreadT }) {
           {placeWords(outcome.text, host)}
         </p>
       )}
-      {err && (
-        <p role="alert" className="m-0 pt-1 text-xs text-danger">
-          {err}
-        </p>
-      )}
+      {err && <FailureNote said={err} className="m-0 pt-1 text-xs text-danger" />}
     </div>
   )
 }
@@ -181,9 +187,14 @@ function SessionOptions({ thread, locked, apply }: { thread: ThreadT; locked: bo
   return (
     <div className="mt-2 flex flex-col gap-2" data-testid="own-session-options">
       {cwdFrom && eff?.cwd && (
-        <p className="m-0 text-xs text-text-2">
-          Folder: {eff.cwd} (from {cwdFrom}) until you choose one.
-        </p>
+        <div>
+          <p className="m-0 text-xs text-text-2">
+            Using the "{folderName(eff.cwd)}" folder, same as {cwdFrom}, until you choose one.
+          </p>
+          <ShowDetails>
+            <code>{eff.cwd}</code>
+          </ShowDetails>
+        </div>
       )}
       <FolderField
         id={ids.cwd}

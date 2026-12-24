@@ -24,6 +24,8 @@ export type Pending = {
   armed?: ResultWatch
   /** Set on a channel card a hook's id was attached to (route H2): tool + input. A second request with that key ends the watch (see `seen`). */
   carriedKey?: string
+  /** The card may say it can be asked again when its time runs out (see HookRequest.ask_again). */
+  askAgain?: true
   /** An SDK card's ack (see HookRequest.ack): an allow marks the card done only when this says the ask took it. */
   ack?: () => Promise<boolean>
   /** Tells the supervisor this hook card is over (hook-card-file.ts). */
@@ -62,6 +64,8 @@ export type HookRequest = {
   note?: string
   /** With `sdk`: the SDK asked that the prompt not open on approve (no notification Approve, Deny first, no session choice). */
   default_no?: true
+  /** With `sdk`: a normal tool call of the thread's own agent, the one kind that can be made again after its card ran out. */
+  ask_again?: true
   /** With `sdk`: settles once the runner says whether the ask took an allow (`perm_ack`); false: no longer waiting. */
   ack?: () => Promise<boolean>
 }
@@ -79,6 +83,8 @@ export type HookDecision = {
   session?: true
   /** With `session`: the hash the owner signed, which the hook compares with its own stored rules. */
   session_hash?: string
+  /** With `none` and `timeout`, for a call that can be made again: the card that ran out, so the agent knows which call the owner's "Ask again" means. */
+  card_id?: CardT['id']
 }
 
 export type PreCheck =
@@ -112,3 +118,18 @@ export const HOOK_BACKSTOP_LEAD_MS = 10
 export const HOOK_ENDED_UNANSWERED = new Set(['hook_gone', 'timeout', 'send_failed'])
 /** The tools whose allow rules name a path: with the extra lock on they are allowed once only. */
 export const PATH_EDIT_TOOLS: ReadonlySet<string> = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
+
+/**
+ * A preview in one comparable form. Whitespace runs become ONE space (never nothing: `rm -rf a b` is not `rm -rf ab`). A preview
+ * that is JSON is re-serialised first, so the relay's spacing between keys and values does not matter; one that is not (cut, or
+ * reshaped) stays as text and so matches nothing.
+ */
+export const normPreview = (s: string): string => {
+  let t = s
+  try {
+    t = JSON.stringify(JSON.parse(s))
+  } catch {
+    // not JSON: compared as text
+  }
+  return t.replace(/\s+/g, ' ').trim()
+}

@@ -1,17 +1,14 @@
 // The plain explanation on a permission card: the card shows at once, the sentence fills in later, a mismatch makes Deny the main
-// button and Allow read "Allow anyway", and a failed or silent explainer says "Couldn't explain this one". The explanation is an
-// EXTRA sentence, never instead of the call: the start of the call and its end ("Ends with:", when the box does not hold all of it) are always on the card's face,
-// with Allow, never inside a closed disclosure (jsdom does not hide a closed <details>, so each test looks at the element's ancestors).
-// Allow does not wait for the explanation. Only the whole body is behind Details.
+// button and Allow read "Allow anyway", and a failed or silent explainer says that Talos can't tell. The exact call is behind Details,
+// whole, whatever the explanation says. Allow does not wait for the explanation.
 
 import {
   composePermissionCard,
   EXPLAIN_FAILED_TEXT,
   EXPLAIN_GIVE_UP_MS,
   type PermissionExplainT,
-  permissionHiddenWarning,
 } from '@talos-app/protocol'
-import { screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { armed } from '../helpers/arm.ts'
@@ -19,8 +16,9 @@ import { installAlwaysVisible } from '../helpers/intersection.ts'
 import { LiveCard, renderWith, setup } from './helpers.tsx'
 
 const CMD = 'rm -rf build/ ~/Downloads/*'
-const make = (explain: boolean, ageMs = 1000, over: { input_preview?: string; repeated?: boolean } = {}) =>
-  composePermissionCard({
+const make = (explain: boolean, ageMs = 1000, over: { input_preview?: string } = {}) => ({
+  seen: { finds: [] },
+  ...composePermissionCard({
     request: {
       request_id: 'abcde',
       tool_name: 'Bash',
@@ -32,8 +30,8 @@ const make = (explain: boolean, ageMs = 1000, over: { input_preview?: string; re
     now: Date.now() - ageMs,
     client_version: '2.1.312',
     ...(explain ? { explain: true } : {}),
-    ...(over.repeated ? { repeated: true } : {}),
-  })
+  }),
+})
 
 /** The card as the store holds it once the explanation arrived. */
 const withExplain = (explain: PermissionExplainT, ageMs = 1000, over = {}) => ({ ...make(true, ageMs, over), explain })
@@ -58,37 +56,32 @@ beforeEach(() => {
 })
 afterEach(() => restoreIO())
 
-/** On the card's face: present, and not a descendant of a <details> that is closed (a closed one hides it in a browser). */
-const onFace = (id: string) => {
-  const el = screen.getByTestId(id)
-  expect(el.closest('details:not([open])'), `${id} sits inside a closed <details>`).toBeNull()
-  return el
-}
-const callOnFace = () => {
-  // the whole call is in the box, so it is not printed a second time under it (issue 2374)
-  expect(onFace('permission-preview').textContent).toBe(JSON.stringify({ command: CMD }))
-  expect(screen.queryByTestId('permission-tail')).toBeNull()
+/** The call is not on the face; Details opens it in place, whole. */
+const callInDetails = () => {
+  expect(screen.queryByTestId('permission-call')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Details' }))
+  expect(screen.getByTestId('permission-call').textContent).toBe(CMD)
 }
 const LONG = `echo ${'a'.repeat(300)}; ${CMD}`
 
+/** A command Talos recognises, so the explanation may say it. */
+const PLAIN = { input_preview: 'df -h' }
 const show = (c: ReturnType<typeof withExplain>) => renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
 
 describe('waiting for the explanation', () => {
-  it('shows the card at once with the call on the face and no claim yet', () => {
-    show(withExplain({ status: 'pending' }))
-    expect(screen.getByTestId('permission-explain-waiting').textContent).toContain('Reading the command')
-    callOnFace()
-    expect(document.querySelector('details')).toBeNull()
+  it('shows the card at once, with no claim yet', () => {
+    show(withExplain({ status: 'pending' }, 1000, PLAIN))
+    expect(screen.getByTestId('permission-explain-waiting').textContent).toContain('Working out what this does')
     expect(screen.queryByTestId('permission-explain-chip')).toBeNull()
     expect(screen.getByRole('button', { name: 'Deny' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Allow' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /^Allow/ })).toBeTruthy()
   })
 
   it('Allow does not wait for the explanation: one tap sends the allow while it is still coming', async () => {
     const c = withExplain({ status: 'pending' })
     const client = setup({ cards: [c] })
     renderWith(<LiveCard id={c.id} />, client)
-    await userEvent.click(armed(screen.getByRole('button', { name: 'Allow' })))
+    await userEvent.click(armed(screen.getByRole('button', { name: /^Allow/ })))
     await waitFor(() =>
       expect(client.sent.some((f) => f.type === 'card.resolve' && f.action === 'primary' && f.card_id === c.id)).toBe(
         true,
@@ -96,32 +89,23 @@ describe('waiting for the explanation', () => {
     )
   })
 
-  it('Deny works while it is still waiting', async () => {
-    const c = withExplain({ status: 'pending' })
-    const client = setup({ cards: [c] })
-    renderWith(<LiveCard id={c.id} />, client)
-    await userEvent.click(armed(screen.getByRole('button', { name: 'Deny' })))
-    // the resolve is signed before it is sent, so it lands a moment after the click
-    await waitFor(() => expect(client.sent.some((f) => f.type === 'card.resolve')).toBe(true))
-  })
-
-  it('an explanation that never came, past the give-up time, reads as failed, with the call on the face', () => {
+  it('an explanation that never came, past the give-up time, reads as failed', () => {
     show(withExplain({ status: 'pending' }, EXPLAIN_GIVE_UP_MS + 1000))
     expect(screen.getByTestId('permission-explain-failed').textContent).toBe(EXPLAIN_FAILED_TEXT)
-    callOnFace()
+    callInDetails()
   })
 })
 
 describe('an explanation', () => {
-  it('shows the tag chip and the sentence, and the call stays on the face; the buttons are as before', () => {
-    show(withExplain(READY))
-    expect(screen.getByTestId('permission-explain-chip').textContent).toBe('Changes files')
+  it('shows the sentence; the tag and the call are behind Details; the buttons are as before', () => {
+    show(withExplain(READY, 1000, PLAIN))
+    expect(screen.queryByTestId('permission-explain-chip')).toBeNull()
     expect(screen.getByTestId('permission-explain-sentence').textContent).toBe(
       READY.status === 'ready' ? READY.sentence : '',
     )
-    callOnFace()
-    expect(screen.getByTestId('permission-preview').textContent).toContain('Downloads')
-    expect(screen.getByRole('button', { name: 'Allow' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }))
+    expect(screen.getByTestId('permission-explain-chip').textContent).toBe('Changes files')
+    expect(screen.getByRole('button', { name: /^Allow:/ })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Deny' }).className).not.toContain('bg-accent')
   })
 
@@ -129,47 +113,63 @@ describe('an explanation', () => {
     ['still coming', { status: 'pending' }],
     ['ready', READY],
     ['failed', { status: 'failed' }],
-  ] as [string, PermissionExplainT][])('a call too long for the box keeps its end on the face (%s)', (_n, explain) => {
-    show(withExplain(explain, 1000, { input_preview: LONG }))
-    expect(onFace('permission-preview').textContent).not.toContain('Downloads')
-    expect(onFace('permission-tail').textContent).toContain('Ends with:')
-    expect(onFace('permission-tail').textContent).toContain('Downloads')
+  ] as [string, PermissionExplainT][])(
+    'a long call is whole in Details, with its end under the box (%s)',
+    (_n, explain) => {
+      show(withExplain(explain, 1000, { input_preview: LONG }))
+      fireEvent.click(screen.getByRole('button', { name: 'Details' }))
+      expect(screen.getByTestId('permission-call').textContent).toBe(LONG)
+      expect(screen.getByTestId('permission-tail').textContent).toContain('Ends with:')
+      expect(screen.getByTestId('permission-tail').textContent).toContain('Downloads')
+    },
+  )
+
+  it('beside a command Talos does not recognise it stands as not checked, and Deny comes first', () => {
+    show(withExplain(READY))
+    expect(screen.getByTestId('permission-explain-failed').textContent).toBe(EXPLAIN_FAILED_TEXT)
+    expect(screen.getByTestId('permission-unchecked').textContent).toContain('meeting notes')
+    expect(screen.getByRole('button', { name: 'Deny' }).className).toContain('bg-accent')
+    callInDetails()
   })
 
   it('the sentence is text, never markup', () => {
-    show(withExplain({ ...READY, sentence: 'Opens <img src=x onerror=alert(1)> **now**' } as PermissionExplainT))
+    show(
+      withExplain(
+        { ...READY, sentence: 'Opens <img src=x onerror=alert(1)> **now**' } as PermissionExplainT,
+        1000,
+        PLAIN,
+      ),
+    )
     expect(document.querySelector('img')).toBeNull()
     expect(screen.getByTestId('permission-explain-sentence').textContent).toContain('<img src=x')
   })
 
   it('hidden characters in the sentence are shown as markers', () => {
-    show(withExplain({ ...READY, sentence: 'Safe‮.' } as PermissionExplainT))
+    show(withExplain({ ...READY, sentence: 'Safe‮.' } as PermissionExplainT, 1000, PLAIN))
     expect(screen.getByTestId('permission-explain-sentence').textContent).toContain('U+202E')
   })
 })
 
 describe('a mismatch', () => {
-  it('chip reads "<Tag> · Doesn\'t match", Deny is the main button, Allow reads "Allow anyway" and is not', () => {
+  it('its sentence stands behind the same words, Deny is the main button, Allow reads "Allow anyway" and is not', () => {
     show(withExplain(MISMATCH))
-    expect(screen.getByTestId('permission-explain-chip').textContent).toBe("Deletes · Doesn't match")
-    expect(screen.getByTestId('permission-explain-sentence').textContent).toContain(
-      'also deletes everything in your Downloads',
+    expect(screen.getByTestId('permission-unchecked').textContent).toMatch(
+      /^An AI's reading, not confirmed by Talos: Claude says .*Downloads/,
     )
     const deny = screen.getByRole('button', { name: 'Deny' })
-    const allow = screen.getByRole('button', { name: 'Allow anyway' })
+    const allow = screen.getByRole('button', { name: /^Allow anyway/ })
     expect(deny.className).toContain('bg-accent')
     expect(allow.className).not.toContain('bg-accent')
-    expect(screen.queryByRole('button', { name: 'Allow' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Allow:/ })).toBeNull()
   })
 
-  it('Allow anyway is one tap on the face; Details opens the whole call with Allow anyway there too', async () => {
+  it('Allow anyway is one tap on the face; Details opens the whole call and changes no button', async () => {
     show(withExplain(MISMATCH))
     await userEvent.click(armed(screen.getByRole('button', { name: 'Details' })))
-    const sheet = screen.getByTestId('approval-sheet')
-    expect(within(sheet).getByTestId('permission-explain-chip').textContent).toBe("Deletes · Doesn't match")
-    expect(within(sheet).getByTestId('permission-call').textContent).toContain(CMD)
-    expect(within(sheet).getByRole('button', { name: 'Deny' }).className).toContain('bg-accent')
-    const allow = within(sheet).getByRole('button', { name: /^Allow anyway/ }) as HTMLButtonElement
+    expect(screen.getAllByTestId('permission-unchecked')).toHaveLength(1)
+    expect(screen.getByTestId('permission-call').textContent).toContain(CMD)
+    expect(screen.getByRole('button', { name: 'Deny' }).className).toContain('bg-accent')
+    const allow = screen.getByRole('button', { name: /^Allow anyway/ }) as HTMLButtonElement
     expect(allow.className).not.toContain('bg-accent')
   })
 
@@ -186,37 +186,21 @@ describe('a mismatch', () => {
 })
 
 describe('a failed explainer', () => {
-  it('says so, with the call on the face', () => {
+  it('says so, and the call is behind Details', () => {
     show(withExplain({ status: 'failed' }))
-    expect(screen.getByTestId('permission-explain-failed').textContent).toBe("Couldn't explain this one")
-    callOnFace()
+    expect(screen.getByTestId('permission-explain-failed').textContent).toBe(EXPLAIN_FAILED_TEXT)
+    callInDetails()
     expect(screen.queryByTestId('permission-explain-chip')).toBeNull()
-    expect(screen.getByRole('button', { name: 'Allow' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /^Allow anyway/ })).toBeTruthy()
   })
 })
 
-describe('the sheet shows the explanation too', () => {
-  it('a normal explanation sits above the call in the sheet', async () => {
-    show(withExplain(READY))
+describe('Details beside an explanation', () => {
+  it('holds the tag, not the sentence a second time', async () => {
+    show(withExplain(READY, 1000, PLAIN))
     await userEvent.click(armed(screen.getByRole('button', { name: 'Details' })))
-    const sheet = screen.getByTestId('approval-sheet')
-    expect(within(sheet).getByTestId('permission-explain-chip').textContent).toBe('Changes files')
-    expect(within(sheet).getByRole('button', { name: /^Allow/ }).textContent).not.toContain('anyway')
-  })
-})
-
-describe("a card with no explanation field is today's card", () => {
-  it('a deny-only card (a repeated id) keeps the whole call in view even with an explanation, and offers no Allow', () => {
-    const c = withExplain(READY, 1000, { repeated: true })
-    renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
-    expect(screen.getByTestId('permission-call')).toBeTruthy()
-    expect(screen.queryByRole('button', { name: /allow/i })).toBeNull()
-  })
-
-  it('a card with a hidden part keeps its way to Allow beside the explanation, and shows the note', () => {
-    const c = withExplain(READY, 1000, { input_preview: '{"command": "cat <<EOF ⋯ 4812 code points elided ⋯ EOF"}' })
-    renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
-    expect(screen.getByRole('button', { name: 'Allow' })).toBeTruthy()
-    expect(screen.getByRole('status').textContent).toContain(permissionHiddenWarning(['elided']))
+    const details = screen.getByTestId('permission-details')
+    expect(within(details).getByTestId('permission-explain').textContent).toBe('Changes files')
+    expect(screen.getByRole('button', { name: /^Allow/ }).textContent).not.toContain('anyway')
   })
 })

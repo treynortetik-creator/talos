@@ -19,15 +19,19 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import {
   type CardT,
+  newUlid,
   permissionCardAllowsPrimary,
   permissionHiddenReasons,
   permissionHiddenWarning,
+  WORKER_POINTER_TEXT,
 } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { pgidOf } from '../src/hub/server.ts'
 import { foldWhitespace } from '../src/permission/hook-render.ts'
 import { TOO_LONG_AGENT_CHANGE } from '../src/permission/relay.ts'
 import { HOOK_MAX_WAIT_MS } from '../src/permission/relay-types.ts'
+import { readWake } from '../src/worker/files.ts'
+import { WorkerStore } from '../src/worker/store.ts'
 import { eventually, type Harness, sleep, startHarness, waitFor } from './helpers.ts'
 
 // the waits of one test (the harness's start, an owner answer, the hook's reply) add up past bun's 5 s default
@@ -720,6 +724,52 @@ describe('the real hook script, end to end', () => {
       sibling.kill()
       await sibling.exited
     }
+  })
+
+  test('the end of a turn: a waiting message the Mac could not type a line for sends the session to read it, once, and is never lost', async () => {
+    const x = await start()
+    const store = new WorkerStore(x.bridge.ctx.store.db)
+    const now = Date.now()
+    const id = `m_${newUlid()}`
+    store.addRoute({
+      message_id: id,
+      thread_id: 'trip',
+      notification: { content: 'Book the train', meta: { message_id: id, thread_id: 'trip', trust: 'owner' } },
+      woke_at: now - 60_000,
+      deadline_at: now + 600_000,
+      cold: false,
+    } as never)
+    const until = new Date(now + 540_000).toISOString()
+    const owe = (extra: Record<string, unknown>) => {
+      const file = join(x.home, 'workers.json')
+      const all = JSON.parse(readFileSync(file, 'utf8'))
+      Object.assign(all.threads.trip, { enter_owed: undefined, ...extra })
+      writeFileSync(file, JSON.stringify(all))
+    }
+    const stop = async (nonce = NONCE) => {
+      const env = { TALOS_APP_HOME: x.home, TALOS_APP_PERM_HOOK_SOURCE: 'worker', TALOS_APP_WORKER_THREAD: 'trip' }
+      const run = runHook(
+        { ...env, TALOS_APP_WORKER_NONCE: nonce, CLAUDE_PID: String(process.pid) },
+        JSON.stringify({ hook_event_name: 'Stop', session_id: 's1', stop_hook_active: false }),
+      )
+      return (await run.out).stdout
+    }
+    const handed = join(x.home, 'workers', 'trip', 'handed')
+    // the line is typed already: the Mac hands this one over
+    owe({ pointer_owed_until: until, enter_owed: true })
+    expect(await stop()).toBe('')
+    owe({ pointer_owed_until: until, state: 'stopping' }) // a park waits for this turn to end
+    expect(await stop()).toBe('')
+    owe({ pointer_owed_until: until, state: 'busy' })
+    expect(await stop('nope-nope-nope-nope-nope')).toBe('')
+    expect(existsSync(handed)).toBe(false)
+    expect(JSON.parse(await stop())).toEqual({ decision: 'block', reason: WORKER_POINTER_TEXT })
+    expect(JSON.parse(readFileSync(handed, 'utf8'))).toEqual({ v: 1, until })
+    expect(await stop()).toBe('')
+    // still unread a minute later: the Mac is asked for a typed line after all
+    expect(readWake(x.home, 'trip')).toBeUndefined()
+    x.bridge.hub?.['turnEnds']['lookAgain']('trip', [id])
+    expect(readWake(x.home, 'trip')?.message_ids).toEqual([id])
   })
 
   test('a thread session with the wrong nonce: no card, no output, exit 0', async () => {

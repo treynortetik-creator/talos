@@ -5,9 +5,11 @@
 import { MEDIA_KEEP_CHOICES } from '@talos-app/protocol'
 import { useRef, useState } from 'react'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
+import type { Said } from '../../lib/failure.ts'
+import { FailureNote } from '../../ui/FailureNote.tsx'
 import { Button, Dialog, DialogContent, DialogDescription, DialogTitle } from '../../ui/index.ts'
 import { useHealthStatus } from '../health/useHealthStatus.ts'
-import { friendlyPatchError } from '../threads/manage/useThreadPatch.ts'
+import { patchFailure } from '../threads/manage/useThreadPatch.ts'
 import type { SectionProps } from './sections.tsx'
 
 const label = (d: number | null) => (d === null ? 'Keep forever' : d === 365 ? '1 year' : `${d} days`)
@@ -40,7 +42,7 @@ export function MediaRetentionSection({ readOnly }: SectionProps) {
   const current = config?.media_keep_days ?? null
   const [asking, setAsking] = useState<number | null>(null)
   const selectRef = useRef<HTMLSelectElement>(null)
-  const [note, setNote] = useState<string | null>(null)
+  const [note, setNote] = useState<Said | null>(null)
   // a save in flight: another choice is not accepted until it lands, or it would be silently dropped
   const [saving, setSaving] = useState(false)
   const apply = async (v: number | null) => {
@@ -49,7 +51,7 @@ export function MediaRetentionSection({ readOnly }: SectionProps) {
     try {
       await client.patchConfig({ media_keep_days: v })
     } catch (e) {
-      setNote(friendlyPatchError(e))
+      setNote(patchFailure(e))
     } finally {
       setSaving(false)
     }
@@ -94,11 +96,7 @@ export function MediaRetentionSection({ readOnly }: SectionProps) {
           Saving…
         </p>
       )}
-      {note && (
-        <p role="alert" className="m-0 text-sm text-danger">
-          {note}
-        </p>
-      )}
+      {note && <FailureNote said={note} className="m-0 text-sm text-danger" />}
       <Dialog open={asking !== null && !readOnly} onOpenChange={(o) => !o && setAsking(null)}>
         <DialogContent
           onCloseAutoFocus={(e) => {

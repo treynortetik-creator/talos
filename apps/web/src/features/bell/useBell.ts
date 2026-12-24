@@ -3,7 +3,6 @@ import { useEffect, useMemo, useRef } from 'react'
 import { announce } from '../../lib/announce.ts'
 import { SOURCE } from '../../lib/announceText.ts'
 import { useTalos } from '../../lib/client.ts'
-import { usePhoneCard } from '../cards/phoneCard.tsx'
 import { useHomeInput } from '../home/useHomeModel.ts'
 import { type Bell, buildBell, waitSince } from './lines.ts'
 import { useBellStore } from './store.ts'
@@ -13,7 +12,6 @@ export function useBell(): Bell & { now: number } {
   const config = useTalos((s) => s.config)
   const presenceMain = useTalos((s) => s.presence?.main)
   const opened = useBellStore((s) => s.opened)
-  const phone = usePhoneCard()
   const ghosts = useBellStore((s) => s.ghosts)
   const bell = useMemo(
     () =>
@@ -25,12 +23,11 @@ export function useBell(): Bell & { now: number } {
           localSnoozed,
           mainWait,
           host,
-          phone,
           opened,
           hidden: new Map(ghosts.filter((g) => g.kind === 'done').map((g) => [g.line.key, waitSince(g.line)])),
         },
       ),
-    [input, config, presenceMain, now, relayNow, localSnoozed, host, mainWait, phone, opened, ghosts],
+    [input, config, presenceMain, now, relayNow, localSnoozed, host, mainWait, opened, ghosts],
   )
   return { ...bell, now }
 }

@@ -248,10 +248,8 @@ export async function onAgentRecover(
         finish()
         return
       }
-      text =
-        outcome === 'replaced'
-          ? `Asked the supervisor to ${parsed.data} Main. This replaces your earlier request, which it had not taken yet.`
-          : `Asked the supervisor to ${parsed.data} Main.`
+      const doing = `${parsed.data === 'stop' ? 'Stopping' : 'Starting'} your main agent.`
+      text = outcome === 'replaced' ? `${doing} This replaces your earlier request.` : doing
     }
   } catch (e) {
     if (isStopping(e)) throw e

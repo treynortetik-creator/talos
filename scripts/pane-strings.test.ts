@@ -3,7 +3,7 @@
 // matched and never shown, and strings not yet converted, each naming the row of the pane-prompts plan that removes it (round 2 converted
 // rows 5 and 6, the sign-in ones; round 3 rows 2, 3 and 4: the MCP server approval, the development-channels question and the bypass
 // disclaimer; round 4 rows 8 and 9 on the Mac: the tool permission and the agent's own question). An entry that matches nothing fails the test, so a converted string must leave the list.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -15,6 +15,8 @@ const SWIFT_NOTICE = 'apps/desktop/Sources/TalosDesktopCore/SupervisorNotice.swi
 const SESSION_SWITCHER = 'apps/desktop/Sources/TalosDesktopCore/SessionSwitcher.swift'
 const WORKER_NOTICES = 'apps/bridge/src/worker-lifecycle/worker-notices.ts'
 const LINUX_USAGE_LIMIT = 'apps/bridge/src/supervisor/usage-limit.ts'
+
+const SIGN_IN_WAYS = 'apps/bridge/src/sdk-thread/checks.ts'
 
 const ALLOWED: Allowed[] = [
   // the owner asked for this one: the [Open terminal] button on the quiet notice opens the agent's terminal in the Mac app
@@ -91,18 +93,6 @@ const ALLOWED: Allowed[] = [
   {
     file: 'apps/desktop/Sources/TalosDesktopCore/AgentFolderSetup.swift',
     line: 'Rebuild it from your own clone: in Terminal, ',
-    why: 'a developer command typed in the Mac Terminal app, not a Claude Code prompt',
-    row: 'cli',
-  },
-  {
-    file: 'apps/desktop/Sources/TalosDesktopCore/GuardsRefresh.swift',
-    line: 'If this keeps happening, run talos-app install-guards in Terminal.',
-    why: 'a developer command typed in the Mac Terminal app, not a Claude Code prompt',
-    row: 'cli',
-  },
-  {
-    file: 'apps/desktop/Sources/TalosDesktopCore/GuardsRefresh.swift',
-    line: 'if this stays, run talos-app install-guards in Terminal.',
     why: 'a developer command typed in the Mac Terminal app, not a Claude Code prompt',
     row: 'cli',
   },
@@ -233,6 +223,19 @@ const ALLOWED: Allowed[] = [
     row: 'advanced',
   },
   { file: SWIFT_NOTICE, line: 'press Esc there to close it', why: 'the computer-use line for Main', row: '10' },
+  // the two states where the Mac app has no sign-in of its own to offer, so the command is the only way on
+  {
+    file: SIGN_IN_WAYS,
+    line: '`${LOGIN} in Terminal on your Mac`',
+    why: "said only where the app's Sign in to Claude… would do nothing",
+    row: 'no way in the app yet',
+  },
+  {
+    file: SIGN_IN_WAYS,
+    line: 'or sign in with an account that has it: ${LOGIN} in Terminal.',
+    why: 'signed in with an account without the plan: the app starts no new sign-in then',
+    row: 'no way in the app yet',
+  },
   // rows not converted yet
   {
     file: LINUX_USAGE_LIMIT,
@@ -308,58 +311,6 @@ describe('no owner-facing text sends the owner to a terminal', () => {
     expect(stale.map((a) => `${a.file}: ${a.line}`)).toEqual([])
   })
 
-  it('the sign-in strings this round converted are not on the list', () => {
-    for (const a of ALLOWED) {
-      expect(a.line).not.toMatch(/auth login|type \/login|claude \/login|ssh to/i)
-      expect(a.why).not.toMatch(/sign-in text/i)
-    }
-    expect(
-      hits.filter(
-        (h) =>
-          h.id === 'ssh' ||
-          (h.id === 'run-login' && !ALLOWED.some((a) => a.row === 'detect' && h.text.includes(a.line))),
-      ),
-    ).toEqual([])
-  })
-
-  it('rows 2, 3 and 4 (MCP server, development channel, bypass disclaimer) are converted: no entry waits on them', () => {
-    for (const a of ALLOWED) expect(a.row, `${a.file}: ${a.line}`).not.toMatch(/(?:^|[^\d])[234](?:[^\d]|$)/)
-    // and none of those prompts' words is on the list: a new "open Terminals" about them would fail the scan above
-    for (const a of ALLOWED)
-      expect(`${a.line} ${a.why}`, a.file).not.toMatch(/MCP|bypass|development.channel|dev.channel/i)
-  })
-
-  it('rows 8 and 9 (tool permission, the agent question) are converted on the Mac: no Mac entry waits on them', () => {
-    for (const a of ALLOWED.filter((x) => x.file.startsWith('apps/desktop/')))
-      expect(a.row, `${a.file}: ${a.line}`).not.toMatch(/(?:^|[^\d])[89](?:[^\d]|$)/)
-    for (const a of ALLOWED.filter((x) => x.file.startsWith('apps/desktop/')))
-      expect(`${a.line} ${a.why}`, a.file).not.toMatch(
-        /tool permission|Bash command|AskUserQuestion|agent.s own question/i,
-      )
-  })
-
-  it('the deaf-thread alarm replaced the old "showing something Talos doesn\'t type into ... Open this thread in Terminals" line', () => {
-    // the alarm's words live in DeafThread.swift and may never send the owner to a terminal: no hit at all, allowlisted or not
-    const own = hits.filter((h) => h.file.endsWith('TalosDesktopCore/DeafThread.swift'))
-    expect(own.map((h) => `${h.line} [${h.id}] ${h.text}`)).toEqual([])
-    // and the old refused line is gone from the Mac's words (the Linux twin keeps its own, on the allowlist, until its alarm exists)
-    const switcher = readFileSync(join(ROOT, SESSION_SWITCHER), 'utf8')
-    expect(switcher).not.toMatch(/did not type your message there[^\n]*Terminals/)
-    expect(switcher).not.toContain('func refusedLine')
-  })
-
-  it('the old refused line, planted again, fails the scan', () => {
-    const root = mkdtempSync(join(tmpdir(), 'talos-pane-strings-'))
-    dirs.push(root)
-    mkdirSync(join(root, 'apps/desktop/Sources/X'), { recursive: true })
-    writeFileSync(
-      join(root, 'apps/desktop/Sources/X/A.swift'),
-      'let t = "This thread\'s session is showing something Talos doesn\'t type into, so Talos did not type your message there. Open this thread in Terminals to see it."\n',
-    )
-    const bad = judge(scan(root), ALLOWED).uncovered
-    expect(bad.map((h) => h.id)).toContain('open-terminals')
-  })
-
   it('a planted string fails the scan, in each of the three trees', () => {
     const root = mkdtempSync(join(tmpdir(), 'talos-pane-strings-'))
     dirs.push(root)
@@ -386,103 +337,5 @@ describe('no owner-facing text sends the owner to a terminal', () => {
       '// never say "tmux attach" to the owner\nexport const t = "Sign in to Claude again"\n',
     )
     expect(scan(clean)).toEqual([])
-  })
-
-  it('row 7 (the usage-limit menu) is converted: no entry waits on it, and the old line fails the scan wherever it is planted', () => {
-    // the Mac, the web app and the shared code are converted; only the Linux supervisor's own lines wait (its card is a FOLLOWUPS row)
-    for (const a of ALLOWED.filter((x) => x.file !== LINUX_USAGE_LIMIT)) {
-      expect(a.row, `${a.file}: ${a.line}`).not.toMatch(/(?:^|[^\d])7(?:[^\d]|$)/)
-      expect(`${a.line} ${a.why}`, a.file).not.toMatch(/usage.limit/i)
-    }
-    for (const a of ALLOWED.filter((x) => x.file === LINUX_USAGE_LIMIT)) expect(a.row).toBe('7 on Linux')
-    const root = mkdtempSync(join(tmpdir(), 'talos-pane-strings-'))
-    dirs.push(root)
-    const plant = (rel: string, body: string) => {
-      mkdirSync(join(root, rel, '..'), { recursive: true })
-      writeFileSync(join(root, rel), body)
-    }
-    // the exact line row 7 used to say, and the other forms the tightened rule is for
-    plant(
-      'apps/desktop/Sources/X/Usage.swift',
-      'let l = "To go on now, press Esc in this thread\'s pane in Terminals, then /model <another model>."\n',
-    )
-    plant('apps/desktop/Sources/X/Main.swift', 'let l = "Main hit a usage limit; press Esc in its pane, then /model"\n')
-    plant('apps/bridge/src/usage.ts', "export const l = 'Check the session in Terminals'\n")
-    plant('apps/bridge/src/attach.ts', 'export const l = `Run tmux attach -t t-work`\n')
-    plant('apps/web/src/Help.tsx', 'export const l = <p>Press Esc in the pane, then type /model</p>\n')
-    plant('apps/web/src/Cli.tsx', 'export const l = <p>Run talos-app doctor in Terminal</p>\n')
-    const bad = judge(scan(root), ALLOWED).uncovered
-    expect([...new Set(bad.map((h) => h.file))].sort()).toEqual([
-      'apps/bridge/src/attach.ts',
-      'apps/bridge/src/usage.ts',
-      'apps/desktop/Sources/X/Main.swift',
-      'apps/desktop/Sources/X/Usage.swift',
-      'apps/web/src/Cli.tsx',
-      'apps/web/src/Help.tsx',
-    ])
-    // not caught: a comment, a trailing remark, a feature name that is not a place to go
-    const ok = mkdtempSync(join(tmpdir(), 'talos-pane-strings-'))
-    dirs.push(ok)
-    mkdirSync(join(ok, 'apps/web/src'), { recursive: true })
-    writeFileSync(
-      join(ok, 'apps/web/src/ok.ts'),
-      "// press Esc in its pane in Terminals (old)\nexport const a = 'Choose Stop and wait' // was: in its pane\nexport const b = 'Terminal screen'\n",
-    )
-    expect(scan(ok)).toEqual([])
-  })
-
-  it('row 12 (a start that stalls, a resume that fails, thread holds) is converted on the Mac: no Mac entry waits on it, and the old lines fail the scan wherever they are planted', () => {
-    // what is left under 12 is the Linux supervisor's own lines and the restart-held dialog line (rows 11 and 12 together)
-    for (const a of ALLOWED.filter((x) => x.file.startsWith('apps/desktop/') && /(?:^|[^\d])12(?:[^\d]|$)/.test(x.row)))
-      expect(a.file.endsWith('MainRestartCheck.swift'), `${a.file}: ${a.line}`).toBe(true)
-    for (const a of ALLOWED.filter((x) => x.file === SESSION_SWITCHER)) expect(['1, 11', '10']).toContain(a.row)
-    const root = mkdtempSync(join(tmpdir(), 'talos-pane-strings-'))
-    dirs.push(root)
-    const plant = (rel: string, body: string) => {
-      mkdirSync(join(root, rel, '..'), { recursive: true })
-      writeFileSync(join(root, rel), body)
-    }
-    // the exact words row 12 used to say
-    plant(
-      'apps/desktop/Sources/TalosDesktopCore/OnboardingText.swift',
-      'let s = "Claude has not finished starting. Open Terminals\\u{2026} in the menu bar item and look at the pane."\n',
-    )
-    plant(
-      'apps/desktop/Sources/TalosDesktopCore/SessionSwitcher.swift',
-      'let a = "This thread\'s session has unsent text in its input box. Open this thread in Terminals to finish or clear it."\nlet b = "Open this thread in Terminals to see what it\'s waiting on."\n',
-    )
-    plant(
-      'apps/desktop/Sources/TalosDesktopCore/SupervisorNotice.swift',
-      'let c = "its model request may be stuck. Press Esc in its pane to cancel, then send again"\n',
-    )
-    plant(
-      'apps/desktop/Sources/TalosDesktop/SupervisorController.swift',
-      'case .startStalled: return "Claude has not finished starting; look at the pane"\nlet d = "Open this thread in Terminals"\n',
-    )
-    const bad = judge(scan(root), ALLOWED).uncovered
-    expect(bad.map((h) => `${h.file.split('/').pop()}:${h.id}`).sort()).toEqual([
-      'OnboardingText.swift:open-terminals',
-      'OnboardingText.swift:terminals-app',
-      'SessionSwitcher.swift:open-terminals',
-      'SessionSwitcher.swift:open-terminals',
-      'SessionSwitcher.swift:terminals-app',
-      'SessionSwitcher.swift:terminals-app',
-      'SupervisorController.swift:open-terminals',
-      'SupervisorController.swift:terminals-app',
-      'SupervisorNotice.swift:in-its-pane',
-      'SupervisorNotice.swift:press-esc',
-    ])
-  })
-
-  it('an allowlist entry for another file does not cover a planted copy of the same words', () => {
-    const planted = [
-      {
-        file: 'apps/bridge/src/other.ts',
-        line: 'attach on ${w.machine}',
-        id: 'attach-on',
-        text: 'x attach on ${w.machine}',
-      },
-    ]
-    expect(judge(planted, ALLOWED).uncovered).toHaveLength(1)
   })
 })

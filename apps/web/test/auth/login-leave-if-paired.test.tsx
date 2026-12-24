@@ -50,7 +50,7 @@ describe('sign-in page when this browser is already paired', () => {
     renderLogin(read)
     await waitFor(() => expect(fetch).toHaveBeenCalled())
     await new Promise((r) => setTimeout(r, 50))
-    expect(screen.getByText('Sign in with passkey')).toBeTruthy()
+    expect(screen.getByText('Sign in')).toBeTruthy()
     expect(screen.queryByText('Home screen')).toBeNull()
   })
 
@@ -59,7 +59,7 @@ describe('sign-in page when this browser is already paired', () => {
     renderLogin(async () => ({ id: 'dev_1' }))
     await waitFor(() => expect(fetch).toHaveBeenCalled())
     await new Promise((r) => setTimeout(r, 50))
-    expect(screen.getByText('Sign in with passkey')).toBeTruthy()
+    expect(screen.getByText('Sign in')).toBeTruthy()
     expect(screen.queryByText('Home screen')).toBeNull()
   })
 })

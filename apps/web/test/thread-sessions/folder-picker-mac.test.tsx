@@ -145,7 +145,7 @@ describe('Choose… in the Mac app', () => {
     await act(async () => {
       getShell()?.bridge.receive({ type: 'folder_picked', req: picks()[0]?.req, path: `${HOME}/.claude/x` })
     })
-    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('~/.claude'))
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain("can't use that folder"))
     expect(cwdOf(c)).toBeUndefined()
   })
 })

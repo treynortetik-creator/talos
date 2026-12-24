@@ -44,6 +44,8 @@ public enum AutoUpdate {
   public static let folder = "auto-update"
   /// The owner's warning before Talos quits for an update; a message from the owner in it postpones the update.
   public static let noticeFor: Double = 120
+  /// From the notice to the install (#2070): the notice, then the last quiet looks. A slow prepare adds to it, so `noticeLine` says "about".
+  public static let noticeToInstall: Double = noticeFor + Double(quietLooks) * quietPoll
   /// After a postponement (the owner wrote, or a session got busy), the earliest the next try may start.
   public static let postponeFor: Double = 30 * 60
   /// A release that failed is not tried again for this long.
@@ -71,10 +73,9 @@ public enum AutoUpdate {
 
   // MARK: the owner's one line
 
-  /// The relay is a separate deploy: a newer bridge works with it through the features each side lists, so the update never waits
-  /// for it, and the line says so.
-  public static func updatedLine(_ version: String) -> String {
-    "Talos updated to \(oneLine(version)). The relay updates separately."
+  /// The main chat's one line after an update. `restarted`: the update restarted Main, so a task it was in the middle of was stopped (#2071).
+  public static func updatedLine(_ version: String, restarted: Bool) -> String {
+    restarted ? restartedLine(version) : "Talos updated to \(oneLine(version))."
   }
 
   /// How the apply script's warnings about agent folders begin (`folders_warn` in auto-update-apply.sh). The script puts a warning about the kit
@@ -105,13 +106,16 @@ public enum AutoUpdate {
     return hex ? String(b.prefix(7)) : String(b.prefix(24))
   }
 
-  /// The relay is on an older build than the update. Both builds are named, and so is the step the owner takes: the relay does not
-  /// follow releases by itself, and nothing waits for it. `relay`: the build the relay reports; `app`: the build the update brings.
-  public static func relayBehindLine(version: String, relay: String, app: String) -> String {
-    "The Talos server (the one your phone talks to) is on build \(shortBuild(relay)). Talos \(oneLine(version)) is build \(shortBuild(app)). "
-      + "The update works with the older Talos server, but your phone may say Talos is newer than the app until the Talos server is redeployed. "
-      + "To fix that, redeploy the Talos server in Railway (open its project, then Deployments, then Redeploy) and check again. "
-      + "Talos does not wait for the Talos server: it installs when nothing is going on, or when you press Update now."
+  /// The relay is on an older build than the update: said plainly, with who can do something about it. The relay does not follow releases by
+  /// itself, and nothing waits for it.
+  public static let relayBehindLine =
+    "Your Talos server is on an older version. Ask whoever runs your server to update it. Until then your phone may say that Talos is newer than the app. "
+      + "Talos on this Mac doesn\u{2019}t wait for it: it installs when nothing is going on, or when you press \(AboutCopy.installButton)."
+
+  /// Behind Details: both builds and the step for whoever runs the server. `relay`: the build the relay reports; `app`: the update's.
+  public static func relayBehindDetails(version: String, relay: String, app: String) -> String {
+    "The Talos server is on build \(shortBuild(relay)). Talos \(oneLine(version)) is build \(shortBuild(app)). "
+      + "To update a server in Railway, open its project, then Deployments, then Redeploy, and check again here."
   }
 
   // The lines the update window shows for a check that could not finish. Plain words; the details are in the log.
@@ -129,11 +133,11 @@ public enum AutoUpdate {
   public static let cannotRestartLine =
     "Talos can\u{2019}t update right now because your agent might not come back after a restart. Check the Talos window, then try again."
   public static func busyLine(_ version: String, old: String) -> String {
-    "Talos couldn\u{2019}t update to \(oneLine(version)): your agent was busy for 2 hours. Still on \(oneLine(old)). Try Update now again when it is idle."
+    "Talos couldn\u{2019}t update to \(oneLine(version)): your agent was busy for 2 hours. Still on \(oneLine(old)). Try again when it is idle."
   }
   /// An Update now anyway that could not save the list of the threads it would cut off: it stops before it changes anything.
   public static func interruptedListLine(_ version: String, old: String) -> String {
-    "Talos didn\u{2019}t update to \(oneLine(version)): it couldn\u{2019}t save the list of the threads it would interrupt, so it stopped before changing anything. Still on \(oneLine(old)). Try Update now again."
+    "Talos didn\u{2019}t update to \(oneLine(version)): it couldn\u{2019}t save the list of the threads it would interrupt, so it stopped before changing anything. Still on \(oneLine(old)). Try again."
   }
   /// An update failed and Talos could not check that the app and its code went back together: the record stays until Try again passes.
   public static func repairLine(_ version: String, old: String) -> String {
@@ -195,11 +199,12 @@ public enum AutoUpdate {
       + "Check the Talos window; once that is fixed, Check for Updates installs it."
   }
 
-  /// One line into each thread the update really restarted in the middle of a turn (a thread in the background helper), from the new app.
+  /// One line into each thread the update really restarted in the middle of a turn (a thread in the background helper), from the new app; the
+  /// main chat gets it too when Main was restarted (`updatedLine`).
   public static func restartedLine(_ version: String) -> String { "Updated to \(oneLine(version)), your agent restarted." }
 
   public static func noticeLine(_ version: String) -> String {
-    "Talos will update to \(oneLine(version)) in 2 minutes; send anything to postpone."
+    "Talos will update to \(oneLine(version)) in about \(Int(noticeToInstall / 60)) minutes. Your main agent restarts then. Send any message to make it wait."
   }
 
   /// Said once when the running app is a translocated copy (`isTranslocated`): no update is tried until it is moved and reopened.
@@ -214,10 +219,16 @@ public enum AutoUpdate {
     return parts.dropLast().contains { $0 == "AppTranslocation" }
   }
 
-  /// `detail` (the first files the clean check named, see `dirtyDetail`) is added only to a `.dirty` refusal.
+  /// One plain sentence (`Failure.plain`); the exact cause is `cause`. `detail` is added only to a `.noSpace` refusal (`spaceDetail`).
   public static func failedLine(_ version: String, why: Failure, old: String, detail: String? = nil) -> String {
-    let extra = (why == .dirty ? detail.map(oneLine).flatMap { $0.isEmpty ? nil : " (\($0))" } : nil) ?? ""
-    return "Talos couldn't update to \(oneLine(version)): \(why.words)\(extra). It's still on \(oneLine(old))."
+    let space = why == .noSpace ? detail.map(oneLine).flatMap { $0.isEmpty ? nil : " (\($0))" } ?? "" : ""
+    return "Talos couldn't update to \(oneLine(version)): \(why.plain)\(space). It's still on \(oneLine(old))."
+      + (why == .noSpace ? " Free up some space, then try again." : "")
+  }
+
+  /// The exact cause, for Details: the reason in full and, for a changed folder, the files the clean check named.
+  public static func cause(_ why: Failure, detail: String? = nil) -> String {
+    why.words + (detail.map(oneLine).flatMap { $0.isEmpty ? nil : " (\($0))" } ?? "")
   }
 
   /// The few file names the apply script's clean check printed on stderr ("...has changes of its own[ (or hides some)]: a, b and 2
@@ -234,12 +245,30 @@ public enum AutoUpdate {
     return t.isEmpty ? nil : String(t.prefix(120))
   }
 
-  /// Why an update did not happen, in the owner's words. The raw value is what the audit log, the apply script's result file and the
+  /// "it needs about 0.9 GB" out of install.sh's line for a disk that is too full; nil when it named no amount.
+  public static func spaceDetail(fromInstallError err: String) -> String? {
+    err.range(of: "it needs about [0-9.]+ GB", options: .regularExpression).map { String(err[$0]) }
+  }
+
+  /// Why an update did not happen. The raw value is what the audit log, the apply script's result file and the
   /// once-per-version record carry.
   public enum Failure: String, Sendable, CaseIterable {
     case signature, manifest, fetch, download, sha256, notarized = "app_check", tooOld = "too_old", dirty, checkout, deps, relay, commit
     case install, notQuit = "not_quit", identity, stopped, location, busy, unhealthy, rollbackFailed = "rollback_failed"
-    case checkoutConfig = "checkout-config", localCommits = "local-commits", olderRelease = "older-release"
+    case checkoutConfig = "checkout-config", localCommits = "local-commits", olderRelease = "older-release", noSpace = "no_space"
+    /// What the owner reads. `words` is the exact cause, for Details.
+    public var plain: String {
+      switch self {
+      case .signature, .sha256, .notarized, .identity: return "the update couldn't be verified, so Talos didn't use it"
+      case .manifest: return "the update couldn't be read"
+      case .fetch, .download: return "the download didn't finish"
+      case .dirty, .localCommits, .checkoutConfig: return "Talos's own files on this Mac were changed, so it left them alone"
+      case .checkout, .deps, .install, .olderRelease: return "it couldn't be installed"
+      case .commit: return "the new version isn't fully available yet"
+      case .relay: return "your Talos server isn't on the new version yet"
+      case .noSpace, .tooOld, .notQuit, .stopped, .location, .busy, .unhealthy, .rollbackFailed: return words
+      }
+    }
     public var words: String {
       switch self {
       case .signature: return "the release's signature did not check out"
@@ -248,6 +277,7 @@ public enum AutoUpdate {
       case .download: return "the download failed"
       case .sha256: return "the download is not the file the release names"
       case .notarized: return "the app in the release is not signed and notarized by its publisher"
+      case .noSpace: return "there isn't enough free space on this Mac"
       case .tooOld: return "this version is too old to update itself; install the new one by hand"
       case .dirty: return "the Talos code folder has changes of its own"
       case .checkout: return "the Talos code folder could not be moved to the new version"
@@ -283,6 +313,7 @@ public enum AutoUpdate {
     case 8: return .relay
     case 9: return .notarized
     case 10: return .identity
+    case 11: return .noSpace
     default: return .install
     }
   }
@@ -323,6 +354,12 @@ public enum AutoUpdate {
     /// #1872: setup had never finished when the update was prepared (Main has never come up), so the old app skipped its Main gates and the new app
     /// proves itself by being up on this version (`AutoUpdater.healthyOnNewApp`) unless Main is up. nil (an older record): as before.
     public var setup_unfinished: Bool?
+    /// Whether this update, once it went through, restarted Main (#2071). Not when setup never finished (no Main), and not when Main already
+    /// ran the release's commit (#1871); on the SDK, Main also restarts with the helper.
+    public var restartedMain: Bool {
+      if setup_unfinished == true { return false }
+      return bridge_on_target != true || (main_runtime == "sdk" && helper_on_target != true)
+    }
     public var started_at: String
     public init(
       version: String, old_version: String, checkout: String, old_ref: String, old_head: String, helper_pid: Int32, started_at: String,

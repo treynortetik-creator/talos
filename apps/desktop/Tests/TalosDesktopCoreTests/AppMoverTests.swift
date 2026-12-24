@@ -454,14 +454,12 @@ struct AppMoveOfferTests {
     #expect(AppQuitWait.pidAlive(ProcessInfo.processInfo.processIdentifier))
   }
 
-  @Test func aCopyOpenedFromApplicationsMovesWithoutAskingAndSaysSoInOneLine() {
+  @Test func aCopyOpenedFromApplicationsMovesWithoutAskingOrSayingSo() {
     let c = Calls()
     #expect(run("/Applications/Talos.app", c) == .moved("/home/alex/Applications/Talos.app"), "#1422")
     #expect(c.asked.isEmpty && c.declines == 0, "no question: the owner just dragged it there")
     #expect(c.moves == ["/Applications/Talos.app"] && c.relaunched == ["/home/alex/Applications/Talos.app"])
-    #expect(c.reports.count == 1 && c.reports[0].1 == AppMoveCopy.movedFromSystemFolder)
-    #expect(c.events == ["report", "relaunch"], "the one line is said before the relaunch (which exits)")
-    #expect(!AppMoveCopy.movedFromSystemFolder.contains("\n") && AppMoveCopy.all.contains(AppMoveCopy.movedFromSystemFolder))
+    #expect(c.reports.isEmpty && c.events == ["relaunch"], "a move that worked says nothing")
   }
 
   @Test func aSilentMoveThatIsKeptOrFailedSaysSoOnceNotOnEveryLaunch() {

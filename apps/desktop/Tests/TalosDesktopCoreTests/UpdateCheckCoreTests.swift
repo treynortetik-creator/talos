@@ -12,16 +12,26 @@ struct UpdateCheckCoreTests {
   // MARK: the window's words
 
   @Test func theRelayStateCarriesBothBuildsAndTheStepToTake() {
-    let text = UpdateStatus.relayBehind(
-      version: "0.1.5", relay: "1111111deadbeef", app: "2222222cafef00d").words.detail
+    let words = UpdateStatus.relayBehind(version: "0.1.5", relay: "1111111deadbeef", app: "2222222cafef00d").words
+    #expect(!words.detail.contains("1111111") && !words.detail.contains("Railway"), "builds and steps only behind Details: \(words.detail)")
+    #expect(words.detail.contains("Ask whoever runs your server") && words.detail.contains("doesn\u{2019}t wait for it"))
+    let text = words.more ?? ""
     #expect(text.contains("1111111"), "the relay's build")
     #expect(text.contains("2222222"), "the build of the update")
     #expect(!text.contains("deadbeef"), "short builds, 7 characters")
-    #expect(text.contains("redeploy the Talos server in Railway"))
-    #expect(text.contains("Talos does not wait for the Talos server"), "the swap never waits for it")
+    #expect(text.contains("Railway") && text.contains("Redeploy"))
     // a busy Mac as well: both reasons are on the screen
     let both = UpdateStatus.relayBehind(version: "0.1.5", relay: "1111111", app: "2222222", why: ["main running"]).words.detail
-    #expect(both.contains("redeploy the Talos server") && both.contains("also waiting for a quiet moment") && both.contains("busy"), "\(both)")
+    #expect(both.contains("Ask whoever runs your server") && both.contains("also waiting for a quiet moment") && both.contains("busy"), "\(both)")
+  }
+
+  /// #2103: the window said "Press Update now" over a button called Install.
+  @Test func theWaitingWindowNamesTheButtonItShows() {
+    let postponed = UpdateStatus.postponed(version: "0.1.5", why: AutoUpdate.postponedWhy(notHealthy: true)).words.detail
+    let relay = UpdateStatus.relayBehind(version: "0.1.5", relay: "1111111", app: "2222222").words.detail
+    for text in [postponed, relay] {
+      #expect(text.contains("ress \(AboutCopy.installButton)") && !text.contains("Update now"), "\(text)")
+    }
   }
 
   // MARK: the banner

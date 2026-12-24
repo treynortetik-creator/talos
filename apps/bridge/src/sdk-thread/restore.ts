@@ -2,6 +2,7 @@
 // leaves. Kept apart so the runner stays within its size budget; it reaches the runner only through `RestoreHost`.
 
 import type { WorkerEntryT, WorkerThread } from '@talos-app/protocol'
+import { markSaved } from './conversation-gone.ts'
 import { type GroupBounds, stopGroup } from './group.ts'
 import { owesStart } from './held-start.ts'
 import type { SdkThreadPort, StoredSdk } from './port.ts'
@@ -62,6 +63,9 @@ export async function restoreThread(h: RestoreHost, id: string, s: StoredSdk): P
     if (rec.state === 'starting') h.go(rec, 'stopping')
     h.go(rec, 'parked')
   }
+  // handed over before the mark was kept: a transcript still on disk is marked now, so that losing it later is told
+  const marked = rec.entry.turn_session
+  if (markSaved(rec, p).entry.turn_session !== marked) h.save(rec)
   if (!owesStart(rec) || p.runtime(id) !== 'sdk' || h.paid(rec)) return
   const thread = h.thread(id)
   if (thread) await h.begin(rec, thread)

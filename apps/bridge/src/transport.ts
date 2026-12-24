@@ -215,6 +215,8 @@ export class LiveTransport implements Transport {
   /** The relay's `ack{ref, seq}` for something we sent. */
   onAck(ref: string, seq: number | undefined) {
     const row = this.store.outboxGet(ref)
+    // before the row goes: a crash in between sends the frame once more, and never leaves a waiting card with no copy
+    if (row) this.keepCreate(row)
     this.store.outboxDelete(ref)
     if (seq !== undefined && row?.type === 'reply') {
       try {
@@ -227,6 +229,63 @@ export class LiveTransport implements Transport {
     if (w) {
       this.waiters.delete(ref)
       w({ seq })
+    }
+  }
+
+  /** The relay took a card.create: `resendWaitingCards` needs it, so it is kept beside the card. */
+  private keepCreate(row: { id: string; type: string; json: string }) {
+    if (row.type !== 'card.create') return
+    try {
+      this.store.keepCardFrame((JSON.parse(row.json) as { card: { id: string } }).card.id, row.json)
+    } catch (e) {
+      // the ack still counts; this card is only not sent again if the relay ever loses it
+      this.log.warn('card frame not kept', { type: row.type, id: row.id, error: (e as Error).message })
+    }
+  }
+
+  /**
+   * A permission card's explanation is kept as soon as it is queued, not when the relay takes it: it can say that the call does
+   * not match what it claims, and a card that comes back must never come back without that.
+   */
+  private keepExplain(frame: Frame) {
+    if (frame.type !== 'card.update' || !frame.explain || frame.state !== 'pending') return
+    try {
+      this.store.keepCardExplain(frame.card_id, JSON.stringify(frame))
+    } catch (e) {
+      this.log.warn('card frame not kept', { type: frame.type, id: frame.id, error: (e as Error).message })
+    }
+  }
+
+  /**
+   * After `ready`, before the outbox: sends every card that still waits for the owner once more, for a relay that was put back
+   * to an earlier backup (#2225). They are the frames the relay took, with the same ids. A relay that has them acks them and
+   * does nothing else (it keeps the ids of the Mac's frames for good), so a card whose tap is still on its way here stays
+   * answered; one that lost the card stores and shows it again. The explanation goes twice: inside the card, so the card never
+   * shows without it, and as its own update, for a backup from between the two (that relay has the card, so it ignores the
+   * card.create). Not queued: the next `ready` sends them again anyway. A card.create the relay never acked is still in the
+   * outbox and goes out from there.
+   */
+  resendWaitingCards() {
+    let cards: ReturnType<HistoryStore['waitingCardFrames']> = []
+    try {
+      cards = this.store.waitingCardFrames(this.clock.now())
+    } catch (e) {
+      // the rest of `ready` goes on; the next one tries again
+      this.log.warn('waiting cards not sent again', { error: (e as Error).message })
+    }
+    for (const c of cards) {
+      try {
+        const create = JSON.parse(c.create) as Extract<Frame, { type: 'card.create' }>
+        const update = c.explain ? (JSON.parse(c.explain) as Extract<Frame, { type: 'card.update' }>) : undefined
+        const whole = update ? { ...create, card: { ...create.card, explain: update.explain } } : create
+        // the relay hangs up on a frame that is too large, and would do so at every `ready`
+        this.sendEphemeral(frameBytes(whole) > MAX_FRAME_BYTES ? create : whole)
+        // one the relay never acked goes out with the outbox, right after this
+        if (update && !this.store.outboxGet(update.id)) this.sendEphemeral(update)
+      } catch (e) {
+        // the other cards still go
+        this.log.warn('waiting card not sent again', { id: c.id, error: (e as Error).message })
+      }
     }
   }
 
@@ -287,6 +346,7 @@ export class LiveTransport implements Transport {
     } catch (e) {
       throw new OutboxEnqueueError((e as Error).message, { cause: e })
     }
+    this.keepExplain(frame)
     if (this.client.connected) {
       const acked = new Promise<Settled>((resolve) => this.waiters.set(frame.id, resolve))
       let timer: unknown
@@ -368,12 +428,21 @@ export class LiveTransport implements Transport {
 
 export class HttpTransport implements Transport {
   readonly live = false
-  constructor(private readonly http: RelayHttp) {}
+  constructor(
+    private readonly http: RelayHttp,
+    private readonly store: Pick<HistoryStore, 'keepCardFrame'>,
+  ) {}
 
   async sendDurable(frame: Frame): Promise<DurableResult> {
     assertFrameFits(frame)
     if (!HTTP_POSTABLE.has(frame.type)) throw new Error(`${frame.type} needs a live session (TALOS_APP_BRIDGE=1)`)
     const res = await this.http.post(frame as BridgeToRelayFrame)
+    if (frame.type === 'card.create')
+      try {
+        this.store.keepCardFrame(frame.card.id, JSON.stringify(frame)) // the live bridge sends it again (resendWaitingCards)
+      } catch {
+        // the relay has the card: a failed copy must not read as a failed send
+      }
     return { state: 'acked', ...(res.ack.seq !== undefined ? { seq: res.ack.seq } : {}) }
   }
 

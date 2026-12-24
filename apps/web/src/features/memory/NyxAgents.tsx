@@ -8,6 +8,7 @@ import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
 import { getPlatform } from '../../lib/platform.ts'
 import { type NyxAgentRow, useFeature } from '../../lib/v2Client.ts'
 import { useWriteBlock } from '../settings/offline.ts'
+import { useAgentName } from '../threads/useThreads.ts'
 import { ownSignInUrl } from './NyxSearch.tsx'
 import { NYX_TEXT } from './nyxText.ts'
 
@@ -17,9 +18,10 @@ export type AgentRow = { id: string; name: string }
 export function agentRows(
   threads: ReadonlyArray<{ id: string; name: string; kind: string; archived?: boolean }>,
   defaultThread: string | undefined,
+  agent: string,
 ): AgentRow[] {
   return [
-    { id: 'main', name: NYX_TEXT.mainAgent },
+    { id: 'main', name: agent },
     ...threads
       .filter((t) => !t.archived && t.kind !== 'system' && t.id !== defaultThread)
       .map((t) => ({ id: t.id, name: t.name })),
@@ -42,12 +44,14 @@ function useIntro(listed: boolean): string {
   return macThere ? NYX_TEXT.agentsOldMac : NYX_TEXT.agentsIntro
 }
 
-const known = (state: string | undefined) => (state && state in NYX_TEXT.agentState ? state : 'unavailable')
+const known = (state: string | undefined) =>
+  state && (state === 'uses_main' || state in NYX_TEXT.agentState) ? state : 'unavailable'
 
 export function NyxAgents({ saved }: { saved: string }) {
   const threads = useTalos((s) => s.threads)
   const defaultThread = useTalos((s) => s.config?.default_thread)
   const client = useTalosClient()
+  const agent = useAgentName()
   const listed = useFeature(NYX_AGENTS_FEATURE) === 'on' && client.nyxRead !== undefined
   const introText = useIntro(listed)
   const heading = useId()
@@ -113,7 +117,7 @@ export function NyxAgents({ saved }: { saved: string }) {
         </a>
       )}
       <ul className="m-0 flex list-none flex-col p-0">
-        {agentRows(threads, defaultThread).map((a) => {
+        {agentRows(threads, defaultThread, agent).map((a) => {
           const row = rows.get(a.id)
           const state = listed ? known(row?.state ?? 'off') : 'unavailable'
           const why = id(a.id)
@@ -136,7 +140,7 @@ export function NyxAgents({ saved }: { saved: string }) {
                 <span className="flex min-w-0 flex-1 flex-col py-1">
                   <span className="min-w-0 truncate">{a.name}</span>
                   <span id={why} className={state === 'failed' ? 'text-sm text-danger' : 'text-sm text-text-2'}>
-                    {NYX_TEXT.agentState[state]}
+                    {state === 'uses_main' ? NYX_TEXT.usesMain(agent) : NYX_TEXT.agentState[state]}
                     {text && `: ${text}`}
                   </span>
                 </span>

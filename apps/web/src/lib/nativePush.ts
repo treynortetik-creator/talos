@@ -295,7 +295,9 @@ export function clearNativeDelivered(tags: readonly string[], scope: unknown = g
   try {
     const p = plugin(scope) as { clearDelivered?: Method } | null
     if (!nativePushAvailable(scope) || !p?.clearDelivered || tags.length === 0) return
-    void Promise.resolve(p.clearDelivered({ tags: tags.slice(0, 50) })).catch(() => {})
+    // the shell reads at most 50 tags a call (PushCore.maxClearTags)
+    for (let i = 0; i < tags.length; i += 50)
+      void Promise.resolve(p.clearDelivered({ tags: tags.slice(i, i + 50) })).catch(() => {})
   } catch {
     /* a native call must never break the page */
   }

@@ -4,20 +4,23 @@ import SwiftUI
 import TalosDesktopCore
 
 /// The setup screens' look, from the approved mock: cream grounds, ink text, one orange, done-green, Cinzel headings, Inter body.
+/// The dark values are the Talos window's own (apps/web/src/theme/tokens.css), for Mac settings; the setup window itself stays cream.
 @MainActor
 enum OB {
-  static let cream = Color(hex: 0xF3E6CF)
-  static let paper = Color(hex: 0xFBF4E6)
-  static let ink = Color(hex: 0x141110)
-  static let muted = Color(hex: 0x5A4A3C)
-  static let line = Color(hex: 0xD3BF9C)
+  static let cream = Color(light: 0xF3E6CF, dark: 0x141110)
+  static let paper = Color(light: 0xFBF4E6, dark: 0x1C1815)
+  static let ink = Color(light: 0x141110, dark: 0xF3E6CF)
+  /// Words on the orange, which is the same in both looks.
+  static let onAccent = Color(hex: 0x141110)
+  static let muted = Color(light: 0x5A4A3C, dark: 0xB8A68E)
+  static let line = Color(light: 0xD3BF9C, dark: 0x3A3128)
   static let accent = Color(hex: 0xD9692B)
-  static let done = Color(hex: 0x2E6A3A)
-  static let track = Color(hex: 0xE8D6B6)
-  static let link = Color(hex: 0x9A3F12)
+  static let done = Color(light: 0x2E6A3A, dark: 0x6CC08E)
+  static let track = Color(light: 0xE8D6B6, dark: 0x3A3128)
+  static let link = Color(light: 0x9A3F12, dark: 0xD9692B)
   static let dot = Color(hex: 0xC9B38F)
   static let paused = Color(hex: 0xB8A68E)
-  static let danger = Color(hex: 0xA3241A)
+  static let danger = Color(light: 0xA3241A, dark: 0xFF6B5E)
   static let width: CGFloat = 760
   static let height: CGFloat = 560
   static let helloSize = CGSize(width: 960, height: 640)
@@ -31,6 +34,14 @@ enum OB {
 extension Color {
   init(hex: UInt32) {
     self.init(.sRGB, red: Double((hex >> 16) & 255) / 255, green: Double((hex >> 8) & 255) / 255, blue: Double(hex & 255) / 255, opacity: 1)
+  }
+
+  /// One colour for the light look and one for the dark look; it changes by itself with the window it is drawn in.
+  init(light: UInt32, dark: UInt32) {
+    self.init(
+      nsColor: NSColor(name: nil) { look in
+        NSColor(Color(hex: look.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light))
+      })
   }
 }
 
@@ -98,7 +109,7 @@ struct PillStyle: ButtonStyle {
     let lit = kind == .primary && enabled
     configuration.label
       .font(OB.body(size, kind == .outline ? .medium : .semibold))
-      .foregroundStyle(lit ? OB.ink : (kind == .outline ? OB.ink : OB.muted))
+      .foregroundStyle(lit ? OB.onAccent : (kind == .outline ? OB.ink : OB.muted))
       .padding(.horizontal, padding)
       .frame(minHeight: height)
       .background { if kind == .outline { OutlineCapsule(color: OB.line) } else { Capsule().fill(lit ? OB.accent : OB.track) } }
@@ -112,6 +123,12 @@ struct LinkStyle: ButtonStyle {
     configuration.label.font(OB.body(14)).foregroundStyle(OB.link).underline().frame(minHeight: 44).contentShape(Rectangle())
       .opacity(configuration.isPressed ? 0.7 : 1)
   }
+}
+
+/// A setup screen's heading: too long for its line, it goes on to a second one. Without the fixed height a full screen squeezed it back
+/// to one line that ended in dots ("Welcome to Tal...").
+@MainActor func setupHeading(_ text: String, size: CGFloat = 30) -> some View {
+  Text(text).font(OB.heading(size)).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
 }
 
 /// The mock's frame: a 40 pt title strip, the three-step bar when the screen has one, the content, and the footer.

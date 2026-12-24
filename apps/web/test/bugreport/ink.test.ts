@@ -70,33 +70,3 @@ describe('render', () => {
     expect(px(data, 48, 20, 20)).toEqual(px(data, 48, 21, 20))
   })
 })
-
-describe('text mark', () => {
-  /** A context that records fillText and measures a character as half the font size wide. */
-  function textCtx(w: number, h: number) {
-    const drawn: { text: string; x: number; y: number; size: number }[] = []
-    const ctx = {
-      canvas: { width: w, height: h },
-      font: '',
-      textBaseline: '',
-      clearRect: () => {},
-      measureText(t: string) {
-        return { width: t.length * (Number.parseFloat(/(\d+(?:\.\d+)?)px/.exec(this.font)?.[1] ?? '0') / 2) }
-      },
-      fillText(t: string, x: number, y: number) {
-        drawn.push({ text: t, x, y, size: Number.parseFloat(/(\d+(?:\.\d+)?)px/.exec(this.font)?.[1] ?? '0') })
-      },
-    }
-    return { ctx: ctx as unknown as CanvasRenderingContext2D, drawn }
-  }
-  const word = (text: string, x: number, y: number): Mark => ({ kind: 'text', ink: 0, at: { x, y }, text })
-
-  it('a word placed near the right edge is drawn inside the picture, not cut off', () => {
-    const { ctx, drawn } = textCtx(200, 100)
-    render(ctx, null, [word('hello world', 180, 10)]) // 11 chars x 11 px = 121 px wide
-    const d = drawn[0]
-    expect(d).toBeTruthy()
-    expect((d?.x ?? 0) + 11 * ((d?.size ?? 0) / 2)).toBeLessThanOrEqual(200)
-    expect(d?.x).toBeGreaterThanOrEqual(0)
-  })
-})

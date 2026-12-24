@@ -88,7 +88,7 @@ test('the owner sends a signed first message on the private Mac socket and reads
       headers: { authorization: `Bearer ${token}` },
       ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}),
     })
-  expect(await (await request('/')).text()).toContain('Message Main')
+  expect(await (await request('/')).text()).toContain('Message Talos')
   const key = await createDeviceKey()
   const frame = await signOwnerFrame(
     {

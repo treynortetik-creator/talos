@@ -202,6 +202,7 @@ export function createBlockedWatch(c: SocketCtx): BlockedWatch {
 
   async function check() {
     checkedAt = c.now()
+    const known = answer() !== false
     let ok = await httpsWorks()
     if (ok === null) return
     if (ok && httpsSince === null) httpsSince = c.now()
@@ -221,6 +222,7 @@ export function createBlockedWatch(c: SocketCtx): BlockedWatch {
     } else if (ok && answer() === false && hanging()) setBlocked('maybe')
     if (!ok && answer() !== false) return schedule(CHECK_EVERY_MS) // one miss: the next question decides, so it comes soon
     const mine = run
+    if (ok && answer() !== false) c.goOverHttps(!known)
     if (answer() !== 'yes') dialAhead()
     if (run !== mine) return // that dial found the device offline
     const eager = answer() !== 'yes' && (httpsSince !== null || c.now() - since < EAGER_FOR_MS)

@@ -10,6 +10,7 @@ import { useTalos } from '../../lib/client.ts'
 import { useHostWords } from '../../lib/hostWords.ts'
 import { Button } from '../../ui/index.ts'
 import { NOT_CONNECTED_LINE, useAgentRestartable, useWriteBlock } from '../settings/offline.ts'
+import { useAgentName } from '../threads/useThreads.ts'
 import { recoverOfflineText, useAgentRestart } from './agentRestart.ts'
 
 export function AgentRecover() {
@@ -17,6 +18,7 @@ export function AgentRecover() {
   const restartable = useAgentRestartable()
   const mainControl = useTalos((s) => s.presence.features?.includes(MAIN_CONTROL_FEATURE))
   const words = useHostWords()
+  const agent = useAgentName()
   // the one restart of this client: a restart begun in the banner, on Home or in Health shows here too
   const { pending, restarting, againSaid, outcome, run: ask } = useAgentRestart()
   const run = (action: AgentRecoverActionT) =>
@@ -79,7 +81,7 @@ export function AgentRecover() {
               aria-busy={pending === action}
               onClick={() => void run(action)}
             >
-              {action === 'stop' ? 'Stop Main' : 'Start Main'}
+              {action === 'stop' ? 'Stop' : 'Start'} {agent}
             </Button>
           ))}
       </div>

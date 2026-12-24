@@ -73,7 +73,7 @@ struct ForcedThreadWaitTests {
     Self.steps(r, u, 10)
     #expect(r.spawns.get().isEmpty, "nothing was swapped: \(u.status)\n\(r.audit())")
     #expect(r.head() == r.a && r.branch() == "main", "the code folder is back where it was")
-    guard case .failed(let line, _) = u.status else {
+    guard case .failed(let line, _, _) = u.status else {
       Issue.record("expected a plain failure line, got \(u.status)")
       return
     }

@@ -92,5 +92,5 @@ public enum OnboardingText {
   public static func rulesCannotRemove(_ f: String) -> String { "Talos couldn't remove \(f)." }
   public static func rulesCannotWrite(_ f: String) -> String { "Talos couldn't write \(f)." }
   public static let permissionNote =
-    "New installs show the agent's tool prompts as approval cards on your phone. To turn that off: Settings \u{2192} Privacy & sharing \u{2192} Approvals \u{2192} \u{201C}Tool prompts as approval cards\u{201D}. An agent you already had is not changed."
+    "When a new agent needs your OK, it asks with a card on your phone. To turn that off: Settings \u{2192} Privacy & sharing \u{2192} Approvals \u{2192} \u{201C}Show questions as cards\u{201D}. An agent you already had is not changed."
 }

@@ -7,7 +7,7 @@ import { z } from 'zod'
 import { CompactWindowRead, CompactWindowStrict } from './compact-window.ts'
 import { TABS_WANTED_FILE, WorkerDialog } from './dialog-files.ts'
 import { HubPermAck, HubPermOver, HubPermSdk, HubPermToolUse } from './hub-perm-over.ts'
-import { IsoTs, ThreadId } from './ids.ts'
+import { CardId, IsoTs, ThreadId } from './ids.ts'
 import { MacAppFeatures } from './mac-app-features.ts'
 import { ThreadPluginList } from './plugin-name.ts'
 import { SpecHash } from './spec-hash.ts'
@@ -449,7 +449,7 @@ export const WorkerEntry = z.object({
   dialog: WorkerDialog.optional().catch(undefined),
   /** What the running session was started with. The Mac writes it; the bridge only tolerates it. A value that does not fit reads as none. */
   launched: WorkerLaunched.optional().catch(undefined),
-  /** The session id a message was last typed into, or the id last retired. The Mac writes and reads it (whether `session_id` ever had a turn); the bridge only tolerates it. */
+  /** The session id a message was last typed into, or the id last retired. Whether `session_id` ever had a turn: the Mac writes and reads it for a pane, the bridge for an SDK session. */
   turn_session: z.string().max(64).optional().catch(undefined),
   // The three below are optional and added late (status that tells the truth): an older reader strips them, and a value this
   // build cannot read is none for this entry only, never an unreadable file. Null reads as none too.
@@ -584,6 +584,9 @@ export const WORKER_FILES = {
   // the hub's word that a session said hello that the record cannot place (a parked or failed entry with no pane): the supervisor only
   // looks at that thread's pane (worker-repair.ts) and deletes the file. It names nothing and asks for nothing else.
   look: 'look',
+  // the hub's word that the session was told of its waiting messages at the end of a turn (hub/turn-end.ts): the Mac drops the typed line
+  // it owes until exactly the time named here, and deletes the file
+  handed: 'handed',
   // Needs-you prompts (dialog-files.ts): the card's state for the Mac, the signed answer to press and the Mac's result
   dialogCard: 'dialog-card.json',
   dialogAnswer: 'dialog-answer.json',
@@ -808,6 +811,8 @@ export const HubPermResult = z.looseObject({
   answers: z.record(z.string().max(1000), z.string().max(4000)).optional().catch(undefined),
   /** With `answers`: the option's index where the owner tapped one; the asker returns its own label. No `catch`: a line with an unreadable one is refused. */
   choices: z.record(z.string().max(20), z.number().int().min(0).max(100)).optional(),
+  /** With `none` when the owner did not answer in time: the card that ran out. It only names the call for the agent; it allows nothing. */
+  card_id: CardId.optional().catch(undefined),
 })
 export const HubHubLine = z.discriminatedUnion('t', [
   HubWelcome,
@@ -893,6 +898,8 @@ export const WorkersStatus = z.object({
    * refuses the action. Here and not in the bridge's hello, whose features list is full (FEATURES_MAX).
    */
   rewind: z.literal(true).optional().catch(undefined),
+  /** This bridge saves a key the owner pasted (`secret.keys` op `new`; SECRET_NEW_FEATURE is the relay's half). Here for the same reason. */
+  save_key: z.literal(true).optional().catch(undefined),
 })
 export type WorkersStatusT = z.infer<typeof WorkersStatus>
 

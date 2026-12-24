@@ -180,6 +180,8 @@ export const WRAPPERS: Record<string, Wrapper> = {
   stdbuf: W(['-i', '-o', '-e']),
   time: W(['-f', '-o', '--format', '--output']),
   arch: W([]),
+  script: W(['-t', '-T', '-F'], 1),
+  parallel: W(['-j', '--jobs', '-I', '-a']),
   busybox: W([]),
   unbuffer: W([]),
   builtin: W([]),

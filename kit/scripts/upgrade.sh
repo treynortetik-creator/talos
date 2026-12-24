@@ -222,7 +222,7 @@ done
 # write into that shared release, so this script stops: such an agent moves to a new release, not by file copy.
 for _d in hooks scripts; do
   [ -L "$DST/$_d" ] && { red "$DST/$_d is a link into a Talos plugin release, so this agent is not upgraded by copying files."
-    red "Build the new release (python3 \"$SRC/scripts/plugin-release.py\" build --activate) and run: talos-migrate up --agent \"$DST\""
+    red "Build the new release (python3 \"$SRC/scripts/plugin-release.py\" build --activate) and run: talos update --agent \"$DST\""
     exit 2; }
 done
 

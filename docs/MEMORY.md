@@ -2,12 +2,13 @@
 
 Nyx is the memory service. In the app it is the Nyx screen (`/memory`): you type the https address of your Nyx, press
 Connect, and Nyx's own sign-in opens in a new tab; after that the screen shows "Connected to <host>" and an Open Nyx link.
-Talos keeps only the address (`memory.nyx_url`, an owner setting the agent cannot change) and holds no Nyx credentials.
-"Connected" means the address is saved: Talos cannot see whether you are signed in at Nyx. Viewing your notes (the page tree
-and the 3D graph) happens in Nyx, not in Talos: the app no longer has a notes browser of its own.
+The address is saved in your settings (`memory.nyx_url`, an owner setting the agent cannot change), and "Connected" means only that.
+To search Nyx from Talos you sign in once more. Your Mac keeps that sign-in in its Keychain; your phone and the relay don't store
+it. You can then search and open Nyx pages in Talos. The page tree and the 3D graph are in Nyx, and the app has no browser for
+the notes folders on your Mac.
 
 The rest of this page is the Mac's side: the notes folders it shares, which the agent's notes lookup and its "Notes that may
-matter" pointers read. Off until you set it up at the Mac.
+matter" pointers read. Off until you turn it on.
 
 ## Turn it on
 
@@ -19,8 +20,8 @@ talos-app memory on | off                   # both switches at once
 talos-app memory reindex                    # rebuild the search index
 ```
 
-The sharing is on only when `memory.json` has `enabled: true` AND the app switch (`config.memory_browser`) is on. The
-phone can only turn it off; turning it on is done at the Mac (`memory on`). `memory.json` lives in `$TALOS_APP_HOME`
+The sharing is on only when `memory.json` has `enabled: true` AND the app switch (`config.memory_browser`) is on. You
+can turn it on at the Mac (`memory on`), or by choosing Memory folders in the app. `memory.json` lives in `$TALOS_APP_HOME`
 (0600) and the search index in `memory-index.sqlite` beside it. Nothing is ever written under the agent folder.
 
 ```json

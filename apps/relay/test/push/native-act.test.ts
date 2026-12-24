@@ -520,7 +520,7 @@ describe('Reply from a notification', () => {
     bridge.send(mkFrame('error', { ref: frame.id, code: 'bad_frame', message: 'unknown thread trip' }) as never)
     const row = await app.expectFrame('message.stored', (f) => f.message.author === 'system', { direction: 'in' })
     expect(row.message.thread_id).toBe('general')
-    expect(row.message.text).toMatch(/^An action was rejected.*Take the 9:40$/s)
+    expect(row.message.text).toMatch(/^Your Mac did not accept an action.*Take the 9:40$/s)
   })
   for (const end of ['refused', 'dropped'] as const)
     it(`a reply that waits for its phone to be paired is marked so with one note and no failed-tap push, and is not delivered once it is ${end}`, async () => {

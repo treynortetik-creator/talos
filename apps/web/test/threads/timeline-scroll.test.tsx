@@ -1,8 +1,10 @@
 import type { MessageT } from '@talos-app/protocol'
 import { act, fireEvent, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { __resetAudioForTests, audioPlayer } from '../../src/features/threads/audioPlayer.ts'
 import { noteLanded } from '../../src/features/threads/liveReply.ts'
 import { OWNER_SCROLL_MS } from '../../src/features/threads/ownerScroll.ts'
+import { resetSpeak } from '../../src/features/threads/speak.ts'
 import { Timeline } from '../../src/features/threads/Timeline.tsx'
 import { renderWith, setup } from '../cards/helpers.tsx'
 
@@ -249,5 +251,55 @@ describe('the finished reply taking over from a live row', () => {
     await arrives(client, agent(2), true)
     expect(timeline.scrollTop).toBe(760)
     expect(screen.getByTestId('jump-to-latest')).toBeTruthy()
+  })
+})
+
+describe('a reply read aloud from the end of the thread, its paragraphs above the view', () => {
+  const reply = { ...owner(1), author: 'agent', format: 'markdown', text: 'One\n\nTwo' } as MessageT
+  const media = { media_id: 'md_1', mime: 'audio/mp4', size: 3 }
+  const listen = async (sound: Promise<void> = Promise.resolve()) => {
+    const { client, timeline, grow } = openThread([reply])
+    onTestFinished(() => void (resetSpeak(), __resetAudioForTests()))
+    for (const does of ['play', 'pause', 'load'] as const) vi.spyOn(HTMLMediaElement.prototype, does).mockReturnValue()
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const [top, height] = this === timeline ? [0, 400] : [100 - timeline.scrollTop, 20]
+      return { top, height, bottom: top + height } as DOMRect
+    })
+    timeline.scrollTo = ((to: ScrollToOptions) => scroll(to.top as number)) as typeof timeline.scrollTo
+    const scroll = (to: number) => fireEvent.scroll(Object.assign(timeline, { scrollTop: to }))
+    const marks = [[0, 2].map((line) => ({ line, at: line / 4 }))]
+    Object.assign(client.speak, { request: () => sound.then(() => ({ state: 'ready', media, marks })) })
+    await act(async () => void fireEvent.click(screen.getByTestId('speak')))
+    return { client, timeline, grow, scroll }
+  }
+
+  it('goes to the end for a new reply and stays there at the next paragraph', async () => {
+    const { client, timeline, grow } = await listen()
+    act(() => client.store.setState((st) => ({ ...st, messages: { general: [reply, { ...reply, id: 'b', seq: 2 }] } })))
+    await grow()
+    const sound = Object.defineProperties(audioPlayer.element(), { duration: { value: 9 }, currentTime: { value: 8 } })
+    act(() => void ['loadedmetadata', 'timeupdate'].map((name) => sound.dispatchEvent(new Event(name))))
+    expect(document.querySelector('[data-reading]')?.textContent).toBe('Two')
+    expect(timeline.scrollTop).toBe(1100)
+  })
+
+  it('is back at the end when the reading is over, and follows what comes', async () => {
+    const { timeline, grow } = await listen()
+    expect(timeline.scrollTop).toBe(20)
+    act(() => audioPlayer.stop())
+    await grow()
+    expect(timeline.scrollTop).toBe(1100)
+  })
+
+  it('stays where the owner scrolled before the sound began', async () => {
+    const { promise, resolve } = Promise.withResolvers<void>()
+    const { timeline, scroll } = await listen(promise)
+    now += 50
+    fireEvent.wheel(timeline, { deltaY: -100 })
+    scroll(700)
+    now += 2 * OWNER_SCROLL_MS
+    await act(async () => resolve())
+    expect(document.querySelector('[data-reading]')?.textContent).toBe('One')
+    expect(timeline.scrollTop).toBe(700)
   })
 })

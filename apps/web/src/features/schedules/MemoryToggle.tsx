@@ -29,7 +29,7 @@ export function MemoryToggle({
           {restricted ? " This job reads past results; can't keep notes." : ''}
           {command ? ' The task gets them as files and may rewrite the notepad.' : ''}
           {background
-            ? ` A job that runs in the background needs a Chronos that supports memory; the approval card says if yours does not.${restricted ? '' : ' It runs unattended, with full permissions, so nobody watches it read or rewrite the notepad.'}`
+            ? ` A job that runs in the background needs an up-to-date scheduler; the approval card says if yours is not.${restricted ? '' : ' It runs unattended, with full permissions, so nobody watches it read or rewrite the notepad.'}`
             : ''}
         </span>
       </span>

@@ -52,15 +52,17 @@ export class DatabaseBusyError extends Error {
   }
 }
 
-/** Not enough free disk for a snapshot: nothing was changed. */
+/** Not enough free disk for a snapshot, even without the older ones: nothing was deleted to find that out. */
 export class SnapshotSpaceError extends Error {
   override name = 'SnapshotSpaceError'
   constructor() {
-    super('not enough free disk space for a database snapshot')
+    super('not enough free disk space for a database snapshot: make the volume bigger, then start the relay again')
   }
 }
 
 const snapshotDir = (dataDir: string) => join(dataDir, SNAPSHOT_DIR)
+const nameSuffix = (version: string) =>
+  `-before-v${version.replace(/[^A-Za-z0-9.-]/g, '-').slice(0, 40) || 'unknown'}.sqlite`
 
 function syncPath(path: string): void {
   const fd = openSync(path, 'r')
@@ -132,42 +134,115 @@ export function snapshotBytes(dataDir: string): number {
 export function lastMigrationOf(file: string): string {
   const db = new Database(file, { readonly: true })
   try {
+    return lastMigration(db)
+  } finally {
+    db.close()
+  }
+}
+
+function lastMigration(db: Database.Database): string {
+  try {
     const row = db.prepare('select module, name from _migrations order by rowid desc limit 1').get() as
       | { module: string; name: string }
       | undefined
     return row ? `${row.module}/${row.name}` : 'none'
   } catch {
     return 'unknown'
-  } finally {
-    db.close()
   }
 }
 
-function checkFreeSpace(db: Database.Database, dataDir: string, freeBytes?: () => number): void {
+/** What a snapshot holds, or undefined when it is damaged or not a relay database (an empty file opens fine, too). */
+function soundSnapshot(file: string): string | undefined {
+  try {
+    const db = new Database(file, { readonly: true })
+    try {
+      const holds = lastMigration(db)
+      return holds !== 'unknown' && db.pragma('quick_check', { simple: true }) === 'ok' ? holds : undefined
+    } finally {
+      db.close()
+    }
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * The snapshots that may go when space is short, oldest first. These stay, all sound ones: the newest; the newest from before
+ * the live database's last migration; and the oldest made for the version that is starting (starts killed in different
+ * migrations of one update each leave a copy of a half-updated state, and those must not push out the way back). A damaged one
+ * is never counted as any of these, and is left alone.
+ */
+function spareSnapshots(db: Database.Database, dataDir: string, version: string): string[] {
+  const live = lastMigration(db)
+  const spare: string[] = []
+  let newest = false
+  let before = false
+  let first: string | undefined
+  for (const name of listSnapshots(dataDir).reverse()) {
+    const holds = soundSnapshot(join(snapshotDir(dataDir), name))
+    if (holds === undefined) continue
+    if (name.endsWith(nameSuffix(version))) first = name
+    if (newest && (before || holds === live)) spare.unshift(name)
+    newest = true
+    before ||= holds !== live
+  }
+  return spare.filter((name) => name !== first)
+}
+
+/**
+ * The volume is nearly full (core/runtime.ts): half-written copies and every spare snapshot go, by the rule above, so the way back
+ * from the last update stays. Called while this process has the database open, so no start can be writing a copy (`removeUnfinished`).
+ */
+export function freeSpareSnapshots(
+  db: Database.Database,
+  dataDir: string,
+  version: string,
+  log: SnapshotLog = () => {},
+): void {
+  removeUnfinished(dataDir)
+  for (const name of spareSnapshots(db, dataDir, version)) {
+    rmSync(join(snapshotDir(dataDir), name), { force: true })
+    log('info', 'old database snapshot deleted: the volume is nearly full', { snapshot: name })
+  }
+}
+
+/**
+ * Makes sure the next snapshot fits. When it does not, half-written copies go, then the oldest spare snapshots, one at a time and
+ * only until it fits; none goes when all of them together would not be enough. Called with the exclusive lock held.
+ */
+function makeRoom(db: Database.Database, dataDir: string, opts: SnapshotOptions): void {
   const pages = Number(db.pragma('page_count', { simple: true }))
   const size = pages * Number(db.pragma('page_size', { simple: true }))
   const need = Math.ceil(size * 1.2) + 16 * MIB // the copy is never larger than the file; the margin covers the rename and the migration's own growth
-  let free: number
-  if (freeBytes) free = freeBytes()
-  else {
+  const free = (): number => {
+    if (opts.freeBytes) return opts.freeBytes()
     const st = statfsSync(dataDir)
-    free = Number(st.bavail) * Number(st.bsize)
+    return Number(st.bavail) * Number(st.bsize)
   }
-  if (free < need) throw new SnapshotSpaceError()
+  if (free() >= need) return
+  removeUnfinished(dataDir)
+  const spare = free() >= need ? [] : spareSnapshots(db, dataDir, opts.version)
+  const path = (name: string) => join(snapshotDir(dataDir), name)
+  if (free() + spare.reduce((n, name) => n + statSync(path(name)).size, 0) < need) throw new SnapshotSpaceError()
+  for (const name of spare) {
+    if (free() >= need) return
+    rmSync(path(name))
+    opts.log?.('info', 'oldest database snapshot deleted to make room for a new one', { snapshot: name })
+  }
+  if (free() < need) throw new SnapshotSpaceError()
 }
 
 /**
  * Writes `snapshots/relay-<utc stamp>-before-v<version>.sqlite` from the open database: written under a temporary name,
- * synced, then renamed, so a snapshot file is always whole. Refuses (SnapshotSpaceError) when the volume is short of space.
- * It does not delete anything: `pruneSnapshots` does that once the migration has held.
+ * synced, then renamed, so a snapshot file is always whole. When the volume is short of space, older snapshots make room
+ * (`makeRoom`), or it refuses (SnapshotSpaceError). Otherwise `pruneSnapshots` deletes old ones once the migration has held.
  */
 export function takeSnapshot(db: Database.Database, dataDir: string, opts: SnapshotOptions): Snapshot {
   const dir = snapshotDir(dataDir)
   mkdirSync(dir, { recursive: true, mode: 0o700 })
-  checkFreeSpace(db, dataDir, opts.freeBytes)
+  makeRoom(db, dataDir, opts)
   const stamp = (opts.now?.() ?? new Date()).toISOString().replace(/[-:.]/g, '')
-  const version = opts.version.replace(/[^A-Za-z0-9.-]/g, '-').slice(0, 40) || 'unknown'
-  const name = `relay-${stamp}-before-v${version}.sqlite`
+  const name = `relay-${stamp}${nameSuffix(opts.version)}`
   const path = join(dir, name)
   const tmp = join(dir, `.${name}.tmp`)
   rmSync(tmp, { force: true })
@@ -185,6 +260,19 @@ export function takeSnapshot(db: Database.Database, dataDir: string, opts: Snaps
 }
 
 /**
+ * Deletes the temporary files of starts that were killed while copying. Only safe while this process has the database open and
+ * read: a start that is writing a copy holds the exclusive lock.
+ */
+export function removeUnfinished(dataDir: string): void {
+  try {
+    for (const f of readdirSync(snapshotDir(dataDir)))
+      if (/^\..*\.tmp(-journal)?$/.test(f)) rmSync(join(snapshotDir(dataDir), f), { force: true })
+  } catch {
+    // no directory
+  }
+}
+
+/**
  * Keeps `protect` (the snapshot this boot just wrote: never deleted, whatever the clock said when older ones were named) plus
  * the newest others, `keep` files in all. Temporary files left by a crash go too.
  */
@@ -193,12 +281,7 @@ export function pruneSnapshots(dataDir: string, keep: number, protect?: string):
   const others = listSnapshots(dataDir).filter((n) => n !== protect)
   for (const old of others.slice(0, Math.max(0, others.length - room)))
     rmSync(join(snapshotDir(dataDir), old), { force: true })
-  try {
-    for (const f of readdirSync(snapshotDir(dataDir)))
-      if (f.startsWith('.') && f.endsWith('.tmp')) rmSync(join(snapshotDir(dataDir), f), { force: true })
-  } catch {
-    // no directory
-  }
+  removeUnfinished(dataDir)
 }
 
 function eventSeq(db: Database.Database): number {
@@ -257,10 +340,13 @@ function carrySeqForward(live: Database.Database | undefined, path: string): voi
   }
 }
 
-/** Checks the snapshot, then swaps it in for the live file. `locked` holds the exclusive lock and is closed here. */
-function swapIn(locked: Database.Database | undefined, dataDir: string, name: string): void {
+/**
+ * Checks the snapshot, then swaps it in for the live file. `locked` holds the exclusive lock and is closed here. With `move` the
+ * snapshot itself becomes the live file, which needs no room for one more copy; it keeps its name until that one rename.
+ */
+function swapIn(locked: Database.Database | undefined, dataDir: string, name: string, move = false): void {
   const source = join(snapshotDir(dataDir), name)
-  const check = new Database(source, { readonly: true })
+  const check = new Database(source, { fileMustExist: true }) // not read-only: a killed move may have left a journal to undo
   try {
     if (check.pragma('quick_check', { simple: true }) !== 'ok')
       throw new Error(`snapshot ${name} failed its check, nothing restored`)
@@ -268,8 +354,9 @@ function swapIn(locked: Database.Database | undefined, dataDir: string, name: st
     check.close()
   }
   const live = join(dataDir, DB_FILE)
-  const tmp = `${live}.restoring`
-  copyFileSync(source, tmp)
+  const inPlace = move && statSync(source).dev === statSync(dataDir).dev // a rename cannot cross volumes
+  const tmp = inPlace ? source : `${live}.restoring`
+  if (!inPlace) copyFileSync(source, tmp)
   chmodSync(tmp, 0o600)
   // Never hand out a seq a device may already have counted: the restored database keeps its own history, but its next seq
   // starts past the highest one the replaced database ever issued, so a phone's catch-up cannot skip rows stored later.
@@ -280,7 +367,17 @@ function swapIn(locked: Database.Database | undefined, dataDir: string, name: st
   if (locked) locked.pragma('journal_mode = DELETE')
   rmSync(`${live}-wal`, { force: true })
   rmSync(`${live}-shm`, { force: true })
-  renameSync(tmp, live)
+  try {
+    renameSync(tmp, live)
+  } catch (e) {
+    if (!inPlace || (e as NodeJS.ErrnoException).code !== 'EXDEV') throw e
+    // Two mounts of one volume report the same device, yet a rename between them fails.
+    const copy = `${live}.restoring`
+    copyFileSync(source, copy)
+    chmodSync(copy, 0o600)
+    syncPath(copy)
+    renameSync(copy, live)
+  }
   syncPath(dataDir)
   locked?.close()
 }
@@ -312,10 +409,10 @@ export function restoreSnapshot(dataDir: string, name: string): void {
 
 /**
  * The relay's own boot-time rollback. `locked` is the open connection that holds the exclusive lock (closed here). The
- * snapshot is restored and then deleted: the live file now equals it, and older ones stay in the rotation.
+ * snapshot becomes the live file (moved, so it works on a nearly full volume), and older ones stay in the rotation.
  */
 export function rollbackTo(snap: Snapshot, log: SnapshotLog, why: string, locked: Database.Database): void {
-  swapIn(locked, snap.dataDir, snap.name)
+  swapIn(locked, snap.dataDir, snap.name, true)
   rmSync(snap.path, { force: true })
   log('warn', `${why}; database restored from its snapshot, exiting`, { snapshot: snap.name, holds: snap.holds })
 }

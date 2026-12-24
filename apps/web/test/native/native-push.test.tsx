@@ -182,7 +182,7 @@ describe('the Settings row tells the truth', () => {
   it('a server with no Apple key: Needs setup (server), no Turn on button', async () => {
     row(relay({ configured: false }), shell().scope)
     await waitFor(() => expect(screen.getByTestId('native-push-status').textContent).toContain('Needs setup'))
-    expect(screen.getByTestId('native-push-detail').textContent).toMatch(/Apple push key/)
+    expect(screen.getByTestId('native-push-detail').textContent).toMatch(/aren't ready on your Talos server/)
     expect(screen.queryByRole('button', { name: /turn on/i })).toBeNull()
   })
 
@@ -277,7 +277,7 @@ describe('turning it on', () => {
   })
 
   it.each([
-    [409, { error: 'not_configured' }, 'Needs setup', /Apple push key/],
+    [409, { error: 'not_configured' }, 'Needs setup', /aren't ready on your Talos server/],
     [400, { error: 'stale' }, "Couldn't check", /clock is off/],
     [403, { error: 'wrong_device' }, "Couldn't check", /Mac has not confirmed/],
     [429, undefined, "Couldn't check", /Too many tries/],

@@ -137,6 +137,10 @@ describe('a notification Approve with the shell token approves at once', () => {
     expect(shell.claims).toEqual([{ nonce: TOKEN, card: card.id }])
     // no card approval has an Undo today, so none is offered
     expect(screen.queryByRole('button', { name: /undo/i })).toBeNull()
+    // handed back unanswered: the line names the button really pressed (the notification's Approve), not an older press
+    client.store.setState((st) => ({ ...st, cards: [card] }))
+    act(() => client.emit('card.update', { card_id: card.id, state: 'pending', reason: 'resolve_rejected' }))
+    expect((await screen.findByRole('alert')).textContent).toContain("“Delete” didn't get through")
   })
 
   it('says Approved only once the Mac has said yes: not while it waits, and never beside a failed or denied card', async () => {

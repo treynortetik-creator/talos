@@ -9,7 +9,7 @@ public enum OnboardingCopy {
   // 1 Welcome
   public static let welcomeTitle = "Welcome to Talos"
   public static let welcomeBody = 
-    "Your Claude agent, on this Mac. You need a paid Claude plan. Setup takes about 10 minutes, longer if your Mac first needs tools from Apple."
+    "Talos gives you an agent: a Claude assistant that can do things for you on this Mac, not only chat. You need a paid Claude plan. Setup takes about 10 minutes, longer if your Mac first needs tools from Apple."
   public static let welcomeSteps = ["Talos gets itself ready", "You sign in to Claude", "You say hello"]
   public static let getStarted = "Get started"
   /// Under the menu on Welcome, for the choice it shows.
@@ -18,28 +18,11 @@ public enum OnboardingCopy {
 
   // 2 Getting Talos ready
   public static let readyTitle = "Getting Talos ready"
-  public static let readyBody = "Talos is downloading what it needs. You don't have to do anything."
-  public static let readyDownloading = "Downloading Talos's tools"
-  public static let readyDownloaded = "100% \u{B7} downloaded"
-  public static let readyHome = "Your agent's home is made"
-  public static let readyChecking = "Checking everything works"
-  public static let readyFooter = "It goes on by itself; Continue lights up when it's done."
+  public static let readyBody = "This can take several minutes. It goes on by itself, so you can do something else."
+  /// The three lines, each named for the work that runs while it spins (`OnboardingFlow.readyLines`).
+  public static let readyLines = ["Downloading Talos", "Adding the tools it needs", "Setting up your agent"]
   public static let continueButton = "Continue"
   public static func stepLabel(_ n: Int) -> String { "Step \(n) of 3" }
-
-  /// "62% · about 1 minute left"; just the percent when there is no honest estimate yet.
-  public static func readyDetail(pct: Int, secondsLeft: Int?) -> String {
-    guard let s = secondsLeft else { return "\(pct)%" }
-    if s < 45 { return "\(pct)% · less than a minute left" }
-    let m = Int((Double(s) / 60).rounded())
-    return "\(pct)% · about \(max(1, m)) \(m <= 1 ? "minute" : "minutes") left"
-  }
-
-  /// Seconds left from the time spent so far, or nil while a guess would be noise (under 10% or under 5 seconds in).
-  public static func secondsLeft(pct: Int, elapsed: TimeInterval) -> Int? {
-    guard pct >= 10, pct < 100, elapsed >= 5 else { return nil }
-    return Int(elapsed * Double(100 - pct) / Double(pct))
-  }
 
   // 2b An install from Apple
   public static let appleTitle = "First, an install from Apple"
@@ -47,7 +30,7 @@ public enum OnboardingCopy {
   public static let appleClick = "Click Install"
   /// Apple's window asks to Install, then shows its licence with an Agree button: both are named.
   public static let appleClickRest = 
-    ", then Agree, in Apple's window. This usually takes 5 to 40 minutes, and Apple's window may look stuck. Talos carries on by itself."
+    ", then Agree, in Apple's window. This usually takes 5 to 40 minutes, even if Apple's window says hours or looks stuck. Talos carries on by itself."
   public static let appleNoWindow = "I don't see Apple's window"
   /// Shown instead of the click line when Apple's window is running but could not be brought in front of Talos's own.
   public static let appleBehind = "Apple's window is behind this one: click Install Command Line Developer Tools in the Dock."
@@ -99,24 +82,25 @@ public enum OnboardingCopy {
 
   // 3 The readiness screen (replaces the separate sign-in and starting steps)
   public static let readinessTitle = "Get Talos going"
-  public static let readinessBody = "Talos needs your Claude account. Everything else is set up for you."
+  public static let readinessBody = "Talos needs your Claude account."
   public static let readinessStartHint = "Start lights up when Claude is ready."
   public static let rowClaude = "Claude"
-  public static let rowPhone = "Phone"
-  public static let rowFolder = "Folder"
   public static let rowChecking = "Checking\u{2026}"
   public static let rowInstalling = "Installing Claude on this Mac\u{2026}"
   public static let rowInstall = "Claude isn't on this Mac yet."
   public static let rowUpdate = "Claude on this Mac is out of date."
-  public static let rowSignIn = "Sign in with your Claude account."
+  public static let rowSignIn = "Your browser opens and you sign in there. You need a paid Claude plan."
+  /// Under the sign-in row, for someone without a paid plan: the question, then its one answer and the page it names.
+  public static let noPlan = "I don't have one yet"
+  public static let noPlanAnswer = "Get one on Claude's website, then come back here and sign in."
+  public static let noPlanLink = "See Claude's plans"
+  public static let noPlanPage = "https://claude.com/pricing"
   public static let rowAttention = "Talos can't use this Claude account. It needs a paid Claude plan."
   public static let rowUnreadable = "Talos couldn't check Claude on this Mac."
   public static let rowReady = "Ready"
   public static func rowReadyPlan(_ plan: String) -> String { "Ready \u{B7} \(plan)" }
-  public static let rowPhoneNext = "You connect your phone after Start."
-  /// The same row when setup goes on without a server: nobody is promised a phone.
-  public static let rowPhoneNoServer = "Needs a Talos server. You can add one later."
-  public static let rowFolderAuto = "Your agent's folder is set up for you."
+  /// One small line under the row, only when there is a server (without one nobody is promised a phone).
+  public static let phoneNext = "You can connect your phone after this."
   public static let installButton = "Install Claude"
   public static let updateButton = "Update Claude"
   public static let startButton = "Start Talos"
@@ -130,24 +114,26 @@ public enum OnboardingCopy {
   public static let startAgain = "Start again"
   public static let copyDetails = "Copy details"
   public static let copiedDetails = "Copied"
-  public static let sendThis = "Send this to whoever gave you Talos."
+  public static let sendThis = "Send this to the person who helps you with Talos."
   public static let startStopped = "Talos stopped before it was ready."
-  /// #1393: the button for an install refused because an older kit's helper is in the way, and the notice after one was replaced.
-  public static let replaceHelper = "Replace the old background helper"
-  public static let replacingHelper = "Replacing\u{2026}"
-  public static let helperReplaced = SuperviseAgent.replacedLine
+  /// #1393: the button for an install refused because an older kit's helper is in the way.
+  public static let replaceHelper = "Fix it and start"
+  /// The same button in the Mac settings, where it does not start the agent.
+  public static let replaceHelperOnly = "Fix it"
+  public static let replacingHelper = "Fixing\u{2026}"
   public static let dismissNotice = "Dismiss"
   public static let startSlow = "Talos is taking too long to start."
   public static let startHeldSeal =
-    "Talos is held: this copy of the app was changed after it was installed, so Talos won\u{2019}t run it. Delete Talos and download it again, then open the new copy."
+    "Talos won\u{2019}t open this copy, because it was changed or damaged after it was installed. Delete it and download Talos again."
   public static let startHeldSealRunning =
-    "Talos is held: the app was replaced while it was open. Quit Talos and open it again."
+    "The app was replaced while it was open. Quit Talos and open it again."
   public static let startHeldOther =
-    "Talos is held: it can\u{2019}t check that it is safe to start right now. Quit Talos and open it again. If this keeps happening, download Talos again."
+    "Talos can\u{2019}t check that it is safe to start right now. Quit Talos and open it again. If this keeps happening, download Talos again."
   public static let startNoServer = "Talos started, but it can't reach your Talos server."
   public static let startNoStatus = "Talos started, but it can\u{2019}t tell yet whether it is connected."
   public static let startConnectionStopped = "Talos\u{2019}s connection to Claude stopped while it was starting."
-  public static let startDidNotStart = "Talos didn\u{2019}t start."
+  /// A start that failed for any other reason; the button and "Send this to the person who helps you" are right below it.
+  public static let startDidNotStart = "Talos couldn\u{2019}t start your agent. Press Start again. If it keeps happening, press Copy details."
   public static let startKeptStopping = "Talos kept stopping while it was starting, so it was stopped."
   public static let startNotStarted = "Talos couldn't be started."
   public static let startClosed = "Setup was closed before Talos finished starting."
@@ -166,7 +152,7 @@ public enum OnboardingCopy {
   public static let phoneTitle = "Use Talos on your phone?"
   public static let phoneBody = "Talk to your agent from anywhere, and answer it when it needs you."
   public static let phoneYes = "Yes, on my phone too"
-  public static let phoneYesBody = "Your agent will help you connect your phone next. It works with iPhone and Android."
+  public static let phoneYesBody = "Next, scan a code with your phone. iPhone or Android."
   public static let phoneNo = "Just this Mac for now"
   public static let phoneNoBody = "You can add your phone any time in \(MacSettingsText.phonePath)."
 
@@ -191,6 +177,7 @@ public enum OnboardingCopy {
   public static let pairMatch = "The words match"
   public static let pairNoMatch = "They don't match"
   public static let pairFooter = "\u{201C}They don't match\u{201D} stops here and makes a new code: nothing is connected."
+  public static let pairCopyHint = "Can\u{2019}t scan it? Copy the link and open it on your phone."
   public static let pairMaking = "Making a code for your phone\u{2026}"
   public static let pairConnecting = "Connecting your phone\u{2026}"
   public static let pairNoCode = "No code yet. Try again makes a new one."
@@ -233,22 +220,22 @@ public enum OnboardingCopy {
   /// Everything above that a screen can show, for the guard.
   public static var all: [String] {
     var s: [String] = [
-      windowTitle, welcomeTitle, welcomeBody, getStarted, robotAlt, readyTitle, readyBody, readyDownloading, readyDownloaded, readyHome, readyChecking,
-      readyFooter, continueButton, appleTitle, appleAsking, appleClick, appleClickRest, appleNoWindow, appleBehind, appleInstalling,
+      windowTitle, welcomeTitle, welcomeBody, getStarted, robotAlt, readyTitle, readyBody,
+      continueButton, appleTitle, appleAsking, appleClick, appleClickRest, appleNoWindow, appleBehind, appleInstalling,
       appleInstallingLabel, appleWorking, appleWindowTitle, appleWindowText, appleWindowAgree, appleFooter, appleClosed, tryAgain, spaceTitle, spaceBody(have: 19_160_000_000), spaceHow, spaceAnyway, spaceFooter, signInTitle, signInBody,
       details, signInButton, signInNotYet, signInCouldNot, signInCodeSend, signInWaiting, signInNoBrowser, signInFooter, back, phoneTitle, phoneBody, phoneYes, phoneYesBody, phoneNo,
-      phoneNoBody, pairTitle, pairScanLabel, pairPoint, pairPointApp, pairMatch, pairNoMatch, pairFooter, pairMaking, pairConnecting, pairNoCode, pairNoAgent, pairFailed,
+      phoneNoBody, pairTitle, pairScanLabel, pairPoint, pairPointApp, pairMatch, pairNoMatch, pairFooter, pairCopyHint, pairMaking, pairConnecting, pairNoCode, pairNoAgent, pairFailed,
       updatingTitle, updatingBody, offlineTitle, offlineBody, offlineSafe, offlineNote, offlineButton, downloadStopped, helloAsk, menuSetUp, menuUseFolder,
       advancedTitle, stepLabel(1), stepLabel(2), stepLabel(3), offlinePaused(pct: 62),
-      startTitle, startBody, startConnecting, startFailedTitle, startAgain, copyDetails, copiedDetails, sendThis, startStopped, startSlow, replaceHelper, replacingHelper, helperReplaced, dismissNotice, startNoServer, startNoStatus,
+      startTitle, startBody, startConnecting, startFailedTitle, startAgain, copyDetails, copiedDetails, sendThis, startStopped, startSlow, replaceHelper, replaceHelperOnly, replacingHelper, dismissNotice, startNoServer, startNoStatus,
       startConnectionStopped, startDidNotStart, startKeptStopping, startNotStarted, startClosed, macTitle, macBody, macWorking, macFailed, setUpWithoutServer, macClosed, macNotSignedIn,
       MacSettingsText.noRelayYet,
-      readinessTitle, readinessBody, readinessStartHint, rowClaude, rowPhone, rowFolder, rowChecking, rowInstalling, rowInstall, rowUpdate,
-      rowSignIn, rowAttention, rowUnreadable, rowReady, rowReadyPlan("Claude Max"), rowPhoneNext, rowPhoneNoServer, rowFolderAuto, installButton, updateButton, startButton, installFailed,
-      helloStatusConnected, helloStatusNoPhone, readyDetail(pct: 62, secondsLeft: 70), readyDetail(pct: 62, secondsLeft: nil),
+      readinessTitle, readinessBody, readinessStartHint, rowClaude, rowChecking, rowInstalling, rowInstall, rowUpdate,
+      rowSignIn, rowAttention, rowUnreadable, rowReady, rowReadyPlan("Claude Max"), phoneNext, noPlan, noPlanAnswer, noPlanLink, installButton, updateButton, startButton, installFailed,
+      helloStatusConnected, helloStatusNoPhone,
     ]
     s += PastChatsCopy.all + PermissionMode.allCases.map(welcomeMode)
-    s += welcomeSteps + appleWindowButtons + pairStepsCamera + pairStepsApp + helloGreeting + helloOffers + helloChips + helloChipsNoPhone
+    s += readyLines + welcomeSteps + appleWindowButtons + pairStepsCamera + pairStepsApp + helloGreeting + helloOffers + helloChips + helloChipsNoPhone
     return s
   }
 

@@ -235,9 +235,9 @@ struct AllowUpdatesView: View {
       }
     }
     .padding(16)
-    .environment(\.colorScheme, .light)  // cream either way: the text is fixed ink, so it never follows a dark appearance
     .frame(width: 400, alignment: .leading)
     .background(UpdatePalette.cream, in: RoundedRectangle(cornerRadius: 12))
     .overlay(RoundedRectangle(cornerRadius: 12).stroke(UpdatePalette.accent, lineWidth: 1))
+    .environment(\.colorScheme, .light)  // light either way, the ground too, so it stays below the background
   }
 }

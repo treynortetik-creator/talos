@@ -13,6 +13,8 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         RelayRuntime.live.sweepKeysAtLaunch()
         // Categories and the tap hand-off. This asks for nothing: permission is requested only from the Settings tap.
         TalosPushCenter.shared.install()
+        // The Lock Screen box: listen for the tokens iOS hands out (a push-to-start token exists from the first launch). On unless turned off.
+        if #available(iOS 17.2, *) { FollowActivityCenter.shared.begin() }
         // Crash and hang reports from the system wait for the page to send them (nothing leaves the phone from here).
         TalosCrashSubscriber.shared.start()
         return true
@@ -20,7 +22,8 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 
     /// iOS handed us a token: tell the push plugin (it resolves the page's pending `register`).
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
-        NotificationCenter.default.post(name: .talosPushToken, object: PushCore.hex(deviceToken))
+        let token = PushCore.hex(deviceToken)
+        NotificationCenter.default.post(name: .talosPushToken, object: token)
     }
 
     /// Without the push entitlement (a free Apple account) iOS lands here; the page then says "Needs setup".

@@ -37,7 +37,9 @@ extension Supervisor {
     if let pinned, let chosen = chosenBun(), chosen != pinned, guardsRefresh.bunTold != chosen {
       guardsRefresh.bunTold = chosen
       let moved: Bool = { if case .changed(let c) = outcome { return c.contains(.bun) } else { return false } }()
-      postToPhone { _ in moved ? GuardsRefresh.bunChangedLine(bun: chosen) : GuardsRefresh.bunDiffersLine(pinned: pinned, chosen: chosen) }
+      // moved: repaired by itself, so only the log says it
+      audit(moved ? "guards_bun_moved" : "guards_bun_differs", ["pinned": pinned, "chosen": chosen])
+      if !moved { tellNotUpdated() }
     }
     if case .refused("busy") = outcome {
       guardsRefresh.busyInARow += 1
@@ -47,11 +49,16 @@ extension Supervisor {
     guard let report = GuardsRefresh.report(outcome) else { return }
     audit(report.event, report.fields)
     if guardsRefresh.busyInARow >= GuardsRefresh.busyLimit, !guardsRefresh.busyTold {
-      guardsRefresh.busyTold = postToPhone { _ in GuardsRefresh.busyLine }
+      tellNotUpdated()
+      guardsRefresh.busyTold = guardsRefresh.failureTold
     }
-    if report.tellOwner, !guardsRefresh.failureTold, let why = report.fields["why"] {
-      guardsRefresh.failureTold = postToPhone { _ in GuardsRefresh.phoneLine(why: why) }
-    }
+    if report.tellOwner, !guardsRefresh.failureTold { tellNotUpdated() }
+  }
+
+  /// One sentence for every reason, so it is said once per run of the app.
+  private func tellNotUpdated() {
+    guard !guardsRefresh.failureTold else { return }
+    guardsRefresh.failureTold = postToPhone { _ in GuardsRefresh.notUpdatedLine }
   }
 
   /// The agent folder's own `.claude/settings.json` and `settings.local.json` load into Main too. A guard hook an older install left there
@@ -122,7 +129,7 @@ extension Supervisor {
       guardsRefresh.goneFor = pin
       guardsRefresh.goneTold = false
       guardsRefresh.goneRestarted = false
-      audit("guard_hook_gone", ["session": "main"])
+      audit("guard_hook_gone", ["session": "main", "was": pin])
     }
     if !guardsRefresh.goneTold { guardsRefresh.goneTold = postToPhone { _ in GuardsRefresh.mainHookGoneLine } }
     guard !guardsRefresh.goneRestarted else { return }

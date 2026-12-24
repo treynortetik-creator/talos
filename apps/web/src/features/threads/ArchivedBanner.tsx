@@ -5,6 +5,7 @@
 // Restore is the same config patch ThreadRowMenu uses (`useThreadPatch`, owner-signed, applied by the Mac), so it needs the
 // Mac online and says so when it is not, exactly as the row menu does.
 import type { ThreadT } from '@talos-app/protocol'
+import { FailureNote } from '../../ui/FailureNote.tsx'
 import { Button } from '../../ui/index.ts'
 import { withArchiveToggled } from './archiveTree.ts'
 import { useThreadPatch } from './manage/useThreadPatch.ts'
@@ -25,9 +26,12 @@ export function ArchivedBanner({ thread }: { thread: ThreadT }) {
         Restore
       </Button>
       {note ? (
-        <p role={err ? 'alert' : 'status'} data-testid="archived-note" className="m-0 basis-full text-sm text-text-2">
-          {note}
-        </p>
+        <FailureNote
+          said={note}
+          role={err ? 'alert' : 'status'}
+          data-testid="archived-note"
+          className="m-0 basis-full text-sm text-text-2"
+        />
       ) : null}
     </section>
   )

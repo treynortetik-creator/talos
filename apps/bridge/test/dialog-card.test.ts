@@ -685,7 +685,7 @@ describe('first sighting plus 15 minutes', () => {
     // not at once: a Mac that offers the question again would make the line false (L14), so it waits REOFFER_GRACE_MS
     // timing-ok: negative window: no line inside the grace
     await sleep(100)
-    expect(notices(x).filter((m) => m.text.includes('is waiting on a'))).toHaveLength(0)
+    expect(notices(x).filter((m) => m.text.includes('is waiting for you'))).toHaveLength(0)
     await advanceSteps(clock, REOFFER_GRACE_MS + 1000)
     const line = dialogFallbackLine(
       'trust',
@@ -693,7 +693,7 @@ describe('first sighting plus 15 minutes', () => {
         ? { kind: 'mac' }
         : { kind: 'linux', machine: hostname(), attach: 'talos-app supervise attach trip' },
     )
-    expect(line.startsWith("This thread's session is waiting on a 'trust this folder' prompt")).toBe(true)
+    expect(line.startsWith('This thread is waiting for you')).toBe(true)
     await waitFor(() => notices(x).some((m) => m.text === line), 4000, 'the thread line')
     // The bridge's idle flush sends an unacked durable frame again under the SAME frame id (the relay dedupes on it); on a
     // loaded box that is what made one line show up four times. Resend it as the flush does: still one publication.
@@ -728,7 +728,7 @@ describe('a question left standing (L14)', () => {
     }
     expect(existsSync(file(x, 'trip', 'dialog-answer.json'))).toBe(true)
   }
-  const waitingLine = (x: Harness) => notices(x).filter((m) => m.text.includes('is waiting on a'))
+  const waitingLine = (x: Harness) => notices(x).filter((m) => m.text.includes('is waiting for you'))
 
   test('the Mac offers the same question again under a new id when the card runs out: a new card, and no line saying to go to the Mac', async () => {
     const clock = fakeClock(new Date().toISOString()) // the app's taps are stamped with the real time: the fake clock starts there too

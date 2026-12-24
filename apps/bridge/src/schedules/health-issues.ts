@@ -20,7 +20,7 @@ export const TICK_MISSING_FIX = {
 export const ISSUES: Record<string, [HealthIssueT['severity'], string, string | null]> = {
   session_runner_conflict: [
     'error',
-    "Chronos's own session timers are still on, so Talos won't run jobs (to avoid running them twice).",
+    "Another timer on your computer still runs your jobs, so Talos doesn't, to avoid running them twice.",
     'At the Mac run `talos-app schedules adopt`, then restart your session.',
   ],
   paused_all: ['warn', 'Scheduler paused. Nothing runs on its own.', 'Tap Resume.'],
@@ -65,7 +65,7 @@ export const ISSUES: Record<string, [HealthIssueT['severity'], string, string | 
     say({ mac: 'No scheduler is installed on this Mac.', linux: 'No scheduler is installed on this computer.' }),
     null,
   ],
-  version_unsupported: ['warn', 'This Chronos is too old for Talos.', 'Update Chronos: `git pull && ./install.sh`.'],
+  version_unsupported: ['warn', 'Your scheduler is too old for Talos.', 'Update Chronos: `git pull && ./install.sh`.'],
   registry_unreadable: [
     'error',
     "Some of your scheduler's jobs can't be read.",

@@ -1,6 +1,6 @@
 // What to tell the owner when an attachment upload fails: the real reason when the server or bridge gave one
 // (a full disk, a size cap, a rate limit), else a plain "Couldn't upload".
-import { type Host, MAX_MESSAGE_ATTACHMENTS } from '@talos-app/protocol'
+import { type Host, MAX_MESSAGE_ATTACHMENTS, RELAY_STORAGE_LOW } from '@talos-app/protocol'
 import { TalosClientError } from '../../lib/client.ts'
 import { placeWords } from '../../lib/hostWords.ts'
 import { HttpError } from '../../lib/http.ts'
@@ -34,6 +34,7 @@ const KNOWN: Record<string, string> = {
   device_not_pinned: say("this device hasn't been approved on the Mac yet"),
   'sha256 mismatch': say('the file changed on its way up, try again'),
   no_space_left_on_device: say('the Mac is out of disk space'),
+  [RELAY_STORAGE_LOW.error]: say(RELAY_STORAGE_LOW.message),
 }
 
 /** snake_case with no spaces: a machine code, not a sentence for a person. */
@@ -49,17 +50,11 @@ function reasonText(v: string): string | undefined {
   return say(t.slice(0, 140))
 }
 
+/** An HTTP body's reason, only when it is a code we know: any other text of a server or a proxy is not for a person. */
 function bodyReason(body: unknown): string | undefined {
-  if (typeof body === 'string') return reasonText(body)
-  if (!body || typeof body !== 'object') return undefined
-  const b = body as Record<string, unknown>
-  for (const k of ['message', 'reason', 'detail', 'error']) {
-    const v = b[k]
-    if (typeof v === 'string') {
-      const r = reasonText(v)
-      if (r) return r
-    }
-  }
+  const b = (body && typeof body === 'object' ? body : { error: body }) as Record<string, unknown>
+  for (const v of [b.message, b.reason, b.detail, b.error])
+    if (typeof v === 'string' && Object.hasOwn(KNOWN, v.trim())) return KNOWN[v.trim()]
   return undefined
 }
 
@@ -81,8 +76,8 @@ function macUploadFailureNote(e: unknown): string | undefined {
     if (e.status === 429) return bodyReason(e.body) ?? say('upload limit reached, try again later')
     const r = bodyReason(e.body)
     if (r) return r
-    if (e.status === 507) return say('the Mac is out of disk space')
-    if (e.status >= 500) return say(`server error ${e.status}`)
+    if (e.status === 507) return say('the server is out of storage space')
+    if (e.status >= 500) return say('the server had a problem, try again in a minute')
   }
   return undefined
 }

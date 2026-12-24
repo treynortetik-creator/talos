@@ -2,6 +2,7 @@
 import { newUlid, signChallenge } from '@talos-app/protocol'
 import { type FakeBridge, fakeClock, sleep, t, waitFor } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { BridgeAlarms } from '../../src/core/bridge-alarms.ts'
 import { DEFAULT_AGENT_CONFIG } from '../../src/core/default-config.ts'
 import { startTestRelay, type TestRelay } from './harness.ts'
 import { advance, advanceHeard, kit, silentBridge, sub } from './helpers.ts'
@@ -206,6 +207,15 @@ describe('alarms', () => {
     },
     t(60_000),
   )
+})
+
+it('a Mac that comes back over its own silent link does not count as a second bridge (#1899)', () => {
+  const sent: string[] = []
+  const alarms = new BridgeAlarms({ clock: clock(), notify: (i) => sent.push(i.template), timezone: () => undefined })
+  for (let i = 0; i < 5; i++) alarms.noteSupersede('198.51.100.5', 12_500)
+  expect(sent).toEqual([])
+  for (let i = 0; i < 3; i++) alarms.noteSupersede('198.51.100.5', 3_000)
+  expect(sent).toEqual(['bridge_key'])
 })
 
 describe('push rules', () => {

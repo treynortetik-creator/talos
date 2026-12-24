@@ -12,9 +12,11 @@ import {
 } from '@talos-app/protocol'
 import { useId, useRef, useState } from 'react'
 import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
+import { failure, type Said } from '../../lib/failure.ts'
 import { placeWords, useHost } from '../../lib/hostWords.ts'
+import { FailureNote } from '../../ui/FailureNote.tsx'
 import { Switch } from '../../ui/index.ts'
-import { connectionRefusal, friendlyPatchError } from '../threads/manage/useThreadPatch.ts'
+import { patchFailure } from '../threads/manage/useThreadPatch.ts'
 import { DEVELOPER_TEXT } from './DeveloperSection.tsx'
 import { NOT_CONNECTED_LINE, useWriteBlock } from './offline.ts'
 
@@ -26,7 +28,7 @@ export function ExtraLockSwitch() {
   const config = useTalos((s) => s.config)
   const block = useWriteBlock()
   const host = useHost()
-  const [err, setErr] = useState<string | null>(null)
+  const [err, setErr] = useState<Said | null>(null)
   const [busy, setBusy] = useState(false)
   const saving = useRef(false) // state lags a same-tick second tap
   if (!config) return null
@@ -40,10 +42,9 @@ export function ExtraLockSwitch() {
       await client.patchConfig({ os_sandbox: v })
     } catch (e) {
       setErr(
-        connectionRefusal(e) ??
-          (e instanceof TalosClientError && e.code === 'config_field_forbidden'
-            ? placeWords(DEVELOPER_TEXT.update, host)
-            : friendlyPatchError(e)),
+        e instanceof TalosClientError && e.code === 'config_field_forbidden'
+          ? failure(e, placeWords(DEVELOPER_TEXT.update, host))
+          : patchFailure(e),
       )
     } finally {
       saving.current = false
@@ -91,11 +92,7 @@ export function ExtraLockSwitch() {
         <p className="m-0 text-text-2">{placeWords('Your Mac has to be online to change this.', host)}</p>
       )}
       {block === 'link' && <p className="m-0 text-text-2">{NOT_CONNECTED_LINE}</p>}
-      {err && (
-        <p role="alert" className="m-0 text-danger">
-          {err}
-        </p>
-      )}
+      {err && <FailureNote said={err} className="m-0 text-danger" />}
     </div>
   )
 }

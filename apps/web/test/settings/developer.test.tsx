@@ -1,7 +1,3 @@
-// Settings > Developer: the rows are drawn from DEV_ROWS, each switch is one owner-signed config patch, and Developer mode moves
-// only the rows whose open setting differs from the default. Uses the fake client's own patchConfig (it changes the store).
-// Neutral fixtures only.
-import { DEV_ROWS, OS_SANDBOX_TITLE } from '@talos-app/protocol'
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -98,12 +94,6 @@ describe('Developer page', () => {
     expect(checked(rowSwitch('note_lookup'))).toBe('false')
   })
 
-  it('is greyed while the Mac is offline, and says so', () => {
-    mount({ macOnline: false })
-    for (const sw of screen.getAllByRole('switch')) expect((sw as HTMLButtonElement).disabled).toBe(true)
-    expect(screen.getByText(/has to be online to change this/)).toBeTruthy()
-  })
-
   it('a refused change leaves the switch where it was and shows the error', async () => {
     const { client } = mount()
     client.failNextPatchWith('config_conflict')
@@ -118,16 +108,5 @@ describe('Developer page', () => {
     await act(async () => userEvent.click(rowSwitch('thread_fence')))
     expect((await screen.findByRole('alert')).textContent).toBe('Update Talos on your Mac to change this.')
     expect(checked(rowSwitch('thread_fence'))).toBe('true')
-  })
-})
-
-describe('Developer page: the extra lock lives in Account', () => {
-  it('has no extra-lock row (it moved to Settings > Account) and Developer mode never touches it', async () => {
-    const { patch } = mount()
-    expect(screen.queryByTestId('dev-row-os_sandbox')).toBeNull()
-    expect(screen.queryByText(OS_SANDBOX_TITLE)).toBeNull()
-    expect(DEV_ROWS.map((r) => r.key as string)).not.toContain('os_sandbox')
-    await act(async () => userEvent.click(master()))
-    expect(JSON.stringify(patch.mock.calls)).not.toContain('os_sandbox')
   })
 })

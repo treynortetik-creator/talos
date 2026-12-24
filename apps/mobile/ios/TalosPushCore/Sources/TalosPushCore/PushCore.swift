@@ -59,6 +59,9 @@ public enum PushCore {
     /// The notice for a refused background Approve: what to do, and no card content.
     public static let previewsHiddenNotice = "Notification previews are hidden. Open Talos to review this card."
 
+    /// The notice for an Approve on a notification that does not say which Mac it is from: the list of Macs opens, the card still waits.
+    public static let unknownMacNotice = "Not approved. Choose the Mac, then open the card."
+
     public static func approvalGate(identifier: String, previews: UNShowPreviewsSetting) -> ApprovalGate {
         guard isApproval(identifier: identifier), !canApprove(previews: previews) else { return .proceed }
         return quickAction(identifier: identifier) == nil ? .openInstead : .openInsteadAndNotify

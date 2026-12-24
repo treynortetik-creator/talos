@@ -123,6 +123,7 @@ final class TalosAppDelegate: NSObject, NSApplicationDelegate {
   /// The main Talos window opens once per launch (a start at login too) when a relay is set up and the owner has not turned
   /// it off. It waits one turn of the run loop so the app's scenes exist first.
   func applicationDidFinishLaunching(_ notification: Notification) {
+    PlainFailure.use(logPath: SupervisorController.auditPath)
     MainActor.assumeIsolated { SyntheticInputGuard.installMonitor() }
     DispatchQueue.main.async { [weak self] in
       MainActor.assumeIsolated {
@@ -130,14 +131,14 @@ final class TalosAppDelegate: NSObject, NSApplicationDelegate {
         let web = WebController.shared
         let open = self?.launchGate.shouldOpen(
           enabled: start.config.openWindowAtLaunch, setUp: start.hasFile,
-          rescueRelaunch: RelaunchWatchdog.isRelaunch(CommandLine.arguments))
+          rescueRelaunch: RelaunchWatchdog.isRelaunch(CommandLine.arguments), setupHolds: SetupHold.holds(.unasked))
         if open == true { web.show() }
       }
     }
   }
 
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-    if !flag { MainActor.assumeIsolated { AppMenu.shared.reopen() } }
+    MainActor.assumeIsolated { if !flag || SetupHold.holds(.unasked) { AppMenu.shared.reopen() } }
     return true
   }
 
@@ -147,7 +148,12 @@ final class TalosAppDelegate: NSObject, NSApplicationDelegate {
     if RelaunchWatchdog.isDeliberateQuit(senderBundleId: sender) { MainActor.assumeIsolated { RelaunchGuard.shared.deliberateQuit() } }
     // The Dock's Quit, Cmd-Q (once held or pressed twice, see QuitHold), Activity Monitor and logout all arrive here: the same safe
     // stop for each (see QuitPlan).
-    return MainActor.assumeIsolated { QuitCoordinator.shared.shouldTerminate() }
+    return MainActor.assumeIsolated {
+      OnboardingShared.appQuitting = true  // the setup window going away with the app is not the owner closing it
+      let answer = QuitCoordinator.shared.shouldTerminate()
+      OnboardingShared.quitAnswered(goesAhead: answer != .terminateCancel)
+      return answer
+    }
   }
 }
 

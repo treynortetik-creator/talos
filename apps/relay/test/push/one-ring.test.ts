@@ -1,13 +1,14 @@
 // One event rings a device once: when only the phone refused a push, trying again leaves the browser that took it alone. Real CorePush, real
 // store, real HTTP/2 sender against a local stand-in for Apple; only the browser's transport records instead of sending.
 import { createDeviceKey, type WorkersStatusT } from '@talos-app/protocol'
-import { fakeClock, t } from '@talos-app/testkit'
+import { buildCard, fakeClock, t, waitFor } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { CardReminder } from '../../src/core/card-reminder.ts'
 import { DEFAULT_AGENT_CONFIG } from '../../src/core/default-config.ts'
 import { CorePush, NoopTransport } from '../../src/core/push.ts'
-import { createApnsSender } from '../../src/core/push-apns.ts'
+import { apnsCollapseId, createApnsSender } from '../../src/core/push-apns.ts'
 import { BAD_TOKEN_SENDS } from '../../src/core/push-took.ts'
-import { holdForSummary, QuietSummary } from '../../src/core/quiet-summary.ts'
+import { holdForSummary, QuietSummary, readQuietHeld } from '../../src/core/quiet-summary.ts'
 import { SessionWait } from '../../src/core/session-wait.ts'
 import type { Logger } from '../../src/services.ts'
 import { startTestRelay } from '../core/harness.ts'
@@ -52,6 +53,7 @@ async function rig(o: { ntfy?: () => boolean } = {}) {
     config: () => DEFAULT_AGENT_CONFIG,
     ...(o.ntfy ? { ntfy: { send: async () => o.ntfy?.() ?? false } as never } : {}),
     apns: createApnsSender({
+      collapseKey: 'relay-one',
       config: { keyId: 'KEYID12345', teamId: 'TEAMID1234', keyP8: key.p8, bundleId: 'com.example.talos' },
       clock,
       log,
@@ -139,6 +141,57 @@ describe('one event rings a device once', () => {
     holdForSummary(x.store, { template: 'reply' }, DEFAULT_AGENT_CONFIG)
     await x.minutes(1, () => q.tick())
     expect(x.web.sent).toHaveLength(2)
+  })
+})
+
+describe('a phone that Apple cannot reach for longer than a few tries', () => {
+  it('still gets the summary, and the reminder that a card expires soon, once each', async () => {
+    const x = await rig()
+    x.fake.replyAll(BUSY)
+    // a clock of their own, moved by hand: the test relay's own summary and reminder (on `x.clock`) stay still
+    let now = x.clock.now()
+    const clock = { now: () => now, setTimeout: () => 0, clearTimeout: () => {} }
+    const d = { store: x.store, clock, log, push: x.push, config: () => DEFAULT_AGENT_CONFIG }
+    const q = new QuietSummary(d)
+    const c = new CardReminder(d)
+    cleanups.push(
+      () => q.stop(),
+      () => c.stop(),
+    )
+    const minutes = async (n: number) => {
+      for (let i = 0; i < n; i++) {
+        now += MIN
+        await q.tick()
+        await c.tick()
+      }
+    }
+    holdForSummary(x.store, { template: 'reply' }, DEFAULT_AGENT_CONFIG)
+    const card = buildCard({
+      thread_id: 'general',
+      title: 'Send it',
+      created_at: new Date(now - 180 * MIN).toISOString(),
+      expires_at: new Date(now + 60 * MIN).toISOString(),
+    })
+    x.store.putCard(card)
+    q.start()
+    c.start()
+    await waitFor(
+      () => readQuietHeld(x.store).tries === 1 && x.store.getState(`card_reminded:${card.id}`) !== null,
+      3000,
+      'the first refused sends',
+    )
+    await minutes(40)
+    const refused = x.fake.requests.length
+    expect(refused).toBeLessThan(15)
+    x.fake.replyAll({ status: 200 })
+    const taken = () => x.fake.requests.slice(refused).map((r) => r.collapseId)
+    await minutes(15)
+    const id = (tag: string) => apnsCollapseId('relay-one', tag)
+    expect(taken()).toEqual([id(`card:${card.id}`)])
+    await minutes(60)
+    expect(taken()).toEqual([id(`card:${card.id}`), id('quiet-summary')])
+    expect(x.web.sent).toHaveLength(2)
+    expect(x.store.stateKeys('push_took:')).toEqual([])
   })
 })
 

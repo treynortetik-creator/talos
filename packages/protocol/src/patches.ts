@@ -5,6 +5,7 @@ import { libraryPinsWritable } from './library-pins.ts'
 import { BRIDGE_TOTAL_CAP_ENFORCED, MAX_THREADS } from './models.ts'
 import { parseNyxUrl } from './nyx.ts'
 import { PHONE_PATCH_ENTRIES } from './settings-table.ts'
+import { snoozedWritable } from './snoozed.ts'
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
@@ -84,6 +85,7 @@ export function checkConfigPatch(patch: unknown): ConfigPatchCheck {
   }
   // pins are written strictly: one bad entry refuses the patch, where reading the file would quietly drop it
   if ('library_pins' in patch && !libraryPinsWritable(patch.library_pins)) return { ok: false, path: 'library_pins' }
+  if ('snoozed' in patch && !snoozedWritable(patch.snoozed)) return { ok: false, path: 'snoozed' }
   if ('trust_mode' in patch) {
     const v = patch.trust_mode
     if (v !== null && typeof v !== 'boolean') return { ok: false, path: 'trust_mode' }

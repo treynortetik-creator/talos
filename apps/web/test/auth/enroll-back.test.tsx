@@ -67,10 +67,10 @@ describe('Back from a setup link', () => {
     expect(screen.getByLabelText('Or type the link or code')).toBeTruthy()
     await goTo(`#${newEnrollCode()}`)
     expect(screen.queryByLabelText('Or type the link or code')).toBeNull()
-    expect(screen.getByRole('button', { name: /^Continue with passkey/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /^Continue$/ })).toBeTruthy()
     await goTo('')
     expect(screen.getByLabelText('Or type the link or code')).toBeTruthy()
-    expect(screen.queryByRole('button', { name: /^Continue with passkey/ })).toBeNull()
+    expect(screen.queryByText(/^This device will offer to save/)).toBeNull()
   })
 
   it('still takes a new link after going back', async () => {
@@ -78,7 +78,7 @@ describe('Back from a setup link', () => {
     await goTo(`#${newEnrollCode()}`)
     await goTo('')
     await goTo(`#${newEnrollCode()}`)
-    expect(screen.getByRole('button', { name: /^Continue with passkey/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /^Continue$/ })).toBeTruthy()
   })
 
   // A pairing already under way is not interrupted by Back: only the "ready" step gives way to the entry form.
@@ -87,7 +87,7 @@ describe('Back from a setup link', () => {
     renderPage()
     await goTo(`#${newEnrollCode()}`)
     await act(async () => {
-      screen.getByRole('button', { name: /^Continue with passkey/ }).click()
+      screen.getByRole('button', { name: /^Continue$/ }).click()
     })
     expect(screen.getByText('Setting up…')).toBeTruthy()
     await goTo('')
@@ -103,7 +103,7 @@ describe('Back from a setup link', () => {
     renderPage()
     await goTo(`#${newEnrollCode()}`)
     await act(async () => {
-      screen.getByRole('button', { name: /^Continue with passkey/ }).click()
+      screen.getByRole('button', { name: /^Continue$/ }).click()
     })
     expect(screen.getByText('Check your computer')).toBeTruthy()
     await goTo('')

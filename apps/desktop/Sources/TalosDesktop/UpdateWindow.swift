@@ -263,7 +263,7 @@ struct RealClickButton: NSViewRepresentable {
   func makeNSView(context: Context) -> NSButton {
     let b = UpdateFaceButton(title: title, target: context.coordinator, action: #selector(Coordinator.pressed(_:)))
     b.keyEquivalent = ""
-    // The panels are cream in light AND dark, so the button must not follow the system appearance: a dark-mode bezel is a translucent
+    // Some panels are cream in light AND dark, so the button must not follow the system appearance: a dark-mode bezel is a translucent
     // white one with white text, which on cream is unreadable (the "Later" / "Update now" bug). Pinned to light, it is always the
     // system's light bezel with the system's dark text.
     b.appearance = NSAppearance(named: .aqua)
@@ -391,8 +391,8 @@ struct UpdateTextButton: NSViewRepresentable {
 }
 
 enum UpdatePalette {
-  static let cream = Color(red: 0xF3 / 255, green: 0xE6 / 255, blue: 0xCF / 255)
-  static let ink = Color(red: 0x5A / 255, green: 0x4A / 255, blue: 0x3C / 255)
+  static let cream = Color(light: 0xF3E6CF, dark: 0x141110)
+  static let ink = Color(light: 0x5A4A3C, dark: 0xF3E6CF)
   static let accent = Color(red: 0xD9 / 255, green: 0x69 / 255, blue: 0x2B / 255)
   /// The fill of a primary button with white text: darker than `accent` (white on D9692B is only 3.5:1), 5.2:1 on white.
   static let accentFillNS = NSColor(red: 0xB8 / 255, green: 0x4A / 255, blue: 0x12 / 255, alpha: 1)
@@ -458,6 +458,7 @@ struct UpdateWindow: View {
   @ObservedObject var controller: UpdateController
   /// Where Allow updates answers (the app's one center; a test hands in its own).
   var allow: CloneConfirmCenter = .shared
+  @State var showsMore = false
 
   var body: some View {
     let s = controller.status
@@ -471,11 +472,16 @@ struct UpdateWindow: View {
           .accessibilityAddTraits(.isHeader)
       }
       if let f = s.downloadFraction { UpdateDownloadBar(fraction: f) }
-      Text(w.detail)
-        .font(.custom("Inter", size: 14))
-        .foregroundStyle(UpdatePalette.ink)
-        .fixedSize(horizontal: false, vertical: true)
-        .textSelection(.enabled)
+      if showsMore, let more = w.more {
+        ScrollView { moreText(more) }
+      } else {
+        moreText(w.detail)
+      }
+      if w.more != nil {
+        Button(showsMore ? "Hide details" : "Details") { showsMore.toggle() }
+          .buttonStyle(.plain).font(.custom("Inter", size: 13).weight(.semibold)).foregroundStyle(Color(nsColor: UpdatePalette.accentFillNS))
+          .accessibilityIdentifier("update-details")
+      }
       if let note = controller.checkNote {
         Text(note)
           .font(.custom("Inter", size: 14))
@@ -494,11 +500,21 @@ struct UpdateWindow: View {
     .background(UpdatePalette.cream)
     // when the folder the window names changes, the owner has not read the new one yet (`CloneConfirmCenter.windowShows`)
     .onAppear { allow.windowShows(controller.status.allowClone) }
+    .onChange(of: controller.status) { showsMore = false }
     .onChange(of: controller.status.allowClone) { _, new in allow.windowShows(new) }
     .onDisappear {
       allow.windowShows(nil)
       controller.notes.forget()
     }
+  }
+
+  private func moreText(_ t: String) -> some View {
+    Text(t)
+      .font(.custom("Inter", size: 14))
+      .foregroundStyle(UpdatePalette.ink)
+      .fixedSize(horizontal: false, vertical: true)
+      .textSelection(.enabled)
+      .frame(maxWidth: .infinity, alignment: .leading)
   }
 
   /// No button here is the default: Return does nothing. Esc closes.

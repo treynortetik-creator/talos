@@ -60,7 +60,13 @@ const permission = (scope = 'main'): CardT => {
     deny_note: true,
     session_allow: { rules },
   })
-  return { ...c, session_allow: { rules, always_scope: scope } } as CardT
+  // Talos and the explanation both know this one, so its button says Allow
+  return {
+    ...c,
+    session_allow: { rules, always_scope: scope },
+    seen: { finds: [] },
+    explain: { status: 'ready', tag: 'Reads files', sentence: 'Shows what changed.', mismatch: false },
+  } as CardT
 }
 const ask = (dialog: Partial<WorkerDialogT>): CardT =>
   composeDialogCard({
@@ -95,23 +101,22 @@ const el = (selector: string) => {
   return found
 }
 const button = (name: string | RegExp) => screen.getByRole('button', { name })
-/** The phone keeps the session rule, Details and Deny with a note behind "More choices". */
+/** The session rule and Deny with a note are behind Details, at every width. */
 const more: Press = async (user) => {
-  const b = screen.queryByRole('button', { name: 'More choices' })
+  const b = screen.queryByRole('button', { name: 'Details' })
   if (b) await user.click(b)
 }
-const inSheet =
+const withDetails =
   (selector: string): Press =>
   async (user) => {
     await more(user)
-    await user.click(screen.getByTestId('permission-open'))
-    await user.click(armed(el(`[data-testid="approval-sheet"] ${selector}`)))
+    await user.click(armed(el(selector)))
   }
 const emptyNote =
   (words: string): Press =>
   async (user) => {
     await more(user)
-    await user.click(button('Deny with a note'))
+    await user.click(button('Deny and tell your agent why'))
     if (words) await user.type(screen.getByRole('textbox', { name: 'Note for Claude' }), words)
     await user.click(armed(button('Send deny')))
   }
@@ -153,8 +158,8 @@ const cases: [string, () => CardT, Press][] = [
       await user.click(armed(within(form).getByRole('button')))
     },
   ],
-  ['session rule from Details', () => permission(), inSheet('[data-card-session]')],
-  ['Always Allow from Details', () => permission(), inSheet('[data-card-always]')],
+  ['session rule from Details', () => permission(), withDetails('[data-card-session]')],
+  ['Always Allow from Details', () => permission(), withDetails('[data-card-always]')],
   ['deny with no note', () => permission(), emptyNote('')],
   ['deny with a note of spaces', () => permission(), emptyNote('   ')],
   [

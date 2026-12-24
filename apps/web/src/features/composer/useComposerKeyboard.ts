@@ -185,6 +185,13 @@ export function useComposerKeyboard(o: {
     taRef.current?.focus()
   }
 
+  /** Enter on a name that is only close to what was typed puts it in the box to be seen; the next Enter runs that row. */
+  const fillGuess = (item: PickerItem) => {
+    const words = `/${item.cmd.name}`
+    picker.hold(item, words)
+    fill(words)
+  }
+
   /** Enter or the Send button: a pick still waiting in the box runs as that pick, anything else goes as it reads. */
   const submit = () => void (picker.held ? choose(picker.held) : send())
 
@@ -209,7 +216,7 @@ export function useComposerKeyboard(o: {
       e.preventDefault()
       return
     }
-    if (!newline && picker.onKey(e.key, (it) => void choose(it), complete)) {
+    if (!newline && picker.onKey(e.key, picker.guessing ? fillGuess : (it) => void choose(it), complete)) {
       e.preventDefault()
       return
     }

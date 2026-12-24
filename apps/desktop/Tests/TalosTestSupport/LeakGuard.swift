@@ -32,6 +32,10 @@ public enum LeakGuard {
   // Env keys named with their role, so the failure says what a changed HOME or TZ breaks.
   private static let roles = ["HOME": " (the home folder)", "TZ": " (the time zone)"]
 
+  /// The one key macOS rewrites in the running process itself: WebKit asks for the text encoding, and with a scratch HOME the answer can
+  /// differ from the one the process started with. No test sets it. Nothing else belongs here: a test puts back what it changes.
+  private static let setByMacOS = "__CF_USER_TEXT_ENCODING"
+
   /// The real process as it is now. Sets and restores the umask (the only way to read it): call it only when no test is running.
   static func current() -> State {
     var buf = [CChar](repeating: 0, count: Int(PATH_MAX) + 1)
@@ -42,11 +46,12 @@ public enum LeakGuard {
   }
 
   /// Every leak from `a` (the start) to `b` (now), one plain line each; empty when the process is as the run found it. There is no
-  /// allowlist: a fixture that changes the env on purpose restores it (EnvScope, SavedEnv).
+  /// allowlist for tests: a fixture that changes the env on purpose restores it (EnvScope, SavedEnv). Only `setByMacOS` is left out.
   public static func leaks(from a: State, to b: State) -> [String] {
     var out: [String] = []
     if a.cwd != b.cwd { out.append("cwd changed") }
-    for k in Set(a.envDigest.keys).union(b.envDigest.keys).sorted() where a.envDigest[k] != b.envDigest[k] {
+    for k in Set(a.envDigest.keys).union(b.envDigest.keys).sorted()
+    where a.envDigest[k] != b.envDigest[k] && k != setByMacOS {
       let what = a.envDigest[k] == nil ? "added" : b.envDigest[k] == nil ? "removed" : "changed"
       out.append("env \(k) \(what)\(roles[k] ?? "")")
     }

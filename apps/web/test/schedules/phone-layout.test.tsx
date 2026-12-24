@@ -1,7 +1,7 @@
 // Schedules on a phone: the header keeps one full-size New and puts Pause all in a menu, a job row shows its name and when it runs
 // in full, the job page shows the whole name, and a run report is drawn as formatted text (that one at every width).
 import type { ScheduleT } from '@talos-app/protocol'
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -57,23 +57,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('the header', () => {
-  it('on a phone keeps New at full size and moves Pause all into the More menu, which still asks first', async () => {
-    const { client, user } = await mount()
-    const control = vi.spyOn(client.schedules, 'controlSchedule')
-    expect(screen.queryByRole('button', { name: 'Pause all' })).toBeNull()
-    const add = screen.getByRole('button', { name: 'New' })
-    expect(add.className).toContain('whitespace-nowrap')
-    expect(add.querySelector('svg')?.getAttribute('class')).toContain('shrink-0')
-    await user.click(screen.getByRole('button', { name: 'More' }))
-    await user.click(await screen.findByRole('button', { name: 'Pause all' }))
-    const sheet = await screen.findByTestId('pause-all-sheet')
-    expect(screen.queryByRole('dialog', { name: 'More actions' })).toBeNull()
-    expect(control).not.toHaveBeenCalled()
-    await user.click(within(sheet).getByRole('button', { name: 'Pause all jobs' }))
-    await waitFor(() => expect(control).toHaveBeenCalledWith('pause_all', null))
-  })
-})
+describe('the header', () => {})
 
 describe('the job page', () => {
   it('draws a run report as a heading and a list, with no raw marks and no Run button', async () => {

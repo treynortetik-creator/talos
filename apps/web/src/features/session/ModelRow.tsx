@@ -5,6 +5,7 @@
 // biome-ignore-all lint/a11y/useSemanticElements: radio rows built from 44px buttons
 import { type KeyboardEvent, useId, useState } from 'react'
 import { cn } from '../../ui/cn.ts'
+import { FailureNote } from '../../ui/FailureNote.tsx'
 import { IconCheck, IconChevron } from '../../ui/icons.tsx'
 import { type Choice, type ModelEffort, useModelEffort } from './modelChoice.ts'
 
@@ -48,9 +49,9 @@ function Column(p: {
               // one tab stop per list: the current row, else the first
               tabIndex={(shown ? on : i === 0) ? 0 : -1}
               // not `disabled`: that would drop the keyboard focus from the row just picked
-              aria-disabled={p.disabled || undefined}
+              aria-disabled={p.disabled || r.off || undefined}
               onClick={() => {
-                if (!p.disabled) p.onPick(r.value)
+                if (!p.disabled && !r.off) p.onPick(r.value)
               }}
               className="flex min-h-11 w-full items-center gap-2 rounded-button px-3 py-1 text-left text-sm hover:bg-surface-2 aria-disabled:opacity-50 md:min-h-9"
             >
@@ -99,9 +100,7 @@ function Choices({ m }: { m: ModelEffort }) {
         />
       )}
       {m.error && (
-        <p role="alert" className="m-0 break-words px-3 text-sm text-danger">
-          {m.error}
-        </p>
+        <FailureNote said={m.error} className="m-0 break-words px-3 text-sm text-danger" detailsClassName="px-3" />
       )}
       {m.notes.length > 0 && (
         <p data-testid="model-notes" className="m-0 px-3 text-xs text-text-2">

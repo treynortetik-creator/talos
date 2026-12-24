@@ -343,25 +343,37 @@ struct ProtectedInputScriptGuiTests {
 @Suite("Synthetic input: the sign-in window is kept out of captures", .serialized, .guiExclusive, .enabled(if: guiTestsEnabled))
 @MainActor
 struct PairingWindowGuiTests {
-  @Test func theTerminalsWindowIsSecretWhileTheSignInTabIsOpenAndOnlyThen() throws {
+  /// What the window server says about captures of this window (0 is "kept out"). `NSWindow.sharingType` is no witness: once it was `.none`,
+  /// it goes on reading `.none` after the window is given back (seen on macOS 15.7).
+  private func capturable(_ w: NSWindow) async throws -> Bool {
+    var state: Int?
+    _ = await pumpUntil(5) {  // a window that was just ordered in is listed a moment later
+      let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(w.windowNumber)) as? [[String: Any]]
+      state = list?.first?[kCGWindowSharingState as String] as? Int
+      return state != nil
+    }
+    return try #require(state, "the window server does not list the window") != 0
+  }
+
+  @Test func theTerminalsWindowIsSecretWhileTheSignInTabIsOpenAndOnlyThen() async throws {
     _ = NSApplication.shared
     let c = TerminalWindowController.shared
     c.setPairingTab(nil)
     let w = try #require(c.windowForTest)
-    #expect(w.sharingType != .none)
     c.show(takeFocus: false)
     defer {
       c.setPairingTab(nil)
       w.orderOut(nil)
     }
     #expect(!ScreenSecretWindows.current.contains(UInt32(max(0, w.windowNumber))))
+    #expect(try await capturable(w), "an ordinary window before the sign-in tab opens")
     c.setPairingTab(NSView(frame: NSRect(x: 0, y: 0, width: 100, height: 100)))
     c.show(takeFocus: false)  // the window has its number once it is ordered in
     #expect(w.windowNumber > 0)
     #expect(ScreenSecretWindows.current.contains(UInt32(w.windowNumber)), "a screenshot would show the setup link")
-    #expect(w.sharingType == .none, "and macOS is asked to keep it out of captures too")
+    #expect(try await !capturable(w), "and macOS keeps it out of captures too")
     c.setPairingTab(nil)
     #expect(!ScreenSecretWindows.current.contains(UInt32(w.windowNumber)))
-    #expect(w.sharingType != .none)
+    #expect(try await capturable(w), "only while the tab is open")
   }
 }

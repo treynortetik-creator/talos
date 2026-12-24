@@ -35,7 +35,7 @@ export type BridgeConnCtx = {
   /** The lists the old bridge sent for its SDK threads are its own: a replacing hello drops them (its own beat sends them again). */
   clearThreadLists(): void
   /** A hello from `by` replaced the connected bridge. */
-  noteSupersede(by: string): void
+  noteSupersede(by: string, quietMs: number): void
   /** A verified standby hello came in from `standby`: a replaced bridge that is still alive. */
   noteStandby(standby: string): void
   /**
@@ -240,7 +240,7 @@ export const bridgeConnFrames = {
       this.setBridge(null) // so the old socket's close does not arm the session-stopped timer
       old.conn.close(WS_CLOSE.SUPERSEDED)
       this.d.log.info({ old_ip: old.ip, new_ip: b.ip }, 'a new bridge hello replaced the connected one')
-      this.noteSupersede(b.ip)
+      this.noteSupersede(b.ip, this.d.clock.now() - old.lastInbound)
       // its close handler skips bridgeGone (the slot is already the new bridge's), so run the hooks here: its terminal and
       // browser views end (the bridge ended them on its side), its thread lists go, the session picture is dropped
       this.bridgeGone()

@@ -4,6 +4,7 @@
 import { z } from 'zod'
 import { ActDeviceCert, RawP256 } from './act-device.ts'
 import { BugInboxDelivery, BugReportAck, BugReportDestination, BugReportPost } from './bug-report.ts'
+import { followRouteDefs } from './follow.ts'
 import {
   AppUpdateFrame,
   CardCreateFrame,
@@ -15,6 +16,7 @@ import {
 } from './frames.ts'
 import { HealthStatus } from './health.ts'
 import { HelperRestartReq, HelperRestartRes } from './helper-restart.ts'
+import { linkRouteDefs } from './http-link.ts'
 import { orgPageRouteDefs } from './http-org-pages.ts'
 import { peerLinkRouteDefs } from './http-peer-link.ts'
 import { ConnId, DeviceId, HttpsUrl, IntegrationId, IsoTs, MediaId, ThreadId } from './ids.ts'
@@ -46,8 +48,9 @@ export type RouteAuth =
   // docs/IOS-PUSH.md "Message text and quick actions": no cookie; the signature chain device key -> grant -> action key
   // is the credential, checked by the relay and again by the Mac. One route.
   | 'native-act'
-  // The bug inbox on the Talos team's relay: no cookie; a Standard Webhooks signature with one install's BUG_INBOX_SECRETS
-  // entry is the credential. One route.
+  // docs/IOS-PUSH.md "Lock Screen box": no cookie; a one-time ticket from the box's own start push (only its hash is kept) is the credential. One route.
+  | 'box-ticket'
+  // The bug inbox on the Talos team's relay: no cookie; a Standard Webhooks signature with one install's BUG_INBOX_SECRETS entry is the credential. One route.
   | 'bug-inbox'
   // POST /bridge/join: no cookie and no bridge signature (the Mac has no trusted key yet). The credential is a one-time join
   // code plus the new key's own signature over it (talos-join/1|<relay host>|<code>). One route.
@@ -356,6 +359,7 @@ export const routes = {
     req: ApnsRegistration,
     note: "204; a registration signed by the session's pinned device; 409 not_configured, 401 bad_signature, 409 replay (WP-I5)",
   },
+  ...followRouteDefs,
   pushGrantStatus: {
     id: 'pushGrantStatus',
     method: 'GET',
@@ -550,6 +554,8 @@ export const routes = {
       counts: z.object({ priority: z.number().int(), other: z.number().int() }),
       truncated: z.boolean().optional(),
       unreadable: z.number().int().optional(), // rows this list left out because they no longer open; absent when none
+      full: z.boolean().optional(), // so many old new items that the oldest are deleted before their time
+      expiring: z.object({ priority: z.number().int(), other: z.number().int() }).optional(), // new items deleted within 7 days
     }),
     note: 'query: tab=priority|other; state=done lists finished items of both tabs instead (the default lists exclude done)',
   },
@@ -736,6 +742,7 @@ export const routes = {
     owner: 'WP1',
     note: 'WebSocket upgrade; cookie and Origin are checked before the upgrade',
   },
+  ...linkRouteDefs,
   bridgeSocket: {
     id: 'bridgeSocket',
     method: 'GET',
@@ -949,6 +956,14 @@ export const routes = {
     owner: 'BYOR',
     res: RelayDescriptor,
     note: 'public descriptor {protocol, relay_version, relay_id, kind, min_app}; min_app is not a security check',
+  },
+  macDownload: {
+    id: 'macDownload',
+    method: 'GET',
+    path: '/download/mac',
+    auth: 'none',
+    owner: 'WP1',
+    note: "302 to the newest release's disk image (the invite page's button); the release page when the feed cannot be read",
   },
   bridgeAttest: {
     id: 'bridgeAttest',

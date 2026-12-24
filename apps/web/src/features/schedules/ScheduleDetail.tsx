@@ -10,8 +10,10 @@ import {
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Navigate, useParams, useSearchParams } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
+import { type Failure, failure, type Said } from '../../lib/failure.ts'
 import { placeWords, useHost } from '../../lib/hostWords.ts'
 import { cn } from '../../ui/cn.ts'
+import { FailureNote } from '../../ui/FailureNote.tsx'
 import { IconAlert, IconBack, IconMore } from '../../ui/icons.tsx'
 import {
   Button,
@@ -27,6 +29,7 @@ import { Link } from '../../ui/link.tsx'
 import { Meander } from '../../ui/Meander.tsx'
 import { ScrollRegion } from '../../ui/ScrollRegion.tsx'
 import { ShowDetails } from '../../ui/ShowDetails.tsx'
+import { shortModel } from '../agents/logic.ts'
 import { copyText } from '../cards/util.ts'
 import { useMediaQuery } from '../settings/useMedia.ts'
 import { useDetailPanel } from '../threads/DetailPanel.tsx'
@@ -40,16 +43,22 @@ import { onHold, permissionWords, runKeyLabel, runNowAsk, runnerWords } from './
 import { ProposalSheet } from './Proposal.tsx'
 import { ScheduleForm } from './ScheduleForm.tsx'
 import { SchedulesScreen, useTellAgent } from './SchedulesScreen.tsx'
-import { CAPS, Notice, refusalWords, StatusText, useSchedTime } from './shared.tsx'
+import { CAPS, Notice, refusal, StatusText, useSchedTime } from './shared.tsx'
 
 const RUN_WORD: Record<string, string> = {
   running: 'Running',
   ok: 'Ran',
   failed: 'Failed',
   timed_out: 'Timed out',
-  launch_stalled: 'Stuck at launch',
+  launch_stalled: "Didn't start",
   session_ended: 'Agent stopped',
   skipped: 'Skipped',
+}
+
+/** "claude-sonnet-5-5" reads "Sonnet 5.5", a bare "opus" reads "Opus". */
+const modelLabel = (id: string) => {
+  const short = shortModel(id) ?? id
+  return short.charAt(0).toUpperCase() + short.slice(1)
 }
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
@@ -70,7 +79,7 @@ function RunRow({
   onOpen: (r: ScheduleLastRunT) => void
   time: (iso: string) => string
 }) {
-  const word = RUN_WORD[r.status] ?? r.status
+  const word = RUN_WORD[r.status] ?? 'Status unknown'
   const bits = [
     r.started_at ? time(r.started_at) : runKeyLabel(r.ds),
     r.runner ? (r.runner === 'session' ? 'Agent' : 'Background') : null,
@@ -145,7 +154,7 @@ function Detail({ s, embedded = false }: { s: ScheduleT; embedded?: boolean }) {
   const threads = useTalos((st) => st.threads)
   const t = useSchedTime(snap?.health ?? null)
   const health = snap?.health ?? null
-  const [notice, setNotice] = useState<string | null>(null)
+  const [notice, setNotice] = useState<Said | null>(null)
   const [promptAll, setPromptAll] = useState(false)
   const [editing, setEditing] = useState(false)
   // the list's Edit button arrives here as ?edit=1: open the form once the full job (its whole prompt) is loaded
@@ -163,7 +172,7 @@ function Detail({ s, embedded = false }: { s: ScheduleT; embedded?: boolean }) {
     )
   }, [wantEdit, cached, s.editable, t.macOnline, setParams])
   const [runAsk, setRunAsk] = useState(false)
-  const [report, setReport] = useState<{ text: string | null; loading: boolean; error?: string } | null>(null)
+  const [report, setReport] = useState<{ text: string | null; loading: boolean; error?: Failure } | null>(null)
   const [propose, setPropose] = useState<null | {
     title: string
     change: Parameters<typeof ProposalSheet>[0]['change']
@@ -175,7 +184,7 @@ function Detail({ s, embedded = false }: { s: ScheduleT; embedded?: boolean }) {
     try {
       await client.schedules.getSchedule(s.id, null)
     } catch (e) {
-      setNotice(refusalWords(e))
+      setNotice(refusal(e))
     }
   }, [client, s.id])
   // biome-ignore lint/correctness/useExhaustiveDependencies: refetch the detail when the row's revision moves
@@ -215,7 +224,7 @@ function Detail({ s, embedded = false }: { s: ScheduleT; embedded?: boolean }) {
       setNotice('Started.')
     } catch (e) {
       setRunAsk(false)
-      setNotice(refusalWords(e))
+      setNotice(refusal(e))
     } finally {
       setBusy(false)
     }
@@ -225,7 +234,7 @@ function Detail({ s, embedded = false }: { s: ScheduleT; embedded?: boolean }) {
     try {
       await client.schedules.controlSchedule(s.paused ? 'resume' : 'pause', s.id)
     } catch (e) {
-      setNotice(refusalWords(e))
+      setNotice(refusal(e))
     } finally {
       setBusy(false)
     }
@@ -237,7 +246,9 @@ function Detail({ s, embedded = false }: { s: ScheduleT; embedded?: boolean }) {
       const out = await client.schedules.getSchedule(s.id, r.run_id)
       setReport({ text: out.report ?? 'No report was saved for this run.', loading: false })
     } catch (e) {
-      setReport({ text: null, loading: false, error: refusalWords(e) })
+      const offline = (e as { code?: string } | null)?.code === 'mac_offline'
+      const error = offline ? refusal(e, host) : failure(e, "Couldn't load the report. Try again.")
+      setReport({ text: null, loading: false, error })
     }
   }
 
@@ -290,10 +301,10 @@ function Detail({ s, embedded = false }: { s: ScheduleT; embedded?: boolean }) {
                 className="flex min-h-11 w-full items-center rounded-button px-3 text-left text-sm hover:bg-surface-2"
                 onClick={async () => {
                   setMenu(false)
-                  setNotice((await copyText(s.id)) ? 'Copied the id.' : "Couldn't copy.")
+                  setNotice((await copyText(s.id)) ? 'Copied.' : "Couldn't copy.")
                 }}
               >
-                Copy id
+                Copy reference for support
               </button>
               <button
                 type="button"
@@ -384,7 +395,7 @@ function Detail({ s, embedded = false }: { s: ScheduleT; embedded?: boolean }) {
             {permissionWords(s)}
           </p>
           <p className="m-0 text-sm text-text-2">
-            {[s.model ? `Model: ${s.model}` : null, `Posts to ${thread ?? 'the default thread'}`]
+            {[s.model ? `Model: ${modelLabel(s.model)}` : null, `Posts to ${thread ?? 'the default thread'}`]
               .filter(Boolean)
               .join(' · ')}
           </p>
@@ -523,9 +534,7 @@ function Detail({ s, embedded = false }: { s: ScheduleT; embedded?: boolean }) {
               Loading…
             </p>
           ) : report?.error ? (
-            <p role="alert" className="m-0 mt-2 text-sm text-danger">
-              {placeWords(report.error, host)}
-            </p>
+            <FailureNote said={report.error} className="m-0 mt-2 text-sm text-danger" />
           ) : (
             // drawn as a chat reply is; no `run`, so a shell block in a report gets no Run button
             <div className="mt-2 max-h-96 overflow-auto">

@@ -19,7 +19,8 @@ import { bridgeChildEnv, fakeClock, t } from '@talos-app/testkit'
 import { Bridge } from '../src/bridge.ts'
 import { loadEnv } from '../src/config.ts'
 import { cardUpdateFrame } from '../src/frames-out.ts'
-import { pgidOf } from '../src/hub/server.ts'
+import { OUT_TIMEOUT_MS } from '../src/hub/client.ts'
+import { pgidOf, QUEUED_ANSWER_MS } from '../src/hub/server.ts'
 import { workerReplyProblem } from '../src/hub/worker-fence.ts'
 import { nullLogger } from '../src/log.ts'
 import { readStatusFile } from '../src/status-file.ts'
@@ -282,6 +283,31 @@ describe('OC1: the hub socket', () => {
     },
     t(30_000),
   )
+
+  test('a stalled connection: the session hears "queued" for a reply the outbox holds, before it stops listening (#2155)', async () => {
+    const clock = fakeClock(new Date().toISOString())
+    const hh = await hub({ clock })
+    hh.relay.blackHole = true
+    ;(hh.relay as unknown as { httpRoutes: { handle: unknown } }).httpRoutes.handle = async () => {} // HTTP hangs too
+    const message = {
+      id: `m_${newUlid()}`,
+      thread_id: 'trip',
+      author: 'agent',
+      kind: 'text',
+      text: 'The Grand, two nights.',
+      format: 'plain',
+      attachments: [],
+      via: 'headless',
+      created_at: new Date().toISOString(),
+    }
+    const answer = hh.bridge.hub?.onOut('trip', { v: 1, type: 'reply', id: newUlid(), ts: message.created_at, message })
+    expect(hh.bridge.ctx.store.outboxCount()).toBe(1)
+    expect(QUEUED_ANSWER_MS).toBeLessThan(OUT_TIMEOUT_MS)
+    clock.advance(QUEUED_ANSWER_MS)
+    // answered now, not when the hanging HTTP request gives up after 15 s
+    expect(await Promise.race([answer, sleep(t(3000))])).toEqual({ ok: true, state: 'queued' })
+    expect(hh.bridge.ctx.store.outboxCount()).toBe(1) // still held, so it goes out by itself
+  })
 
   test('a worker reply is a plain agent message: rows only the bridge mints are refused by the hub', async () => {
     const hh = await hub()

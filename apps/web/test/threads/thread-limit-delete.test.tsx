@@ -57,24 +57,6 @@ const liveCount = (c: FakeClient) => c.store.getState().threads.filter((t) => !t
 const sent = (c: FakeClient) => c.sent.filter((f) => f.type === 'config.patch')
 
 describe('the limit message', () => {
-  it('sits in the footer beside the disabled Create button, on a phone, and says how to make room', () => {
-    const c = seed(0, 0)
-    c.store.setState((s) => ({
-      threads: [...s.threads, ...Array.from({ length: 40 }, (_, i) => mk(`x_${i}`, 50 + i, false))],
-    }))
-    renderWith(<ThreadEditor open onOpenChange={() => {}} />, c)
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'One more' } })
-    const create = screen.getByRole('button', { name: 'Create thread' }) as HTMLButtonElement
-    const note = screen.getByTestId('thread-limit-note')
-    expect(create.disabled).toBe(true)
-    expect(note.textContent).toBe(
-      'You have 40 threads, including archived ones. Archive a thread, then delete it, to make room.',
-    )
-    // the same sticky footer as the button: in view whenever the button is, never down the page
-    expect(note.parentElement).toBe(create.parentElement)
-    expect(create.getAttribute('aria-describedby')).toBe(note.id)
-  })
-
   it('counts archived threads while the Mac enforces the total (#1825): 12 archived among 40 is full, and says delete one', () => {
     const c = seed(26, 12) // 26 + 12 + the two stock threads = 40
     renderWith(<ThreadEditor open onOpenChange={() => {}} />, c)
@@ -108,8 +90,8 @@ describe('Delete for an archived thread', () => {
     await userEvent.click(screen.getByTestId('delete-thread'))
     const card = screen.getByTestId('delete-thread-confirm')
     expect(card.textContent).toContain('Delete “Thread old_0”?')
-    expect(card.textContent).toContain('history from Talos')
-    expect(card.textContent).toContain('Your files and folders on the computer are not touched')
+    expect(card.textContent).toContain('messages from Talos')
+    expect(card.textContent).toContain('your folders are not touched')
     expect(sent(c)).toHaveLength(0) // nothing sent until the owner confirms
     await userEvent.click(within(card).getByRole('button', { name: 'Delete for good' }))
     await waitFor(() => expect(c.store.getState().threads.some((t) => t.id === 'old_0')).toBe(false))

@@ -22,11 +22,13 @@ import type { Store } from './store.ts'
 export const REMIND_LEAD_MS = 3_600_000
 export const REMIND_MIN_LIFETIME_MS = 7_200_000
 export const REMINDER_TICK_MS = 60_000
-/** An expiry reminder every service refused: tried this many times, then given up on. */
-const MAX_TRIES = 5
+/** An expiry reminder that no phone took is tried again after 1, 2, 4 and 8 minutes, then this often until the card is over: it has an hour left. */
+const REMIND_RETRY_MAX_MS = 10 * 60_000
 /** The mark written before a push: the soonest the same push is tried again if the relay stops while it is out. */
 const MIN_RETRY_MS = 60_000
 const PREFIX = 'card_reminded:'
+/** Which devices already took a card's reminder (push-took.ts). */
+const reminderEvent = (cardId: string) => `card_expiring:${cardId}`
 /**
  * A card's first "Needs you" push that every service refused (a 429 or 5xx, a timeout, an Apple connection being replaced):
  * `<tries so far>:<next try at, ms>`. The reminder tick tries again after 1, 2, 4 and 8 minutes, then hourly while
@@ -153,7 +155,13 @@ export class CardReminder {
     const cfgKey = `${JSON.stringify(cfg.quiet_window)}|${cfg.timezone}`
     // A flag for a card that is no longer pending is dead weight (decided, superseded, swept).
     const pending = new Set(store.allPendingCards().map((c) => c.id))
-    for (const prefix of [PREFIX, OWED_PREFIX, PUSHED_PREFIX, TOOK_PREFIX + cardEvent('')])
+    for (const prefix of [
+      PREFIX,
+      OWED_PREFIX,
+      PUSHED_PREFIX,
+      TOOK_PREFIX + cardEvent(''),
+      TOOK_PREFIX + reminderEvent(''),
+    ])
       for (const key of store.stateKeys(prefix)) if (!pending.has(key.slice(prefix.length))) store.deleteState(key)
 
     for (const card of store.openCards(now)) {
@@ -201,20 +209,22 @@ export class CardReminder {
       const key = `${PREFIX}${card.id}`
       const flag = store.getState(key)
       if (flag === 'sent') continue
-      const tries = flag?.startsWith('try:') ? Number(flag.slice(4)) || 0 : 0
-      const res = await this.d.push.notifyCounted({
-        template: 'card_expiring',
-        thread_id: card.thread_id,
-        card_id: card.id,
-        expires_at: card.expires_at,
-      })
+      // refused before: `try:<sends so far>:<next try at, ms>`
+      const [, triesText, nextText] = flag?.split(':') ?? []
+      const tries = Number(triesText) || 0
+      if (now < (Number(nextText) || 0)) continue
+      const res = await this.d.push.notifyCounted(
+        { template: 'card_expiring', thread_id: card.thread_id, card_id: card.id, expires_at: card.expires_at },
+        { events: [reminderEvent(card.id)] }, // a try again rings only the devices that have not had it
+      )
       if (res === null) continue // a rule held it back (quiet, master, thread off): look again next time
-      if (res.sent > 0 && res.ok === 0) {
-        store.setState(key, tries + 1 >= MAX_TRIES ? 'sent' : `try:${tries + 1}`)
+      if (needsYouRefused(res)) {
+        store.setState(key, `try:${tries + 1}:${now + Math.min(pushRetryMs(tries + 1), REMIND_RETRY_MAX_MS)}`)
         continue
       }
       store.setState(key, 'sent')
-      if (res.ok > 0 && !needsYouRefused(res)) {
+      forgetTook(store, reminderEvent(card.id))
+      if (res.ok > 0) {
         // the phone has just heard of this card: its refused first push is no longer owed
         store.deleteState(`${OWED_PREFIX}${card.id}`)
         forgetTook(store, cardEvent(card.id))

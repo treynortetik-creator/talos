@@ -25,6 +25,8 @@ public struct EnrollLink: Equatable {
     public let code: String
     /// nil when the link has no `fp` (the parser accepts it; the app does not, see `requirePin()`).
     public let fp: String?
+    /// The Mac's name from the link's `name=` part, cleaned, or nil. A part that cannot be read is ignored: it never fails a link.
+    public var name: String?
 
     /// The app refuses a link without a pin.
     public func requirePin() -> Result<String, EnrollPinRefusal> {
@@ -42,6 +44,7 @@ public struct EnrollLink: Equatable {
         let segments = parts[1].split(separator: "&", omittingEmptySubsequences: false).map(String.init)
         guard let code = normalizeCode(segments[0]) else { return .failure(.noCode) }
         var fp: String?
+        var name: String?
         for seg in segments.dropFirst() {
             let eq = seg.firstIndex(of: "=")
             let key = eq.map { String(seg[..<$0]) } ?? seg
@@ -49,12 +52,14 @@ public struct EnrollLink: Equatable {
                 guard fp == nil else { return .failure(.dupFp) }
                 guard let eq else { return .failure(.badFp) }
                 fp = String(seg[seg.index(after: eq)...])
+            } else if key == "name" {
+                if name == nil, let eq { name = String(seg[seg.index(after: eq)...]).removingPercentEncoding.flatMap(MacNames.clean) }
             } else if isNearMiss(seg) {
                 return .failure(.badFp)
             }
         }
         if let fp, !isBase64URL43(fp) { return .failure(.badFp) }
-        return .success(EnrollLink(origin: origin, code: code, fp: fp))
+        return .success(EnrollLink(origin: origin, code: code, fp: fp, name: name))
     }
 
     private static let crockford = Set("0123456789ABCDEFGHJKMNPQRSTVWXYZ")

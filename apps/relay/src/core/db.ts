@@ -9,6 +9,7 @@ import {
   DatabaseBusyError,
   lockDatabase,
   pruneSnapshots,
+  removeUnfinished,
   rollbackTo,
   SNAPSHOT_KEEP,
   type Snapshot,
@@ -83,7 +84,7 @@ export function openDatabase(dataDir: string, opts: OpenOptions = {}): Database.
     unlockDatabase(db)
     pruneSnapshots(dataDir, keep, snap.name)
     bootSnapshots.set(db, { snap, log })
-  }
+  } else removeUnfinished(dataDir) // left by a start killed while copying, when the build before it was put back
   return db
 }
 

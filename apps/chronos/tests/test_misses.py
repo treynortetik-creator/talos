@@ -50,11 +50,13 @@ class Misses(Box):
     def test_a_one_shot(self):
         self.assertEqual(self.misses(once="2026-10-05T22:00"), TOLD)
         self.assertEqual(self.misses(once="2026-10-05T22:00", enabled=False), [])
-        self.assertEqual(self.misses(once="2026-10-05T22:00", now="2026-10-09T08:00"), [])                           # history by now
+        self.assertEqual(self.misses(once="2026-10-05T22:00", now="2026-10-12T08:00"), TOLD)                         # a week later
+        self.assertEqual(self.misses(once="2026-10-05T22:00", now="2026-10-13T08:00"), [])                           # history by now
 
-    def test_a_friday_job_is_told_on_the_weekend_and_not_on_monday(self):
+    def test_a_friday_job_is_told_on_the_weekend_and_on_monday(self):
         self.assertEqual(self.misses(time="22:00", days="weekdays", now="2026-10-04T08:00"), [("alpha", "2026-10-02", False)])
-        self.assertEqual(self.misses(time="22:00", days="weekdays", now="2026-10-05T08:00"), [])
+        self.assertEqual(self.misses(time="22:00", days="weekdays", now="2026-10-05T08:00"), [("alpha", "2026-10-02", False)])
+        self.assertEqual(self.misses(time="22:00", days="weekdays", now="2026-10-05T08:00", markers=["ran-alpha-2026-10-02"]), [])
 
     def test_a_job_made_or_changed_after_the_window_missed_nothing(self):
         # made today: last night is before its first day (#2215), so there is no miss to list at all

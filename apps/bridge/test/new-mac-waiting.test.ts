@@ -441,18 +441,21 @@ describe('a Reply typed in a notification', () => {
 })
 
 describe('a pairing whose notices fail', () => {
-  for (const what of ['the notice to the agent', 'the word to the relay'] as const)
+  for (const what of ['the notice in the thread', 'the word to the relay'] as const)
     test(`${what} fails: what waited still arrives`, async () => {
       await newMac()
+      let failed = what === 'the word to the relay'
       const m = await h.app.sendMessage('general', 'waits through a failure')
       await boot()
       await waitFor(() => errors(m.id).length === 1, 5000, 'the phone to be told')
-      if (what === 'the notice to the agent') {
-        const { ctx } = h.bridge
-        const emit = ctx.emit
-        ctx.emit = async () => {
-          ctx.emit = emit
-          throw new Error('the agent is not there')
+      if (what === 'the notice in the thread') {
+        const { store } = h.bridge.ctx
+        const add = store.addMessage.bind(store)
+        store.addMessage = (row) => {
+          if (row.author !== 'system') return add(row)
+          store.addMessage = add
+          failed = true
+          throw new Error('the disk is full')
         }
       } else {
         const e = h.bridge.enrollment as unknown as { pinned: () => Promise<void> }
@@ -463,5 +466,6 @@ describe('a pairing whose notices fail', () => {
       await pair(h.app).catch(() => {})
       await waitFor(() => consumed(m.id), 10_000, 'the message')
       expect(text()).toContain('waits through a failure')
+      expect(failed).toBe(true)
     })
 })

@@ -1,5 +1,390 @@
 # Changelog
 
+## The Mac app says version 0.1.51
+
+- The entries below, down to version 0.1.50, are new in this version.
+
+## A card also warns about a linked file in more folders
+
+- An approval card now warns about a linked file in more folders.
+
+## An approval card no longer guesses a website
+
+- A card no longer names a website for a command; the exact address is in Details.
+
+## "Behind the curtain" names your agent's helpers
+
+- When your main agent has helpers at work, the first line says how many and at what, for example "Working · 3 helpers: check the tests, write the text, look for pictures". Tap it to see each one, since when, and which are done.
+
+## One tap on Listen is enough
+
+- On the iPhone, a message sometimes did not start after Listen until you tapped Resume. When the phone stops the sound before it began, Talos now starts it again by itself.
+- From your tap until you hear something, the button shows that the audio is being prepared. A tap meanwhile stops it.
+- If it still cannot start, the button says Play, with one line that says so.
+
+## The exact reason is one tap away again
+
+- When something fails in a thread's settings, in Schedules or while connecting a device, Talos still says so in plain words, and "Show details" now holds the exact reason.
+- Home and the bell say what a request does when Talos can tell for certain and there is nothing to warn about.
+- Typing a letter after "/" finds every command by its name, "/context" shows the numbers again, and "Raw" in "Behind the curtain" stays on until you turn it off.
+- "Make room" is called "Compact" again, in the "/" list and beside the chat, and a small line says what it does.
+
+## One "Behind the curtain" in every thread
+
+- "Behind the curtain" now shows at the top whether your agent is working and when it last did something, for example "Working · last step 4 min ago". On a computer it is in the thread's "..." menu, on a phone on the thread's page.
+- The two buttons "Chat" and "Raw feed" above the chat are gone. The raw form is a switch inside "Behind the curtain".
+
+## Plain words on Home, the bell and errors
+
+- Home and the bell no longer show commands or error text from the computer. Open the card to see what it is about. A card with a warning shows that warning there too.
+- When connecting a device or uploading a file fails, Talos now says so in plain words.
+
+## Plainer notices from your computer
+
+- When the agent stops, a message is refused, a device is removed or a job does not start, Talos now says so in everyday words, without commands, error codes or ids.
+
+## A shorter "/" menu, in plain words
+
+- Typing "/" now lists five everyday choices under plain names, plus your own skills and commands. Type a letter to find any other command by its name.
+
+## Plain words in Connection details, Settings and Schedules
+
+- These screens now say in everyday words what happened. Versions, ids, file paths and error text are no longer in the open view.
+
+## A nearly full server clears old copies first
+
+- When your Talos server is nearly full, it now first deletes old copies of its database that it no longer needs. The newest one and the one from before the last update stay. Messages, and files that have not expired, are not touched. Only if that is not enough do you get the notification, and Connection details now says what to do about it (#2327).
+
+## Your own safety checks and an old agent folder
+
+- When Talos moves an old agent folder to its new layout, your own checks (hooks) move with it if their file clearly needs nothing around it. If not, Talos moves nothing, names the check and says what to do, so expect it to stop more often than you might think necessary. Before, some checks stopped working and nothing said so (#2268).
+- What this does not look at: hooks written inside agent or skill files or in .mcp.json, helper commands for keys or for the second status line, and a file of yours that has the same name as one of Talos's. It can also miss a script outside your agent folder that calls into it, or scripts that call scripts more than two deep.
+- A folder that was moved earlier is not repaired by itself. Ask your agent to point your old hook commands at the custom folder.
+
+## A job missed while your Mac was off for days is reported
+
+- When your Mac comes back after days off, Talos now tells you which jobs were missed in the last week. Before, it looked back only two days, so a weekly or one-time job could be missed without a word. Older misses come together in one line in your main chat, once (#2244).
+
+## Updating an old agent folder adds the safety checks it never had
+
+- Updating an agent folder from an old Talos, or one copied from another Mac, now adds every Talos safety check it is missing, such as the one that keeps your never / ask / allow rules. Before, Talos said you had removed them and left them out for good. If you did remove one yourself, it comes back in this one case. The update says which ones it added: in Terminal, or in the update log when the Mac app updates itself (#2267).
+- A folder that an earlier update already marked as up to date is not repaired by itself. To repair it, open the hidden file `.talos-version` in your agent folder (in Finder, Command-Shift-Period shows hidden files), delete the line that starts with `version=`, save, then run `talos update --agent <your agent folder>` in Terminal.
+
+## A message passed on to your main agent isn't sent twice after a restart
+
+- When you choose "Have Main take it" and Talos restarts at that very moment, it can't tell whether your main agent got the message. Before, it sent the message again by itself. Now a line in the chat names the message and asks you to tell your agent again if nothing happens (#722).
+
+## Putting back your agent's settings really puts them back
+
+- If your agent's settings were damaged, `talos restore .claude/settings.json` could say "restored" and leave the same damaged file in place. Now it goes back to an earlier copy. If there is none, it says that nothing was restored (#2461).
+
+## Setup no longer waits for a speed test
+
+- Setting up Talos on a new Mac is minutes shorter. A speed test of the memory search used to run while setup showed no progress. It now runs once in the background when your agent already works, and not while your Mac is on battery. Search works in the meantime. An agent that was already tested isn't tested again (#2511).
+## A larger photo upload can survive a short network cut
+
+- If your connection drops for up to about 25 seconds part way through uploading a larger photo or file, Talos can now send it again by itself, once. Before, it often said "Couldn't upload: no answer" even though the network was back, and you had to tap Retry (#2472).
+
+## The file filter looks in folders you haven't opened
+
+- The filter in Thread files now also finds files and folders inside folders you haven't opened. It looks in up to 100 folders by itself, and says so if it didn't get to all of them. If the thread uses your whole home folder, it stays with the folders you opened, so your Mac doesn't start asking for access to your other folders (#2385).
+
+## No false "didn't answer" in a terminal thread while its work runs
+
+- When you ask a thread that runs in a terminal window for something that takes a while, like a build, you no longer get "read your message but didn't answer" or "has been quiet for 5 minutes and isn't doing anything" while it runs. After 30 minutes without an answer, one quiet line says "Still working on this; no answer yet." If the work ends and no answer comes, you are told as before. This works in threads that use your agent's own folder. A terminal thread with a different folder can still show the message too early (#2484).
+
+## Thread names stay readable at larger text
+
+- With larger text on a phone, a thread's name in the Threads list could shrink to its first letter while your agent was working there. Now "Working…" moves to the line below when both don't fit, so you can read the name. At normal text size nothing changes (#2368).
+
+## Plain words after a question ran out
+
+- When the card for a question from Claude runs out without an answer, the line in the thread now says what is asked, for example "This thread is waiting for you: should it trust this folder?", and where on your Mac to answer (#2483).
+
+## You hear it when your agent can't start
+
+- When your agent can't start, or stops for good, your Mac sends one line to your phone. If that line can't go out, for example because the Mac has just started and isn't online yet, the Mac now sends it again until it's through or your agent runs. Before, it tried once, and your agent could be stopped for days without you knowing (#2090).
+
+## A PDF opens in its own window on the Mac
+
+- In the Mac app, "Open in new tab" on a PDF now opens it in its own window, and your chat stays where it was. Before, the PDF took the place of the chat (#1437).
+
+## Old copies on your server no longer block an update
+
+- Before some updates, your Talos server saves a copy of its data. When its storage was fairly full, the older copies could leave no room for the next one, and the server didn't start again. Now it deletes the oldest copies first, only as many as needed, and always keeps the newest good one (#2399).
+
+## A waiting card comes back after a server backup is put back
+
+- If your server is put back to an earlier backup, a card that still waits for you is sent again as soon as your Mac reconnects, so you can answer it. Before, a tap failed with "unknown card". A card you answered, or that ran out, is not sent again (#2225).
+
+## A removed phone stays out after a server backup is put back
+
+- If you remove a phone and your server is later put back to a backup from before that, your Mac now removes the phone there again before it sends anything new. Before, whoever had the phone could read your new messages. If the server doesn't take the removal, your Mac stays disconnected and keeps trying (#2222).
+
+## A tap on a card that comes too soon says so
+
+- A card takes no tap for about half a second after it appears or moves, so you never answer something you haven't read. Such a tap used to be dropped without a word. Now a line says "Too quick, so nothing was sent. Press again." (#1769).
+
+## A card that comes back keeps what you typed
+
+- If your Mac hands an answer back, the text you edited or typed is still on the card while it is on the screen. Before, the card came back with the original text, and pressing "Send" again would have sent that. "No thanks" on a card that asks for a password can then also be pressed again (#2279).
+
+## A permission question that ran out can be asked again
+
+- When nobody answers a permission card for about an hour, the card can now have an "Ask again" button. Tap it and your agent is told to ask once more, on a new card. The tap itself allows nothing, and the old card stays closed. Forms, helper agents and threads in a terminal window don't have the button (#1442).
+## The reply stays in view with another question open
+
+- When two questions are open and you answer one, the thread now goes to its end and stays there while the reply comes in. Before, a long reply could end up below the screen and already count as read. If you are about to press a button and something new comes in below it, the button still stays where it is: the down arrow now shows how many messages are new, and they stay unread until you get to them (#2416).
+
+## A deleted thread no longer turns up in search
+
+- When you delete a thread, its messages now also go from the copy your phone, browser or Mac app keeps. Before, search could still show them while your Mac was off or asleep. A device that was off when you deleted the thread clears them the next time it connects (#2247).
+
+## A thread says when its saved conversation is gone
+
+- Claude Code deletes conversations that have not been used for a while (30 days by default). A thread that runs in the background can now tell you when this happened to it: a new conversation started, and the agent does not remember the earlier messages. Before, it started over without a word. It can still stay quiet if the conversation was deleted while the thread ran in a terminal, or before this update (#2178).
+
+## See which paragraph is being read aloud
+
+- While Talos reads a reply aloud, the paragraph being read now has a soft warm background, and the page moves along with it. A thread that was at its end goes back there when the reading is over, or at once when a new reply comes in. Scroll, and the page stays where you put it; pause and press Resume, and it moves along again. Your Mac needs this version too: with an older one you hear the reply as before, without the mark (#2502).
+
+## Two alerts no longer give up after five minutes
+
+- If your phone can't be reached for a while, Talos now keeps trying to send you the summary after quiet hours, until it arrives or nothing in it is waiting any more. The reminder that a card expires soon is tried until the card is over. Before, both gave up after five tries. Each still comes as one alert (#2425).
+
+## A new job no longer says "Missed" right away
+
+- When you make a job in the afternoon for 9:00 every morning, Schedules no longer shows it as missed that same day. Its first run is the next morning (#2246).
+
+## A burst of mail is no longer dropped
+
+- A job that starts when an email arrives looked at the 10 newest matches and lost the rest without a word. It now reads up to 100 and runs the oldest first, and tells you if it still has to leave some out (#2142).
+
+## Inbox items you haven't opened stay for 30 days
+
+- A new Inbox item was deleted after 7 days, without a word. It now stays for 30 days, and in the last 7 the Inbox says how many will be deleted, in both tabs. Items you have opened or marked done go 7 days later. Items from work tools are still deleted after 7 days, as you agreed when you turned them on. If more than 5,000 old items pile up, the oldest go first and the Inbox says it is full (#2400).
+
+## Plain words when a device connects
+
+- The line in your chat now reads: New device connected: "iPhone", Dec 24 at 9:14 PM. If this wasn't you, remove it in Settings under Account & devices. It comes at the same moment as before. Your agent no longer starts work just for this. It gets the full line with your next message there, with the four words and a warning that the device chose its own name.
+
+## Setup is calmer and says what comes next
+
+- The wait shows one bar and no guessed time. The invite question has a Paste button and says where to find a lost link, and joining asks "Join this Talos?" with the server's address small below. The Claude step says that your browser opens and that you need a paid Claude plan, has an answer if you don't have one yet, and shows red only when something went wrong.
+
+## One press downloads Talos
+
+- "Download for Mac" now starts the download itself instead of opening a page with ten files. A version that is out is no longer called "(release candidate)" on its page.
+
+## Setting up a Mac is no longer interrupted
+
+- If Talos updated itself while you were in the middle of setup, you came back to an empty chat. Now it waits while you are setting up. If it does restart, setup opens again where you were, and a pasted invite link is still there. The big Talos window stays away until you finish or close setup.
+- Claude's sign-in page no longer opens in your browser unless you press a button for it.
+- The Talos menu bar item has **Connect this Mac…** whenever the window needs it, as the window's own words say.
+- When Claude isn't signed in, the "Sign this Mac in" window now says so and has a **Sign in to Claude** button, instead of saying Talos isn't running.
+
+## A company network can't sign you out
+
+- On some company and hotel networks, a gateway answers in place of the Talos server and asks for a sign-in. Talos took that as the end of your session: it signed you out and erased the chats and unsent messages on that device. Now only the Talos server's own answer ends a session. Until the network lets Talos through, the app opens as offline and keeps everything.
+## An online relay version that didn't start isn't sent again
+
+- When an update stops your online relay from starting and you put the old version back, Talos no longer sends that same update again the next day. It waits for a newer version, or for you to run `talos-app relay update` (#2398).
+
+## A reply alert waits for a phone without signal
+
+- When your phone has no signal for a while, for example on a flight, the alert for a new reply now waits up to 12 hours for it. Before, it was gone after an hour. You get one alert for each thread, the newest. If you read the reply on another device first, the alert can still come; it goes away when you open Talos (#2437).
+
+## Answered cards leave your iPhone's notifications
+
+- When you answer a card on your Mac while Talos is closed on your iPhone, its notification now goes away the next time you open Talos on the iPhone. Before, it stayed there as if the card still needed you (#460).
+
+## Opening a thread uses far less data
+
+- Your Talos server now packs a thread's messages before it sends them to your phone or computer. Opening a thread takes much less data, which helps most on a slow phone connection. Nothing looks different, and older versions of the app keep working (#435).
+
+## A security page you can read
+
+- The page about security and privacy (`docs/SECURITY.md`) is new and short. It says what your agent can do on your Mac, what asks you first, what leaves your Mac and for how long, what could happen if a part is broken into, and what isn't solved. A second half is for IT.
+- The update window no longer says that nothing is cut off: an update can interrupt your agent, and Talos then sends the work again or tells you. The extra lock's list of limits leaves out two that are already closed. Only words changed.
+
+## The app and the guides say more exactly what happens to your data
+
+- Some sentences in the app sounded safer than they were. These now say what really happens: what a bug report brings from your Mac when you open the form, what stays after you delete a thread, how long your Talos server keeps work events, and which apps your agent can use on your Mac. The guides are corrected too. Only the words changed; Talos works as before.
+
+## No false "may be lost" when the connection stalls
+
+- When your Mac's connection stalls, a thread with its own session now hears that its reply is waiting to be sent. An earlier version said so already, but the change was missing: the session was told the reply might be lost, so you could get the same answer twice (#2155).
+
+## Your Mac reconnects as soon as the network is back
+
+- When Talos on your Mac has lost its connection and your network comes back, or you join another Wi-Fi, it now tries again within a second or two, so waiting messages go out sooner. Before, it could wait up to 18 seconds (#1804).
+## Start on your phone works after your Mac restarts
+
+- If you stopped your agent and your Mac then restarts, your phone now still says that your agent is stopped, and Start on the phone works. Before, the phone said that your Mac was offline, and Start only worked on the Mac. The Talos app has to be open on the Mac. This doesn't work if your agent runs in Terminal. Your agent stays stopped until you press Start. If “Extra lock on protected files” is on, this doesn't work yet: you still have to press Start on your Mac (#1759).
+## A job for another machine is not sent when the permission mode can't be read
+
+- When your agent hands a job to another of your machines and Talos can't tell which permission mode it runs in, the job is no longer sent marked as plan mode, which the other machine then refused with a confusing reason. Talos now looks up to three times, and if it still can't tell, nothing is sent and your agent is told what couldn't be read. On a Mac, a job between machines now also follows the permission mode you chose for Main in the app, such as Bypass or Auto, where before it counted as Default.
+## The Mac notices a lost server sooner
+
+- When your Mac can no longer reach your Talos server, it now notices in about 13 seconds instead of up to a minute, and tries to connect again right away. The Talos menu on the Mac checks the server at that moment too, so it stops saying "connected" soon after (#1899).
+## No doubled message when your agent restarts
+
+- When your main agent restarts, or Talos changes how it runs, while a message is on its way, Talos sometimes can't tell whether your agent got it. Before, it sent the message again by itself, so your agent could act on it twice. Now a line in the chat names the message and asks you to tell your agent again if nothing happens. A message that surely didn't arrive is still sent without asking. Right after this update, one message can still come twice (#721).
+## Your agent goes by one name on more screens
+
+- The list of agents in Settings, adding a plugin, signing in to a tool, the Nyx list and watching the terminal from your phone or browser now use your agent's own name instead of "Main". In Settings › Agent the Stop and Start buttons carry your agent's name, and the answer no longer says "Main". A tool's sign-in note reads just "Sign in to" and the tool's name. The Terminal tab in the Mac app says "Your agent". The button "Have Main take it" and some messages from your Mac still say "Main" (#2358).
+## Setup never sends you to a terminal to sign in
+
+- When Talos can't use the Claude account on your Mac, setup, the thread and Connection details now say what to do in the app or in your Claude account. Before, they told you to type a command. If a thread's Claude sign-in runs out, Sign in to Claude… in the Talos menu now starts a new one. Where the app can't do it, such as switching from an account without Pro or Max, Talos still names the command (#304).
+## Talos Settings goes dark with your Mac
+
+- When your Mac is set to Dark, the Talos Settings, About Talos and Talos updates windows are now dark too. Before, they stayed bright under a dark title bar (#1748).
+## Advanced says where your agent really runs
+
+- When your agent runs in the background, Advanced on the Mac now says so, and that it keeps running when Talos quits. Before, it said that the agent runs in tmux (#2473).
+## The update notice names the real wait
+
+- Before Talos updates itself on your Mac, it now says "in about 3 minutes", which is how long it really waits, and that your main agent restarts then. Before, it said 2 minutes. You can still send any message to make it wait (#2070).
+## The Talos character keeps off your messages
+
+- The character on your Mac could stand on the words of a message or a notice. In a conversation it now moves to the nearest free spot, as it already does for buttons (#1581).
+## The Mac window says "Not connected" for its own Mac
+
+- When your agent loses its connection to your server, the Talos window on that Mac no longer says "Mac offline" at the top of a chat, on the agents list or in the line at the top of Settings. It says "Not connected", or "Talos on this Mac isn't connected". A few messages in other places still say "offline". Your phone and the web keep the old words (#1875).
+
+## The invite page leads to the download
+
+- When you open an invite link on a computer, the page now says what Talos is and has a "Download Talos for Mac" button that gets the current version straight away. The page stays open, so you can copy your invite link there and paste it when Talos asks for it. On a phone, the page says that the link belongs on a Mac (#2510).
+
+## iPhone photos sent from Chrome or Firefox
+
+- When you send an iPhone photo (HEIC) from Chrome or Firefox, your Mac now makes a JPEG copy of it, so your agent can open it. The copy leaves out where and when the photo was taken. The photo in the chat stays the original, and these browsers still can't show it there (#1727).
+
+## Approval cards in plain words
+
+- When your agent asks to do something, the card now says it in plain words: "Change a file?" or "Delete a folder?", then one sentence, such as "Changes part of “Visitor rota.txt” in your Documents folder." The card never shows code: the exact request is behind "Details", with what your agent says about it. It looks the same on a computer and a phone.
+- Warnings always stay on the card: that something is deleted, installed, sent or can't be taken back, or that it changes how your agent works, what runs by itself later or who can sign in to your Mac. What Talos sees in a command stands there from the first moment, whatever the explanation says. When Talos can't tell what a request does, it says so, and Deny is the main button. Harmless everyday things, such as looking into a folder, opening a document or seeing what changed in a project, say so in one plain sentence.
+- "Always Allow" says in plain words what else it says yes to, and for whom. A card you answered keeps its plain title, and "Ask again" sends a plain sentence. "Allow this until your agent restarts" and "Deny and tell your agent why" are in Details (#2505).
+
+## After an update, Talos says that your agent restarted
+
+- When Talos has updated itself on your Mac, the main chat now says "Updated to 0.1.51, your agent restarted.", so you know that anything it was in the middle of was stopped. If your agent did not have to restart, it only says that Talos was updated. The sentence about the relay is gone (#2071).
+
+## Stop says the right thing when nothing runs any more
+
+- If you press Stop while your agent runs one last command after its answer, Talos now says "Stopped what was still running." Before, it said that background tasks were still running when none were (#2488).
+
+## The update window names the button you see
+
+- When an update is waiting on your Mac, the window now says "Press Install to try right away." Before, it told you to press "Update now", but the button there is called "Install" (#2103).
+
+## Talos on your iPhone's Home Screen, step by step
+
+- Opening the connect link in Safari on an iPhone now shows three pictures: where Share is on your iPhone, Add to Home Screen, and the Talos icon. After that there's one button, Paste link. Face ID and the four words stay as they were.
+
+## A pasted key is caught before it is sent
+
+- When you paste something that looks like an API key into the message box, it no longer goes in right away. A line above the box says "This looks like a key." Choose "Paste anyway", or "Save privately": give it a short name, and it goes to your Mac sealed, like a key you type on the private card. Your message then only says that you saved a key and what you called it. Talos knows the key formats of well-known services, such as OpenAI, Anthropic, GitHub, Google and Stripe. If your Mac can't be reached, Talos says so and keeps nothing. "Save privately" shows once your Mac and your server have this version (#2500).
+
+## A snooze holds on all your devices
+
+- When you snooze a thread or a card on Home, it is now snoozed on your phone, your Mac and in the browser alike, and it comes back on all of them at the same time. Undo and "Bring back now" work everywhere too. If your Mac is offline, your other devices follow when it is back (#563).
+
+## Talos works on networks that block its live connection
+
+- Some office and hotel networks block the live connection Talos uses, but let web pages through. The app now notices this and carries on over an ordinary web connection, usually within about 15 seconds: messages go out, replies come in and you can answer cards. Once the live connection works again, Talos goes back to it by itself. A device you haven't finished pairing still needs another network, such as mobile data (#2320).
+
+## "Ask me" for an agent that is busy
+
+- A correction to the entry below ("Choosing 'Ask me' now counts at once"): that holds for an agent that is not in the middle of a turn. A busy agent is first asked whether to restart; "Save, restart later" leaves it in Auto until it restarts.
+
+## A handed-back answer names the right button, and the thread stays put
+
+- After a press that did not get through, the line now names the button you really pressed last, also when that was Approve on a notification. Before, it could name an earlier Deny.
+- A card that came back unanswered no longer counts as answered on this screen, so when it later expires or is answered on another device the thread does not jump to its end.
+
+## The / list forgives a small slip
+
+- Type / in the message box and a small typing slip or a missing accent no longer empties the list: "/claer" now shows /clear. Enter never runs a name that is only close to what you typed: choose it with the arrow keys and Enter puts it in the box first (#1668).
+
+## Models your Claude can't run are greyed out
+
+- In the list of models, one that the Claude Code on your Mac is too old for is now grey and says "Needs a newer Claude". A thinking time that the chosen model doesn't have is grey too, and says "Not with this model". If Claude Code doesn't say what it supports, nothing is grey (#532).
+
+## Plainer words in the Mac app's first hour
+
+- Setup on the Mac, its small windows and some of its error messages now use plain words and say what to do next. For example, the invite page says "Paste your invite link, if you have one" and what the link gives you, and the button in the chat window says "Add invite link".
+- When Talos moves itself to the right Applications folder, it no longer shows a message about it. "Show details" in the small sign-in window now only appears when something went wrong (#2504).
+## An update on a full Mac says so
+
+- When your Mac doesn't have enough free space to update Talos, the message now says that and how much it needs. Before, it said that the new version wasn't signed (#1603).
+## Setup asks for less free space on older macOS
+
+- On a Mac with macOS 15 or older, setup now goes on when 16 GB is free. Before, it stopped below 20 GB, the amount Apple's installer asks for on macOS 26 (#1417).
+
+## Threads you go back and forth between stay open
+
+- This is for threads that run without a terminal window. With the limit of running threads reached, writing to one thread parked another you had just used, and writing to that one parked the next. Now a thread you used in the last 10 minutes stays open while your Mac has memory for it: up to six threads with 32 GB, four with 24 GB. With 16 GB or less, or a limit you set to 1 or 2, it works as before (#2482).
+
+## Your first schedule saves without a detour
+
+- When Talos does not run your scheduled jobs yet, saving a new one now sets that up too. If jobs that already run would go on hold until you approve them, the form says so and asks first. Before, Save was refused and sent you to How to fix (#1629).
+
+## Plainer words in the app
+
+- Many lines now say things the way a person would, from connecting a device to what to do when your agent goes quiet (#2503).
+- In Settings → Privacy & sharing → Approvals, "Trust mode" is now "Fewer questions", and "Tool prompts as approval cards" is now "Show questions as cards". They work as before.
+- When Talos can't explain what a card asks, it says so: "If you're not sure, press Deny."
+- The sign-in page no longer has "Reset theme".
+
+## A card cut off by a restart now shows how it ended
+
+- If Talos restarts just as you approve something, the card says "This may not have reached your agent. Check before asking again." If your agent did get it and reports back within a day, the card now shows how it went.
+- Before, the warning stayed for good, even when the thing was done. Nothing is approved or sent a second time.
+
+## One iPhone, more than one Mac
+
+- Your iPhone can now stay paired with all your Macs. It shows one at a time, and you switch between them. In Settings, Account & devices, tap **Add a Mac** to scan another one (#1711).
+- With two or more Macs, a chat shows the open Mac's name under the thread's name, and the message box says "Message" and that name. Tap the name to see **Your Macs**, open another one, or add one. Each Mac keeps its own drafts and unsent messages.
+- To take a Mac off the iPhone, swipe its row in that list. The question says that unsent messages to it are lost, and that to stop its notifications you also remove the phone on that Mac. Your other Macs stay.
+- With two or more Macs, a notification is titled with its Mac's name, and a tap opens that Mac, also when another is open. If Talos can't tell which Mac it came from, it opens the list instead and never a wrong Mac. This works for notifications that show message text: open each Mac on the iPhone and turn on **Show message text** in Settings, Notifications.
+- A notification from a Mac that is not open may have no Approve or Reply button. Tap it and answer in Talos.
+- With two or more Macs, if **Show message text** is off for one of them, reading General on it no longer clears its notifications from the lock screen, and a new one still rings while General is open. Turn the setting on to get both back.
+- Each Mac gives the iPhone its own name (the one in System Settings) when you scan it, so the list says "Studio" and "Laptop". A Mac paired before this is called "Mac" until you rename it: swipe its row and tap **Rename**. Names stay on your phone. A second Mac with the same name gets a number, and removing a Mac never renames another.
+- With two or more Macs, a page with no way to that list (signing in, setup not finished, no connection, a Mac with an older Talos) has a **Switch Mac** button at the top. You can also hold the Talos icon on your Home Screen and tap **Your Macs**.
+- Update the iPhone app first. An older iPhone app shows none of this.
+- A notification from one Mac no longer replaces the same kind from another Mac. Update the Talos server of every Mac for this.
+- The number on the app icon is the count of whichever Mac reported last, not all of them together.
+- Open each Mac in the app now and then. If Apple gives your iPhone a new notification address, a Mac learns it only when you open it.
+- Sharing from other apps goes to the Mac that is open in Talos. With two or more Macs the share sheet says which one ("To: Studio"). Each Mac keeps its own share sheet setting.
+
+## A page that doesn't finish loading says what to do
+
+- If Talos can't finish loading in your browser or in the iPhone app, you used to see only the Talos picture on black. After about 6 seconds a line below it now says to reload the page, or to close Talos and open it again. Reloading an invite page keeps your invite.
+
+## The offline page shows its picture
+
+- When Talos can't reach your server, the "You're offline" page in the Mac app now shows its picture. Before, it could show a broken one.
+
+## A waiting message reaches a thread in a terminal sooner
+
+- Talos types a short line into a thread's terminal when you send it a message. When it can't type there safely, your message had to wait, even while the agent went on working. Now the agent also picks it up as soon as it finishes what it is doing. Nothing is typed for that, and no message comes in twice (#2447). The setup kit is now 1.2.14-cli.
+## Follow your agents on the iPhone Lock Screen
+
+- With the iPhone app, lock your phone and one quiet box on the Lock Screen shows which agents are working and which one waits for you, up to three, whoever waits on top. On iPhones with the Dynamic Island a small Talos head shows while you use other apps.
+- Each row says one of five things: Working, Waits for you, Done, Stopped or No news. It never shows a message, a question, a command, a file or an error. It makes no sound. A tap on a box opens that Mac and the thread of its top row; nothing can be approved from it.
+- It appears when a thread waits for you, or when an agent has worked for a minute and you are not at a screen. Done and Stopped leave after 5 minutes. If your Mac stays silent for 10 minutes the rows say No news instead of pretending to work.
+- The box shows the name of every thread, unless "Show thread names" is set to Never. Names show only if "Show message text" is on for the phone too. Apple can't read them. If the app can't show a name (or names are off), the row says "A thread".
+- Swipe the box away and it stays away until a thread newly waits or new work begins. Signing out or removing a server ends the box at once.
+- The switch is Settings, Notifications, "Show on the Lock Screen", only in the iPhone app. In this trial version it starts off. A box starts only when your Talos server is set up for iPhone notifications, not in your quiet hours and not with notifications switched off. It needs iOS 17.2 or newer, Live Activities allowed for Talos, a new version of the iPhone app installed once, and an updated Talos server and Mac. An older server or app keeps working without it.
+- With two or more Macs, each Mac has its own Lock Screen box, with the Mac's name beside "Talos" as long as thread names show in it. Taking a Mac off the phone also takes its box away; the other boxes stay.
+- A box that comes up while the phone is locked is meant to change and go away there too, without you opening the app.
+- Not yet tried on a real iPhone: showing the thread's name while the phone is locked, and whether the box comes up, changes and goes away while Talos is closed.
+
+## No code words in the iPhone app
+
+- When your Mac has a new security key, the question on the iPhone no longer names a command. Adding a Talos server no longer shows an ID you can't use, and a file that won't open no longer shows an error number.
+
 ## The Mac app says version 0.1.50
 
 - The entries below, down to version 0.1.49, are new in this version.

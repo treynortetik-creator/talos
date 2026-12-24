@@ -100,7 +100,13 @@ const permission = (): CardT => {
     deny_note: true,
     session_allow: { rules },
   })
-  return { ...c, session_allow: { rules, always_scope: 'general' } } as CardT
+  // Talos and the explanation both know this one, so its button says Allow
+  return {
+    ...c,
+    session_allow: { rules, always_scope: 'general' },
+    seen: { finds: [] },
+    explain: { status: 'ready', tag: 'Reads files', sentence: 'Shows what changed.', mismatch: false },
+  } as CardT
 }
 const withAlways = (card: CardT) => {
   const client = setup({ cards: [card] })
@@ -132,30 +138,38 @@ const controls: [string, Case][] = [
       return { client, control: () => button('Send note') }
     },
   ],
-  ['Allow', () => plain(permission(), 'Allow')],
+  ['Allow', () => plain(permission(), /^Allow:/)],
   ['Deny', () => plain(permission(), 'Deny')],
-  ['Allow for this session', () => plain(permission(), /for the rest of this session/)],
+  [
+    'Allow until the agent restarts',
+    () => {
+      const r = plain(permission(), /until your agent restarts/)
+      fireEvent.click(button('Details'))
+      return r
+    },
+  ],
   [
     'Always allow',
     () => {
       const card = permission()
-      return plain(card, /^Always allow:/, withAlways(card))
+      return plain(card, 'Always Allow', withAlways(card))
     },
   ],
   [
     'Send deny (note)',
     () => {
       const r = plain(permission(), 'Send deny')
-      fireEvent.click(button('Deny with a note'))
+      fireEvent.click(button('Details'))
+      fireEvent.click(button('Deny and tell your agent why'))
       return r
     },
   ],
   [
-    'Allow in the Details sheet',
+    'Allow with Details open',
     () => {
-      const r = plain(permission(), 'Allow')
+      const r = plain(permission(), /^Allow:/)
       fireEvent.click(screen.getByTestId('permission-open'))
-      return { ...r, control: () => screen.getByTestId('approval-sheet').querySelectorAll('button')[2] as Element }
+      return r
     },
   ],
   ['a dialog option', () => plain(dialog({}), 'Yes, I trust this folder')],
@@ -365,6 +379,39 @@ describe('a button that moved', () => {
 })
 
 describe('after one card is answered', () => {
+  it('a tap made too soon sends nothing and says so, until the next tap', async () => {
+    const client = show(makeCard())
+    tap(button('Send'))
+    expect(screen.getByTestId('press-too-soon').textContent).toMatch(/nothing was sent/)
+    t += ARM_MS
+    expect(answers(client)).toEqual([])
+    tap(button('Send'))
+    await settle()
+    expect(screen.queryByTestId('press-too-soon')).toBeNull()
+    expect(answers(client)).toHaveLength(1)
+  })
+
+  it('there is one such line, and a tap on any other answer button takes it away', async () => {
+    const a = makeCard()
+    const b = makeCard({ title: 'Second', primary_label: 'Post' })
+    const client = spied(setup({ cards: [a, b] }))
+    renderWith(
+      <>
+        <LiveCard id={a.id} />
+        <LiveCard id={b.id} />
+      </>,
+      client,
+    )
+    tap(button('Send'))
+    tap(button('Post'))
+    expect(screen.getAllByTestId('press-too-soon')).toHaveLength(1)
+    t += ARM_MS
+    tap(button('Send'))
+    await settle()
+    expect(screen.queryByTestId('press-too-soon')).toBeNull()
+    expect(answers(client)).toHaveLength(1)
+  })
+
   it('a card that did not move takes the next tap', async () => {
     const a = makeCard()
     const b = makeCard({ title: 'Second', primary_label: 'Post' })
@@ -476,13 +523,12 @@ describe('what else counts as appearing or moving', () => {
     expect(answers(client)).toEqual([])
   })
   it('Allow that turns into Allow anyway waits again', async () => {
-    const card = { ...permission(), session_allow: undefined, explain: { status: 'pending' } } as unknown as CardT
+    const card = { ...permission(), session_allow: undefined } as unknown as CardT
     const client = show(card)
     t += 5000
     fireEvent.click(screen.getByTestId('permission-open'))
     t += 5000
-    const sheet = screen.getByTestId('approval-sheet')
-    const allow = [...sheet.querySelectorAll('button')].find((b) => b.textContent === 'Allow') as Element
+    const allow = button(/^Allow:/)
     act(() =>
       client.store.setState((s) => ({
         ...s,

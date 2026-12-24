@@ -4,10 +4,11 @@
 // thread's name first, FIXED phrases only, and nothing from a result's text or errors is ever put in a line. A stream that ends with
 // no result (a crash) has no result to read: it is the runner's exit path (childEnded), not this file.
 import type { SDKResultMessage } from '@anthropic-ai/claude-agent-sdk'
+import { scrubProblemText } from '@talos-app/protocol'
 import { turnCutSentence } from '../owner-words.ts'
 import { title } from '../router/session-error-words.ts'
 import { isUsageLimit, type UsageLimitHit, usageLimitWords } from '../router/stop-reason-words.ts'
-import type { SdkMessage } from './port.ts'
+import type { SdkMessage, SdkThreadPort } from './port.ts'
 
 type Terminal = SDKResultMessage['terminal_reason']
 
@@ -20,34 +21,33 @@ export function resultUserFacingError(result: SDKResultMessage): string | undefi
   return errors.find((error): error is string => typeof error === 'string' && !error.startsWith('[ede_diagnostic]'))
 }
 
-const CONTEXT_WINDOW_FULL_ERROR =
-  "Claude stopped: the prompt exceeds the model's context window. Run /compact or start a new thread."
+const CONTEXT_WINDOW_FULL_ERROR = 'This conversation got too long. Start a new thread to carry on.'
 
 export function terminalResultError(reason: Terminal, failureHint?: string): string | undefined {
   switch (reason) {
     case 'api_error':
-      return failureHint ?? 'Claude gave up after repeated API errors.'
+      return failureHint ?? "Claude's service kept returning an error. Send a message to carry on."
     case 'malformed_tool_use_exhausted':
-      return 'Claude gave up after repeated malformed tool calls.'
+      return 'Claude kept getting a step wrong, so it gave up. Send a message to carry on.'
     case 'budget_exhausted':
-      return "Claude stopped: the turn's token budget was exhausted."
+      return 'Claude used up its tokens for one turn. Send a message to carry on.'
     case 'structured_output_retry_exhausted':
-      return 'Claude could not produce the requested structured output.'
+      return "Claude couldn't put its answer in the form that was asked for."
     case 'tool_deferred_unavailable':
-      return 'Claude could not resume a deferred tool call: the tool is no longer available.'
+      return 'Claude was waiting to finish a step, but what it needed is gone. Send a message to carry on.'
     case 'turn_setup_failed':
-      return 'Claude could not start the turn.'
+      return "Claude couldn't get started on this. Send a message to carry on."
     case 'blocking_limit':
       // blocking_limit also means context exhaustion; only rate-limit evidence sets the hint.
       return failureHint ?? CONTEXT_WINDOW_FULL_ERROR
     case 'rapid_refill_breaker':
-      return 'Claude stopped: the context refilled too quickly after compaction.'
+      return 'This conversation kept filling up, even after it was compacted. Start a new thread to carry on.'
     case 'prompt_too_long':
       return CONTEXT_WINDOW_FULL_ERROR
     case 'image_error':
-      return 'Claude stopped: an image in the conversation could not be processed.'
+      return "Claude couldn't read an image in this conversation. If it happens again, start a new thread."
     case 'model_error':
-      return 'Claude stopped: the model returned an error.'
+      return 'Claude ran into a problem while answering. Send a message to carry on.'
     default:
       return undefined
   }
@@ -93,12 +93,13 @@ export const SDK_STOP_LINE = {
     `${agent} stopped: Claude's servers are overloaded. That is usually temporary. Send a message to carry on.`,
   usage: (agent: string, hit: UsageLimitHit | undefined, nowMs: number, zone?: string) =>
     `${agent} stopped: ${usageLimitWords(hit, nowMs, zone)}`,
-  rate: (agent: string) => `${agent} stopped: Claude wants a short pause. Send a message in a minute to try again.`,
+  rate: (agent: string) =>
+    `${agent} stopped: Claude wants a short pause. Wait a minute, then send a message to carry on.`,
   maxTurns: (agent: string) =>
     `${agent} stopped: it reached the limit of steps for one turn. Send "go on" to have it carry on.`,
   maxBudget: (agent: string) => `${agent} stopped: it reached its spending limit for this turn.`,
-  structured: (agent: string) => `${agent} stopped: it could not produce the requested structured output.`,
-  other: (agent: string) => `${agent} stopped: its last request failed. Open its terminal to check on it.`,
+  structured: (agent: string) => `${agent} stopped: it couldn't put its answer in the form that was asked for.`,
+  other: (agent: string) => `${agent} stopped: its last request failed. Send a message to carry on.`,
 } as const
 
 /** The one line a result gets, or null when the turn went well or the owner (or an interrupt) ended it. */
@@ -139,6 +140,33 @@ export function sdkStopLine(
   }
 }
 
+/** The exact reason behind a stop line, for the log only: the line itself is in plain words. */
+export function stopFacts(message: SdkMessage): Record<string, string> {
+  const r: { [k: string]: unknown } = { ...message }
+  // a failed request that ended as a "success" has its error where a reply would be
+  const all = Array.isArray(r.errors) ? r.errors : r.is_error === true ? [r.result] : []
+  const said = all.filter((e) => typeof e === 'string').join(' ')
+  return {
+    result: String(r.subtype),
+    ...(r.terminal_reason ? { reason: String(r.terminal_reason) } : {}),
+    ...(r.api_error_status ? { status: String(r.api_error_status) } : {}),
+    ...(said ? { error: scrubProblemText(said) } : {}),
+  }
+}
+
+/** The result's line for the thread; the reason behind it goes to the log. */
+export function notedStop(
+  audit: SdkThreadPort['audit'],
+  thread: string,
+  m: SdkMessage,
+  agent: string,
+  limit: Parameters<typeof sdkStopLine>[3],
+): string | null {
+  const line = sdkStopLine(m, agent, undefined, limit)
+  if (line) audit('sdk_stop_said', { thread, ...stopFacts(m) })
+  return line
+}
+
 /** A zero-turn task notification is a lifecycle acknowledgement, even during a foreground turn. */
 export function emptyTaskNotification(m: SdkMessage): boolean {
   if (m.type !== 'result') return false
@@ -158,7 +186,7 @@ export const steerSilenceLine = (agent: string): string =>
 
 /** The line the owner reads when a turn is ended because Claude's request went 10 minutes without an answer (request-watch.ts). */
 export const requestSilenceLine = (agent: string): string =>
-  `${agent}: Claude's request has had no answer for 10 minutes, so it was ended. Send again to retry.`
+  `${agent}: Claude hadn't answered for 10 minutes, so this turn was ended. Some steps may already have run, so check before you ask again.`
 
 /** The line for a turn cut because a park's wait for it ran out: the pane's own sentence, with no terminal to point at. */
 export const turnCutLine = turnCutSentence
@@ -166,5 +194,5 @@ export const turnCutLine = turnCutSentence
 /** What the owner reads when the live-session cap parks a thread: if it had a /loop or scheduled job (they live only in its session) they ended with it; otherwise nothing. */
 export const capLoopLine = (agent: string, hadLoop: boolean): string | null =>
   hadLoop
-    ? `${agent}'s /loop or scheduled job ended because Talos reached its live-session cap and parked this thread. Send a message to wake it, then start the loop again.`
+    ? `${agent}'s repeating or scheduled job ended, because too many threads were running and Talos put this one to sleep. Send a message to wake it, then ask for the job again.`
     : null

@@ -71,6 +71,7 @@ async function setup(timeoutMs?: number) {
   const fake = await startFakeApns(key.publicKey)
   cleanups.push(() => fake.close())
   const sender = createApnsSender({
+    collapseKey: 'relay-one',
     config: { keyId: 'KEYID12345', teamId: 'TEAMID1234', keyP8: key.p8, bundleId: 'com.example.talos' },
     clock: fakeClock(),
     log: silent,

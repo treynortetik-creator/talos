@@ -84,7 +84,7 @@ export function askChip(a: Ask): Chip {
     case 'decline':
       return { text: 'You said no', tone: 'bad' }
     case 'cancel':
-      return { text: 'Cancelled', tone: 'bad' }
+      return { text: 'Canceled', tone: 'bad' }
   }
 }
 
@@ -218,9 +218,7 @@ export function toRow(e: TraceRaw, asks: Map<string, Ask>, names: Map<string, st
         ...base,
         kind: 'compact',
         label:
-          e.trigger === 'manual'
-            ? 'You asked to summarise the earlier conversation'
-            : 'Earlier conversation was summarised to make room',
+          e.trigger === 'manual' ? 'You compacted the conversation' : 'The conversation was compacted to make room',
         ...(sizes ? { text: sizes } : {}),
       }
     }
@@ -293,16 +291,18 @@ export function liveActivity(
   items: readonly TraceRaw[],
   live: readonly TraceRaw[],
 ): { text: string; waiting: boolean } | undefined {
-  const asks = askStates(items)
-  const waiting = [...asks.values()].includes('pending')
+  // a call or an ask from before the newest start or end of a turn was broken off: it is not going on now
+  const ended = items.findLastIndex((e) => e.type === 'turn_result' || e.type === 'session_init')
+  const now = items.slice(ended + 1)
+  const waiting = [...askStates(now).values()].includes('pending')
   if (live.some((e) => e.type === 'assistant_message' && str(e.text))) return { text: 'Writing the reply', waiting }
   const done = new Set<string>()
-  for (const e of items) {
+  for (const e of now) {
     const id = str(e.toolUseId)
     if (e.type === 'tool' && id && !str(e.toolName)) done.add(id)
   }
-  for (let i = items.length - 1; i >= 0; i--) {
-    const e = items[i] as TraceRaw
+  for (let i = now.length - 1; i >= 0; i--) {
+    const e = now[i] as TraceRaw
     const id = str(e.toolUseId)
     const name = str(e.toolName)
     if (e.type !== 'tool' || !name || (id && done.has(id))) continue

@@ -44,6 +44,9 @@ struct StatusMenuContent: View {
     if StatusMenuModel.showsSignIn(onSdk: model.mainOnSdk, signedOut: facts.signedOut, fix: line.fix) {
       Button(MacWords.signInToClaude) { model.showSignIn(startNow: true) }
     }
+    if StatusMenuModel.showsConnect(setupNeeded: facts.setupNeeded, notConnected: facts.notConnected, fix: line.fix) {
+      Button(MacWords.connectThisMac) { SignInAction.start(model: model) }
+    }
     if updateReadyForTest ?? updates.menuDot {
       Button(MacWords.installUpdate) { updates.menuChoice() }
     }
@@ -55,7 +58,7 @@ struct StatusMenuContent: View {
     Button(MacWords.macWindowItem) { SettingsRouter.openMacWindow { openWindow(id: $0) } }
     Divider()  // Quit stands apart, so nobody hits it on the way to Settings
     // one item, worded by what runs: a host that keeps the agent, or one that stops it with the app
-    let keeps = model.hostKind == .tmux
+    let keeps = model.hostKind == .tmux || model.mainOnSdk
     Button(StatusMenuModel.quitTitle(keepsAgent: keeps)) {
       if keeps { model.quitFromMenu() } else { model.stopThenQuit() }
     }

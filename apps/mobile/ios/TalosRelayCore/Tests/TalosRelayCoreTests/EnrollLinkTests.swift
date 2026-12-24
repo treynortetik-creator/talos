@@ -9,6 +9,7 @@ private struct Vector: Decodable {
     let fp: String?
     let error: String?
     let origin: String?
+    let macName: String?
 }
 
 private struct VectorFile: Decodable { let links: [Vector] }
@@ -39,6 +40,7 @@ final class EnrollLinkTests: XCTestCase {
                 XCTAssertTrue(v.ok, "\(v.name): parsed but should fail with \(v.error ?? "?")")
                 XCTAssertEqual(l.code, v.code, v.name)
                 XCTAssertEqual(l.fp, v.fp, v.name)
+                XCTAssertEqual(l.name, v.macName, v.name)
                 if let want = v.origin { XCTAssertEqual(l.origin.absoluteString, want, v.name) }
                 XCTAssertEqual(l.origin.path, "", v.name)
             case let .failure(e):

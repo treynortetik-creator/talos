@@ -567,6 +567,18 @@ export function pickBanner(snap: ScheduleSnapshotT, agent: string): Banner | nul
   return healthProblems(snap, agent).find((b) => !(conflict && b.code === 'no_session')) ?? null
 }
 
+/** What the owner agrees to when Talos takes the jobs over from Chronos's own timers (#1629). */
+export function takeOverWords(unapproved: number): string {
+  const held =
+    unapproved === 0
+      ? ''
+      : ` ${unapproved === 1 ? '1 job you have not approved yet goes' : `${unapproved} jobs you have not approved yet go`} on hold: open each one in Schedules to review and approve it.`
+  return `Talos runs your scheduled jobs from now on, instead of the scheduler's own timers.${held}`
+}
+/** The jobs that taking over puts on hold. */
+export const unapprovedJobs = (snap: ScheduleSnapshotT | null): ScheduleT[] =>
+  snap?.schedules.filter((j) => j.changed_outside && j.today !== 'held') ?? []
+
 /** Codes the bridge also works out without the scheduler's own health answer: they do not show that it answered. */
 const WITHOUT_HEALTH_ANSWER: ReadonlySet<HealthIssueT['code']> = new Set([
   'registry_unreadable',

@@ -20,7 +20,7 @@ const missedRows = () =>
     .query<{ body: string }, []>(`SELECT json_extract(json, '$.text') AS body FROM messages WHERE author = 'system'`)
     .all()
     .map((r) => r.body)
-    .filter((text) => text?.includes('was missed'))
+    .filter((text) => /(was|were) missed/.test(text ?? ''))
 
 /** What the heartbeat's "schedule failures" source is told was missed. */
 function heartbeatMissed() {
@@ -130,6 +130,39 @@ test(
     mkdirSync(box.stateDir(), { recursive: true })
     writeFileSync(join(box.stateDir(), 'ran-daily-digest-2026-10-05'), '')
     await comeUp(box)
+    expectQuiet()
+  },
+  LIMIT,
+)
+
+// Friday 08:00 EDT, the Mac off since Monday: that night is past the two days in which a miss gets its own row.
+const FRI_0800 = '2026-10-09T12:00:00Z'
+const MON_NIGHT = { type: 'days', days: ['mon'], time: '22:00' } as never
+
+test(
+  'older misses are told in one line, once, and without an alert',
+  async () => {
+    const box = boxWith({ when: MON_NIGHT })
+    box.create(draft({ id: 'pay-rent', name: 'Rent', when: { type: 'once', at: '2026-10-05T21:00' } as never }))
+    await comeUp(box, FRI_0800)
+    const line =
+      '2 scheduled jobs were missed in the last week: "Night backup" (Mon, Oct 5) and "Rent" (Mon, Oct 5). Open Schedules.'
+    expect(missedRows()).toEqual([line])
+    expect(heartbeatMissed()).toEqual([])
+    await h.advance(5 * 60_000)
+    await look()
+    expect(missedRows()).toEqual([line])
+  },
+  LIMIT,
+)
+
+test(
+  'a job paused when its window closed is not in the line either',
+  async () => {
+    const box = boxWith({ when: MON_NIGHT })
+    pause(box, MON_1900, true)
+    pause(box, '2026-10-09T11:59:00Z', false)
+    await comeUp(box, FRI_0800)
     expectQuiet()
   },
   LIMIT,

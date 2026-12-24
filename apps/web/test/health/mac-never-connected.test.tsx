@@ -4,20 +4,13 @@
 import { cleanup, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it } from 'vitest'
-import { presenceMacState } from '../../src/features/health/rows.ts'
 import { Banners } from '../../src/features/threads/Banners.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
 import { createFakeClient } from '../../src/lib/fakeClient.ts'
 
 afterEach(cleanup)
-const NOW = Date.parse('2026-10-29T20:00:00.000Z')
 
 describe('never connected', () => {
-  it('presenceMacState: offline with no last-seen time is "never", not "asleep"', () => {
-    expect(presenceMacState(false, null, NOW)).toBe('never')
-    expect(presenceMacState(false, '2026-10-29T19:59:00.000Z', NOW)).toBe('dropped')
-    expect(presenceMacState(true, null, NOW)).toBeNull()
-  })
   it('the presence banner on a thread says it', () => {
     const client = createFakeClient()
     client.store.setState({

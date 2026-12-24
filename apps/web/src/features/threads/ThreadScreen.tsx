@@ -3,6 +3,7 @@ import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { headerEndPad, useChatWidth } from '../../lib/chatWidth.ts'
 import { useTalos } from '../../lib/client.ts'
+import { useMacName } from '../../lib/macInfo.ts'
 import { useOpenCount } from '../../lib/threadOpens.ts'
 import { useThreadStatus } from '../../lib/threadStatus.ts'
 import { cn } from '../../ui/cn.ts'
@@ -16,10 +17,6 @@ import { BugCornerButton } from '../bugreport/BugButton.tsx'
 import { useAwaitingOwner } from '../cards/useAwaitingOwner.ts'
 import { Composer } from '../composer/Composer.tsx'
 import { DropZone } from '../composer/DropZone.tsx'
-import { useCurtainAvailable } from '../curtain/entry.tsx'
-import { RawThread } from '../curtain/RawThread.tsx'
-import { ThreadViewSwitch } from '../curtain/ThreadViewSwitch.tsx'
-import { setCurtainView, useCurtainView } from '../curtain/viewMode.ts'
 import { FilesSheet } from '../files/FilesSheet.tsx'
 import { UndoStrip } from '../inbox/undo.tsx'
 import { PANES_QUERY, PaneToolbar, useAvailablePanes } from '../panes/Panes.tsx'
@@ -84,13 +81,7 @@ function NoThreadYet({ cutOff }: { cutOff: boolean }) {
 export function ThreadView({ threadId, highlightCard }: { threadId: string; highlightCard?: string | undefined }) {
   const nav = useNavigate()
   const agent = useAgentName()
-  const rawAvailable = useCurtainAvailable(threadId)
-  const rawChosen = useCurtainView(threadId) === 'raw'
-  // a card link (an approval push) must show the chat, where the card is: it never lands on the raw feed
-  const raw = rawAvailable && rawChosen && !highlightCard
-  useEffect(() => {
-    if (highlightCard && rawChosen) setCurtainView(threadId, 'chat')
-  }, [highlightCard, rawChosen, threadId])
+  const macName = useMacName() // iPhone app with two or more Macs: the message box names the Mac, as the header does
   const chatWidth = useChatWidth()
   const threads = useTalos((s) => s.threads)
   const thread = threads.find((t) => t.id === threadId)
@@ -119,7 +110,7 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
   const { searching, openSearch, closeSearch } = useThreadSearch()
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const phone = useMediaQuery(PHONE_QUERY)
-  const findBar = useThreadFindBar({ threadId, onScreen: thread !== undefined, raw, phone, searching, closeSearch })
+  const findBar = useThreadFindBar({ threadId, onScreen: thread !== undefined, phone, searching, closeSearch })
   const panesWide = useMediaQuery(PANES_QUERY)
   // a header too narrow to name its actions (the panes or the session panel took the room) keeps only the thread menu, which
   // then lists them (owner, 2026-11-15): measured on the header itself, since panes narrow it without the window changing
@@ -139,8 +130,8 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
     hasLabel: !session && Boolean(status?.label),
   })
   const tight = fold >= 4
-  // the line in the chat says that the agent works (the owner, 2026-12-23); the raw feed has no such line
-  const quiet = saysNothingNew(session, state, statusWord) && !(raw && state === 'working')
+  // the line in the chat says that the agent works (the owner, 2026-12-23)
+  const quiet = saysNothingNew(session, state, statusWord)
   // the count then stands for the status
   const counted = tight && hasCount
   // the status is only read out
@@ -157,7 +148,7 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
   const isInbox = thread.id === 'inbox'
   const find = findBar.request()
   const browseTurns = <div ref={setTurnsHost} className="contents" />
-  const turnList = <SearchTurns threadId={threadId} raw={raw && !isInbox} setHost={setTurnsHost} />
+  const turnList = <SearchTurns setHost={setTurnsHost} />
 
   const chat = (
     <DropZone threadId={threadId} enabled className="relative flex h-full min-h-0 flex-col" data-testid="thread-screen">
@@ -175,7 +166,6 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
                 thread={thread}
                 state={state}
                 statusLabel={status?.label}
-                raw={raw}
                 searching={searching || findBar.open}
                 onSearch={() => openSearch()}
               />
@@ -297,9 +287,6 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
           </>
         )}
         <div className="kb-hide-banner kb-hide-short-landscape">
-          <ThreadViewSwitch threadId={threadId} />
-        </div>
-        <div className="kb-hide-banner kb-hide-short-landscape">
           <Banners />
         </div>
         <MainTop threadId={thread.id} />
@@ -335,8 +322,6 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
               footer={<ThreadFooter threadId={threadId} />}
             />
           </>
-        ) : raw ? (
-          <RawThread threadId={threadId} />
         ) : (
           <Timeline
             threadId={threadId}
@@ -360,7 +345,10 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
         <StoppedStrip threadId={threadId} />
         <WorkingRow threadId={threadId} />
         <TimelineScrollProvider value={scrollRef}>
-          <Composer threadId={threadId} placeholder={isInbox ? 'Ask about your inbox' : `Message ${agent}`} />
+          <Composer
+            threadId={threadId}
+            placeholder={isInbox ? 'Ask about your inbox' : `Message ${macName ?? agent}`}
+          />
         </TimelineScrollProvider>
         <ItemSheet item={item} onClose={() => setItem(null)} />
       </div>

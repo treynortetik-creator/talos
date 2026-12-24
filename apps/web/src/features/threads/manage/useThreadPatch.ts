@@ -2,6 +2,8 @@ import type { ThreadT } from '@talos-app/protocol'
 import { jcs, THREADS_FEATURE } from '@talos-app/protocol'
 import { useState } from 'react'
 import { NoAnswerError, NotSentError, TalosClientError, useTalos, useTalosClient } from '../../../lib/client.ts'
+import { type Failure, failure, type Said } from '../../../lib/failure.ts'
+import { isPlainReason } from '../../../lib/plainReason.ts'
 import { useFeature } from '../../../lib/v2Client.ts'
 import { renumber } from '../../agent-config/patch.ts'
 
@@ -113,27 +115,97 @@ export function connectionRefusalOf(o: { code?: string; local?: boolean; text: s
   return DROPPED.has(o.text) ? DROPPED_MAYBE_CHANGED : null
 }
 
+const REFUSED =
+  "Your Mac couldn't accept that. Nothing was changed. If it keeps happening, tell the person who helps you with Talos."
+
+const BAD_FOLDER = "Talos can't use that folder. Nothing was changed. Pick another one."
+
+export const SAVE_FAILED = "Couldn't save. Try again."
+export const SETTINGS_FILE_BROKEN =
+  "Couldn't save. There's a problem with Talos's settings file on your Mac. Tell the person who helps you with Talos."
+export const DELETE_WAITING_CARDS = 'It has cards waiting. Answer or dismiss its waiting cards first.'
+
+/** Refusals a person can act on, by the Mac's own wording (bridge inbound-config.ts, protocol patches.ts and sub-threads.ts). */
+const KNOWN: ReadonlyArray<readonly [RegExp, string]> = [
+  [/^can't delete thread "[^"]*": it has cards waiting/, DELETE_WAITING_CARDS],
+  [/^can't delete thread "[^"]*": "[^"]*" is under it/, 'Delete its sub-threads first.'],
+  [
+    /"([^"]*)" is not on its parent's MCP list/,
+    'The thread above it doesn\'t allow "$1". Allow it there first, or leave it out here.',
+  ],
+  [
+    /can't have a folder of its own while /,
+    "It can't have a folder of its own yet. Give the thread above it a folder first, or update Talos on your Mac.",
+  ],
+  [
+    /its folder must be inside "[^"]*"'s folder, or another folder that already exists/,
+    "Pick a folder inside the folder of the thread above it, or another folder that already exists, but not that thread's own folder.",
+  ],
+  [
+    /its folder must be inside "[^"]*"'s folder \(a folder elsewhere needs/,
+    'Its folder must be inside the folder of the thread above it. To use one elsewhere, update Talos on your Mac first.',
+  ],
+  [/its folder must be inside "[^"]*"'s folder/, 'Its folder must be inside the folder of the thread above it.'],
+  [
+    /needs a folder for its own session: give /,
+    'This thread needs a folder of its own. Give the thread above it a folder first, or update Talos on your Mac.',
+  ],
+  [
+    /needs a folder for its own session: pick one inside /,
+    'This thread needs a folder. Pick one inside the folder of the thread above it, or update Talos on your Mac so they can share one.',
+  ],
+  [/^config\.json was not written: /, SETTINGS_FILE_BROKEN],
+  [/\bENOSPC\b/, "Couldn't save. Your Mac's disk is full. Free up some space, then try again."],
+]
+export function knownRefusal(said: string): string | undefined {
+  for (const [wording, plain] of KNOWN) {
+    const hit = wording.exec(said)
+    if (hit) return plain.replace('$1', () => hit[1] ?? '')
+  }
+}
+
+/** The Mac's reason when it is a sentence for a person: a thread is never named by its id. Else null. */
+function plainSaid(said: string): string | null {
+  const text = said.replace(/^thread "[^"]*": /, '').replace(/\bthread "[^"]*"/g, 'that thread')
+  const first = text.charAt(0).toUpperCase() + text.slice(1)
+  return first && isPlainReason(first) ? first : null
+}
+
 export function friendlyPatchError(e: unknown, what: 'settings' | 'threads' = 'settings'): string {
   if (!(e instanceof TalosClientError)) return e instanceof Error && e.message ? e.message : 'Could not change that.'
   const conn = connectionRefusal(e)
   if (conn) return conn
   const said = e.message && e.message !== e.code ? e.message : ''
+  const known = e.code === 'bad_frame' || e.code === 'thread_session_refused' ? knownRefusal(said) : undefined
+  if (known) return known
   switch (e.code) {
     case 'config_conflict':
       return what === 'threads'
         ? 'Something else changed the threads at the same time. Your list is up to date now; try again.'
         : 'Something else changed these settings at the same time. They are up to date now; try again.'
-    case 'thread_session_refused':
-      return said ? `Your Mac said no: ${said}` : 'Your Mac said no to that setting.'
+    case 'thread_session_refused': {
+      const why = plainSaid(said)
+      if (why) return `Your Mac said no: ${why}`
+      return /folder/i.test(said) ? BAD_FOLDER : REFUSED
+    }
     case 'config_field_forbidden':
       return "That setting can't be changed from the app."
-    case 'bad_frame':
-      return said ? `Your Mac didn't accept that: ${said}` : "Your Mac didn't accept that value."
+    case 'bad_frame': {
+      const why = plainSaid(said)
+      if (why) return `Your Mac didn't accept that: ${why}`
+      return /folder/i.test(said) ? BAD_FOLDER : REFUSED
+    }
     case 'mac_offline':
       return said || "Your Mac is offline. Try again when it's back."
     default:
-      return said || 'Could not change that.'
+      return plainSaid(said) ?? 'That may not have been saved. Check it before you try again.'
   }
+}
+
+/** The same sentence, with the exact reason for behind Details. */
+export function patchFailure(e: unknown, what?: 'settings' | 'threads'): Failure {
+  const text = friendlyPatchError(e, what)
+  return connectionRefusal(e) ? { text } : failure(e, text)
 }
 
 /**
@@ -147,7 +219,7 @@ export function useThreadPatch() {
   const defaultThread = useTalos((s) => s.config?.default_thread ?? 'inbox')
   const macOnline = useTalos((s) => s.presence.bridge_online)
   const rich = useFeature(THREADS_FEATURE) === 'on'
-  const [err, setErr] = useState<string | null>(null)
+  const [err, setErr] = useState<Said | null>(null)
   const [busy, setBusy] = useState(false)
   const apply = async (
     next: (latest: ThreadT[]) => ThreadT[],
@@ -166,7 +238,7 @@ export function useThreadPatch() {
       await client.patchConfig({ threads, ...(typeof extra === 'function' ? extra() : extra) })
       return true
     } catch (e) {
-      setErr(friendlyPatchError(e, 'threads'))
+      setErr(patchFailure(e, 'threads'))
       return false
     } finally {
       setBusy(false)

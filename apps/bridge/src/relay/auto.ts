@@ -7,7 +7,8 @@
 //     release was not already tried, it sends ONE redeploy request and says so in the default thread ("updating to X");
 //   - it then follows that one attempt (a look at most every 20 s): "is on X" when the relay says so, or "didn't update" with the plain
 //     reason when Railway or the app said no, or when the relay did not move in ten minutes;
-//   - a failed release is not tried again by itself for 24 hours (`talos-app relay update` still can).
+//   - a failed release is not tried again by itself for 24 hours, and never when the relay did not come back from it: the owner may have
+//     put the old version back (`talos-app relay update` still can).
 // The rows are fixed sentences; the only variable text is a version that passed the strict X.Y.Z check and one of our own reasons.
 // The state is relay-auto.json (files.ts), so a restart neither repeats a request nor loses the attempt it was following.
 // A row that could not be posted is kept there too (with its message id) and posted at a later look, so a restart does not lose it.
@@ -120,6 +121,7 @@ async function look(ctx: BridgeContext, post: Post, deps: AutoDeps): Promise<num
   // a manual update may have run while the checks above were out: its attempt is on disk now, so read it again before claiming
   const last = readState(home).attempt
   if (last?.state === 'sent') return 0
+  if (last?.release === target && last.took_down) return 0
   const failedAt = last?.failed_at ?? last?.at ?? 0
   if (last?.release === target && (last.state !== 'failed' || now < failedAt || now - failedAt < AUTO_RETRY_MS))
     return 0
@@ -205,9 +207,10 @@ async function follow(
         writeState(home, { ...rest, checked_at: now })
       return 0
     }
-    const why = on !== undefined ? `it was still on ${on} ten minutes later` : 'it did not come back within ten minutes'
-    if (!save({ ...a, state: 'failed', failed_at: now, reason: why })) return 0
-    return quiet ? 0 : tell(ctx, post, failedRow(a.release, why))
+    const down = on === undefined
+    const why = down ? 'it did not come back within ten minutes' : `it was still on ${on} ten minutes later`
+    if (!save({ ...a, state: 'failed', failed_at: now, reason: why, ...(down ? { took_down: true } : {}) })) return 0
+    return quiet ? 0 : tell(ctx, post, failedRow(a.release, down ? `${why}. Talos won't send it again by itself` : why))
   }
   save({ ...a, polled_at: now })
   return 0

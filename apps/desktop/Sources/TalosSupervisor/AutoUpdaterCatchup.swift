@@ -80,7 +80,7 @@ extension AutoUpdater {
       audit("catchup_pending_dropped", ["why": "checkout_elsewhere", "head": String(head.prefix(12))])
       catchupClearPending()
       let line = AutoUpdate.failedLine(version, why: .checkout, old: "the older agent code")
-      fail(line)
+      fail(line, why: .checkout)
       sayOnce("catchup|interrupted|" + key, line)
       return true
     }
@@ -242,7 +242,7 @@ extension AutoUpdater {
     if clearPending { catchupClearPending() }  // the checkout is back; when it could not be put back the record stays, and the next launch settles it
     guard say || n >= Self.catchupMaxTries else { return setStatus(.idle) }
     let words = line ?? AutoUpdate.failedLine(options.appVersion ?? "this version", why: why, old: "the older agent code")
-    fail(words)
+    fail(words, why: why)
     sayOnce("catchup|" + key + "|" + why.rawValue, words)
   }
 
@@ -262,7 +262,7 @@ extension AutoUpdater {
     guard stageScript(for: co) else { return skip("no_script") }
     if let why = preflight(co) {
       if why == .dirty {  // the owner can fix this one: said once, not only logged
-        let line = AutoUpdate.failedLine(version, why: .dirty, old: "the older agent code", detail: dirtyDetail)
+        let line = AutoUpdate.failedLine(version, why: .dirty, old: "the older agent code")
         sayOnce("catchup|dirty|" + commit, line)
       }
       return skip("checkout_" + why.rawValue)
@@ -443,7 +443,7 @@ extension AutoUpdater {
     audit("catchup_done", ["commit": String(run.commit.prefix(12)), "proof": proof])
     catchupClearPending()
     catchupNote(run.key, "done")
-    hooks.post(AutoUpdate.updatedLine(options.appVersion ?? "this version"))
+    hooks.post(AutoUpdate.updatedLine(options.appVersion ?? "this version", restarted: !run.noMain))
     catchupBackoff = nil
     setStatus(.done(version: options.appVersion ?? ""))
     catchup = nil

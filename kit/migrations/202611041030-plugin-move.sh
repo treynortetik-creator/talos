@@ -6,7 +6,8 @@
 #       they are fixed text that reaches the release through the hooks/ link), moves hooks/ and scripts/ to .talos-pre-plugin/ and
 #       puts links to current/talos-kit/ in their place. Every file in the old hooks/ and scripts/ that the release does not ship
 #       (the owner's own hooks and scripts, nested folders and dot files included) is copied to custom/hooks/ and custom/scripts/,
-#       and the owner's hook commands in settings.json follow. A kit file the owner edited stays in .talos-pre-plugin and is named.
+#       before the owner's hooks and status line in settings.json follow; when one can't follow safely, up stops before it changes
+#       anything and names it. A kit file the owner edited stays in .talos-pre-plugin and is named.
 # down: reverses it: links removed, folders moved back, settings.json restored (the original bytes when nothing has edited it
 #       since; otherwise only Talos's own changes are undone). custom/ is left in place: a migration deletes nothing outside the zone.
 #       Every step can be re-run after a crash. down refuses (and leaves the marker) when there is nothing to move back or when
@@ -19,8 +20,8 @@ _pm_py() { ( . "$TALOS_RELEASE/scripts/_talos_py.sh"; talos_use_python; python3 
 up() {
   local A="$TALOS_AGENT" R="$TALOS_RELEASE" K="$TALOS_KIT_HOME" pre="$TALOS_AGENT/.talos-pre-plugin" d f rel
   [ -d "$K/current/talos-kit/hooks" ] || { echo "plugin-move: $K/current/talos-kit is not a release; build and activate one first (scripts/plugin-release.py build --activate)" >&2; return 1; }
-  # 1. settings.json (saves last-good and a .bak itself, only when it has something to change)
-  _pm_py to-plugin --agent "$A" --release "$R" --kit-home "$K" --migration "$TALOS_MIGRATION_ID" || return 1
+  # 1. the check: stops here, with nothing changed, when a hook of the owner's can't follow
+  _pm_py to-plugin --check --agent "$A" --release "$R" --kit-home "$K" --migration "$TALOS_MIGRATION_ID" || return 1
   # 2. the owner's own files, which must survive the move: every file (nested, dot files too) that the release does not ship
   for d in hooks scripts; do
     [ -d "$A/$d" ] && [ ! -L "$A/$d" ] || continue
@@ -28,19 +29,20 @@ up() {
       rel="${f#"$A/$d"/}"
       if [ ! -e "$R/$d/$rel" ] && [ ! -L "$R/$d/$rel" ]; then
         if [ ! -e "$A/custom/$d/$rel" ] && [ ! -L "$A/custom/$d/$rel" ]; then
-          mkdir -p "$(dirname "$A/custom/$d/$rel")" && cp -pP "$f" "$A/custom/$d/$rel" \
-            && echo "plugin-move: $d/$rel is yours (the release does not ship it): copied to custom/$d/$rel (outside the Talos zone; the original is kept in .talos-pre-plugin/$d/)"
-        elif ! cmp -s "$f" "$A/custom/$d/$rel"; then     # an older copy from an earlier move: keep it, then refresh it
-          cp -pP "$A/custom/$d/$rel" "$A/custom/$d/$rel.bak-$TALOS_MIGRATION_ID" \
-            && cp -pP "$f" "$A/custom/$d/$rel" \
-            && echo "plugin-move: custom/$d/$rel differed from $d/$rel: the old one is kept as custom/$d/$rel.bak-$TALOS_MIGRATION_ID (outside the Talos zone)"
+          mkdir -p "$(dirname "$A/custom/$d/$rel")" && cp -pP "$f" "$A/custom/$d/$rel" || return 1
+          echo "plugin-move: $d/$rel is yours (the release does not ship it): copied to custom/$d/$rel (outside the Talos zone; the original is kept in .talos-pre-plugin/$d/)"
+        elif ! cmp -s "$f" "$A/custom/$d/$rel" || [ "$(ls -ld "$f" | cut -c1-10)" != "$(ls -ld "$A/custom/$d/$rel" | cut -c1-10)" ]; then     # an older copy (bytes or mode): keep it, then refresh it
+          cp -pP "$A/custom/$d/$rel" "$A/custom/$d/$rel.bak-$TALOS_MIGRATION_ID" && cp -pP "$f" "$A/custom/$d/$rel" || return 1
+          echo "plugin-move: custom/$d/$rel differed from $d/$rel: the old one is kept as custom/$d/$rel.bak-$TALOS_MIGRATION_ID (outside the Talos zone)"
         fi
       elif [ -f "$f" ] && [ -f "$R/$d/$rel" ] && ! cmp -s "$f" "$R/$d/$rel"; then     # a kit file the owner edited: the edit survives in .talos-pre-plugin
         echo "plugin-move: note: $d/$rel differs from this release's copy; yours is kept in .talos-pre-plugin/$d/$rel"
       fi
     done < <(find "$A/$d" -name __pycache__ -prune -o \( -type f -o -type l \) -print0)
   done
-  # 3. move the folders aside and link the release in
+  # 3. settings.json, only now that custom/ holds what it will name (saves last-good and a .bak itself, when it has something to change)
+  _pm_py to-plugin --agent "$A" --release "$R" --kit-home "$K" --migration "$TALOS_MIGRATION_ID" || return 1
+  # 4. move the folders aside and link the release in
   local moved=0
   for d in hooks scripts; do
     if [ -L "$A/$d" ]; then

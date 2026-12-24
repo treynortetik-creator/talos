@@ -4,8 +4,10 @@
 import { MAX_SESSION_MODELS, ModelValue } from '@talos-app/protocol'
 import { useId, useRef, useState } from 'react'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
+import type { Said } from '../../lib/failure.ts'
+import { FailureNote } from '../../ui/FailureNote.tsx'
 import { Button, Input } from '../../ui/index.ts'
-import { friendlyPatchError } from '../threads/manage/useThreadPatch.ts'
+import { patchFailure } from '../threads/manage/useThreadPatch.ts'
 
 const NO_MODELS: string[] = []
 
@@ -14,7 +16,7 @@ export function OfferedModels({ readOnly }: { readOnly: boolean }) {
   const models = useTalos((s) => s.config?.session_models ?? NO_MODELS)
   const ready = useTalos((s) => s.config !== null)
   const [text, setText] = useState('')
-  const [err, setErr] = useState<string | null>(null)
+  const [err, setErr] = useState<Said | null>(null)
   const [busy, setBusy] = useState(false)
   const id = useId()
   const typed = useRef('')
@@ -29,7 +31,7 @@ export function OfferedModels({ readOnly }: { readOnly: boolean }) {
       await client.patchConfig({ session_models: next })
       return true
     } catch (e) {
-      setErr(friendlyPatchError(e))
+      setErr(patchFailure(e))
     } finally {
       setBusy(false)
     }
@@ -101,11 +103,7 @@ export function OfferedModels({ readOnly }: { readOnly: boolean }) {
           Add
         </Button>
       </form>
-      {err && (
-        <p role="alert" className="m-0 text-sm text-danger">
-          {err}
-        </p>
-      )}
+      {err && <FailureNote said={err} className="m-0 text-sm text-danger" />}
     </div>
   )
 }

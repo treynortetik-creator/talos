@@ -1,5 +1,5 @@
 // gate-reads: apps/bridge/src/*
-// The "Sign in to <server>" card and the thread's "from Main" note (src/mcp-signin-cards.ts): raised by the bridge only, once per (Main epoch,
+// The "Sign in to <server>" card and the thread's note (src/mcp-signin-cards.ts): raised by the bridge only, once per (Main epoch,
 // server), with no sign-in address in the row. Main's host is played by the test: it writes the list (session/mcp-signin-needs.ts).
 import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -150,14 +150,14 @@ describe('the open-card map does not go stale (R1-2)', () => {
 })
 
 describe('a thread points at Main (R1-8)', () => {
-  test('a thread whose session reports a needs-auth server shows one URL-less note, naming Main', async () => {
+  test('a thread whose session reports a needs-auth server shows one URL-less note', async () => {
     const r = rig()
     writeThreadNeeds(r.home, 'trip', ['docs'])
     await r.tick()
     await r.tick()
     expect(r.rows).toHaveLength(1)
     expect(r.rows[0]).toMatchObject({
-      text: 'Sign in to docs from Main',
+      text: 'Sign in to docs',
       thread_id: 'trip',
       actions: [{ kind: 'mcp_signin', server: 'docs', thread: 'trip' }],
     })

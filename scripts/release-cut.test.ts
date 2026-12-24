@@ -474,7 +474,9 @@ describe('promote', () => {
     const r = w.promote()
     expect(r.err).toBe('')
     expect(r.status).toBe(0)
-    expect(w.gh()).toContain(`release edit ${TAG} --repo treynortetik-creator/talos --prerelease=false --latest`)
+    expect(w.gh()).toContain(
+      `release edit ${TAG} --repo treynortetik-creator/talos --prerelease=false --latest --title Talos ${VERSION}`,
+    )
     expect(w.curl()).toContain('/manifests/stable')
     expect(w.pubRef('refs/heads/main')).toBe(pubSha)
     expect(readFileSync(w.markerFile('5.done'), 'utf8')).toContain(w.sha)

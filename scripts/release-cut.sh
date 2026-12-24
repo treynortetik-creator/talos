@@ -25,8 +25,8 @@
 #  3. the public snapshot (publish-public.sh --parent), its commit with the notes, the tag; only the tag is pushed.
 #  4. release-app.sh (sign, notarize), release-sign-manifest.sh, release-publish.sh --rc (a prerelease that is not the latest, with
 #     latest.json and its .sig on it: the feed stays on the old version until promote), the relay image check; then the feed and public
-#     main are unmoved, the downloaded zip and disk image are the built ones and Gatekeeper accepts them. That writes the verify marker.
-#  5. promote: only with the verify marker for this sha: the release is made the latest, the relay :stable digest equals :<version>, and
+#     main are unmoved, the downloaded zip and disk image (Talos.dmg too, the name README's button opens) are the built ones and Gatekeeper accepts them. That writes the verify marker.
+#  5. promote: only with the verify marker for this sha: the release is made the latest and its title loses "(release candidate)", the relay :stable digest equals :<version>, and
 #     public main is fast-forwarded to the tag commit (no force; a non-fast-forward refuses).
 # Resume: run the same command again. Markers are <state>/release-<version>/step-N.done, each starting with the sha. The state folder is
 # private (mode 0700, owned by you; default <work base>/state, or $RELEASE_CUT_STATE with the same rules): a marker is believed, so it is
@@ -172,7 +172,7 @@ if [ "$CMD" = promote ]; then
   git -C "$WORK/public" merge-base --is-ancestor "$MAIN_NOW" "$PUBSHA" || refuse "public main (${MAIN_NOW:0:7}) is not an ancestor of $TAG (${PUBSHA:0:7}): not a fast-forward, nothing promoted"
   VIEW="$(gh release view "$TAG" --repo "$PUBREPO" --json isPrerelease </dev/null 2>/dev/null)" || refuse "no release $TAG on $PUBREPO"
   if [ "$(node_json 'process.stdout.write(String(JSON.parse(require("fs").readFileSync(0,"utf8")).isPrerelease))' <<<"$VIEW")" = true ]; then
-    gh release edit "$TAG" --repo "$PUBREPO" --prerelease=false --latest </dev/null >/dev/null 2>&1 || refuse "gh release edit failed on $TAG"
+    gh release edit "$TAG" --repo "$PUBREPO" --prerelease=false --latest --title "Talos $VER" </dev/null >/dev/null 2>&1 || refuse "gh release edit failed on $TAG"
     say "$TAG is now the latest release"
   else say "$TAG was already a full release"; fi
   # the relay's :stable must be the same image as :<version> (the promote workflow points it there; it takes a while)
@@ -414,8 +414,8 @@ if mhas 4; then say "done before (marker), skipped"; else
   [ "$(pub_main)" = "$PUBMAIN0" ] || refuse "PUBLIC MAIN MOVED from ${PUBMAIN0:0:7}"
   VIEW="$(gh release view "$TAG" --repo "$PUBREPO" --json isPrerelease,assets </dev/null 2>/dev/null)" || refuse "could not read the release $TAG"
   BAD="$(node_json 'const r = JSON.parse(require("fs").readFileSync(0, "utf8")); const n = (r.assets || []).map((a) => a.name)
-    const need = ["latest.json", "latest.json.sig"]
-    const miss = need.filter((x) => !n.includes(x)).concat(n.some((x) => x.endsWith(".zip")) ? [] : ["the zip"]).concat(n.some((x) => x.endsWith(".dmg")) ? [] : ["the disk image"])
+    const need = ["latest.json", "latest.json.sig", "Talos.dmg"]
+    const miss = need.filter((x) => !n.includes(x)).concat(n.some((x) => x.endsWith(".zip")) ? [] : ["the zip"]).concat(n.some((x) => x.endsWith(".dmg") && x !== "Talos.dmg") ? [] : ["the disk image"])
     process.stdout.write(r.isPrerelease !== true ? "it is not a prerelease" : miss.length ? "missing " + miss.join(", ") : "")' <<<"$VIEW")"
   [ -z "$BAD" ] || refuse "the release $TAG is wrong: $BAD"
   ZIP="$(ls "$OUT"/*.zip 2>/dev/null | head -1)"
@@ -428,6 +428,8 @@ if mhas 4; then say "done before (marker), skipped"; else
   [ -f "$DMG" ] || refuse "no built disk image in $OUT"
   curl -fsSL -o "$SCR/t.dmg" "https://github.com/$PUBREPO/releases/download/$TAG/$(basename "$DMG")" 2>/dev/null || refuse "could not download the release disk image"
   cmp -s "$SCR/t.dmg" "$DMG" || refuse "the downloaded disk image is not the disk image that was built"
+  curl -fsSL -o "$SCR/stable.dmg" "https://github.com/$PUBREPO/releases/download/$TAG/Talos.dmg" 2>/dev/null || refuse "could not download Talos.dmg, the file the download link opens"
+  cmp -s "$SCR/stable.dmg" "$DMG" || refuse "the downloaded Talos.dmg is not the disk image that was built"
   spctl -a -vv -t open --context context:primary-signature "$SCR/t.dmg" >"$SCR/spctl.log" 2>&1 || refuse "Gatekeeper does not accept the disk image: $(head -1 "$SCR/spctl.log")"
   mwrite 4
   say "ok: feed still $FEED0, public main unmoved, the downloads equal the built zip and disk image, Gatekeeper accepts them"

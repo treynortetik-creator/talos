@@ -1,4 +1,4 @@
-// #1222: on an iPhone in a Safari tab the setup card offers [Copy setup link]. When the browser refuses the copy (permission
+// #1222: on an iPhone in a Safari tab the setup card offers [Copy link]. When the browser refuses the copy (permission
 // denied, no clipboard object, writeText rejects) the card must say so and show the link to copy by hand. A copy that works
 // still says "Copied". The real EnrollPage and web clipboard adapter; only navigator.clipboard and the iPhone check are stubbed.
 import { newEnrollCode } from '@talos-app/protocol'
@@ -22,7 +22,7 @@ function renderCard() {
 
 async function tapCopy() {
   await act(async () => {
-    screen.getByRole('button', { name: 'Copy setup link' }).click()
+    screen.getByRole('button', { name: 'Copy link' }).click()
   })
 }
 
@@ -49,6 +49,5 @@ describe('iPhone setup card when the browser blocks copying', () => {
     expect(field.readOnly).toBe(true)
     expect(field.value).toBe(location.href)
     expect(screen.queryByText('Copied')).toBeNull()
-    expect(document.body.textContent).not.toMatch(/Tap Copy setup link below/)
   })
 })

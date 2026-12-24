@@ -75,6 +75,23 @@ export type ErrorCodeT = z.infer<typeof ErrorCode>
  */
 export const WireErrorCode = z.string().max(64).pipe(ErrorCode.catch('internal'))
 
+/** Codes whose `message` the Mac writes as a sentence for the owner; an unknown code reads as `internal` (WireErrorCode). */
+const OWN_WORDS: readonly string[] = ['stale', 'device_not_pinned', 'permission_hidden', 'internal']
+const REFUSAL_WHY: Record<string, string> = {
+  sig_invalid:
+    "It couldn't be confirmed as coming from your device. If this keeps happening, open Talos on your computer.",
+  card_not_pending: 'That card was already answered or closed.',
+  permission_closed: 'That card was already answered or closed.',
+  open_in_app: 'That card has to be answered in the app. Open it there.',
+  card_expired: 'That card had expired.',
+  card_hash_mismatch: 'That card had changed. Open it and check before you answer.',
+  config_conflict: 'Your settings had changed in the meantime. Check them before you make the change again.',
+}
+/** Why the Mac refused something, in words for the owner; `other` for a code with none. The code itself is never shown. */
+export function refusalWhy(code: string, message: string, other = ''): string {
+  return OWN_WORDS.includes(code) ? message : (REFUSAL_WHY[code] ?? other)
+}
+
 /** WebSocket close codes (3.4). */
 export const WS_CLOSE = {
   /** Standard 1012 "Service Restart": the relay is stopping for a deploy; come back at once. */

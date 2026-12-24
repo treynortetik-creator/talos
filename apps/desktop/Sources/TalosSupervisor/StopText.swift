@@ -14,13 +14,35 @@ extension Supervisor.StopReason {
     case .cleanExitLoop: return "The agent keeps exiting cleanly, so Talos stopped restarting it."
     case .tmuxUnanswered: return TmuxUnansweredText.unanswered
     case .tmuxResetFailed: return TmuxUnansweredText.resetFailed
-    case .startFailed:
-      let d = startDetail
-      return d.isEmpty ? "The agent couldn't start." : "The agent couldn't start: \(d)."
+    case .startFailed: return startCause ?? Self.startFailedOtherwise
     }
   }
 
-  /// Just the why of a failed start ("claude was not found (claude_path auto)"), for a line that already says it couldn't start.
+  /// Any cause without words of its own: some never pass on a second try (the extra lock refuses the folder), so it says where the reason is.
+  static let startFailedOtherwise = "Your agent couldn\u{2019}t start. Try again. If it keeps happening, the reason is in Advanced: Show the Mac app\u{2019}s log."
+
+  /// Why a start failed, in plain words, when the owner can do something about it; nil for the rest. The raw reason is in the log
+  /// (`start_failed why=`).
+  public var startCause: String? {
+    guard case .startFailed = self else { return nil }
+    let d = startDetail
+    if d.hasPrefix("claude was not found") { return "Talos can\u{2019}t find Claude on this Mac. Install it, then try again." }
+    if d.hasPrefix("the agent folder ") { return "Your agent\u{2019}s folder is missing. Put it back or choose another." }
+    if d.hasPrefix("Talos could not end the other agent") { return "Another agent is still running and Talos couldn\u{2019}t end it. Quit it yourself, then try again." }
+    if SupervisorNotice.sessionIdInvalid.hasPrefix(d.replacingOccurrences(of: "\u{2026}", with: "")), !d.isEmpty {
+      return "Your saved conversation can\u{2019}t be opened. Start a new conversation."
+    }
+    switch d {
+    case SupervisorNotice.anotherInstanceDetail: return "Another copy of Talos is already running your agent. Quit it, then try again."
+    case SupervisorNotice.configUnreadableShort: return "Talos can\u{2019}t read its settings file, so nothing was started or saved."
+    case MainRuntimeChoice.earlierAgentLine: return "An earlier agent is still running. Quit it or restart your Mac, then try again."
+    case Supervisor.ownPaneRunningLine.count > 140 ? String(Supervisor.ownPaneRunningLine.prefix(140)) + "\u{2026}" : Supervisor.ownPaneRunningLine:
+      return "Your agent is already running, but Talos couldn\u{2019}t connect to it. Quit Talos and open it again."
+    default: return nil
+    }
+  }
+
+  /// The raw why of a failed start ("claude was not found (claude_path auto)"), one line: for the log and to tell causes apart, never on screen.
   public var startDetail: String {
     guard case .startFailed(let why) = self else { return "" }
     var d = why.trimmingCharacters(in: .whitespacesAndNewlines)

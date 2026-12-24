@@ -1,7 +1,8 @@
 // What the owner picked or typed on a card and has not sent: the answers of a question card, a deny note, a revision note. Kept in
 // memory so a hop to another thread (which unmounts the card) does not lose it. Each draft is held with the hash of the card it was
 // written for (`renderedHash`, which covers the id and every question and option): a card whose content changed never gets it back.
-// Memory only: a reload starts clean. Forgotten once an answer is sent, when the card is settled and at session end. Small and bounded.
+// Memory only: a reload starts clean. Forgotten once an answer is sent (CardView puts it back if the
+// answer comes back), when the card is settled and at session end. Small and bounded.
 // A sign-in code is never kept here (SignInFields).
 import { create } from 'zustand'
 

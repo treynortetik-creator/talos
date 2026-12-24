@@ -55,7 +55,7 @@ describe('how a command row runs', () => {
       expect(commandBlock(permissions, online)).toEqual({
         disabled: false,
         reason: '',
-        badge: 'Typed into the session',
+        badge: 'Typed in for you',
         warning: '',
       })
   })

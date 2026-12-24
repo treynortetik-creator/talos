@@ -108,39 +108,40 @@ export function usageLimitWords(hit: UsageLimitHit | undefined, nowMs: number, z
 
 export const STOP_LINE = {
   /** An open AskUserQuestion that no card on the phone shows (tool-prompt cards off): it waits at the terminal. */
-  ask: (agent: string) => `${agent} is asking you something at its terminal. Open it to answer.`,
+  ask: (agent: string) =>
+    `${agent} is asking you something that can't be answered from here. Answer it in Talos on your computer.`,
   /** The reply ended on a question. */
   text: (agent: string) =>
-    `${agent} stopped to ask you something. Answer in this thread, or open its terminal if the question isn't here.`,
+    `${agent} stopped to ask you something. Answer in this thread. If you don't see the question, ask what it needs.`,
   /** The same call again and again. */
   repeat: (agent: string, count: number) =>
-    `${agent} looks stuck: it ran the same step with the same result ${count} times in a row. Open its terminal to check on it.`,
+    `${agent} looks stuck: it ran the same step with the same result ${count} times in a row. You can wait, or check on it in Talos on your computer.`,
   /** A step with no result for the window of its kind (stop-reason.ts): 2 hours for a subagent, else 30 minutes. */
   tool: (agent: string, windowMs = 30 * 60_000) =>
-    `${agent} looks stuck: one step has had no result for over ${windowWords(windowMs)}. Open its terminal to check on it.`,
+    `${agent} looks stuck: one step has had no result for over ${windowWords(windowMs)}. You can wait, or check on it in Talos on your computer.`,
   /** The session ended in the middle of a step. */
   toolExited: (agent: string) =>
-    `${agent}'s session ended in the middle of a step. Send your message again to carry on.`,
+    `${agent} stopped in the middle of a step, which may or may not have finished. Check before you ask for it again.`,
   /** A step finished and nothing came after it. */
   noReplyTool: (agent: string) =>
-    `${agent} looks stuck: a step finished, but nothing has happened since for over 30 minutes. Open its terminal to check on it.`,
+    `${agent} looks stuck: a step finished, but nothing has happened since for over 30 minutes. You can wait, or check on it in Talos on your computer.`,
   /** A background task finished and the agent did not go on (the notice is not a message of yours). */
   noReplyNotice: (agent: string) =>
-    `${agent} looks stuck: a background task finished, but it has not carried on for over 30 minutes. Open its terminal to check on it.`,
+    `${agent} looks stuck: a background task finished, but it has not carried on for over 30 minutes. You can wait, or check on it in Talos on your computer.`,
   /** A reply that stopped partway while the pane kept drawing. */
   noReplyStream: (agent: string) =>
-    `${agent} looks stuck: it stopped partway through a reply and nothing has happened for over 30 minutes. Open its terminal to check on it.`,
+    `${agent} looks stuck: it stopped partway through a reply and nothing has happened for over 30 minutes. You can wait, or check on it in Talos on your computer.`,
   /** The session ended after a background task finished, before the agent went on. */
   noReplyNoticeExited: (agent: string) =>
     `${agent}'s session ended before it carried on after a background task finished. Send a message to have it carry on.`,
   /** Your message arrived and no answer started. */
   noReplyPrompt: (agent: string) =>
-    `${agent} looks stuck: it has not answered your last message for over 30 minutes. Open its terminal to check on it.`,
+    `${agent} looks stuck: it has not answered your last message for over 30 minutes. You can wait, or check on it in Talos on your computer.`,
   /** The session ended before it answered (after a step, or after your message). */
-  noReplyExited: (agent: string) => `${agent}'s session ended before it answered. Send your message again to carry on.`,
+  noReplyExited: (agent: string) =>
+    `${agent} stopped before it answered. It may have done some of the work, so check before you ask again.`,
   /** The reply was cut off partway. */
-  cut: (agent: string) =>
-    `${agent} stopped partway through its reply. Send "go on" to have it carry on, or open its terminal.`,
+  cut: (agent: string) => `${agent} stopped partway through its reply. Send "go on" to have it carry on.`,
 } as const
 
 /**
@@ -169,31 +170,26 @@ export const STOP_CARD = {
  * the name. A refusal or an API error has no card for Main, so its line says what happened. Fixed phrases only. Signed out has no line.
  */
 export const MAIN_AGENT = 'The main agent'
+const NEW_CONVERSATION = 'To start fresh, type / in the message box and choose "Start a new conversation".'
+/** What failed, for the kinds with words of their own (OtherWhat); any other falls to the plain line. */
+const FAILED: Record<string, string> = {
+  billing: `${MAIN_AGENT} stopped: Claude reported a billing problem with your account.`,
+  'model not found': `${MAIN_AGENT} stopped: the chosen model isn't available. Pick another model, then send a message to carry on.`,
+  'reply too long': `${MAIN_AGENT} stopped: its reply got too long. Send a message asking for a shorter one.`,
+}
 export const MAIN_ERROR_LINE = {
   usage: (hit: UsageLimitHit | undefined, nowMs: number, zone?: string) =>
     `${MAIN_AGENT} stopped: ${usageLimitWords(hit, nowMs, zone)}`,
-  refusal: `${MAIN_AGENT} stopped: Claude's safety filter refused its last reply. Asking again will usually stop the same way. Open its terminal to look.`,
-  too_big: `${MAIN_AGENT} stopped: the conversation or a file in it is too big for Claude to take. Open its terminal to start fresh.`,
-  servers: `${MAIN_AGENT} stopped: Claude's servers had a problem. That is usually temporary. Send it a message here to carry on, or open its terminal.`,
-  rate: `${MAIN_AGENT} stopped: Claude wants a short pause. Send it a message in a minute to try again.`,
-  other: (what: string) =>
-    what === 'unknown'
-      ? `${MAIN_AGENT} stopped: its last request failed. Open its terminal to check on it.`
-      : `${MAIN_AGENT} stopped: its last request failed (${what}). Open its terminal to check on it.`,
-} as const
-
-/**
- * The same lines for a Main that runs on the SDK: on a Mac it has no terminal to open, so none of them names one. A conversation Claude
- * cannot take (too big, or an image it cannot read) can fail again on every message, so its way out is /clear, typed in the message box.
- */
-const NEW_CONVERSATION = 'Type /clear here to start a new conversation.'
-export const MAIN_SDK_ERROR_LINE = {
-  usage: MAIN_ERROR_LINE.usage,
   refusal: `${MAIN_AGENT} stopped: Claude's safety filter refused its last reply. Asking again will usually stop the same way. Send a different message here to carry on.`,
   too_big: `${MAIN_AGENT} stopped: the conversation or a file in it is too big for Claude to take. ${NEW_CONVERSATION}`,
-  image: `${MAIN_AGENT} stopped: it could not read an image in the conversation. ${NEW_CONVERSATION}`,
   servers: `${MAIN_AGENT} stopped: Claude's servers had a problem. That is usually temporary. Send it a message here to carry on.`,
-  rate: MAIN_ERROR_LINE.rate,
+  rate: `${MAIN_AGENT} stopped: Claude wants a short pause. Wait a minute, then send a message to carry on.`,
   other: (what: string) =>
-    `${MAIN_AGENT} stopped: its last request failed${what === 'unknown' ? '' : ` (${what})`}. Send it a message here to try again.`,
+    FAILED[what] ?? `${MAIN_AGENT} stopped: its last request failed. Send it a message here to carry on.`,
+} as const
+
+/** The same lines for a Main that runs on the SDK, plus the image a conversation cannot be read with. */
+export const MAIN_SDK_ERROR_LINE = {
+  ...MAIN_ERROR_LINE,
+  image: `${MAIN_AGENT} stopped: it could not read an image in the conversation. ${NEW_CONVERSATION}`,
 } as const

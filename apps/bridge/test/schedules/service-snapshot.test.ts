@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ScheduleSnapshotT } from '@talos-app/protocol'
 import { failKeys, quietMissKey } from '../../src/schedules/service-shared.ts'
-import { earlierMiss, markAll, noticesFor, sendStatus } from '../../src/schedules/service-snapshot.ts'
+import { earlierMiss, markAll, noticesFor, oldMissesText, sendStatus } from '../../src/schedules/service-snapshot.ts'
 import { Sidecar } from '../../src/schedules/sidecar.ts'
 
 const NOW = Date.parse('2026-10-05T15:00:00Z')
@@ -71,6 +71,40 @@ describe('noticesFor: misses', () => {
     slot = AFTERNOON
     await noticesFor.call(f, snapOf(missedJob))
     expect(f.told).toHaveLength(1)
+  })
+})
+
+describe('noticesFor: a miss of days ago', () => {
+  const OLD = '2026-10-01'
+  const oldJob = { ...missedJob, today: 'pending' }
+
+  test('told at once back then: no line now', async () => {
+    const sidecar = newSidecar()
+    const f = fakeOf(sidecar, { earlierMiss: () => OLD, quietMiss: () => false }) // no `ctx`: a post would throw
+    f.markAll(failKeys('j', undefined, OLD, 'missed'))
+    await noticesFor.call(f, snapOf(oldJob))
+    expect(f.told).toHaveLength(0)
+  })
+
+  test('told by another refresh while this one was busy with a newer miss: no second line', async () => {
+    const f = fakeOf(newSidecar(), {
+      missedSlot: () => MORNING,
+      earlierMiss: () => OLD,
+      quietMiss: () => false,
+      reportFailure: async () => void f.markAll(failKeys('j', undefined, OLD, 'missed')),
+    })
+    await noticesFor.call(f, snapOf(oldJob, { ...missedJob, id: 'k' }))
+    expect(f.sidecar.wasNotified(failKeys('j', undefined, OLD, 'missed')[0] as string)).toBe(true)
+  })
+})
+
+describe('oldMissesText', () => {
+  const old = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `Job ${i + 1}`, ds: '2026-10-02' }))
+  test('one job, and at most five names however many there are', () => {
+    expect(oldMissesText(old(1))).toBe('Scheduled job "Job 1" was missed on Fri, Oct 2. Open Schedules.')
+    const many = oldMissesText(old(40))
+    expect(many).toStartWith('40 scheduled jobs were missed in the last week: "Job 1" (Fri, Oct 2), ')
+    expect(many).toEndWith('"Job 5" (Fri, Oct 2) and 35 more. Open Schedules.')
   })
 })
 

@@ -1,6 +1,7 @@
 import { claimSdkStop } from '../router/main-stop-claim.ts'
 import { expiryText } from '../sdk-thread/auth-expiry.ts'
 import type { SdkMessage } from '../sdk-thread/port.ts'
+import { stopFacts } from '../sdk-thread/stop-reason.ts'
 import type { MainDeps } from './main-deps.ts'
 import type { MainOwnWaits } from './main-sdk-limits.ts'
 
@@ -40,11 +41,14 @@ export function tellStopLine(
   line: string,
   home: string,
   session: string | null,
-  uuid: unknown,
+  /** The reply's own id, when there was one. */
+  reply: unknown,
+  msg: SdkMessage,
 ) {
+  d.audit('main_stop_said', stopFacts(msg))
   let report = true
   try {
-    report = claimSdkStop(home, session, uuid, d.wallMs())
+    report = claimSdkStop(home, session, reply ?? msg.uuid, d.wallMs())
   } catch {
     d.audit('main_sdk_stop_line_failed')
   }

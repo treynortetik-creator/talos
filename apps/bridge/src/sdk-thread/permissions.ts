@@ -9,6 +9,8 @@ export function permissionResultFromDecision(input: {
   readonly toolUseID: string
   readonly suggestions?: Parameters<CanUseTool>[2]['suggestions']
   readonly feedback?: string
+  /** Nobody answered: `feedback` goes to the agent as it is. */
+  readonly unanswered?: boolean
   /** Under an administrator's ceiling, T3 Code's mode is the only one; Claude cannot switch it. */
   readonly managedCeiling?: boolean
 }): PermissionResult {
@@ -33,6 +35,7 @@ export function permissionResultFromDecision(input: {
   }
 
   const feedback = input.feedback?.trim()
+  if (input.unanswered && feedback) return { behavior: 'deny', message: feedback, toolUseID: input.toolUseID }
   return {
     behavior: 'deny',
     message: feedback

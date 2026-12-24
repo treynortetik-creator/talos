@@ -184,34 +184,6 @@ describe('PR69 review: hidden unless every condition holds', () => {
     await act(async () => client.emit('workers.status', { status: status() }))
     expect(screen.queryByTestId('own-session')).toBeNull()
   })
-
-  it('hidden with no workers.status at all, for an archived thread, for a system thread and for the default thread', async () => {
-    const client = setup()
-    withConfig(client, (c) => ({
-      dedicated: { enabled: true },
-      default_thread: 'work',
-      threads: [...c.threads, { ...trip, archived: true }, work],
-    }))
-    withFeature(client)
-    // nothing received yet
-    const first = mount(client, <OwnSession thread={thread(client, 'work')} />)
-    expect(screen.queryByTestId('own-session')).toBeNull()
-    first.unmount()
-    await act(async () => client.emit('workers.status', { status: status() }))
-    const ids = [
-      'trip',
-      'work',
-      ...client.store
-        .getState()
-        .threads.filter((t) => t.kind === 'system')
-        .map((t) => t.id),
-    ]
-    for (const id of ids) {
-      const { unmount } = mount(client, <OwnSession thread={thread(client, id)} />)
-      expect(screen.queryByTestId('own-session'), id).toBeNull()
-      unmount()
-    }
-  })
 })
 
 // ---- 3. status correctness -----------------------------------------------------------------------------------------
@@ -355,18 +327,6 @@ describe('PR69 review: controls', () => {
     const second = controls(client).at(-1)
     expect(second).toMatchObject({ thread_id: 'trip', action: 'restart' })
     expect(second?.control_id).not.toBe(first?.control_id)
-  })
-
-  it('no control buttons and no state line for a shared thread', async () => {
-    const client = setup()
-    withConfig(client, () => ({ dedicated: { enabled: true } }))
-    withFeature(client)
-    mount(client, <OwnSession thread={thread(client, 'trip')} />)
-    await act(async () =>
-      client.emit('workers.status', { status: status({ threads: [{ thread_id: 'trip', state: 'live' }] }) }),
-    )
-    expect(screen.queryByTestId('own-session-state')).toBeNull()
-    expect(screen.queryByRole('button')).toBeNull()
   })
 })
 

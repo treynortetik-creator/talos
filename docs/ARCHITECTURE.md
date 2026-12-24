@@ -14,7 +14,9 @@ the repo, start at [`AGENT-GUIDE.md`](AGENT-GUIDE.md).
 ## Rules that shape everything
 
 - **The Mac dials out.** Nothing on the Mac is reachable from the internet.
-- **The relay keeps no long-term history.** A 7-day encrypted buffer covers offline catch-up; full history lives on the Mac.
+- **The relay keeps no long-term chat history.** It keeps an encrypted copy of each message and file for 7 days, delivered or not.
+  Bug reports stay there for 90 days. Published pages stay there too, and the app can't delete them yet. The Mac keeps messages
+  for 90 days, or longer if you set `TALOS_APP_HISTORY_DAYS`.
 - **Main answers every thread that has no session of its own.** A thread is a `thread_id` tag on each message. A thread set to
   "Own session" gets a Claude Code session of its own instead (`threadSessionMode` in `packages/protocol/src/thread-sessions.ts`;
   `docs/OPTION-C.md`).

@@ -5,12 +5,14 @@ import { type FrameOf, newUlid, PLUGIN_ADD_FEATURE, PluginName } from '@talos-ap
 import { useEffect, useRef, useState } from 'react'
 import { TalosClientError, useTalosClient } from '../../lib/client.ts'
 import { useFeature } from '../../lib/v2Client.ts'
+import { useAgentName } from '../threads/useThreads.ts'
 import { PLUGIN_WEB_WORDS as W } from './pluginWords.ts'
 
 const WAIT_MS = 30_000
 
 export function AddPlugin() {
   const client = useTalosClient()
+  const agent = useAgentName()
   const feature = useFeature(PLUGIN_ADD_FEATURE)
   const [plugin, setPlugin] = useState('')
   const [market, setMarket] = useState('')
@@ -59,7 +61,7 @@ export function AddPlugin() {
   return (
     <section data-testid="add-plugin" className="mt-3 border-t border-line pt-3">
       <h3 className="m-0 text-sm font-medium">{W.addTitle}</h3>
-      <p className="m-0 mt-1 text-sm text-text-2">{W.addHelp}</p>
+      <p className="m-0 mt-1 text-sm text-text-2">{W.addHelp(agent)}</p>
       <div className="mt-2 flex flex-col gap-2">
         <label className="text-sm">
           {W.pluginLabel}

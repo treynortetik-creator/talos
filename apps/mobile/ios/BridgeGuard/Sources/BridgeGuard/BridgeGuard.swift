@@ -57,6 +57,13 @@ public struct BridgeGuard: Sendable {
         return !BridgeGuard.isMediaPath(pageURL)
     }
 
+    /// A refused call that may be kept until the Mac has answered: the page asking to hear an event, refused only because its Mac is not
+    /// checked yet. A page asks once, while it loads, so a dropped one would leave it deaf until the next load. Every other call is dropped.
+    public func waitsForMacCheck(body: Any, isMainFrame: Bool, frameOrigin: Origin?, pageURL: URL?, trust: RelayTrustState) -> Bool {
+        guard case .unverified = trust, (body as? [String: Any])?["methodName"] as? String == "addListener" else { return false }
+        return allowsPluginCall(isMainFrame: isMainFrame, frameOrigin: frameOrigin, pageURL: pageURL, trust: .pass)
+    }
+
     /// True for /media and everything under it, after percent-decoding, slash collapsing and dot-segment removal, so
     /// "/Media/x", "//media/x", "/a/../media/x" and "/%6Dedia/x" all count. (Case-insensitive on purpose: over-blocking is safe.)
     public static func isMediaPath(_ url: URL) -> Bool {
@@ -84,27 +91,42 @@ public struct BridgeGuard: Sendable {
 
     // MARK: Capacitor's own plugins
 
-    /// Capacitor's cookie and HTTP plugins. The web app uses neither, and `CapacitorCookies.getCookies({url})` reads the app-wide
-    /// cookie jar for any URL, so a page on one relay could read cookies another relay's native calls left there.
+    /// The app's own plugins, by the name each registers (`jsName`). Each checks the page again itself (`TalosPluginGate`), and Capacitor
+    /// runs only the methods it declares, so they are allowed whole.
+    public static let appPluginIds: Set<String> = [
+        "TalosAudio", "TalosCrash", "TalosFollow", "TalosPicker", "TalosPush", "TalosRelay", "TalosShare", "TalosSnapshot",
+    ]
+
+    /// The only calls to Capacitor's own plugins that anything makes: the web app's taps (Haptics), and Capacitor's injected script, which
+    /// passes every console line of the page to `Console.log`. The keyboard plugin is not here: the page only listens to window events.
+    public static let stockPluginMethods: [String: Set<String>] = ["Haptics": ["impact", "notification"], "Console": ["log"]]
+
+    /// Capacitor's cookie and HTTP plugins, for its prompt() channel (`blocksPrompt`). The web app uses neither, and
+    /// `CapacitorCookies.getCookies({url})` reads the app-wide cookie jar for any URL, so a page on one relay could read cookies another
+    /// relay's native calls left there.
     public static let blockedPluginIds: Set<String> = ["CapacitorCookies", "CapacitorHttp"]
 
-    /// True when a bridge message must be dropped: it names a blocked plugin, or it names no plugin at all (every real plugin call
-    /// carries a `pluginId`; the shell has no Cordova plugins).
+    /// True when a bridge message must be dropped: everything that is not a call on the two lists above. The name must match exactly.
+    /// Capacitor looks an unknown name up as a class (`CAPHttpPlugin`), so a list of forbidden names could always be walked around, and one
+    /// call to its `WebView` plugin can keep the app from loading any Mac at the next start. The shell has no Cordova plugins.
     public static func blocksPluginCall(body: Any) -> Bool {
-        guard let dict = body as? [String: Any], let id = dict["pluginId"] as? String, !id.isEmpty else { return true }
-        return blockedPluginIds.contains(id)
+        guard let dict = body as? [String: Any], let id = dict["pluginId"] as? String else { return true }
+        if let type = dict["type"], type as? String != "message" { return true }
+        if appPluginIds.contains(id) { return false }
+        guard let method = dict["methodName"] as? String else { return true }
+        return stockPluginMethods[id]?.contains(method) != true
     }
 
     /// Capacitor's cookie and HTTP channel is `prompt(JSON.stringify({type: "CapacitorCookies.set", ...}))` (native-bridge.js: the
     /// types are `CapacitorCookies.isEnabled`, `.get`, `.set` and `CapacitorHttp`), and its handler dispatches on `type` whatever the
     /// plugin's enabled flag says. So a prompt is blocked when it is JSON whose `type` (trimmed, any case) starts with a blocked
-    /// plugin id, when it is shaped like that channel (starts with `{`) but cannot be read as an object with a text `type`, and when
+    /// plugin id, when it is shaped like that channel (it holds a `{`, whatever unseen mark comes first) but cannot be read as an object with a text `type`, and when
     /// it is a bare string that starts with a blocked plugin id. The web app uses no prompt() of its own, and every prompt Capacitor
     /// itself sends is one of those types, so nothing legitimate is lost; an ordinary text prompt is left alone.
     public static func blocksPrompt(_ prompt: String) -> Bool {
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         if namesBlockedPlugin(text) { return true }
-        guard text.hasPrefix("{") else { return false }
+        guard text.contains("{") else { return false }
         guard let data = text.data(using: .utf8),
               let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let type = object["type"] as? String

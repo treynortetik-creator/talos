@@ -100,6 +100,9 @@ extension SdkHelperRestarter {
     let rec = HelperRecord.parse(record)
     if let rec, rec.pid == Int32(pid), head.lowercased().hasPrefix(rec.commit) || rec.commit.hasPrefix(head.lowercased()) { return .current }
     if busy { return .busy }
-    return .kicked(from: rec?.commit ?? "unknown", answer: restart(for: head, fresh: true))
+    var answer = restart(for: head, fresh: true)
+    // a restart that timed out counts as started: the same process still there is the old code
+    if answer == .started, SuperviseAgentRunner.state(uid: uid, via: run) == .running(pid: pid) { answer = .refused }
+    return .kicked(from: rec?.commit ?? "unknown", answer: answer)
   }
 }

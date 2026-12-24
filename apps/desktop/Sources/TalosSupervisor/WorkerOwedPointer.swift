@@ -229,10 +229,27 @@ extension WorkerManager {
     dirty = true
   }
 
+  /// The bridge handed the waiting messages over at the end of the session's turn (`workers/<id>/handed`, apps/bridge/src/hub/turn-end.ts).
+  /// The file is taken once. True only when it names the very line still owed and none of that line has been typed: a newer message has a
+  /// later deadline, and its line is typed as any is.
+  private func takeHanded(_ id: String, _ r: WorkerManager.Runtime) -> Bool {
+    let file = dir(id) + "/handed"
+    guard let data = FileManager.default.contents(atPath: file) else { return false }
+    unlink(file)
+    guard !r.enterOwed, !r.owed.enterUncertain, let owed = r.owed.until,
+      let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let s = o["until"] as? String, let until = ISOTime.parse(s)
+    else { return false }
+    return abs(until - owed) < 0.01  // the file has the time to the millisecond
+  }
+
   /// One tick for a pointer waiting on a worker whose pane was read: type it, or finish its Enter, when the typing guard allows. True
   /// when the tick is used up (the caller does no idle check). `rows` is the screen, `scr` what it shows by words.
   func typeOwedPointer(_ id: String, rows: [String], screen scr: DialogMatcher.Screen, now t: Double) -> Bool {
     guard let r = rt[id] else { return false }
+    if takeHanded(id, r) {
+      dropOwed(id)
+      return false
+    }
     // an Enter that may have answered a prompt: never a second one. Held, and at the claim deadline dropped the held way (the thread was
     // told once when it was flagged)
     let heldLate = r.owed.enterUncertain && t > (r.owed.until ?? 0)

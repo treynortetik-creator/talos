@@ -1,4 +1,4 @@
-// The Session panel beside a chat: how full the chat is (with Make room), this week's limit, and helpers only while some are at
+// The Session panel beside a chat: how full the chat is (with Compact), this week's limit, and helpers only while some are at
 // work. The same panel inline in Settings > Advanced also has the agents with their states, the commands, MCP servers and plugins.
 
 import { agentRowSample, agentsSnapshotSample } from '@talos-app/testkit'
@@ -28,35 +28,6 @@ function mount(inline = false, opts: Parameters<typeof setup>[0] = { agents: 'de
   return client
 }
 
-describe('the agents under Advanced', () => {
-  it('groups the agents: this session first, then thread sessions with their state', async () => {
-    const client = mount(true)
-    await screen.findByTestId('session-agents')
-    expect(within(screen.getByTestId('session-agents')).getByText('This agent')).toBeTruthy()
-    expect(screen.queryByTestId('session-thread-sessions')).toBeNull() // no workers status yet: no group, no claim
-    await act(async () => {
-      client.emit('workers.status', {
-        status: {
-          supported: true,
-          supervisor_online: true,
-          threads: [
-            { thread_id: 'general', state: 'parked' },
-            { thread_id: 'inbox', state: 'busy' },
-          ],
-          governor: { state: 'ok' },
-          at: new Date().toISOString(),
-        },
-      })
-    })
-    const group = await screen.findByTestId('session-thread-sessions')
-    expect(group.textContent).toMatch(/General/)
-    expect(group.textContent).toMatch(/Parked/)
-    expect(group.textContent).toMatch(/Working/)
-    // there is no source for remote builders in the app: no group, nothing made up
-    expect(screen.getByTestId('session-agents').textContent).not.toMatch(/builder/i)
-  })
-})
-
 describe('Agents on SDK Main', () => {
   const sdkState = (at: string) =>
     ({
@@ -70,11 +41,11 @@ describe('Agents on SDK Main', () => {
       at,
     }) as never
 
-  it('lists Main as running, with no agents snapshot, and never says "No agents running."', async () => {
+  it('lists the agent by its name as running, with no agents snapshot, and never says "No agents running."', async () => {
     const client = mount(true, { mod: 'absent' })
     await act(async () => client.emit('session.state', { state: sdkState(new Date().toISOString()) }))
     const row = await screen.findByTestId('agents-sdk-main')
-    expect(row.textContent).toMatch(/Main/)
+    expect(row.textContent).toMatch(/^Talos/)
     expect(within(row).getByRole('img').getAttribute('aria-label')).toBe('running')
     expect(screen.getByTestId('session-agents').textContent).not.toMatch(/No agents running/)
     expect(screen.queryByTestId('agents-empty')).toBeNull()

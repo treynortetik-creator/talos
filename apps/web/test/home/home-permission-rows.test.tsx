@@ -1,4 +1,4 @@
-// A tool-permission row in Needs you / Done reads as the call, not "Allow Bash?".
+// A tool-permission row in Needs you / Done is in plain words: the call and its result stay on the card.
 import { composePermissionCard } from '@talos-app/protocol'
 import { screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
@@ -22,32 +22,31 @@ const perm = (id: string, command: string, over: Record<string, unknown> = {}) =
 })
 
 describe('permission rows on Home', () => {
-  it('a pending row shows the command', () => {
-    const c = perm('aaaaa', 'touch /tmp/r23-b.txt')
+  it('a pending row asks in words, with the warning of its card, and never shows the command', () => {
+    const c = perm('aaaaa', 'rm /tmp/r23-b.txt')
     renderWith(<HomeScreen />, setup({ cards: [c] }))
-    const row = screen.getByText('Allow Bash?').closest('li') as HTMLElement
-    expect(row.textContent).toContain('touch /tmp/r23-b.txt')
-    expect(row.textContent).not.toMatch(/Allow\?$/)
+    const row = screen.getByText('Delete a file?').closest('li') as HTMLElement
+    expect(row.textContent).toContain("Deletes files. Can't be undone.")
+    expect(row.textContent).not.toContain('r23-b')
   })
 
-  it('a failed row keeps the reason it was not sent, beside the call', () => {
-    const c = perm('ccccc', 'touch /tmp/r23-d.txt', {
+  it('a failed row shows neither the call nor the raw result', () => {
+    const c = perm('ccccc', 'touch /tmp/r23-d.txt', { state: 'failed', result: { ok: false, text: 'spawn ENOENT' } })
+    renderWith(<HomeScreen />, setup({ cards: [c] }))
+    expect(document.body.textContent).toContain('Open it to see what happened.')
+    expect(document.body.textContent).not.toMatch(/ENOENT|r23-d/)
+  })
+
+  it('a call that may have gone through keeps the warning to check first', () => {
+    const text = 'The app took too long to answer. It may still have gone through, so check before you try again.'
+    const at = new Date().toISOString()
+    const c = perm('ddddd', 'x', {
+      kind: 'app_action',
       state: 'failed',
-      result: {
-        ok: false,
-        text: 'Not sent: Claude Code is not connected to Talos right now (the session may have ended).',
-      },
+      result: { ok: false, text, at, ran: 'unknown' },
     })
     renderWith(<HomeScreen />, setup({ cards: [c] }))
-    expect(document.body.textContent).toContain('Not sent: Claude Code is not connected')
-    expect(document.body.textContent).toContain('touch /tmp/r23-d.txt')
-  })
-
-  it('a multi-line command is flagged, so the first line does not stand in for the whole call', () => {
-    const c = perm('ddddd', 'echo hello\nrm -rf ~/Documents')
-    renderWith(<HomeScreen />, setup({ cards: [c] }))
-    const row = screen.getByText('Allow Bash?').closest('li') as HTMLElement
-    expect(row.textContent).toContain('2 lines: echo hello')
+    expect(document.body.textContent).toContain('check before you try again')
   })
 
   it('an older bridge placeholder is never shown as the call', () => {

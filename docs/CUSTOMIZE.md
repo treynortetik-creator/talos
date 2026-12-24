@@ -2,7 +2,7 @@
 
 Where to change a theme token, a setting, a card kind and an agent tool. Paths are from the repo root. The files in
 [`protected-paths.txt`](protected-paths.txt) hold signing, enrollment, device keys, the approval and card ledger paths and
-the wrapper for untrusted content; `docs/SECURITY.md` explains why. "Protected" means change only with an owner's review.
+the wrapper for untrusted content; `docs/SECURITY.md` says what they protect. "Protected" means change only with an owner's review.
 Nothing enforces the list yet, so it is on you to check it. The file is one path per line with no comment syntax, so one
 exception lives here: `apps/bridge/src/handshake.ts` is listed, but adding a feature flag to its `bridgeFeatures()` list is
 an ordinary edit. Anything else in that file needs the owner. Start with [`AGENT-GUIDE.md`](AGENT-GUIDE.md) for the rules every change follows.
@@ -24,7 +24,7 @@ an ordinary edit. Anything else in that file needs the owner. Start with [`AGENT
 - The stock theme (talos, paper, hearth, iris, harbor) is the `theme` setting in the owner's config, so every device follows it. The picker
   is `ThemePicker.tsx`, the sync is `ThemeSync.tsx`, and the stock files are `packages/protocol/themes`. Owner bubbles, the
   phone top band and the frieze warning read the `--figure-*` tokens (text, surfaces, line, status colours, focus ring, wave)
-  and `--frieze-warn`, which every stock theme sets. `?theme=default`, or "Reset theme" on the sign-in screen, always gets back to talos.
+  and `--frieze-warn`, which every stock theme sets. `?theme=default` in the address always gets back to talos.
   The agent can propose a whole custom theme (skill `talos-theme`): `config_propose` path `theme`, checked by the same
   `validateTheme`, shown on a preview card (`ThemePreview.tsx`), written to `theme` only when the owner taps Apply.
   A theme changes colours only: fonts, text sizes, corner radii and the logo are always `tokens.css`'s own.

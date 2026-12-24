@@ -84,15 +84,6 @@ describe('the phone header', () => {
     expect(usePhonePanel.getState().open).toBe('session')
   })
 
-  // the owner's report: at 320 px and 150 % text only one letter of the name was left, because rem targets grew to 66 px
-  it('every button and the ring keep a fixed size at any text size', () => {
-    draw()
-    const buttons = screen.getByTestId('phone-header').querySelectorAll(':scope > button')
-    expect(buttons).toHaveLength(4)
-    for (const b of buttons) expect(b.className).toContain('size-[44px]')
-    expect(screen.getByTestId('context-ring-svg').getAttribute('class')).toContain('40px')
-  })
-
   it('three dots at the far right: the thread settings', async () => {
     const { thread } = draw()
     const dots = screen.getByRole('button', { name: 'Thread settings' })

@@ -74,7 +74,7 @@ export type EventRow = {
   delivered_at: number | null
   passthrough: number
   created_at: number
-  /** When the item last left its snooze; retention counts from here when set. */
+  /** When the item last changed state or left its snooze; retention counts from here when set. */
   woke_at: number | null
 }
 
@@ -86,6 +86,12 @@ export function eventOf(
 }
 
 export const DAY_MS = 86_400_000
+/** An Inbox item nobody has opened stays this long (or BUFFER_DAYS, when that is longer). */
+export const newItemKeepMs = (bufferDays: number): number => Math.max(30, bufferDays) * DAY_MS
+/** The Inbox warns about a new item this long before it is deleted. */
+export const EXPIRES_SOON_MS = 7 * DAY_MS
+/** At most this many new items are kept past BUFFER_DAYS; above it the oldest go first, and the Inbox says it is full. */
+export const OLD_NEW_CAP = 5_000
 export const HOUR_MS = 3_600_000
 /**
  * The longest the relay holds a work (passthrough) event the Mac has not taken. Until then it stays, however long the Mac sleeps;

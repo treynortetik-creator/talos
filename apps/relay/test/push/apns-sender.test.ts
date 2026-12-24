@@ -2,7 +2,7 @@
 import { buildPushPayload, type PushConfig } from '@talos-app/protocol'
 import { fakeClock } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { type ApnsSender, createApnsSender, JWT_REFRESH_MS, parseP8 } from '../../src/core/push-apns.ts'
+import { type ApnsSender, apnsCollapseId, createApnsSender, JWT_REFRESH_MS, parseP8 } from '../../src/core/push-apns.ts'
 import type { Logger } from '../../src/services.ts'
 import { startFakeApns, testKey } from '../helpers/fake-apns.ts'
 
@@ -37,6 +37,7 @@ async function world(opts: { timeoutMs?: number; authority?: (env: 'sandbox' | '
   const clock = fakeClock()
   const { log, lines } = recordingLog()
   const sender = createApnsSender({
+    collapseKey: 'relay-one',
     config: { keyId: 'KEYID12345', teamId: 'TEAMID1234', keyP8: key.p8, bundleId: 'com.example.talos' },
     clock,
     log,
@@ -64,9 +65,12 @@ describe('request shape (real http2, real ES256)', () => {
       topic: 'com.example.talos',
       pushType: 'alert',
       priority: '10',
-      collapseId: 'thread:general',
+      collapseId: apnsCollapseId('relay-one', 'thread:general'),
     })
-    expect(Number(q?.expiration)).toBe(Math.floor(clock.now() / 1000) + 3600)
+    expect(q?.collapseId, 'another relay makes another id for the same tag').not.toBe(
+      apnsCollapseId('relay-two', 'thread:general'),
+    )
+    expect(Number(q?.expiration)).toBe(Math.floor(clock.now() / 1000) + 43_200)
     expect(q?.body).toEqual({
       aps: {
         alert: { title: 'Talos', body: 'New reply in General' },
@@ -135,6 +139,7 @@ describe('host by env', () => {
     open.push(sb, prod)
     const { log } = recordingLog()
     const sender = createApnsSender({
+      collapseKey: 'relay-one',
       config: { keyId: 'KEYID12345', teamId: 'TEAMID1234', keyP8: key.p8, bundleId: 'com.example.talos' },
       clock: fakeClock(),
       log,
@@ -210,6 +215,7 @@ describe('secrets stay out of logs', () => {
   it('a bad key logs nothing but a fixed sentence and leaves push off', () => {
     const { log, lines } = recordingLog()
     const s = createApnsSender({
+      collapseKey: 'relay-one',
       config: {
         keyId: 'KEYID12345',
         teamId: 'TEAMID1234',

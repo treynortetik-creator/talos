@@ -2,7 +2,7 @@
 //   O2   an expired card says "Ask again"; it sends ONE ordinary message naming the card, no card frame.
 //   O19  an archived thread says so and offers Restore (the ThreadRowMenu patch path); Mac offline disables it.
 //   O21  the phone's icon and the web app's badge are the same number, and both count unread.
-import { buildPushPayload, type ThreadT } from '@talos-app/protocol'
+import { askedAbout, buildPushPayload, type ThreadT } from '@talos-app/protocol'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -22,7 +22,7 @@ beforeEach(() => useSession.setState({ status: 'authed' }))
 const messages = (client: ReturnType<typeof createFakeClient>) => client.sent.filter((f) => f.type === 'message')
 
 describe('O2: Ask again on an expired card', () => {
-  it('sends one ordinary message to the card thread that names the card, and no card frame', async () => {
+  it('sends one ordinary message to the card\u2019s thread, without its id, and no card frame', async () => {
     const card = makeCard({ state: 'expired', title: 'Pay the venue deposit', thread_id: 'general' })
     const client = setup({ cards: [card] })
     renderWith(<LiveCard id={card.id} />, client)
@@ -31,11 +31,32 @@ describe('O2: Ask again on an expired card', () => {
     const sent = messages(client)
     expect(sent).toHaveLength(1)
     expect(sent[0]).toMatchObject({ type: 'message', thread_id: 'general' })
-    expect(String(sent[0]?.text)).toContain(card.id)
+    expect(askedAbout(String(sent[0]?.client_msg_id), card.id)).toBe(true) // which card: only in the id
+    expect(String(sent[0]?.text)).toBe('Please ask me that again. It expired before I saw it.')
     // The card title is agent-written; it must not ride in a message signed as the owner's words.
     expect(String(sent[0]?.text)).not.toContain('Pay the venue deposit')
     expect(client.sent.filter((f) => String(f.type).startsWith('card'))).toEqual([]) // no new frame, no card.resolve
     expect(screen.queryByTestId('ask-again')).toBeNull() // asked: the button is gone, not a second tap
+  })
+
+  it('a permission question that ran out can be asked again: one message, no answer to the old card (#1442)', async () => {
+    const ran = makeCard({ kind: 'permission', state: 'expired', reason: 'timeout_ask_again' })
+    const gone = makeCard({ kind: 'permission', state: 'expired', reason: 'hook_gone' })
+    const plain = makeCard({ kind: 'permission', state: 'expired', reason: 'timeout' }) // a form, a sub-agent, an old bridge
+    const client = setup({ cards: [ran, gone, plain] })
+    renderWith(<LiveCard id={gone.id} />, client)
+    expect(screen.queryByTestId('ask-again')).toBeNull() // that prompt may still be open at the Mac
+    cleanup()
+    renderWith(<LiveCard id={plain.id} />, client)
+    expect(screen.queryByTestId('ask-again')).toBeNull()
+    cleanup()
+    renderWith(<LiveCard id={ran.id} />, client)
+    await userEvent.click(screen.getByTestId('ask-again'))
+    await waitFor(() => expect(messages(client)).toHaveLength(1))
+    expect(messages(client)[0]?.text).toBe(
+      'Please ask me that again. It expired before I saw it. I have not allowed it yet.',
+    )
+    expect(client.sent.filter((f) => String(f.type).startsWith('card'))).toEqual([])
   })
 
   it('a double tap sends once', async () => {

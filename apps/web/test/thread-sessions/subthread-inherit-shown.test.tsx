@@ -79,7 +79,7 @@ describe('a sub-thread shows what it inherits', () => {
     await mount('own')
     expect(screen.queryByLabelText('Model')).toBeNull()
     expect(screen.queryByLabelText('How long it thinks')).toBeNull()
-    expect(screen.getByTestId('own-session-options').textContent).toContain('/tmp/work')
+    expect(screen.getByTestId('own-session-options').textContent).toContain('"work" folder')
   })
 
   it('the Tools tab shows the parent’s list instead of "no limit"', async () => {

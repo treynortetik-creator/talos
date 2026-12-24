@@ -13,8 +13,6 @@ public enum JoinInvite {
       self.host = host
     }
 
-    public var confirmLine: String { JoinCopy.confirm(host: host) }
-
     /// The arguments after `talos-app`: the invite is NOT among them (a code in the arguments shows in `ps`); `-` says "read it from standard
     /// input". `--replace` only after the owner said yes to switching (the command asks first, and never accepts it on a first try from here).
     public func arguments(replace: Bool = false) -> [String] {

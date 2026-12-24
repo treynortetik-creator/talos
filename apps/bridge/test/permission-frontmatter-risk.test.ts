@@ -1,8 +1,9 @@
 // What an edit to an agent, skill or command file changes in the frontmatter keys that matter to permissions (the card's warning).
 import { describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { describeCommand } from '@talos-app/protocol'
 import {
   agentFileWarning,
   editedText,
@@ -13,6 +14,7 @@ import {
   riskyFrontmatterChange,
   TOUCHES_AGENT_FILES_SAYS,
 } from '../src/permission/frontmatter-risk.ts'
+import { seenIn } from '../src/permission/seen.ts'
 
 const says = (k: string) => RISKY_KEYS.find((r) => r.key === k)?.says as string
 const agent = (front: string, body = 'Do the work.\n') => `---\n${front}---\n${body}`
@@ -202,4 +204,82 @@ describe('editedText', () => {
     expect(editedText('MultiEdit', { edits }, cur)?.after).toBe('alpha delta alpha')
     expect(editedText('MultiEdit', { edits: [...edits, { old_string: 'beta', new_string: 'x' }] }, cur)).toBeNull()
   })
+})
+
+test('a card says that a write or an edit lands in a start-up or agent file, also through a link', () => {
+  const d = realpathSync(mkdtempSync('/tmp/seen-')) // not tmpdir(): CI's is in a hidden folder, where no file is an everyday one
+  mkdirSync(join(d, '.claude'))
+  symlinkSync(join(d, '.zshrc'), join(d, 'notes.txt'))
+  symlinkSync(join(d, '.claude'), join(d, 'docs'))
+  const env = { home: join(d, 'talos'), userHome: d } as Parameters<typeof seenIn>[3]
+  const finds = (tool: string, file_path: string) => seenIn(tool, { file_path }, d, env).finds
+  expect(finds('Write', join(d, 'notes.txt'))).toEqual(['This file runs by itself later.'])
+  expect(finds('Edit', 'docs/x.json')).toEqual(['This changes how your agent works.'])
+  expect(finds('Edit', join(d, 'plain.txt'))).toEqual([])
+  symlinkSync(join(d, '.ssh', 'id'), join(d, 'list.txt'))
+  expect(finds('Read', join(d, 'list.txt'))).toEqual([
+    'reads a different file, because a name here is a shortcut to another place',
+  ])
+  expect(seenIn('Bash', { command: 'cat list.txt' }, d, env).finds).toEqual([
+    'reads a different file, because a name here is a shortcut to another place',
+  ])
+  writeFileSync(join(d, 'package.json'), '{"devDependencies":{"vitest":"5"}}')
+  const npx = (command: string) => seenIn('Bash', { command }, d, env).finds
+  expect(npx('npx vitest run')).toEqual(['runs a tool of this project'])
+  expect(npx('npx vitest run && npm exec other')).toContain('downloads a tool and runs it')
+  // folder of the agent, call, what the card says
+  const away = 'reads a different file, because a name here is a shortcut to another place'
+  const wrote = 'writes to a different file, because a name here is a shortcut to another place'
+  const blind = "Talos can't see everything this does."
+  const table = [
+    ['.cache/x', 'Bash', { command: 'cat list.txt' }, [away]],
+    ['.cache/x', 'Bash', { command: 'cat real.txt' }, []],
+    ['.cache/x', 'Bash', { command: 'cd sub && cat ../list.txt' }, [away]],
+    ['.cache/x', 'Write', { file_path: 'n.txt' }, [wrote]],
+    ['.cache/x', 'Write', { file_path: 'real.txt' }, []],
+    ['token-app', 'Read', { file_path: 'list.txt' }, [away]],
+    ['token-app', 'Read', { file_path: 'real.txt' }, []],
+    ['token-app', 'Bash', { command: 'ls docs' }, [away]],
+    ['token-app', 'Grep', { pattern: 'x', path: 'docs' }, [away]],
+    ['token-app', 'Glob', { pattern: 'docs/*' }, [away]],
+    ['site', 'Bash', { command: 'cat same.txt' }, []],
+    ['site', 'Bash', { command: 'cat SUB/../real.txt' }, []],
+    [undefined, 'Bash', { command: 'cat real.txt' }, [blind]],
+    [undefined, 'Read', { file_path: 'real.txt' }, [blind]],
+    [undefined, 'Bash', { command: 'git status' }, []],
+    [undefined, 'Bash', { command: 'cat 5' }, [blind]],
+    [undefined, 'Bash', { command: 'head -n 5' }, []],
+    [undefined, 'Grep', { pattern: 'x', glob: '*/a' }, [blind]],
+    ['via', 'Bash', { command: 'cat config' }, [away, blind]],
+    ['via', 'Grep', { pattern: 'x' }, [away, blind]],
+    ['.ssh', 'Bash', { command: 'cat config' }, [blind]],
+    ['site', 'Bash', { command: 'cp real.txt c.txt' }, ['changes files', wrote]],
+    [undefined, 'Bash', { command: 'head -n 5 5' }, [blind]],
+    [undefined, 'Bash', { command: 'npm run build' }, []],
+    ['site', 'Bash', { command: `echo ${'a'.repeat(270)}` }, []],
+    ['site', 'Read', { file_path: `${'a/'.repeat(600)}x` }, [blind]],
+    ['site', 'Read', { file_path: 'locked/a.txt' }, [blind]],
+    ['.config/gh', 'Bash', { command: 'cat config' }, [blind]],
+    ['site', 'Bash', { command: 'cp -r real.txt sub' }, ['changes files', blind]],
+    ['site', 'Bash', { command: 'cat run.txt' }, [away]],
+  ] as const
+  for (const where of ['.cache/x', 'token-app', 'site']) {
+    const at = join(d, where)
+    mkdirSync(join(at, 'sub'), { recursive: true })
+    writeFileSync(join(at, 'real.txt'), '')
+    symlinkSync('real.txt', join(at, 'same.txt'))
+    symlinkSync(join(d, '.ssh', 'id'), join(at, 'list.txt'))
+    symlinkSync(join(d, '.npmrc'), join(at, 'n.txt'))
+    symlinkSync(join(d, '.ssh'), join(at, 'docs'))
+    symlinkSync('package.json', join(at, 'c.txt'))
+    symlinkSync('x.sh', join(at, 'run.txt'))
+  }
+  expect(describeCommand("cat '~/x.txt'", d)).toBeNull()
+  mkdirSync(join(d, 'site', 'locked'), { mode: 0 })
+  symlinkSync(join(d, '.ssh'), join(d, 'via'))
+  for (const [where, tool, input, want] of table)
+    expect([where, input, seenIn(tool, input, where && join(d, where), env).finds]).toEqual([where, input, [...want]])
+  chmodSync(join(d, 'site', 'locked'), 0o700) // so the folder can be cleared away
+  const long = { command: '.git/'.repeat(40_000) } // the pattern once took seconds for this
+  expect(seenIn('Bash', long, d, env).finds).toContain('This is too long for Talos to read whole.')
 })

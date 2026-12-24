@@ -22,6 +22,8 @@ import { buildHello, challengeHostOk } from './handshake.ts'
 import type { KeyMaterial } from './keys.ts'
 import type { Logger } from './log.ts'
 import type { RelayFeaturesMemo } from './relay-features-memo.ts'
+import { RelayHttpError } from './relay-http.ts'
+import { networkAddresses } from './relay-reachability.ts'
 import type { RelaySeqMemo } from './relay-seq-memo.ts'
 
 /** 1, 2, 5, 10 s, then every 15 s, each with +/-20% jitter (spec 4.1), so a phone sees the link back soon after the relay is. `random` returns [0, 1). */
@@ -40,8 +42,20 @@ export const STABLE_MS = 30_000
  */
 export const HANDSHAKE_TIMEOUT_MS = 20_000
 
+/**
+ * The relay pings the bridge every 5 s (its PING_MS). Once two pings came at that pace, this long without any frame means the link is
+ * dead, found out here long before the bridge's own 25 s check (#1899). A relay that pings at another pace is left to that check.
+ */
+export const RELAY_SILENT_MS = 12_500
+const atRelayPace = (gapMs: number) => gapMs >= 2_500 && gapMs <= 7_500
+
 /** After a 1012 close the bridge redials on the short delay for this long before the normal backoff resumes. */
 const RESTART_WINDOW_MS = 30_000
+
+/** While a retry is waited for, the computer's network is looked at this often: when it comes back, the redial is at once (#1804). */
+const NETWORK_CHECK_MS = 1000
+/** A network that comes and goes gets at most one such redial in this time; between them the normal backoff runs. */
+const NETWORK_REDIAL_GAP_MS = 15_000
 
 /** The relay list assumed before any relay said one: it takes the wide list (features-cap.ts). */
 const ASSUME_WIDE: readonly string[] = [WIDE_FEATURES_FEATURE]
@@ -85,6 +99,8 @@ export type RelayClientOptions = {
   relayUrl: string
   /** Candidate keys in the order to try: current first; later ones are tried after a 4401 (rotation recovery). */
   loadKeys: () => Promise<KeyMaterial[]>
+  /** Runs before every dial with that dial's key. When it rejects there is no dial: a 401 counts as a refused key, the rest as a failed dial. */
+  beforeDial?: (key: KeyMaterial) => Promise<void>
   client: { name: string; version: string }
   /** `hello.client.features` (docs/SCHEDULES.md S1.5); a function is read at each hello (docs/V2-FEATURES.md V1). */
   features?: readonly string[] | (() => readonly string[])
@@ -123,7 +139,14 @@ export class RelayClient {
   /** Until this time (clock ms) a relay restart (close 1012) is being waited out: redials use a short fixed delay. 0 = none. */
   private restartUntil = 0
   private timer: unknown = null
+  private networkTimer: unknown = null
+  /** The network the last dial or live connection had ('' = none, also once it was seen gone while waiting). */
+  private network = ''
+  /** When a network change last caused a redial (clock ms). */
+  private networkRedialAt = Number.NEGATIVE_INFINITY
   private pingTimer: unknown = null
+  private silenceTimer: unknown = null
+  private lastRelayPing = 0
   private stableTimer: unknown = null
   private handshakeTimer: unknown = null
   private stopped = true
@@ -238,13 +261,18 @@ export class RelayClient {
 
   private clearTimers() {
     if (this.timer) this.o.clock.clearTimeout(this.timer)
+    if (this.networkTimer) this.o.clock.clearTimeout(this.networkTimer)
     if (this.pingTimer) this.o.clock.clearTimeout(this.pingTimer)
     if (this.stableTimer) this.o.clock.clearTimeout(this.stableTimer)
     if (this.handshakeTimer) this.o.clock.clearTimeout(this.handshakeTimer)
     this.stableTimer = null
     this.handshakeTimer = null
     this.timer = null
+    this.networkTimer = null
     this.pingTimer = null
+    if (this.silenceTimer) this.o.clock.clearTimeout(this.silenceTimer)
+    this.silenceTimer = null
+    this.lastRelayPing = 0
   }
 
   private closeSocket(code: number): Promise<void> {
@@ -265,6 +293,7 @@ export class RelayClient {
   private async connect() {
     if (this.stopped) return
     const gen = ++this.connectGen
+    this.network = this.readNetwork()
     this.authed = false
     this.helloWide = false
     this.refused = undefined
@@ -285,6 +314,16 @@ export class RelayClient {
       this.o.events.onNoDial?.('no_key')
       return this.scheduleReconnect()
     }
+    try {
+      await this.o.beforeDial?.(key)
+    } catch (e) {
+      if (gen !== this.connectGen || this.stopped) return
+      this.o.log.warn('not connecting: the relay did not take every device removal', { error: (e as Error).message })
+      this.lastCloseCode = e instanceof RelayHttpError && e.status === 401 ? WS_CLOSE.UNAUTHORIZED : 1006
+      this.onClose(this.lastCloseCode, false)
+      return
+    }
+    if (gen !== this.connectGen || this.stopped) return
     let ws: WebSocket
     try {
       ws = new WebSocket(relayWsUrl(this.o.relayUrl))
@@ -336,11 +375,7 @@ export class RelayClient {
     }
   }
 
-  /**
-   * No `ready` in time: this dial is abandoned and the next one is scheduled on the backoff, exactly as if the socket had
-   * closed (1006, "no close frame"). The socket is let go of first, so whatever it does later (a late `ready`, its own
-   * close) is ignored and cannot disturb the connection that replaces it.
-   */
+  /** No `ready` in time: this dial is abandoned and the next one is scheduled on the backoff. */
   private onHandshakeTimeout(ws: WebSocket) {
     if (this.ws !== ws || this.authed || this.stopped) return
     this.handshakeTimer = null
@@ -348,7 +383,17 @@ export class RelayClient {
       after_ms: HANDSHAKE_TIMEOUT_MS,
       attempt: this.attempt,
     })
+    this.letGo(ws, true)
+  }
+
+  /**
+   * Ends a socket that stopped answering, exactly as if it had closed (1006, "no close frame"). It is let go of first, so whatever it
+   * does later (a late `ready`, its own close) is ignored and cannot disturb the connection that replaces it.
+   */
+  private letGo(ws: WebSocket, timedOut: boolean) {
+    const wasAuthed = this.authed
     this.ws = null
+    this.authed = false
     this.clearTimers()
     try {
       ws.close()
@@ -356,7 +401,7 @@ export class RelayClient {
       // already gone
     }
     this.lastCloseCode = 1006
-    this.onClose(1006, false, true)
+    this.onClose(1006, wasAuthed, timedOut)
   }
 
   private onClose(code: number, wasAuthed: boolean, timedOut = false) {
@@ -368,6 +413,7 @@ export class RelayClient {
       ...(this.stopped ? { own: true } : {}),
     })
     if (this.stopped) return
+    if (wasAuthed) this.network = this.readNetwork()
     if (code === WS_CLOSE.SUPERSEDED) {
       const first = !this.superseded
       this.superseded = true
@@ -415,9 +461,46 @@ export class RelayClient {
       ? Math.round(250 + (this.o.random ?? Math.random)() * 500)
       : backoffMs(this.attempt++, this.o.random)
     this.o.log.info('reconnect scheduled', { in_ms: ms, attempt: this.attempt })
-    this.timer = this.o.clock.setTimeout(() => {
-      this.connect().catch((e) => this.o.log.error('connect failed', { error: (e as Error).message }))
-    }, ms)
+    this.watchNetwork()
+    this.timer = this.o.clock.setTimeout(() => this.dial(), ms)
+  }
+
+  /** Ends the wait for a retry and dials. */
+  private dial() {
+    this.o.clock.clearTimeout(this.timer)
+    this.o.clock.clearTimeout(this.networkTimer)
+    this.timer = null
+    this.networkTimer = null
+    this.connect().catch((e) => this.o.log.error('connect failed', { error: (e as Error).message }))
+  }
+
+  /** The computer's network now; one that cannot be read counts as unchanged. */
+  private readNetwork(): string {
+    try {
+      return networkAddresses()
+    } catch {
+      return this.network
+    }
+  }
+
+  /** Until the scheduled retry: when the network comes back or becomes another one, dials now and starts the backoff over. */
+  private watchNetwork() {
+    if (this.superseded) return // held by another bridge, not by the network
+    if (this.networkTimer) this.o.clock.clearTimeout(this.networkTimer)
+    this.networkTimer = this.o.clock.setTimeout(() => {
+      this.networkTimer = null
+      if (this.ws) return // connected or dialing already
+      const network = this.readNetwork()
+      if (network === '') this.network = ''
+      else if (network !== this.network && this.o.clock.now() - this.networkRedialAt >= NETWORK_REDIAL_GAP_MS) {
+        this.networkRedialAt = this.o.clock.now()
+        this.attempt = 0
+        this.o.log.info('network is back or changed: reconnecting now', {})
+        this.dial()
+        return
+      }
+      this.watchNetwork()
+    }, NETWORK_CHECK_MS)
   }
 
   private async onText(
@@ -508,6 +591,9 @@ export class RelayClient {
     }
     this.o.seqMemo?.note(seqSeenIn(frame))
     if (frame.type === 'ping') {
+      const now = this.o.clock.now()
+      if (!this.silenceTimer && atRelayPace(now - this.lastRelayPing)) this.watchSilence(ws, RELAY_SILENT_MS)
+      this.lastRelayPing = now
       this.send({
         v: 1,
         type: 'pong',
@@ -554,11 +640,26 @@ export class RelayClient {
     }
   }
 
+  /** Looks again when RELAY_SILENT_MS after the last frame is up. A look that comes late (the Mac slept) gives the link one more ping first. */
+  private watchSilence(ws: WebSocket, ms: number) {
+    const due = this.o.clock.now() + ms
+    this.silenceTimer = this.o.clock.setTimeout(() => {
+      if (this.ws !== ws || !this.connected) return
+      const now = this.o.clock.now()
+      const left = this.lastRx + RELAY_SILENT_MS - now
+      if (left > 0) return this.watchSilence(ws, Math.min(left, RELAY_SILENT_MS)) // a clock set back
+      if (now - due > 500) return this.watchSilence(ws, 7_500)
+      this.o.log.warn('relay silent; reconnecting', {})
+      this.letGo(ws, false)
+    }, ms)
+  }
+
   private startPing(pingMs: number) {
     this.lastRx = this.o.clock.now()
     const tick = () => {
       if (!this.connected) return
-      if (this.o.clock.now() - this.lastRx > pingMs * 2.5) {
+      // a relay that pings every few seconds is watched by `watchSilence`, which knows a look that comes late after sleep
+      if (!this.silenceTimer && this.o.clock.now() - this.lastRx > pingMs * 2.5) {
         this.o.log.warn('relay silent; reconnecting', {})
         try {
           this.ws?.close(1001)

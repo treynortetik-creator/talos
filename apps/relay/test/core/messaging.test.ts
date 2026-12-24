@@ -92,7 +92,9 @@ describe('core messaging', () => {
         expect(receipt.state).toBe('not_delivered')
         const row = await app.expectFrame('message.stored', (f) => f.message.author === 'system')
         expect(row.message.thread_id).toBe('general')
-        expect(row.message.text).toBe('Your Mac did not take a message (bad_frame): unknown thread general')
+        expect(row.message.text).toBe(
+          'Your Mac did not take a message. Check that the thread is still there and Talos is up to date.',
+        )
         // the id comes from the Mac's error frame, so the sender's app (which also hears the error) makes the same row
         expect(row.message.id).toBe(`m_${error.id}`)
       }
@@ -108,7 +110,7 @@ describe('core messaging', () => {
       const ready = await back.connect()
       expect(ready.not_delivered).toContain(sent.client_msg_id)
       const batch = await back.expectFrame('catchup.batch')
-      expect(JSON.stringify(batch.frames)).toContain('Your Mac did not take a message (bad_frame)')
+      expect(JSON.stringify(batch.frames)).toContain('Your Mac did not take a message.')
     })
 
     describe('its thread was deleted meanwhile', () => {
@@ -219,7 +221,7 @@ describe('core messaging', () => {
       'message.stored',
       (f) => f.message.author === 'system' && f.message.thread_id === 'general',
     )
-    expect(stored.message.text).toContain('sig_invalid')
+    expect(stored.message.text).toContain("couldn't be confirmed as coming from your device")
     expect(relay.runtime.store.getMeta(String(sent.client_msg_id)).receipt).toBe('not_delivered')
   })
 

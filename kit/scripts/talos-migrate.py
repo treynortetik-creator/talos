@@ -261,7 +261,9 @@ def cmd_up(a, agent, release, kit_home):
     for i, p in pending:
         if not run_one(agent, release, kit_home, i, p, "up"):
             return 1
-        write_marker(agent, version=release_version(release), migration=i)
+        # only the layout moved: `talos update` still has to bring this release's hooks, and sees that by the old version. A folder that had
+        # no migration= (`upgrade.sh --into`) may carry today's version with its hooks never checked, so there the version is emptied
+        write_marker(agent, migration=i, **({} if marker else {"version": ""}))
     print("migrate: done; migration=%s" % pending[-1][0])
     return 0
 

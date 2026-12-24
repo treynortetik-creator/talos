@@ -162,7 +162,7 @@ cards and the bridge's own tools).
   with Claude Code 2.1.3xx: a session in `parent/child` got both folders' AGENTS.md, with and without a CLAUDE.md in the
   child; in the default mode, with a CLAUDE.md there, it got neither. So no launch step adds the parent's file. A sub-thread with its own folder outside its parent's is read from its own folder and the folders above it, which
   do not include its parent's folder, so it does not get the parent's instructions (`instructionFolders`, `WorkerInstructions.folders`). Each
-  thread's AGENTS.md is edited in its settings, under Instructions (`docs/SECURITY.md`).
+  thread's AGENTS.md is edited in its settings, under Instructions.
 - **The Mac decides the folder.** If a sub-thread's own folder can't be read (a hand edit, a newer value), the Mac app
   refuses to start it rather than use the parent's folder. The bridge and the app read such a folder as unset, so
   `effectiveSessionOpts` may show the parent's folder; the Mac's decision is the one that counts.
@@ -257,3 +257,6 @@ slot for a feature name, so this is the capability signal.
 When such a config arrives, the relay and the app take the deleted threads out of the unread counts (their mark-unread flags too), and
 nothing that comes later under a deleted id counts: no screen could clear it, so it would stay in the app icon's number. A thread that is
 merely missing from the config keeps its unread.
+
+The app also drops a deleted thread's messages from its own copy, in memory and in the saved cache, so search on the device cannot find
+them while the Mac is away (`withoutDeletedMessages`, on every state change). A device that was off does it on its next connect.

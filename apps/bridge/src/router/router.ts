@@ -19,6 +19,7 @@ import {
   type WorkersStatusT,
 } from '@talos-app/protocol'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
+import { followStateFrame } from '../frames-out.ts'
 import type { Notification } from '../notify.ts'
 import { BridgeStopping, isStopping } from '../stopping.ts'
 import { noteHandOver, pointBefore, waitForRestore, workerFolder } from '../undo/route-point.ts'
@@ -42,6 +43,7 @@ import { CLAIM_RETRY_MS, claimWithRow } from './claim-late.ts'
 import { noteMainHandled } from './deaf.ts'
 import { logLateFallback, logThreadFallback } from './fallback-log.ts'
 import { type Asked, fleetFallbackLine, postFallbackNotice } from './fallback-notice.ts'
+import { FollowPublisher, tickFollow } from './follow-publisher.ts'
 import { type GovernorReading, governorNow } from './governor.ts'
 import { HandoverRetry } from './handover-retry.ts'
 import { type LinkedReturnDeps, leadGoneWhy, returnLinked } from './linked-return.ts'
@@ -90,6 +92,8 @@ export class ThreadRouter {
   private readonly retries: HandoverRetry
   private delivering: Promise<void> = Promise.resolve()
   private lastStatusKey = ''
+  private lastStatus: WorkersStatusT | undefined
+  private readonly follow: FollowPublisher
   private readonly parkAll: ParkAll
   private relayListsFeature = false
   private readonly hubLive = new HubLiveNotes()
@@ -106,7 +110,7 @@ export class ThreadRouter {
 
   constructor(
     readonly ctx: BridgeContext,
-    private readonly mainEmit: Emit,
+    private readonly emit: Emit,
     opts: {
       store?: WorkerStore
       workers?: WorkersReader
@@ -118,6 +122,9 @@ export class ThreadRouter {
   ) {
     this.startedAt = ctx.clock.now()
     this.parkAll = new ParkAll(ctx)
+    this.follow = new FollowPublisher((n, rows) =>
+      ctx.transport.sendEphemeral(followStateFrame(ctx.clock.now(), n, rows)),
+    )
     ctx.workerHello = () => this.workers.refresh()
     ctx.updateResend = new UpdateResendCards(ctx, {
       held: (id) => this.store.resendable(id),
@@ -295,6 +302,7 @@ export class ThreadRouter {
   setRelayFeatures(features: readonly string[]): void {
     this.relayListsFeature = features.includes(THREAD_SESSIONS_FEATURE)
     this.sessionErrors.setRelayFeatures(features)
+    this.follow.setRelayFeatures(features)
   }
 
   governor(): GovernorReading {
@@ -470,7 +478,7 @@ export class ThreadRouter {
     if (!this.claimLate(messageId)) return this.notHandedOver(messageId, thread)
     await this.pointBeforeLate(n, messageId, { replace: 'elsewhere' })
     await this.mainEmit(n)
-    this.endMainHandover(messageId)
+    this.retries.end(messageId)
   }
 
   /**
@@ -604,7 +612,7 @@ export class ThreadRouter {
       if (!this.claimLate(messageId)) return this.notHandedOver(messageId, lead)
       await this.pointBeforeLate(n, messageId)
       // a failed emit (not a stop) leaves claim and row and the replay is refused; the next start's `resume` hands it over: a delay, not a loss
-      return this.fallback(n, lead, reason, () => this.endMainHandover(messageId))
+      return this.fallback(n, lead, reason, () => this.retries.end(messageId))
     }
     // Only a worker's claim refuses (it cannot stand without a route row; the guard stays). A MAIN claim here is emitted anyway:
     // every earlier build claimed before its emit, so a stop or crash there left a main claim on a frame that is not done, and
@@ -679,7 +687,7 @@ export class ThreadRouter {
   ) {
     this.handing.add(claimed)
     const delivered = () => {
-      this.endMainHandover(claimed)
+      this.retries.end(claimed)
       this.handing.delete(claimed) // main has it: what fails after this is not the hand-over
     }
     try {
@@ -697,7 +705,7 @@ export class ThreadRouter {
           this.retries.failed({ message_id: claimed, thread_id: thread, notification: n }, e as Error, again)
         throw e
       }
-      this.endMainHandover(claimed) // the card ends here: a start must not end it again
+      this.retries.end(claimed) // the card ends here: a start must not end it again
       this.ctx.log.warn('card decision not delivered to main', { card_id: cardId, error: (e as Error).message })
       this.onCardUndelivered(cardId)
     } finally {
@@ -705,17 +713,9 @@ export class ThreadRouter {
     }
   }
 
-  /**
-   * main has the message: the hand-over row goes. Dying between `mainEmit` returning and this delete leaves the row, and the
-   * next start gives main the message a second time: nothing on main's side drops a repeated message id (`heldForMain` only
-   * tracks the id for the unanswered report), so this is a duplicate, never a loss, by choice.
-   */
-  private endMainHandover(id: string) {
-    try {
-      this.store.endMainHandover(id, this.ctx.clock.now())
-    } catch (e) {
-      this.ctx.log.warn('main hand-over not cleared', { error: (e as Error).message })
-    }
+  /** Gives main the message (handover-retry.ts `send`). */
+  private mainEmit(n: Notification): Promise<void> {
+    return this.retries.send(n, (m) => this.emit(m))
   }
 
   private async fallback(n: Notification, lead: string, reason: ErrorCodeT, delivered?: () => void, asked?: Asked) {
@@ -723,7 +723,7 @@ export class ThreadRouter {
     // the message's own thread: a sub-thread's message held for its parent's lead is still that sub-thread's
     // a thread session's wake is only ever that session's: dropped with a report, never main's own words
     if (n.meta.kind === 'wake') {
-      await dropWake(ctx, n, wakeDropReason(ctx, n.meta.thread_id ?? '', reason), this.mainEmit)
+      await dropWake(ctx, n, wakeDropReason(ctx, n.meta.thread_id ?? '', reason), (m) => this.mainEmit(m))
       return delivered?.()
     }
     const thread = this.shownIn(n, lead)
@@ -839,7 +839,7 @@ export class ThreadRouter {
   /**
    * After a (re)start: re-arm every waiting route (ones past their deadline are parked now, or fall back for a schedule run or a fleet job), and finish every hand-over to main
    * that a stop cut short (a `main_handover` row, see `fallbackLate`; an old database has none). The original reason is not
-   * stored: 'worker_unavailable'. A card decision is never repeated to main after a restart: its card ends once, as an unknown outcome. A repeat
+   * stored: 'worker_unavailable'. An owner's message main may already have is not repeated: the owner is asked. A card decision is never repeated to main after a restart: its card ends once, as an unknown outcome. A repeat
    * that fails for a reason of its own is tried again by itself when it is an owner's message (handover-retry.ts).
    */
   resume(): void {
@@ -863,9 +863,10 @@ export class ThreadRouter {
     if (kind === 'card_action' || kind === 'handoff') {
       // the card first: a crash between the two repeats the end (a card already ended ignores it), never loses it
       if (kind === 'card_action' && cardId) this.onCardUndelivered(cardId, 'unknown')
-      this.endMainHandover(id)
+      this.retries.end(id)
       return false
     }
+    if (this.retries.keptBack(row)) return false // on its way, or main may have it (#722)
     // the notice is worked out only for a row that is repeated: a skipped one must not use up the take's "as you asked"
     const asked = this.offers.redeliveryNotice(id, seen)
     this.retries.begin(id)
@@ -902,7 +903,9 @@ export class ThreadRouter {
     }
     this.debts?.tick(file, now)
     this.parkAll.tick(file, g, now)
-    this.sendIfChanged(this.status(file, g, now), send)
+    const status = this.status(file, g, now)
+    this.lastStatus = status
+    this.sendIfChanged(status, send)
     // a thread session whose turn ended on an API error or a refusal (a card, or one plain line), or that read the owner's message and has been
     // quiet and idle for five minutes (one notice): told to the owner; transcript and workers.json only
     this.sessionErrors.tick(file, (t) => threadSessionMode(ctx.config.config, t) === 'dedicated')
@@ -933,6 +936,10 @@ export class ThreadRouter {
         .catch((err) => ctx.log.warn('AGENTS.md start line not posted', { thread, error: (err as Error).message }))
     }
   }
+  /** The Lock Screen picture (follow-publisher.ts), from the status the tick just built. Never throws. */
+  followTick(): void {
+    if (this.lastStatus) tickFollow(this.follow, this.ctx, this.lastStatus)
+  }
   /** The status alone, with none of the tick's other work (at `ready`, before the held frames go out). */
   sendStatus(send: (status: WorkersStatusT) => void, mainSession?: string): void {
     if (!this.relayListsFeature) return
@@ -951,6 +958,7 @@ export class ThreadRouter {
   /** Forget the last status so the next look sends it again (after `ready`). */
   resendStatus(): void {
     this.lastStatusKey = ''
+    this.follow.reset()
     this.contextFeed.reset()
   }
   status(file: WorkersFileT | null, g: GovernorReading, now: number): WorkersStatusT {

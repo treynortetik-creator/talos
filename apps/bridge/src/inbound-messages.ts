@@ -2,9 +2,10 @@
 // Handlers of the Inbound class (inbound.ts), which forwards to them. Dispatch and the first trust checks are in inbound.ts;
 // some handlers here run their own seen-id, age or card-state checks, so read both when auditing trust.
 import type { AttachmentRefT, MessageT } from '@talos-app/protocol'
+import { askAgainNotes } from './ask-again.ts'
 import { type AttachmentSource, attachmentDropNote } from './attachment-retry.ts'
 import { clockMeta, localTime } from './clock-meta.ts'
-import { type BridgeContext, defaultThreadRef, threadRef } from './context.ts'
+import { agentReads, type BridgeContext, defaultThreadRef, threadRef } from './context.ts'
 import { receiptFrame } from './frames-out.ts'
 import type { Inbound } from './inbound.ts'
 import { BACKLOG_PART_BYTES, backlogRowBytes, type Item, type Of, oneLine } from './inbound-shared.ts'
@@ -63,7 +64,7 @@ export const messagesFrames = {
     for (const ref of refs) {
       try {
         const d = await this.ctx.media.download(ref)
-        files.push({ path: d.path, mime: ref.mime, name: ref.name })
+        files.push({ path: d.path, mime: d.mime, name: ref.name })
       } catch (e) {
         // a failed size/hash check is dropped for good; any other failure is kept so the agent can retry it
         notes.push(attachmentDropNote(this.ctx, ref, e, threadId, source))
@@ -94,7 +95,7 @@ export const messagesFrames = {
       } else notes.push("(A note was attached, but the memory browser is off, so it wasn't shared.)")
     }
     const links = threadLinks(this.ctx, f)
-    notes.push(...links.notes)
+    notes.push(...links.notes, ...askAgainNotes(this.ctx, f))
     return { files, notes, refMeta: { ...refMeta, ...links.meta } }
   },
 
@@ -187,7 +188,7 @@ export const messagesFrames = {
     return {
       id: f.reply_to,
       author: q.author,
-      text: q.text ?? q.transcript?.text ?? undefined,
+      text: agentReads(this.ctx, q) ?? q.transcript?.text ?? undefined,
       ...(q.imported ? { imported: true as const } : {}),
     }
   },

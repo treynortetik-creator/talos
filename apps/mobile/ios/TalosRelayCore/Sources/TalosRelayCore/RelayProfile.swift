@@ -23,6 +23,10 @@ public struct RelayProfile: Codable, Equatable {
     /// True while the last check of this pairing answered with the wrong key or a bad answer (the app's red screen). Cleared by the next
     /// pass. Kept here, with `lastVerifiedAt`, because a notification button (a separate wake of the app, no web view) reads both.
     public var attestFailed: Bool
+    /// What the owner calls this Mac: the name its setup link carried, or one typed on this phone. Text only, already cleaned (`MacNames.clean`).
+    /// nil for a pairing made before names (shown as "Mac"). Kept on this phone; only this Mac's own page can read it (`macInfo`). `label` stays the
+    /// server address, which the trust screens must show.
+    public var name: String?
 
     /// What names this pairing's notification keys and grant in the Keychain. The phone minted it when it scanned the code
     /// (`dataStoreId`), so a relay cannot choose it: `id` comes from the relay's public descriptor, and a relay can claim another's.
@@ -39,13 +43,14 @@ public struct RelayProfile: Codable, Equatable {
         case addedAt = "added_at"
         case lastVerifiedAt = "last_verified_at"
         case attestFailed = "attest_failed"
+        case name
     }
 
     /// Fails (nil) when `id` is not a valid relay id.
     public init?(
         id: String, origin: URL, kind: RelayKind, label: String, bridgeFp: String, deviceId: String,
         dataStoreId: UUID, pushHandle: String? = nil, stepUpKeyRef: String? = nil, addedAt: Date, lastVerifiedAt: Date? = nil,
-        attestFailed: Bool = false
+        attestFailed: Bool = false, name: String? = nil
     ) {
         guard RelayID.isValid(id) else { return nil }
         self.id = id
@@ -60,6 +65,7 @@ public struct RelayProfile: Codable, Equatable {
         self.addedAt = addedAt
         self.lastVerifiedAt = lastVerifiedAt
         self.attestFailed = attestFailed
+        self.name = name.flatMap(MacNames.clean)
     }
 
     public init(from decoder: Decoder) throws {
@@ -80,6 +86,7 @@ public struct RelayProfile: Codable, Equatable {
         addedAt = try c.decode(Date.self, forKey: .addedAt)
         lastVerifiedAt = try c.decodeIfPresent(Date.self, forKey: .lastVerifiedAt)
         attestFailed = try c.decodeIfPresent(Bool.self, forKey: .attestFailed) ?? false
+        name = (try c.decodeIfPresent(String.self, forKey: .name)).flatMap(MacNames.clean)
     }
 
     /// The text the bridge signs as the origin: `https://<host>[:<port>]`, host in lower case, no slash, no default port.

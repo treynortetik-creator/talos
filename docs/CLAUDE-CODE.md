@@ -288,7 +288,7 @@ may depend on a mod hook running**. What each of the mod's hooks does, and what 
 
 ### C3.1 Making prompts exist in bypass mode
 
-- Default (2026-11-03): `talos-app init` writes `permission_relay: true` into a new install's `config.json`, so prompts never need the terminal. The schema default stays `false`: a saved `false` is never flipped and a config with no key stays off. A worker (`server.ts`) never declares the permission capability and relays nothing over MCP; its prompts, and Claude Code's own built-in ones, reach the phone through the PermissionRequest hook (C3.9). Switch: Settings → Privacy & sharing → Approvals, "Tool prompts as approval cards".
+- Default (2026-11-03): `talos-app init` writes `permission_relay: true` into a new install's `config.json`, so prompts never need the terminal. The schema default stays `false`: a saved `false` is never flipped and a config with no key stays off. A worker (`server.ts`) never declares the permission capability and relays nothing over MCP; its prompts, and Claude Code's own built-in ones, reach the phone through the PermissionRequest hook (C3.9). Switch: Settings → Privacy & sharing → Approvals, "Show questions as cards".
 
 - `talos-app install-ask-rules --agent-dir <dir> [--dry-run]`: shows a diff of the agent folder's
   `.claude/settings.json`, asks y/N, adds a short `permissions.ask` list. Generic default (edit before saving):
@@ -331,7 +331,6 @@ may depend on a mod hook running**. What each of the mod's hooks does, and what 
   bridge supersedes a card (reason `answered_elsewhere`) only on an exact `(tool_name, input_hash)` match with exactly
   one pending candidate. In auto mode `tool.check` can see `ask` before the classifier decides, so `prompt_open` alone
   never changes a card.
-- Without the mod, after 60 s the card adds "May already be answered at the Mac".
 - **SMOKE S13**: two concurrent prompts.
 
 ### C3.5 Threat model (ship this paragraph in the docs)
@@ -364,6 +363,19 @@ may depend on a mod hook running**. What each of the mod's hooks does, and what 
 
 `AskUserQuestion` always prompts and doesn't relay. A mod `tool.call` hook on it can raise a `decision` card with one
 field per question and return `{result}`. **SMOKE S6.**
+
+### C3.9b The end of a turn in a terminal thread: a message that waits
+
+The Mac app types one line into a thread's terminal for a new message, and does not type when it cannot read the screen for certain. So it also registers
+`permission-relay.py` on `Stop` in that session's settings (`WorkerSpec.swift`; not for Main, not for a thread on the SDK). The hook sends the hub
+`{t:"turn_end", id, thread_id, pid, nonce}`, proven as `perm` is, and gets `{t:"turn_end_result", id, waiting}` (`hub/turn-end.ts`). Only on `waiting: true`
+it blocks the stop with the same fixed line the app types; the message itself comes through `read_inbound`.
+
+- **Never both**: the hub says yes only while `workers.json` shows the line as owed and not typed in a session that is not being ended, for a message at least 15 seconds old. It writes that
+  line's deadline to `workers/<id>/handed`, and the app drops exactly that line. A newer message has a later deadline and is typed as always.
+- **Never a loop**: one yes for each message. **Never lost**: still unread after a minute, the hub writes a fresh wake and the app types the line.
+  A bridge that restarts within that minute forgets this; the message is then offered to the owner at its own deadline, as any unread one.
+- **Never in the way**: the hook gives up after three seconds, and every doubt lets the turn end.
 
 ### C3.10 "Waiting on you" gaps with no card: the Notification hook
 
@@ -435,7 +447,7 @@ Two kinds of prompt never reach the channel relay: Claude Code's own built-in on
 path" prompt shows even in bypass mode and is blocked by Claude Code itself after about 2 minutes), and every prompt of a thread's
 own session (a thread session is not a channel). Claude Code does run `PermissionRequest` hooks for both.
 
-**Deny with a note.** On a hook card the owner can tap "Deny with a note" and add a few words. They travel in the signed `note` of
+**Deny with a note.** On a hook card the owner can tap "Deny and tell your agent why" and add a few words. They travel in the signed `note` of
 the `kill` `card.resolve` (at most 300 code points after cleaning, `cleanDenyNote`), the bridge adds `note` to the hub's
 `perm_result` for a `deny`, and the hook puts them in its deny `message` ("Denied from the Talos app. The owner says: ..."), so the
 agent learns what to do instead. No note, or an older hook, bridge or app: the message is exactly "Denied from the Talos app.". A
@@ -682,22 +694,48 @@ again by the hook (one line, no control, bidi or zero-width characters), and it 
   `…`), a part is redacted or unserializable, the call is past 20,000 shown characters, an old Claude Code, or the card is not exactly
   what the bridge composed (the bridge re-checks the body, summary and title it composed, byte for byte). A card for a request with
   no proof says who asked (`[asked by pid N in <cwd>]`).
-- **One tap, and the optional Details sheet.** In the thread a permission card shows what Claude wants in one plain line (the
-  explanation sentence when there is one, else the title), a preview of the call, the "Ends with:" line when the preview does not show all of the call, and Deny, Details and Allow
-  (owner, 2026-11-21: "If I click Approve, it's approved"). The preview and, for a call it does not show whole, the "Ends with:" line are ALWAYS on the card's face,
-  outside any disclosure, whether or not an explanation exists or is still coming: the explanation is an extra sentence, never a
-  stand-in for the call, and Allow does not wait for it. Only the whole body is behind Details. Allow is one tap on the card's face and sends the same signed
-  `card.resolve` with the same hash the sheet's Allow sends; nothing is gated on scrolling, zoom or opening anything. There is
-  Always allow on it only when Claude Code offered a rule (the fourth button, `always_scope`; docs/SECURITY.md "A tool rule on a permission card"). "Details" opens a full-screen sheet:
-  `position: fixed`, sized from the visual viewport (a keyboard cannot pan it), above every layer, and while it is open one flag
-  (`lib/approvalOpen.ts`) makes the new-reply banner and its toast viewport, and the undo strip stand down (they
-  come back when it closes). It shows the whole call in its own scroll area and, when that area scrolls, the pinned "Ends with:" line under it; Deny and Allow
-  are both enabled at once. A push or `/card/:id` no longer opens it: it scrolls to the card and arms it, as for any card, and
-  Details is there. The call, summary, title and tail wrap anywhere (`overflow-wrap: anywhere; word-break: break-all`). Allow
-  exists only when the card is exactly what the bridge composed (`permissionCardAllowsPrimary`, re-checked by the bridge), and the
-  bridge sends `allow` only for an owner-signed answer to this exact card.
-  A notification Approve for a permission card needs the same rule and a call of at most 150 characters on one line
-  (`PERMISSION_NOTICE_MAX_CHARS`); anything longer shows Open, which goes to the sheet.
+- **One tap, plain words, and the code behind Details** (owner, 2026-12-23: "Yes, build it like this"). The card is the same on a
+  computer and a phone. Its face has a plain title that names the action where Talos knows it ("Delete a folder?", else "Do something on your Mac?", never calmer than the warnings
+  under it), one sentence, every warning, then Deny and
+  Details, then Always Allow (only when Claude Code offered a rule and the bridge can keep it: `always_scope`) and Allow. The face
+  never shows code (below). The words are drawn by the app (`apps/web/src/features/cards/plainCall.ts`) and are never stored: the card's own
+  title stays `Allow <tool_name>?`, because the app and the bridge compare it, and what a tap signs does not depend on the words.
+  - **The sentence** is, in this order: fixed words filled only from the call, used only when the call reads one way and every part of
+    it is known, whole and ordinary text (an unknown field, a hidden or look-alike character, a quote mark, a path with `..`, a web address with a
+    query: no fixed words); the plain explanation (C3.10), only for a call Talos recognises as one that just shows or looks up something; else
+    "Talos can't tell what this does. If you're not sure, press Deny.", with Deny as the main button and Allow as "Allow anyway". The agent's own words are never the title or the sentence.
+  - **Warnings stand on the face, never only in Details:** deletes, an email that can't be taken back, installs, sends over the
+    internet, a change to a start-up, sign-in or agent file (`packages/protocol/src/permission-seen.ts`; the bridge also follows links for a file
+    tool, not for a command), every finding of the floor (`Card.seen`, below), an explanation that finds more than the fixed words say,
+    a part of a connector's call the sentence does not cover, a web address that can carry something out, a call to read carefully (`default_no`), and `card.warning`
+    (what is not shown of the call). A tool's name can only add a warning, never take one away. A connector is named in quotes, by
+    what it calls itself; any other tool is quoted by its whole name. A folder is "your" folder only under the home the bridge names, and a name with odd characters is called unusual.
+  - **No code on the face, ever** (owner, 2026-12-24: "we don't show code in this app"). No command, field name, JSON or whole path: those stand
+    in Details, complete. So the danger has to be said in words. Everyday commands have a sentence of Talos's own
+    (`packages/protocol/src/permission-words.ts`: what is deleted, moved, copied, packed, installed, run or sent, and in which folder, by name);
+    a listing of an everyday folder, the project's status and its versions (`git branch`; what else git shows can run programs that the project's own settings name),
+    `find` with nothing that runs, writes or deletes, opening a document, and mail and calendar look-ups of the two well-known connectors (`lookupWords.ts`) have
+    fixed sentences too, so they stay calm while the explanation loads or when it fails;
+    a short list of commands that only show something (`permission-ordinary.ts`) and a connector's look-ups with fields a person can read may be
+    said by the explanation. Everything else, and every call with a hidden part, a link, or no `Card.seen` (an older Mac), says that Talos can't
+    tell. A finding that Talos can't read a part is one sentence: "Talos can't see everything this does." A call that names a password or a key says so.
+    Of a connector's fields only those that mean something to a person stand there (To, Title, Message, Amount, Looks for).
+  - **A file change is shown only for texts people write** (`fileChange.ts`: txt, md, rtf, csv): what is replaced and with what, or the new
+    text, the first lines of each, how many more there are and how it ends. For a program or a settings file only the sentence and a warning.
+  - **Always Allow says in words what it covers**, wide enough to be true of the rule; the exact rule stands in Details. On a card where Talos
+    can't tell, the button comes only with Details open.
+  - **An explanation that can't be relied on.** On a mismatch (Talos couldn't read all of the call, or Talos, the explanation and the agent's words
+    contradict each other) the model's sentence always stands on the face, whole, behind the same words: "An AI's reading, not confirmed by Talos: …". Nobody
+    judges what it says. All that Talos saw itself stands above it with the warning mark, in elements only `Card.seen` and the call can make.
+  - **Details** opens in place, above the Allow row: the exact command or call, whole, in a box that scrolls, with "Ends with:" under it when
+    it does; the tool's name; what the agent says about it, in quotes; the tag, the time limit, "Allow this until your agent restarts"
+    with what it covers (C3.1 "Allow for this session": the rule lives as long as that Claude Code process), "Deny and tell your agent why" and the expiry.
+    Allow is one tap on the card's face and nothing is gated on scrolling, zoom or opening anything. A push or `/card/:id` scrolls to the
+    card and arms it, as for any card. The call, the agent's words, title and tail wrap anywhere (`overflow-wrap: anywhere; word-break: break-all`). Allow
+    exists only when the card is exactly what the bridge composed (`permissionCardAllowsPrimary`, re-checked by the bridge), and the
+    bridge sends `allow` only for an owner-signed answer to this exact card.
+    A notification Approve for a permission card needs the same rule and a call of at most 150 characters on one line
+    (`PERMISSION_NOTICE_MAX_CHARS`); anything longer shows Open, which goes to the card.
 - **Identity.** A thread session proves itself exactly as `hello` does (the supervisor's nonce, a pid inside the recorded pane's
   process group, a dedicated thread, a fresh supervisor) and its card goes to that thread only. A request with no thread goes to the
   default thread; one that carries a nonce without a thread is refused. Nothing in the request can name a thread it has not proven.
@@ -776,13 +814,18 @@ again by the hook (one line, no control, bidi or zero-width characters), and it 
   process that started it is gone, and runs as `exec python3` so Claude Code's signal reaches it. The hook's socket closing closes
   the card (`hook_gone`). The registered 3600 s timeout and the bridge's one-hour card ceiling are backstops. Switching
   `permission_relay` off, a stopping bridge and a failed card send close the card too.
+- **Ask again (an SDK ask that ran out).** Only for a tool call of the thread's own agent (`ask_again` on the `perm` line; not an MCP
+  form, not a sub-agent's call). The bridge's ceiling closes the card (`timeout_ask_again`), the call is refused, and the refusal names the
+  card and tells the agent how to ask again. The app shows "Ask again" on that card: one ordinary message to its thread, without the card's id (the bridge tells the agent which card is meant, `ask-again.ts`), never an answer to
+  the card. The agent makes the call again and Claude Code asks afresh, so a new card shows that call, whatever it is, and only its own answer
+  allows it. Nothing holds the agent to the same call; the owner sees the real one. A CLI hook that gives up (`hook_gone`) shows no button:
+  its prompt is still open on the Mac.
 - **Fail closed.** The hook prints a decision only for the exact words `allow` or `deny` with its own request id, which the bridge
   sends only after an owner-signed `card.resolve` passed the ledger checks and `permissionVerdictFor` (the same function the relay
   path uses). No bridge, no socket, a stand-in listener, a refusal, a garbled or newer answer, an input over 250 KB, an error: no
   output, exit 0, and Claude Code's own prompt and default stay. Kill switch: `permission-relay.off` or `TALOS_PERMISSION_RELAY_OFF=1`.
 - **Tests.** `apps/bridge/test/permission-hook.test.ts` (real bridge, real hook script), `kit/scripts/test-permission-relay.sh`,
-  `apps/web/test/cards/permission-sheet.spec.ts` and `one-tap.spec.ts` (the real app on an iPhone SE, an iPhone 15 and a Pixel: the
-  Details sheet, overlays, one tap on the face),
+  `apps/web/test/cards/card-phone-permission.test.tsx` (the title, the rows, Details, every warning on the face, what is signed),
   `WorkerCoreTests`, and the opt-in `apps/bridge/test/real-claude-permission-hook.test.ts` (`TALOS_REAL_CLAUDE=1`: a real Claude
   Code and its dangerous-rm prompt, including the countdown running out). Run the opt-in test with a short `TMPDIR`: the hub socket
   path must stay under about 104 bytes.
@@ -797,13 +840,12 @@ non-technical owner can decide without reading the command. **It is advice besid
 - **What it sees.** Only the command (or the tool's input as JSON) and Claude's own description of it. No tools, no conversation, no
   repository, no files, no MCP servers, no connectors, no hooks, no plugins, no CLAUDE.md, no project settings.
 - **What it makes.** One or two plain sentences, one tag (`Reads files`, `Changes files`, `Deletes`, `Sends over the internet`,
-  `Installs`) and a mismatch flag for "Claude's description does not cover what the command does". A mismatch is said inside the
-  sentence and the chip reads `<Tag> · Doesn't match`; Deny becomes the main button and Allow reads "Allow anyway" (still behind the
-  full-screen sheet, which still shows the whole call).
+  `Installs`) and a mismatch flag for "Claude's description does not cover what the command does". On a mismatch the
+  sentence stands behind "An AI's reading, not confirmed by Talos:", Deny becomes the main button and Allow reads "Allow anyway". The tag is in Details.
 - **Never blocks.** The card goes out at once with `explain: {status:'pending'}`; the explanation follows as a `card.update` 1 to 3
   seconds later. Allow and Deny work before it arrives; an explanation that arrives after the card was answered or closed is dropped.
-  If the explainer fails, times out (8 s) or answers anything but the exact format, the card says "Couldn't explain this one" and
-  opens the command, unless the floor (below) has something to say about the command: then the card shows the floor's tag with a sentence made from the floor alone ("Talos could not get a plain explanation, but it
+  If the explainer fails, times out (8 s) or answers anything but the exact format, the card says "Talos can't tell
+  what this does. If you're not sure, press Deny.", unless the floor (below) has something to say about the command: then the card shows the floor's tag with a sentence made from the floor alone ("Talos could not get a plain explanation, but it
   sees that this deletes files."). A run that failed on its own (a timeout, an exit, a CLI that threw or could not run) is not a
   mismatch (it said nothing about Claude's description), so "for this session" still counts. A failure the call itself shapes (a
   call too long to send, an answer that is too long or does not parse) stays a mismatch, and so does a command the floor cannot read. A pending explanation older than 15 s on the phone reads the same way (a lost update).
@@ -854,18 +896,24 @@ non-technical owner can decide without reading the command. **It is advice besid
   `tee`, `>` redirection, running a script, ...). It follows `$'..'` quoting, here-documents and here-strings fed to shells and
   interpreters, `${}`/`$(( ))` and unquoted here-document bodies, `env -S`, `su -c`, `busybox`, `arch`, `time`, `git -c alias.x='!..'`,
   `find -exec`, and the strings that scripts hand to `system`/`subprocess`/`os.system`/`exec`. Tags rank Reads < Changes < Sends <
-  Installs < Deletes. **The tag shown is the more severe of the model's and the floor's.** When the floor raises it, the card is a
-  mismatch and the sentence gets one more clause ("Talos also sees that it deletes files."). A model that says "Safe" about
-  `rm -rf ~/x` still shows "Deletes". **A command word the shell builds** (`$x`, `/bin/r?`, `{rm,-rf,x}`), a call nested deeper than the
+  Installs < Deletes. **The tag shown is the more severe of the model's and the floor's.** When the explanation leaves
+  out something the floor saw, by a milder tag or by not saying it at an equal one, the card is a mismatch.
+  The app shows the model's sentence alone (`said`); an older app, which doesn't know `Card.seen`, gets what Talos saw after it (`sentence`). Commands piped into a shell are always one; running a
+  script and reaching the internet are not when the tag is as high, because everyday work does both and the card says so anyway. A model that says "Safe" about
+  `rm -rf ~/x` still shows "Deletes". **Every finding also rides on the card from the first moment** (`Card.seen`, set by
+  `permission/seen.ts`, beside the binding), so it stands on the face while the explanation is still being made and whatever it says;
+  only the first 20,000 characters of a command are read, and the card says when there are more;
+  `npx <tool>` is no install when the project already has that tool; an ordinary change ("Changes files.") is a quiet line, everything else a warning. **A command word the shell builds** (`$x`, `/bin/r?`, `{rm,-rf,x}`), a call nested deeper than the
   floor follows, and `awk`/`osascript` programs that run shell commands are _unreadable_: the card is always a mismatch, at least
-  "Changes files", and says "Talos can't read all of this command." The floor is a minimum, not a verdict: it cannot see through a
+  "Changes files". The floor is a minimum, not a verdict: it cannot see through a
   program it does not know (`./deploy.sh`) or a string a script builds at run time, and a command that matches no rule has no floor.
 - **What the sentence is.** Plain text, at most 500 characters from the model (tags and markdown marks removed, hidden characters shown as
-  `[U+XXXX]`), then at most two clauses of ours. Not part of the binding: the explanation does not change `payload_hash`, and
+  `[U+XXXX]`), then, for older apps only, at most two clauses of ours. Not part of the binding: the explanation does not change `payload_hash`, and
   `permissionCardAllowsPrimary` ignores it. **It is not signed**, so a hostile relay could put any sentence or tag on a card (the app
-  takes the first answer only, so it cannot replace one that already arrived). What still holds whatever it says: Allow exists only
-  on a call the full-screen sheet shows whole, behind the scroll to the end, and the bridge re-checks the card it composed before it
-  sends `allow`. The explanation is a reading aid, not a guard; a forged "Reads files" does not remove any of those steps.
+  takes the first answer only, so it cannot replace one that already arrived). The code is behind Details, so for a call
+  without fixed words that sentence is what the owner reads first. What still holds whatever it says: the title and the fixed words come from the
+  call itself, the warnings read from the call (`rm`, an email, a control file, a part that is not shown) and what Talos saw (`Card.seen`) do not need it, Details shows the whole call, and
+  the bridge re-checks the card it composed before it sends `allow`. A forged "Reads files" can leave out a tag's warning.
 - **Wire.** `Card.explain` (`pending` | `ready{tag,mismatch,sentence}` | `failed`) on `card.create`, and an optional `explain` on
   `card.update`. The update still carries `state: 'pending'` because older apps require the field and would drop a frame without it.
   The relay keeps the explanation with its copy of the card (so a device that connects later gets it in `open_cards`) only while the
@@ -885,7 +933,7 @@ non-technical owner can decide without reading the command. **It is advice besid
 | Control                      | Channel           | Hooks  | Mod                                                                                                                        | Desktop app (pty)            |
 | ---------------------------- | ----------------- | ------ | -------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
 | Stop the turn                | ✕                 | ✕      | `$.turn.abort({turnId})` (S3)                                                                                              | Esc                          |
-| Make room (compact)          | ✕                 | ✕      | `$.session.compact()`; mid-turn it rejects, the app says "Starts after this answer" and the mod retries at `turn.complete` | yes                          |
+| Compact                      | ✕                 | ✕      | `$.session.compact()`; mid-turn it rejects, the app says "Starts after this answer" and the mod retries at `turn.complete` | yes                          |
 | New conversation             | ✕                 | ✕      | `$.command.run({command:'clear'})`; threads survive (bridge store)                                                         | yes                          |
 | Model, effort                | ✕                 | see it | C4.4                                                                                                                       | yes                          |
 | Run a skill                  | model may load it | ✕      | not via the mod: C4.3                                                                                                      | yes                          |
@@ -910,7 +958,8 @@ non-technical owner can decide without reading the command. **It is advice besid
 
 ### C4.3 Skills from the phone
 
-- The composer's `/` palette lists skills and plugin commands. Picking one sends an ordinary signed `message` in the
+- The composer's `/` palette lists usage, model, effort, compact and clear under plain names (those the session
+  has), then the owner's skills and custom commands. Every other command still works typed. Picking a skill sends an ordinary signed `message` in the
   current thread: `/<name> <args>`. Claude sees it in a `<channel>` tag with the thread id, loads the skill with its
   Skill tool if allowed, and replies in the thread.
 - `disable-model-invocation: true` skills therefore **won't** run from the phone, by design (their authors reserved
@@ -974,7 +1023,7 @@ Design:
 
 - Opens from the usage chip in the top-right corner (docked on a desktop, a sheet below 1024 px), the phone header's ring, or Settings → Session. Model + effort, "This chat is 31% full" and "This week's limit: 60% used, resets Friday" with their bars
   (the 5-hour window is no longer shown; a peer that still sends it is read and ignored), and "Helpers at work" while some are. The version and "Also open in: …" are in Settings only. Buttons by capability: Stop (busy only),
-  Make room (compact), Model ▾, Effort, New conversation.
+  Compact, Model ▾, Effort, New conversation.
 - Tabs, in Settings → Advanced → Models and tools only: Commands (Built-in · Skills · Plugins · MCP prompts, with route badges), MCP servers, Plugins, **Sessions**
   (C4.6).
 - Composer `/` palette (C4.3). Thread status uses the mod's `busy` when `source:'mod'`.

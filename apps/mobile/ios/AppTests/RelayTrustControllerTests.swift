@@ -195,7 +195,7 @@ final class RelayTrustControllerTests: XCTestCase {
         banner.remove.sendActions(for: .primaryActionTriggered)
         let alert = try XCTUnwrap(c.presentedViewController as? UIAlertController, "Remove asks first")
         XCTAssertEqual(alert.title, "Remove this Talos server?")
-        XCTAssertEqual(alert.message, "You'll need to pair this phone again.")
+        XCTAssertEqual(alert.message, "You'll need to pair this phone again. That Mac may still send this phone notifications until you remove the phone on that Mac.")
         XCTAssertEqual(alert.actions.map(\.title), ["Remove", "Cancel"])
         XCTAssertNotNil(try s.active(), "nothing is removed by asking")
         alert.dismiss(animated: false)

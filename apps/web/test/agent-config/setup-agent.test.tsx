@@ -61,7 +61,7 @@ describe('Set up my agent', () => {
     c.failNextPatchWith('bad_frame', 'too many threads')
     renderWith(<AgentSettingsSection readOnly={false} />, c)
     await userEvent.click(await screen.findByRole('button', { name: 'Set up my agent' }))
-    expect((await screen.findByRole('alert')).textContent).toContain('too many threads')
+    expect((await screen.findByRole('alert')).textContent).toContain("Your Mac didn't accept that: Too many threads")
     expect(kickoffs(c)).toHaveLength(0)
   })
 })

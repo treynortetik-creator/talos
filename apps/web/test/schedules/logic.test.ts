@@ -39,7 +39,7 @@ describe('banner (S5.5): worst first', () => {
   it('session_runner_conflict beats waiting-with-no-session', () => {
     const b = pickBanner(base, 'Nova')
     expect(b?.code).toBe('session_runner_conflict')
-    expect(b?.text).toContain('session timers')
+    expect(b?.text).toContain('Another timer')
     expect(b?.fix?.[0]).toContain('talos-app schedules adopt')
   })
 })

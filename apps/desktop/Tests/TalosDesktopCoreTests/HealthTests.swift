@@ -91,7 +91,7 @@ struct NotificationPolicyTests {
       NotificationPolicy.web(title: "Talos", body: b, navigate: "/", tag: nil, windowIsKey: false)?.body
     }
     for good in ["New reply in General", "Needs you in a thread", "Answer ready in Work", "Overnight: 3 items", "Talos's Mac session stopped",
-      "New device pinned", "Your scheduler needs you", "Talos's Mac is back", "New sign-in to Talos",
+      "New device pinned", "New device connected", "Your scheduler needs you", "Talos's Mac is back", "New sign-in to Talos",
       "Sign-in on a device that did not prove its key", "Another Mac took over your Talos bridge",
       "Another Mac took over your Talos bridge at 09:41", "Another Mac took over your Talos bridge at 23:59"]
     {

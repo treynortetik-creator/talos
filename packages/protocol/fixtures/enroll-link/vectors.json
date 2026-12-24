@@ -1,5 +1,5 @@
 {
-  "_comment": "The enroll link parser cases (docs/specs/BYOR.md §10). `cases`: parseEnrollFragment (the fragment, or a link whose origin it ignores). `links`: parseEnrollLink (the whole link, origin checked), what the iPhone app scans. Read by packages/protocol/test/enroll-link.test.ts and by the iPhone app's Swift twin, so the two cannot drift. Hand-written: change a case only with the spec. A case with ok and no fp parses; whether a link without fp may enroll is the caller's rule (the iPhone app refuses it).",
+  "_comment": "The enroll link parser cases (docs/specs/BYOR.md §10). `cases`: parseEnrollFragment (the fragment, or a link whose origin it ignores). `links`: parseEnrollLink (the whole link, origin checked), what the iPhone app scans. Read by packages/protocol/test/enroll-link.test.ts and by the iPhone app's Swift twin, so the two cannot drift. Hand-written: change a case only with the spec. A case with ok and no fp parses; whether a link without fp may enroll is the caller's rule (the iPhone app refuses it). `macName` (links only): the Mac's name the phone keeps after cleaning, absent when the link has none or it cannot be read; the TypeScript parser skips the part.",
   "cases": [
     {
       "name": "plain code",
@@ -859,6 +859,40 @@
       "link": "https://relay.example/enroll#0123456789ABCDEFGHJKMNPQRS&fp=Yw3NKWbEM2aRElRIu7JbT_QSpJxzLbLIq8G4WBvXEN0&fp",
       "ok": false,
       "error": "dup_fp"
+    },
+    {
+      "name": "with the Mac name (percent-encoded)",
+      "link": "https://relay.example/enroll#0123456789ABCDEFGHJKMNPQRS&fp=Yw3NKWbEM2aRElRIu7JbT_QSpJxzLbLIq8G4WBvXEN0&name=Studio%20Mac",
+      "ok": true,
+      "origin": "https://relay.example",
+      "code": "0123456789ABCDEFGHJKMNPQRS",
+      "fp": "Yw3NKWbEM2aRElRIu7JbT_QSpJxzLbLIq8G4WBvXEN0",
+      "macName": "Studio Mac"
+    },
+    {
+      "name": "a name that cannot be read still pairs, without a name",
+      "link": "https://relay.example/enroll#0123456789ABCDEFGHJKMNPQRS&fp=Yw3NKWbEM2aRElRIu7JbT_QSpJxzLbLIq8G4WBvXEN0&name=%ZZ%",
+      "ok": true,
+      "origin": "https://relay.example",
+      "code": "0123456789ABCDEFGHJKMNPQRS",
+      "fp": "Yw3NKWbEM2aRElRIu7JbT_QSpJxzLbLIq8G4WBvXEN0"
+    },
+    {
+      "name": "a name part with no value still pairs",
+      "link": "https://relay.example/enroll#0123456789ABCDEFGHJKMNPQRS&fp=Yw3NKWbEM2aRElRIu7JbT_QSpJxzLbLIq8G4WBvXEN0&name",
+      "ok": true,
+      "origin": "https://relay.example",
+      "code": "0123456789ABCDEFGHJKMNPQRS",
+      "fp": "Yw3NKWbEM2aRElRIu7JbT_QSpJxzLbLIq8G4WBvXEN0"
+    },
+    {
+      "name": "a name with a direction character is cleaned",
+      "link": "https://relay.example/enroll#0123456789ABCDEFGHJKMNPQRS&fp=Yw3NKWbEM2aRElRIu7JbT_QSpJxzLbLIq8G4WBvXEN0&name=Lap%E2%80%AEtop",
+      "ok": true,
+      "origin": "https://relay.example",
+      "code": "0123456789ABCDEFGHJKMNPQRS",
+      "fp": "Yw3NKWbEM2aRElRIu7JbT_QSpJxzLbLIq8G4WBvXEN0",
+      "macName": "Lap top"
     }
   ]
 }

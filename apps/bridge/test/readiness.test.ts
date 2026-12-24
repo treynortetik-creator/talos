@@ -5,6 +5,8 @@ import { join } from 'node:path'
 import { t } from '@talos-app/testkit'
 import { readinessChecks } from '../src/doctor-readiness.ts'
 import { accountReport, type ProbeQuery, probeAccount } from '../src/readiness-account.ts'
+import { expiryText } from '../src/sdk-thread/auth-expiry.ts'
+import { accountSentence } from '../src/sdk-thread/checks.ts'
 import { MAIN_CONNECTION_WARNING } from '../src/supervisor/main-mcp-scope.ts'
 import { readyClaude } from './ready-claude.ts'
 
@@ -91,10 +93,10 @@ describe('local Claude initialization', () => {
 })
 
 test.each([
-  [{ tokenSource: 'none' }, 'signed out'],
-  [{ apiProvider: 'bedrock' }, 'using another provider'],
-  [{ apiProvider: 'firstParty', apiKeySource: 'user' }, 'using an API key'],
-] as const)('doctor explains when subscription sign-in is needed (%j)', async (input, reason) => {
+  [{ tokenSource: 'none' }, 'signed out', 'claude auth login'],
+  [{ apiProvider: 'bedrock' }, 'using another provider', 'Remove the provider setting'],
+  [{ apiProvider: 'firstParty', apiKeySource: 'user' }, 'using an API key', 'Remove ANTHROPIC_API_KEY'],
+] as const)('doctor explains when subscription sign-in is needed (%j)', async (input, reason, fix) => {
   const ready = await readyClaude()
   const rows = readinessChecks({
     ...ready,
@@ -105,7 +107,25 @@ test.each([
   const row = rows.find((check) => check.name === 'Claude account')
   expect(row?.level).toBe('FAIL')
   expect(row?.detail).toContain(reason)
-  expect(row?.detail).toContain('claude auth login')
+  expect(row?.detail).toContain(fix)
+})
+
+test('a sign-in sentence names a command only where the menu would do nothing', () => {
+  const codes = [
+    'no account report',
+    'not a first-party login',
+    'an API key is in use',
+    'not signed in',
+    'not the claude.ai login',
+  ] as const
+  const lines = (['card', 'card_once_heard', 'computer'] as const).map(expiryText)
+  for (const text of [...codes.map(accountSentence), ...lines]) expect(text).not.toMatch(/`|claude auth|terminal/i)
+  expect(accountSentence('not signed in')).toContain('Sign in to Claude…')
+  expect(accountSentence('not a paid plan')).not.toContain('Sign in to Claude…')
+  expect(accountSentence('not a paid plan')).toContain(
+    'or sign in with an account that has it: run `claude auth login`',
+  )
+  expect(expiryText('computer_no_menu')).toContain('run `claude auth login`')
 })
 
 test('doctor accepts the subscription token verified by the readiness probe', async () => {

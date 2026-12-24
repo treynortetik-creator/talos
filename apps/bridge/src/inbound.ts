@@ -9,6 +9,7 @@ import {
   type Frame,
   looksSigned,
   newerInParsed,
+  scrubProblemText,
 } from '@talos-app/protocol'
 import { onAgentRecover, resendAgentRecover } from './agent-recover.ts'
 import type { RunCli } from './card-cli.ts'
@@ -70,9 +71,9 @@ export const BACKLOG_AFTER_MS = 15 * 60_000
 const MAX_NEWER_NOTICES = 5
 const NEWER_NOTICE = () =>
   say({
-    mac: "The relay or your phone is newer than this Mac's Talos: it sent a newer kind of message that this Mac cannot read. Update Talos on this Mac to see everything.",
+    mac: "Your server or your phone is newer than this Mac's Talos, so something it sent couldn't be read here. Update Talos on this Mac to see everything.",
     linux:
-      "The relay or your phone is newer than this computer's Talos: it sent a newer kind of message that this computer cannot read. Update Talos on this computer to see everything.",
+      "Your server or your phone is newer than this computer's Talos, so something it sent couldn't be read here. Update Talos on this computer to see everything.",
   })
 
 export type InboundOptions = {
@@ -703,6 +704,7 @@ export class Inbound {
       this.inflight.delete(it.frame.id)
       return false
     }
+    this.ctx.log.warn('frame refused', { type: it.frame.type, code, why: scrubProblemText(message) })
     this.done(it, extraIds, `rejected:${code}`)
     return true
   }

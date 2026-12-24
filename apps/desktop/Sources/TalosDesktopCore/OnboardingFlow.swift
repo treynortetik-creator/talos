@@ -12,7 +12,7 @@ import Foundation
 /// Skips, all decided here: Apple's tools present means the Apple step never shows; Claude already signed in skips the sign-in step;
 /// a chat window that is already signed in skips this Mac's step; "Just this Mac for now" skips the phone's pairing step. An Mac that is already set up never starts this (`isNeeded`).
 public struct OnboardingFlow: Equatable, Sendable {
-  public enum Step: Equatable, Sendable { case welcome, ready, appleTools, readiness, thisMac, phone, pair, join, hello }
+  public enum Step: String, Codable, Equatable, Sendable { case welcome, ready, appleTools, readiness, thisMac, phone, pair, join, hello }
 
   public enum Download: Equatable, Sendable {
     case running(pct: Int)
@@ -203,6 +203,51 @@ public struct OnboardingFlow: Equatable, Sendable {
   public init(needsInviteChoice: Bool = false, choseLocalSetup: Bool = false) {
     self.needsInviteChoice = needsInviteChoice
     self.choseLocalSetup = choseLocalSetup
+  }
+
+  /// The flow of a setup that a restart cut short, at the earliest step that is true now, with what it takes to get there again. Finished
+  /// work is not repeated, and Join is never pressed. `configured`: the agent's folder and `desktop.json` are there.
+  public static func resumed(_ saved: SetupResume, configured: Bool, choseLocalSetup: Bool) -> (flow: OnboardingFlow, effects: [Effect]) {
+    var f = OnboardingFlow(needsInviteChoice: saved.inviteChoice, choseLocalSetup: choseLocalSetup)
+    f.joinedDuringSetup = saved.joined
+    switch saved.step {
+    case .welcome, .hello:
+      return (f, [])
+    case .ready, .appleTools:
+      f.step = .ready
+      return (f, [.startDownload])
+    case .readiness, .thisMac, .phone, .pair, .join:
+      // the folder is gone: the download's screen is the earliest true one
+      guard configured else {
+        f.step = .ready
+        return (f, [.startDownload])
+      }
+      f.download = .done
+      if saved.step == .join, !saved.joined {
+        f.step = .join
+        return (f, [])
+      }
+      f.step = .readiness
+      if saved.step == .readiness { return (f, [.checkReadiness]) }
+      // past Start (or a join from the phone step): Talos is started again, and its answer leads on to where the owner was
+      if saved.step == .join, saved.inviteChoice {
+        f.needsInviteChoice = false
+        return (f, [.checkReadiness])
+      }
+      f.start = .starting
+      return (f, saved.step == .join ? [.checkReadiness, .restartAgent, .startAgent] : [.checkReadiness, .startAgent])
+    }
+  }
+
+  /// A step that runs by itself right now (the download, an install, Talos starting).
+  public var isWorking: Bool {
+    switch step {
+    case .ready: if case .running = download { return true }
+    case .appleTools: if case .installing = tools { return true }
+    case .readiness: return claude == .installing || start == .starting
+    default: break
+    }
+    return false
   }
 
   /// An already set-up Mac (its `desktop.json` exists) never sees the new screens: they are for a Mac with no agent yet.
@@ -587,28 +632,14 @@ public struct OnboardingFlow: Equatable, Sendable {
 
   public enum LineState: Equatable, Sendable { case done, active, waiting }
 
-  /// The three lines under the bar: the agent's home (the Talos copy is in place), the download and install, the final check. A line
+  /// The three lines under the bar: Talos's own files, the tools it needs, the agent's folder (`ProvisionProgress`'s shares). A line
   /// turns green when the work it names is behind the bar (`pct`), and only the first not-yet-done line spins.
   public static func readyLines(pct: Int, done: Bool) -> [LineState] {
     if done { return [.done, .done, .done] }
-    let home: LineState = pct >= 44 ? .done : .active
-    let download: LineState = pct >= 88 ? .done : (home == .done ? .active : .waiting)
-    let check: LineState = download == .done ? .active : .waiting
-    return [home, download, check]
-  }
-
-  /// What the bar and the line above it say. Once the download line is ticked the bar is complete (never "88% · about 1 minute left"
-  /// next to a green tick); the install and the check after it have their own lines.
-  public struct ReadyBar: Equatable, Sendable {
-    public var pct: Int
-    public var detail: String
-    public var complete: Bool
-  }
-
-  public static func readyBar(pct: Int, done: Bool, elapsed: TimeInterval) -> ReadyBar {
-    if readyLines(pct: pct, done: done)[1] == .done { return ReadyBar(pct: 100, detail: OnboardingCopy.readyDownloaded, complete: true) }
-    return ReadyBar(
-      pct: pct, detail: OnboardingCopy.readyDetail(pct: pct, secondsLeft: OnboardingCopy.secondsLeft(pct: pct, elapsed: elapsed)), complete: false)
+    let talos: LineState = pct >= 44 ? .done : .active
+    let tools: LineState = pct >= 88 ? .done : (talos == .done ? .active : .waiting)
+    let agent: LineState = tools == .done ? .active : .waiting
+    return [talos, tools, agent]
   }
 
   private var pctNow: Int {
@@ -646,10 +677,8 @@ public struct OnboardingFlow: Equatable, Sendable {
     return true
   }
 
-  public enum RowID: Equatable, Sendable { case claude, phone, folder }
   public enum RowTone: Equatable, Sendable { case ok, warn, bad, idle }
   public struct ReadinessRow: Equatable, Sendable {
-    public var id: RowID
     public var label: String
     public var tone: RowTone
     public var detail: String
@@ -663,26 +692,22 @@ public struct OnboardingFlow: Equatable, Sendable {
     return false
   }
 
-  /// The three rows of the readiness screen, in order: Claude, Phone, Folder.
-  public var readinessRows: [ReadinessRow] {
-    let claudeRow: ReadinessRow = {
-      let l = OnboardingCopy.rowClaude
-      switch claude {
-      case .checking where readFailed: return .init(id: .claude, label: l, tone: .bad, detail: OnboardingCopy.rowUnreadable)
-      case .checking: return .init(id: .claude, label: l, tone: .idle, detail: OnboardingCopy.rowChecking)
-      case .installing: return .init(id: .claude, label: l, tone: .warn, detail: OnboardingCopy.rowInstalling)
-      case .install: return .init(id: .claude, label: l, tone: .bad, detail: OnboardingCopy.rowInstall)
-      case .update: return .init(id: .claude, label: l, tone: .bad, detail: OnboardingCopy.rowUpdate)
-      case .signIn: return .init(id: .claude, label: l, tone: .bad, detail: OnboardingCopy.rowSignIn)
-      case .attention: return .init(id: .claude, label: l, tone: .warn, detail: problem ?? OnboardingCopy.rowAttention)
-      case .ready:
-        return .init(id: .claude, label: l, tone: .ok, detail: planLabel.map { OnboardingCopy.rowReadyPlan($0) } ?? OnboardingCopy.rowReady)
-      }
-    }()
-    let phoneRow = ReadinessRow(
-      id: .phone, label: OnboardingCopy.rowPhone, tone: .idle, detail: choseLocalSetup ? OnboardingCopy.rowPhoneNoServer : OnboardingCopy.rowPhoneNext)
-    let folderRow = ReadinessRow(
-      id: .folder, label: OnboardingCopy.rowFolder, tone: download == .done ? .ok : .idle, detail: OnboardingCopy.rowFolderAuto)
-    return [claudeRow, phoneRow, folderRow]
+  /// The one row of the readiness screen. Red only for something that went wrong: a Claude still to be installed or signed in to is
+  /// simply the next step.
+  public var claudeRow: ReadinessRow {
+    let l = OnboardingCopy.rowClaude
+    switch claude {
+    case .checking where readFailed: return .init(label: l, tone: .bad, detail: OnboardingCopy.rowUnreadable)
+    case .checking: return .init(label: l, tone: .idle, detail: OnboardingCopy.rowChecking)
+    case .installing: return .init(label: l, tone: .warn, detail: OnboardingCopy.rowInstalling)
+    case .install: return .init(label: l, tone: .idle, detail: OnboardingCopy.rowInstall)
+    case .update: return .init(label: l, tone: .idle, detail: OnboardingCopy.rowUpdate)
+    case .signIn:
+      if case .failed = signIn { return .init(label: l, tone: .bad, detail: OnboardingCopy.rowSignIn) }
+      return .init(label: l, tone: .idle, detail: OnboardingCopy.rowSignIn)
+    case .attention: return .init(label: l, tone: .warn, detail: problem ?? OnboardingCopy.rowAttention)
+    case .ready:
+      return .init(label: l, tone: .ok, detail: planLabel.map { OnboardingCopy.rowReadyPlan($0) } ?? OnboardingCopy.rowReady)
+    }
   }
 }

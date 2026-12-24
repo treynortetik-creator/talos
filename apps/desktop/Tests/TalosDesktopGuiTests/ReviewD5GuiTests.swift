@@ -39,15 +39,6 @@ struct ReviewD5ComposeTests {
     WebController.shared.nativeMessage(.ready(signedIn: false, features: []))
   }
 
-  func panelParts() throws -> (root: NSView, popup: NSPopUpButton, text: NSTextView, send: NSButton) {
-    let root = try #require(QuickCompose.shared.contentViewForTest())
-    let popup = try #require(find(root, NSPopUpButton.self).first)
-    let scroll = try #require(find(root, NSScrollView.self).first)
-    let text = try #require(scroll.documentView as? NSTextView)
-    let send = try #require(find(root, NSButton.self).first { $0.title == "Send" })
-    return (root, popup, text, send)
-  }
-
   /// The pieces of the panel, read without putting it on screen (the panel is built and filled by `rig`).
   func windowlessPanelParts() throws -> (popup: NSPopUpButton, text: NSTextView) {
     let root = try #require(QuickCompose.shared.panelForTest?.contentView)

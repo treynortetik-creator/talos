@@ -164,6 +164,8 @@ export class WorkerStore {
     addColumnIfMissing(db, 'claim_settled', 'retired', 'TEXT')
     // A hand-over row from before `told_at` has not told the owner.
     addColumnIfMissing(db, 'main_handover', 'told_at', 'INTEGER')
+    // Nor does it say that Main was being given the message.
+    addColumnIfMissing(db, 'main_handover', 'sending', 'INTEGER NOT NULL DEFAULT 0')
   }
 
   // ---- routes and claims -----------------------------------------------------------------------------------------
@@ -451,7 +453,8 @@ export class WorkerStore {
 
   /**
    * The router is handing a late route (a deadline or a switch-off) to main: written when the hand-over begins, deleted when
-   * `mainEmit` returns. A row left behind is a hand-over a stop cut short, which the next start repeats. Databases from before
+   * `mainEmit` returns. A row left behind is a hand-over a stop cut short: the next start repeats it, or asks the owner when Main may
+   * already have the message (`markSending`). Databases from before
    * this table have no rows, so an upgrade redelivers nothing.
    */
   beginMainHandover(messageId: string, now: number): void {
@@ -494,6 +497,14 @@ export class WorkerStore {
       attempts: number
     } | null
     return r?.attempts ?? 0
+  }
+
+  /** Main is being given the message now (or, `on` false, it refused it). A row a stop leaves with this mark: Main may have the message. */
+  markSending(messageId: string, on: boolean): void {
+    this.db.query('UPDATE main_handover SET sending = ? WHERE message_id = ?').run(on ? 1 : 0, messageId)
+  }
+  mayHaveReachedMain(messageId: string): boolean {
+    return this.db.query('SELECT 1 FROM main_handover WHERE message_id = ? AND sending = 1').get(messageId) !== null
   }
 
   /** Was the owner told that this message has not reached main yet? Kept with the row, so a restart does not tell again. */

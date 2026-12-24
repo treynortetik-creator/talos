@@ -91,7 +91,7 @@ The line is written once the process runs again: one that is killed while frozen
 ## Reports from another install
 
 A beta user's relay can send her bug reports to the team relay's bug inbox (`POST /api/bug-inbox`; set-up in
-`docs/MAC-SECOND-USER-RUN-SHEET.md`, step B4; the rules in `docs/SECURITY.md`, "The bug inbox"). Each one becomes a problem with
+`docs/MAC-SECOND-USER-RUN-SHEET.md`, step B4; see "Services and other installs" in `docs/SECURITY.md`). Each one becomes a problem with
 `source: install`, `install: <name>` (the name of the secret that signed it) and `kind: owner` (one file per report, never
 merged), filed through the same `problem.item` frame. What she typed in full, the error lines, the cleaned log, the thread and
 screen, and the messages she chose to attach are in `attached`; the screenshot sits beside the file as usual. Its versions are

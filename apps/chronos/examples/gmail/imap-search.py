@@ -17,9 +17,10 @@ Set it up (full steps in docs/triggers.md):
 
 Output contract (what chronos_triggers.py reads):
     {"emails": [{"id": "...", "from": "...", "to": "...", "subject": "...", "date": "...",
-                 "hasAttachments": false, "attachmentNames": [], "body": "..."}]}
+                 "hasAttachments": false, "attachmentNames": [], "body": "..."}], "total": 1}
 `id` is Gmail's stable message id (X-GM-MSGID). Newest messages come first. `body` is present only with --body and is a
-best-effort plain-text excerpt (raw MIME text for multipart mail), capped at 4,000 characters.
+best-effort plain-text excerpt (raw MIME text for multipart mail), capped at 4,000 characters. `total` is how many
+messages the search found, also past <max>, so Chronos can say how many it skipped.
 
 Any other tool works too: the adapter is just a command that prints that JSON.
 """
@@ -57,8 +58,8 @@ def _load_env():
     return out
 
 
-def search(imap, query, limit=10, want_body=False):
-    """Run the search on an open IMAP connection and return the list of email dicts, newest first."""
+def search(imap, query, limit=10, want_body=False, reply=None):
+    """Run the search on an open IMAP connection and return the list of email dicts, newest first. reply["total"] gets the number of matches."""
     typ, _ = imap.select('"%s"' % FOLDER, readonly=True)
     if typ != "OK":
         raise RuntimeError("could not open %s" % FOLDER)
@@ -66,7 +67,10 @@ def search(imap, query, limit=10, want_body=False):
     typ, data = imap.uid("SEARCH", None, "X-GM-RAW", quoted)
     if typ != "OK":
         raise RuntimeError("search failed")
-    uids = (data[0] or b"").split()[-limit:]
+    uids = (data[0] or b"").split()
+    if reply is not None:
+        reply["total"] = len(uids)
+    uids = uids[-limit:]
     emails = []
     for uid in reversed(uids):
         typ, d = imap.uid("FETCH", uid, "(X-GM-MSGID BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE CONTENT-TYPE)])")
@@ -100,11 +104,12 @@ def main(argv):
     if not user or not pw:
         sys.stderr.write("set GMAIL_ADDRESS and GMAIL_APP_PASSWORD (see the header of this file)\n")
         return 1
+    reply = {}
     try:
         imap = imaplib.IMAP4_SSL(HOST, timeout=30) if sys.version_info >= (3, 9) else imaplib.IMAP4_SSL(HOST)
         imap.login(user, pw)
         try:
-            emails = search(imap, query, limit, "--body" in argv)
+            reply["emails"] = search(imap, query, limit, "--body" in argv, reply)
         finally:
             try:
                 imap.logout()
@@ -113,7 +118,7 @@ def main(argv):
     except Exception as e:
         sys.stderr.write("gmail adapter error: %s\n" % (str(e)[:200]))
         return 1
-    print(json.dumps({"emails": emails}))
+    print(json.dumps(reply))
     return 0
 
 

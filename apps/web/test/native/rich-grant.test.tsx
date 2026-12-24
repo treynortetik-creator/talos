@@ -1,10 +1,13 @@
 // Rich iPhone notifications, the web half: the grant that lets a phone show message text and press Reply / Approve without
 // opening the app (docs/IOS-PUSH.md "Message text and quick actions"). A fake shell stands in for the iPhone app; the relay
 // fake checks the grant with the REAL protocol check (checkGrant / verifyOwnerFrame), so a wrong signature or key is refused.
+// Below it (0.11): message text is on by default. A new phone gets words and Reply from the one Turn on tap; an older phone's stored
+// "off" stays off; a failure turning words on never reads as "on".
 import {
   checkGrant,
   createDeviceKey,
   GRANT_MAX_LIFETIME_MS,
+  GRANT_SCOPES,
   NativeGrant,
   NativeGrantRevoke,
   signOwnerFrame,
@@ -14,6 +17,7 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { clearLocalData } from '../../src/features/auth/session.ts'
+import { SetupCard } from '../../src/features/home/SetupCard.tsx'
 import { NativePushRow } from '../../src/features/pwa/NativePushRow.tsx'
 import {
   disableNativePush,
@@ -43,6 +47,7 @@ const ACT = 'B'.padEnd(87, 'a')
 const DAY = 86_400_000
 
 beforeEach(() => {
+  localStorage.clear()
   resetNativePushForTests()
   useNativePush.setState({ view: { kind: 'checking' }, busy: false, note: null, rich: null, pendingRevoke: false })
 })
@@ -56,6 +61,7 @@ function shell(
     keysFail?: boolean
     permission?: string
     keysGate?: Promise<void>
+    storeGate?: Promise<void>
   } = {},
 ) {
   const log: Array<{ call: string; grant?: string }> = []
@@ -78,6 +84,7 @@ function shell(
     }
     plugin.storeGrant = async (a: { grant: string }) => {
       log.push({ call: 'storeGrant', grant: a.grant })
+      await o.storeGate
       if (o.storeFails) throw new Error('invalid')
     }
     plugin.clearGrant = async () => void log.push({ call: 'clearGrant' })
@@ -150,7 +157,7 @@ async function world(
   return { key, r, s, client, deps, clock }
 }
 
-describe('A kept-off phone: Turn on never makes a grant; "Show message text" does (new phones: push-text-default.test.tsx)', () => {
+describe('A kept-off phone: Turn on never makes a grant; "Show message text" does (new phones: below)', () => {
   it('Turn on for a page that had text off leaves every notification a fixed phrase: no keys asked for, no grant posted, text off', async () => {
     localStorage.setItem('talos.nativePush.choice', 'on') // a page from before 0.11 that recorded text as off
     localStorage.setItem('talos.nativePush.text', 'off')
@@ -343,11 +350,11 @@ describe('what the Settings row says', () => {
     )
     return w
   }
-  it('says the words show on the phone, that Apple gets a fixed phrase, and that the server can still read them', async () => {
+  it('says the words show on the phone, that Apple cannot read them, and that the server can', async () => {
     await shown(true)
     const t = await screen.findByTestId('native-push-text')
-    expect(t.textContent).toMatch(/Apple only gets a fixed phrase/)
-    expect(t.textContent).toMatch(/server can still read them/)
+    expect(t.textContent).toMatch(/Apple can't read them/)
+    expect(t.textContent).toMatch(/Your Talos server can\./)
   })
   it('the owner can switch message text off and on from Settings, and opening the app never flips it back', async () => {
     const w = await world({ registered: true }, { permission: 'granted' })
@@ -654,4 +661,333 @@ describe('text stays off after a block, a failed write and a sign-out race (revi
     expect(localStorage.getItem('talos.nativePush.grantStored')).toBeNull()
     expect(w.r.grantHeld()).toBeNull()
   })
+})
+
+/** The Home card reads the shell from the page globals, as in the app: install the fake shell and relay there. */
+async function withHomeGlobals(w: Awaited<ReturnType<typeof world>>, body: () => Promise<void>) {
+  const g = globalThis as unknown as { Capacitor?: unknown }
+  const before = g.Capacitor
+  g.Capacitor = (w.s.scope as { Capacitor: unknown }).Capacitor
+  vi.stubGlobal('fetch', w.r.fn)
+  try {
+    await body()
+  } finally {
+    cleanup()
+    g.Capacitor = before
+    vi.unstubAllGlobals()
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    )
+  }
+}
+
+const homeCard = (w: Awaited<ReturnType<typeof world>>) =>
+  render(
+    <ClientProvider client={w.client}>
+      <SetupCard onSettings={() => {}} />
+    </ClientProvider>,
+  )
+
+const row = (w: Awaited<ReturnType<typeof world>>) =>
+  render(
+    <ClientProvider client={w.client}>
+      <NativePushRow http={w.r.http} scope={w.s.scope} />
+    </ClientProvider>,
+  )
+
+/** A page that ran an earlier build: it has recorded keys, so 0.11 must treat its text choice as made. */
+const legacy = (text: 'on' | 'off' | null, choice: 'on' | 'off' = 'on') => {
+  localStorage.setItem('talos.nativePush.choice', choice)
+  if (text) localStorage.setItem('talos.nativePush.text', text)
+}
+
+describe('a new phone: one tap turns on notifications with words and Reply', () => {
+  it('Turn on registers the token, makes the grant with the full scopes and stores it, in that order, from the one tap', async () => {
+    const w = await world()
+    await enableNativePush(w.deps)
+    const posted = w.r.fn.mock.calls.map((c) => `${c[1]?.method ?? 'GET'} ${String(c[0])}`)
+    expect(posted.indexOf('POST /api/push/apns')).toBeGreaterThan(-1)
+    expect(posted.lastIndexOf('POST /api/push/grant')).toBeGreaterThan(posted.indexOf('POST /api/push/apns'))
+    const g = grantPosts(w)
+    expect(g.length).toBe(1)
+    expect(g[0]?.body.scopes).toEqual([...GRANT_SCOPES])
+    expect(w.s.log.find((c) => c.call === 'storeGrant')?.grant).toBe(w.r.grantHeld()?.raw)
+    expect(useNativePush.getState().view.kind).toBe('on')
+    expect(useNativePush.getState().rich).toBe(true)
+    expect(useNativePush.getState().note).toMatch(/with message words/)
+    expect(localStorage.getItem('talos.nativePush.text')).toBe('on')
+  })
+
+  it('opening the app does not make a grant for a phone that is off (the default applies at the Turn on tap only)', async () => {
+    const w = await world({ registered: false }, { permission: 'granted' })
+    await refreshNativeOnOpen(w.deps)
+    await refreshNativePush(w.deps)
+    expect(grantPosts(w)).toEqual([])
+  })
+
+  it('Turn off then Turn on brings words back for a phone that never chose', async () => {
+    const w = await world()
+    await enableNativePush(w.deps)
+    await disableNativePush(w.deps)
+    expect(w.r.grantHeld()).toBeNull()
+    await enableNativePush(w.deps)
+    expect(w.r.grantHeld()).not.toBeNull()
+    expect(useNativePush.getState().rich).toBe(true)
+  })
+})
+
+describe('an explicit OFF is kept', () => {
+  it('an older page that never recorded text (notifications on before the feature) stays fixed too', async () => {
+    legacy(null)
+    const w = await world({ registered: true }, { permission: 'granted' })
+    await disableNativePush(w.deps)
+    await enableNativePush(w.deps)
+    expect(grantPosts(w)).toEqual([])
+  })
+
+  it('an older page with text on keeps words across Turn off and Turn on', async () => {
+    legacy('on')
+    localStorage.setItem('talos.nativePush.grantStored', '1')
+    const w = await world({}, { permission: 'granted' })
+    await disableNativePush(w.deps)
+    await enableNativePush(w.deps)
+    expect(w.r.grantHeld()).not.toBeNull()
+    expect(useNativePush.getState().rich).toBe(true)
+  })
+
+  it('page storage that cannot be read gives the default at the tap and never throws', async () => {
+    const w = await world()
+    const spy = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('blocked')
+    })
+    const set = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('blocked')
+    })
+    try {
+      await enableNativePush(w.deps)
+      expect(useNativePush.getState().view.kind).toBe('on')
+    } finally {
+      spy.mockRestore()
+      set.mockRestore()
+    }
+  })
+})
+
+describe('the one-time offer to a phone whose old "off" was kept', () => {
+  it('shows the short question once, Turn on makes the grant, and the offer is gone', async () => {
+    legacy('off')
+    const w = await world({ registered: true }, { permission: 'granted' })
+    row(w)
+    expect(await screen.findByText('Show message words in notifications?')).toBeTruthy()
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Turn on' }))
+    await waitFor(() => expect(useNativePush.getState().rich).toBe(true))
+    expect(grantPosts(w).length).toBe(1)
+    expect(screen.queryByText('Show message words in notifications?')).toBeNull()
+  })
+
+  it('Not now hides it for good, makes no grant, and it stays hidden after a reload of the page state', async () => {
+    legacy('off')
+    const w = await world({ registered: true }, { permission: 'granted' })
+    row(w)
+    await screen.findByText('Show message words in notifications?')
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Not now' }))
+    expect(screen.queryByText('Show message words in notifications?')).toBeNull()
+    expect(grantPosts(w)).toEqual([])
+    cleanup()
+    resetNativePushForTests({ keepStorage: true })
+    useNativePush.setState({ view: { kind: 'checking' }, busy: false, note: null, rich: null, pendingRevoke: false })
+    row(w)
+    await screen.findByTestId('native-push-text')
+    expect(screen.queryByText('Show message words in notifications?')).toBeNull()
+  })
+})
+
+describe('a failure turning words on shows as a failure, never as on', () => {
+  const failures: Array<[string, Parameters<typeof world>[0], Parameters<typeof world>[1]]> = [
+    ['the relay refuses the grant', { rejectGrant: true }, {}],
+    ['the phone cannot make keys', {}, { keysFail: true }],
+    ['the phone cannot keep the grant', {}, { storeFails: true }],
+  ]
+  for (const [name, relayOpts, shellOpts] of failures) {
+    it(`${name}: notifications stay on, the row says words did not turn on and offers Try again`, async () => {
+      const w = await world(relayOpts, shellOpts)
+      await enableNativePush(w.deps)
+      const s = useNativePush.getState()
+      expect(s.view.kind).toBe('on')
+      expect(s.rich).toBe(false)
+      expect(s.note).toBe("Notifications are on, but message words didn't turn on.")
+      expect(w.r.grantHeld()).toBeNull()
+      expect(localStorage.getItem('talos.nativePush.text')).not.toBe('on')
+      row(w)
+      expect((await screen.findByTestId('native-push-text')).textContent).toMatch(/fixed phrase/)
+      expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy()
+    })
+  }
+
+  it('Try again makes the grant once the cause is gone, and the failure line goes away', async () => {
+    const w = await world({ rejectGrant: true })
+    await enableNativePush(w.deps)
+    row(w)
+    await screen.findByRole('button', { name: 'Try again' })
+    const rejectingFetch = w.r.fn.getMockImplementation()
+    w.r.fn.mockImplementation(async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (String(url) === '/api/push/grant' && init?.method === 'POST') {
+        const key = w.key
+        const body = JSON.parse(String(init.body))
+        const g = await checkGrant(body, key.publicJwk, w.clock.t)
+        if (!g.ok) return Response.json({ error: g.reason }, { status: 400 })
+        return new Response(null, { status: 204 })
+      }
+      return (rejectingFetch as (u: RequestInfo | URL, i?: RequestInit) => Promise<Response>)(url, init)
+    })
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(useNativePush.getState().rich).toBe(true))
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+  })
+
+  it('a token failure shows blocked, and no grant is attempted', async () => {
+    const w = await world({}, { permission: 'denied' })
+    w.s.scope.Capacitor.Plugins.TalosPush.register = async () => {
+      throw Object.assign(new Error('denied'), { code: 'denied' })
+    }
+    await enableNativePush(w.deps)
+    expect(useNativePush.getState().view.kind).toBe('blocked')
+    expect(grantPosts(w)).toEqual([])
+    expect(w.s.log.map((c) => c.call)).not.toContain('nativeKeys')
+  })
+})
+
+describe('races and sign-out', () => {
+  it('two Turn on taps at once make one grant', async () => {
+    const w = await world()
+    await Promise.all([enableNativePush(w.deps), enableNativePush(w.deps)])
+    expect(grantPosts(w).length).toBe(1)
+  })
+
+  it('signing out while the grant is being made leaves no grant and no stored keys', async () => {
+    let release = () => {}
+    const gate = new Promise<void>((r) => {
+      release = r
+    })
+    const w = await world({}, { keysGate: gate })
+    const turning = enableNativePush(w.deps)
+    await waitFor(() => expect(w.s.log.map((c) => c.call)).toContain('nativeKeys'))
+    await clearLocalData(memoryStorage())
+    release()
+    await turning
+    expect(w.r.grantHeld()).toBeNull()
+    expect(useNativePush.getState().rich).not.toBe(true)
+  })
+
+  it('after sign-out the next person starts from the default: words on at their Turn on tap', async () => {
+    const w = await world()
+    await enableNativePush(w.deps)
+    await setNativeText(w.deps, false) // the earlier owner chose a fixed phrase
+    await clearLocalData(memoryStorage())
+    expect(localStorage.getItem('talos.nativePush.textPref')).toBeNull()
+    resetNativePushForTests({ keepStorage: true })
+    const w2 = await world()
+    await enableNativePush(w2.deps)
+    expect(w2.r.grantHeld()).not.toBeNull()
+    expect(useNativePush.getState().rich).toBe(true)
+  })
+})
+
+describe('the Home card (review fix 1 and 2)', () => {
+  it('a words grant that fails on the card Turn on keeps the card, says so, and Try again makes the grant', async () => {
+    const w = await world({ rejectGrant: true }, { permission: 'prompt' })
+    await withHomeGlobals(w, async () => {
+      useNativePush.setState({ view: { kind: 'off' } })
+      homeCard(w)
+      await userEvent.setup().click(await screen.findByTestId('setup-enable'))
+      await waitFor(() => expect(useNativePush.getState().textFailed).toBe(true))
+      expect(useNativePush.getState().view.kind).toBe('on')
+      expect(await screen.findByText("Notifications are on, but message words didn't turn on.")).toBeTruthy()
+      expect(screen.queryByTestId('setup-enable')).toBeNull()
+      // the cause goes away: Try again from the card makes the grant and the card ends
+      const real = w.r.fn.getMockImplementation()
+      w.r.fn.mockImplementation(async (url: RequestInfo | URL, init?: RequestInit) => {
+        if (String(url) === '/api/push/grant' && init?.method === 'POST') {
+          const g = await checkGrant(JSON.parse(String(init.body)), w.key.publicJwk, w.clock.t)
+          return g.ok ? new Response(null, { status: 204 }) : Response.json({ error: g.reason }, { status: 400 })
+        }
+        return (real as (u: RequestInfo | URL, i?: RequestInit) => Promise<Response>)(url, init)
+      })
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Try again' }))
+      await waitFor(() => expect(useNativePush.getState().rich).toBe(true))
+      await waitFor(() => expect(screen.queryByTestId('setup-card')).toBeNull())
+    })
+  })
+})
+
+describe('sign-out and session expiry (review fixes 4 and 5)', () => {
+  it('signing out during the register POST leaves no grant, no recorded choice and no words', async () => {
+    let release = () => {}
+    const gate = new Promise<void>((r) => {
+      release = r
+    })
+    const w = await world()
+    const real = w.r.fn.getMockImplementation() as (u: RequestInfo | URL, i?: RequestInit) => Promise<Response>
+    w.r.fn.mockImplementation(async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (String(url) === '/api/push/apns' && init?.method === 'POST') {
+        const res = await real(url, init)
+        await gate
+        return res
+      }
+      return real(url, init)
+    })
+    const turning = enableNativePush(w.deps)
+    await waitFor(() => expect(w.r.fn.mock.calls.some((c) => c[1]?.method === 'POST')).toBe(true))
+    await clearLocalData(memoryStorage())
+    release()
+    await turning
+    expect(grantPosts(w)).toEqual([])
+    expect(w.s.log.map((c) => c.call)).not.toContain('nativeKeys')
+    expect(localStorage.getItem('talos.nativePush.choice')).not.toBe('on')
+    expect(useNativePush.getState().rich).not.toBe(true)
+  })
+
+  it("after an expiry the same owner's Turn on tap still honours the fixed phrase", async () => {
+    const w = await world()
+    await enableNativePush(w.deps)
+    await setNativeText(w.deps, false)
+    await clearLocalData(memoryStorage(), { keepUnsent: true })
+    resetNativePushForTests({ keepStorage: true })
+    const w2 = await world()
+    await enableNativePush(w2.deps)
+    expect(w2.r.grantHeld()).toBeNull()
+  })
+})
+
+describe('Try again that fails again, and a sign-out during the Keychain write (fix check round)', () => {
+  for (const [name, start] of [
+    ['Turn on', (w: Awaited<ReturnType<typeof world>>) => enableNativePush(w.deps)],
+    ['Show message text', (w: Awaited<ReturnType<typeof world>>) => setNativeText(w.deps, true)],
+  ] as const) {
+    it(`${name}: a sign-out while the phone is storing the grant leaves no words on and no keys behind`, async () => {
+      let release = () => {}
+      const gate = new Promise<void>((r) => {
+        release = r
+      })
+      if (name === 'Show message text') localStorage.setItem('talos.nativePush.text', 'off') // kept off: Turn on makes no grant itself
+      if (name === 'Show message text') localStorage.setItem('talos.nativePush.choice', 'on')
+      const w = await world({}, { storeGate: gate, permission: 'granted' })
+      const turning = start(w)
+      await waitFor(() => expect(w.s.log.map((c) => c.call)).toContain('storeGrant'))
+      await clearLocalData(memoryStorage()) // sign-out, with the Keychain write still open
+      release()
+      await turning
+      expect(localStorage.getItem('talos.nativePush.text')).not.toBe('on')
+      expect(localStorage.getItem('talos.nativePush.grantStored')).toBeNull()
+      expect(useNativePush.getState().rich).not.toBe(true)
+      expect(w.r.grantHeld()).toBeNull()
+      const calls = w.s.log.map((c) => c.call)
+      expect(calls.lastIndexOf('clearGrant')).toBeGreaterThan(calls.lastIndexOf('storeGrant'))
+    })
+  }
 })

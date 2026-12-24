@@ -4,14 +4,15 @@
 // an adopt. The check sits in prepareCard (and is asked again when the card is approved). Only a change that cannot be judged (the
 // current job or the new settings cannot be read) is refused. The bridge, relay frames and app frames are the real ones; Chronos
 // is a replay of its recorded output. Passes are written with `recordPass`, the one function the bridge itself writes them with.
+// The last block: the record of passed tests (tested.json) and what a damaged or missing one means.
 
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type CardT, HEARTBEAT_META_KEY, HEARTBEAT_TEST_VALID_MS, heartbeatConfigHashOf } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
-import { recordPass, UNTESTED_WARNING } from '../../src/heartbeat/tested.ts'
+import { recordPass, testsFile, UNTESTED_WARNING } from '../../src/heartbeat/tested.ts'
 import { exposedEtag } from '../../src/schedules/chronos-adapter.ts'
 import { longTimeouts, type Req, type SchedHarness, startSched, waitFor } from './harness.ts'
 import { fixture, ReplayBox } from './replay-box.ts'
@@ -279,5 +280,60 @@ describe('HB5b review R1-1: an unreadable schedule never lets a change through',
     })
     expect(JSON.stringify(upd.result)).toContain(READ_FAIL)
     expect(box.callsOf('apply')).toEqual([])
+  })
+})
+
+// Split from heartbeat-test-required.test.ts (2026-11-29) so neither file runs into the 300 s per-file cap; same helpers, tests unchanged.
+
+describe('test_required: the ledger fails closed (no pass), and is asked again at approval', () => {
+  test('a ledger that is missing, corrupt, of another schema or full of junk is "no pass": the warning', async () => {
+    const box = ReplayBox.times()
+    validOk(box)
+    h = await start(box)
+    const file = testsFile(h.home)
+    pass(good)
+    expect(quiet(await viaTool(propose()))).toBe(true)
+    for (const junk of [
+      '',
+      '{',
+      '[]',
+      'null',
+      '{"schema":"other","passes":{}}',
+      JSON.stringify({ schema: 'talos.heartbeat-tests/1', passes: { [heartbeatConfigHashOf(good)]: 'not a time' } }),
+    ]) {
+      writeFileSync(file, junk)
+      expect(warned(await viaTool(propose())), junk).toBe(true)
+    }
+    rmSync(file)
+    expect(warned(await viaTool(propose()))).toBe(true)
+  })
+
+  test('the whole chain through the real door: the app tests, the bridge remembers, and then Turn on has no warning', async () => {
+    const box = ReplayBox.times()
+    validOk(box)
+    const dir = mkdtempSync(join(tmpdir(), 'hb-chain-'))
+    const src = join(dir, 's.sh')
+    writeFileSync(
+      src,
+      `#!/bin/sh\ncat >/dev/null\nprintf '%s' '{"schema":"talos.heartbeat-source/1","status":"ok","cursor":null,"items":[]}'\n`,
+      { mode: 0o755 },
+    )
+    h = await start(box)
+    const cfg = {
+      ...good,
+      sources: [{ id: 'news', kind: 'command', enabled: true, args: { argv: ['/bin/sh', src] }, timeout_s: 5 }],
+    }
+    expect(warned(await viaTool(propose({}, cfg)))).toBe(true)
+    const req = await h.app.testHeartbeat(cfg)
+    await h.app.expectFrame(
+      'heartbeat.test_result',
+      (x) => x.request_id === (req as unknown as { request_id: string }).request_id,
+      { answerTo: req, direction: 'in', timeoutMs: 20_000 },
+    )
+    expect(existsSync(testsFile(h.home))).toBe(true)
+    expect(quiet(await viaTool(propose({}, cfg)))).toBe(true)
+    // and a test of other settings does not count for this one
+    expect(warned(await viaTool(propose({}, { ...cfg, wake_cap_per_day: 1 })))).toBe(true)
+    await waitFor(() => readFileSync(testsFile(h.home), 'utf8').length > 0, 1000, 'ledger')
   })
 })

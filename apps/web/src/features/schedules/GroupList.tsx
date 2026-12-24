@@ -4,6 +4,7 @@ import type { ScheduleSnapshotT, ScheduleT } from '@talos-app/protocol'
 import { useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
+import type { Said } from '../../lib/failure.ts'
 import { placeWords, useHost } from '../../lib/hostWords.ts'
 import { cn } from '../../ui/cn.ts'
 import { IconBack } from '../../ui/icons.tsx'
@@ -30,7 +31,7 @@ import {
   type Runner,
 } from './logic.ts'
 import { ProposalSheet } from './Proposal.tsx'
-import { CAPS, refusalWords, TONE, useSchedTime } from './shared.tsx'
+import { CAPS, refusal, TONE, useSchedTime } from './shared.tsx'
 
 const statusWords = (st: RowStatus) => [st.word, st.time].filter(Boolean).join(' ')
 /** What a screen reader hears after a held row's visible "On hold": the reason, or the row's other status. */
@@ -47,7 +48,7 @@ function Row({
   runner: Runner
   /** The thread group the job is listed under (for a one-off, the thread it came from). */
   threadName: string
-  onNotice: (t: string) => void
+  onNotice: (t: Said) => void
 }) {
   const client = useTalosClient()
   const nav = useNavigate()
@@ -93,7 +94,7 @@ function Row({
     try {
       await client.schedules.controlSchedule(s.paused ? 'resume' : 'pause', s.id)
     } catch (e) {
-      onNotice(refusalWords(e))
+      onNotice(refusal(e))
     } finally {
       setBusy(false)
     }
@@ -300,7 +301,7 @@ export function GroupSection({
   open: boolean
   onOpen: (on: boolean) => void
   when: (iso: string) => string
-  onNotice: (t: string) => void
+  onNotice: (t: Said) => void
 }) {
   const agent = useAgentName()
   const tk = g.key === ONEOFF_GROUP ? 'oneoff' : g.key

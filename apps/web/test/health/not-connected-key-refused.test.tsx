@@ -53,8 +53,8 @@ const never = (extra = {}) => ({ online: false, last_seen: null, down_since: nul
 describe('NotConnectedYet', () => {
   it('a refused key: the key message, not Start my agent', async () => {
     show(statusOf({ bridge: never({ auth_refused_at: new Date().toISOString() }) }), { features: ['host/mac'] })
-    await waitFor(() => expect(text()).toMatch(/turned away this Mac.s key/))
-    const details = screen.getByText('How to get the key your server needs').closest('details')
+    await waitFor(() => expect(text()).toMatch(/server doesn't recognize it/))
+    const details = screen.getByText('Details').closest('details')
     expect(details?.open).toBe(false)
     expect(details?.textContent).toContain('talos-app doctor --key-details')
     // the owner's own step: never an instruction to forward to someone who is not at this Mac

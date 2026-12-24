@@ -4,13 +4,13 @@ import { awaitsOwner } from '../cards/logic.ts'
 import { snoozeWhen, untilWords } from '../inbox/snoozeTimes.ts'
 import { clearUndoFor, offerSnoozeUndo, offerUndo } from '../inbox/undo.tsx'
 import type { HomeRow } from './groups.ts'
-import { cardSnoozeEnd, SNOOZE_MS, setSnooze } from './snooze.ts'
+import { cardBackAt, cardSnoozeEnd, SNOOZE_MS, setSnooze } from './snooze.ts'
 
 /** Ends a snooze early, wherever its row is drawn. */
 export function bringRowBack(client: Pick<TalosClient, 'updateInbox'>, row: HomeRow): void {
-  setSnooze(row.id, undefined)
   // only while it is still snoozed: one finished elsewhere meanwhile stays finished
   if (row.kind === 'snoozed') void client.updateInbox(row.item.id, { state: 'new', ifState: 'snoozed' })
+  else setSnooze(row.id, undefined)
   clearUndoFor(row.id)
 }
 
@@ -54,17 +54,20 @@ export function useRowSnooze({
     const before = localSnoozed.get(row.id)
     // nothing waited yet: the snooze holds back no question at all
     const wait = row.kind === 'thread' ? (row.wait ?? '') : undefined
-    setSnooze(row.id, until, wait)
     if (row.kind === 'snoozed') {
-      // An inbox item: the same time goes to the relay (it refuses a snooze without one) and to the local view.
+      // An inbox item: the relay keeps its snooze (it refuses one without a time) and tells every device.
       void client.updateInbox(row.item.id, { state: 'snoozed', snoozeUntil: new Date(until).toISOString() })
       offerUndo(row.item, 'snoozed', words)
-    } else offerSnoozeUndo({ id: row.id, title, until: words, undo: () => setSnooze(row.id, before, wait) })
+    } else {
+      setSnooze(row.id, until, wait)
+      offerSnoozeUndo({ id: row.id, title, until: words, undo: () => setSnooze(row.id, before, wait) })
+    }
   }
 
   /** When a snoozed row comes back; undefined for a row that is not snoozed. */
   const backAt = (row: HomeRow): number | undefined => {
     if (row.kind === 'snoozed') return row.item.snooze_until ? Date.parse(row.item.snooze_until) : undefined
+    if (row.kind === 'card') return cardBackAt(localSnoozed, row.card, now, relayNow)
     const until = localSnoozed.get(row.id)
     return until !== undefined && until > now ? until : undefined
   }

@@ -28,7 +28,7 @@ public enum AgentStartWait {
   public static func verdict(agent: PairingBlock.AgentState, bridgeOnline: Bool, needsServer: Bool) -> Verdict {
     switch agent {
     case .running: return !needsServer || bridgeOnline ? .up : .waiting
-    case .starting: return .waiting
+    case .starting, .claudeSignedOut: return .waiting
     // right after Start the supervisor can still read "not running" with no reason: that is not a failure yet
     case .notRunning(let reason): return reason.map(Verdict.failed) ?? .waiting
     }
@@ -46,6 +46,7 @@ public enum AgentStartWait {
       return bridge == .unread ? OnboardingCopy.startNoStatus : OnboardingCopy.startNoServer
     case .starting: return slow
     case .notRunning(let reason): return reason ?? OnboardingCopy.startStopped
+    case .claudeSignedOut: return SignInHelp.signedOutTitle
     }
   }
 }

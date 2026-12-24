@@ -1,5 +1,6 @@
 // What the Files pane knows about a thread's folder: the folders it has listed (asked of the Mac one at a time, as they are
-// opened), which are open, the filter, and the file on view (text comes in chunks; "Show more" asks for the next one).
+// opened, or looked through for the filter), which are open, the filter, and the file on view (text comes in chunks; "Show
+// more" asks for the next one).
 import { FILES_PUT_FEATURE, FILES_WORDING } from '@talos-app/protocol'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { TalosClientError, useTalosClient } from '../../lib/client.ts'
@@ -26,9 +27,11 @@ export const FILES_TEXT = {
   empty: 'Nothing to show in this folder.',
   emptyFolder: 'This folder is empty.',
   noMatch: 'Nothing listed here matches.',
-  /** The filter sees only the folders listed so far; some folder here has not been. */
-  noMatchInOpened:
-    'No match. Only looked in the folders you opened. To look further, clear the filter and open more folders.',
+  looking: 'Looking in the folders…',
+  /** The filter did not get to every folder (too many, one that can't be opened, the Mac away). */
+  notAllLooked: 'Not every folder was looked in. To look further, clear the filter and open more folders.',
+  /** A folder's list came cut: what is past the cut was not looked at. */
+  tooBigToSearch: 'Some folders are too big to search all the way.',
   pick: 'Pick a file to see it here.',
   more: 'Show more',
   truncated: 'The rest of this file is not shown: it is longer than the pane shows.',
@@ -62,6 +65,13 @@ const say = (e: unknown): string =>
 export const dirAt = (dirs: Record<string, DirState>, path: string): DirState | undefined =>
   Object.hasOwn(dirs, path) ? dirs[path] : undefined
 
+/** The most folders one search opens by itself: the relay takes 240 file requests a minute, and opening a file needs some too. */
+const SEARCH_FOLDERS_MAX = 100
+/** Typing has paused this long before the search starts. */
+const SEARCH_WAIT_MS = 300
+/** The whole home folder, or all disks: looking in every folder there would make macOS ask for access to Desktop, Documents, ... */
+const tooWide = (root: string) => /^\/(?:Users(?:\/[^/]+)?\/?|Volumes\/?)?$/.test(root)
+
 const join = (dir: string, name: string) => (dir ? `${dir}/${name}` : name)
 
 /** The rows the tree shows: open folders' contents under them; with a filter, the matches in every folder listed so far. */
@@ -93,6 +103,10 @@ export function treeRows(dirs: Record<string, DirState>, open: ReadonlySet<strin
 export const allListed = (dirs: Record<string, DirState>): boolean =>
   treeRows(dirs, new Set(Object.keys(dirs)), '').every((r) => r.kind === 'file' || dirAt(dirs, r.path)?.state === 'ok')
 
+/** Whether a listed folder came with only part of what is in it. */
+export const anyCut = (dirs: Record<string, DirState>): boolean =>
+  Object.values(dirs).some((d) => d.state === 'ok' && (d.listing.more > 0 || Boolean(d.listing.partial)))
+
 export function useFilesBrowser(threadId: string) {
   const files = useTalosClient().files
   const uploads = useFeature(FILES_PUT_FEATURE) !== 'off' && Boolean(files?.put)
@@ -103,6 +117,8 @@ export function useFilesBrowser(threadId: string) {
   const listSeq = useRef<Record<string, number>>({}) // the newest list request per folder: an older answer is dropped
   const want = useRef<string | null>(null) // the file asked for last: an older answer that arrives late is dropped
   const generation = useRef(0) // one per preview selection (and clear), so reopening the same file drops the older read too
+  const searched = useRef(new Set<string>()) // folders listed only for the filter: dropped when it is cleared, so a later search is fresh
+  const [looked, setLooked] = useState(false) // the search behind the filter is over
   // Everything here belongs to one thread. The pane stays mounted when the thread changes, so it starts over then (in render,
   // so not even one frame shows the old thread's file), and an answer that comes back for the thread left behind is dropped.
   const current = useRef(threadId)
@@ -124,6 +140,7 @@ export function useFilesBrowser(threadId: string) {
       if (!files || current.current !== threadId) return // a reload for a thread left behind (an upload that ended late)
       const seq = (listSeq.current[path] ?? 0) + 1
       listSeq.current[path] = seq
+      searched.current.delete(path)
       const newest = () => current.current === threadId && listSeq.current[path] === seq
       if (!silent) setDirs((d) => ({ ...d, [path]: { state: 'loading' } }))
       try {
@@ -148,7 +165,8 @@ export function useFilesBrowser(threadId: string) {
   useEffect(() => {
     const refresh = () => {
       if (document.visibilityState === 'hidden') return
-      for (const [path, d] of Object.entries(dirsRef.current)) if (d.state === 'ok') void load(path, true)
+      for (const [path, d] of Object.entries(dirsRef.current))
+        if (d.state === 'ok' && !searched.current.has(path)) void load(path, true)
     }
     document.addEventListener('visibilitychange', refresh)
     window.addEventListener('focus', refresh)
@@ -158,8 +176,55 @@ export function useFilesBrowser(threadId: string) {
     }
   }, [load])
 
+  // With a filter, the folders nobody opened are looked in too, one at a time and the nearest first.
+  const rootListing = dirAt(dirs, '')
+  const root = rootListing?.state === 'ok' ? rootListing.listing.root : null
+  const searching = filter.trim() !== '' && root !== null && !tooWide(root)
+  useEffect(() => {
+    if (!files || !searching) return
+    let stopped = false
+    const look = async () => {
+      const queue = ['']
+      let asked = 0
+      for (let path = queue.shift(); path !== undefined; path = queue.shift()) {
+        const known = dirAt(dirsRef.current, path)
+        let listing = known?.state === 'ok' ? known.listing : null
+        if (!listing) {
+          if (asked++ >= SEARCH_FOLDERS_MAX) break
+          try {
+            listing = await files.list(threadId, path)
+          } catch (e) {
+            if (stopped) return
+            // the Mac's own answer about this one folder: go on with the next; anything else would fail for all of them
+            if (e instanceof TalosClientError && (e.code === 'bad_frame' || e.code === 'internal')) continue
+            break
+          }
+          if (stopped) return
+          const found = listing
+          // a folder opened by hand meanwhile keeps its own answer
+          if (!dirAt(dirsRef.current, path)) {
+            searched.current.add(path)
+            setDirs((d) => (dirAt(d, path) ? d : { ...d, [path]: { state: 'ok', listing: found } }))
+          }
+        }
+        for (const e of listing.entries) if (e.kind === 'dir') queue.push(join(path, e.name))
+      }
+      setLooked(true)
+    }
+    const timer = setTimeout(() => void look(), SEARCH_WAIT_MS)
+    return () => {
+      stopped = true
+      clearTimeout(timer)
+      setLooked(false)
+      const drop = searched.current
+      searched.current = new Set()
+      if (drop.size > 0) setDirs((d) => Object.fromEntries(Object.entries(d).filter(([path]) => !drop.has(path))))
+    }
+  }, [files, threadId, searching])
+
   const toggle = useCallback(
     (path: string) => {
+      searched.current.delete(path) // opened by hand: it stays when the filter is cleared
       setOpen((o) => {
         const n = new Set(o)
         if (n.has(path)) n.delete(path)
@@ -178,7 +243,10 @@ export function useFilesBrowser(threadId: string) {
       const parts = path.split('/')
       const chain = parts.map((_, i) => parts.slice(0, i + 1).join('/'))
       setOpen((o) => new Set([...o, ...chain]))
-      for (const c of chain) if (dirAt(dirs, c)?.state !== 'ok') void load(c)
+      for (const c of chain) {
+        searched.current.delete(c)
+        if (dirAt(dirs, c)?.state !== 'ok') void load(c)
+      }
     },
     [dirs, load],
   )
@@ -253,6 +321,8 @@ export function useFilesBrowser(threadId: string) {
     rows,
     filter,
     setFilter,
+    /** The filter is still looking in folders. */
+    looking: searching && !looked,
     toggle,
     reveal,
     view,

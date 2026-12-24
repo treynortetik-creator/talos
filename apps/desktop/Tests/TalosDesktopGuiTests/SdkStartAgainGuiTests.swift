@@ -217,7 +217,7 @@ struct SdkStartAgainGuiTests {
     #expect(mark.signedOut(FileManager.default.contents(atPath: path)))
   }
 
-  // item 2: only an owner's press reaches the helper's start
+  // item 2: only an owner's press, a settled switch to the SDK or a finished sign-in reaches the helper's start
   @Test func nothingButTheTwoPressesAsksTheHelperToStart() throws {
     let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
       .appendingPathComponent("Sources/TalosDesktop")
@@ -231,7 +231,9 @@ struct SdkStartAgainGuiTests {
     }
     #expect(startWords == 1, "the start word is built in one place (the host's ask), not in the poll or anywhere else")
     #expect(askers == ["SdkStartThroughHelper.swift"])
-    #expect(pressers == ["SupervisorController.swift"], "only Restart's stopped branch; Start again goes through startFromPress: \(pressers)")
+    #expect(
+      pressers == ["SupervisorController.swift", "SupervisorControllerNeedsYou.swift"],
+      "Restart's stopped branch, a settled switch to the SDK, and a finished sign-in (#2440); Start again goes through startFromPress: \(pressers)")
   }
 
 }

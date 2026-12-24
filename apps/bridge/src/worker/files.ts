@@ -337,6 +337,23 @@ export function writeLook(home: string, threadId: string): void {
   writeFileAtomic(join(dir, WORKER_FILES.look), '{"v":1}\n', 0o600)
 }
 
+/**
+ * Until when the supervisor owes this thread a typed line none of which has gone to the terminal yet (workers.json, as it is now), or
+ * undefined: nothing is owed, the line is already in the input box, its Enter may have gone, or the session is being ended (a park or a
+ * restart waits for its turn): there the supervisor types nothing either, and a message read now would be cut off.
+ */
+export function pointerOwedUntil(home: string, threadId: string): string | undefined {
+  const file = readJsonFile<{ threads?: Record<string, Record<string, unknown> | undefined> }>(workersJsonPath(home))
+  const e = file?.threads?.[threadId]
+  if (!e || e.enter_owed || e.enter_uncertain || (e.state !== 'live' && e.state !== 'busy')) return undefined
+  return typeof e.pointer_owed_until === 'string' ? e.pointer_owed_until : undefined
+}
+
+/** Tells the supervisor that the line it owes until `until` is not needed: the session was told at the end of its turn. */
+export function writeHanded(home: string, threadId: string, until: string): void {
+  writeFileAtomic(join(workerDir(home, threadId), WORKER_FILES.handed), `${JSON.stringify({ v: 1, until })}\n`, 0o600)
+}
+
 /** Takes the nudge once (renamed aside, then deleted): true when there was one. */
 export function takeLook(home: string, threadId: string): boolean {
   const taken = join(workerDir(home, threadId), `${WORKER_FILES.look}.taken.${randomBytes(8).toString('hex')}`)

@@ -179,7 +179,7 @@ struct OsSandboxParityTests {
       cases[try #require(c["name"] as? String)] = refusal(ct, c["launchArgs"] as? [String] ?? [], bridge, writable: c["writableRoots"] as? [String] ?? [], folder: c["folder"] as? String ?? "Agent", loadsProject: c["loadsProject"] as? Bool ?? true)
     }
     let names: [String: Any] = [
-      "denyWrite": OsSandbox.denyWriteNames, "denyRead": OsSandbox.denyReadNames, "workerFiles": Array(OsSandbox.workerControlNames.prefix(17)),
+      "denyWrite": OsSandbox.denyWriteNames, "denyRead": OsSandbox.denyReadNames, "workerFiles": Array(OsSandbox.workerControlNames.prefix(18)),
       "cacheEnv": Dictionary(uniqueKeysWithValues: OsSandbox.cacheEnv),
       // the names the locked MCP file is built from
       "ownerCacheKeys": OsSandboxMcpHarden.ownerCacheKeys, "mcpJson": OsSandboxMcpHarden.jsonFormat, "mcpLauncher": OsSandboxMcpHarden.launcherText,

@@ -12,6 +12,7 @@ import {
 } from '@talos-app/protocol'
 import { useStore } from 'zustand'
 import { useTalos } from '../../lib/client.ts'
+import type { Said } from '../../lib/failure.ts'
 import { placeWords, useHost } from '../../lib/hostWords.ts'
 import { useWriteBlock } from '../settings/offline.ts'
 import { saveSessionOpts } from '../thread-sessions/OwnSession.tsx'
@@ -21,6 +22,7 @@ import { useAgentName } from '../threads/useThreads.ts'
 import { sdkMainControls } from './logic.ts'
 import { costNote, modelName, REREAD_NOTE, runningModelName, thinkingName } from './modelWords.ts'
 import { useSessionController } from './store.ts'
+import { effortBlock, modelBlock, supportedList } from './supported.ts'
 
 // One selected value for the whole group: the exact ID wins; a recognized alias only counts when no exact ID is offered.
 function currentModelValue(offered: readonly string[], state: SessionStateT): string | undefined {
@@ -29,7 +31,16 @@ function currentModelValue(offered: readonly string[], state: SessionStateT): st
   return offered.find((v) => v !== 'default' && id.includes(v))
 }
 
-export type Choice = { value: string; label: string; note?: string | undefined }
+export type Choice = {
+  value: string
+  label: string
+  note?: string | undefined
+  /** The installed Claude cannot run it: greyed out, and `note` says why. */
+  off?: boolean
+}
+/** A row, greyed out when there is a reason: the reason then stands in place of the row's own note. */
+const choice = (value: string, label: string, block: string | undefined, note?: string): Choice =>
+  block ? { value, label, note: block, off: true } : { value, label, note }
 export type ModelEffort = {
   /** The heading of the list of models: whose model a pick changes. */
   heading: string
@@ -47,7 +58,7 @@ export type ModelEffort = {
   /** Only what a choice costs or stops. */
   notes: string[]
   /** A refusal of a settings change. Main's answers show on the panel's own result line. */
-  error?: string | undefined
+  error?: Said | undefined
   /** Changes it, unless `value` is exactly what is in use: a tick alone does not say that. */
   pick(kind: 'model' | 'effort', value: string): Promise<void>
   /** Drops `error`. */
@@ -78,6 +89,7 @@ function useMainModelEffort(threadId: string): ModelEffort {
   const ctl = useSessionController()
   const state = useStore(ctl.store, (s) => s.state)
   const inventory = useStore(ctl.store, (s) => s.inventory)
+  const supported = useStore(ctl.store, (s) => supportedList(s))
   const phase = useStore(ctl.store, (s) => s.phase)
   const modOnline = useStore(ctl.store, (s) => s.modOnline)
   const busy = useStore(ctl.store, (s) => Object.keys(s.pending).length > 0)
@@ -98,13 +110,18 @@ function useMainModelEffort(threadId: string): ModelEffort {
     heading: `Model for all ${main}'s chats`,
     model: runningModelName(state, inventory),
     models: can('model')
-      ? models.map((value) => ({
-          value,
-          label: value === 'default' ? 'Default (recommended)' : modelName(value, inventory),
-          note: costNote(value) ?? inventory?.models.find((m) => m.value === value)?.note,
-        }))
+      ? models.map((value) =>
+          choice(
+            value,
+            value === 'default' ? 'Default (recommended)' : modelName(value, inventory),
+            modelBlock(value, supported),
+            costNote(value) ?? inventory?.models.find((m) => m.value === value)?.note,
+          ),
+        )
       : [],
-    efforts: can('effort') ? efforts.map((value) => ({ value, label: thinkingName(value) })) : [],
+    efforts: can('effort')
+      ? efforts.map((value) => choice(value, thinkingName(value), effortBlock(value, state?.model?.id, supported)))
+      : [],
     currentModel:
       state && (currentModelValue(models, state) ?? (state.model?.id === 'default' ? 'default' : undefined)),
     currentEffort: level,
@@ -131,7 +148,9 @@ function useOwnModelEffort(lead: string, threadId: string): ModelEffort | null {
   const config = useTalos((s) => s.config)
   const offered = useTalos((s) => s.config?.session_models ?? NO_MODELS)
   const view = useThreadSessionView(lead)
-  const running = useStore(useSessionController().store, (s) => s.threadStates[lead])
+  const { store } = useSessionController()
+  const running = useStore(store, (s) => s.threadStates[lead])
+  const supported = useStore(store, (s) => supportedList(s, lead))
   const off = useBlockedWords()
   const { busy, err, apply, setErr } = useThreadPatch()
   const thread = config?.threads.find((t) => t.id === lead)
@@ -145,16 +164,18 @@ function useOwnModelEffort(lead: string, threadId: string): ModelEffort | null {
   if (model !== 'inherit' && !values.includes(model)) values.push(model)
   const levels: string[] = [...DOCUMENTED_EFFORTS]
   if (effort && !levels.includes(effort)) levels.push(effort)
+  // the model the next start runs: the setting, and only without one what it runs now
+  const next = [model, eff.model].find((m) => m && m !== 'inherit') ?? running?.model?.id
   return {
     heading: 'Model',
     // what this agent says it runs, else what it was started with, else the setting
     model: runningModelName(running) ?? chosen(view.worker?.model) ?? chosen(eff.model),
     models: [
       { value: 'inherit', label: like },
-      ...values.map((value) => ({ value, label: modelName(value), note: costNote(value) })),
+      ...values.map((value) => choice(value, modelName(value), modelBlock(value, supported), costNote(value))),
     ],
     efforts: [
-      ...levels.map((value) => ({ value, label: thinkingName(value) })),
+      ...levels.map((value) => choice(value, thinkingName(value), effortBlock(value, next, supported))),
       { value: '', label: parent ? like : 'Default' },
     ],
     currentModel: model,

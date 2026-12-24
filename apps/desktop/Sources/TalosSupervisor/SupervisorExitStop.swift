@@ -66,7 +66,8 @@ extension Supervisor {
       cleanExits = (cleanExits + [now]).filter { now - $0 < timings.cleanExitWindow }
       guard cleanExits.count <= timings.cleanExitsPerHour else {
         audit(MainRestartContract.cleanExitLoop, ["exits": "\(cleanExits.count)"])
-        postToPhone { _ in CrashPost.cleanExitLoop(at: CrashPost.clockTime(Date())) }
+        let at = CrashPost.clockTime(Date())
+        postStopLine { _ in CrashPost.cleanExitLoop(at: at) }
         return beginCleanup(pgid: l.childPid, holders: holders, now: now, then: .stop(.cleanExitLoop, closeHost: false))
       }
       restartAfterCleanExit = true

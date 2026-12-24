@@ -43,10 +43,11 @@ install_run() {
   OUT="$(bash "$KC/install.sh" --agent-dir "$A" --no-chronos --no-load "$@" 2>&1)"; RC=$?
 }
 M() { [ -e "$A/.index/.rerank-wanted" ] && echo kept || echo gone; }
-probed() { grep -q -- "mem_rerank.py --probe $A --force" "$LOG/py.calls" 2>/dev/null && echo yes || echo no; }
+timing() { [ -e "$A/.index/.rerank-time-wanted" ] && echo later || echo never; }
+probed() { grep -q -- "mem_rerank.py --probe" "$LOG/py.calls" 2>/dev/null && echo yes || echo no; }
 
 install_run rc0 0 0 --with-memory-search --reranker-auto
-{ [ "$RC" = 0 ] && [ "$(M)" = gone ] && [ "$(probed)" = yes ]; } && ok "fetch rc 0: marker gone, the probe ran with --force, install exits 0" || no "rc 0 wrong (rc=$RC marker=$(M) probed=$(probed))" "$(printf '%s' "$OUT" | tail -5)"
+{ [ "$RC" = 0 ] && [ "$(M)" = gone ] && [ "$(probed)" = no ] && [ "$(timing)" = later ]; } && ok "fetch rc 0: marker gone, the speed test is left for the first session, install exits 0" || no "rc 0 wrong (rc=$RC marker=$(M) probed=$(probed) timing=$(timing))" "$(printf '%s' "$OUT" | tail -5)"
 
 install_run rc3 3 0 --with-memory-search --reranker-auto
 { [ "$RC" = 0 ] && [ "$(M)" = gone ] && [ "$(probed)" = no ]; } && ok "fetch rc 3 (skipped for memory): marker gone, no probe" || no "rc 3 wrong (rc=$RC marker=$(M) probed=$(probed))" "$(printf '%s' "$OUT" | tail -5)"

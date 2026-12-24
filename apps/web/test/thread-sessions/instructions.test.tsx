@@ -26,8 +26,8 @@ it('clears a thread’s saved AGENTS.md when the owner saves an empty editor', a
   renderWith(<Instructions thread={thread} />, client)
 
   const user = userEvent.setup()
-  await user.click(screen.getByRole('button', { name: 'Edit AGENTS.md' }))
-  const editor = (await screen.findByRole('textbox', { name: 'AGENTS.md' })) as HTMLTextAreaElement
+  await user.click(screen.getByRole('button', { name: 'Edit instructions' }))
+  const editor = (await screen.findByRole('textbox', { name: 'Instructions' })) as HTMLTextAreaElement
   expect(editor.value).toBe(original)
   await user.clear(editor)
   await user.click(screen.getByRole('button', { name: 'Save instructions' }))

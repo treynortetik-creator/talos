@@ -19,6 +19,7 @@ import { useTalos, useTalosClient } from '../../../lib/client.ts'
 import { Button } from '../../../ui/button.tsx'
 import { cn } from '../../../ui/cn.ts'
 import { useWorkersStatus } from '../../thread-sessions/store.ts'
+import { useAgentName } from '../../threads/useThreads.ts'
 import { bufferedSink } from './buffered.ts'
 import type { InputState } from './input.ts'
 import { PhoneTyping } from './PhoneTyping.tsx'
@@ -38,7 +39,8 @@ const isTouch = (): boolean => typeof matchMedia === 'function' && matchMedia('(
 function useTargets(): Target[] {
   const status = useWorkersStatus()
   const threads = useTalos((s) => s.threads)
-  return useMemo(() => terminalTargets(status, threads, TERM_WORDS.main), [status, threads])
+  const agent = useAgentName()
+  return useMemo(() => terminalTargets(status, threads, agent), [status, threads, agent])
 }
 
 /** Why the card cannot be used now, in words; null when it can. */
@@ -68,6 +70,7 @@ export function shellSizeFor(width: number, height: number): { cols: number; row
 export default function RemoteTerminalScreen() {
   const client = useTalosClient()
   const targets = useTargets()
+  const agent = useAgentName()
   const unavailable = useUnavailable()
   const typeUnavailable = useUnavailable('type')
   const shellUnavailable = useUnavailable('shell')
@@ -254,7 +257,7 @@ export default function RemoteTerminalScreen() {
   }
 
   const shell = view.phase === 'watching' ? view.tier === 'shell' : asked === 'shell'
-  const name = targets.find((t) => t.id === view.target)?.name ?? TERM_WORDS.main
+  const name = targets.find((t) => t.id === view.target)?.name ?? agent
   const left = view.phase === 'watching' ? timeLeft(secondsLeft(view, now)) : ''
   const typeView = view.phase === 'watching' ? view.tier !== 'view' : asked !== 'view'
   const status =

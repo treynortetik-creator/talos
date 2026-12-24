@@ -52,15 +52,16 @@ function cells(row: string): string[] {
     .map((c) => inline(c.trim()))
 }
 
-export function markdownToPlain(md: string): string {
+/** The plain lines of `md` before blank runs are closed up, each with the number of the line it came from (0 = the first). */
+export function plainLines(md: string): Array<{ text: string; line: number }> {
   const lines = md.replace(/\r\n?/g, '\n').split('\n')
-  const out: string[] = []
+  const out: Array<{ text: string; line: number }> = []
   let fence: { ch: string; len: number } | null = null
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] as string
     if (fence) {
       if (closesFence(fence, line)) fence = null
-      else out.push(line)
+      else out.push({ text: line, line: i })
       continue
     }
     const open = fenceLine(line)
@@ -70,11 +71,11 @@ export function markdownToPlain(md: string): string {
     }
     const next = lines[i + 1]
     if (line.includes('|') && next?.includes('|') && TABLE_SEP.test(next)) {
-      out.push(cells(line).join(' · '))
+      out.push({ text: cells(line).join(' · '), line: i })
       i++ // skip the separator row
       while (i + 1 < lines.length && (lines[i + 1] as string).includes('|') && (lines[i + 1] as string).trim()) {
         i++
-        out.push(cells(lines[i] as string).join(' · '))
+        out.push({ text: cells(lines[i] as string).join(' · '), line: i })
       }
       continue
     }
@@ -82,7 +83,14 @@ export function markdownToPlain(md: string): string {
     let l = line.replace(/^(\s*)#{1,6}\s+(.*?)(\s+#+)?\s*$/, '$1$2')
     l = l.replace(/^(\s*)(?:>\s?)+/, '$1')
     l = l.replace(/^(\s*)[-*+]\s+/, '$1- ')
-    out.push(inline(l))
+    out.push({ text: inline(l), line: i })
   }
-  return out.join('\n').replace(/\n{3,}/g, '\n\n')
+  return out
+}
+
+export function markdownToPlain(md: string): string {
+  return plainLines(md)
+    .map((l) => l.text)
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
 }

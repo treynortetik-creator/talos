@@ -11,11 +11,13 @@ final class TrustBannerViewTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 3_000_000)
     private var retried = 0
     private var removeTaps = 0
+    private var switchTaps = 0
 
     private func banner() -> TrustBannerView {
         retried = 0
         removeTaps = 0
-        let b = TrustBannerView(onRetry: { [unowned self] in retried += 1 }, onRemove: { [unowned self] in removeTaps += 1 })
+        switchTaps = 0
+        let b = TrustBannerView(onRetry: { [unowned self] in retried += 1 }, onSwitch: { [unowned self] in switchTaps += 1 }, onRemove: { [unowned self] in removeTaps += 1 })
         b.message.text = TrustWords.banner
         b.setDetails(TrustWords.details(lastVerified: now.addingTimeInterval(-3 * 3600), reason: .network, host: "mine.example.com", now: now))
         b.frame = CGRect(x: 0, y: 0, width: 390, height: 300)
@@ -44,7 +46,9 @@ final class TrustBannerViewTests: XCTestCase {
         XCTAssertTrue(text.contains(TrustWords.why(.network, host: "mine.example.com")), text)
         XCTAssertTrue(text.contains("mine.example.com"), "the server address")
         XCTAssertTrue(text.hasSuffix("Last confirmed 3 hours ago."), text)
-        XCTAssertEqual(visibleButtons(b), ["trust.details", "trust.remove", "trust.retry"])
+        XCTAssertEqual(visibleButtons(b), ["trust.details", "trust.remove", "trust.retry", "trust.switch"])
+        b.switchMac.sendActions(for: .primaryActionTriggered)
+        XCTAssertEqual(switchTaps, 1)
         b.details.sendActions(for: .primaryActionTriggered)
         XCTAssertFalse(b.detailsShown)
         XCTAssertTrue(b.detailsLabel.isHidden)
@@ -63,7 +67,7 @@ final class TrustBannerViewTests: XCTestCase {
         var removed = 0
         let alert = RemoveConfirm.alert { removed += 1 }
         XCTAssertEqual(alert.title, "Remove this Talos server?")
-        XCTAssertEqual(alert.message, "You'll need to pair this phone again.")
+        XCTAssertEqual(alert.message, "You'll need to pair this phone again. That Mac may still send this phone notifications until you remove the phone on that Mac.")
         XCTAssertEqual(alert.preferredStyle, .alert)
         XCTAssertEqual(alert.actions.map(\.title), ["Remove", "Cancel"])
         XCTAssertEqual(alert.actions.map(\.style), [.destructive, .cancel])

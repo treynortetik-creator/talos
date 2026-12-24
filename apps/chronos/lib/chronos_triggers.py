@@ -56,6 +56,8 @@ HOOK_BODY_MAX = 64 * 1024
 DEFAULT_INTERVAL_MIN = {"gmail": 10, "github": 10}
 TYPES = ("file", "gmail", "github", "webhook")
 GITHUB_EVENTS = ("pr", "issue", "release")
+GMAIL_PAGE = 10                    # the newest emails a check asks for
+GMAIL_LIMIT = 100                  # how many it asks for when all of those may be new, and on the first check
 GITHUB_NEWEST = 10                 # one check offers at most this many GitHub items, the newest
 GITHUB_MAX_PAGES = 5               # how far one issue check looks back through a list that is full of pull requests (100 a page)
 ID_RE = C.ID_RE
@@ -400,11 +402,12 @@ def gmail_command(cfg):
     return argv
 
 
-def eval_gmail(cfg, t, ts, now):
-    cmd = gmail_command(cfg) + [t["query"] + " newer_than:1d", "10"]
+def _gmail_page(cfg, t, limit, timeout):
+    """-> (the newest `limit` matches, newest first; how many older matches that leaves unread, None when there may be some but the adapter does not say)."""
+    cmd = gmail_command(cfg) + [t["query"] + " newer_than:1d", str(limit)]
     if t.get("body"):
         cmd.append("--body")
-    rc, out, err = _run(cmd, 90)
+    rc, out, err = _run(cmd, timeout)
     try:
         data = json.loads(out)
     except ValueError:
@@ -414,12 +417,43 @@ def eval_gmail(cfg, t, ts, now):
     if not isinstance(data["emails"], list):
         raise TriggerError("the Gmail adapter reply's `emails` is not a list: %s" % one_line(out, 120))
     emails = [e for e in data["emails"] if isinstance(e, dict) and e.get("id")]
+    if isinstance(data.get("total"), int):
+        return emails, max(0, data["total"] - len(emails))
+    return emails, None if len(data["emails"]) >= limit else 0
+
+
+def eval_gmail(cfg, t, ts, now):
+    """New mail since the last check, oldest first. When the newest GMAIL_PAGE do not reach back to a known email it reads GMAIL_LIMIT, and new mail
+    it still has to leave out is told to the owner through info["notice"]."""
     seen = ts.get("seen")
     ts2 = dict(ts)
     keep = {k: v for k, v in (seen or {}).items() if now - float(v) < 3 * 86400}
+    # known: seen, or waiting for the hourly limit
+    known = set(keep) | {str(p.get("id")) for p in (ts.get("pending") or {}).values() if isinstance(p, dict)}
+    end, error, notice, below = time.monotonic() + 90, None, None, []      # 90 s for both reads: the whole trigger pass is stopped after 150 s
+    emails, left = _gmail_page(cfg, t, GMAIL_PAGE, 90)
+    if left != 0 and emails and str(emails[-1]["id"]) not in known:
+        first = {str(e["id"]) for e in emails}
+        try:
+            emails, left = _gmail_page(cfg, t, GMAIL_LIMIT, max(1, int(end - time.monotonic())))
+        except TriggerError as e:
+            error = "could not read past the newest %d emails: %s" % (GMAIL_PAGE, e)
+        ids = [str(e["id"]) for e in emails]
+        last = max((i for i, mid in enumerate(ids) if mid in known), default=None)
+        if last is not None:
+            # below the oldest known email is mail from before the first check or the last update, as far as anyone can tell: never run it
+            below = [mid for mid in ids[last + 1:] if mid not in first]
+            emails = [e for e in emails if str(e["id"]) not in below]
+            left = 0
+        if left is None:
+            notice = "Many emails came in at once. This job may have skipped some older ones: please look for them in Gmail."
+        elif left or below:
+            n = left or len(below)
+            notice = "Many emails came in at once. This job skipped up to %d older one%s: please look in Gmail." % (n, "" if n == 1 else "s")
     if seen is None:
         ts2["seen"] = {str(e["id"]): now for e in emails}
-        return [], ts2, {"baseline": True, "count": len(emails)}
+        return [], ts2, {"baseline": True, "count": len(emails), "error": error}
+    keep.update((mid, now) for mid in below)
     events, skipped = [], 0
     for e in emails:
         mid = str(e["id"])
@@ -435,9 +469,9 @@ def eval_gmail(cfg, t, ts, now):
                  ("attachments", ", ".join(map(str, e.get("attachmentNames") or [])))]
         if t.get("body") and e.get("body"):
             lines.append(("body", "\n" + str(e.get("body"))))
-        events.append(_ev("gmail", mid, "email from %s: %s" % (one_line(e.get("from"), 40), subj), lines, ("seen", mid, now)))
+        events.insert(0, _ev("gmail", mid, "email from %s: %s" % (one_line(e.get("from"), 40), subj), lines, ("seen", mid, now)))
     ts2["seen"] = keep
-    return events, ts2, {"baseline": False, "count": len(emails), "skipped_chronos": skipped}
+    return events, ts2, {"baseline": False, "count": len(emails), "skipped_chronos": skipped, "notice": notice, "error": error}
 
 
 def _gh(cfg):
@@ -773,6 +807,8 @@ def tick(cfg, dry=False):
                         _log("TRIGGERS %s %s: error: %s" % (jid, t["type"], e))
                         dirty = True
                         continue
+                    if info.get("notice"):
+                        notices.append(info["notice"])
                     if was_held and t["type"] == "file":
                         events, total = cap_file_backlog(events, ts2)
                         if total:

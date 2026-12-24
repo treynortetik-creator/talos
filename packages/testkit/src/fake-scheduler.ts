@@ -781,7 +781,7 @@ export class FakeScheduler implements SchedulerAdapter {
       add(
         'session_runner_conflict',
         'error',
-        "Chronos's own session timers are still on, so Talos won't run jobs (to avoid running them twice).",
+        "Another timer on your computer still runs your jobs, so Talos doesn't, to avoid running them twice.",
         'At the Mac run `talos-app schedules adopt`, then restart your session.',
       )
     if (this.pausedAll) add('paused_all', 'warn', 'Scheduler paused. Nothing runs on its own.', null)

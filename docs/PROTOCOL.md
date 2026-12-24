@@ -265,7 +265,8 @@ Code: `packages/protocol/src/act-device.ts` and `push-rich.ts`; vectors `package
   back by quiet is retried until the card expires. A card whose expiry falls inside the quiet window is reminded shortly BEFORE
   the window starts instead (the hour before its expiry would be quiet). The web push carries `renotify` (the reminder shares
   its card's tag; without it the browser would replace the unseen first banner silently). The "already reminded" flag is `core_state.card_reminded:<card id>`, so a
-  relay restart repeats nothing. Sent by `core/card-reminder.ts`, not by the hub.
+  relay restart repeats nothing. Every service, or every phone, refusing it is retried after 1, 2, 4 and 8 minutes, then every 10 minutes until the
+  card is over. Sent by `core/card-reminder.ts`, not by the hub.
 - **`session_waiting`.** A thread's session, or Main's own (`workers.status` `main_needs_you`, from the Mac app's
   `main-restart-check.json` while it is fresh; its push opens the default thread; the
   Mac writes `resets_at` for Main's usage limit too, SDK Main's included, so it gets the same soon-reset skip and shorter life; a sign-in Claude refuses while SDK Main runs is one too), that
@@ -288,15 +289,16 @@ Code: `packages/protocol/src/act-device.ts` and `push-rich.ts`; vectors `package
   Counts only, never a name or text (`PushIntent.replies` and `.cards` are numbers). A thread set to off is not counted, the
   master switch off sends nothing, a card decided in the meantime is not "waiting", and nothing to report sends nothing.
   Webhook events are not counted here: the hooks digest (`overnight`) owns those, and schedule failures are held by the health
-  watch. Sent by `core/quiet-summary.ts`.
+  watch. Every service, or every phone, refusing it is retried after 1, 2, 4 and 8 minutes, then hourly while something in it is
+  still unread or open; the counts are taken again each time, and its one tag keeps it one alert. Sent by `core/quiet-summary.ts`.
 - **App badge.** `badgeCount()` (`push.ts`) is the one number: open cards, plus threads that wait on the owner without a card,
   plus unread. Unread leaves out archived threads and threads set to off; an open card is always counted. A waiting thread is
   one the bell lists (`threadsWaitingWithoutCard()`, `waiting-threads.ts`): the agent marked it `needs_you`, or its
   session waits in `workers.status` while the Mac is connected and its supervisor reports (a drop under `MAC_AWAY_GRACE_MS`, 30 s,
   changes nothing; the bridge sends the status first at each `ready`, before its held frames). It counts 1, whatever its notify
   setting, its unread is not added while it waits, and a thread with an open card is counted by the card. Archived and system
-  threads are left out. So the icon is the number of waiting cards and threads plus the unread outside those waiting threads. Snoozes in the bell
-  stay on that device, where the relay cannot see them: the icon still counts a snoozed card or thread, in the app and in the
+  threads are left out. So the icon is the number of waiting cards and threads plus the unread outside those waiting threads. Snoozes of threads
+  and cards are in the owner's config (`snoozed`), and this number does not read them: the icon still counts a snoozed card or thread, in the app and in the
   push alike. Main's own wait (`main_needs_you`) counts 1 on the thread Main answers in (`mainWaitThreadId()`), as the bell's line does, unless a card for that same prompt is open. The relay puts it in every push; the phone and the web app compute it from the same function between
   pushes. The Mac app's own badge is separate and unchanged.
 
@@ -550,9 +552,11 @@ The relay lists `secret-card/1` in `ready.features` to a reader that lists `feat
 - `secret.give` (owner-signed, an ephemeral read like `thread.trace.request`): `request_id, card_id, name, agent, pub, sealed`. `sealed = {v:1, epk, iv, ct}`: ECDH P-256 with a one-time page key, HKDF-SHA256 (info `talos-secret/v1 aes-256-gcm`), AES-256-GCM with AAD `talos-secret/v1|card_id|name|agent`. The signature covers every field. The relay forwards it live to the Mac and stores nothing; offline gives `mac_offline` and nothing is queued. The Mac refuses a frame whose card id, name, agent or `pub` differs from what it sent, one it cannot open, or a used frame id.
 - `secret.result`: `request_id, card_id, state: saved|refused, text`. Words only, never the value.
 - `secret.keys` (owner-signed read): `op: list|prepare|delete`, with `agent_key` and `name` for the last two. `secret.keys_result`: `ok, text?, keys?` (name, agent, label, reason, date, file: never a value) or `prepared` (a new `card_id` and `pub` for a replacement field with no card).
+- `secret.keys` with `op: new`, `thread_id` and `label` (at most 40 characters): a one-time field, five minutes, for a key the owner pasted into the message box and no agent asked for. The answer is `prepared`, and the value follows in an ordinary `secret.give`. The Mac chooses the agent (the thread's own, else Main), the real name (from the label: "OpenAI key" is `OPENAI_KEY`) and the file. It refuses a name or label that is already used, when the field is made and again before the write, so this never replaces a key; also a label that is itself a key, an archived or unknown thread, and the thread that takes jobs from other installs. A page offers it only when the relay lists `secret-new/1` and the Mac's `workers.status` says `save_key: true`: an older one of either refuses the frame.
 - The card ends with the ordinary `card.update` frames: `resolved`, then `done` or `failed` with a result text; `expired` with reason `restarted` when the Mac restarted.
 - A value may have line breaks inside (a key block). The page keeps the pasted text exactly and the Mac drops only one final line end; a value over 8192 bytes is refused on the page in words, never cut. An answer for a field that is not open says "This field is no longer open, so nothing was saved."; the restart words are used only for a card the Mac ended at its own start.
 - A tool call from a thread with its own agent goes over the hub (`rpc` `request_secret`); the thread, the agent and the folder are the ones the connection proved, never the call's. When a card ends after the call stopped waiting, the agent hears it as a note from Talos (a `wake` with `trust=agent`) and the next call reads it once.
+- `request_secret` with `saved: true` and only `name` (the label) raises no card: it answers how to use a key already saved for that agent, or `not found`. The owner's message carries only the label.
 - Tool answers to the agent: `saved as NAME. Use it only like this: NAME="$(cat '<path>')" your-command. ...`, `declined`, `expired`, `failed: ...`, `still waiting ...` (ask again with the same name), or `not available: update the app or relay` (the agent must not ask for the value in the chat then).
 
 ## Errors and close codes
@@ -630,7 +634,7 @@ agent setting. The bridge does not answer a later call on a stored entry: the su
 string (`alwaysToolRuleString`: `Tool(content)`) into `permissions.allow` of the settings file of the session of its scope, at that
 session's next start, and Claude Code's own engine decides what it covers. `always_scope` is `main` only when the hub socket's peer
 pid proves the request is from below Main's Claude Code. The app
-offers the button only to a bridge that says `always-allow-tools/1`. See [SECURITY.md](SECURITY.md), "No step-up, and Always allow".
+offers the button only to a bridge that says `always-allow-tools/1`. See [SECURITY.md](SECURITY.md), "Trust mode, 'Always allow' and the settings lock".
 
 ## Config patches: when a save counts
 

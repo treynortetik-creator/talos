@@ -186,7 +186,8 @@ export const SHELL_FEATURE_CONTROLS_VIEW = 'controls-view'
 export const CONTROLS_VIEW_MAX = 400
 /**
  * Where the buttons, switches, links and fields now on screen are, in page pixels, so the desktop companion stands clear of all of
- * them. Geometry only, like `modal_view`: not what any of them is called or does. An empty list: none on screen.
+ * them, and after those the words of the conversation on screen. Geometry only, like `modal_view`: not what any of them is called, says or does.
+ * An empty list: none on screen.
  */
 export const NativeControlsView = msg('controls_view', {
   rects: z

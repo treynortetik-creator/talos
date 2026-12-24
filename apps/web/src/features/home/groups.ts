@@ -8,7 +8,7 @@ import { freshStatus, STALE_STATUS_MS } from '../../lib/threadStatus.ts'
 import { awaitsOwner, isAltered } from '../cards/logic.ts'
 import { type MainWait, mainWaitThread } from '../thread-sessions/mainWait.ts'
 import { sessionWords } from '../thread-sessions/words.ts'
-import { isSnoozed } from './snooze.ts'
+import { cardBackAt, isSnoozed } from './snooze.ts'
 
 export type HomeRow =
   | { kind: 'card'; id: string; card: CardT; thread: ThreadT | undefined; at: string }
@@ -64,6 +64,7 @@ export function buildHome(
 ): HomeModel {
   const thread = (id: string) => s.threads.find((t) => t.id === id)
   const snoozed = (id: string) => isSnoozed(o.localSnoozed, o.nowMs, id)
+  const cardSnoozed = (c: CardT) => cardBackAt(o.localSnoozed, c, o.nowMs, o.cardNowMs ?? o.nowMs) !== undefined
   // working/queued only count while fresh; an old row reads as idle here (D17)
   const statusOf = (id: string) => freshStatus(ownValue(s.statuses, id), o.nowMs)
   const stateOf = (id: string): ThreadStatusT['state'] | undefined => statusOf(id)?.state
@@ -74,7 +75,7 @@ export function buildHome(
     .map((card) => ({ kind: 'card', id: card.id, card, thread: thread(card.thread_id), at: card.created_at }))
 
   const pending = s.cards
-    .filter((c) => awaitsOwner(c, o.cardNowMs ?? o.nowMs) && !snoozed(c.id))
+    .filter((c) => awaitsOwner(c, o.cardNowMs ?? o.nowMs) && !cardSnoozed(c))
     .sort((a, b) => Date.parse(a.expires_at) - Date.parse(b.expires_at))
   const needs: HomeRow[] = pending.map((card) => ({
     kind: 'card',
@@ -240,7 +241,7 @@ export function buildHome(
       .filter((i) => i.state === 'snoozed')
       .map((item): HomeRow => ({ kind: 'snoozed', id: item.id, item, at: item.snooze_until ?? item.ts })),
     ...s.cards
-      .filter((c) => awaitsOwner(c, o.cardNowMs ?? o.nowMs) && snoozed(c.id))
+      .filter((c) => awaitsOwner(c, o.cardNowMs ?? o.nowMs) && cardSnoozed(c))
       .map(
         (card): HomeRow => ({ kind: 'card', id: card.id, card, thread: thread(card.thread_id), at: card.created_at }),
       ),

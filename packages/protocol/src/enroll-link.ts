@@ -1,4 +1,4 @@
-// The setup link `https://<relay>/enroll#<code>[&fp=<bridge key fingerprint>]`. Everything is in the fragment, so no server
+// The setup link `https://<relay>/enroll#<code>[&fp=<bridge key fingerprint>[&name=<the Mac's name, percent-encoded>]]`. Everything is in the fragment, so no server
 // sees it; the code stays first and bare. `fp` is public (see bridgeKeyFingerprint): the phone pins the bridge key by it.
 import { normalizeEnrollCode } from './enroll.ts'
 
@@ -93,7 +93,29 @@ export function parseEnrollLink(input: string): EnrollLink {
     : { ok: true, origin, code: frag.code, fp: frag.fp }
 }
 
-export function formatEnrollLink(relayUrl: string, code: string, fp?: string): string {
+/**
+ * The Mac's name for the phone's list, as the link carries it: one line of printable characters, at most 40 (control, format
+ * and direction-changing characters, every kind of space and half an emoji (a name cut in the middle of one, which cannot be
+ * percent-encoded) become one space), or '' when nothing is left. The phone cleans it again; the name is only ever shown as text.
+ */
+export function cleanMacName(raw: string): string {
+  const kept = raw.replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Z}]+/gu, ' ').trim()
+  const cp = [...kept]
+  return cp.length > 40 ? `${cp.slice(0, 39).join('')}…` : kept
+}
+
+/** The Mac's name as the link carries it: cleaned, then percent-encoded; '' when nothing is left. */
+export function encodedMacName(name: string): string {
+  const clean = cleanMacName(name)
+  return clean ? encodeURIComponent(clean) : ''
+}
+
+/**
+ * `name=` goes last and percent-encoded (the only part that is), and only with the fingerprint: it is for the phone app, which
+ * takes no link without `fp`. Both parsers skip it as an unknown part, so an older app or the web pairs as before.
+ */
+export function formatEnrollLink(relayUrl: string, code: string, fp?: string, name?: string): string {
   if (fp !== undefined && !ENROLL_FP.test(fp)) throw new Error('invalid bridge key fingerprint')
-  return `${relayUrl}/enroll#${code}${fp !== undefined ? `&fp=${fp}` : ''}`
+  const encoded = fp !== undefined && name !== undefined ? encodedMacName(name) : ''
+  return `${relayUrl}/enroll#${code}${fp !== undefined ? `&fp=${fp}` : ''}${encoded ? `&name=${encoded}` : ''}`
 }

@@ -61,6 +61,8 @@ describe('age, restarts and states', () => {
     debt.abandon('main')
     expect(debt.owed('main')).toEqual([])
     expect(debt.owed('boats')).toHaveLength(1)
+    expect(debt.settle('general', new Set(['m_1']))).toBe(1) // the resumed session answers it all the same
+    expect(debt.get('m_1')?.state).toBe('answered')
   })
 })
 

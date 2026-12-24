@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Publishes a signed Mac release on the public repo's GitHub Releases, where the app's updater finds it: the notarized zip and its .sha256,
-# latest.json and latest.json.sig, and the disk image new users open, with its .sha256 (release-app.sh, then release-sign-manifest.sh). Run by hand, as the owner, on the "release" word.
+# latest.json and latest.json.sig, and the disk image new users open, with its .sha256 (release-app.sh, then release-sign-manifest.sh). The
+# same image goes up a second time as Talos.dmg, the one name every release has: README's Download button is releases/latest/download/Talos.dmg. Run by hand, as the owner, on the "release" word.
 #   release-publish.sh <tag> [--dry-run] [--rc] [--dir DIR] [--repo OWNER/NAME] [--ci-repo OWNER/NAME] [--summary-file FILE]
 #     <tag>           the release's tag; it must already be on the public repo, at the public snapshot of the commit the app
 #                     was built from
 #     --dry-run       every check and the notes, then stop before anything is created or uploaded
 #     --rc            a release candidate: the same files and every check, but the release is made as a prerelease, not the latest
 #                     (`--prerelease --latest=false`, titled "(release candidate)"), so the update feed (releases/latest/download/latest.json)
-#                     stays on the old version until the release is promoted (gh release edit --prerelease=false --latest). No flag
+#                     stays on the old version until the release is promoted (scripts/release-cut.sh promote, which also drops that word from the title). No flag
 #                     skips a check, the CI-status read (check 4) included.
 #     --dir           release-app.sh's --out folder (default: apps/desktop/.build/release)
 #     --repo          the public repo (default: treynortetik-creator/talos)
@@ -112,6 +113,7 @@ DMG_SHA="$(shasum -a 256 "$DIR/$DMGNAME" | awk '{print $1}')"
 DMG_BUILT="$(node -e 'const m=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write(`${m.dmg} ${m.dmg_sha256}`)' "${BUILT[0]}")"
 [ "$DMG_BUILT" = "$DMGNAME $DMG_SHA" ] && [ "$(awk '{print $1; exit}' "$DIR/$DMGNAME.sha256")" = "$DMG_SHA" ] \
   || fail "the disk image, its .sha256 and the build's manifest disagree (run release-app.sh again)"
+STABLE_DMG=Talos.dmg  # README's download link names it: never rename it
 
 # 4. The five local-ci statuses on that private commit, newest first per context.
 ROWS="$(gh api --paginate "repos/$CIREPO/commits/$SRC/statuses?per_page=100" --jq '.[] | [.context, .state, .description] | @tsv' </dev/null 2>/dev/null)" \
@@ -178,7 +180,7 @@ fi
   printf 'Talos %s for Mac\n\n' "$VERSION"
   printf 'Released %s.\n\n' "$(date -u +%Y-%m-%d)"
   [ -z "$TEXT" ] || printf '%s\n\n' "$TEXT"
-  printf 'New to Talos? Open %s and drag Talos onto Applications, then open it from there.\n\n' "$DMGNAME"
+  printf 'New to Talos? Download %s, open it and drag Talos onto Applications, then open it from there.\n\n' "$STABLE_DMG"
   printf 'A signed and notarized build of the Talos Mac app. Installed copies with automatic updates on pick it up by themselves; each one checks this release against a key built into the app before it installs it.\n'
 } > "$NOTES_DIR/release-notes.md"
 CHECK_ALL_FILES=1 bash "$ROOT/scripts/check-no-personal.sh" "$NOTES_DIR" >/dev/null 2>&1 || fail "the release notes did not pass the personal-data check"
@@ -200,9 +202,13 @@ if [ -n "$STAMP" ]; then
   [ -f "$SRC.sha256" ] && SRC_ASSETS+=("$SRC.sha256") || SRC_ASSETS+=("$NOTES_DIR/$(basename "$SRC").sha256")
 fi
 
+# The same image under the name that never changes, and really the same bytes.
+cp "$DIR/$DMGNAME" "$NOTES_DIR/$STABLE_DMG" && [ "$(shasum -a 256 "$NOTES_DIR/$STABLE_DMG" | awk '{print $1}')" = "$DMG_SHA" ] \
+  || fail "could not make $STABLE_DMG, the copy of $DMGNAME the download link opens"
+
 if [ "$DRY" = 1 ]; then echo "release $VERSION: dry run ok$NOHIGH"; exit 0; fi
 gh release view "$TAG" --repo "$PUB" >/dev/null 2>&1 </dev/null && fail "a release for $TAG already exists on $PUB; it is never changed in place"
-ASSETS=("$DIR/$ZIPNAME" "$DIR/$ZIPNAME.sha256" "$DIR/$DMGNAME" "$DIR/$DMGNAME.sha256" "$DIR/latest.json" "$DIR/latest.json.sig")
+ASSETS=("$DIR/$ZIPNAME" "$DIR/$ZIPNAME.sha256" "$DIR/$DMGNAME" "$DIR/$DMGNAME.sha256" "$NOTES_DIR/$STABLE_DMG" "$DIR/latest.json" "$DIR/latest.json.sig")
 KIND=(--title "Talos $VERSION")
 [ "$RC" = 0 ] || KIND=(--prerelease --latest=false --title "Talos $VERSION (release candidate)")
 gh release create "$TAG" --repo "$PUB" --verify-tag "${KIND[@]}" --notes-file "$NOTES_DIR/release-notes.md" \

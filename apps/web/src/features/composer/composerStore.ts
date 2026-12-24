@@ -251,6 +251,8 @@ export const composerResets = (): number => resets
 /** A session end: nothing the previous owner put in a box (words, files, quotes) outlives the session. */
 export const resetComposer = () => {
   resets++
+  for (const ctl of aborts.values()) ctl.abort() // an upload still running stops, and is not sent again by itself
+  aborts.clear()
   forgetHeld()
   editVer.clear()
   seenDraft.clear()

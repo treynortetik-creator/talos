@@ -59,6 +59,7 @@ import { fileKeyStore, ModLink } from './mod/link.ts'
 import { type Notification, systemNotification } from './notify.ts'
 import { nyxHook } from './nyx-signin.ts'
 import { tellAgentOfDrop } from './outbox-drop.ts'
+import { clientAfterRemovals, httpAfterRemovals } from './owed-removals.ts'
 import { withPaneRun } from './pane-run.ts'
 import { notePeers } from './peer/service.ts'
 import { PermissionRelay, type VerdictSender } from './permission/relay.ts'
@@ -68,9 +69,8 @@ import { watchBridgeLoop } from './problems/loop-stall.ts'
 import { ProblemService } from './problems/service.ts'
 import { noteRelay } from './relay/auto.ts'
 import { RelayWatch } from './relay-changed.ts'
-import { type ReadyFrame, RelayClient } from './relay-client.ts'
+import type { ReadyFrame, RelayClient } from './relay-client.ts'
 import { relayFeaturesMemo } from './relay-features-memo.ts'
-import { RelayHttp } from './relay-http.ts'
 import { RelayReachability } from './relay-reachability.ts'
 import { relaySeqMemo } from './relay-seq-memo.ts'
 import { RelaySilence } from './relay-silence.ts'
@@ -123,7 +123,7 @@ const RESULT_WRITE_CAP_MS = 1000
 
 export const POLL_MS = 10_000
 export const RELAY_RESTART_NOTICE =
-  'Tool prompts as cards turns on after you restart the session. Choose Restart my agent in the Talos menu bar, or quit and restart Claude Code in your terminal.'
+  '"Show questions as cards" starts after your agent restarts. On your Mac, click the Talos icon at the top of the screen and choose Restart my agent. If you started your agent another way, restart it that way.'
 
 export class Bridge {
   readonly ctx: BridgeContext
@@ -220,7 +220,7 @@ export class Bridge {
       if (!this.keyRef) throw new Error(`no bridge key at ${p.bridgeKey}; run: talos-app init --relay-url <url>`)
       return this.keyRef
     }
-    const http = new RelayHttp(env.relayUrl ?? '', getKey, opts.fetchFn, undefined, (m, f) => this.log.warn(m, f))
+    const http = httpAfterRemovals(env.relayUrl ?? '', getKey, opts.fetchFn, this.log, () => [this.ctx, client])
     const macWorkers = new WorkersReader(p.home)
     // what the Mac's supervisor says it can do, while its heartbeat is fresh (workers.json)
     const config = new ConfigFile(p.configJson, {
@@ -258,7 +258,7 @@ export class Bridge {
       }
       transport = new LiveTransport(wire, store, http, this.clock, this.log, (row) => tellAgentOfDrop(this.ctx, row))
     } else {
-      transport = opts.keyless ? new BridgeTransport(p.hubSock, proofOpts(env)) : new HttpTransport(http)
+      transport = opts.keyless ? new BridgeTransport(p.hubSock, proofOpts(env)) : new HttpTransport(http, store)
     }
 
     // every session's plan-usage reading; main's state goes to the app with the newest per kind (router/usage-pool.ts)
@@ -404,7 +404,7 @@ export class Bridge {
         timezone: () => config.config.timezone,
         bridgeVersion: BRIDGE_VERSION,
         userHome: homedir(),
-        notice: (text) => postSystemNotice(this.ctx, text, { thread: inboxRef(this.ctx) }),
+        notice: (text, agentText) => postSystemNotice(this.ctx, text, { thread: inboxRef(this.ctx), agentText }),
         fetchScreenshot: (ref) => this.ctx.media.download(ref),
         wake: bugReportWake(this.ctx, this.clock),
       })
@@ -426,7 +426,7 @@ export class Bridge {
         ...opts.inbound,
       })
       const reach = new RelayReachability(env.relayUrl as string, () => ({ client, status: this.statusWriter }))
-      client = new RelayClient({
+      client = clientAfterRemovals(this.ctx, http, {
         relayUrl: env.relayUrl as string,
         loadKeys: () => this.loadKeyCandidates(),
         client: { name: BRIDGE_CLIENT_NAME, version: BRIDGE_VERSION.slice(0, 40) },
@@ -689,6 +689,8 @@ export class Bridge {
     this.router?.resendStatus()
     // before anything held: a held reply sends a push, and its icon number counts the threads that wait on the owner (#2161)
     this.sendWorkersStatus()
+    // waiting cards before the outbox: an update queued for a card the relay has lost must find the card there again
+    ;(ctx.transport as LiveTransport).resendWaitingCards()
     // resend what the relay never acked first, so the fresh config.sync below is not sent twice
     ;(ctx.transport as LiveTransport).flushOutbox()
     ;(ctx.transport as LiveTransport).flushSeen()

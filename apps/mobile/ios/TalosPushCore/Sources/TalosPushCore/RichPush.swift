@@ -176,10 +176,11 @@ public enum RichPush {
     /// accept. Without a `keyId` the buttons carry neither, and a press refuses them.
     public static func deliver(
         _ inbound: Delivery, opened: RichContent?, keyId: String? = nil, sealKey: P256.KeyAgreement.PrivateKey? = nil,
-        activeKeyId: String? = nil, actCert: Bool = false
+        activeKeyId: String? = nil, actCert: Bool = false, macName: String? = nil
     ) -> Delivery {
         var out = inbound
         out.userInfo.removeValue(forKey: richKey)
+        out.userInfo.removeValue(forKey: PushCore.fromKey)
         if signingCategories.contains(out.category) { out.category = "" }
         if var talos = out.userInfo["talos"] as? [String: Any] {
             talos.removeValue(forKey: "enc")
@@ -187,17 +188,21 @@ public enum RichPush {
         }
         guard let content = opened else { return out }
         // Everything displayed comes from the seal or is fixed here, so `shown` covers all of it.
-        out.title = noticeTitle
+        // With more than one Mac the phone puts that Mac's name here itself: it never goes through Apple or the server.
+        out.title = macName ?? noticeTitle
         out.subtitle = content.subtitle ?? ""
         out.body = content.body
         // Marks this notification as holding opened words, so sign-out and "fixed phrase only" can take it off the screen.
         out.userInfo[PushCore.textMarkerKey] = PushCore.textMarkerValue
+        // Names the pairing whose key opened it, so a tap, "on screen now" and "read" never cross from one Mac to another.
+        if let keyId { out.userInfo[PushCore.fromKey] = keyId }
         if let keyId, keyId != activeKeyId || sealKey == nil { return out }
         if let category = category(for: content, actCert: actCert) {
             out.category = category
             // What the app needs to act on a button press, taken from inside the seal: where a Reply goes, which card an
             // Approve is for and the hash of the words shown. The sealed bytes are dropped.
-            var rich: [String: String] = ["shown": shownHash(out.body, subtitle: out.subtitle, title: out.title)]
+            // the hash always covers the fixed "Talos" (the relay, the bridge and the page hash that), whatever Mac name the phone shows
+            var rich: [String: String] = ["shown": shownHash(out.body, subtitle: out.subtitle, title: noticeTitle)]
             if let t = content.threadId { rich["t"] = t }
             if let id = content.cardId { rich["c"] = id }
             if let h = content.payloadHash { rich["h"] = h }
@@ -411,6 +416,15 @@ public enum RichPush {
             self.subtitle = subtitle
             self.body = body
         }
+    }
+
+    /// What a button press hashes for the notification on the screen. Its title must be the fixed "Talos" or this phone's own name for the
+    /// pairing named in `talos_from` (`ownName`): then it is hashed as "Talos", the same as the relay, the bridge and the page do. Any
+    /// other title is kept as it is, so the hash does not match and the Approve is refused.
+    public static func displayed(title: String, subtitle: String, body: String, userInfo: [AnyHashable: Any], ownName: (String) -> String?) -> Shown {
+        var ours = title == noticeTitle
+        if !ours, let keyId = userInfo[PushCore.fromKey] as? String, let name = ownName(keyId) { ours = title == name }
+        return Shown(title: ours ? noticeTitle : title, subtitle: subtitle, body: body)
     }
 
     /// The action a button press asks for, from what the extension put in `userInfo["talos_rich"]` and the typed text.

@@ -3,16 +3,12 @@
 // folds into the Settings row. It opens on a mouse hover, on keyboard focus and on a touch tap; it closes on mouse-leave
 // (after a short grace), Escape and a pick; the arrow keys walk it; and the folded row keeps a dot for Schedules. Inbox
 // is not in it: it stands with the threads.
-import { act, cleanup, screen, within } from '@testing-library/react'
+import { cleanup, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Sidebar } from '../../src/features/threads/Nav.tsx'
 import { renderWith, setup } from '../cards/helpers.tsx'
 import { health, snap } from '../schedules/variants.ts'
-
-// past any hover grace the menu may use
-const PAST_GRACE = 1000
-const pastGrace = () => act(() => void vi.advanceTimersByTime(PAST_GRACE))
 
 beforeEach(() => {
   localStorage.clear()
@@ -64,23 +60,6 @@ describe('the folded utility group', () => {
     expect(names()).toContain('Report a bug')
   })
 
-  it('closes after the grace when the pointer leaves, but not when it moves into the menu', async () => {
-    const u = user()
-    render()
-    await u.hover(trigger())
-    await u.hover(screen.getByRole('menuitem', { name: 'Nyx' }))
-    await pastGrace()
-    expect(menu()).not.toBeNull()
-    await u.unhover(screen.getByRole('menuitem', { name: 'Nyx' }))
-    // still inside the grace: a pointer that wobbles out and back keeps it
-    await u.hover(screen.getByRole('menuitem', { name: 'Nyx' }))
-    await pastGrace()
-    expect(menu()).not.toBeNull()
-    await u.unhover(screen.getByRole('menuitem', { name: 'Nyx' }))
-    await pastGrace()
-    expect(menu()).toBeNull()
-  })
-
   it('opens when keyboard focus reaches the row, and Escape closes it and puts focus back on the row', async () => {
     const u = user()
     render()
@@ -93,25 +72,6 @@ describe('the folded utility group', () => {
     expect(document.activeElement).toBe(trigger())
     // focus returning to the row must not open it again
     expect(trigger().getAttribute('aria-expanded')).toBe('false')
-  })
-
-  it('walks the items with the arrow keys, wrapping, and Home and End', async () => {
-    const u = user()
-    render()
-    trigger().focus()
-    await u.keyboard('{ArrowUp}')
-    const items = screen.getAllByRole('menuitem')
-    expect(document.activeElement).toBe(items.at(-1))
-    await u.keyboard('{ArrowDown}')
-    expect(document.activeElement).toBe(items[0])
-    await u.keyboard('{ArrowUp}')
-    expect(document.activeElement).toBe(items.at(-1))
-    await u.keyboard('{Home}')
-    expect(document.activeElement).toBe(items[0])
-    await u.keyboard('{End}')
-    expect(document.activeElement).toBe(items.at(-1))
-    await u.keyboard('{ArrowDown}{ArrowDown}')
-    expect(document.activeElement).toBe(items[1])
   })
 
   it('a pick navigates and closes the menu', async () => {

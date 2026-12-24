@@ -82,8 +82,9 @@ export function bunLoginPty(claude: string, env: Record<string, string>): LoginP
   if (!claude.startsWith('/')) throw new Error('claude is not an absolute path')
   let buf = ''
   const dec = new TextDecoder()
+  // nobody pressed anything: the CLI is told its browser is `true`, so no sign-in page opens here (the link goes to the phone)
   const proc: Subprocess = Bun.spawn([claude, 'auth', 'login'], {
-    env: { TERM: 'xterm-256color', ...env },
+    env: { TERM: 'xterm-256color', ...env, BROWSER: '/usr/bin/true' },
     cwd: env.HOME ?? '/',
     terminal: {
       cols: 600,

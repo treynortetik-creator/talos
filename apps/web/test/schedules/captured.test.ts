@@ -1,12 +1,10 @@
 // WP-S3 acceptance re-run with the REAL bridge's captures (WP-S1) in place of S0's fakes: every frame the real bridge
-// sent must parse, render without a crash, and mean what the UI says; every frame the UI sends must have the shape
-// the real bridge received.
+// sent must parse, render without a crash, and mean what the UI says.
 import { Card, parseScheduleSnapshot, ScheduleCardPayload, ScheduleDetail } from '@talos-app/protocol'
 import { describe, expect, it } from 'vitest'
 import { isAltered } from '../../src/features/cards/logic.ts'
 import { emptyKind, groupSchedules, pickBanner, rowStatus, waitingOffline } from '../../src/features/schedules/logic.ts'
-import { createFakeClient } from '../../src/lib/fakeClient.ts'
-import { allFrames, cardUpdates, received } from './captured.ts'
+import { allFrames, cardUpdates } from './captured.ts'
 
 describe('every real frame parses and renders', () => {
   const frames = allFrames()
@@ -55,32 +53,5 @@ describe('the card the real bridge mints for an update, a high-risk update, a de
     const upd = cardUpdates('16-apply-conflict').at(-1)
     expect(upd).toMatchObject({ state: 'failed' })
     expect(JSON.stringify(upd?.result)).toMatch(/changed on your Mac/)
-  })
-})
-
-describe('the frames the UI sends have the shape the real bridge received', () => {
-  const keys = (o: Record<string, unknown>) =>
-    Object.keys(o)
-      .filter((k) => !['v', 'id', 'ts', 'device_id', 'osig'].includes(k))
-      .sort()
-  const real = (type: string) => received().find((r) => r.frame.type === type)?.frame as Record<string, unknown>
-  it('list, get, patch, run_now, control', async () => {
-    const c = createFakeClient()
-    const snap = await c.schedules.listSchedules()
-    const job = snap.schedules[0]
-    if (!job) throw new Error('no job')
-    await c.schedules.getSchedule(job.id, null)
-    await c.schedules.proposeScheduleChange(
-      { op: 'update', id: job.id, base_etag: job.etag, set: { name: 'x' } },
-      'general',
-    )
-    await c.schedules.runScheduleNow(job.id, { again: false, where: 'default' })
-    await c.schedules.controlSchedule('pause', job.id)
-    const mine = (t: string) => c.sent.find((f) => f.type === t) as Record<string, unknown>
-    for (const t of ['schedules.list', 'schedule.get', 'schedule.patch', 'schedule.run_now', 'schedule.control']) {
-      expect(real(t), `no capture of ${t}`).toBeDefined()
-      expect(keys(mine(t)), t).toEqual(keys(real(t)))
-    }
-    expect(real('schedule.run_now')).toMatchObject({ again: false, where: 'default' })
   })
 })

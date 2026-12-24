@@ -296,19 +296,3 @@ index 3a3fa043..e5607a07 100644
  })
  
  describe('the agent folder is never the home folder', () => {
-diff --git a/docs/SECURITY.md b/docs/SECURITY.md
-index a128e572..7b269a08 100644
---- a/docs/SECURITY.md
-+++ b/docs/SECURITY.md
-@@ -744,7 +744,10 @@ as an attachment in a message.
- - **Never over a file.** The file is created with `O_EXCL` and no link followed anywhere in its path (`safe-open.ts`, checked by where the
-   kernel says the handle is): a file or a link already at that name is never opened, and a folder swapped for a link fails the create. A
-   taken name becomes "name (2).ext", up to 99 tries. A write that fails, or a create the handle check then refuses, removes the file it
--  created.
-+  created. On Linux there is no O_NOFOLLOW_ANY (only the last name is checked at the open), so a folder swapped for a link between the
-+  fence and the create IS followed and the empty file is made outside; the handle check refuses it and removes that file where the
-+  handle really is (the same device and inode, a regular file, still empty), then refuses. For that moment an empty file exists outside
-+  the folder; closing it fully needs openat on a checked folder handle, which Node does not have. On macOS the open itself is refused.
- - **Limits.** 50 MB a file, two at once, and 1 GB a device a UTC day: reserved before the download and given back on a failure. The day's
-   count is kept in memory: a restart of the bridge starts it again.
- - **What the app trusts.** The answer must be for the thread and folder asked, under one plain name, with the size sent, or it is

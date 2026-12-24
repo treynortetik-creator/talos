@@ -12,6 +12,7 @@ import {
   wantedLaunch,
 } from '../worker-lifecycle/index.ts'
 import { billingSettingLine, loadedBillingSettings } from './checks.ts'
+import { hadTurn } from './conversation-gone.ts'
 import { buildSdkThreadOptions, type LaunchPlan, SdkOptionsRefused } from './options.ts'
 import type { SdkThreadPort } from './port.ts'
 import { conversationOf, type Rec } from './rec.ts'
@@ -48,13 +49,17 @@ export function prepareSession(
   rec.movedFrom = moved || thread.cwd !== rec.entry.cwd || rec.folderUnknown ? conversationOf(rec) : null
   const sessionId = saved ?? p.newSessionId()
   const resume = saved !== null && p.sessionSaved(thread.cwd, saved, env)
+  // Claude Code deletes old transcripts (30 days by default): the start below is then a blank one under the same id
+  const gone = saved !== null && !resume && hadTurn(rec.entry)
+  // kept before the start time moves, so a start that fails does not lose it
+  if (gone || resume) rec.entry = { ...rec.entry, turn_session: sessionId }
   rec.entry = startedEntry(moved ? withSessionId(rec.entry, sessionId) : rec.entry, {
     sessionId,
     cwd: thread.cwd,
     model: thread.model,
     at: isoOf(now),
   })
-  return { sessionId, resume }
+  return { sessionId, resume, gone }
 }
 
 export function launchChangeSettled(rec: Rec, thread: WorkerThread, now: number): boolean {

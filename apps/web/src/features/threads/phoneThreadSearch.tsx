@@ -1,7 +1,6 @@
 // A phone thread's own search: opening and closing it, and the list of turns in it.
 import { useRef } from 'react'
 import { useLocation, useNavigate } from 'react-router'
-import { setCurtainView } from '../curtain/viewMode.ts'
 import { useParkedListSearch } from '../search/listSearch.ts'
 import { searchOwner, threadSearchMemo } from '../search/ThreadSearchPanel.tsx'
 
@@ -32,31 +31,8 @@ export function useThreadSearch() {
   return { searching, openSearch, closeSearch }
 }
 
-/**
- * The search's Conversation tab: Timeline draws its turns into this box (TurnOutline). The raw feed draws no Timeline, so
- * there are no turns to list until the chat is back.
- */
-export function SearchTurns(p: { threadId: string; raw: boolean; setHost: (el: HTMLDivElement | null) => void }) {
-  if (p.raw)
-    return (
-      <div className="px-4 py-6 text-text-2">
-        <p className="m-0">Turns are in the Chat view.</p>
-        <button
-          type="button"
-          className="min-h-11 text-accent-text underline"
-          onClick={(e) => {
-            // this button goes away with the switch: the focus stays in the panel, on the open tab
-            e.currentTarget
-              .closest('[data-testid="thread-search"]')
-              ?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
-              ?.focus()
-            setCurtainView(p.threadId, 'chat')
-          }}
-        >
-          Show in Chat view
-        </button>
-      </div>
-    )
+/** The search's Conversation tab: Timeline draws its turns into this box (TurnOutline). */
+export function SearchTurns(p: { setHost: (el: HTMLDivElement | null) => void }) {
   return (
     <>
       <div ref={p.setHost} data-turns="list" className="peer" />

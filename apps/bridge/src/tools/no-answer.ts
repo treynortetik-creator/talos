@@ -30,7 +30,7 @@ export const noAnswer: ToolRecord = {
       const debt = ctx.seen?.debt
       if (!debt) throw new ToolError('no answer record is kept here')
       const ids = debt.snapshot(thread)
-      const n = debt.settle(thread, ids, 'no_answer')
+      const n = debt.settle(thread, ctx.seen.unansweredIds(thread), 'no_answer')
       // a thread session's claim at the router is settled too, as a reply settles it: else a park would post "stopped before it answered"
       if (ctx.worker && ids.size > 0) {
         try {

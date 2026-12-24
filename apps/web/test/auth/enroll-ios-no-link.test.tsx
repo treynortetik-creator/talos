@@ -1,6 +1,5 @@
-// #851: an iPhone browser that opens setup from the sign-in screen has no setup link yet. The "Add Talos to your Home Screen first"
-// card must not tell the owner to tap a Copy button that is not there; it says where the link comes from instead. With a link, the
-// Copy step and its button stay as they were.
+// #851: an iPhone browser that opens setup from the sign-in screen has no setup link yet. The Home Screen page
+// must not offer a Copy button without a link, nor say to paste; it says where the link comes from instead.
 import { cleanup, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -39,18 +38,11 @@ afterEach(() => {
 })
 
 describe('iPhone Home Screen card (#851)', () => {
-  it('with no setup link: no Copy step and no missing button; it says to get the link from the computer', () => {
+  it('with no setup link: no Copy button and nothing to paste; it says where the link comes from', () => {
     const t = page('')
-    expect(t).toContain('to your Home Screen first')
-    expect(t).not.toContain('Copy setup link')
-    expect(screen.queryByRole('button', { name: /copy setup link/i })).toBeNull()
-    expect(t).toMatch(/Paste setup link/)
-    expect(t).toMatch(/computer/i)
-  })
-
-  it('with a setup link: the Copy step and its button are both there', () => {
-    const t = page('#0123456789ABCDEFGHJKMNPQRS')
-    expect(t).toContain('Copy setup link below')
-    expect(screen.getByRole('button', { name: 'Copy setup link' })).toBeTruthy()
+    expect(t).toContain('on your Home Screen')
+    expect(screen.queryByRole('button', { name: 'Copy link' })).toBeNull()
+    expect(t).not.toContain('and paste')
+    expect(t).toMatch(/on a Mac, open the Talos app/)
   })
 })

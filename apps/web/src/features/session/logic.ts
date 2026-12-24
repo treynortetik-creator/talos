@@ -25,8 +25,9 @@ export const THREAD_LIST_FRESH_MS = 120_000
 export const CONTROL_TIMEOUT_MS = 60_000
 export const SLOW_CONTROL_TIMEOUT_MS = 330_000
 export const NO_ANSWER_TEXT = 'The Mac did not answer'
-export const INSTALL_HINT =
-  "Controls need the Talos mod, and it isn't loaded on your Mac yet. Load it when you start the agent there; the setup guide's Talos mod section has the one line to add."
+export const NO_CONTROLS_TEXT = "The controls for your agent aren't available right now."
+/** For a thread's own agent; Main's way is the computer's own (`hostSteps().modQuiet`). */
+export const RESTART_THREAD_AGENT = `If it doesn't answer you, restart it in the thread's settings, under "Its own agent". That stops what it is doing.`
 
 export function isModOnline(state: SessionStateT | undefined, nowMs: number): boolean {
   if (state?.source !== 'mod' || state.capabilities.length === 0) return false
@@ -230,7 +231,7 @@ export function typedPick(text: string, inv: SessionInventoryT | undefined, sdkM
 /** The words a command row shows, in one place: the picker, the palette and the Session panel all read them. */
 export const COMMAND_WORDS = {
   runsHere: 'Runs here',
-  typed: 'Typed into the session',
+  typed: 'Typed in for you',
   message: 'Sends as message',
   macOnly: 'At the Mac only',
   shadowed: (name: string) => `Runs the built-in /${name}`,

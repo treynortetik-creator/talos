@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Foundation
 import SwiftUI
 import TalosDesktopCore
@@ -105,7 +106,7 @@ final class OnboardingCoordinator: ObservableObject {
     var startTalos: (_ needsServer: Bool) async -> String? = { _ in nil }
     /// Read after a start fails: the helper refused it because Claude is signed out (#1432), so setup shows its own sign-in step.
     var startNeedsSignIn: () -> Bool = { false }
-    /// "Replace the old background helper": the helper's install asked again (it replaces an older kit's helper); returns when it is taken in.
+    /// "Fix it and start": the helper's install asked again (it replaces an older kit's helper); returns when it is taken in.
     var replaceHelper: () async -> Void = {}
     /// This Mac's own chat window sign-in, and whether that window is already signed in (the page said so).
     var macPairing: any MacPairing = NoMacPairing()
@@ -134,11 +135,20 @@ final class OnboardingCoordinator: ObservableObject {
     var setAsideOldRelay: (OldRelayLeftovers.Plan?) -> OldRelayLeftovers.Outcome = { _ in .nothing }
     /// Asks the bridge for the agent's first hello (kept pending until the bridge takes it): `true` when the phone was connected.
     var requestHello: (Bool) -> Void = { _ in }
+    /// Whether the agent's folder and `desktop.json` are there (a resumed setup falls back when they are not).
+    var configured: () -> Bool = { false }
+    /// Where an earlier run of this setup was, and keeping where this one is (`SetupResume`).
+    var loadResume: () -> SetupResume? = { nil }
+    var saveResume: (SetupResume) -> Void = { _ in }
+    /// What the updater reads to leave a setup in use alone.
+    var activity = SetupActivity()
     /// The owner chose to go on without a server: the chat window lets go of the relay it found (in memory only; no file is touched), so
     /// Talos opens on the local chat, not on a page from a server that may be gone.
     var forgetWindowRelay: () -> Void = {}
     var showTalos: () -> Void = {}
     var closeWindow: () -> Void = {}
+    /// The setup window comes back in front of the big one, after this Mac's connect step.
+    var showSetup: () -> Void = {}
     /// How often the internet is looked for while offline, and how often Apple's install is looked at.
     var offlinePoll: TimeInterval = 4
     var toolsPoll: TimeInterval = 3
@@ -185,12 +195,17 @@ final class OnboardingCoordinator: ObservableObject {
   private var readinessTask: Task<Void, Never>?
   private var installTask: Task<Void, Never>?
   private var signInPollTask: Task<Void, Never>?
-  private var downloadStart = Date()
   private var signInToken: UUID?
   private var signInCheck = SignInCheck(claude: nil, env: [:], signedIn: nil)
   private var ended = false
   /// What `deps.rememberLocalOnly` was last told (or `localOnlyChosen` read at the start).
   private var localOnlyKept = false
+  /// A resumed setup's work, held until its window is on screen.
+  private var resumeEffects: [OnboardingFlow.Effect] = []
+  private var invite: String?
+  private var joinedServer = false
+  private var joinWatch: AnyCancellable?
+  private var inputMonitor: Any?
   /// Set by "Try anyway" for the one run it starts.
   private var ignoreSpace = false
 
@@ -201,6 +216,11 @@ final class OnboardingCoordinator: ObservableObject {
     // a remembered "no server" answers the invite question and the server wait for the rest of this setup
     flow = OnboardingFlow(needsInviteChoice: !remembered && (!deps.hasRelay() || deps.freshSetup()), choseLocalSetup: remembered)
     extras.savedPermissionMode = deps.savedPermissionMode()
+    if let saved = deps.loadResume() {
+      (flow, resumeEffects) = OnboardingFlow.resumed(saved, configured: deps.configured(), choseLocalSetup: remembered)
+      invite = saved.invite
+      joinedServer = saved.joined
+    }
     self.deps.pairing.onEvent = { [weak self] e in self?.send(e) }
     self.deps.macPairing.onEvent = { [weak self] e in self?.send(e) }
   }
@@ -217,11 +237,14 @@ final class OnboardingCoordinator: ObservableObject {
     }
     var next = flow
     let effects = next.apply(e)
+    if next.step != flow.step { deps.activity.touched(at: deps.now()) }
+    let connectedHere = e == .macPaired && next.step != flow.step
     flow = next
     if flow.choseLocalSetup != localOnlyKept {
       localOnlyKept = flow.choseLocalSetup
       deps.rememberLocalOnly(localOnlyKept)  // before the effects: `.finish` clears it with the marker
     }
+    if connectedHere, windowOpen { deps.showSetup() }
     // #1393 R1-5: the offer follows the reason the screen shows, never a separate read of the helper's last problem
     if case .failed(let why) = flow.start { extras.replaceHelperOffered = SuperviseAgent.offersReplace(problem: why) } else { extras.replaceHelperOffered = false }
     // the finished-screen hold ends with any press of Continue or Back and with any change of step: it must never fire later, on a
@@ -232,6 +255,26 @@ final class OnboardingCoordinator: ObservableObject {
     }
     perform(effects)
     refreshOldRelayWarning()
+    keepPlace()
+  }
+
+  /// Tells the updater what setup is doing, and keeps where it is for a restart.
+  private func keepPlace() {
+    deps.activity.setWorking(flow.isWorking, at: deps.now())
+    guard !ended else { return }
+    deps.saveResume(
+      SetupResume(step: flow.step, inviteChoice: flow.needsInviteChoice, joined: joinedServer || flow.joinedDuringSetup, invite: invite))
+  }
+
+  /// The invite field is kept as typed until the join worked; then the link goes and the join is remembered.
+  private func joinChanged(_ screen: JoinScreen) {
+    switch screen.phase {
+    case .joined: (joinedServer, invite) = (true, nil)
+    case .undone: (joinedServer, invite) = (false, nil)
+    default: invite = screen.text.isEmpty ? nil : screen.text
+    }
+    deps.activity.touched(at: deps.now())
+    keepPlace()
   }
 
   /// What the invite screen showed before the press: the plan, and the words made from it. The press moves only when the plan is still this.
@@ -347,8 +390,19 @@ final class OnboardingCoordinator: ObservableObject {
   private var windowOpen = false
   func windowOpened() {
     windowOpen = true
+    deps.activity.opened(at: deps.now())
+    watchInput()
+    if joinWatch == nil {
+      if let invite { join.edit(invite) }  // the pasted link is back in its field; nothing presses Join
+      joinWatch = join.$screen.dropFirst().sink { [weak self] s in self?.joinChanged(s) }
+    }
+    let resume = resumeEffects
+    resumeEffects = []
+    perform(resume)
+    refreshOldRelayWarning()
+    keepPlace()
     // a window opened again on the readiness screen looks at Claude again (closing stopped the looking)
-    if flow.step == .readiness { watchReadiness() }
+    if flow.step == .readiness, !resume.contains(.checkReadiness) { watchReadiness() }
   }
 
   /// "Join a server": a fresh screen with the field empty.
@@ -389,6 +443,18 @@ final class OnboardingCoordinator: ObservableObject {
     perform(effects)
   }
 
+  /// A press or a key in the setup window is somebody there.
+  private func watchInput() {
+    guard inputMonitor == nil else { return }
+    inputMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown, .scrollWheel]) { [weak self] e in
+      let number = e.windowNumber
+      MainActor.assumeIsolated {
+        if let self, number != 0, PressWindows.place(of: .setup) == .window(number) { self.deps.activity.touched() }
+      }
+      return e
+    }
+  }
+
   // MARK: effects out
 
   private func perform(_ effects: [OnboardingFlow.Effect]) {
@@ -425,8 +491,6 @@ final class OnboardingCoordinator: ObservableObject {
     guard downloadTask == nil else { return }
     offlineTask?.cancel()
     offlineTask = nil
-    downloadStart = deps.now()
-    extras.downloadElapsed = 0
     OnboardingMarker.set(home: deps.home)  // the folder is about to be made: a quit from here on reopens this setup
     let progress: @Sendable (Int) -> Void = { pct in DispatchQueue.main.async { MainActor.assumeIsolated { self.send(.downloadProgress(pct: pct)) } } }
     let tools: @Sendable (ToolsSignal) -> Void = { s in DispatchQueue.main.async { MainActor.assumeIsolated { self.toolsSignal(s) } } }
@@ -467,7 +531,6 @@ final class OnboardingCoordinator: ObservableObject {
       send(.toolsNeedSpace(have: have))
     case .ok:
       guard !ended else { return }
-      extras.downloadElapsed = deps.now().timeIntervalSince(downloadStart)
       send(.downloadDone)
     case .failed(let message, let onTools):
       deps.log("setup stopped\(onTools ? " at Apple's tools" : ""): \(message)")
@@ -570,11 +633,6 @@ final class OnboardingCoordinator: ObservableObject {
         }
       }
     }
-  }
-
-  /// Run by the clock a screen shows ("about 1 minute left"), once a second while the download goes.
-  func tick() {
-    if case .running = flow.download, flow.step == .ready { extras.downloadElapsed = deps.now().timeIntervalSince(downloadStart) }
   }
 
   // MARK: 3: the readiness screen (Claude row)
@@ -747,7 +805,7 @@ final class OnboardingCoordinator: ObservableObject {
     }
   }
 
-  /// #1393: "Replace the old background helper" on the failed Start screen: the install is asked again, then the start goes again.
+  /// #1393: "Fix it and start" on the failed Start screen: the install is asked again, then the start goes again.
   func replaceHelper() {
     guard flow.step == .readiness, case .failed = flow.start, extras.replaceHelperOffered else { return }
     guard !extras.replacing else { return }
@@ -789,6 +847,9 @@ final class OnboardingCoordinator: ObservableObject {
   /// (it is one app-wide run); the download is not interrupted either, so the next open finds the work done.
   func windowClosed() {
     windowOpen = false
+    deps.activity.closed()
+    if let m = inputMonitor { NSEvent.removeMonitor(m) }
+    inputMonitor = nil
     offlineTask?.cancel()
     toolsTask?.cancel()
     frontTask?.cancel()

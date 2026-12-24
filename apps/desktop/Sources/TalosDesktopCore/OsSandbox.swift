@@ -48,7 +48,7 @@ public enum OsSandbox {
   /// The files in each `workers/<thread>/` that pass between the supervisor and the bridge or configure the session (WORKER_FILES and the
   /// session's own settings, MCP config, project check and prompt, and the `session-handoff` between the SDK and the pane engine).
   public static let workerControlNames = [
-    "wake", "control", "command", "stop", "nonce", "ready", "look", "dialog-card.json", "dialog-answer.json", "main-dialog-answer.json", "dialog-result.json",
+    "wake", "control", "command", "stop", "nonce", "ready", "look", "handed", "dialog-card.json", "dialog-answer.json", "main-dialog-answer.json", "dialog-result.json",
     "dialog-proofs-used.json", "main-dialog-proofs-used.json", "wake-written.json", "wake-state.json", "tabs-wanted.json",
     "hook-card.json",
     "settings.json", "mcp.json", "project-check.json", "live.json", "system-prompt.md", "session-handoff",

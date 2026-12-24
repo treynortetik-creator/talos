@@ -96,7 +96,7 @@ describe('the rows a Mac reports', () => {
     await waitFor(() => expect(stateOf('main')).toBe('On: nyx_search, nyx_open'))
     expect(stateOf('trip')).toBe('Did not work: The session could not connect to Nyx.')
     expect((await box('trip')).checked).toBe(true)
-    expect(stateOf('shared')).toBe('Uses Main')
+    expect(stateOf('shared')).toBe('Uses Talos')
     expect((await box('shared')).disabled).toBe(true)
     expect((await box('shared')).checked).toBe(false)
   })

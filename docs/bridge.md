@@ -23,7 +23,7 @@ apps/bridge/scripts/install.sh --agent-dir <agent folder> --relay-url https://<y
   terminal and for the Mac app). It goes next to `bun` if that folder is on PATH and writable, else `~/.bun/bin`, else
   `~/.local/bin`; `--bin-dir <dir>` picks the folder. If the folder is not on PATH the installer prints the exact line to
   add to your shell profile. It never replaces a `talos-app` file it did not write. The `.mcp.json` entry is
-  `<bun> --no-env-file --config=<bridge folder>/bunfig.toml <bridge folder>/src/server.ts` (docs/SECURITY.md says why); an entry written before
+  `<bun> --no-env-file --config=<bridge folder>/bunfig.toml <bridge folder>/src/server.ts` (so no `.env` or `bunfig.toml` of the agent folder is loaded); an entry written before
   that, `bun run --cwd <bridge folder> --silent start`, still works with the extra lock off, and `talos-app doctor --fix-mcp` rewrites it.
 - Safe to run again; `--dry-run` shows what it would do (including which folder the command would go in).
 
@@ -188,7 +188,7 @@ owner and the agent. If the new history cannot be made (a full disk), the file i
 Nothing is copied from the kept file, so a message the relay sends again within the 8-day window can reach the agent a
 second time. Owner controls do not repeat: the reset time (`history_reset_at`) is kept in the new history, and a
 `session.control` or `thread.session.control` the owner signed before it (plus 2 minutes of phone clock) is refused with
-`control_stale` and run by nothing; the note says so (`docs/SECURITY.md`, replay protection). A file that is busy, locked, fails with an
+`control_stale` and run by nothing; the note says so. A file that is busy, locked, fails with an
 I/O error or cannot be opened is left alone and the bridge stops, including when the search drop finds it busy. Headless and thread-session processes never move it.
 
 ### Undo to here
@@ -477,12 +477,26 @@ not yet read or an app page. Nothing is removed in the hour after the setting ch
 thread what the change will remove. A removed file's sidecar stays, so the app says "removed after N days" instead of an
 error, and each sweep that removes something logs one `media retention removed` line (files, bytes, the oldest date).
 
+A HEIC photo also gets a JPEG copy beside it (`media/<id>.jpg`, made with macOS `sips`), and that copy is what the agent is given.
+The copy carries no camera data (place, time, device), only which way up it goes; the original keeps its own.
+If it cannot be made, the agent gets the original.
+
 Library pins (#1819): the owner pins a page or file from its card in a chat (Pin in Library) or unpins it in the Library's Pinned
 section. The list is config `library_pins` (id, kind `file` or `page`, title, path, pinned_at; newest first, at most 200; a 201st pin is refused in the app, nothing is evicted), written by
 the app's signed `config.patch`, so every device shows the same list. The agent cannot write it (a proposal is refused by name); it
 reads it with the `library_pinned` tool, which answers `{"pinned": [{id, title, path, pinned_at}]}` and is allowed in scheduled jobs.
 `path` is where the app opens it: `/media/<id>` for a file, `/p/<id>` for a published page. An entry in config.json that is not a
 valid pin is not shown, and stays in the file when the owner pins or unpins something else.
+
+Snoozes (#563): a thread or card the owner snoozes on Home is kept in config `snoozed` (`{<row id>: {until, wait?}}`), written by the
+app's signed `config.patch`, so it is snoozed on every device. A patch names only the rows it changes, so one made on an older `rev` is
+still taken. The bridge drops the ones that have run out when it saves a snooze. The agent cannot write it. An Inbox item's snooze is kept by the relay.
+
+A card that waits for the owner is sent again on every reconnect, before the outbox, as the very frame the relay took: a relay
+that has it only acks it, and one that was put back to a backup from before the card shows it again. A permission card's
+explanation goes with it, inside the card and as its own `card.update`, so its "does not match" warning is never lost, wherever
+the backup falls. The copies (`cards.frame_json` and `cards.explain_json` in `history.sqlite`) are erased the moment the card is
+answered or runs out, so neither is ever sent again. A card that was already waiting when the Mac got this version has no copy.
 
 Unsent outbox rows are retried on every reconnect. A reply, a card and a card update are kept until the relay takes them,
 however long it is away; one is given up on only when it is over 30 days old and the relay has been offered it 20 times
@@ -835,6 +849,11 @@ ends `failed` with `ran` unset ("This may not have reached your agent. Check bef
 decision is marked seen so the relay's replay of it is consumed without an error. A write that never returns holds up the
 inbound queue like any other channel write, and is settled the same way at the next startup.
 
+An approved card that a restart ended this way takes **one late report**: the agent may have had the approval after all and act on it
+when its session is picked up. For 24 hours after that restart, the session that made the card (Main, or the same thread's own session)
+can call `card_result` for it once; the card then reads `done` or `failed` like any other. The report records an outcome only: nothing
+is approved or sent again. A card of commands Talos runs itself, a card the agent did not make with `card`, and a denied one take none.
+
 The hash binds what the owner saw to what the agent is told. It cannot force the agent's later tool calls to match, which
 is why the agent's instructions say to do exactly what the approved file says and nothing more.
 
@@ -1065,7 +1084,7 @@ port on loopback (`127.0.0.1:9333`) and the profile `~/.config/talos/browser/pro
 
 ### Permission prompts on the phone
 
-`talos-app init` writes `permission_relay: true` into a new install's `config.json`. An existing `config.json` keeps its setting: `false` stays off, and a file with no key is off too. Switch it in Settings → Privacy & sharing → Approvals ("Tool prompts as approval cards") or in `config.json`, then restart the bridge. When on, the bridge declares `claude/channel/permission`, and each
+`talos-app init` writes `permission_relay: true` into a new install's `config.json`. An existing `config.json` keeps its setting: `false` stays off, and a file with no key is off too. Switch it in Settings → Privacy & sharing → Approvals ("Show questions as cards") or in `config.json`, then restart the bridge. When on, the bridge declares `claude/channel/permission`, and each
 tool approval prompt Claude Code opens becomes a `permission` card. The card shows the raw call first, then Claude's
 summary. **Allow** exists only when the whole call is on the card: a hidden middle, an unserializable value, an invisible
 or direction-changing character, a repeated request id, a `[REDACTED]` mask (it can hit key names too) or a Claude Code older than 2.1.234 leaves **Deny** only ("Approve
@@ -1095,7 +1114,9 @@ which still prompt in bypass mode, for the risky calls only. It changes a settin
    `Pin "<name>" [<four words>]? [y/N]`. The phone shows the same four words. Only `y` pins the device.
    If the Mac has not answered after 90 seconds the phone says so and what to check (the terminal, `talos-app enroll
    --confirm`, a sleeping Mac) and keeps listening, so a late `y` still finishes setup.
-3. The bridge then sends `device.pinned`, posts "New device pinned: …" to the app and tells the agent.
+3. The bridge then sends `device.pinned`, posts `New device connected: "<name>", …` to the app. That starts no turn of the
+   agent: its own line, with the four words and the name marked as untrusted text (`agentText`), comes with the owner's next message
+   in the thread, once, as `system_notice` in the meta, and is in `read_thread`. Messages handed over as one backlog don't carry it.
    `N`, a timeout (10 minutes) or a bad binding does not pin. A revoked device id is never re-pinned.
    A yes also closes any other unanswered question about the same device, so its timeout cannot unpin the phone.
 

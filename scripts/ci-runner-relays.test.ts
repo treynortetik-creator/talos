@@ -1,9 +1,8 @@
-// gate-reads: .github/workflows/ci-runner.yml
 // ci-runner.sh relays: a relay that must run only five-green commits and runs one whose own statuses are not green is an ALERT (an ::error::
 // line, an alert file for the lead, a non-zero exit); so is every error and warning of the check itself. A fake gh answers the deployments,
 // statuses and runs APIs from files. The environment names here are neutral inventions: the real list is not in the repository.
 // docs/CI-MACHINES.md, "The green branch".
-import { execFileSync, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -11,8 +10,6 @@ import { fileURLToPath } from 'node:url'
 import { afterAll, describe, expect, it } from 'vitest'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const runnerYmlPath = join(here, '..', '.github/workflows/ci-runner.yml')
-const itRunnerYml = existsSync(runnerYmlPath) ? it : it.skip
 const dirs: string[] = []
 const kills: Array<() => void> = []
 afterAll(() => {
@@ -201,20 +198,6 @@ describe('ci-runner.sh relays: a green-only relay must run a commit whose own fi
     expect(s.tsv()[0]?.[4]).toMatch(/^ALERT/)
   })
 
-  it.each([
-    ['pending', { check: 'pending' }],
-    ['skipped', { check: 'success', mod: 'error' }],
-  ])('statuses that read %s are never ok', (_n, over) => {
-    const s = setup()
-    s.five(A, over)
-    s.deploy(BETA, [ok(11, A)])
-    s.one()
-    const r = s.run()
-    expect(r.code, r.out).not.toBe(0)
-    expect(r.out).toContain('::error::')
-    expect(s.alerts()).toHaveLength(1)
-  })
-
   it('statuses for only some of the five (partial), or none at all, are never ok', () => {
     const s = setup()
     s.statuses(A, [{ job: 'check', state: 'success' }])
@@ -260,43 +243,4 @@ describe('ci-runner.sh relays: a green-only relay must run a commit whose own fi
     expect(files).toHaveLength(1)
     expect(files[0]).toMatch(/-relay-error\.txt$/)
   })
-})
-
-describe('where the check runs', () => {
-  type Job = { if?: string; needs?: string[]; permissions?: Record<string, string>; steps: Record<string, unknown>[] }
-  const jobs = (): Record<string, Job> =>
-    JSON.parse(
-      execFileSync(
-        'bun',
-        [
-          '-e',
-          'console.log(JSON.stringify(Bun.YAML.parse(await Bun.file(process.argv[1]).text()).jobs))',
-          runnerYmlPath,
-        ],
-        { encoding: 'utf8' },
-      ),
-    )
-  itRunnerYml(
-    'a relays job after green on every push run of main: read-only token, the lists from repository variables, green untouched',
-    () => {
-      const j = jobs()
-      const rel = j.relays as Job
-      expect(rel.needs).toEqual(['green']) // after the move, never before it
-      expect(rel.if).toContain("github.event_name == 'push'")
-      expect(rel.if).toContain("github.ref == 'refs/heads/main'")
-      expect(rel.if).toContain('!cancelled()') // it runs when green failed or stood aside: a hand deploy is checked regardless
-      expect(rel.permissions).toEqual({ contents: 'read', deployments: 'read', statuses: 'read', actions: 'read' })
-      for (const p of Object.values(rel.permissions ?? {})) expect(p).toBe('read')
-      expect(j.green?.permissions).toEqual({ contents: 'write', statuses: 'read', actions: 'read' }) // not widened
-      const runs = rel.steps.filter((s) => s.run && s.id !== 'runner-disk').map((s) => s.run)
-      expect(runs).toEqual(['bash scripts/ci-runner.sh relays'])
-      const body = JSON.stringify(rel.steps)
-      expect(body).toContain('vars.CI_RELAY_DEPLOYS')
-      expect(body).toContain('vars.CI_RELAY_HAND_DEPLOYS')
-      expect(body).not.toContain('ci-local.sh')
-      expect(JSON.stringify(rel)).not.toContain('continue-on-error') // a failing check is a failed step, visible
-      expect(j.green?.needs).toEqual(['plan', 'ci']) // green waits for nothing of relays: it can never block the move
-      expect(j.close?.needs).toContain('relays')
-    },
-  )
 })

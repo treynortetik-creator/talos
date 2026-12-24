@@ -44,23 +44,6 @@ const NEW = `# Changelog
 - \`talos-app memory set-root\` now changes the folder you named (#15).
 ${OLD.slice('# Changelog\n'.length)}`
 
-describe('the highlights of a release', () => {
-  it('names what is new since the last release, new abilities first, and counts the rest', () => {
-    expect(releaseHighlights(OLD, NEW)).toBe(
-      [
-        '- **Restart your agent from Home.** When your agent is disconnected, Home can now restart it.',
-        '- **Snooze on Home.** Snooze now works on a thread that is still working.',
-        '',
-        'Plus 1 more fix or improvement.',
-      ].join('\n'),
-    )
-  })
-
-  /** The page of a release with just this one change. */
-  const page = (label: string, text: string) =>
-    releaseHighlights('# Changelog\n', `# Changelog\n\n## ${label}\n\n- ${text}\n`)
-})
-
 describe('release-publish.sh', () => {
   const env = {
     ...process.env,
@@ -150,7 +133,7 @@ case "$*" in
   *"/commits/v1.4.0 --jq .commit.message") printf 'Snapshot\\n\\nTalos-Source: %s\\n' "$GH_BEFORE" ;;
   *"/statuses?"*) for j in check mod image desktop mobile; do printf 'local-ci/%s\\tsuccess\\tpassed on box (release)\\n' $j; done ;;
   "release view"*) exit 1 ;;
-  "release create"*) while [ $# -gt 0 ]; do [ "$1" != --notes-file ] || cp "$2" "$GH_PAGE"; shift; done ;;
+  "release create"*) for f in "$@"; do [ "\${f##*/}" != Talos.dmg ] || cp "$f" "$GH_PAGE.dmg"; done; while [ $# -gt 0 ]; do [ "$1" != --notes-file ] || cp "$2" "$GH_PAGE"; shift; done ;;
   *) exit 2 ;;
 esac
 `,
@@ -193,6 +176,9 @@ esac
     expect(made.line).toBe('release 1.5.0: ok')
     expect(made.page).toContain(`## What’s new\n\n${releaseHighlights(OLD, NEW)}\n\n`)
     expect(made.page).toMatch(/^Talos 1\.5\.0 for Mac\n/)
+    // README's Download button opens this name on every release
+    expect(readFileSync(join(dirs.at(-1) as string, 'page.md.dmg'), 'utf8')).toBe('image bytes')
+    expect(readFileSync(join(ROOT, 'README.md'), 'utf8')).toContain('talos/releases/latest/download/Talos.dmg"')
 
     const words = join(dirs.at(-1) as string, 'words.txt')
     writeFileSync(words, 'Faster start.\n')

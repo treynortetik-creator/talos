@@ -49,8 +49,12 @@ export function AboutBuild() {
   const running = whereRunning()
   const relay = signedOut ? null : (state.status?.relay.version ?? null)
   const bridge = signedOut ? null : (state.status?.bridge?.version ?? null)
+  const app = import.meta.env.VITE_APP_VERSION ?? '0.0.0'
+  const ua = globalThis.navigator?.userAgent
+  const version =
+    (running === 'Mac app' ? macAppVersion(ua) : running === 'iPhone app' ? iosAppVersion(ua) : null) ?? app
   const rows = buildRows({
-    app: import.meta.env.VITE_APP_VERSION ?? '0.0.0',
+    app,
     running,
     userAgent: globalThis.navigator?.userAgent,
     relay,
@@ -60,18 +64,27 @@ export function AboutBuild() {
     <div className="flex flex-col gap-2" data-testid="help-build">
       <h3 className="m-0 text-base font-medium">This copy of Talos</h3>
       <dl className="incised m-0 flex flex-col divide-y divide-line rounded-card bg-surface px-4 py-1 text-sm">
-        {rows.map((r) => (
-          <div key={r.label} className="flex items-center justify-between gap-3 py-2">
-            <dt className="text-text-2">{r.label}</dt>
-            <dd className="m-0 font-mono [overflow-wrap:anywhere]">{r.value}</dd>
-          </div>
-        ))}
+        <div className="flex items-center justify-between gap-3 py-2">
+          <dt className="text-text-2">Talos version</dt>
+          <dd className="m-0 [overflow-wrap:anywhere]">{version}</dd>
+        </div>
       </dl>
-      {running === 'Mac app' && (
-        <p className="m-0 text-sm text-text-2">
-          The Mac app&rsquo;s own build number is under Mac Permissions & Startup → Advanced.
-        </p>
-      )}
+      <details className="text-sm">
+        <summary className="min-h-11 cursor-pointer py-2 text-text-2">Details</summary>
+        <dl className="m-0 flex flex-col divide-y divide-line">
+          {rows.map((r) => (
+            <div key={r.label} className="flex items-center justify-between gap-3 py-2">
+              <dt className="text-text-2">{r.label}</dt>
+              <dd className="m-0 font-mono [overflow-wrap:anywhere]">{r.value}</dd>
+            </div>
+          ))}
+        </dl>
+        {running === 'Mac app' && (
+          <p className="m-0 text-text-2">
+            The Mac app&rsquo;s own build number is under Mac Permissions & Startup → Advanced.
+          </p>
+        )}
+      </details>
       {signedOut && (
         <p data-testid="help-build-signedout" className="m-0 text-sm text-text-2">
           Sign in to see the server&rsquo;s version.

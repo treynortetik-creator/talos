@@ -53,10 +53,8 @@ export const devPath = (key: DevRow['key']): `dev.${DevRow['key']}` => `dev.${ke
 export const OS_SANDBOX_TITLE = 'Extra lock on protected files (experimental)'
 export const OS_SANDBOX_LEAD = "Experimental. It doesn't stop everything:"
 export const OS_SANDBOX_LIMITS = [
-  'a thread folder that contains the Talos code folder',
   'MCP servers added with "claude mcp add" (they are kept in ~/.claude.json, and are checked only when a session next starts)',
   'some newer Claude Code command settings and plugins',
-  "a hook written in a project's own settings",
 ] as const
 /** The help as plain lines: the lead, then one bullet each. */
 export const osSandboxHelpLines = (): string[] => [OS_SANDBOX_LEAD, ...OS_SANDBOX_LIMITS.map((l) => `- ${l}`)]

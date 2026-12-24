@@ -1,5 +1,6 @@
 import BridgeGuard
 import Capacitor
+import TalosPushCore
 import TalosRelayCore
 import UIKit
 import WebKit
@@ -192,14 +193,24 @@ final class RelayActiveOriginTests: XCTestCase {
         XCTAssertNil(TalosPushCenter.shared.viewingThread)
     }
 
-    func testARelaySwitchLetsGoOfTheOldRelaysApnsRegistrationOnceAndTheNewPageRegistersAgain() {
-        let center = TalosPushCenter.shared
-        let saved = center.unregisterRemote
-        defer { center.unregisterRemote = saved }
+    func testTheApnsRegistrationGoesOnlyWhenNoMacIsPaired() {
+        let center = TalosPushCenter()
         var unregistered = 0
         center.unregisterRemote = { unregistered += 1 }
-        center.resetForRelaySwitch()
-        XCTAssertEqual(unregistered, 1, "the phone stops holding a registration for the relay it left")
+        // The pairings left after the switch or removal; nil is a list that cannot be read.
+        for (left, gone) in [(["B"], 0), (["A", "B"], 0), (nil, 0), ([], 1)] as [([String]?, Int)] {
+            unregistered = 0
+            center.paired = { PairedMacs(pairings: left.map { PushCore.Pairings(keyIds: $0) }, openKeyId: nil) }
+            center.resetForRelaySwitch()
+            XCTAssertEqual(unregistered, gone, "\(String(describing: left))")
+        }
+        // Turning notifications off on one Mac's page.
+        for (keys, gone) in [(["A"], 1), (["A", "B"], 0), ([], 1)] as [([String], Int)] {
+            unregistered = 0
+            center.paired = { PairedMacs(pairings: PushCore.Pairings(keyIds: keys), openKeyId: "A") }
+            center.unregisterUnlessPaired(besides: "A")
+            XCTAssertEqual(unregistered, gone, "\(keys)")
+        }
     }
 
     func testThePluginGateNamesThePairingThePageIsOn() throws {

@@ -104,6 +104,11 @@ export type ResolveOutcome =
 const TELLING_PREFIX = 'card_telling:'
 /** `card_replaces:<new card>` = the card it was made to replace, kept only when that card was still pending then. */
 const REPLACES_PREFIX = 'card_replaces:'
+/** `card_maker:<card>` = the session whose `card` call made it (a thread session's thread, '' for Main). */
+const MAKER_PREFIX = 'card_maker:'
+/** `card_late:<card>` = `<until, ms>:<maker>`: a restart ended this approved card without knowing, and its maker may still say how it went. */
+const LATE_PREFIX = 'card_late:'
+export const LATE_REPORT_MS = 24 * 3_600_000
 
 export class CardLedger {
   constructor(private readonly store: HistoryStore) {}
@@ -125,10 +130,12 @@ export class CardLedger {
     this.store.kvDelete(`${TELLING_PREFIX}${id}`)
   }
 
-  create(card: CardT, actor: CardActor = 'agent'): LedgerRow {
+  /** `maker`: see MAKER_PREFIX; only the `card` tool gives it, so no other card can take a late report. */
+  create(card: CardT, actor: CardActor = 'agent', maker?: string): LedgerRow {
     const binding = bindingFrom(card)
     const hash = payloadHash(binding)
     if (hash !== card.payload_hash) throw new Error('card payload_hash does not match its binding')
+    if (maker !== undefined) this.store.kvSet(`${MAKER_PREFIX}${card.id}`, maker)
     if (actor === 'agent' && card.supersedes && this.get(card.supersedes)?.state === 'pending')
       this.store.kvSet(`${REPLACES_PREFIX}${card.id}`, card.supersedes)
     this.store.db
@@ -230,7 +237,11 @@ export class CardLedger {
     return rows.map(toRow)
   }
 
-  /** Atomic transition `from` -> `to`. False when the card was not in `from` (someone else won the race). */
+  /**
+   * Atomic transition `from` -> `to`. False when the card was not in `from` (someone else won the race). No transition leads
+   * back to pending, so each one also erases the kept frames (`keepCardFrame`, `keepCardExplain`): a decided or expired card is
+   * never resent.
+   */
   private transition(
     id: string,
     from: CardT['state'],
@@ -240,7 +251,7 @@ export class CardLedger {
   ): boolean {
     const r = this.store.db
       .query(
-        'UPDATE cards SET state = ?, resolved_at = COALESCE(?, resolved_at), resolution_json = COALESCE(?, resolution_json) WHERE id = ? AND state = ?',
+        'UPDATE cards SET state = ?, resolved_at = COALESCE(?, resolved_at), resolution_json = COALESCE(?, resolution_json), frame_json = NULL, explain_json = NULL WHERE id = ? AND state = ?',
       )
       .run(to, resolvedAt ?? null, resolution ? JSON.stringify(resolution) : null, id, from)
     return r.changes === 1
@@ -296,6 +307,40 @@ export class CardLedger {
   /** done | failed -> resolved: undoes `finish` when the result could not be queued, so `card_result` can be called again. */
   reopen(id: string, ok: boolean): boolean {
     return this.transition(id, ok ? 'done' : 'failed', 'resolved')
+  }
+
+  /**
+   * An approved card the restart just ended as "may not have reached your agent": the agent may have it after all and act on it, so the
+   * session that made the card gets one report in. That records an outcome; it approves nothing and sends nothing again.
+   */
+  allowLateReport(id: string, nowMs: number) {
+    const maker = this.store.kvGet(`${MAKER_PREFIX}${id}`)
+    if (maker !== undefined) this.store.kvSet(`${LATE_PREFIX}${id}`, `${nowMs + LATE_REPORT_MS}:${maker}`)
+  }
+
+  /** True while `by` (a thread session's thread, '' for Main) may still report on the card. */
+  lateReportOpen(id: string, by: string, nowMs: number): boolean {
+    const [until, maker] = this.store.kvGet(`${LATE_PREFIX}${id}`)?.split(':') ?? []
+    return maker === by && nowMs < Number(until) && this.get(id)?.state === 'failed'
+  }
+
+  /** Takes the one late report: failed -> done, or failed for good. False when there is none to take. */
+  finishLate(id: string, by: string, ok: boolean, nowMs: number): boolean {
+    return this.store.db.transaction(() => {
+      if (!this.lateReportOpen(id, by, nowMs)) return false
+      this.store.kvDelete(`${LATE_PREFIX}${id}`)
+      this.store.kvDelete(`${MAKER_PREFIX}${id}`)
+      return !ok || this.transition(id, 'failed', 'done')
+    })()
+  }
+
+  /** Undoes `finishLate` when the report could not be queued, as `reopen` does for `finish`. */
+  reopenLate(id: string, by: string, ok: boolean, nowMs: number) {
+    this.store.db.transaction(() => {
+      if (ok) this.transition(id, 'done', 'failed')
+      this.store.kvSet(`${MAKER_PREFIX}${id}`, by)
+      this.allowLateReport(id, nowMs)
+    })()
   }
 
   /**

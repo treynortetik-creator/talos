@@ -22,7 +22,7 @@
 #             Developer ID; and its signature must satisfy a Developer ID Application requirement (Apple's anchor, the
 #             Developer ID intermediate and leaf markers) for team TEAM and app.talos.desktop, where TEAM comes from --team (or
 #             TALOS_RELEASE_TEAM), never from the app itself. The signature, Gatekeeper and requirement checks run again on the
-#             staged copy inside the lock, after the relay wait, just before it is moved into place. Any failure: exit 9,
+#             staged copy inside the lock, after the relay wait, just before it is moved into place. Any failure: exit 9 (11 when the disk is too full),
 #             nothing installed. codesign, spctl, shasum, ditto and curl are called by full path. After the install it records this clone as the one the app uses
 #             (~/Library/Application Support/app.talos.desktop/checkout, and the old Talos folder's for an older app), because a prebuilt app carries no clone path of its own.
 #     --check-only  with --from-release: run every check on the release (sha256, the zip's contents, codesign, Gatekeeper, the team)
@@ -54,7 +54,8 @@
 # rollback: no previous version is kept; 4 something that is not Talos is in the way; 5 the swap failed and the old copy was put
 # back; 6 rollback: Talos did not quit; 7 another install or rollback is running in the same folder; 8 the relay is not on this
 # build yet, or could not be checked (nothing was changed); 9 --from-release: the download or one of its checks failed (nothing
-# was changed); 10 the app is signed by another identity and --new-identity was not given (nothing was changed); 64 bad arguments.
+# was changed); 10 the app is signed by another identity and --new-identity was not given (nothing was changed);
+# 11 --from-release: not enough free space to unpack the release (nothing was changed); 64 bad arguments.
 # A run that is stopped between the two renames puts the old copy back on its way out. If it is killed outright (SIGKILL, power
 # loss) Talos.app is missing until this script runs again, in either mode: it puts the copy back before doing anything else.
 # It replaces only an existing *Talos* (same bundle id) and refuses anything else called Talos.app. It never touches login
@@ -163,6 +164,24 @@ TAKEOVER="$LOCK.takeover" TAKING=0
 # The prebuilt app: fetched into a folder only this user can read, and checked there before any of the install below sees it.
 # Every check works on that private copy, so the file that was checked is the file that is installed.
 release_refuse() { echo "install: stopped, nothing was installed: $1" >&2; exit 9; }
+# A copy or an unpack that failed: exit 11 with the space an update takes when this Mac has less than that free, else release_refuse.
+# An update holds the zip twice (the updater's and the private copy) and the app twice (unpacked, then staged beside the old one).
+unpack_refuse() {
+  local src="$RELEASE" packed unpacked need free
+  [ -f "$src" ] || src="$REL_TMP/release.zip"
+  packed="$(wc -c < "$src" 2>/dev/null | tr -d ' ' || true)"
+  unpacked="$(unzip -l "$src" 2>/dev/null | awk 'END { print $1 }' || true)"
+  [ -z "$REL_TMP" ] || rm -rf "$REL_TMP"
+  free="$(df -Pk "${TMPDIR:-/tmp}" 2>/dev/null | awk 'NR == 2 { print $4 }' || true)"
+  if [[ "$packed" =~ ^[0-9]+$ && "$unpacked" =~ ^[0-9]+$ && "$free" =~ ^[0-9]+$ ]]; then
+    need=$((2 * (packed + unpacked)))
+    if [ $((free * 1024)) -lt "$need" ]; then
+      need=$(((need + 99999999) / 100000000))  # tenths of a GB, rounded up
+      echo "install: stopped, nothing was installed: not enough free space, it needs about $((need / 10)).$((need % 10)) GB" >&2; exit 11
+    fi
+  fi
+  release_refuse "$1"
+}
 # Who may have made it: Developer ID Application (Apple's Developer ID intermediate and leaf markers), the publisher's team from
 # --team (never from the app), and Talos's bundle id.
 release_requirement() {
@@ -187,7 +206,7 @@ release_checks() {
 }
 fetch_release() {
   local zip x entries assess
-  REL_TMP="$(mktemp -d "${TMPDIR:-/tmp}/talos-release.XXXXXX")" || release_refuse "could not make a temp folder"
+  REL_TMP="$(mktemp -d "${TMPDIR:-/tmp}/talos-release.XXXXXX")" || unpack_refuse "could not make a temp folder"
   chmod 0700 "$REL_TMP"
   zip="$REL_TMP/release.zip"
   case "$RELEASE" in
@@ -200,14 +219,14 @@ fetch_release() {
       ;;
     *)
       [ -f "$RELEASE" ] || release_refuse "$RELEASE is not a file"
-      cp "$RELEASE" "$zip" || release_refuse "could not copy $RELEASE"
+      cp "$RELEASE" "$zip" || unpack_refuse "could not copy $RELEASE"
       ;;
   esac
   [ "$("$SHASUM" -a 256 "$zip" | awk '{print $1}')" = "$PIN" ] \
     || release_refuse "the download's sha256 is not the one given with --sha256 (a different or damaged file)"
   x="$REL_TMP/x"
   mkdir "$x"
-  "$DITTO" -x -k "$zip" "$x" 2>/dev/null || release_refuse "the release is not a zip ditto can open"
+  "$DITTO" -x -k "$zip" "$x" 2>/dev/null || unpack_refuse "the release is not a zip ditto can open"
   entries="$(ls -A "$x")"
   [ "$entries" = "Talos.app" ] && [ -d "$x/Talos.app" ] && [ ! -L "$x/Talos.app" ] \
     || release_refuse "the zip does not hold Talos.app alone"

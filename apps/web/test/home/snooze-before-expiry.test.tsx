@@ -44,20 +44,30 @@ const NOW = Date.parse('2026-10-28T16:00:00.000Z')
 const iso = (ms: number) => new Date(ms).toISOString()
 const openMenu = () => fireEvent.click(screen.getByRole('button', { name: 'More actions for Run the deploy' }))
 const snoozeButton = () => screen.queryByRole('button', { name: 'Snooze' })
+const listed = (id: string) => document.querySelector(`[data-group="needs_you"] [data-row-id="${id}"]`) !== null
 
 it('a device whose clock is behind still gets the snoozed card back before the relay expires it', () => {
   const card = makeCard({ title: 'Run the deploy', expires_at: iso(NOW + 50 * MIN) })
   const client = setup({ cards: [card] })
   client.store.setState((s) => ({ ...s, clockOffset: 20 * MIN }))
   renderWith(<HomeScreen />, client)
-  const listed = () => document.querySelector(`[data-group="needs_you"] [data-row-id="${card.id}"]`) !== null
   openMenu()
   fireEvent.click(screen.getByRole('button', { name: 'Snooze' }))
   fireEvent.click(screen.getByRole('button', { name: /^(In an hour|Shortly before it runs out)/ }))
   act(() => void vi.advanceTimersByTime(24 * MIN))
-  expect(listed()).toBe(false)
+  expect(listed(card.id)).toBe(false)
   act(() => void vi.advanceTimersByTime(2 * MIN))
-  expect(listed()).toBe(true)
+  expect(listed(card.id)).toBe(true)
+})
+
+it('a snooze from a device whose clock is ahead never hides a card in its last 5 minutes', () => {
+  const card = makeCard({ title: 'Run the deploy', expires_at: iso(NOW + 20 * MIN) })
+  localStorage.setItem('talos.home.snoozed', JSON.stringify({ [card.id]: NOW + 21 * MIN }))
+  renderWith(<HomeScreen />, setup({ cards: [card] }))
+  act(() => void vi.advanceTimersByTime(14 * MIN))
+  expect(listed(card.id)).toBe(false)
+  act(() => void vi.advanceTimersByTime(2 * MIN))
+  expect(listed(card.id)).toBe(true)
 })
 
 it('offers no Snooze on a card about to expire, and takes it away when time runs short with the menu open', () => {

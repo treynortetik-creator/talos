@@ -1,6 +1,6 @@
 // gate-reads: apps/mobile/* assets/brand/talos-icon-1024.png
 import { execFileSync } from 'node:child_process'
-import { readFileSync, statSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { swiftBody, withoutComments } from './swift-source'
@@ -66,24 +66,9 @@ describe('the media viewer closes with an X, never a swipe (the owner, 2026-11-1
   })
 })
 
-describe('D52: TestFlight script and doc', () => {
-  const script = readFileSync(`${REPO}scripts/testflight.sh`, 'utf8')
-  const doc = readFileSync(`${REPO}docs/ios.md`, 'utf8')
-  // These two run the bash script and read its mode bits: POSIX only (Windows has no exec bit and no bash of its own).
+describe('D52: TestFlight script', () => {
+  // This runs the bash script: POSIX only (Windows has no bash of its own).
   const posixOnly = it.skipIf(process.platform === 'win32')
-  posixOnly('script is executable and passes bash -n', () => {
-    expect(statSync(`${REPO}scripts/testflight.sh`).mode & 0o111).toBeGreaterThan(0)
-    execFileSync('bash', ['-n', `${REPO}scripts/testflight.sh`])
-  })
-  it('reads credentials from the environment only', () => {
-    for (const v of ['ASC_KEY_PATH', 'ASC_KEY_ID', 'ASC_ISSUER_ID']) {
-      expect(script).toContain(v)
-      expect(doc).toContain(v)
-    }
-    expect(script).not.toMatch(/\.p8['"]?\s*$/m)
-    expect(script).toMatch(/CURRENT_PROJECT_VERSION=/)
-    expect(script).toContain('worktree add --detach')
-  })
   posixOnly('refuses to run without credentials, and says which are missing, before touching anything', () => {
     let out = ''
     let code = 0

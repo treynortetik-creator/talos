@@ -64,7 +64,7 @@ test('of every card kind, only schedule and app_action cards are ended, each in 
     ['failed', 'The bridge restarted while saving this. Check it in Schedules, then ask again.'],
   ])
   expect(updatesOf(x, ids.get('app_action') as string)).toEqual([
-    ['failed', 'The bridge restarted before this finished. It may not have run. Check before asking again.'],
+    ['failed', 'Talos restarted before this finished. It may not have run. Check before asking again.'],
   ])
 })
 

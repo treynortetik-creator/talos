@@ -1167,7 +1167,7 @@ describe('the stop line comes from the turn’s result, within that turn', () =>
     ['error_during_execution', { errors: ['x'] }, 'last request failed'],
     ['error_max_budget_usd', {}, 'spending limit'],
     ['success', { is_error: true, api_error_status: 529 }, 'overloaded'],
-    ['success', { terminal_reason: 'prompt_too_long' }, 'context window'],
+    ['success', { terminal_reason: 'prompt_too_long' }, 'got too long'],
   ])('a %s result posts one line naming the thread, the moment it arrives', async (subtype, extra, words) => {
     const { r, c } = await start()
     c.say({ type: 'result', subtype, is_error: true, session_id: SID(1), errors: [], ...extra })

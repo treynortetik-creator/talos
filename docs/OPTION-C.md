@@ -321,6 +321,9 @@ Rules as built:
   without work can bring the count under the limit; when it can't, none is, and the start goes over the limit if a quiet one works
   (log: `sdk_start_over_limit thread=<id>`), else it is held. A message held there gets one line that names a
   running thread; one that is being parked or stopped is not named.
+  On the Mac a quiet session used in the last 10 minutes is not parked for the cap either, while fewer sessions are open than the memory
+  allows (six with 32 GB, in proportion with less: `keepLiveFor`). Then the longest idle goes as before. A start is still
+  held when `max_live` sessions are in a turn, and a `max_live` set below the default of 3 is kept strictly.
 - **Every park is logged**, once, when it is decided: `worker_parked thread=<id> why=<idle|cap|crash|update|governor|control|
   switched_off|stop_limit|owner|restart|...> idle_s=<awake seconds since the last activity> bg=<n|unknown>`. A park that cut
   background work posts one line in that thread: "Parked while <n> background task(s) were running: <first command, 60
@@ -347,14 +350,17 @@ Rules as built:
   `--session-id` with the same id (log: `session_not_saved thread=<id> session=<id>`). A session a message was typed into has
   a conversation, so a file that is not found is lost (deleted, another config folder), not unsaved: it is resumed and ends
   `resume_missing`, never quietly empty under the same id. "Had a turn" is `turn_session == session_id` in `workers.json`
-  (optional; the id a message was last typed into, or the id last retired; the bridge only tolerates it); in a file without
-  the key, `last_turn_at` being set. Two refusals of a start are mended and are not counted as crashes:
+  (optional; the id a message was last typed into, or the id last retired. Whether `session_id` ever had a turn: the Mac writes
+  and reads it for a pane, the bridge for an SDK session); in a file without the key, `last_turn_at` being set.
+  Two refusals of a start are mended and are not counted as crashes:
   "Session ID ... is already in use" (the session is saved after all: it is resumed at once, and that id is resumed from then
   on while the app runs; log `session_in_use_resume`), and a resume refused for a file that holds only meta and slash-command
   lines (nothing to resume: the id goes to `previous_ids` and a new conversation starts; log `session_empty_new_id`). The new
   id is given once: if the next start is refused the same way before any start has connected, the thread stops as
   `resume_missing`. A real conversation whose resume fails still stops as `resume_missing`, and an id that is not a UUID is
   never looked up.
+  An SDK thread whose conversation is lost starts a new one and says so in the thread, once (log:
+  `sdk_conversation_gone thread=<id>`).
 - **Crash after a claim**: `read_inbound` has already told the phone `seen` and the deadline stood down. When the run that
   claimed a message has definitely ended with nothing said since (`parked`, `failed`, `off`, or a newer `started_at`), the
   hub posts one row in the thread. A stale heartbeat, an unknown state or a missing entry posts nothing. Kept in
@@ -1459,6 +1465,10 @@ card is the "Open on the Mac" card of "Needs-you prompts".
 - **Gate.** The relay ships the web app, so it says whether the app can draw the code box: it lists `signin-card/1` in the `ready` of a
   bridge that lists `turn-push/1` (a bridge that reads a longer `ready`). While it does, the bridge keeps `signin-app.json` fresh. The
   supervisor starts a login only while that file is fresh. Otherwise nothing starts and the thread line says where to sign in.
+- **No browser, and not during setup.** Nobody pressed anything, so the supervisor's `claude auth login` gets `BROWSER=/usr/bin/true`
+  and opens no page on the computer. While somebody is in the Mac app's setup (`setup-in-progress`, and not `setup-dismissed`)
+  the supervisor starts no login at all: setup has its own sign-in step. The phone card is for afterwards, also when setup was
+  closed before its end.
 - **The thread line.** While a phone can take a code, the supervisor holds the signed-out line for up to 30 seconds. It names the
   card only once the bridge says (`posted` in `signin-app.json`) that the card for the waiting link has gone out; otherwise it
   says to sign in on the computer. The line never carries the sign-in link.
@@ -1642,7 +1652,7 @@ card in the thread lists what is waiting: "Your message hasn't reached <thread> 
 instead of Keep waiting where waiting can never work: switched off, or a file that could not be placed; and for a card tap). When the thread's screen is the cause
 (the guard refused the pointer, or the deaf-thread alarm flagged it), the card says so, and that restarting the thread usually fixes it and keeps the conversation. A new
 parked message makes a NEW card for the whole set and refuses the old one. A tap on Have Main take it is stamped first, then each message is claimed
-and given to Main in order with the line "Main is taking it, as you asked."; a bridge restart at any step finishes the hand-over once.
+and given to Main in order with the line "Main is taking it, as you asked."; a bridge restart at any step finishes the hand-over once. When it stopped while Main was being given the message, Main may have it: it is not sent again, and one line asks the owner.
 A hand-over that fails is never given up: Talos tries it again by itself (after 5 s, 30 s, 2 min, 10 min, then every 30 min, and at every start) until Main has
 the message, and tells the owner once (`router/handover-retry.ts`). Until then Main is not taken as stuck on it (`unseen_oldest_at` leaves it out). A
 Keep waiting, or a card left 24 h, leaves the rows waiting without a card, except where waiting can never work: those get a new card. A card tap 24 h old (counted from when it came in, so also after the Mac was off) is settled and its card says nothing ran.

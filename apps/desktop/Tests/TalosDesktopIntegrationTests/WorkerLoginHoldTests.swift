@@ -39,6 +39,8 @@ struct WorkerLoginHoldTests {
     var audit: String { r.root + "/supervisor.log" }
     var auditText: String { (try? String(contentsOfFile: audit, encoding: .utf8)) ?? "" }
     func tick(_ n: Int = 4) { for _ in 0..<n { m.tickOnce() } }
+    /// A line is posted on a thread of its own (`deliverNotice`), so it can arrive after the ticks that sent it.
+    func waitForDroppedLine() { _ = r.wait(15) { posts.texts.contains { $0.contains(WorkerManager.loginDroppedLine) } } }
   }
 
   /// "auto" with ~/.local/bin/claude present (the fake) and a login shell that reads only when `login.ready`. `pythonOnPath` false: the
@@ -89,6 +91,7 @@ struct WorkerLoginHoldTests {
     s.tick(6)
     #expect(s.r.state("trip") != "failed", "failed and stays failed: \(s.r.why("trip"))")
     #expect(!s.r.up("trip"), "control: nothing started")
+    s.waitForDroppedLine()
     let said = s.posts.texts.filter { $0.hasPrefix("trip: ") && $0.contains(WorkerManager.loginDroppedLine) }
     #expect(said.count == 1, "the reason is told once: \(s.posts.texts)")
     #expect(s.auditText.contains("worker_start_hold_dropped thread=trip") && s.auditText.contains("why=loginUnreadable"), "\(s.auditText)")
@@ -111,6 +114,7 @@ struct WorkerLoginHoldTests {
     #expect(s.posts.texts.isEmpty && !s.auditText.contains("worker_start_hold_dropped"), "ended by sleep: \(s.posts.texts) \(s.auditText)")
     s.clocks.run(10)
     s.tick(6)
+    s.waitForDroppedLine()
     #expect(s.posts.texts.contains { $0.contains(WorkerManager.loginDroppedLine) }, "ended once it was awake long enough: \(s.posts.texts)")
   }
 

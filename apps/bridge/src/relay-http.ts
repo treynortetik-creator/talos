@@ -1,6 +1,7 @@
 // Signed bridge HTTP API (spec 3.8, 5.4). Every call carries `Authorization: TalosBridge ...` over the exact body bytes.
 // The live bridge uses it as a fallback when the socket is down; headless processes and the CLI use nothing else.
 import {
+  BRIDGE_HTTP_SKEW_S,
   type Frame,
   NOT_A_BOT_CONNECTION,
   type PeerCreatedT,
@@ -59,6 +60,9 @@ export function responseDate(res: Response): number | undefined {
   return Number.isFinite(t) ? t : undefined
 }
 
+/** Only a removal (`revokeDevice`) is under this path. */
+const DEVICES_PATH = '/bridge/devices/'
+
 export class RelayHttp {
   constructor(
     private readonly baseUrl: string,
@@ -67,6 +71,8 @@ export class RelayHttp {
     private readonly timeoutMs = 15_000,
     /** Where a note about an answer this build does not know goes (the bridge's logger); nothing when unset. */
     private readonly warn?: (message: string, fields?: Record<string, unknown>) => void,
+    /** Runs before every call that gives the relay something, except a removal itself; when it throws, the call is not made. */
+    private readonly beforeWrite?: () => Promise<void>,
   ) {}
 
   async request(
@@ -74,16 +80,18 @@ export class RelayHttp {
     pathWithQuery: string,
     body?: Uint8Array | string,
     headers: Record<string, string> = {},
-    opts: { signal?: AbortSignal; timeoutMs?: number } = {},
+    opts: { signal?: AbortSignal; timeoutMs?: number; key?: KeyMaterial; ts?: number } = {},
   ): Promise<Response> {
     assertSecureRelayUrl(this.baseUrl)
-    const key = this.getKey()
+    const key = opts.key ?? this.getKey()
+    if (method !== 'GET' && !pathWithQuery.startsWith(DEVICES_PATH)) await this.beforeWrite?.()
     const auth = await signBridgeHttp({
       privateKey: key.privateKey,
       keyId: key.keyId,
       method,
       pathWithQuery,
       ...(body !== undefined ? { body } : {}),
+      ...(opts.ts !== undefined ? { ts: opts.ts } : {}),
     })
     const init: RequestInit = {
       method,
@@ -94,8 +102,14 @@ export class RelayHttp {
     return this.fetchFn(`${this.baseUrl}${pathWithQuery}`, init)
   }
 
-  private async json<T>(method: string, path: string, payload: unknown): Promise<T> {
-    const res = await this.request(method, path, JSON.stringify(payload), { 'content-type': 'application/json' })
+  private async json<T>(
+    method: string,
+    path: string,
+    payload: unknown,
+    opts: { key?: KeyMaterial; ts?: number } = {},
+  ): Promise<T> {
+    const type = { 'content-type': 'application/json' }
+    const res = await this.request(method, path, JSON.stringify(payload), type, opts)
     if (!res.ok)
       throw new RelayHttpError(
         res.status,
@@ -362,9 +376,22 @@ export class RelayHttp {
     )
   }
 
-  revokeDevice(deviceId: string) {
+  /** `key`: the one a dial is about to use, when that is not the current one. */
+  revokeDevice(deviceId: string, key?: KeyMaterial) {
     // `shared_passkey` is absent from a relay older than the field: absent means unknown, not false.
-    return this.json<{ ok: true; shared_passkey?: boolean }>('POST', `/bridge/devices/${deviceId}/revoke`, {})
+    const send = (ts?: number) =>
+      this.json<{ ok: true; shared_passkey?: boolean }>(
+        'POST',
+        `${DEVICES_PATH}${deviceId}/revoke`,
+        {},
+        { ...(key ? { key } : {}), ...(ts !== undefined ? { ts } : {}) },
+      )
+    // The socket's sign-in does not check the clock, so a Mac with a wrong one must still get its removals through (and so connect).
+    return send().catch((e) => {
+      const theirs = e instanceof RelayHttpError && e.status === 401 ? e.serverDate : undefined
+      if (theirs === undefined || Math.abs(theirs - Date.now()) <= BRIDGE_HTTP_SKEW_S * 1000) throw e
+      return send(Math.floor(theirs / 1000))
+    })
   }
 
   async healthz(): Promise<{ ok: boolean; version?: string; release?: string }> {

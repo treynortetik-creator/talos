@@ -4,10 +4,10 @@ Run on a real iPhone (iOS 26, or the oldest version you want to support, at leas
 Automated tests cannot do any of this: WebKit on a computer has no Face ID, no lock screen and no microphone. Write the
 date and result next to each line.
 
-1. Open the enroll link in Safari. The page asks to **Add to Home Screen** first; tap **Copy setup link**. The code is not
-   used yet.
-2. Share, **Add to Home Screen**, open the app, tap **Paste setup link**. Face ID creates the passkey. The app and the Mac
-   terminal show the same four words. Answer `y` at the Mac. "New device pinned" appears in the app.
+1. Open the enroll link in Safari. The page shows how to put Talos on the Home Screen, with the Share button where this
+   iPhone has it; tap **Copy link**. The code is not used yet.
+2. Follow the steps, open the app, tap **Paste link**. Face ID creates the passkey. The app and the Mac
+   terminal show the same four words. Answer `y` at the Mac. "New device connected" appears in the app.
 3. Turn on alerts with the button in Settings (never on load). The test notification arrives on the lock screen with no
    message text.
 4. Lock the phone and have the agent reply. A push arrives; tapping it opens the right thread. A card push opens that card.

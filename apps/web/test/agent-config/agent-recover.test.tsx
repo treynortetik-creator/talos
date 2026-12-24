@@ -13,13 +13,14 @@ afterEach(cleanup)
 const recoverFrames = (c: ReturnType<typeof setup>) => c.sent.filter((f) => f.type === 'agent.recover')
 
 describe('recover buttons', () => {
-  it('sends signed Start Main and Stop Main actions on a supporting home', async () => {
+  it('sends signed Start and Stop actions on a supporting home', async () => {
     const c = setup()
     c.store.setState((s) => ({ presence: { ...s.presence, features: ['main-control/1'] } }))
     renderWith(<AgentSettingsSection readOnly={false} />, c)
+    const agent = c.store.getState().config?.agent.name ?? 'Talos'
     for (const [label, action] of [
-      ['Stop Main', 'stop'],
-      ['Start Main', 'start'],
+      [`Stop ${agent}`, 'stop'],
+      [`Start ${agent}`, 'start'],
     ]) {
       await userEvent.click(await screen.findByRole('button', { name: label }))
       await waitFor(() => expect(recoverFrames(c).at(-1)).toMatchObject({ action, osig: expect.any(String) }))
@@ -34,7 +35,7 @@ describe('recover buttons', () => {
     const [f] = recoverFrames(c)
     expect(AgentRecoverFrame.safeParse(f).success).toBe(true)
     expect(f).toMatchObject({ action: 'restart' })
-    expect(screen.queryByRole('button', { name: 'Stop Main' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Stop / })).toBeNull()
     expect(f?.stepup_token).toBeUndefined()
     expect(screen.queryByRole('button', { name: /restore/i })).toBeNull()
     // the Mac has no such menu item, so nothing names one
@@ -71,7 +72,7 @@ describe('recover buttons', () => {
     const c = disconnected()
     expect(screen.queryByTestId('agent-recover-offline')).toBeNull()
     expect(screen.queryByText(/Your Mac is offline/)).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Stop Main' })).toBeNull() // only a restart can reach it now
+    expect(screen.queryByRole('button', { name: /^Stop / })).toBeNull() // only a restart can reach it now
     await userEvent.click(await screen.findByRole('button', { name: 'Restart agent' }))
     expect(await screen.findByText(/Restarting/)).toBeTruthy()
     expect(recoverFrames(c)).toHaveLength(1)

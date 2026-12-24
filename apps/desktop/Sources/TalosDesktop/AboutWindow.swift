@@ -58,7 +58,6 @@ struct AboutView: View {
     .padding(.horizontal, 28).padding(.vertical, 24)
     .frame(width: 400, alignment: .center)
     .background(UpdatePalette.cream)
-    .environment(\.colorScheme, .light)  // cream either way: the text is fixed ink
     // the folder the window names changes, the owner has not read the new one yet (`CloneConfirmCenter.windowShows`)
     .onAppear { allow.windowShows(controller.status.allowClone) }
     .onChange(of: controller.status.allowClone) { _, new in allow.windowShows(new) }
@@ -84,7 +83,7 @@ private struct AboutPrimaryStyle: ButtonStyle {
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
       .font(OB.body(15, .semibold))
-      .foregroundStyle(OB.ink)
+      .foregroundStyle(OB.onAccent)
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .background(Capsule().fill(OB.accent))
       .opacity(configuration.isPressed ? 0.85 : 1)

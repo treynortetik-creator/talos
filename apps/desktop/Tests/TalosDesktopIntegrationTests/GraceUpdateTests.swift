@@ -272,7 +272,7 @@ struct GraceUpdateTests {
     // the rig's checkout has no kit, so the swap's kit step warned (#1893): that is the third line, after the "updated" line
     let posts = r.posts.get()
     #expect(posts.count == 3, "\(posts)")
-    #expect(posts[1].hasPrefix("Talos updated to 1.5.0"), "\(posts)")
+    #expect(posts[1] == "Talos updated to 1.5.0.", "Main was not restarted, so the line does not say so: \(posts)")
     #expect(posts[2].hasPrefix("Updated to 1.5.0, but your agent's tools could not be updated"), "\(posts)")
   }
 
@@ -366,5 +366,18 @@ struct GraceUpdateTests {
     #expect(events.get().contains("helper:" + String(r.b.prefix(7))), "the helper is restarted onto the release: \(events.get())")
     #expect(Date().timeIntervalSince(t0) < 120, "well inside the swap's 300 s wait")
     #expect(!r.log().contains("--rollback") && r.head() == r.b)
+  }
+
+  /// A person in the middle of setup: no grace window, no swap, however long it lasts. The owner's own Update now still goes.
+  @Test func anOpenSetupHoldsTheAutomaticUpdateAndNotTheOwnersUpdateNow() throws {
+    let r = try Rig()
+    r.busy.set([UpdateWaitReason.setupInUse.logToken, Self.alpha])
+    let u = try Self.ready(r)
+    let (warned, swapped) = Self.run(r, u, max: 30)
+    #expect(warned == nil && swapped == nil && r.head() == r.a, "\(u.status)\n\(r.audit())")
+    r.busy.set([UpdateWaitReason.setupInUse.logToken])
+    u.updateNow()
+    let (_, forced) = Self.run(r, u, max: 10)
+    #expect(forced != nil, "\(u.status)\n\(r.audit())")
   }
 }

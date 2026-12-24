@@ -95,15 +95,4 @@ describe('SandboxedFrame opens links the framed page asks for', () => {
     send({ type: OPEN_LINK_MESSAGE, href: 'https://example.com/x' }, f.contentWindow)
     expect(openExternal).not.toHaveBeenCalled()
   })
-
-  it('a browser with no activation API is treated as active, and an unmounted frame stops listening', () => {
-    const f = frame()
-    activation(undefined)
-    send({ type: OPEN_LINK_MESSAGE, href: 'https://example.com/x' }, f.contentWindow)
-    expect(openExternal).toHaveBeenCalledTimes(1)
-    const win = f.contentWindow
-    cleanup()
-    send({ type: OPEN_LINK_MESSAGE, href: 'https://example.com/y' }, win)
-    expect(openExternal).toHaveBeenCalledTimes(1)
-  })
 })

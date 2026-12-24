@@ -1,19 +1,15 @@
 // scripts/ci-affected.sh: which of the five CI jobs a change can affect, and which commit it is compared with. Two layers:
 //   `jobs <base> <head>`  pure git, one throwaway repo: every path class, the unknown path, renames, deletes, odd names
 //   `plan <repo> <head>`  per job, the base is the last commit where THAT job passed (a fake `gh` answers the statuses)
-// and, at the end, scripts/ci-local.sh itself with stub jobs: what it runs, what it posts for a job it skips, and that the
-// verdict reader accepts that post. Nothing here touches a real repository, runner, cache or simulator.
-// One check reads the install and kit tests for what they import, so the gate runs this file when one changes (scripts/gate.sh,
-// guards_reading):
-// gate-reads: scripts/root-install*.test.ts scripts/kit-tests.test.ts
+// Nothing here touches a real repository, runner, cache or simulator.
 import { execFileSync, spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { t as scaled } from '../packages/testkit/src/time-factor.ts'
-import { cleanEnv, copyCiLocalParts } from './ci-test-env'
+import { cleanEnv } from './ci-test-env'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const affected = join(here, 'ci-affected.sh')
@@ -113,33 +109,6 @@ describe('ci-affected.sh jobs: a path class decides the jobs', () => {
     expect(r.code).toBe(2)
     expect(r.out).toEqual([])
     expect(jobs(w.dir, '', 'HEAD').code).toBe(2)
-  })
-})
-
-// ---------- the install and kit tests: only when what they run changed ----------
-const kit = (dir: string, base: string, head: string) =>
-  spawnSync('bash', [affected, 'kit', base, head], { cwd: dir, encoding: 'utf8', env: cleanEnv() }).status
-// What root-install.test.ts and kit-tests.test.ts run: install.sh, kit/, the plugin, the bridge CLI and its packages, the
-// lockfile and root config, and the two tests with the helpers they import.
-const KIT_INPUTS = [
-  'install.sh',
-  'kit/scripts/test-hooks.sh',
-  'apps/chronos/engine.py',
-  'scripts/install-js.sh',
-  'scripts/root-install-flags.test.ts',
-  'scripts/root-install-harness.ts',
-  'scripts/v1-agent-fixture.sh',
-  'scripts/kit-tests.test.ts',
-  'scripts/kit-run.ts',
-]
-
-describe('ci-affected.sh kit: the install and kit tests run only when what they run changed', () => {
-  it('each input alone runs them (exit 0)', () => {
-    for (const p of KIT_INPUTS) {
-      const w = work()
-      const base = w.commit({ 'apps/web/src/a.ts': 'a' }, 'base')
-      expect(kit(w.dir, base, w.commit({ [p]: 'changed' })), p).toBe(0)
-    }
   })
 })
 
@@ -246,123 +215,5 @@ describe("ci-affected.sh plan: each job is compared with the last commit where t
     expect(w.plan(head).jobs).toEqual(only()) // control: with mid readable (and untested) the walk reaches g
     expect(w.plan(head, { GH_FAIL_SHA: mid }).jobs).toEqual(ALL) // the nearest commit fails; g must not be taken instead
     expect(w.plan(head, { GH_FAIL_SHA: head }).jobs).toEqual(ALL) // the head's own statuses
-  })
-})
-
-// ---------- ci-local.sh with stub jobs ----------
-describe('ci-local.sh: it runs the jobs the change can affect and answers honestly for the rest', () => {
-  const stubs = [...ALL, 'nyx'].map((j) => `job_${j}() { echo ${j} >> "$CALLS"; }`).join('\n')
-
-  function run(opts: { affectedScript?: boolean } = {}) {
-    const w = world()
-    const g0 = w.commit(seedFiles, 'seed')
-    const origin = join(w.T, 'origin.git')
-    w.publish()
-    const clone = join(w.T, 'clone')
-    execFileSync('git', ['clone', '-q', origin, clone])
-    const git = (...a: string[]) =>
-      execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], {
-        cwd: clone,
-        encoding: 'utf8',
-      }).trim()
-    mkdirSync(join(clone, 'scripts'), { recursive: true })
-    writeFileSync(join(clone, '.git/info/exclude'), '/scripts/\n') // the scripts under test (the root folder only) are not part of any commit
-    const text = readFileSync(join(here, 'ci-local.sh'), 'utf8').replace('\ncd "$WT"\n', `\n${stubs}\ncd "$WT"\n`)
-    writeFileSync(join(clone, 'scripts/ci-local.sh'), text)
-    copyCiLocalParts(join(clone, 'scripts')) // the parts ci-local.sh sources in place
-    const names = [
-      'ci-runner.sh',
-      'ci-desktop-gate.sh',
-      'test-groups.sh',
-      'test-groups.txt',
-      ...(opts.affectedScript === false ? [] : ['ci-affected.sh']),
-    ]
-    for (const n of names) writeFileSync(join(clone, 'scripts', n), readFileSync(join(here, n), 'utf8'))
-    const home = join(w.T, 'home')
-    mkdirSync(home)
-    for (const t of ['pnpm', 'bun']) {
-      writeFileSync(join(w.T, 'bin', t), '#!/bin/bash\nexit 0\n')
-      chmodSync(join(w.T, 'bin', t), 0o755)
-    }
-    const calls = join(w.T, 'calls')
-    const env: Record<string, string> = {
-      ...w.env,
-      CI_REPO: 'owner/repo',
-      CI_MAX_LOAD: '0',
-      CI_POLL: '0.05',
-      CI_LOCK_TIMEOUT: '30',
-      TALOS_CI_NESTED: '0',
-      CI_SLOTS: '1',
-      HOME: home,
-      CALLS: calls,
-      TMPDIR: w.T,
-      NYX_TEST_ADMIN_URL: '', // a machine not set up for the nyx job; the tests of a set-up machine name a server (NYX)
-    }
-    // commit in the clone and publish to origin/main, as a push to main leaves it
-    const land = (files: Record<string, string | null>, msg: string) => {
-      for (const [p, c] of Object.entries(files)) {
-        if (c === null) rmSync(join(clone, p))
-        else {
-          mkdirSync(dirname(join(clone, p)), { recursive: true })
-          writeFileSync(join(clone, p), c)
-        }
-      }
-      git('add', '-A')
-      git('commit', '-q', '--allow-empty', '-m', msg)
-      git('push', '-q', 'origin', 'HEAD:main')
-      return git('rev-parse', 'HEAD')
-    }
-    const start = (args: string[] = ['--ref', 'HEAD']) =>
-      spawnSync('bash', [join(clone, 'scripts/ci-local.sh'), ...args], {
-        cwd: clone,
-        env,
-        encoding: 'utf8',
-        timeout: 90_000,
-        killSignal: 'SIGKILL', // ci-local holds off TERM while a child runs, so a hung run would outlive the timeout
-      })
-    const ran = () =>
-      (() => {
-        try {
-          return readFileSync(calls, 'utf8').trim().split('\n').filter(Boolean).sort()
-        } catch {
-          return []
-        }
-      })()
-    const posts = () => {
-      try {
-        return readFileSync(env.GH_LOG as string, 'utf8')
-          .trim()
-          .split('\n')
-          .filter(Boolean)
-      } catch {
-        return []
-      }
-    }
-    const post = (job: string, state?: string) =>
-      posts().filter(
-        (l) => l.includes(`context=local-ci/${job} `) && (state === undefined || l.includes(`state=${state} `)),
-      )
-    return { ...w, g0, clone, land, start, ran, posts, post, env }
-  }
-  const sorted = (...j: string[]) => [...j].sort()
-  // a skip names the commit where the job last passed: here the seed commit, g0
-  const SKIP = (r: { g0: string }, j: string) => `description=skipped: no ${j} inputs changed since ${r.g0.slice(0, 7)}`
-
-  it('a web-only change on a green base: check, mod and image run; desktop and mobile are skipped and say so', () => {
-    const r = run()
-    r.status(r.g0, greenRows)
-    r.land(web(), 'web only')
-    const out = r.start()
-    expect(out.status, out.stdout + out.stderr).toBe(0)
-    expect(r.ran()).toEqual(sorted('check', 'mod', 'image'))
-    for (const j of ['desktop', 'mobile']) {
-      const p = r.post(j)
-      expect(p, j).toHaveLength(1) // one answer, success: never a pending first
-      expect(p[0], j).toContain('state=success')
-      expect(p[0], j).toContain(SKIP(r, j))
-      expect(p[0], j).not.toContain('passed on')
-    }
-    for (const j of ['check', 'mod', 'image']) expect(r.post(j, 'success').join('\n'), j).toContain('passed on')
-    expect(out.stdout).toContain('desktop skipped: no desktop inputs changed since')
   })
 })

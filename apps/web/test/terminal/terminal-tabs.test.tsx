@@ -97,13 +97,13 @@ const tab = (name: RegExp | string) => screen.getByRole('tab', { name })
 const rect = { x: 240, y: 44, width: 880, height: 700 }
 
 describe('the strip', () => {
-  it('has a tab for Main and every thread with its state word, as a tablist', () => {
+  it('has a tab for the agent ("Main" from the Mac app) and every thread with its state word, as a tablist', () => {
     mount()
     list()
     expect(screen.getByRole('tablist', { name: 'Agents' })).toBeTruthy()
     const names = screen.getAllByRole('tab').map((t) => t.textContent)
-    expect(names).toEqual(['Mainworking', 'OC Testlive', 'Workparked', 'Penny Gothicneeds you', 'Brokenfailed'])
-    expect(tab(/^Main/).getAttribute('aria-selected')).toBe('true')
+    expect(names).toEqual(['Your agentworking', 'OC Testlive', 'Workparked', 'Penny Gothicneeds you', 'Brokenfailed'])
+    expect(tab(/^Your agent/).getAttribute('aria-selected')).toBe('true')
     expect(tab(/^OC Test/).getAttribute('aria-selected')).toBe('false')
     expect(tab(/^Work/).getAttribute('aria-keyshortcuts')).toBe('Control+3')
   })

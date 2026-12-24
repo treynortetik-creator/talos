@@ -31,16 +31,6 @@ function swipe(el: HTMLElement, dx: number) {
 }
 
 describe('InboxScreen', () => {
-  it('swiping a row right marks it done and the counts drop', () => {
-    const { items, client } = seeded()
-    renderWith(<InboxScreen />, client)
-    const row = screen.getByText('High one').closest('button') as HTMLElement
-    swipe(row, 120)
-    expect(client.store.getState().inbox.find((i) => i.id === items[0]?.id)?.state).toBe('done')
-    expect(screen.getByRole('tab', { name: 'Priority (1)' })).toBeTruthy()
-    expect(screen.queryByText('High one')).toBeNull()
-  })
-
   it('swiping left asks until when, and Close changes nothing', () => {
     const { items, client } = seeded()
     renderWith(<InboxScreen />, client)

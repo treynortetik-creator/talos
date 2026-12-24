@@ -16,7 +16,6 @@ import {
   permissionCardAllowsPrimary,
   SESSION_RULE_CONTENT_MAX,
   SESSION_RULES_MAX,
-  sessionAllowWords,
   sessionRulesHash,
   validSessionOffer,
 } from '../src/index.ts'
@@ -80,23 +79,6 @@ describe('cleanSessionRules', () => {
     ])
       expect(cleanSessionRules(bad)).toBeUndefined()
     expect(cleanSessionRules([{ tool: 'Bash', content: 'x', destination: 'userSettings' }])).toBeUndefined()
-  })
-})
-
-describe('sessionAllowWords', () => {
-  it('names what it allows, in plain words', () => {
-    expect(sessionAllowWords(good)).toBe('Allow `touch probe-*` for the rest of this session')
-  })
-  it('names the tool when it is not a one-rule Bash offer, and lists several rules', () => {
-    expect(sessionAllowWords([{ tool: 'WebFetch', content: 'domain:example.com' }])).toBe(
-      'Allow WebFetch `domain:example.com` for the rest of this session',
-    )
-    expect(
-      sessionAllowWords([
-        { tool: 'Bash', content: 'ls *' },
-        { tool: 'Bash', content: 'cat *' },
-      ]),
-    ).toBe('Allow `ls *` and `cat *` for the rest of this session')
   })
 })
 

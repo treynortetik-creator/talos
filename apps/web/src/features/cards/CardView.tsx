@@ -4,6 +4,8 @@
 import {
   ALWAYS_ALLOW_TOOLS_FEATURE,
   type AlwaysKind,
+  ASK_AGAIN_CARD_TEXT,
+  ASK_AGAIN_TEXT,
   type AttachmentRefT,
   alwaysKindOffered,
   alwaysToolHash,
@@ -15,15 +17,13 @@ import {
   isAgentCardKind,
   isAlwaysKind,
   isBodyEditable,
-  permissionCardAllowsPrimary,
   type SessionRuleT,
   SIGNIN_CODE_FIELD,
-  sessionAllowWords,
   sessionRulesHash,
+  TRY_AGAIN_TEXT,
 } from '@talos-app/protocol'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { useInRouterContext } from 'react-router'
 import { announce } from '../../lib/announce.ts'
 import { ANNOUNCE, SOURCE } from '../../lib/announceText.ts'
 import { NoAnswerError, NotSentError, TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
@@ -38,7 +38,7 @@ import { Button, Textarea } from '../../ui/index.ts'
 import { StatusDot } from '../../ui/StatusDot.tsx'
 import type { CardViewProps } from '../contracts.ts'
 import { answeredSaid, choiceLabel, quoted } from './announceAnswer.ts'
-import { forgetAnswerDraft, useAnswerDraft } from './answerDrafts.ts'
+import { type AnswerDraft, forgetAnswerDraft, loadAnswerDraft, useAnswerDraft } from './answerDrafts.ts'
 import { macApproved, PushApprovedLine, primaryLook } from './approveParts.tsx'
 import { armToken, spendArm, takeArm, useArmedCard } from './arm.tsx'
 import { CardBody } from './CardBody.tsx'
@@ -57,6 +57,7 @@ import {
   editedHashFor,
   editsFromDraft,
   expiredReasonLine,
+  FAILED_IN_DETAILS,
   failureReason,
   isAltered,
   isDeleteCard,
@@ -68,14 +69,13 @@ import {
 } from './logic.ts'
 import { alwaysToolShown, PermissionCardLive, sessionRulesShown } from './PermissionCard.tsx'
 import { isPlainYes, PhoneCardButtons, usePhoneCard } from './phoneCard.tsx'
+import { cardShownTitle } from './phonePermission.ts'
 import { pushApproveFallbackLine, runPushApprove } from './pushApprove.ts'
 import { sendWithFiles, useQuestionFiles } from './QuestionFiles.tsx'
 import { SecretCard } from './SecretCard.tsx'
 import { ThemePreview, themeOfCard } from './ThemePreview.tsx'
-import { talosToolWordsOf } from './talosToolWords.ts'
 import { useUnsentLine, YOUR_ANSWER } from './unsentAnswer.ts'
 import { useFocusStatusOnResolve } from './useFocusStatusOnResolve.ts'
-import { type PermissionReview, useDismissUnavailableReview, usePermissionReview } from './usePermissionReview.ts'
 import { usePutBack } from './usePutBack.ts'
 import { copyText, formatExpiry, prefersReducedMotion, revealHidden, useRelayNow } from './util.ts'
 
@@ -163,26 +163,16 @@ function pressedWords(
   toolWords: string | null,
 ): string {
   if (opts.tool && toolWords) return toolWords
-  if (opts.session && sessionShown) return sessionAllowWords(sessionShown)
+  if (opts.session && sessionShown) return 'Allow for this session'
   return opts.always && alwaysLabel ? alwaysLabel : card.primary_label
 }
 
 export { CardViewWithReview as CardView }
 
 function CardViewWithReview(props: CardViewProps) {
-  const inRouter = useInRouterContext()
   if (props.card.kind === 'secret') return <SecretCard key={props.card.id} {...props} />
   // keyed: another card in the same place gets buttons, drafts and state of its own
-  return inRouter && props.card.kind === 'permission' ? (
-    <RoutedPermissionCard key={props.card.id} {...props} />
-  ) : (
-    <CardView key={props.card.id} {...props} />
-  )
-}
-
-function RoutedPermissionCard(props: CardViewProps) {
-  const review = usePermissionReview(props.card.id)
-  return <CardView {...props} permissionReview={review} />
+  return <CardView key={props.card.id} {...props} />
 }
 
 function CardView({
@@ -193,8 +183,7 @@ function CardView({
   inline = true,
   onAnswering,
   ownThread = false,
-  permissionReview,
-}: CardViewProps & { permissionReview?: PermissionReview }) {
+}: CardViewProps) {
   const host = useHost()
   const client = useTalosClient()
   const agent = useTalos((s) => s.config?.agent.name ?? 'Talos')
@@ -241,18 +230,21 @@ function CardView({
   const unsentLine = useUnsentLine(unsent)
   const error = failed ?? unsentLine
   const pressedLabel = useRef(YOUR_ANSWER) // what the last press was, for that line
-  useDismissUnavailableReview(
-    permissionReview,
-    permissionReview !== undefined && live && !decided && permissionCardAllowsPrimary(card),
-  )
   const [copied, setCopied] = useState(false)
   const [pulse, setPulse] = useState(false)
   // Approved straight from a high-risk card's notification Approve (pushApprove.ts): once the Mac says yes, the card also says
   // "Approved" and its title. Until then it reads "Sending…" like any other tap (the relay taking the frame is not the yes).
   // No card approval has an Undo today, so none is offered here.
   const [pushApproved, setPushApproved] = useState(false)
+  // What the owner had typed when the answer went, for a card that comes back: an edited draft must not offer the unedited text.
+  const typed = useRef<{ hash: string; editing: boolean; draft: AnswerDraft } | null>(null)
   usePutBack(card.id, () => {
-    if (decided) onAnswerDraft(() => ({ unsent: pressedLabel.current })) // it left this device and came back unanswered
+    if (decided) {
+      const was = typed.current?.hash === hash ? typed.current : null // words for a card that changed since stay gone
+      if (was?.editing) setEditing(true)
+      onAnswerDraft(() => ({ ...was?.draft, unsent: pressedLabel.current })) // it left this device and came back unanswered
+    }
+    onAnswering?.(false) // handed back: it is no longer being answered here (the thread must not move for it later)
     setPressed(null)
     setPushApproved(false)
   })
@@ -315,6 +307,7 @@ function CardView({
 
   // An answer went. The unsent words go with it, also when the owner left the thread while it was on its way.
   const sent = (action: 'primary' | 'kill' | 'revise') => {
+    typed.current = { hash, editing, draft: loadAnswerDraft(card.id, hash) }
     setPressed(action)
     forgetAnswerDraft(card.id, hash)
   }
@@ -401,6 +394,8 @@ function CardView({
   // what is signed is the hash of that copy: the plain primary, no edit, no "Always allow", no session rule.
   const approveFromPush = async (nonce: string) => {
     const store = client.store
+    // the button really pressed last, for the line that says a press did not get through, wherever it was pressed
+    pressedLabel.current = quoted(plainYes ? 'Allow' : revealHidden(card.primary_label))
     // the buttons wait while the run does (it may wait for the page to be able to sign), so a tap cannot race it
     setBusy(true)
     setPushWaiting(true)
@@ -437,6 +432,8 @@ function CardView({
   const pushApproveRef = useRef(approveFromPush)
   pushApproveRef.current = approveFromPush
   const killLabel = revealHidden(card.kill_label)
+  // the words on the button the person pressed: on a phone a permission card and a plain yes/no card say "Deny", whatever the card calls it
+  const killShown = phone && (card.kind === 'permission' || plainYes) ? 'Deny' : killLabel
   const kill = () =>
     run(
       answeredSaid(killLabel),
@@ -444,7 +441,7 @@ function CardView({
         await client.resolveCard(card.id, { action: 'kill', payloadHash: hash })
         sent('kill')
       },
-      killLabel,
+      killShown,
     )
   // "Deny with a note" on a permission card: the same kill, with the owner's words signed in `note` (none: a plain kill)
   const killWithNote = (note: string | undefined) =>
@@ -454,7 +451,7 @@ function CardView({
         await client.resolveCard(card.id, { action: 'kill', payloadHash: hash, ...(note ? { note } : {}) })
         sent('kill')
       },
-      killLabel,
+      killShown,
     )
   // a button of a needs-you dialog card; the login card's one button carries no index
   const choose = (choice: number | null, text?: string, files?: AttachmentRefT[]) =>
@@ -524,9 +521,12 @@ function CardView({
   )
 
   // A card that ran out of time unseen (past `expires_at`, or the relay already marked it expired).
-  // Ask again only on a card the agent itself minted: it can re-issue that one. A card the bridge made has no agent behind it.
+  // Ask again only on a card the agent itself minted: it can re-issue that one. A card the bridge made has no agent behind it,
+  // but for a permission question the bridge says can be asked again: its time ran out and the agent can make that call again.
+  const ranOut = card.kind === 'permission' && card.state === 'expired' && card.reason === 'timeout_ask_again'
   const lapsed =
-    isAgentCardKind(card.kind) && (expired || card.state === 'expired' || card.resolution?.action === 'expired')
+    ranOut ||
+    (isAgentCardKind(card.kind) && (expired || card.state === 'expired' || card.resolution?.action === 'expired'))
   const failure = isFailure(card)
   const reason = failureReason(card)
   const retry = !lapsed && canTryAgain(card)
@@ -534,13 +534,12 @@ function CardView({
     if (ask.kind === 'sending') return
     setAsk({ kind: 'sending' })
     try {
-      // A fixed sentence and the card's id, never its title: the title is agent-written (it can derive from outside
-      // content) and this message goes out signed as the owner's own words.
+      // A fixed sentence, never the card's title: the title is agent-written (it can derive from outside content) and this
+      // message goes out signed as the owner's own words. The Mac tells the agent which cards can be meant (ask-again.ts).
       const r = await client.sendMessage({
         threadId: card.thread_id,
-        text: retry
-          ? `Card ${card.id} failed. Check whether any of it ran, then show me a new card to try again.`
-          : `Please ask me again about card ${card.id}. It expired before I saw it.`,
+        aboutCard: card.id,
+        text: retry ? TRY_AGAIN_TEXT : ranOut ? ASK_AGAIN_TEXT : ASK_AGAIN_CARD_TEXT,
       })
       if (r.state === 'held_unpinned')
         setAsk({ kind: 'failed', text: `This device is not approved yet, so nothing was sent to ${agent}.` })
@@ -596,7 +595,7 @@ function CardView({
             {revealHidden(line)}
           </span>
           <span id={titleId} className="min-w-0 flex-1 truncate text-sm text-text-2">
-            {revealHidden(talosToolWordsOf(card)?.title ?? card.title)}
+            {revealHidden(cardShownTitle(card))}
           </span>
         </button>
         {reasonLine ? (
@@ -609,11 +608,16 @@ function CardView({
             {revealHidden(reason)}
           </p>
         ) : null}
-        {pushApproved && macApproved(card) ? <PushApprovedLine title={card.title} /> : null}
+        {reason === FAILED_IN_DETAILS ? (
+          <Button variant="outline" className="mt-2" aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}>
+            Details
+          </Button>
+        ) : null}
+        {pushApproved && macApproved(card) ? <PushApprovedLine title={cardShownTitle(card)} /> : null}
         {expanded ? (
           <div className="mt-2 space-y-2 border-t border-line pt-2 text-sm text-text-2">
             {header}
-            {card.result && !reason ? <p>{revealHidden(card.result.text)}</p> : null}
+            {card.result && (!reason || reason === FAILED_IN_DETAILS) ? <p>{revealHidden(card.result.text)}</p> : null}
             {card.resolution?.note ? (
               <p className="[overflow-wrap:anywhere]">Note: {revealHidden(card.resolution.note)}</p>
             ) : null}
@@ -674,7 +678,7 @@ function CardView({
           waiting for {agent} to confirm.
         </p>
         <span id={titleId} className="block truncate text-sm text-text-2">
-          {revealHidden(card.title)}
+          {revealHidden(cardShownTitle(card))}
         </span>
       </article>
     )
@@ -706,13 +710,10 @@ function CardView({
     return (
       <PermissionCardLive
         {...shared}
-        review={permissionReview}
         highlighted={highlighted}
         onAllow={() => primary()}
         onAllowSession={() => primary({ session: true })}
         onAlwaysAllow={() => primary({ tool: true })}
-        alwaysWords={tool?.words}
-        alwaysWarning={tool?.warning}
         alwaysShown={tool}
         onDeny={kill}
         onDenyWithNote={killWithNote}

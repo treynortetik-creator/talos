@@ -191,6 +191,12 @@ export class Pieces {
     return this.parts ? this.offset(this.part) + local : local
   }
 
+  /** The piece being heard and how far into it (0 to 1) second `cur` of the whole clip is; a clip in one file is piece 0. */
+  place(cur: number, duration: number): { part: number; share: number } {
+    const [start, len] = this.parts ? [this.offset(this.part), this.len(this.part)] : [0, duration]
+    return { part: this.part, share: len > 0 ? Math.min(1, Math.max(0, (cur - start) / len)) : 0 }
+  }
+
   /** Which piece holds second `t` of the whole clip, and where in it. Past what is known: the end of the last piece. */
   locate(t: number): { idx: number; local: number } {
     const ps = this.parts ?? []

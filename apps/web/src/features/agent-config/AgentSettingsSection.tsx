@@ -3,12 +3,14 @@
 import type { AgentConfigT } from '@talos-app/protocol'
 import { type ReactNode, useEffect, useId, useMemo, useState } from 'react'
 import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
+import { type Failure, failure } from '../../lib/failure.ts'
 import { hostWords, useHost } from '../../lib/hostWords.ts'
+import { FailureNote } from '../../ui/FailureNote.tsx'
 import { Button, Input } from '../../ui/index.ts'
 import { Link } from '../../ui/link.tsx'
 import type { SettingsSectionProps } from '../contracts.ts'
 import { ReadOnlyLine } from '../settings/ReadOnlyLine.tsx'
-import { connectionRefusal, friendlyPatchError } from '../threads/manage/useThreadPatch.ts'
+import { connectionRefusal, patchFailure } from '../threads/manage/useThreadPatch.ts'
 import { AgentRecover } from './AgentRecover.tsx'
 import { getAgentDraftState, setAgentDraft, useEffectiveAgentDraft } from './draftStore.ts'
 import { type AgentDraft, draftFromConfig, previewConfig, validateDraft } from './patch.ts'
@@ -38,7 +40,7 @@ export function AgentSettingsSection({
   const { draft, conflicts, moved, patch, edited, config, state } = useEffectiveAgentDraft()
   const threads = useTalos((st) => st.threads)
   const [busy, setBusy] = useState(false)
-  const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null)
+  const [message, setMessage] = useState<({ tone: 'ok' | 'error' } & Failure) | null>(null)
 
   useEffect(() => {
     if (!config) return
@@ -96,12 +98,12 @@ export function AgentSettingsSection({
           text: 'Your settings changed on another device just now. Your edits are kept and nothing was saved; review and save again.',
         })
       } else if (e instanceof TalosClientError && e.code === 'config_field_forbidden') {
-        setMessage({ tone: 'error', text: "One of those settings can't be changed from the app." })
+        setMessage({ tone: 'error', ...failure(e, "One of those settings can't be changed from the app.") })
       } else if (e instanceof TalosClientError && e.code === 'mac_offline') {
         // the relay took it but the Mac has not confirmed: its own words, never "offline" (the link may be what dropped)
-        setMessage({ tone: 'error', text: friendlyPatchError(e) })
+        setMessage({ tone: 'error', ...patchFailure(e) })
       } else {
-        setMessage({ tone: 'error', text: "Couldn't save. Nothing was changed." })
+        setMessage({ tone: 'error', ...failure(e, "Couldn't save. Nothing was changed.") })
       }
     } finally {
       setBusy(false)
@@ -229,12 +231,11 @@ export function AgentSettingsSection({
         </p>
       ) : null}
       {message ? (
-        <p
+        <FailureNote
+          said={message}
           role={message.tone === 'error' ? 'alert' : 'status'}
           className={message.tone === 'error' ? 'text-danger' : 'text-ok'}
-        >
-          {message.text}
-        </p>
+        />
       ) : null}
       <div className="sticky bottom-0 flex gap-2 bg-bg py-2">
         <Button disabled={locked || busy || !dirty || Object.keys(issues).length > 0} onClick={() => void save()}>

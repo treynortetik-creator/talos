@@ -5,11 +5,12 @@
 // (modelled here like the real hub: a newer hello supersedes the older socket with 4409) then closes the healthy second
 // socket with 4409, and the client goes `superseded` for good although only one bridge exists.
 // Fails on main at 7cd80ce.
+// The last case: the old socket's close lands while connect() is still reading the keys (#1615).
 import { afterEach, expect, jest, test } from 'bun:test'
 import { once } from 'node:events'
 import net from 'node:net'
 import { generateBridgeKey, newUlid } from '@talos-app/protocol'
-import { type FakeClock, fakeClock, t, waitFor } from '@talos-app/testkit'
+import { type FakeClock, fakeClock, sleep, t, waitFor } from '@talos-app/testkit'
 import { nullLogger } from '../src/log.ts'
 import { RelayClient } from '../src/relay-client.ts'
 
@@ -159,3 +160,74 @@ test('a slow close during restartNow() must not leave a single bridge superseded
     hellos: 2,
   })
 }, 20_000)
+
+test(
+  'a late close of the old socket during restartNow must not cost a second, superseding redial (#1615)',
+  async () => {
+    const hub = fakeRelayHub()
+    const clock = fakeClock(new Date().toISOString())
+    const proxy = stallingProxy(hub.port, clock)
+    await proxy.listening
+    const key = await generateBridgeKey()
+    let superseded = false
+    let readies = 0
+    let loads = 0
+    let release: () => void = () => {}
+    const gate = new Promise<void>((r) => {
+      release = r
+    })
+    const client = new RelayClient({
+      relayUrl: `http://127.0.0.1:${proxy.port()}`,
+      loadKeys: async () => {
+        loads++
+        if (loads === 2) await gate
+        return [{ privateKey: key.privateKey, publicKeyB64: key.publicKeyB64, keyId: key.keyId }]
+      },
+      client: { name: 'bughunt', version: '0' },
+      agentConfigRev: () => 0,
+      clock,
+      log: nullLogger,
+      random: () => 0.5,
+      events: {
+        onReady: () => {
+          readies++
+        },
+        onFrame: () => {},
+        onBadFrame: () => {},
+        onDisconnect: () => {},
+        onSuperseded: () => {
+          superseded = true
+        },
+      },
+    })
+    cleanups.push(() => void client.stop())
+    client.start()
+    await waitFor(() => client.connected, t(3000), 'first relay connection')
+    const oldSocket = Reflect.get(client, 'ws') as WebSocket
+    const oldClosed = new Promise<void>((resolve) =>
+      oldSocket.addEventListener('close', () => resolve(), { once: true }),
+    )
+    proxy.pipes[0]?.stall(3000)
+    jest.useFakeTimers()
+    try {
+      const restarting = client.restartNow()
+      jest.advanceTimersByTime(1500)
+      await restarting
+    } finally {
+      jest.useRealTimers()
+    }
+    clock.advance(3000)
+    await oldClosed
+    release()
+    await waitFor(() => readies >= 2, t(3000), 'second relay connection')
+    clock.advance(5000)
+    await sleep(500)
+    expect({ superseded, connected: client.connected, hellos: hub.hellos(), readies }).toEqual({
+      superseded: false,
+      connected: true,
+      hellos: 2,
+      readies: 2,
+    })
+  },
+  t(20_000),
+)

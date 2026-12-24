@@ -89,7 +89,8 @@ enum TalosQuickAct {
     static func handle(_ action: PushCore.QuickAction, response: UNNotificationResponse, done: @escaping () -> Void) {
         let text = (response as? UNTextInputNotificationResponse)?.userText
         let content = response.notification.request.content
-        let shown = RichPush.Shown(title: content.title, subtitle: content.subtitle, body: content.body)
+        let shown = RichPush.displayed(
+            title: content.title, subtitle: content.subtitle, body: content.body, userInfo: content.userInfo, ownName: NativeKeyStore.macName(forKeyId:))
         run(action, shown: shown, userInfo: content.userInfo, userText: text, env: .live, done: done)
     }
 

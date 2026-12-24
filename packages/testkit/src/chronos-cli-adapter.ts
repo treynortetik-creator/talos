@@ -50,7 +50,7 @@ const mapCode = (c: string) => CODE[c] ?? c
 const ISSUE_TEXT: Record<string, [HealthIssueT['severity'], string]> = {
   session_runner_conflict: [
     'error',
-    "Chronos's own session timers are still on, so Talos won't run jobs (to avoid running them twice).",
+    "Another timer on your computer still runs your jobs, so Talos doesn't, to avoid running them twice.",
   ],
   paused_all: ['warn', 'Scheduler paused. Nothing runs on its own.'],
   tick_missing: ['error', "Your scheduler hasn't checked in lately."],

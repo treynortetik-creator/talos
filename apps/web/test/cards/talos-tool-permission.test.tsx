@@ -47,20 +47,22 @@ describe('a permission card for a Talos tool', () => {
   it('config_propose: a plain title and summary, no tool id and no raw JSON on the card face', () => {
     const c = make('mcp__talos-app__config_propose', propose)
     renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
-    expect(screen.getByRole('heading').textContent).toBe('Change a Talos setting: Colour theme → "dark"')
-    const face = screen.getByTestId('permission-preview').textContent ?? ''
-    expect(face).toContain('Colour theme → "dark"')
-    expect(face).toContain('Why: "You asked"')
+    expect(screen.getByRole('heading').textContent).toBe('Change a Talos setting: Colour theme to \u201cdark\u201d')
+    const face = screen.getAllByTestId('permission-preview').map((p) => p.textContent)
+    expect(face).toEqual([
+      'Colour theme: \u201cdark\u201d',
+      "Why, in your agent's words: \u201cYou asked\u201d",
+      'There is a little more to this in Details.',
+    ])
     expect(screen.getByRole('heading').textContent).not.toContain('mcp__talos-app__')
-    expect(face).not.toContain('{"')
-    expect(screen.getByRole('button', { name: 'Allow' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /^Allow:/ })).toBeTruthy()
   })
 
   it('Details still shows the whole raw call', async () => {
     const c = make('mcp__talos-app__config_propose', propose)
     renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
     await userEvent.click(screen.getByTestId('permission-open'))
-    const sheet = screen.getByTestId('approval-sheet')
+    const sheet = screen.getByTestId('permission-details')
     expect(within(sheet).getByTestId('permission-call').textContent).toContain('"changes"')
   })
 
@@ -125,27 +127,27 @@ describe('a permission card for a Talos tool', () => {
     expect(w?.lines[0]).toContain('⏎')
   })
 
-  it('keeps the tail line, and the Details sheet names the real tool', async () => {
+  it('Details name the real tool', async () => {
     const c = make('mcp__talos-app__config_propose', propose)
     renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
-    expect(screen.getByTestId('permission-tail')).toBeTruthy()
     await userEvent.click(screen.getByTestId('permission-open'))
-    const sheet = screen.getByTestId('approval-sheet')
+    const sheet = screen.getByTestId('permission-details')
     expect(sheet.textContent).toContain('mcp__talos-app__config_propose')
   })
 
-  it('a raw card stays raw when the call fails closed', () => {
+  it('a call that fails closed is named by its tool, with the raw call in Details', async () => {
     const c = make('mcp__talos-app__config_propose', { changes: [] })
     renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
-    expect(screen.getByRole('heading').textContent).toBe('Allow mcp__talos-app__config_propose?')
-    expect(screen.getByTestId('permission-preview').textContent).toContain('changes')
+    expect(screen.getByRole('heading').textContent).toBe('Use the connector \u201ctalos-app\u201d?')
+    await userEvent.click(screen.getByTestId('permission-open'))
+    expect(screen.getByTestId('permission-call').textContent).toContain('changes')
   })
 
-  it('a tool of another server keeps its own title and body', () => {
+  it('a tool that is not Talos\u2019s own gets its own title', () => {
     const c = make('Bash', { command: 'ls' })
     render(<div />)
     renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
-    expect(screen.getByRole('heading').textContent).toBe('Allow Bash?')
+    expect(screen.getByRole('heading').textContent).toBe('Look into a folder?')
   })
 
   // R1-1: a value is its JSON text, so different values never read the same
@@ -198,8 +200,8 @@ describe('a permission card for a Talos tool', () => {
       repeated: true,
     })
     renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
-    expect(screen.queryByRole('button', { name: 'Allow' })).toBeNull()
-    expect(screen.getByRole('heading').textContent).toBe('Allow mcp__talos-app__config_propose?')
+    expect(screen.queryByRole('button', { name: /^Allow:/ })).toBeNull()
+    expect(screen.getByRole('heading').textContent).toBe('Use the connector \u201ctalos-app\u201d?')
     expect(screen.queryByTestId('permission-preview')).toBeNull()
   })
 
@@ -215,9 +217,10 @@ describe('a permission card for a Talos tool', () => {
     expect(words('wake_me', { ['k'.repeat(120)]: 'v'.repeat(120) })).toBeUndefined()
   })
 
-  it('the tail line shows the real end of the call', () => {
+  it('the tail line in Details shows the real end of the call', async () => {
     const c = make('mcp__talos-app__config_propose', propose)
     renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
+    await userEvent.click(screen.getByTestId('permission-open'))
     expect(screen.getByTestId('permission-tail').textContent).toContain('"value":"dark"}]}')
   })
 

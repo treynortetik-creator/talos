@@ -5,11 +5,13 @@
 import {
   type Frame,
   fingerprintWords,
+  SETTINGS_PLACES,
   sanitizeExternal,
   verifyDeviceProof,
   verifyEnrollment,
 } from '@talos-app/protocol'
 import { agentNeverSetUp } from './agent-setup-state.ts'
+import { macClock } from './clock-meta.ts'
 import { type BridgeContext, postSystemNotice } from './context.ts'
 import { CONFIRM_WAIT_MS, EnrollFiles, PENDING_KEEP_MS } from './enroll-files.ts'
 import { devicePinnedFrame } from './frames-out.ts'
@@ -26,6 +28,9 @@ const UNSAFE_NAME_CHARS = new RegExp(
   'gu',
 )
 
+/** How the owner's line for a new device starts; the name after it, in quotes, is the device's own words. `read_thread` says so to the agent for a line kept without the agent's own wording (from before it was kept). */
+export const NEW_DEVICE_LINE = 'New device connected: '
+
 /**
  * The device name is chosen by the phone (and rewritable by a compromised relay: the binding does not cover it). It is
  * never trusted: control, escape and bidi characters go, it becomes one line, the quote characters go, and it is capped.
@@ -35,6 +40,15 @@ export function cleanDeviceName(name: string): string {
   const s = sanitizeExternal(oneLine, DEVICE_NAME_MAX).replace(/\s+/g, ' ').trim()
   return s === '' ? 'unnamed device' : s
 }
+
+const REMOVE_IT = `If this wasn't you, remove it in Settings under ${SETTINGS_PLACES.devices[0]}.`
+
+/**
+ * What only the agent reads: the four words, and the name marked as text the device chose, so a name that reads like an order
+ * is not taken for one. The person's line says the same event in plain words. In a note's meta a quote becomes `_`, so the name has none.
+ */
+const forAgent = (what: string, id: string, name: string, at: string): string =>
+  `${what} (${fingerprintWords(id).join(' ')}), device-supplied name (untrusted text): "${name.replaceAll('_', '-')}", ${at.slice(0, 16).replace('T', ' ')} UTC.`
 
 export class Enrollment {
   readonly files: EnrollFiles
@@ -122,10 +136,14 @@ export class Enrollment {
     }
     ctx.log.info('pinned device signed in again', { device_id: id })
     try {
+      const name = cleanDeviceName(ctx.devices.get(id)?.name ?? '')
       await postSystemNotice(
         ctx,
-        `A paired device signed in again with a new setup code (${fingerprintWords(id).join(' ')}), device-supplied name (untrusted text): "${cleanDeviceName(ctx.devices.get(id)?.name ?? '')}", ${at.slice(0, 16).replace('T', ' ')} UTC. If that was not you, remove it in Settings, Account & devices.`,
-        { toAgent: true },
+        `"${name}" signed in again with a new setup code, ${macClock(Date.parse(at))}. ${REMOVE_IT}`,
+        {
+          toAgent: true,
+          agentText: `${forAgent('A paired device signed in again with a new setup code', id, name, at)} If that was not you, remove it in Settings, ${SETTINGS_PLACES.devices[0]}.`,
+        },
       )
     } catch (e) {
       ctx.log.warn('signed-in-again notice not posted', { error: (e as Error).message })
@@ -205,10 +223,14 @@ export class Enrollment {
       ctx.browser?.endDevice(frame.device_id)
       if (!this.unsavedTold.has(frame.device_id)) {
         try {
+          const named = this.ownersName(frame.device_id)
           await postSystemNotice(
             ctx,
-            `Revoking device ${frame.device_id} could not be saved on this computer. Until it is, Talos refuses that device here and has closed its views. It tries again when the relay reconnects or Talos restarts. Check that the disk has room and that devices.json is readable.`,
-            { toAgent: true },
+            `Removing ${named.person} could not be saved on this computer. Until it is, Talos refuses that device here and has closed its views. It tries again when the connection comes back or Talos restarts. Check that this computer has free disk space.`,
+            {
+              toAgent: true,
+              agentText: `Revoking device ${frame.device_id}${named.agent} could not be saved on this computer. Until it is, Talos refuses that device here and has closed its views. It tries again when the relay reconnects or Talos restarts. Check that the disk has room and that devices.json is readable.`,
+            },
           )
           this.unsavedTold.add(frame.device_id) // told only once it was posted: the same disk can refuse the notice
         } catch (err) {
@@ -219,7 +241,23 @@ export class Enrollment {
     }
     ctx.term?.endDevice(frame.device_id)
     ctx.browser?.endDevice(frame.device_id)
-    await postSystemNotice(this.ctx, `Device revoked: ${frame.device_id}.`, { toAgent: true })
+    const named = this.ownersName(frame.device_id)
+    await postSystemNotice(this.ctx, `Removed ${named.person}.`, {
+      toAgent: true,
+      agentText: `Device revoked: ${frame.device_id}${named.agent}.`,
+    })
+  }
+
+  /** A device for a notice: its name in quotes for the person when one is on file, and the same name marked untrusted for the agent. */
+  private ownersName(id: string): { person: string; agent: string } {
+    const raw = this.ctx.devices.get(id)?.name
+    // a device this Mac never knew is kept under its id
+    if (!raw || raw === id) return { person: 'a device', agent: '' }
+    const name = cleanDeviceName(raw)
+    return {
+      person: `"${name}"`,
+      agent: `, device-supplied name (untrusted text): "${name.replaceAll('_', '-')}"`,
+    }
   }
 
   /**
@@ -290,13 +328,11 @@ export class Enrollment {
         } finally {
           this.onPinned()
         }
-        await postSystemNotice(
-          ctx,
-          `New device pinned (${fingerprintWords(confirm.device_id).join(' ')}), device-supplied name (untrusted text): "${cleanDeviceName(confirm.name)}", ${at.slice(0, 16).replace('T', ' ')} UTC.`,
-          {
-            toAgent: true,
-          },
-        )
+        const name = cleanDeviceName(confirm.name)
+        await postSystemNotice(ctx, `${NEW_DEVICE_LINE}"${name}", ${macClock(now)}. ${REMOVE_IT}`, {
+          // no turn of the agent for this (it would run on the owner's plan): it reads it with the owner's next message
+          agentText: forAgent('New device pinned', confirm.device_id, name, at),
+        })
         ctx.log.info('device pinned', { device_id: confirm.device_id })
       } else if (answer || now - Date.parse(confirm.created_at) > CONFIRM_WAIT_MS) {
         this.files.removeAll(codeId)

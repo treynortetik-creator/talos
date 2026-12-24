@@ -7,8 +7,7 @@ import TalosTestSupport
 
 @testable import TalosDesktop
 
-// The Allow updates panel and the update window's waiting state, drawn in light and dark appearance. Runs only with TALOS_GUI_TESTS=1.
-// Set TALOS_ALLOW_SHOTS_DIR to keep the PNGs somewhere you can open them; otherwise they go to a scratch folder.
+// The Allow updates panel's buttons. Runs only with TALOS_GUI_TESTS=1.
 
 @MainActor
 @Suite("Allow buttons look (real AppKit)", .serialized, .guiExclusive, .enabled(if: guiTestsEnabled))

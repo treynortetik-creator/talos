@@ -22,7 +22,7 @@ export function claudeRow(report: ReadinessReport | null, computer: string, need
   if (claude.tooOld === null && account.signedIn === true)
     return {
       status: 'Needs attention',
-      detail: `Talos found Claude on ${computer} but could not read its version. Run \`claude --version\` there; if it fails, reinstall or update Claude Code, then choose Check again.`,
+      detail: `Talos found Claude on ${computer} but could not read its version. Update or reinstall Claude Code there, then choose Check again.`,
     }
   if (claude.tooOld !== false || !account.signedIn || !account.planLabel) return { status: 'Checking…' }
   return { status: 'Ready', detail: account.planLabel }

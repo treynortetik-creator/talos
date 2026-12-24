@@ -7,11 +7,13 @@ import { BUG_WEBHOOK_URL_RULE, type BugReportDestinationT, bugWebhookUrlOk } fro
 import { useEffect, useId, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
+import type { Failure } from '../../lib/failure.ts'
+import { FailureNote } from '../../ui/FailureNote.tsx'
 import { Button } from '../../ui/index.ts'
 import { Link } from '../../ui/link.tsx'
 import { reportFromChat } from '../bugreport/fromChat.ts'
 import { openBugReport } from '../bugreport/store.ts'
-import { connectionRefusal, friendlyPatchError } from '../threads/manage/useThreadPatch.ts'
+import { patchFailure } from '../threads/manage/useThreadPatch.ts'
 import type { SectionProps } from './sections.tsx'
 import { useMediaQuery } from './useMedia.ts'
 
@@ -19,14 +21,16 @@ export const BUG_SETTINGS_TEXT = {
   title: 'Report destination',
   report: 'Report a bug',
   reportHint: 'Takes a picture of this screen first, so you can mark what is wrong.',
-  webhook: 'Send new reports to a webhook',
+  webhook: 'Send new reports to another service',
   webhookHint:
-    'An https address that gets a signed note for each new report (Standard Webhooks). The address is kept on your Talos server and never shown again here.',
+    'Paste the web address that service gave you. It gets a short signed notice of each new report. The address is kept on your Talos server and never shown again here.',
   on: (host: string) => `New reports go to ${host}.`,
   off: 'Off: reports go to your Mac (through your Talos server) and nowhere else.',
   team: 'New reports go to the Talos team, with the screenshot. This was set when your Talos server was set up; an address of your own here takes its place.',
   unused: (host: string) =>
-    `Off: an address (${host}) is saved, but your Talos server does not send to it (it has no signing secret, or it refuses the address). Reports go to your Mac (through your Talos server) and nowhere else.`,
+    `Off: an address (${host}) is saved, but your Talos server does not send to it; the person who runs your server can say why. Reports go to your Mac (through your Talos server) and nowhere else.`,
+  badAddress:
+    "That address won't work. Use the full public web address, starting with https, with no user name or password in it.",
   save: 'Save address',
   replace: 'Replace address',
   turnOff: 'Turn off',
@@ -96,14 +100,15 @@ export function BugReportsSection({ readOnly }: SectionProps) {
     }
   }, [client, host])
   const [url, setUrl] = useState('')
-  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null)
+  const [note, setNote] = useState<({ ok: boolean } & Failure) | null>(null)
   const [busy, setBusy] = useState(false)
   const id = useId()
   const hint = useId()
   const save = async (value: string | null) => {
     if (busy) return
     setNote(null)
-    if (value !== null && !bugWebhookUrlOk(value.trim())) return setNote({ ok: false, text: BUG_WEBHOOK_URL_RULE })
+    if (value !== null && !bugWebhookUrlOk(value.trim()))
+      return setNote({ ok: false, text: BUG_SETTINGS_TEXT.badAddress, why: BUG_WEBHOOK_URL_RULE })
     setBusy(true)
     try {
       await client.patchConfig({ bug_webhook_url: value === null ? null : value.trim() })
@@ -112,7 +117,7 @@ export function BugReportsSection({ readOnly }: SectionProps) {
       else setUrl('')
       setNote({ ok: true, text: value === null ? BUG_SETTINGS_TEXT.turnedOff : BUG_SETTINGS_TEXT.saved })
     } catch (e) {
-      setNote({ ok: false, text: connectionRefusal(e) ?? friendlyPatchError(e) })
+      setNote({ ok: false, ...patchFailure(e) })
     } finally {
       setBusy(false)
     }
@@ -162,12 +167,11 @@ export function BugReportsSection({ readOnly }: SectionProps) {
           )}
         </div>
         {note && (
-          <p
+          <FailureNote
+            said={note}
             role={note.ok ? 'status' : 'alert'}
             className={note.ok ? 'm-0 text-sm text-text-2' : 'm-0 text-sm text-danger'}
-          >
-            {note.text}
-          </p>
+          />
         )}
       </form>
     </section>

@@ -18,6 +18,7 @@ import {
   SCHEDULES_FEATURE,
   SCHEDULES_FEATURE_V2,
   SECRET_CARD_FEATURE,
+  SECRET_NEW_FEATURE,
   stripDeviceHidden,
   TAKE_OVER_FEATURE,
   type ThreadT,
@@ -59,6 +60,7 @@ export function uncappedReadyFeatures(): string[] {
       NEEDS_YOU_FEATURE, // knows kind:'dialog'; the web build it ships draws it
       REPLY_PARTIAL_FEATURE, // takes a bridge's `reply.partial` frame and sends it to the visible apps that listed it
       SECRET_CARD_FEATURE, // passes an owner's sealed `secret.give` to the Mac and its answer back, and keeps nothing of either
+      SECRET_NEW_FEATURE, // passes `secret.keys` op `new`: an older relay refuses the whole frame
       QUIET_LINES_FEATURE, // takes a bridge's `quiet.lines` frame and sends it to the apps that listed it
       BRIDGE_STANDBY_FEATURE, // turns a standby hello away while another bridge is connected
       WIDE_FEATURES_FEATURE, // takes a bridge hello with up to FEATURES_MAX features

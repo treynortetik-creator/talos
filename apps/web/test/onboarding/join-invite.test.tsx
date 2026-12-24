@@ -20,6 +20,9 @@ afterEach(() => {
 it('opens the emailed invite before login and copies it for Mac setup', async () => {
   const write = vi.spyOn(getPlatform().clipboard, 'write').mockResolvedValue(true)
   openInvite(path)
+  // the download address never carries the invite
+  const download = await screen.findByRole('link', { name: 'Download Talos for Mac' })
+  expect(download.getAttribute('href')).toBe('/download/mac')
   fireEvent.click(await screen.findByRole('button', { name: 'Copy invite link' }))
   expect(write).toHaveBeenCalledWith(`https://talos.example.com${path}`)
   expect(await screen.findByText('Invite link copied.')).toBeTruthy()

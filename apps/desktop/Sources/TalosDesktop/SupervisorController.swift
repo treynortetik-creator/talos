@@ -338,7 +338,8 @@ final class SupervisorController: ObservableObject {
     TalosHomeChange.home(configEnv: cfg.env, processEnv: env, userHome: NSHomeDirectory())
   }
 
-  /// The worker manager for Option C, or nil without tmux (workers live only in `tmux -L talos`, OPTION-C decision 1).
+  /// The worker manager for Option C, or nil without tmux (workers live only in `tmux -L talos`, OPTION-C decision 1). Not for `host: direct`
+  /// alone: that is about Main's terminal, and without a manager nobody writes `workers.json`, so the bridge says Talos isn't running (#1627).
   /// Nothing here reads the login shell: this runs in `init`, on the main thread. A thread session's environment is built at each
   /// start by `WorkerLaunchEnv` (the login shell read in the background, `desktop.json` `env` as it is now on top), as Main's is.
   /// `tmux` and `conf` are for tests; the app finds its own.
@@ -347,7 +348,7 @@ final class SupervisorController: ObservableObject {
     current: (@Sendable () -> DesktopConfig)? = nil, tmux: String? = nil, conf: String? = nil, auditPath: String? = nil,
     mainNarrowed: (@Sendable () -> String?)? = nil, runningArgs: (@Sendable () -> [String]?)? = nil, savedIsConfirmed: (@Sendable (DesktopConfig, String) -> Bool)? = nil
   ) -> WorkerManager? {
-    guard cfg.host != .direct, let tmux = tmux ?? findTmux(env: env),
+    guard let tmux = tmux ?? findTmux(env: env),
       let conf = conf ?? Bundle.main.path(forResource: "tmux", ofType: "conf")
     else { return nil }
     let talosHome = Self.talosHome(cfg: cfg, env: env)
@@ -466,8 +467,7 @@ final class SupervisorController: ObservableObject {
       switch r {
       case .user: notice = ""
       case .startFailed:
-        let d = r.startDetail
-        notice = d.isEmpty ? SupervisorNotice.couldNotStart : "\(SupervisorNotice.couldNotStart): \(d)"
+        notice = r.startCause.map { "\(SupervisorNotice.couldNotStart). \($0)" } ?? SupervisorNotice.couldNotStart
       case .crashedNoAutoRestart: notice = SupervisorNotice.crashedNoRestart
       case .cleanExitLoop: notice = SupervisorNotice.cleanExitLoop
       default: break
@@ -654,7 +654,10 @@ final class SupervisorController: ObservableObject {
         if case .stopped = phase { return true }
         return phase == .idle
       },
-      reply: { NSApp.reply(toApplicationShouldTerminate: $0) },
+      reply: {
+        OnboardingShared.quitAnswered(goesAhead: $0)
+        NSApp.reply(toApplicationShouldTerminate: $0)
+      },
       withdraw: { [weak self] in self?.supervisor.withdrawSdkHostFacts() },
       markQuit: { [weak self] in if let h = self?.workersHome { AppQuitMarker.write(talosHome: h, atMs: Date().timeIntervalSince1970 * 1000) } })
   }

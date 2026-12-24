@@ -25,6 +25,7 @@ import {
   type SearchHitT,
   type SentFileT,
   SHARE_FEATURE,
+  type SpeakMark,
   UNDO_FEATURE,
 } from '@talos-app/protocol'
 import { useTalos } from './client.ts'
@@ -96,6 +97,8 @@ export type SpeakAnswer =
       /** The whole message as one file. A Mac that read it in pieces also lists them (`parts`) and the app plays those. */
       media: AttachmentRefT
       parts?: AttachmentRefT[]
+      /** Which line of the message is read when: a list for each piece, or one for `media`. */
+      marks?: SpeakMark[][]
       chars?: number
       totalChars?: number
       truncated?: boolean
@@ -104,6 +107,7 @@ export type SpeakAnswer =
       /** A long message read in pieces: every piece so far, in order (never empty); more are coming. */
       state: 'partial'
       parts: AttachmentRefT[]
+      marks?: SpeakMark[][]
       waitS?: number
       chars?: number
       totalChars?: number

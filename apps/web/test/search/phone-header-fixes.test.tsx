@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// The phone header review: hidden characters at a match's edge, the raw feed's Conversation tab, double taps, and what
+// The phone header review: hidden characters at a match's edge, double taps, and what
 // sign-out and "Report a bug" depend on being wired.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router'
@@ -16,11 +16,6 @@ import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { setup } from '../cards/helpers.tsx'
 
 vi.mock('../../src/features/bugreport/store.ts', async (o) => ({ ...(await o<object>()), openBugReport: vi.fn() }))
-vi.mock('../../src/features/curtain/entry.tsx', async (o) => ({
-  ...(await o<object>()),
-  useCurtainAvailable: () => true,
-}))
-vi.mock('../../src/features/curtain/RawThread.tsx', () => ({ RawThread: () => <p>raw events</p> }))
 
 beforeEach(() => {
   localStorage.clear()

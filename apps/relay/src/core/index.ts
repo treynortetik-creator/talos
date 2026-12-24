@@ -19,6 +19,7 @@ import {
   declaredFileType,
   decodeAppCspHeader,
   FILE_TYPE_HEADER,
+  FOLLOW_FEATURE,
   type Frame,
   fileTypeAllowed,
   injectFrameLinkScript,
@@ -72,8 +73,11 @@ import { bodyTimeout, idleBodyTimeout, lateRequest, limitBody, readBodyWithDeadl
 import { registerBugReports } from './bug-reports.ts'
 import { DEFAULT_AGENT_CONFIG } from './default-config.ts'
 import { registerRelayFeature } from './features.ts'
+import { registerFollowRoutes } from './follow-routes.ts'
+import { httpLinkRoutes } from './http-link.ts'
 import { type Conn, FrameRejected } from './hub.ts'
 import { scrubError } from './log.ts'
+import { macDownloadUrl } from './mac-download.ts'
 import { cleanName, dispositionHeader, MEDIA_CSP, mediaHeaders, parseRange } from './media.ts'
 import { registerProblems } from './problems.ts'
 import { pushEndpointAllowed } from './push.ts'
@@ -116,6 +120,7 @@ export function register(services: RelayServices): void {
   registerBugReports(services) // the Mac's `consumed` for a report marks it filed
   registerShare(services) // docs/V2-FEATURES.md V4: share/1 is a relay feature (works with the Mac offline)
   registerRelayFeature(READINESS_FEATURE)
+  registerRelayFeature(FOLLOW_FEATURE) // takes the Mac's `follow.state` for the Lock Screen box (core/follow.ts)
   registerRelayFeature(MCP_SIGN_IN_FEATURE)
   registerRelayFeature(ASK_FILES_FEATURE) // a card.resolve with `attachments` passes this relay's strict schema
   registerRelayFeature(TERM_VIEW_FEATURE) // the terminal view's stream (core/term.ts); the Mac lists the same name when it can show a pane
@@ -186,6 +191,13 @@ routes.get(RELAY_DESCRIPTOR_PATH, (c) => {
   })
 })
 
+// ---- the Mac app's download ------------------------------------------------------------------------------------------
+// Public: the invite page's button, pressed before there is any account. Reads nothing of the request.
+routes.get(protocolRoutes.macDownload.path, async (c) => {
+  c.header('Cache-Control', 'no-store')
+  return c.redirect(await macDownloadUrl(), 302)
+})
+
 // ---- bridge attest (BYOR phase 4) -----------------------------------------------------------------------------------------
 // Public and cache-free: the phone asks before it has a session (pairing) or with one (a reconnect). No csrf: a native call
 // sends no Origin, and the route changes no state. Order: this address's bucket, the body's shape (400), a Mac that is there
@@ -220,8 +232,8 @@ routes.post(
 
 function connOf(ws: WSContext): Conn {
   return {
-    send: (t) => {
-      if (ws.readyState === 1) ws.send(t)
+    send: (t, compress = false) => {
+      if (ws.readyState === 1) ws.send(t, { compress })
     },
     bufferedAmount: () => (ws.raw as { bufferedAmount?: number } | undefined)?.bufferedAmount ?? 0,
     close: (code, reason) => ws.close(code, reason),
@@ -277,6 +289,8 @@ routes.get(
     }
   }, wsOptions),
 )
+
+routes.route('/', httpLinkRoutes(ipOf)) // the same connection over plain HTTPS, for a network that blocks WebSockets
 
 routes.get(
   '/bridge',
@@ -411,6 +425,8 @@ routes.post('/api/push/apns', requireSession, requireCsrf, rateLimit('push_apns'
   if (reg.token && reg.env) store.putPushDevice({ deviceId: reg.device_id, token: reg.token, env: reg.env })
   return c.body(null, 204)
 })
+
+registerFollowRoutes(routes)
 
 /** Does the relay hold a current grant for this session's phone, and until when? Never the keys. */
 routes.get('/api/push/grant', requireSession, async (c) => {

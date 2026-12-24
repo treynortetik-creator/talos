@@ -1318,7 +1318,7 @@ it('answers a typed /context for Main in the thread, and types nothing into Main
   })
   await w.host.attachOrStart(true)
   const child = w.sdk.last()
-  expect(await mainCommand(w, '/context')).toEqual({ ok: true, text: 'Context: 89k of 400k tokens (22%).' })
+  expect(await mainCommand(w, '/context')).toHaveProperty('text', 'This conversation is 22% full (89k of 400k tokens).')
   expect(child.inputs).toHaveLength(0)
   await w.host.stop({ quiet: true })
 })
@@ -2034,6 +2034,32 @@ it(
   },
   t(30_000),
 )
+
+it("a thread's failed sign-in sets the flag the Mac app reads, and a thread's answer ends it (#304)", async () => {
+  const w = world()
+  w.deps.signInNeed = new MainSignInNeed(w.home, {
+    stamp: () => 'same',
+    signedIn: async () => true,
+    now: () => w.deps.now(),
+    audit: w.deps.audit,
+  })
+  const main = new MainRuntime(w.home, w.deps, w.sdk.queryFn)
+  const failed = { type: 'assistant', error: 'authentication_failed', message: { content: [] } } as never
+  const answered = { type: 'assistant', parent_tool_use_id: null, message: { model: 'claude-x' } } as never
+  main.threadSignIn(failed) // not on the SDK yet: nothing would read it
+  expect(w.deps.signInNeed.status(false)).toEqual({})
+  expect(main.signInLine('computer')).toBe('computer_no_menu')
+  try {
+    await main.attachOrStart(true)
+    main.threadSignIn(failed)
+    expect(main.status().claudeSignInNeeded).toBe(true)
+    main.threadSignIn(answered)
+    expect(main.status()).not.toHaveProperty('claudeSignInNeeded')
+  } finally {
+    main.halt()
+    await main.idle()
+  }
+})
 
 it('the status file says Main needs a sign-in after authentication_failed, until Claude really answers (#2440)', async () => {
   const w = world()

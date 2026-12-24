@@ -13,6 +13,7 @@ import {
   markdownToPlain,
   NATIVE_ACT_TYPE,
   newId,
+  refusalWhy,
   refusedMessageNote,
   refusedMessageNoteId,
   stripDeviceHidden,
@@ -664,7 +665,7 @@ export const bridgeFrames = {
     if (this.d.store.seen(`ef:${frame.ref}`) !== undefined) return
     const ev = this.d.store.getEventByFrameId(frame.ref)
     const { threadId, gone } = noteThread(ref?.threadId ?? ev?._thread, this.threads(), this.cfg().default_thread)
-    const why = `An action was rejected (${frame.code}): ${frame.message}`
+    const why = `Your Mac did not accept an action. ${refusalWhy(frame.code, frame.message, 'Open Talos to check.')}`
     const reply = gone && wasNativeTap ? nativeReplyText((ev as { body?: unknown } | null)?.body) : undefined
     const message: MessageT = {
       id: newId('m'),

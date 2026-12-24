@@ -15,6 +15,7 @@ import { MAX_CARD_PAYLOAD_BYTES } from './card-edits.ts'
 import type { ErrorCodeT } from './errors.ts'
 import { INVISIBLE_OR_BIDI } from './invisible-chars.ts'
 import { bindingFrom, type CardT } from './models.ts'
+import type { CardSeenT } from './permission-seen.ts'
 
 export const PERMISSION_REQUEST_METHOD = 'notifications/claude/channel/permission_request' as const
 export const PERMISSION_VERDICT_METHOD = 'notifications/claude/channel/permission' as const
@@ -40,8 +41,6 @@ export type PermissionVerdictT = z.infer<typeof PermissionVerdictParams>
 
 /** A permission card lives as long as its request; Claude Code ignores a verdict for a closed id (C3.2). */
 export const PERMISSION_CARD_TTL_S = 604_800
-/** Without the mod, a card this old adds "May already be answered at the Mac" (C3.4). */
-export const PERMISSION_MAYBE_ANSWERED_MS = 60_000
 
 /**
  * Why a permission card asked, when it is KNOWN (the line on the card in Bypass mode, where the owner wonders why anything asked).
@@ -140,19 +139,17 @@ export function validSessionOffer(toolName: string, rules: unknown): SessionRule
   return offered?.every((o) => o.tool === toolName) ? offered : undefined
 }
 
-/** What the "Allow for this session" button says, in plain words, from rules `cleanSessionRules` kept. A Bash rule is the command; another tool is named. */
-export function sessionAllowWords(rules: readonly SessionRuleT[]): string {
-  const each = rules.map((r) => (r.tool === 'Bash' ? `\`${r.content}\`` : `${r.tool} \`${r.content}\``))
-  const list = each.length > 1 ? `${each.slice(0, -1).join(', ')} and ${each[each.length - 1]}` : (each[0] ?? '')
-  return `Allow ${list} for the rest of this session`
-}
-
 /**
  * The note on a card whose request asked not to open on approve (the SDK's `defaultToNo`). It keeps Allow in the app, where Deny comes
  * first and there is no "for this session"; a notification offers no Approve for it (any note but another channel's does that).
  */
 export const PERMISSION_DEFAULT_NO_WARNING =
   'Claude Code asks you to look closely at this one, so it is not approved from a notification and Deny comes first.'
+/**
+ * What the app shows for that note. The note itself stays as it is: an older app, server or Mac compares it word for word
+ * (`noteKeepsAllow`, `cardWords`) and would take Allow away.
+ */
+export const PERMISSION_DEFAULT_NO_TEXT = 'Read this one carefully before you allow it.'
 
 /** The start of the note on a card that does not show all of its call (the parts that are not shown follow). */
 export const PERMISSION_HIDDEN_PREFIX = 'Not all of this call is shown: '
@@ -175,7 +172,6 @@ export const PERMISSION_NOTICE_MAX_CHARS = 150
 export const PERMISSION_TOO_LONG_BODY = 'This call is too long to show here whole; the start is shown.'
 /** The placeholder an older bridge put in a too-long card's body (before 2026-11-13). */
 export const LEGACY_TOO_LONG_BODY = 'This call is too long to show here whole. Approve or deny it at the Mac.'
-export const PERMISSION_MAYBE_ANSWERED = 'May already be answered at the Mac'
 
 /** Longest input_preview / description a card shows whole (Card.body and CardField.value caps). */
 const MAX_SHOWN = 20_000
@@ -354,6 +350,8 @@ export type ComposePermissionCardInput = {
   other_channels?: readonly string[]
   /** An explainer is on: the card starts with `explain: pending` and the explanation follows as a card.update. */
   explain?: boolean
+  /** What Talos itself saw in the call (permission-seen.ts). */
+  seen?: CardSeenT
   /** The prompt came through the PermissionRequest hook, whose deny answer can carry the owner's note: the card offers "Deny with a note". */
   deny_note?: boolean
   /** The request asked not to open on approve (an SDK thread's `defaultToNo`): the card carries PERMISSION_DEFAULT_NO_WARNING. */
@@ -418,6 +416,7 @@ export function composePermissionCard(input: ComposePermissionCardInput): CardT 
   }
   // Beside the card, outside the binding: bindingFrom() does not pick it, so the hash below is the same with or without it.
   if (input.explain) card.explain = { status: 'pending' }
+  if (input.seen) card.seen = input.seen
   // Same: beside the card, outside the binding, so the hash below is the same with or without it
   if (input.deny_note) card.deny_note = true
   // Same, and kept whatever note the card ends up with: a hidden or redacted call must not lose the caution

@@ -136,6 +136,35 @@ class GmailEventsWaitForBudget(unittest.TestCase):
         self.assertEqual(len(fired), 6)
         self.assertTrue(waiting <= set(fired), (waiting, fired))
 
+    def test_a_burst_all_runs_or_the_owner_is_told_how_many_were_skipped(self):
+        for burst, skipped in ((30, 0), (130, 30)):             # 30 emails between two checks, and more than one check can read (#2142)
+            with self.subTest(burst=burst):
+                h = self._setup()
+                fake = h.root + "/fake-gmail.py"
+                text = open(fake).read().replace('[: int(sys.argv[2])]', '[: int(sys.argv[2])], "total": len(box)')
+                open(fake, "w").write(text)
+                h.cfg["event_rate_per_hour"] = 60
+                h.write_cfg()
+                mail = [{"id": "m%d" % n, "from": "c@example.com", "subject": "order %d." % n} for n in range(burst + 50)]
+                json.dump(mail[:50][::-1], open(h.root + "/inbox.json", "w"))
+                h.passes()                                      # the first check: 50 old emails, none of them may ever run
+                json.dump(mail[50:][::-1] if skipped else mail[::-1], open(h.root + "/inbox.json", "w"))
+                ran, notes = [], []
+                for _ in range(3):
+                    h.age("triage", 3600)
+                    for f in [ln.split("|") for ln in h.run("triggers").stdout.splitlines()]:
+                        if f[0] == "NOTICE":
+                            notes.append(f[2])
+                        else:
+                            with open(f[2]) as fh:
+                                n = next(int(x.split("order ")[1].split(".")[0]) for x in fh if x.startswith("subject: "))
+                            if n not in ran:                    # one that nobody claimed is offered again
+                                ran.append(n)
+                self.assertEqual(ran, list(range(50 + skipped, 50 + burst)))
+                self.assertEqual(len(notes), 1 if skipped else 0, notes)
+                if skipped:
+                    self.assertIn("skipped up to 30 older ones", notes[0])
+
     def test_drops_past_the_cap_are_logged_and_noticed_once_an_hour(self):
         h = self._setup()
         cfgp = h.root + "/config.json"

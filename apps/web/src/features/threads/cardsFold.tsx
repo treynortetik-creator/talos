@@ -3,11 +3,12 @@
 // that approves can slide under a finger. Only the owner unfolds them: a tap on the line, a link to a card, the bell, or opening the thread.
 import type { CardT } from '@talos-app/protocol'
 import { type RefObject, useEffect, useRef, useState } from 'react'
+import { useTalos } from '../../lib/client.ts'
 import { EDITABLE } from '../../lib/keyboardViewport.ts'
 import { IconBell } from '../../ui/icons.tsx'
 import { loadEditDraft } from '../cards/editDrafts.ts'
 import { useNow } from '../cards/util.ts'
-import { isSnoozed, useLocalSnoozed } from '../home/snooze.ts'
+import { cardBackAt, useLocalSnoozed } from '../home/snooze.ts'
 
 type RowIds = { key: string; card?: CardT; message?: { seq?: number | undefined; card_id?: string | undefined } }
 
@@ -105,11 +106,15 @@ export function useCardsFold(
   const ids = now ? atEnd.filter((id) => now.behind.has(id)) : []
   const snoozed = useLocalSnoozed()
   const clock = useNow()
+  const offset = useTalos((s) => s.clockOffset ?? 0)
   return {
     open: now !== null && (now.open || finding),
     line: ids.length > 0 && (now?.open === true || !finding),
     ids,
-    awake: ids.filter((id) => !isSnoozed(snoozed, clock, id)).length,
+    awake: ids.filter((id) => {
+      const card = byId.get(id)
+      return !card || cardBackAt(snoozed, card, clock, clock + offset) === undefined
+    }).length,
     below: now ? atEnd.find((id) => !now.known.has(id)) : undefined,
     fold: () => {
       const atIt = (id: string) =>

@@ -11,7 +11,14 @@ import { purgePeerFrames } from './peer.ts'
 import { sweepPeerLinks } from './peer-link.ts'
 import { pollDue } from './poller.ts'
 import { deliverPending, dropAppCopies, notifyNewItems, wipeRawIfDone } from './route.ts'
-import { DAY_MS, type HooksRuntime, passthroughHoldMs, type RuntimeOptions } from './types.ts'
+import {
+  DAY_MS,
+  type HooksRuntime,
+  newItemKeepMs,
+  OLD_NEW_CAP,
+  passthroughHoldMs,
+  type RuntimeOptions,
+} from './types.ts'
 
 const runtimes = new WeakMap<RelayServices, HooksRuntime & { timer?: unknown; stopped?: boolean }>()
 
@@ -55,9 +62,10 @@ export function sweepPassthrough(rt: HooksRuntime): number {
 }
 
 /**
- * Retention: dedup keys, events and raw payloads past BUFFER_DAYS, deliveries past 7 days. A snoozed event stays until it wakes
- * (at most MAX_SNOOZE_MS), and its days are counted again from then. Its raw payload still goes on time. A passthrough event
- * gets neither: its content never stays longer because of a snooze.
+ * Retention: dedup keys, events and raw payloads past BUFFER_DAYS, deliveries past 7 days. An event nobody has opened stays 30
+ * days (OLD_NEW_CAP of them at most), and a snoozed one until it wakes (at most MAX_SNOOZE_MS). Its days are counted again from
+ * its last change. Its raw payload still goes on time. A work event gets none of the longer stay: the owner was told
+ * BUFFER_DAYS when turning the tool on.
  */
 export function purge(rt: HooksRuntime): void {
   const { db, env } = rt.services
@@ -66,8 +74,13 @@ export function purge(rt: HooksRuntime): void {
   db.prepare('delete from hooks_dedup where expires_at <= ?').run(now)
   db.prepare(
     `delete from hooks_events where created_at < ?
-       and (passthrough = 1 or (state != 'snoozed' and (woke_at is null or woke_at < ?)))`,
-  ).run(keep, keep)
+       and (passthrough = 1 or (state != 'snoozed' and coalesce(woke_at, created_at) < iif(state = 'new' and work = 0, ?, ?)))`,
+  ).run(keep, now - newItemKeepMs(env.BUFFER_DAYS), keep)
+  db.prepare(
+    `delete from hooks_events where event_id in (
+       select event_id from hooks_events where created_at < ? and state = 'new' and work = 0
+       order by coalesce(woke_at, created_at) desc, rowid desc limit -1 offset ?)`,
+  ).run(keep, OLD_NEW_CAP)
   db.prepare("delete from hooks_inbound where received_at < ? and state != 'pending'").run(keep)
   db.prepare('delete from hooks_deliveries where at < ?').run(now - 7 * DAY_MS)
   db.prepare('delete from hooks_claims where expires_at < ?').run(now - DAY_MS)

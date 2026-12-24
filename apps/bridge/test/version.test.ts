@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { UPDATER_GIT_OPTS_LEN } from '../src/updater-git.ts'
-import { BRIDGE_COMMIT, BRIDGE_VERSION, resolveVersion } from '../src/version.ts'
+import { BRIDGE_COMMIT, BRIDGE_VERSION, resolveVersion, shaOf } from '../src/version.ts'
 
 // the git command is hardened (updater-git.ts): the fake answers by the command itself, after the -c options
 const fake = (answers: Record<string, string | undefined>) => (cmd: string, args: string[]) =>
@@ -62,11 +62,16 @@ describe('status and doctor compare the bridge and the relay', () => {
       const a = io()
       expect(await runCli(['status'], a.io, env)).toBe(0)
       expect(a.out.join('\n')).toContain(`bridge version: ${BRIDGE_VERSION}`)
-      expect(a.out.join('\n')).toContain(`WARNING: this Mac runs ${BRIDGE_COMMIT} and the relay runs 0123456`)
+      // shaOf: git gives more than 7 characters when another commit starts the same; what is said and compared is always 7
+      expect(a.out.join('\n')).toContain(`WARNING: this Mac runs ${shaOf(BRIDGE_COMMIT)} and the relay runs 0123456`)
       const j = io()
       await runCli(['status', '--json'], j.io, env)
       const parsed = JSON.parse(j.out.join('\n'))
-      expect(parsed).toMatchObject({ bridge_commit: BRIDGE_COMMIT, relay_version: '0123456', version_skew: true })
+      expect(parsed).toMatchObject({
+        bridge_commit: shaOf(BRIDGE_COMMIT),
+        relay_version: '0123456',
+        version_skew: true,
+      })
       const d = io()
       await runCli(['doctor'], d.io, env)
       expect(d.out.some((l) => l.startsWith('warn') && l.includes('bridge and relay versions'))).toBe(true)
@@ -120,7 +125,7 @@ describe('status and doctor compare the bridge and the relay', () => {
         const d = io()
         await runCli(['doctor'], d.io, env)
         expect(d.out.some((l) => l.startsWith('warn') && l.includes('running code'))).toBe(true)
-        expect(d.out.join('\n')).not.toContain(`both at ${BRIDGE_COMMIT}`)
+        expect(d.out.join('\n')).not.toContain(`both at ${shaOf(BRIDGE_COMMIT)}`)
       })
     })
   })

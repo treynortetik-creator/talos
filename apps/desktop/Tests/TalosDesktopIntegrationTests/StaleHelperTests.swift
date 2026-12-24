@@ -12,6 +12,8 @@ struct StaleHelperTests {
   final class FakeLaunchd: @unchecked Sendable {
     let pid = AutoUpdaterTests.Box(100)
     let running = AutoUpdaterTests.Box(true)
+    /// `kickstart` runs into its time limit and the old process stays.
+    let stuck = AutoUpdaterTests.Box(false)
     let calls = AutoUpdaterTests.Box<[String]>([])
     var run: SuperviseAgentRunner.Run {
       { [self] argv, _, _ in
@@ -20,7 +22,10 @@ struct StaleHelperTests {
           if !running.get() { return RunResult(status: 113, stdout: Data(), stderr: Data(), timedOut: false) }
           return RunResult(status: 0, stdout: Data("state = running\n\tpid = \(pid.get())\n".utf8), stderr: Data(), timedOut: false)
         }
-        if argv.contains("kickstart") { pid.edit { $0 += 1 } }
+        if argv.contains("kickstart") {
+          if stuck.get() { return RunResult(status: 1, stdout: Data(), stderr: Data(), timedOut: true) }
+          pid.edit { $0 += 1 }
+        }
         return RunResult(status: 0, stdout: Data(), stderr: Data(), timedOut: false)
       }
     }
@@ -166,5 +171,18 @@ struct StaleHelperTests {
     #expect(l.pid.get() == 102, "each attempt is a real kick, not the answer cached for the commit")
     l.running.set(false)
     #expect(r.restartForSwitch(head: Self.new, record: nil, busy: false) == .current, "not running: nothing old to replace")
+  }
+
+  // the switch must not go on while the old process is still the one that would host Main
+  @Test func aSwitchKickThatTimesOutWithTheOldProcessStillThereIsRefusedAndTriedAgain() throws {
+    let l = FakeLaunchd()
+    let r = SdkHelperRestarter(uid: 501, via: l.run)
+    let old = Self.record(pid: 100, commit: Self.old)
+    l.stuck.set(true)
+    #expect(r.restartForSwitch(head: Self.new, record: old, busy: false) == .kicked(from: Self.old, answer: .refused))
+    #expect(l.pid.get() == 100)
+    l.stuck.set(false)
+    #expect(r.restartForSwitch(head: Self.new, record: old, busy: false) == .kicked(from: Self.old, answer: .started))
+    #expect(l.pid.get() == 101)
   }
 }

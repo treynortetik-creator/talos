@@ -135,8 +135,8 @@ carry_memsearch_step() {
     || say "   note: $AGENT_DIR/.index is not writable, so talos-app doctor cannot remind you if the reranker is missing. $rerr"
   bash "$AGENT_DIR/scripts/memory/fetch-reranker.sh" ${gate[@]+"${gate[@]}"} || rr=$?
   if [ "$rr" = 0 ] && [ -x "$data/talos/venv/bin/python" ]; then
-    # time one rerank now, for the speed check that is coming (kept in .index/rerank-time.json)
-    "$data/talos/venv/bin/python" "$AGENT_DIR/scripts/memory/mem_rerank.py" --probe "$AGENT_DIR" --force 2>&1 | sed 's/^/   /' || true
+    # its speed test takes minutes, so nobody waits for it here: the agent's first session runs it in the background (hooks/session-start.py)
+    { : > "$AGENT_DIR/.index/.rerank-time-wanted"; } 2>/dev/null || true
   fi
   # the marker means "wanted and not there yet": gone once the model is downloaded (0) or skipped for memory (3)
   if [ "$rr" = 0 ] || [ "$rr" = 3 ]; then rm -f "$AGENT_DIR/.index/.rerank-wanted" 2>/dev/null || true

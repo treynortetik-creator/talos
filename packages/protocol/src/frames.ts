@@ -3,9 +3,10 @@ import { AppErrorCode } from './app-host.ts'
 import { APP_MESSAGE_TEXT_MAX, APP_TOOL_INPUT_MAX, APP_TOOL_RESULT_MAX, jcsAtMost, McpCallToolResult } from './apps.ts'
 import { BUG_REPORT_LIMITS } from './bug-report.ts'
 import { AgentConfig } from './config.ts'
-import { MAX_FRAME_BYTES, MAX_FRAME_BYTES_UNAUTH, WireErrorCode } from './errors.ts'
+import { MAX_FRAME_BYTES, MAX_FRAME_BYTES_UNAUTH, refusalWhy, WireErrorCode } from './errors.ts'
 import { FILES_KINDS, FILES_LIST_MAX, FILES_ZIP_ENTRIES_MAX, FilesEntry, FilesPath, FilesZipEntry } from './files.ts'
 import { FOLDER_LIST_MAX, FOLDER_PATH_MAX, FsEntry, FsListPath } from './folders.ts'
+import { FollowStateFrame } from './follow.ts'
 import { frame, Osig, ownerFrame } from './frame-base.ts'
 import {
   DIRECTION_TYPES,
@@ -126,7 +127,7 @@ import {
 import { CappedAgentsSnapshot } from './session-agents.ts'
 import { PHONE_PATCH_ENTRIES } from './settings-table.ts'
 import { ShareContent } from './share.ts'
-import { SPEAK_MAX_PARTS } from './speak.ts'
+import { SPEAK_MAX_MARKS, SPEAK_MAX_PARTS } from './speak.ts'
 import { WAITING_HASH_MAX } from './status-waiting.ts'
 import { MAX_THREAD_SESSION_STATES, ThreadSessionStateItem, WorkersStatus } from './thread-sessions.ts'
 import { TurnPushFrame } from './turn-push.ts'
@@ -410,7 +411,12 @@ export const ReceiptFrame = frame('receipt', {
  * phone clock too far off). The relay stores it for every device; the sender's app adds it too, for a relay that does not.
  */
 export function refusedMessageNote(code: string, message: string): string {
-  return `Your Mac did not take a message (${code}): ${message}`
+  const why = refusalWhy(
+    code,
+    message,
+    code === 'bad_frame' ? 'Check that the thread is still there and Talos is up to date.' : '',
+  )
+  return `Your Mac did not take a message. ${why}`.trim()
 }
 /**
  * That line's row id, made from the id of the Mac's `error` frame, so the relay's row and the app's own are one row. `part`: a
@@ -1012,13 +1018,18 @@ export const SpeakRequestFrame = ownerFrame('speak.request', {
  * `done` is false while more are coming and true on 'ready'. On 'ready' `media` is still the whole message as ONE file, so an
  * app that predates `parts` (it reads 'partial' as 'working') plays all of it. `chars` is how many characters were read,
  * `total_chars` how many the message had; `truncated` says the cap cut it. `wait_s` is how long the Mac may take before it
- * gives up (so the app's own clock outlasts it).
+ * gives up (so the app's own clock outlasts it). `marks` says which line of the message is read when (`SpeakMark`): one list for
+ * each of `parts`, in order, or one for `media` when there are no `parts`. A Mac that cannot tell, or an older one, sends none.
  */
 export const SpeakResultFrame = frame('speak.result', {
   request_id: Ulid,
   state: z.string().min(1).max(20),
   media: AttachmentRef.optional(),
   parts: z.array(AttachmentRef).max(SPEAK_MAX_PARTS).optional(),
+  marks: z
+    .array(z.array(z.object({ line: z.number().int().min(0), at: z.number().min(0).max(1) })).max(SPEAK_MAX_MARKS))
+    .max(SPEAK_MAX_PARTS)
+    .optional(),
   done: z.boolean().optional(),
   reason: z.string().min(1).max(40).optional(),
   message: z.string().max(300).optional(),
@@ -1330,6 +1341,7 @@ export const frameSchemas = {
   'secret.keys': SecretKeysFrame,
   'secret.keys_result': SecretKeysResultFrame,
   'turn.push': TurnPushFrame,
+  'follow.state': FollowStateFrame,
   'workers.status': WorkersStatusFrame,
   'session.agents': SessionAgentsFrame,
   'session.mcp_servers': SessionMcpServersFrame,

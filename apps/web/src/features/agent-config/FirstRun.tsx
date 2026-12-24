@@ -77,10 +77,8 @@ export function FirstRunCard() {
       aria-label="Setting up your agent"
       className="mx-3 my-2 space-y-2 rounded-xl border border-line bg-surface-2 p-3 text-sm"
     >
-      <p className="m-0 font-medium">Your agent is asking a few questions to set itself up.</p>
-      <p className="m-0 text-text-2">
-        Answer here, one short round at a time, and stop whenever you like. It takes about 25 minutes in all. You can
-        skip it: your agent already works.
+      <p className="m-0">
+        A few questions help your agent get to know you. Stop any time, or skip them: your agent already works.
       </p>
       <Button variant="outline" onClick={skip} aria-busy={busy} data-testid="first-run-skip" className="w-full">
         Skip for now

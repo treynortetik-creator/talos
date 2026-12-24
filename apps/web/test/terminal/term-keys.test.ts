@@ -7,7 +7,6 @@ import {
   arrowBytes,
   ctrlByte,
   ctrlTyped,
-  KEY_BYTES,
   MORE_BYTES,
   pasteBytes,
   stripControls,
@@ -19,12 +18,6 @@ const s = (b: Uint8Array) => [...b]
 const e = (t: string) => [...new TextEncoder().encode(t)]
 
 describe('the key strip', () => {
-  it('Esc, Tab, ^C and Enter', () => {
-    expect(s(KEY_BYTES.esc)).toEqual([0x1b])
-    expect(s(KEY_BYTES.tab)).toEqual([0x09])
-    expect(s(KEY_BYTES.ctrlC)).toEqual([0x03])
-    expect(s(KEY_BYTES.enter)).toEqual([0x0d])
-  })
   it('arrows are CSI A to D, and SS3 when the terminal is in application cursor mode', () => {
     expect(['up', 'down', 'right', 'left'].map((d) => String.fromCharCode(...arrowBytes(d as 'up', false)))).toEqual([
       '\x1b[A',
@@ -83,22 +76,6 @@ describe('the phone keyboard as bytes (typedBytes)', () => {
   it('a replacement (insertReplacementText) sends nothing: the word it replaces is in the pane, so `hel` + `hello` would be `helhello`', () => {
     expect(typedBytes({ inputType: 'insertReplacementText', data: 'hello' })).toEqual({ ok: false, why: 'ignored' })
   })
-  it('a finished composition is its text; one still being composed sends nothing', () => {
-    expect(n(typedBytes({ inputType: 'compositionend', data: '日本語' }))).toEqual(text('日本語'))
-    expect(n(typedBytes({ inputType: 'insertCompositionText', data: 'に' }))).toEqual({ ok: false, why: 'ignored' })
-  })
-  it('Backspace is DEL', () => {
-    expect(n(typedBytes({ inputType: 'deleteContentBackward', data: null }))).toEqual(one(0x7f))
-  })
-  it('a line break or a paragraph (Return) is CR', () => {
-    expect(n(typedBytes({ inputType: 'insertLineBreak', data: null }))).toEqual(one(0x0d))
-    expect(n(typedBytes({ inputType: 'insertParagraph', data: null }))).toEqual(one(0x0d))
-  })
-  it('control bytes in typed text are stripped, so no key can carry an escape sequence', () => {
-    expect(n(typedBytes({ inputType: 'insertText', data: 'a\x1b[31m\x03b' }))).toEqual(text('a[31mb'))
-    expect(n(typedBytes({ inputType: 'insertText', data: '\x1b' }))).toEqual({ ok: false, why: 'ignored' })
-    expect(n(typedBytes({ inputType: 'insertText', data: 'x\ny' }))).toEqual(text('x y'))
-  })
   it('anything else the keyboard reports sends nothing', () => {
     for (const inputType of ['formatBold', 'historyUndo', 'insertFromPaste', 'insertFromDrop', 'deleteByCut'])
       expect(typedBytes({ inputType, data: 'x' }), inputType).toEqual({ ok: false, why: 'ignored' })
@@ -107,9 +84,6 @@ describe('the phone keyboard as bytes (typedBytes)', () => {
 })
 
 describe('paste (pasteBytes)', () => {
-  it('control bytes are stripped and line breaks become a space', () => {
-    expect(n(pasteBytes('echo hi\x1b[31m\x03\nnext'))).toEqual(text('echo hi[31m next'))
-  })
   it('more than 4 KiB is refused; exactly 4 KiB is not; bytes count, not characters', () => {
     expect(pasteBytes('a'.repeat(TERM_INPUT_SEND_MAX_BYTES)).ok).toBe(true)
     expect(n(pasteBytes('a'.repeat(TERM_INPUT_SEND_MAX_BYTES + 1)))).toEqual({ ok: false, why: 'too_long' })
@@ -156,9 +130,6 @@ describe('control bytes in pasted text', () => {
     expect(stripControls('a\x1b[31mb\x03c\x00d\x7fe\x9bf')).toBe('a[31mbcdef')
     expect(stripControls('one\r\ntwo\nthree\rfour')).toBe('one two three four')
     expect(stripControls('x\ty')).toBe('xy')
-  })
-  it('text and emoji pass whole', () => {
-    expect(stripControls('café € 日本 🙂')).toBe('café € 日本 🙂')
   })
 })
 

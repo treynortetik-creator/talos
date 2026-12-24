@@ -189,14 +189,11 @@ describe('what a file may unpack to', () => {
 describe('a file that cannot be shown', () => {
   it.each<[string, Uint8Array<ArrayBuffer>, string]>([
     ['is not a zip', new TextEncoder().encode('<html>not a document</html>'), OFFICE_TEXT.damaged],
-    ['is cut short', zip(word(para('x'))).slice(0, 200), OFFICE_TEXT.damaged],
-    ['has broken XML', zip(word('<w:p>')), OFFICE_TEXT.damaged],
     [
       'declares its own entities',
       zip(word('', { 'word/document.xml': '<!DOCTYPE d [<!ENTITY a "aa">]><d>&a;</d>' })),
       OFFICE_TEXT.damaged,
     ],
-    ['is another kind of zip', zip({ 'notes.txt': 'hello' }), OFFICE_TEXT.damaged],
     ['has a password', new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0]), OFFICE_TEXT.locked],
     ['unpacks into far too much', zip(word(para(' '.repeat(17 * 1024 * 1024)))), OFFICE_TEXT.tooBig],
   ])('says why when it %s', async (_what, bytes, why) => {

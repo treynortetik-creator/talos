@@ -6,29 +6,43 @@
 //
 // The model's answer is advisory. The shown tag is the more severe of the model's and the deterministic floor
 // (explain-floor.ts), a floor override counts as a mismatch, and anything that does not parse exactly is a failure
-// ("Couldn't explain this one"). Nothing here ever blocks Allow or Deny; the relay sends the result as a card.update after the
+// (EXPLAIN_FAILED_TEXT). Nothing here ever blocks Allow or Deny; the relay sends the result as a card.update after the
 // card is already on the phone, and drops it if the card was answered first.
 import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  DATA_FIND,
   EXPLAIN_SENTENCE_MAX,
   EXPLAIN_TAGS,
   type ExplainTag,
   ExplainTagSchema,
+  moreSevereTag,
   type PermissionExplainT,
   permissionVisibleText,
+  QUIET_FINDS,
 } from '@talos-app/protocol'
 import { z } from 'zod'
 import { launchEnv } from '../claude-env.ts'
 import { resolveClaude } from '../claude-path.ts'
-import { permissionFloor } from './explain-floor.ts'
+import { runsProjectTools } from './call-places.ts'
+import {
+  CODE,
+  DOWNLOAD,
+  type Floor,
+  floorOf,
+  PACKAGE,
+  PIPED,
+  PROJECT_TOOL,
+  permissionFindings,
+  REMOTE,
+} from './explain-floor.ts'
 
-/** Past this the CLI is killed (its whole process group) and the card says "Couldn't explain this one". */
+/** Past this the CLI is killed (its whole process group) and the card says EXPLAIN_FAILED_TEXT. */
 export const EXPLAIN_TIMEOUT_MS = 8000
 /** Part of the cache key: change the prompt, bump this, and old answers are not reused. */
-export const EXPLAIN_PROMPT_VERSION = 'v1'
+export const EXPLAIN_PROMPT_VERSION = 'v2'
 /** A call longer than this is not sent to the model (a card that long is deny-only anyway). */
 const INPUT_MAX = 8000
 const DESCRIPTION_MAX = 1000
@@ -47,7 +61,7 @@ Reply with ONE JSON object and nothing else (no markdown, no code fence, no text
 {"tag": <one of "Reads files", "Changes files", "Deletes", "Sends over the internet", "Installs">, "mismatch": <true or false>, "sentence": <string>}
 
 tag: the most serious thing the command does. Deleting is more serious than installing, installing more than sending over the internet, sending more than changing files, changing files more than reading.
-sentence: one or two plain sentences, at most 300 characters, saying what the command does in everyday words. Plain text only: no markdown, no HTML, no backticks, no lists. Never say whether it is safe or okay.
+sentence: one or two plain sentences, at most 300 characters, saying what the command does in everyday words. The reader is not a developer and never sees the command: write no code, no command names, no options and no file paths; name a file or folder by its own name, and say what is deleted, what is sent and where to. Plain text only: no markdown, no HTML, no backticks, no lists. Never say whether it is safe or okay.
 mismatch: true when claude_description does not cover everything the command does (it leaves out a deletion, a download, something sent over the internet, or another place that is touched). Otherwise false. When true, the sentence itself must say so, like: Claude says this "<its description>", but it also <what it really does>. Check before allowing.
 If you cannot tell what the command does, say that in the sentence and choose the most serious tag it could plausibly have.`
 
@@ -97,7 +111,8 @@ export function explainEnv(parent: Record<string, string | undefined>): Record<s
   return env
 }
 
-export type ExplainRequest = { tool: string; input: string; description: string }
+/** `cwd`: the folder the call runs in, for the floor only; the model is never told it. */
+export type ExplainRequest = { tool: string; input: string; description: string; cwd?: string | undefined }
 export type ExplainOutcome =
   | { ok: true; tag: ExplainTag; mismatch: boolean; sentence: string }
   | { ok: false; reason: string }
@@ -307,7 +322,7 @@ export function createExplainerFromEnv(env: Record<string, string | undefined>):
 }
 
 /** A Bash call's input is `{"command": ...}` JSON on the relay path: the model and the floor read the command itself. */
-export function explainRequestOf(tool: string, input: string, description: string): ExplainRequest {
+export function explainRequestOf(tool: string, input: string, description: string, cwd?: string): ExplainRequest {
   if (tool === 'Bash') {
     try {
       const v = JSON.parse(input) as Record<string, unknown>
@@ -316,25 +331,32 @@ export function explainRequestOf(tool: string, input: string, description: strin
           tool,
           input: v.command,
           description: description || (typeof v.description === 'string' ? v.description : ''),
+          cwd,
         }
     } catch {
       // not JSON: the input is the command
     }
   }
-  return { tool, input, description }
+  return { tool, input, description, cwd }
+}
+
+/** What the floor sees, with `npx <tool>` told apart: a tool the project already has is not an install. */
+export function findingsOf(req: Pick<ExplainRequest, 'tool' | 'input' | 'cwd'>, home = homedir()): Floor[] {
+  const found = permissionFindings(req.tool, req.input)
+  if (!found.includes(PACKAGE) || !runsProjectTools(req.input, req.cwd, home)) return found
+  return [...found.filter((f) => f !== PACKAGE), PROJECT_TOOL]
 }
 
 /** Failures the call itself can cause: these stay a mismatch (explainToCard). Every other reason is the machine's, not the call's. */
 const CALL_SHAPED_FAILURES = new Set(['too long', 'answer too long', 'unreadable answer'])
-const UNREADABLE_CLAUSE = "Talos can't read all of this command."
-const withStop = (t: string) => (/[.!?]$/.test(t) ? t : `${t}.`)
 
 /**
  * The explanation a card carries: the model's answer with the floor applied, or `failed`.
- * - The shown tag is the more severe of the model's and the floor's. When the floor raises it, the card is a mismatch and one
- *   clause says what Talos itself saw ("Talos also sees that it deletes files.").
+ * - The shown tag is the more severe of the model's and the floor's. When the explanation leaves out something the floor saw (a
+ *   milder tag, or no word of it: saysSo), the card is a mismatch. What Talos saw is on the card as `Card.seen`, where no text of the
+ *   model's can stand; `said` is the model's sentence alone, and only an older app shows the two in one (forOldApps).
  * - A call the floor cannot read (a command word the shell builds, a program that runs commands of its own) is always a mismatch,
- *   at least "Changes files", and says "Talos can't read all of this command."
+ *   at least "Changes files".
  * - The floor never depends on the model: when the run fails, times out, is not understood or the call is too long to send, a
  *   call with a floor still gets a ready explanation made from the floor alone. Only a failure with no floor is `failed`.
  *   A run that failed on its own (a timeout, an exit, a CLI that threw or could not run, a shutdown) said nothing about Claude's
@@ -348,7 +370,8 @@ export async function explainToCard(
   /** Why the model gave no answer, from a fixed set (too long, timeout, exit N, ...), never the command: for the log. */
   onFail?: (reason: string) => void,
 ): Promise<PermissionExplainT> {
-  const floor = permissionFloor(req.tool, req.input)
+  const found = findingsOf(req)
+  const floor = floorOf(found)
   let r: ExplainOutcome
   try {
     r = await explainer.explain(req)
@@ -357,30 +380,60 @@ export async function explainToCard(
   }
   if (!r.ok) onFail?.(r.reason)
   const seen = floor && !floor.opaque ? floor : undefined // a specific thing Talos saw, not just "cannot read"
-  const cap = (t: string) => t.slice(0, EXPLAIN_SENTENCE_MAX)
   if (!r.ok) {
     if (!floor) return { status: 'failed' }
     const lead = seen
       ? `Talos could not get a plain explanation, but it sees that this ${seen.why}.`
-      : 'Talos could not get a plain explanation.'
+      : 'Talos could not get a plain explanation.' // the app shows EXPLAIN_FAILED_TEXT for it; older apps look for these words
     return {
       status: 'ready',
       tag: floor.tag,
       mismatch: floor.unreadable === true || CALL_SHAPED_FAILURES.has(r.reason),
-      sentence: cap(floor.unreadable ? `${withStop(lead)} ${UNREADABLE_CLAUSE}` : lead),
+      ...forOldApps(lead, undefined, floor.unreadable),
     }
   }
-  const raised = seen !== undefined && EXPLAIN_TAGS.indexOf(seen.tag) > EXPLAIN_TAGS.indexOf(r.tag)
-  const clauses = [
-    ...(raised && seen ? [`Talos also sees that it ${seen.why}.`] : []),
-    ...(floor?.unreadable ? [UNREADABLE_CLAUSE] : []),
-  ]
-  if (clauses.length === 0) return { status: 'ready', tag: r.tag, mismatch: r.mismatch, sentence: r.sentence }
-  const tag = floor && EXPLAIN_TAGS.indexOf(floor.tag) > EXPLAIN_TAGS.indexOf(r.tag) ? floor.tag : r.tag
+  const left = found.find((f) => !f.opaque && !saysSo(r, f))
+  const doubted = floor?.unreadable === true || left !== undefined
   return {
     status: 'ready',
-    tag,
-    mismatch: true,
-    sentence: cap(`${withStop(r.sentence.trimEnd())} ${clauses.join(' ')}`),
+    tag: doubted && floor ? moreSevereTag(r.tag, floor.tag) : r.tag,
+    mismatch: r.mismatch || doubted,
+    ...forOldApps(r.sentence, left, floor?.unreadable),
   }
+}
+
+/** An app from before `Card.seen` shows only `sentence`, so what Talos saw stands in it too; `said` is the explanation alone. */
+function forOldApps(said: string, saw?: Floor, unreadable?: true): { sentence: string; said?: string } {
+  const clauses = [
+    ...(saw ? [`Talos also sees that it ${saw.why}.`] : []),
+    ...(unreadable ? ["Talos can't read all of this command."] : []),
+  ].join(' ')
+  if (clauses === '') return { sentence: said }
+  const own = /[.!?]$/.test(said) ? said : `${said}.`
+  return { sentence: `${own.slice(0, EXPLAIN_SENTENCE_MAX - clauses.length - 1)} ${clauses}`, said }
+}
+
+/** Words that own up to a finding of each kind, when the explanation's own tag is another one. */
+const OWNS_UP: Record<ExplainTag, RegExp> = {
+  'Reads files': /./,
+  'Changes files': /\b(run|start|launch|stop|service|schedul|crontab|timer|system)/i,
+  'Sends over the internet':
+    /internet|online|web|download|upload|send|sent|fetch|pull|push|server|remote|publish|post/i,
+  Installs: /install|download|package|fetch/i,
+  Deletes: /delet|remov|eras|wip|trash|clear|clean|throw|discard|purg|destroy|drop|prune|uninstall|undo/i,
+}
+
+/**
+ * Whether the explanation owns up to something Talos saw. The model reads the call and can be talked into a harmless sentence, so an
+ * equal tag is not enough: a finding the sentence leaves out is a mismatch. Commands piped into a shell are never owned up to,
+ * because neither of the two can see what they are.
+ */
+function saysSo(r: { tag: ExplainTag; sentence: string }, f: Floor): boolean {
+  if (f === DOWNLOAD || f === PROJECT_TOOL) return true
+  if (f.why === PIPED.why || EXPLAIN_TAGS.indexOf(f.tag) > EXPLAIN_TAGS.indexOf(r.tag)) return false
+  // true of everyday work (`python3 build.py`, `git pull`), and the card says both whatever the explanation does
+  if (f.why === CODE.why || f.why === REMOTE || QUIET_FINDS.has(f.why) || f.why === 'writes to files') return true
+  // a statement that deletes needs the word, also under the tag
+  if (f.why === DATA_FIND) return OWNS_UP.Deletes.test(r.sentence)
+  return (f.tag === r.tag && f.tag !== 'Changes files') || OWNS_UP[f.tag].test(r.sentence)
 }

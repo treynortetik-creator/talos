@@ -4,8 +4,10 @@
 import { type CardT, ScheduleCardPayload, type ScheduleChangeT, type ScheduleT } from '@talos-app/protocol'
 import { Suspense, useEffect, useRef, useState } from 'react'
 import { NotSentError, TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
+import { failure, type Said } from '../../lib/failure.ts'
 import { placeWords, useHost } from '../../lib/hostWords.ts'
 import { SlowPatch } from '../../lib/socketSchedules.ts'
+import { FailureNote } from '../../ui/FailureNote.tsx'
 import { Button, Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle } from '../../ui/index.ts'
 import { CardView } from '../registry.ts'
 import { COPY } from './constants.ts'
@@ -14,6 +16,7 @@ import { refreshSchedules } from './sync.ts'
 
 export type ProposeError = {
   message: string
+  why?: string | undefined
   fields: Array<{ path: string; message: string }>
   /** The Mac was slow, not gone: its card may still arrive under this client_ref. */
   clientRef?: string
@@ -23,6 +26,10 @@ const CONFLICT_WORDS = 'The job changed on your Mac. Reload it and try again.'
 const PATCH_CONFLICT = /^The job changed on your (?:Mac|computer|PC)\. Reload it and try again\.$/
 
 export function proposeError(e: unknown): ProposeError {
+  const said = (words: string, fields: ProposeError['fields'] = []): ProposeError => {
+    const { text, why } = failure(e, words)
+    return { message: text, ...(why ? { why } : {}), fields }
+  }
   if (e instanceof SlowPatch) return { message: refusalWords(e), fields: [], clientRef: e.clientRef }
   // nothing left the phone (offline, or the Mac has not confirmed this device): its own words, and a retry is safe
   if (e instanceof NotSentError) return { message: e.message, fields: [] }
@@ -30,13 +37,10 @@ export function proposeError(e: unknown): ProposeError {
     // The Mac words this well when it sees it first ("The job changed on your Mac. Reload it and try again.", in the host's own
     // words). Its other conflict texts are not for the owner: the card binding names fields (base_etag), the apply path says
     // "card", Chronos's own validate puts the code in front. All of them mean the same thing.
-    return { message: PATCH_CONFLICT.test(e.message) ? e.message : CONFLICT_WORDS, fields: [] }
+    return said(PATCH_CONFLICT.test(e.message) ? e.message : CONFLICT_WORDS)
   if (e instanceof TalosClientError)
-    return {
-      message: e.code === 'schedule_invalid' ? 'Some fields need a change.' : refusalWords(e),
-      fields: e.fields ?? [],
-    }
-  return { message: refusalWords(e), fields: [] }
+    return said(e.code === 'schedule_invalid' ? 'Some fields need a change.' : refusalWords(e), e.fields)
+  return said(refusalWords(e))
 }
 
 /** The card the bridge minted for `clientRef`, if it has arrived. */
@@ -136,7 +140,7 @@ export function ProposalSheet({
   const client = useTalosClient()
   const [ref, setRef] = useState<string | null>(null)
   const [slow, setSlow] = useState(false)
-  const [err, setErr] = useState<string | null>(null)
+  const [err, setErr] = useState<Said | null>(null)
   const [attempt, setAttempt] = useState(0)
   // biome-ignore lint/correctness/useExhaustiveDependencies: one proposal per open (or per Review again)
   useEffect(() => {
@@ -166,7 +170,7 @@ export function ProposalSheet({
         if (pe.clientRef) {
           setSlow(true)
           setRef(pe.clientRef)
-        } else setErr(pe.message)
+        } else setErr({ text: pe.message, why: pe.why })
       }
     })()
     return () => {
@@ -182,9 +186,7 @@ export function ProposalSheet({
         </SheetDescription>
         <div className="mt-3">
           {err ? (
-            <p role="alert" className="text-sm text-danger">
-              {err}
-            </p>
+            <FailureNote said={err} className="text-sm text-danger" />
           ) : ref ? (
             <ProposalCard
               clientRef={ref}

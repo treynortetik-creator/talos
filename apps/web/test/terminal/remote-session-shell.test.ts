@@ -54,14 +54,6 @@ describe('opening a shell', () => {
     expect(client.fakeTerm.typed).toBe('whoami\r')
   })
 
-  it('a Mac that answers a shell open with tier view takes no typing', async () => {
-    client.fakeTerm.answerTier = 'view'
-    await session.start('shell', 'shell')
-    await flush()
-    expect(view()).toMatchObject({ phase: 'watching', tier: 'view' })
-    expect(session.type(enc.encode('x'))).toBe(false)
-  })
-
   it('keys typed while the shell is still opening are Not sent, and counted', async () => {
     void session.start('shell', 'shell')
     expect(session.type(enc.encode('ab'))).toBe(false)
@@ -84,14 +76,6 @@ describe('resize', () => {
 
   it('a view of the agent pane is never resized by the page', async () => {
     await session.start('main', 'view')
-    await flush()
-    session.resize(60, 20)
-    await flush()
-    expect(sent('term.resize')).toEqual([])
-  })
-
-  it('a type view is never resized either', async () => {
-    await session.start('main', 'type')
     await flush()
     session.resize(60, 20)
     await flush()

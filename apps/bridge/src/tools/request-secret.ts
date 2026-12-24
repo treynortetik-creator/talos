@@ -43,7 +43,7 @@ export const requestSecret: ToolRecord = {
   group: 'core',
   headless: false,
   ...OWN_THREAD,
-  instructions: `\`request_secret\` asks the owner for a password or API key on a private card: a hidden field, kept on this Mac in one file. Never ask for a secret in the chat, in a card's text or in any other way. Give a plain \`name\` the owner reads ("Weather key", 40 characters at most), the real \`env_name\` (letters, digits and underscores, starting with a letter: WEATHER_API_KEY) and a \`reason\` in one line (120 characters at most). The answer is \`saved as NAME\` with the exact way to use it, or \`declined\`, \`expired\`, \`failed\`, \`still waiting\` (call again with the same name to keep waiting) or \`not available\`: then do not ask for the value in the chat. You never see the value. Use it only as the answer shows, \`NAME="$(cat 'path')" your-command\`; never print it, never write it into another file, never put it in a message. The card is the owner's to answer; never tell him what to type.`,
+  instructions: `\`request_secret\` asks the owner for a password or API key on a private card: a hidden field, kept on this Mac in one file. Never ask for a secret in the chat, in a card's text or in any other way. Give a plain \`name\` the owner reads ("Weather key", 40 characters at most), the real \`env_name\` (letters, digits and underscores, starting with a letter: WEATHER_API_KEY) and a \`reason\` in one line (120 characters at most). The answer is \`saved as NAME\` with the exact way to use it, or \`declined\`, \`expired\`, \`failed\`, \`still waiting\` (call again with the same name to keep waiting) or \`not available\`: then do not ask for the value in the chat. You never see the value. Use it only as the answer shows, \`NAME="$(cat 'path')" your-command\`; never print it, never write it into another file, never put it in a message. The card is the owner's to answer; never tell him what to type. When he writes that he saved a key called "X" privately, call it with \`name\` X and \`saved: true\` only: no card is shown, and the answer is how to use that key.`,
   told: ['main', 'worker'],
   description: `Ask the owner for a password or API key on a private card. name: what the owner calls it ("Weather key", at most ${SECRET_PLAIN_NAME_MAX} characters). env_name: the real name, like WEATHER_API_KEY. reason: why you need it, in one line (at most ${SECRET_REASON_MAX} characters). The value is saved on this Mac in a file only Talos chooses; you get the command to use it, never the value. Never ask for a secret any other way.`,
   inputSchema: {
@@ -60,8 +60,13 @@ export const requestSecret: ToolRecord = {
         description: 'The real name: capital letters, digits and underscores, starting with a letter.',
       },
       reason: { type: 'string', maxLength: SECRET_REASON_MAX, description: 'Why you need it, one line.' },
+      saved: {
+        type: 'boolean',
+        description:
+          'The owner says he already saved the key called name: get how to use it, with no card. env_name and reason are not needed then.',
+      },
     },
-    required: ['name', 'env_name', 'reason'],
+    required: ['name'],
     additionalProperties: false,
   },
   async handler(ctx, args) {
@@ -108,6 +113,8 @@ export async function askSecret(
   if (refused) return { ok: false, text: refused }
   const label = oneLine(args.name, SECRET_PLAIN_NAME_MAX, 'name')
   if (!label.ok) return { ok: false, text: label.why }
+  const svc = ctx.secretCards
+  if (args.saved === true && svc) return { ok: true, text: svc.savedUsage(who.agentKey, label.text) }
   const reason = oneLine(args.reason, SECRET_REASON_MAX, 'reason')
   if (!reason.ok) return { ok: false, text: reason.why }
   const name = str(args.env_name)
@@ -116,7 +123,6 @@ export async function askSecret(
       ok: false,
       text: 'env_name must be capital letters, digits and underscores, starting with a letter, 64 characters at most.',
     }
-  const svc = ctx.secretCards
   if (!svc)
     return {
       ok: true,

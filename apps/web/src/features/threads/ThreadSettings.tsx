@@ -18,7 +18,7 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from '../../ui/popover.tsx'
 import { TileGlyph } from '../../ui/TileGlyph.tsx'
 import { openBugReport } from '../bugreport/store.ts'
-import { CURTAIN_TITLE, CurtainSheet } from '../curtain/CurtainSheet.tsx'
+import { CURTAIN_LINE, CURTAIN_TITLE, CurtainSheet } from '../curtain/CurtainSheet.tsx'
 import { useTraceId } from '../curtain/entry.tsx'
 import { SENT_TEXT } from '../files/sentLogic.ts'
 import { usePaneMenuItems } from '../panes/Panes.tsx'
@@ -217,7 +217,7 @@ export function ThreadSettings({
                 {widthLabel.now}
               </button>
             )}
-            {/* an SDK thread, and General with SDK Main, keep a trace of what the session did */}
+            {/* an SDK thread keeps a trace of what its session did, and Main one for all the threads it answers */}
             {curtainOn && (
               <button
                 type="button"
@@ -229,8 +229,11 @@ export function ThreadSettings({
                   setCurtain(true)
                 }}
               >
-                <IconBook width={18} height={18} aria-hidden="true" />
-                {CURTAIN_TITLE}
+                <IconBook width={18} height={18} aria-hidden="true" className="shrink-0" />
+                <span className="min-w-0 py-1">
+                  <span className="block">{CURTAIN_TITLE}</span>
+                  <span className="block text-xs text-text-2">{CURTAIN_LINE}</span>
+                </span>
               </button>
             )}
             <button
@@ -263,7 +266,13 @@ export function ThreadSettings({
         />
       )}
       {traceId !== undefined && (
-        <CurtainSheet threadId={traceId} open={curtain} onOpenChange={setCurtain} onCloseAutoFocus={backTo(btn)} />
+        <CurtainSheet
+          threadId={traceId}
+          chatId={thread.id}
+          open={curtain}
+          onOpenChange={setCurtain}
+          onCloseAutoFocus={backTo(btn)}
+        />
       )}
     </>
   )

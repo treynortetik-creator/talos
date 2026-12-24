@@ -40,6 +40,8 @@ export const HubPermSdk = {
   sdk: z.literal(true).optional().catch(undefined),
   note: z.unknown().optional(),
   default_to_no: z.literal(true).optional().catch(undefined),
+  /** The thread's own agent made this tool call, so it can make it again if the card runs out. */
+  ask_again: z.literal(true).optional().catch(undefined),
 }
 
 /** Why an sdk request's note is not acceptable, or null: text, in length, well formed. Same units as the sink's cut. */

@@ -30,16 +30,6 @@ setDefaultTimeout(t(300_000)) // the waits below scale with the machine; so does
 const CONF = resolve(import.meta.dir, '../../../desktop/Resources/tmux.conf')
 const TMUX = spawnSync('sh', ['-c', 'command -v tmux']).stdout?.toString().trim() ?? ''
 const haveTmux = TMUX !== '' && versionIsSupported(spawnSync(TMUX, ['-V']).stdout?.toString() ?? '')
-/** This tmux has the `bracket_paste_flag` format (tmux 3.4, as on Ubuntu 24.04, has not: it reads empty there, so a keyframe cannot carry it). */
-const knowsBracketPaste = ((): boolean => {
-  if (!haveTmux) return false
-  const s = testTmuxSocket(`bp-probe-${process.pid}`)
-  const tm = (...a: string[]) => spawnSync(TMUX, ['-L', s, '-f', '/dev/null', ...a], { env: process.env })
-  tm('new-session', '-d', '-s', 'p', 'sleep 5')
-  const v = tm('display-message', '-p', '-t', 'p', '#{bracket_paste_flag}').stdout?.toString().trim() ?? ''
-  tm('kill-server')
-  return v !== ''
-})()
 const writeAsync = promisify(write) as unknown as (fd: number, data: string | Uint8Array) => Promise<unknown>
 const DEV = 'd_aaaaaaaaaaaaaaaaaaaa'
 const dec = new TextDecoder()

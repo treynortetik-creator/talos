@@ -75,7 +75,7 @@ struct JoinInviteTests {
     let p = try #require(plan(Self.link))
     #expect(!"\(p)".contains(Self.code))
     #expect(!String(reflecting: p).contains(Self.code))
-    #expect(!p.confirmLine.contains(Self.code))
+    #expect(!p.host.contains(Self.code))
     #expect(p.secrets == [Self.code])
   }
 }

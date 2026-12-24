@@ -6,11 +6,13 @@
 import { MCP_PASTED_TOO_LONG, MCP_PASTED_WIRE_MAX } from '@talos-app/protocol'
 import { useEffect, useState } from 'react'
 import { Button } from '../../ui/button.tsx'
+import { useAgentName } from '../threads/useThreads.ts'
 import { completeMcpSignIn, onMcpSignInNote, startMcpSignIn } from './index.ts'
 import { MCP_SIGN_IN_UI } from './words.ts'
 
 /** `fromThread`: the note a thread shows. Its tap is Main's signed start all the same (a thread never signs in itself). */
 export function McpSignInCard({ server, host, fromThread }: { server: string; host?: string; fromThread?: boolean }) {
+  const agent = useAgentName()
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState('')
@@ -82,12 +84,12 @@ export function McpSignInCard({ server, host, fromThread }: { server: string; ho
       ) : null}
       {fromThread ? (
         <p className="text-xs text-text-2" data-testid="mcp-signin-from-main">
-          {MCP_SIGN_IN_UI.fromMain(server)}
+          {MCP_SIGN_IN_UI.fromMain(agent, server)}
         </p>
       ) : null}
       {done ? null : (
         <Button type="button" disabled={busy} onClick={() => void begin()} data-testid="mcp-signin-open">
-          {fromThread ? MCP_SIGN_IN_UI.openFromMain : MCP_SIGN_IN_UI.openPage(server)}
+          {fromThread ? MCP_SIGN_IN_UI.openFromMain(agent) : MCP_SIGN_IN_UI.openPage(server)}
         </Button>
       )}
       {page ? (

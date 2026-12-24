@@ -1,5 +1,6 @@
 // The phone's drawing of a card that can be approved: two rows of equal buttons and the words around them. Only drawing and words:
-// every button calls the same handler the computer's button calls, so what is signed does not change. A computer never uses this.
+// every button calls the same handler the computer's button calls, so what is signed does not change. A permission card uses the
+// rows at every width.
 import type { AlwaysKind, CardKind, CardT } from '@talos-app/protocol'
 import { type ReactNode, useId } from 'react'
 import { AnswerButton } from '../../ui/AnswerButton.tsx'
@@ -42,7 +43,7 @@ export const ALWAYS_COVERS: Record<AlwaysKind, string> = {
   config: 'every settings change',
 }
 
-/** A button under "More choices": every row as wide as the others, its words at the left. */
+/** A button in a permission card's Details: every row as wide as the others, its words at the left. */
 export const PHONE_CHOICE = 'h-auto min-h-11 w-full justify-start whitespace-normal border border-line py-2 text-left'
 
 // What may stand beside the label in a title that says it: the edge, a space with no number across it, or punctuation that

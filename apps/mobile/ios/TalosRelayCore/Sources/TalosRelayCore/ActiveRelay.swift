@@ -17,6 +17,8 @@ public struct ActiveRelay: Equatable {
             // A damaged list is not "no profile": it never falls back to a build-time origin.
             do {
                 if let p = try store.active() { return ActiveRelay(origin: p.origin, profile: p) }
+                // Relays are paired and none is chosen (the active one was removed): the owner picks, never the build-time address.
+                if try !store.list().isEmpty { return nil }
             } catch {
                 return nil
             }

@@ -1,4 +1,5 @@
 import BridgeGuard
+import TalosPushCore
 import TalosRelayCore
 import WebKit
 import XCTest
@@ -6,7 +7,7 @@ import XCTest
 @testable import App
 
 /// The active relay is the one source for the web view, the guard, the plugin gate and the data store; each relay has its own
-/// WebKit data store; a removed or replaced relay's store goes.
+/// WebKit data store; a removed relay's store goes, and so does one replaced by a new scan of the same relay.
 @MainActor
 final class RelayRuntimeTests: XCTestCase {
     private let idA = "r_abcdefghijklmnopqrst"
@@ -37,9 +38,10 @@ final class RelayRuntimeTests: XCTestCase {
     private func runtime(_ store: RelayStore?, _ stores: RelayDataStoreAccess, allowBuildTime: Bool = false,
                          sweeps: Bool = true, onSwitch: @escaping () -> Void = {}, clearKeys: @escaping (String) -> Void = { _ in },
                          clearLegacyKeys: @escaping () -> Void = {}, pruneKeys: @escaping (Set<String>) -> Void = { _ in },
+                         adoptShareToken: @escaping (String) -> Void = { _ in },
                          defaults: UserDefaults? = nil) -> RelayRuntime {
         RelayRuntime(store: { store }, dataStores: stores, allowBuildTime: allowBuildTime, sweeps: sweeps, onSwitch: onSwitch,
-                     clearKeys: clearKeys, clearLegacyKeys: clearLegacyKeys, pruneKeys: pruneKeys,
+                     clearKeys: clearKeys, clearLegacyKeys: clearLegacyKeys, pruneKeys: pruneKeys, adoptShareToken: adoptShareToken,
                      defaults: defaults ?? freshDefaults())
     }
 
@@ -152,7 +154,7 @@ final class RelayRuntimeTests: XCTestCase {
 
     // MARK: A relay switch
 
-    func testSavingADifferentRelayClearsTheShareToken() throws {
+    func testSavingADifferentRelayClearsAShareTokenThatNamesNoPairing() throws {
         let store = RelayStore(backing: InMemoryKeychain())
         var cleared = 0
         let rt = runtime(store, FakeStores(existing: []), onSwitch: { cleared += 1 })
@@ -188,14 +190,77 @@ final class RelayRuntimeTests: XCTestCase {
         XCTAssertEqual(cleared, [ds.uuidString], "named by the key id the phone minted")
     }
 
-    func testSavingADifferentRelayDeletesTheOldPairingsKeys() throws {
+    func testSavingADifferentRelayKeepsTheOtherPairingAndItsKeys() throws {
         let dsA = UUID()
         let store = RelayStore(backing: InMemoryKeychain())
         try store.add(profile(idA, host: "a.example.com", store: dsA))
         var cleared: [String] = []
         try runtime(store, FakeStores(existing: []), clearKeys: { cleared.append($0) })
             .save(pending(profile(idB, host: "b.example.com")))
-        XCTAssertEqual(cleared, [dsA.uuidString], "relay A left the list, so its keys go; relay B's are made by B's own page")
+        XCTAssertEqual(cleared, [], "relay A is still paired")
+        XCTAssertEqual(try store.list().map(\.id), [idA, idB])
+    }
+
+    func testAHostileRelayThatClaimsAnotherPairingsIdIsRefusedAndNothingIsCleared() throws {
+        let dsA = UUID(), dsB = UUID()
+        let store = RelayStore(backing: InMemoryKeychain())
+        try store.add(profile(idA, host: "a.example.com", store: dsA))
+        try store.add(profile(idB, host: "b.example.com", store: dsB))
+        let before = try store.list()
+        var cleared: [String] = [], switched = 0
+        let rt = runtime(store, FakeStores(existing: []), onSwitch: { switched += 1 }, clearKeys: { cleared.append($0) })
+        var hostile = profile(idA, host: "hostile.example.com")
+        hostile.bridgeFp = String(repeating: "B", count: 43)
+        XCTAssertThrowsError(try rt.replaced(by: pending(hostile))) {
+            XCTAssertTrue(AddRelayViewController.saveError($0).contains("already on this phone"))
+        }
+        XCTAssertThrowsError(try rt.save(pending(hostile)))
+        XCTAssertEqual(cleared, [])
+        XCTAssertEqual(switched, 0)
+        XCTAssertEqual(try store.list(), before)
+        XCTAssertEqual(try store.active()?.id, idB)
+    }
+
+    func testRemovingAMacThatIsNotOpenClearsOnlyThatOne() async throws {
+        let dsA = UUID(), dsB = UUID()
+        let store = RelayStore(backing: InMemoryKeychain())
+        try store.add(profile(idA, host: "a.example.com", store: dsA))
+        try store.add(profile(idB, host: "b.example.com", store: dsB))
+        let stores = FakeStores(existing: [dsA, dsB])
+        var cleared: [String] = []
+        let rt = runtime(store, stores, clearKeys: { cleared.append($0) })
+        try await rt.remove(id: idA)
+        XCTAssertEqual(try store.list().map(\.id), [idB])
+        XCTAssertEqual(try store.active()?.id, idB, "the open one stays open")
+        XCTAssertEqual(cleared, [dsA.uuidString])
+        XCTAssertEqual(stores.existing, [dsB])
+        XCTAssertEqual(rt.pairings()?.keyIds, [dsB.uuidString])
+    }
+
+    func testSwitchingKeepsEveryPairingsKeysAndRefusesAnUnknownRelay() throws {
+        let store = RelayStore(backing: InMemoryKeychain())
+        try store.add(profile(idA, host: "a.example.com"))
+        try store.add(profile(idB, host: "b.example.com"))
+        var cleared: [String] = []
+        let rt = runtime(store, FakeStores(existing: []), clearKeys: { cleared.append($0) })
+        XCTAssertTrue(try rt.activate(id: idA))
+        XCTAssertEqual(try store.active()?.id, idA)
+        XCTAssertFalse(try rt.activate(id: "r_zzzzzzzzzzzzzzzzzzzz"))
+        XCTAssertEqual(try store.active()?.id, idA)
+        XCTAssertEqual(cleared, [])
+    }
+
+    func testAnOlderBuildsShareTokenGoesOnlyToTheOneRelayItCanBelongTo() throws {
+        let ds = UUID()
+        let store = RelayStore(backing: InMemoryKeychain())
+        try store.add(profile(idA, host: "a.example.com", store: ds))
+        var adopted: [String] = []
+        let rt = runtime(store, FakeStores(existing: []), adoptShareToken: { adopted.append($0) })
+        rt.sweepKeysAtLaunch()
+        XCTAssertEqual(adopted, [ds.uuidString])
+        try store.add(profile(idB, host: "b.example.com"))
+        rt.sweepKeysAtLaunch()
+        XCTAssertEqual(adopted, [ds.uuidString], "with two relays nobody can say whose it is")
     }
 
     func testSavingARelayThatClaimsTheOldRelaysIdGetsNoAccessToTheOldKeys() throws {
@@ -277,14 +342,15 @@ final class RelayRuntimeTests: XCTestCase {
         XCTAssertEqual(stores.existing, [a])
     }
 
-    func testReplacingTheRelayLeavesTheOldStoreForTheSweep() async throws {
-        let old = UUID(), new = UUID()
+    func testTheSweepKeepsBothRelaysStoresAndDropsTheOneAReScanReplaced() async throws {
+        let old = UUID(), new = UUID(), other = UUID()
         let store = RelayStore(backing: InMemoryKeychain())
         try store.add(profile(idA, host: "a.example.com", store: old))
-        try store.add(profile(idB, host: "b.example.com", store: new))
-        let stores = FakeStores(existing: [old, new])
+        try store.add(profile(idB, host: "b.example.com", store: other))
+        try store.add(profile(idA, host: "a.example.com", store: new))
+        let stores = FakeStores(existing: [old, new, other])
         _ = await runtime(store, stores).sweepOrphans()
-        XCTAssertEqual(stores.existing, [new])
+        XCTAssertEqual(stores.existing, [new, other])
     }
 
     func testADamagedListSweepsNothing() async {

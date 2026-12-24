@@ -1,5 +1,5 @@
 // The agent's first hello at the end of the Mac app's setup. A HIDDEN first turn: the owner sees one quiet row in the thread
-// ("Setting up your agent…"), never a bubble that looks like they wrote it, and the agent gets a FIXED template from the bridge.
+// ("Your agent is ready."), never a bubble that looks like they wrote it, and the agent gets a FIXED template from the bridge.
 //
 // How it is asked for: the Mac app writes `$TALOS_APP_HOME/onboarding/hello.json` (the same kind of local request file as
 // `auto-update/check-now.json`, the other way round): `{"v":1,"action":"hello","phone":"connected"|"not_connected","ts":<ISO>}`. There is
@@ -22,7 +22,7 @@ import { say } from './owner-words.ts'
 
 export const HELLO_FILE = 'hello.json'
 export const HELLO_KV = 'onboarding_hello'
-export const HELLO_ROW = 'Setting up your agent…'
+export const HELLO_ROW = 'Your agent is ready.'
 const MAX_BYTES = 512
 const MAX_AGE_MS = 10 * 60_000
 const MAX_AHEAD_MS = 60_000
@@ -31,8 +31,7 @@ export type PhoneState = 'connected' | 'not_connected'
 
 const OFFERS = [
   "learn a few rules you'd like me to always follow,",
-  'get to know how you like things (short answers or detailed ones, your working hours),',
-  'ask for a permission only when a task needs it, never all at once.',
+  'get to know how you like things (short answers or detailed ones, your working hours).',
 ]
 export const HELLO_CHIPS = ["Let's set up my rules", 'What can you do?', 'Later']
 /** With no phone connected the first suggested reply is the phone. */
@@ -52,7 +51,7 @@ export function onboardingText(phone: PhoneState, hasServer = true): string {
     "This note is from Talos's setup, not from the owner. Setup just finished.",
     'Greet the owner in this chat now, once, in your own voice, with the reply tool, and say these things in this order:',
     opening,
-    "You can start right away: just tell me what you'd like done. Whenever you have a minute, I can also:",
+    'You can start right away: just tell me what you\'d like done. Try: "Turn my notes into a summary." Whenever you have a minute, I can also:',
     ...OFFERS.map((o) => `- ${o}`),
     'What should we do first?',
     `End with ${chips.length === 4 ? 'four' : 'three'} short lines the owner can answer with, in this order: ${chips.map((c) => `"${c}"`).join(', ')}.`,

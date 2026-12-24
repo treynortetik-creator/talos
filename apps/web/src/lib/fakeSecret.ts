@@ -15,6 +15,7 @@ import {
   SECRET_WORDING,
   type SecretKeyRowT,
   sealSecret,
+  secretNameFrom,
   trimPastedLineEnd,
 } from '@talos-app/protocol'
 import { TalosClientError } from './client.ts'
@@ -51,7 +52,7 @@ export function createFakeSecret(d: Deps): FakeSecret {
   const calls: string[] = []
   const open = new Map<
     string,
-    { priv: CryptoKey; target: SecretTarget; label: string; kind: 'card' | 'settings'; path: string }
+    { priv: CryptoKey; target: SecretTarget; label: string; kind: 'card' | 'settings' | 'new'; path: string }
   >()
   let rows: SecretKeyRowT[] = []
   let how: 'save' | 'fail' | 'unreadable' = 'save'
@@ -193,6 +194,18 @@ export function createFakeSecret(d: Deps): FakeSecret {
       open.set(cardId, { priv: pair.privateKey, target, label: r.label, kind: 'settings', path: r.path })
       calls.push(`prepare ${r.name}`)
       return { ...target, path: r.path }
+    },
+    async prepareNew(threadId, label): Promise<SecretPrepared> {
+      if (!available()) throw new TalosClientError('mac_offline', 'Your Mac is away.')
+      const name = secretNameFrom(label)
+      if (rows.some((r) => r.name === name))
+        throw new TalosClientError('internal', 'You already have a key with that name. Choose another name.')
+      const pair = await newSecretKeyPair()
+      const target = { cardId: newId('c'), name, agent: 'General', pub: pair.pub }
+      const path = `${FILE_ROOT}/main/${name}`
+      open.set(target.cardId, { priv: pair.privateKey, target, label, kind: 'new', path })
+      calls.push(`new ${threadId} ${name}`)
+      return { ...target, path }
     },
     async remove(row) {
       if (!available()) throw new TalosClientError('mac_offline', 'Your Mac is away.')

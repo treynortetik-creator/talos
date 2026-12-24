@@ -36,7 +36,7 @@ const banner = (code: 'tick_missing' | 'run_hung' = 'tick_missing') => {
 function mount(
   code: 'tick_missing' | 'run_hung' = 'tick_missing',
   features?: string[],
-  over: { retry?: boolean; onNotice?: (t: string) => void } = {},
+  over: { retry?: boolean; onNotice?: (t: unknown) => void } = {},
 ) {
   const client = createFakeClient()
   if (features) client.store.setState((s) => ({ presence: { ...s.presence, features } }))
@@ -73,6 +73,6 @@ describe('Restart scheduler', () => {
       Object.assign(new Error('launchd would not start the scheduler: boom.'), { code: 'scheduler_unavailable' }),
     )
     await userEvent.click(screen.getByRole('button', { name: 'Restart scheduler' }))
-    await waitFor(() => expect(screen.getByTestId('restart-result').textContent).toContain('launchd would not start'))
+    await waitFor(() => expect(screen.getByTestId('restart-result').textContent).toContain('Check what changed'))
   })
 })

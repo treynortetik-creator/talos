@@ -104,12 +104,13 @@ describe('Under: what it writes', () => {
     const c = client()
     const reason = 'thread "daily": a sub-thread\'s folder must be inside its parent\'s folder'
     c.failNextPatchWith('bad_frame', reason)
+    const said = "A sub-thread's folder must be inside its parent's folder" // without the thread's id
     open(c, 'daily')
     await act(async () => fireEvent.change(select(), { target: { value: 'work' } }))
     await waitFor(() =>
-      expect(screen.getAllByRole('alert').map((a) => a.textContent)).toContainEqual(expect.stringContaining(reason)),
+      expect(screen.getAllByRole('alert').map((a) => a.textContent)).toContainEqual(expect.stringContaining(said)),
     )
-    expect(screen.getAllByRole('alert').filter((a) => a.textContent?.includes(reason))).toHaveLength(1) // shown once
+    expect(screen.getAllByRole('alert').filter((a) => a.textContent?.includes(said))).toHaveLength(1) // shown once
     expect(thread(c, 'daily').parent_id).toBeUndefined()
     expect(select().value).toBe('')
   })

@@ -16,7 +16,8 @@ const setupName = (threads: readonly ThreadT[]): string => {
   for (let n = 2; threadNameTaken(threads, name); n++) name = `${SETUP_THREAD_NAME} ${n}`
   return name
 }
-export const SETUP_KICKOFF = 'Set up my agent. Start the setup interview, or pick it up where we left off.'
+// The owner reads this as their own message. "Set yourself up" is what makes the agent start (or resume) the talos-interview skill.
+export const SETUP_KICKOFF = 'Get to know me and set yourself up: ask me a few questions.'
 
 export type SetupStart = { threadId: typeof SETUP_THREAD_ID; created: boolean; asked: boolean }
 

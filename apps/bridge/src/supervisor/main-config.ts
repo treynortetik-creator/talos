@@ -10,12 +10,12 @@ import {
 } from '@talos-app/protocol'
 import { desktopJsonPath, macAppHome, readDesktopSettings } from '../app-managed.ts'
 import { readJsonFile } from '../fsutil.ts'
-import { fleetLeadThread } from '../peer/fleet.ts'
+import { fleetLeadIsMain } from '../peer/fleet-lead.ts'
 import { readSdkDefault } from '../sdk-thread/default-runtime.ts'
 import { withFlagValue } from './flag-value.ts'
-import { superviseHost } from './host-platform.ts'
+import { carriedModeFlags, isMacAppHome, sameAgentDir } from './mac-main.ts'
 import { isSessionId } from './session-id.ts'
-import { lastFlagValue, modeOf } from './worker-policy.ts'
+import { lastFlagValue } from './worker-policy.ts'
 
 /** The arguments with the phone's saved model and effort put on them (`default` and `auto` leave the flag out). */
 // Said once per run for each override: the config is read on every tick.
@@ -52,15 +52,7 @@ type RuntimeRead = { runtime: 'cli' | 'sdk'; explicit: boolean } | { error: stri
  * The Talos home the Mac app runs (TalosHomeChange.home in the app): desktop.json's `env.TALOS_APP_HOME`, else ~/.config/talos/app. The
  * app's own process environment is not visible here; a home set only there reads as not the app's (the Linux rule then applies).
  */
-export { macAppHome }
-
-/**
- * Does this supervisor take the Mac's behaviour (the app runs Main's pane, the app's signal files and lock count, no tmux needed)? Only
- * on a Mac and only for the app's own home: a second Talos home on the same Mac behaves as on Linux.
- */
-export function isMacAppHome(home: string, userHome: string, platform: string = superviseHost.platform): boolean {
-  return platform === 'darwin' && resolve(home) === macAppHome(userHome)
-}
+export { isMacAppHome, macAppHome }
 
 /**
  * Main's runtime. Linux: `main.runtime` of supervisor.json. A Mac: `main.runtime` of the app's desktop.json (the file the app's Supervisor
@@ -144,13 +136,10 @@ export function readSupervisorConfig(
   if ('error' in read) return read
   const { runtime, explicit } = read
   const config = runtime === 'sdk' ? readJsonFile<AgentConfigT>(join(bridgeHome, 'config.json')) : undefined
-  const marked = Array.isArray(config?.threads) && config.threads.some((t) => t?.session_opts?.fleet_lead === true)
   // Linux: `workers: false` leaves no thread to lead. A Mac has no such switch (the app's MainRuntimeChoice knows none), so only config.json says
   // the app's home on a Mac has no workers switch (MainRuntimeChoice.swift); a second home keeps the Linux rule
   const noWorkers = !macDesktop && o.workers === false
-  const fleetMain =
-    marked &&
-    (noWorkers || !fleetLeadThread({ ...config, threads: config.threads.filter((t) => t && typeof t === 'object') }))
+  const fleetMain = fleetLeadIsMain(config, noWorkers)
   const args = (o.args as string[] | undefined) ?? ['--dangerously-load-development-channels', 'server:talos-app']
   // The Mac owns its launch settings in desktop.json. An independent supervisor with its own
   // launch arguments or agent folder keeps that choice. Only the explicit permission mode crosses over.
@@ -159,13 +148,9 @@ export function readSupervisorConfig(
     !fleetMain &&
     o.args === undefined &&
     mac?.args &&
-    mac.agentDir &&
-    resolve(tilde(mac.agentDir)) === resolve(tilde(agentDir))
-  ) {
-    const picked = modeOf(mac.args, null).name
-    if (picked)
-      args.unshift(picked === 'bypassPermissions' ? '--dangerously-skip-permissions' : `--permission-mode=${picked}`)
-  }
+    sameAgentDir(mac.agentDir, agentDir, userHome)
+  )
+    args.unshift(...carriedModeFlags(mac.args))
   // what the owner set from the phone (`/model x`, `/effort x`) rides on top of the arguments, after the carry-over above; a stored
   // value that does not pass the same checks the phone's command does is ignored
   const phone =

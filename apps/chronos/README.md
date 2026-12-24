@@ -372,7 +372,7 @@ it never falls back to the defaults.
 | `workspace` | `~/chronos-workspace` | Directory headless runs start in. Point it at your code. |
 | `state_dir` | `~/.chronos/state` | Done-markers, claims, `reports/`, `notices/`. |
 | `logs_dir` | `~/.chronos/logs` | One log per run, plus `chronos.log`. |
-| `home_dir` | `~/.chronos` | `PAUSED`, `paused-jobs/`, `pauses.json` (your last week's ended pauses), heartbeat, `ui-token`, `history/`, `runs.jsonl`, `trigger-state/`, `hook-secrets/`, `headless.blocked`. |
+| `home_dir` | `~/.chronos` | `PAUSED`, `paused-jobs/`, `pauses.json` (your ended pauses of the last nine days), heartbeat, `ui-token`, `history/`, `runs.jsonl`, `trigger-state/`, `hook-secrets/`, `headless.blocked`. |
 | `jobs_file` | `~/.config/chronos/jobs.json` | The schedule. |
 | `jobs_dir` | `~/.config/chronos/jobs` | `<id>/prompt.md` folders. |
 | `ui_port` | `4747` | Web UI port (127.0.0.1). |
@@ -523,7 +523,7 @@ echo '{"scope": {"id": "daily-digest"}, "paused": true}' | chronos api pause
 | Verb | In | Out |
 |---|---|---|
 | `version` | none | `api` (the major; the same major is compatible), `chronos`, `session_runner`, `approval_required`, `features` (`times`, `meta`, `memory`) |
-| `snapshot` | none | `tz`, `as_of`, `session_runner`, `approval_required`, `paused_all`, `session_beat_age_s`, `tick_age_s`, `misses[]` (`id`, `ds`, `quiet`: each job's latest miss, today's or that of its last scheduled day in the two days before; `quiet` when nobody expected the run: the job was paused or held when the window closed, or changed since), `schedules[]`. Each schedule has `ds` (the day Chronos is showing: today, or yesterday while yesterday's window is open) and `date_key` (the date its claim and markers are stored under: always equal to `ds` for a recurring job, including after midnight while yesterday's window is open; for a one-shot, the date it was set for, even when that is not today or has passed) |
+| `snapshot` | none | `tz`, `as_of`, `session_runner`, `approval_required`, `paused_all`, `session_beat_age_s`, `tick_age_s`, `misses[]` (`id`, `ds`, `quiet`: each job's latest miss, today's or that of its last scheduled day in the seven days before; `quiet` when nobody expected the run: the job was paused or held when the window closed, or changed since), `schedules[]`. Each schedule has `ds` (the day Chronos is showing: today, or yesterday while yesterday's window is open) and `date_key` (the date its claim and markers are stored under: always equal to `ds` for a recurring job, including after midnight while yesterday's window is open; for a one-shot, the date it was set for, even when that is not today or has passed) |
 | `detail <id>` | none | `schedule`, `prompt` (at most 64 KiB, `prompt_truncated`), `guard` (at most 16 KiB), `guard_truncated` (`true` when the guard was cut; `false` when one of that length was not; otherwise left out), `next_runs`, `runs` (the 20 most recent, newest first: `run_id`, `ds`, `status`, `runner`, `trigger`, `started_at`, `ended_at`, `duration_s`, `has_report`; a day with only a failed/stalled marker has `run_id: null`); for a job with event triggers also `triggers` (as the trigger pass reads them, at most 100; one it would refuse is `{"type": "unreadable"}`) |
 | `validate` | a change (below) | `ok`, `normalized`, `preview` (`when_text`, `next_runs`, `tz`), `expected_etag`. Never writes |
 | `apply` | `{"change": ..., "expected_etag": ...}` | `{"ok": true, "etag": ...}` |

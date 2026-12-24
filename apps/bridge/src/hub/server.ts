@@ -46,7 +46,7 @@ import { agentFolder } from '../secrets/files.ts'
 import { askSecret } from '../tools/request-secret.ts'
 import { setInstructionsAs } from '../tools/thread-setup.ts'
 import { runCreateThread } from '../tools/threads.ts'
-import { frameBytes, OutboxEnqueueError, RelayRejectedError } from '../transport.ts'
+import { ACK_WAIT_MS, type DurableResult, frameBytes, OutboxEnqueueError, RelayRejectedError } from '../transport.ts'
 import { workerStatusSent } from '../worker/busy-line.ts'
 import { readNonce, WorkersReader, writeReady } from '../worker/files.ts'
 import { plainPath, projectCheckMissing, readProjectCheck } from '../worker/project-settings.ts'
@@ -59,6 +59,7 @@ import { peerRefused } from './peer-agent.ts'
 import { peerPidField } from './peer-pid.ts'
 import { recheckSettings } from './settings-recheck.ts'
 import { type BoundSocket, listenOwned, unlinkIfBound } from './socket-bind.ts'
+import { TurnEnds } from './turn-end.ts'
 import { type FenceDeps, workerFrameProblem } from './worker-fence.ts'
 import { dropPage, FILE_TOOLS, runFileTool } from './worker-files.ts'
 
@@ -66,6 +67,8 @@ import { dropPage, FILE_TOOLS, runFileTool } from './worker-files.ts'
 export const HUB_OUT_TYPES = new Set(['reply', 'card.create', 'card.update', 'status', 'receipt'])
 const DURABLE = new Set(['reply', 'card.create', 'card.update'])
 const HELLO_WAIT_MS = 5_000
+/** How long a thread session waits for the relay's word on its reply or card. Longer than the socket's own wait, shorter than OUT_TIMEOUT_MS. */
+export const QUEUED_ANSWER_MS = ACK_WAIT_MS + 1000
 /** How long an SDK allow waits for the runner's `perm_ack` before the card reads "no longer waiting". */
 const SDK_ACK_MS = 10_000
 
@@ -110,6 +113,7 @@ export class HubServer {
   private readonly pgid: (pid: number) => number | undefined
   private readonly looks: LookNudges
   private readonly hooks: HookHost
+  private readonly turnEnds: TurnEnds
 
   constructor(
     private readonly ctx: BridgeContext,
@@ -124,6 +128,7 @@ export class HubServer {
       write: (c, msg) => this.write(c, msg),
       proveAsker: (msg, what, peerPid) => this.proveAsker(msg, what, peerPid),
     }
+    this.turnEnds = new TurnEnds(this.hooks, o.store)
   }
 
   get path(): string {
@@ -237,13 +242,12 @@ export class HubServer {
     } catch {
       return c.thread ? undefined : this.refuse(c, 'bad_frame', 'not JSON')
     }
+    const kind = typeof raw === 'object' && raw !== null ? (raw as { t?: unknown }).t : undefined
     // the Notification hook's one line (a kind and who asks, never the notification's text), before the worker lines
-    if (typeof raw === 'object' && raw !== null && (raw as { t?: unknown }).t === 'notify')
-      return onNotify(this.hooks, c, raw)
-    // a `talos-app` command asks for one named operation (cli-ops.ts), before the worker lines
-    if (typeof raw === 'object' && raw !== null && (raw as { t?: unknown }).t === 'cli') return this.onCli(c, raw)
-    if (typeof raw === 'object' && raw !== null && (raw as { t?: unknown }).t === 'nyx_header')
-      return this.onNyxHeader(c, raw)
+    if (kind === 'notify') return onNotify(this.hooks, c, raw)
+    if (kind === 'turn_end') return this.turnEnds.onLine(c, raw) // at the end of a terminal thread's turn: does a message wait?
+    if (kind === 'cli') return this.onCli(c, raw) // a `talos-app` command asks for one named operation (cli-ops.ts)
+    if (kind === 'nyx_header') return this.onNyxHeader(c, raw)
     const m = HubWorkerLine.safeParse(raw)
     if (!m.success) return c.thread ? undefined : this.refuse(c, 'bad_frame', 'not a hub line')
     const msg = m.data
@@ -476,6 +480,7 @@ export class HubServer {
       session?: { hash: string },
       answers?: Record<string, string>,
       choices?: Record<string, number>,
+      cardId?: string,
     ) => {
       // the owner's note goes with a deny only, and "for this session" with an allow only; an older hook ignores the extra keys
       this.write(c, {
@@ -486,6 +491,7 @@ export class HubServer {
         ...(decision === 'deny' && note ? { note } : {}),
         ...(decision === 'allow' && session ? { session: true, session_hash: session.hash } : {}),
         ...(decision === 'answer' && answers ? { answers, ...(choices ? { choices } : {}) } : {}),
+        ...(decision === 'none' && cardId ? { card_id: cardId } : {}),
       })
       // an sdk allow keeps the connection until the runner says whether the ask took it (settled by `perm_ack`, the close or the clock)
       if ((decision === 'allow' || decision === 'answer') && ack) void ack.afterAllow().then(() => c.sock.end())
@@ -509,6 +515,7 @@ export class HubServer {
               sdk: true as const,
               ...(typeof msg.note === 'string' ? { note: msg.note } : {}),
               ...(msg.default_to_no ? { default_no: true as const } : {}),
+              ...(msg.ask_again ? { ask_again: true as const } : {}),
               ...(ack ? { ack: ack.wait } : {}),
             }
           : {}),
@@ -538,6 +545,7 @@ export class HubServer {
         r.session && r.session_hash ? { hash: r.session_hash } : undefined,
         r.answers,
         r.choices,
+        r.card_id,
       )
   }
 
@@ -940,7 +948,7 @@ export class HubServer {
     try {
       const sent = out.type === 'card.create' ? sendCard(ctx, out, replaces) : ctx.transport.sendDurable(out)
       if (closes !== undefined && ctx.store.outboxGet(out.id)) noteSupersededTold(ctx, closes)
-      const r = await sent
+      const r = await this.sentOrQueued(out, sent)
       if (out.type === 'card.create' && replaces !== undefined) closeReplaced(ctx, out.card.id, replaces)
       // the worker's own confirm needs the ack back, which can be lost after the card went out: the hub confirms what it took
       if (out.type === 'card.create') this.o.store.confirmCardRaiser(out.card.id, ctx.clock.now())
@@ -954,6 +962,28 @@ export class HubServer {
       const code = (e as { code?: string }).code ?? 'internal'
       return { ok: false, code: String(code).slice(0, 40), message: (e as Error).message }
     }
+  }
+
+  /**
+   * The send's result, or `queued` once the relay has not answered for QUEUED_ANSWER_MS and the outbox holds the frame: the session stops
+   * listening after OUT_TIMEOUT_MS and would call it lost (#2155). The send goes on; a refusal after this reaches the agent and the
+   * owner as for every queued frame (outbox-drop.ts).
+   */
+  private async sentOrQueued(frame: Frame, sent: Promise<DurableResult>): Promise<DurableResult> {
+    const { clock, log, store } = this.ctx
+    let timer: unknown
+    const late = new Promise<'late'>((resolve) => {
+      timer = clock.setTimeout(() => resolve('late'), QUEUED_ANSWER_MS)
+    })
+    try {
+      const r = await Promise.race([sent, late])
+      if (r !== 'late') return r
+    } finally {
+      clock.clearTimeout(timer)
+    }
+    if (!store.outboxGet(frame.id)) return sent // never called queued when nothing holds it
+    sent.catch((e) => log.warn('hub: a queued send failed', { type: frame.type, error: (e as Error).message }))
+    return { state: 'queued' }
   }
 
   private fenceDeps(): FenceDeps {

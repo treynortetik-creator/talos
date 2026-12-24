@@ -10,6 +10,7 @@ import {
   SESSION_THREAD_COMMANDS_FEATURE,
   WIDE_FEATURES_FEATURE,
 } from '@talos-app/protocol'
+import { HttpsSocket } from './https-socket.ts'
 import { releaseAllAcks } from './reloadHold.ts'
 import { KEEPALIVE_LATE_FEATURE, RESUME_RACE_GRACE_MS } from './socket-constants.ts'
 import type { SocketCtx } from './socket-ctx.ts'
@@ -90,7 +91,9 @@ export function sendHello(c: SocketCtx, sock: WebSocket) {
           REPLY_PARTIAL_FEATURE, // may be sent `reply.partial` (the reply as it is written) while this page is on screen
           SECRET_CARD_FEATURE, // draws the private card's hidden field and may send `secret.give` / `secret.keys`
           CATCHUP_SNAPSHOT_FEATURE, // takes one snapshot after a long absence (socket-catchup-snapshot.ts)
-          KEEPALIVE_LATE_FEATURE, // may be asked for a 5 s ping: a late tick is not silence here (socket-connection.ts startPing)
+          // may be asked for a 5 s ping: a late tick is not silence here (socket-connection.ts startPing). Over HTTPS each ping is a
+          // request of its own, and a dead link shows in the open one anyway: the slow ping will do.
+          ...(sock instanceof HttpsSocket ? [] : [KEEPALIVE_LATE_FEATURE]),
         ],
       },
     }),

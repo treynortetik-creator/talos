@@ -96,17 +96,6 @@ struct UpdateWindowGuiTests {
       charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)!
   }
 
-  /// A controller whose window names `status`, with the notes of 0.1.5 known. Nothing reaches the network or the browser.
-  func withNotes(_ status: UpdateStatus) -> UpdateController {
-    let c = UpdateController()
-    c.orderFront = { _ in }
-    c.notes.isMissing = { _ in false }
-    c.notes.openURL = { _ in true }
-    c.notes.known = ReleaseNotes(version: "0.1.5", tag: "mac-v0.1.5")
-    c.apply(status)
-    return c
-  }
-
   /// Old code: a failed update's window offered "Check again", so a failed update that needs repair had no Try again.
   @Test func aFailedUpdateOffersTryAgain() {
     _ = NSApplication.shared
@@ -148,7 +137,7 @@ struct UpdateWindowGuiTests {
       try await Task.sleep(nanoseconds: 100_000_000)
     }
     #expect(c.checksStarted == 0, "the repair came first and it still fails, so no check started")
-    guard case .failed(let line, _) = c.status else {
+    guard case .failed(let line, _, _) = c.status else {
       Issue.record("expected the repair line, got \(c.status)")
       return
     }

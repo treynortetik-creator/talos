@@ -182,32 +182,18 @@ public enum GuardsRefresh {
     }
   }
 
-  /// The owner's phone line for a refresh that failed. `why` is one of the fixed words above.
-  public static func phoneLine(why: String) -> String {
-    "Talos couldn't refresh the guards before starting Main (\(why)). The guards installed before still apply as they were. "
-      + "If this keeps happening, run talos-app install-guards in Terminal."
-  }
-
-  /// The owner's line when a refresh moved the guard hook to another bun (`bun` is the path the app chose, never the command's text).
-  public static func bunChangedLine(bun: String) -> String {
-    "Talos moved the guard hook to the bun at \(bun) (the one it had is gone or changed). Sessions started before this restart onto it."
-  }
-
-  /// The bun the app would pin (`chosen`, its real path) is not the one the guard hook names (`pinned`), whatever the refresh said.
-  public static func bunDiffersLine(pinned: String, chosen: String) -> String {
-    "The guard hook still runs with the bun at \(pinned), and the bun Talos finds now is \(chosen). Talos moves the hook to it at the next start of Main that can; if this stays, run talos-app install-guards in Terminal."
-  }
+  /// The owner's line for a refresh that failed, found another one running again and again, or left the hook on another bun than the one Talos
+  /// finds now. The cause is in the log (`guards_refresh_failed`, `guards_refresh_skipped`, `guards_bun_differs`).
+  public static let notUpdatedLine = "Talos couldn\u{2019}t finish updating its safety checks. Restart your agent."
 
   /// After `busyLimit` starts of Main in a row found another refresh running.
   public static let busyLimit = 3
-  public static let busyLine =
-    "Talos couldn't refresh the guards at the last few starts of Main: another refresh was always running. The guards installed before still apply."
 
   /// Main's guard hook names a bun (or a checkout) that is gone: every guarded call is blocked until Main restarts.
   public static let mainHookGoneLine =
-    "Main's guard hook can't start (its Bun moved), so Main's tool calls are blocked. Talos restarts Main as soon as nobody is typing; nothing is lost."
+    "Your agent can\u{2019}t do anything on your Mac right now: its safety checks can\u{2019}t run. Talos restarts it as soon as it can. If that doesn\u{2019}t help, restart it yourself."
   /// The same for a thread's session; `name` is the thread's name as config.json gives it.
   public static func threadHookGoneLine(_ name: String) -> String {
-    "Thread \(name)'s guard hook can't start (its Bun moved), so its tool calls are blocked. Talos restarts it as soon as it is quiet; nothing is lost."
+    "\(name) can\u{2019}t do anything on your Mac right now: its safety checks can\u{2019}t run. Talos restarts it as soon as it can."
   }
 }

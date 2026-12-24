@@ -178,6 +178,7 @@ export class MainSdkHost {
       this.pendingStops--
     }
   }
+  stopPending = () => this.pendingStops > 0
   /** Why the start waits for the Mac app (seal, login environment, folder profile): '' when it does not. */
   private heldWhy = ''
   /** The clock and limit for the child's initialization; a test swaps in a fake clock. */
@@ -266,6 +267,12 @@ export class MainSdkHost {
   }
   attachOrStart(allow: boolean) {
     return allow ? this.start() : Promise.resolve()
+  }
+  /** For main-stopped-bridge.ts: false while anything of Main is here. `up`: its bridge runs, so this host reads as after a live Stop. */
+  holdStopped(up = false) {
+    if (this.child || this.process || this.halted) return false
+    if (up) this.state = { ...this.state, phase: 'stopped', stopReason: 'user' }
+    return true
   }
   async start() {
     if (this.child || this.halted || this.state.phase === 'starting') return
@@ -670,13 +677,7 @@ export class MainSdkHost {
           if (!background) this.limitHit = undefined // the foreground turn's own result may still need it
           if (!background) this.authTold = false
           if (line)
-            tellStopLine(
-              this.d,
-              line,
-              home,
-              this.state.sessionId,
-              background ? msg.uuid : (this.assistantUuid ?? msg.uuid),
-            )
+            tellStopLine(this.d, line, home, this.state.sessionId, background ? undefined : this.assistantUuid, msg)
           if (background) {
             // a notification turn that took the queued pointer answered it: the foreground turn's own result must not wait for it
             if (this.queuedPointer && echoedUuids(msg).includes(this.queuedPointer)) this.queuedPointer = undefined

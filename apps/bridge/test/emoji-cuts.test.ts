@@ -14,6 +14,7 @@ describe('a result or report cut at its limit', () => {
       ledger: {
         get: () => ({ actor: 'agent', state: 'resolved', thread_id: 'general', resolution: { action: 'primary' } }),
         finish: () => true,
+        lateReportOpen: () => false,
       },
       clock: { now: () => 0 },
       transport: { sendDurable: async (f: never) => void sent.push(f) },

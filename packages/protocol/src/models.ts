@@ -19,6 +19,7 @@ import { MessageRef } from './memory.ts'
 import { MessageChoices } from './message-choices.ts'
 import { PageRef } from './org-pages.ts'
 import { PermissionExplain } from './permission-explain.ts'
+import { CardSeen } from './permission-seen.ts'
 import { ThreadPluginList } from './plugin-name.ts'
 import { ShareContent } from './share.ts'
 import { ReplyTo } from './slack-reply.ts'
@@ -590,6 +591,11 @@ export const Card = z.object({
    */
   explain: PermissionExplain.optional().catch(undefined),
   /**
+   * What Talos itself saw in a permission call (permission-seen.ts), there from the first moment. Beside the card, not in its
+   * binding; absent from an older Mac or relay, and a value a reader cannot read reads as unset.
+   */
+  seen: CardSeen.optional().catch(undefined),
+  /**
    * A permission card raised for a PermissionRequest hook: Deny can carry the owner's note (kill + `note`), which the hook puts in
    * its deny answer. Beside the card, not in its binding; absent from a channel-relay card (its verdict has no room for words), from
    * an older Mac and from an older relay; a value a reader does not know reads as unset, and the app then offers no note.
@@ -776,6 +782,7 @@ export const InboxItem = NormalizedEvent.omit({
   snooze_until: IsoTs.optional(),
   agent_summary: z.string().max(140).optional(), // set by the agent via inbox_triage
   card_id: CardId.optional(),
+  expires_soon: z.boolean().optional(), // a new item the relay deletes within 7 days; only in GET /api/inbox
 })
 
 export const ThreadStatus = z.object({

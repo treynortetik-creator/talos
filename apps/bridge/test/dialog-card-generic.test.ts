@@ -1,11 +1,13 @@
 // Needs-you prompts, bridge side: the generic menu card (a numbered menu no reader names). Real bridge + FakeRelay + a signing FakeApp; the Mac is
 // played by the test writing the files it writes. A relay that has not said it takes one gets no card and the Mac no card file, so it posts its own
 // line; one signed tap writes one answer file the Mac can check, and the first answer wins.
+// Below it: the account-switch card (issue 1288). A relay that has not said it takes the card kind gets none.
 
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
+  ACCOUNT_SWITCH_FEATURE,
   bindingFrom,
   type CardT,
   cardNotice,
@@ -274,6 +276,60 @@ describe('the generic menu card', () => {
         label: 'Cancel',
       })
       expect(existsSync(file(x, thread, 'dialog-answer.json'))).toBe(false)
+    },
+    HARNESS_START_MS + t(45_000),
+  )
+})
+
+const SWITCH_SUBJECT = 'a@example.com → b@example.com'
+
+const SWITCH_OPTIONS = ["Continue, and don't ask again for a@example.com → b@example.com"]
+
+const switchMenu = (x: Harness): WorkerDialogT => {
+  const now = x.bridge.ctx.clock.now()
+  return {
+    id: ID,
+    kind: 'account_switch',
+    subject: SWITCH_SUBJECT,
+    options: SWITCH_OPTIONS,
+    cursor: 0,
+    seen_at: iso(now),
+    expires_at: iso(now + 900_000),
+  }
+}
+
+describe('the account-switch card', () => {
+  test(
+    'the hello asks for it; a relay that has not said it takes one gets no card and no card file (the thread line is the way)',
+    async () => {
+      const x = await start([])
+      expect((fromBridge(x, 'hello')[0] as { client: { features: string[] } }).client.features).toContain(
+        ACCOUNT_SWITCH_FEATURE,
+      )
+      writeWorkers(x, switchMenu(x))
+      x.bridge.optionCTick()
+      const nonce = `after-${newUlid().slice(-12)}`
+      x.relay.sendToBridge({ type: 'ping', nonce }, { durable: false })
+      await x.relay.expectFrame('pong', (f) => f.nonce === nonce, { direction: 'from_bridge' })
+      // timing-ok: a negative window after a synchronous tick
+      await sleep(t(300))
+      expect(dialogCards(x)).toHaveLength(0)
+      expect(existsSync(file(x, 'trip', 'dialog-card.json'))).toBe(false)
+    },
+    HARNESS_START_MS + t(45_000),
+  )
+
+  test(
+    'a relay that says it takes the kind gets one card with the one button and both accounts',
+    async () => {
+      const x = await start([ACCOUNT_SWITCH_FEATURE])
+      writeWorkers(x, switchMenu(x))
+      const c = await card(x)
+      expect(dialogOf(c)).toMatchObject({
+        dialog_kind: 'account_switch',
+        subject: SWITCH_SUBJECT,
+        options: SWITCH_OPTIONS,
+      })
     },
     HARNESS_START_MS + t(45_000),
   )

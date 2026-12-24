@@ -189,10 +189,20 @@ a {
 .prose-talos li {
   margin: 0.2em 0;
 }
+/* the paragraph being read aloud (features/threads/readMark.ts); the shadow gives it air without moving a line */
+.prose-talos [data-reading] {
+  border-radius: 2px;
+  background-color: color-mix(in srgb, var(--accent) 16%, transparent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent);
+}
 .prose-talos a {
   color: var(--accent-text);
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+/* on the mark a link moves a fifth towards the text colour: at least 5:1 in both looks */
+.prose-talos [data-reading] a {
+  color: color-mix(in srgb, var(--accent-text) 80%, var(--text));
 }
 .prose-talos code {
   font-family: var(--code-font, var(--font-mono));
@@ -776,4 +786,35 @@ html[data-kb] :is(input, textarea, select, [contenteditable]):not(.composer-box)
   from {
     opacity: 0;
   }
+}
+/* The line in index.html for a page whose script never runs, so only CSS can show it. index.html hides it with `visibility`
+   (screen readers skip it too); an animation wins over that style attribute. */
+.boot-slow {
+  position: absolute;
+  inset-inline: 0;
+  bottom: calc(2rem + env(safe-area-inset-bottom));
+  max-width: 26rem;
+  margin-inline: auto;
+  padding-inline: 1rem;
+  color: #f3e6cf;
+  text-align: center;
+  animation: boot-slow-in 0.3s linear 6s forwards;
+}
+@keyframes boot-slow-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    visibility: visible;
+  }
+}
+
+/* The app's own picture of the screen for a bug report (features/bugreport/store.ts): text that must not be in it is not drawn. The
+   space stays, so nothing moves while the picture is taken. */
+html.talos-shot [data-private] {
+  visibility: hidden;
+}
+
+html.talos-shot [data-private-placeholder]::placeholder {
+  color: transparent;
 }

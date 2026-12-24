@@ -4,10 +4,12 @@
 // An ordinary owner-signed config.patch.
 import { useId, useState } from 'react'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
-import { capital, useHostWords } from '../../lib/hostWords.ts'
+import type { Said } from '../../lib/failure.ts'
+import { useHostWords, usePlaceWords } from '../../lib/hostWords.ts'
+import { FailureNote } from '../../ui/FailureNote.tsx'
 import { Switch } from '../../ui/index.ts'
 import { NOT_CONNECTED_LINE, useWriteBlock } from '../settings/offline.ts'
-import { connectionRefusal, friendlyPatchError } from '../threads/manage/useThreadPatch.ts'
+import { patchFailure } from '../threads/manage/useThreadPatch.ts'
 
 /** `declared`: what the running session told Claude Code at start (the Mac's health beat). The Health page owns the one poller and passes it down; undefined = an older bridge that does not say. */
 export function PermissionRelaySwitch({ declared }: { declared?: boolean | undefined } = {}) {
@@ -15,10 +17,11 @@ export function PermissionRelaySwitch({ declared }: { declared?: boolean | undef
   const relay = useTalos((s) => s.config?.permission_relay)
   const block = useWriteBlock()
   const words = useHostWords()
+  const place = usePlaceWords()
   // Claude Code only sends prompts to a session that declared the relay when it started: On, but not for this session yet.
   const afterRestart = relay === true && declared === false
   const [busy, setBusy] = useState(false)
-  const [err, setErr] = useState<string | null>(null)
+  const [err, setErr] = useState<Said | null>(null)
   const [saved, setSaved] = useState(false)
   const id = useId()
   if (relay === undefined) return null
@@ -31,7 +34,7 @@ export function PermissionRelaySwitch({ declared }: { declared?: boolean | undef
       await client.patchConfig({ permission_relay: on })
       setSaved(true)
     } catch (e) {
-      setErr(connectionRefusal(e) ?? friendlyPatchError(e)) // the switch is driven by the saved config, so it goes back
+      setErr(patchFailure(e)) // the switch is driven by the saved config, so it goes back
     } finally {
       setBusy(false)
     }
@@ -40,7 +43,7 @@ export function PermissionRelaySwitch({ declared }: { declared?: boolean | undef
     <div className="flex flex-col gap-1" data-testid="permission-relay-state">
       <div className="flex min-h-11 items-center justify-between gap-3">
         <label htmlFor={id} className="text-sm font-medium">
-          Tool prompts as approval cards: {relay ? (afterRestart ? 'On after restart' : 'On') : 'Off'}
+          Show questions as cards: {relay ? (afterRestart ? 'On after restart' : 'On') : 'Off'}
         </label>
         <Switch
           id={id}
@@ -54,9 +57,9 @@ export function PermissionRelaySwitch({ declared }: { declared?: boolean | undef
         {block === 'link'
           ? NOT_CONNECTED_LINE
           : block === 'mac'
-            ? `${capital(words.computer)} is offline, so this can’t change now.`
+            ? place('Your Mac is offline, so this can’t change now.')
             : afterRestart
-              ? `Your agent started before this was turned on, so prompts still go elsewhere. ${words.restart}`
+              ? `Until your agent restarts, its questions stay on ${words.computer}. ${words.restart}`
               : 'A change takes effect when the agent restarts.'}
       </p>
       {saved && (
@@ -64,11 +67,7 @@ export function PermissionRelaySwitch({ declared }: { declared?: boolean | undef
           Saved. Restart the agent for it to take effect.
         </p>
       )}
-      {err && (
-        <p role="alert" className="m-0 text-sm text-danger">
-          {err}
-        </p>
-      )}
+      {err && <FailureNote said={err} className="m-0 text-sm text-danger" />}
     </div>
   )
 }

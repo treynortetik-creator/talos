@@ -1,14 +1,19 @@
 // A permission card whose request asked not to open on approve (`default_no`): Deny comes first and the caution shows, whatever other
 // note the card carries (a hidden or redacted part, an older Claude Code). Allow stays where the card allows it.
-import { Card, composePermissionCard, PERMISSION_DEFAULT_NO_WARNING } from '@talos-app/protocol'
-import { screen, within } from '@testing-library/react'
+import {
+  Card,
+  composePermissionCard,
+  PERMISSION_DEFAULT_NO_TEXT,
+  PERMISSION_DEFAULT_NO_WARNING,
+} from '@talos-app/protocol'
+import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { installAlwaysVisible } from '../helpers/intersection.ts'
 import { LiveCard, renderWith, setup } from './helpers.tsx'
 
-const make = (o: { defaultNo?: boolean; preview?: string } = {}) =>
-  composePermissionCard({
+const make = (o: { defaultNo?: boolean; preview?: string } = {}) => ({
+  ...composePermissionCard({
     request: {
       request_id: 'abcde',
       tool_name: 'Bash',
@@ -20,7 +25,9 @@ const make = (o: { defaultNo?: boolean; preview?: string } = {}) =>
     now: Date.parse('2026-10-28T15:00:00.000Z'),
     client_version: '2.1.312',
     ...(o.defaultNo ? { default_no: true } : {}),
-  })
+  }),
+  seen: { finds: [] },
+})
 
 let restoreIO = () => {}
 beforeEach(() => {
@@ -36,9 +43,9 @@ describe('a card that asked not to open on approve', () => {
     const c = make({ defaultNo: true })
     expect(c.warning).toBe(PERMISSION_DEFAULT_NO_WARNING)
     renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
-    expect(screen.getByText(PERMISSION_DEFAULT_NO_WARNING)).toBeTruthy()
+    expect(screen.getByTestId('permission-default-no').textContent).toBe(PERMISSION_DEFAULT_NO_TEXT)
     expect(denyFirst()).toBe(true)
-    expect((screen.getByRole('button', { name: 'Allow anyway' }) as HTMLButtonElement).disabled).toBe(false)
+    expect((screen.getByRole('button', { name: /^Allow anyway/ }) as HTMLButtonElement).disabled).toBe(false)
   })
 
   it('a redacted call: the hidden note is the card note, yet Deny is still first and the caution still shows', () => {
@@ -46,15 +53,15 @@ describe('a card that asked not to open on approve', () => {
     expect(c.warning).not.toBe(PERMISSION_DEFAULT_NO_WARNING)
     expect(c.default_no).toBe(true)
     renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
-    expect(screen.getByTestId('permission-default-no').textContent).toBe(PERMISSION_DEFAULT_NO_WARNING)
+    expect(screen.getByTestId('permission-default-no').textContent).toBe(PERMISSION_DEFAULT_NO_TEXT)
     expect(denyFirst()).toBe(true)
   })
 
-  it('the sheet shows the caution too', async () => {
+  it('the caution stays with Details open', async () => {
     const c = make({ defaultNo: true, preview: '{"token": "[REDACTED]"}' })
     renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
     await userEvent.click(screen.getByTestId('permission-open'))
-    expect(within(screen.getByTestId('approval-sheet')).getByTestId('approval-default-no')).toBeTruthy()
+    expect(screen.getByTestId('permission-default-no')).toBeTruthy()
   })
 
   it('a card without it: Deny keeps its usual place and no caution shows (the control)', () => {
@@ -64,16 +71,14 @@ describe('a card that asked not to open on approve', () => {
     expect(denyFirst()).toBe(false)
   })
 
-  it('a card from an older bridge, with the note but no default_no field, still puts Deny first', async () => {
+  it('a card from an older bridge, with the note but no default_no field, still puts Deny first', () => {
     const { default_no: _gone, ...older } = make({ defaultNo: true })
     const c = Card.parse(older)
     expect(c.default_no).toBeUndefined()
     expect(c.warning).toBe(PERMISSION_DEFAULT_NO_WARNING)
     renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
     expect(denyFirst()).toBe(true)
-    await userEvent.click(screen.getByTestId('permission-open'))
-    const sheet = within(screen.getByTestId('approval-sheet'))
-    expect(sheet.getByRole('button', { name: 'Deny' }).className.includes('text-danger')).toBe(false)
+    expect(screen.getByTestId('permission-default-no').textContent).toBe(PERMISSION_DEFAULT_NO_TEXT)
   })
 
   it('a value this app does not know reads as unset', () => {

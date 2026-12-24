@@ -1,9 +1,11 @@
 import Foundation
 import SwiftUI
+import TalosRelayCore
 import TalosShareCore
 import UniformTypeIdentifiers
 
-/// What the sheet shows. Messages are fixed phrases: nothing from the relay, the system or the token is ever displayed.
+/// What the sheet shows. Messages are fixed phrases: nothing from the relay, the system or the token is ever displayed. The one exception is
+/// the name of the Mac the share goes to, cleaned by `MacNames` and shown as plain text.
 @MainActor
 final class ShareModel: ObservableObject {
     enum Phase: Equatable {
@@ -21,7 +23,8 @@ final class ShareModel: ObservableObject {
     @Published private(set) var summary = ""
     /// Items left out because of the 4-file or 20 MB limits (shown in the preview, never silently dropped).
     @Published private(set) var skipped = 0
-    @Published private(set) var agentLabel = "Talos"
+    /// The Mac this share goes to, only when several are paired. nil with one: the sheet then says nothing about it.
+    @Published private(set) var macName: String?
     var onClose: () -> Void = {}
 
     private var payload = SharePayload()
@@ -33,16 +36,18 @@ final class ShareModel: ObservableObject {
     deinit { if let scratch { try? FileManager.default.removeItem(at: scratch) } }
 
     func load(from items: [NSExtensionItem]) {
-        guard let relay = SharedRelayOrigin.current() else {
+        guard let active = SharedRelayOrigin.currentActive() else {
             phase = .blocked("Open Talos once, then try sharing again.")
             return
         }
-        guard let token = KeychainTokenStore.load() else {
+        let macs = SharedRelayOrigin.pairings()
+        guard let token = KeychainTokenStore.load(keyId: active.profile?.keyId, isOnlyPairing: macs?.count == 1) else {
             phase = .blocked("Turn on \u{201C}Use the iPhone share sheet\u{201D} in Talos Settings first.")
             return
         }
-        self.relay = relay
+        self.relay = active.origin
         self.token = token
+        macName = active.profile.flatMap { MacNames.shown(forKeyId: $0.keyId, in: macs ?? []) }
         Task {
             await collect(items)
             // A text-only link cannot send files: say so now, before a note is typed, instead of at Send (audit D50).

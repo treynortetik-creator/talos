@@ -25,8 +25,9 @@ the best reading, and step G lists how to find out.
 [HER] asks these, in writing, a week ahead. A "no" to 1 or 2 stops the install; the others have a way around them.
 
 1. **Can a personal relay hold work messages?** Talos sends messages between her Mac and her phone through a small server
-   (the relay) on Railway, a cloud host. It keeps undelivered messages for up to 7 days, encrypted, and media and app
-   results for 7 days (`docs/SECURITY.md`). When notification text is on, the relay can read that text. Whoever holds the
+   (the relay) on Railway, a cloud host. It keeps every message, encrypted, for 7 days by default, also after it was delivered, and media and app
+   results for 7 days (`docs/SECURITY.md`). Backups of the server keep a copy longer: about 13 days with daily
+   backups, up to about three months with monthly ones. When notification text is on, the relay can read that text. Whoever holds the
    relay's `DATA_KEY` and the Railway account (the owner, today) could read what it stores. Ask: may work content pass
    through and sit on that server?
 2. **May I install developer tools in my home folder?** Node, pnpm, Bun, Claude Code, tmux and Talos itself all go under
@@ -339,7 +340,8 @@ All NOT TESTED until someone runs them on her Mac. Each test is one command or o
     (step F). **[AGENT]** runs `talos-app doctor`: no FAIL line.
 17. **[HER] Pair her phone.** In Terminal, typed by her: `talos-app enroll --label phone`. Open the link in Safari on her
     iPhone, add it to the Home Screen, create a passkey, compare the four words, type `y`. Turn on notifications (iOS 18.4
-    or newer). The phone uses this web app; the owner's TestFlight app only talks to the owner's relay.
+    or newer). The phone uses this web app. The iPhone app can use her relay too: it takes the address from the setup code
+    she scans. Its notifications need the `APNS_*` variables on her relay (`docs/IOS-PUSH.md`).
 
 ## Appendix 1: does her Mac need the Command Line Tools if the app ships prebuilt?
 

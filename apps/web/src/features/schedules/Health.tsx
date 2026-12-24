@@ -3,13 +3,15 @@ import type { ScheduleSnapshotT, ScheduleT } from '@talos-app/protocol'
 import { useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
+import type { Failure, Said } from '../../lib/failure.ts'
 import { placeWords, useHost } from '../../lib/hostWords.ts'
+import { FailureNote } from '../../ui/FailureNote.tsx'
 import { Button, Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle } from '../../ui/index.ts'
 import { Mascot } from '../../ui/Mascot.tsx'
 import { useAgentName } from '../threads/useThreads.ts'
 import { COPY, fill } from './constants.ts'
-import { type Banner, onHold, problemNow } from './logic.ts'
-import { refusalWords, Ticks } from './shared.tsx'
+import { type Banner, onHold, problemNow, takeOverWords, unapprovedJobs } from './logic.ts'
+import { refusal, Ticks } from './shared.tsx'
 import { refreshSchedules } from './sync.ts'
 import { UpdateSchedulerButton } from './UpdateScheduler.tsx'
 
@@ -40,7 +42,7 @@ export function HealthBanner({
 }: {
   banner: Banner | null
   snapshot: ScheduleSnapshotT | null
-  onNotice: (t: string) => void
+  onNotice: (t: Said) => void
 }) {
   const client = useTalosClient()
   const nav = useNavigate()
@@ -86,7 +88,7 @@ export function HealthBanner({
       try {
         await client.schedules.controlSchedule('resume_all', null)
       } catch (e) {
-        onNotice(refusalWords(e))
+        onNotice(refusal(e))
       } finally {
         setBusy(false)
       }
@@ -145,17 +147,17 @@ export function FixSheet({
   gone?: boolean
   open: boolean
   onOpenChange: (o: boolean) => void
-  onNotice: (t: string) => void
+  onNotice: (t: Said) => void
 }) {
   const client = useTalosClient()
   const macOnline = useTalos((s) => s.presence.bridge_online)
   const host = useHost()
   const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [retried, setRetried] = useState<'ok' | { refused: string } | null>(null)
+  const [retried, setRetried] = useState<'ok' | { refused: Failure } | null>(null)
   // Restart has its own answer: sharing one with Retry showed a restart answer under both buttons.
   // 'ok' and not its words, for both: what one that worked says depends on whether the problem is gone yet.
-  const [restarted, setRestarted] = useState<'ok' | { refused: string } | null>(null)
+  const [restarted, setRestarted] = useState<'ok' | { refused: Failure } | null>(null)
   // A restart leaves a run that is already going alone, so a stuck one is still there: say so instead of promising it is gone.
   const restartResult =
     restarted !== 'ok'
@@ -174,11 +176,9 @@ export function FixSheet({
         ? 'Sent. Your Mac is testing background runs now. The banner updates when it knows.'
         : 'The background run test was sent.'
 
-  const unapproved = useTalos(
-    (s) => s.schedules.snapshot?.schedules.filter((j) => j.changed_outside && j.today !== 'held').length ?? 0,
-  )
+  const unapproved = useTalos((s) => unapprovedJobs(s.schedules.snapshot).length)
   const [takingOver, setTakingOver] = useState(false)
-  const [takeOverError, setTakeOverError] = useState<string | null>(null)
+  const [takeOverError, setTakeOverError] = useState<Failure | null>(null)
   // the button does it all; the steps by hand are for a Mac that said no
   const byButton = banner.takeOver && !takeOverError
   const takeOver = async () => {
@@ -193,7 +193,7 @@ export function FixSheet({
       onOpenChange(false)
       void refreshSchedules(client)
     } catch (e) {
-      setTakeOverError(placeWords(refusalWords(e), host))
+      setTakeOverError(refusal(e, host))
     } finally {
       setBusy(false)
     }
@@ -207,7 +207,7 @@ export function FixSheet({
       setConfirming(false)
       void refreshSchedules(client)
     } catch (e) {
-      const w = refusalWords(e)
+      const w = refusal(e)
       setRetried({ refused: w })
       onNotice(w)
     } finally {
@@ -223,7 +223,7 @@ export function FixSheet({
       void refreshSchedules(client)
     } catch (e) {
       // the bridge words these with "Your Mac"; an owner on another computer reads their own
-      const w = placeWords(refusalWords(e), host)
+      const w = refusal(e, host)
       setRestarted({ refused: w })
       onNotice(w)
     } finally {
@@ -253,12 +253,7 @@ export function FixSheet({
           <div className="mt-3 space-y-2 border-b border-line pb-4">
             {takingOver ? (
               <>
-                <p className="text-sm">
-                  Talos runs your scheduled jobs from now on, instead of Chronos's own timers.
-                  {unapproved > 0
-                    ? ` ${unapproved === 1 ? '1 job you have not approved yet goes' : `${unapproved} jobs you have not approved yet go`} on hold: open each one here to review and approve it.`
-                    : ''}
-                </p>
+                <p className="text-sm">{takeOverWords(unapproved)}</p>
                 <div className="flex gap-2">
                   <Button disabled={busy || !macOnline} onClick={takeOver}>
                     Yes, let Talos run them
@@ -274,9 +269,12 @@ export function FixSheet({
               </Button>
             )}
             {takeOverError ? (
-              <p role="status" data-testid="take-over-error" className="text-sm text-text-2">
-                <Ticks text={takeOverError} />
-              </p>
+              <FailureNote
+                said={takeOverError}
+                role="status"
+                data-testid="take-over-error"
+                className="text-sm text-text-2"
+              />
             ) : null}
           </div>
         ) : null}
@@ -304,9 +302,12 @@ export function FixSheet({
               </Button>
             )}
             {restartResult ? (
-              <p role="status" data-testid="restart-result" className="text-sm text-text-2">
-                {restartResult}
-              </p>
+              <FailureNote
+                said={restartResult}
+                role="status"
+                data-testid="restart-result"
+                className="text-sm text-text-2"
+              />
             ) : null}
           </div>
         ) : null}
@@ -332,9 +333,12 @@ export function FixSheet({
               </Button>
             )}
             {retryResult ? (
-              <p role="status" data-testid="retry-result" className="text-sm text-text-2">
-                {retryResult}
-              </p>
+              <FailureNote
+                said={retryResult}
+                role="status"
+                data-testid="retry-result"
+                className="text-sm text-text-2"
+              />
             ) : null}
           </div>
         ) : null}

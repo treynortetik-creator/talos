@@ -113,7 +113,7 @@ export const HELP_SECTIONS: Section[] = [
           {
             q: 'Hide thread names in notifications',
             where: [w('settings', 'Notifications & voice', 'Notifications', 'Show thread names')],
-            note: 'This changes browser notifications. iPhone notifications always show General and Inbox by name and call every other thread “a thread”, whatever it is set to. It does not hide the message text: that has its own switch, below.',
+            note: 'This changes browser notifications. iPhone notifications always show General and Inbox by name and call every other thread “a thread”, whatever it is set to. It does not hide the message text: that has its own switch, below. To hide the names in the Lock Screen box too, choose “Never”.',
           },
           {
             q: 'Hide the message text in browser notifications',
@@ -151,13 +151,13 @@ export const HELP_SECTIONS: Section[] = [
             note: 'On a phone, one thread’s own settings are the ⋯ beside its name: tap Threads at the bottom, or Open menu if you are in a thread. On a computer they are the ⋯ button at the top of the thread.',
           },
           {
-            q: 'Stop the agent, make room in a long chat, or start a new conversation',
+            q: 'Stop the agent, compact a long chat, or start a new conversation',
             where: [
               w('agent', 'Stop'),
-              w('agent', 'Make room'),
+              w('agent', 'Compact'),
               w('agent', 'New conversation'),
               w('settings', 'Advanced', 'Models and tools', 'Stop'),
-              w('settings', 'Advanced', 'Models and tools', 'Make room'),
+              w('settings', 'Advanced', 'Models and tools', 'Compact'),
               w('settings', 'Advanced', 'Models and tools', 'New conversation'),
             ],
             note: '[[Stop]] shows only while the agent is working. Then there is also a Stop button on the line under the newest message in the thread.',
@@ -440,7 +440,7 @@ export const HELP_SECTIONS: Section[] = [
               {
                 mentionsPalette: true,
                 keys: 'Ctrl+1 to Ctrl+9',
-                what: 'Switch to tab 1 to 9 (main agent first)',
+                what: 'Switch to tab 1 to 9 (your agent first)',
                 when: 'On the Terminal screen, while its tabs show. Show my agent’s screen… in the menu has no key: ⌘K is the command palette in the Talos window.',
               },
             ],
@@ -566,7 +566,7 @@ export const HELP_SECTIONS: Section[] = [
           },
           {
             q: 'Change the iPhone app’s server address',
-            a: 'The server address is fixed when the iPhone app is built.',
+            a: 'You can’t edit it. To use another Talos server, choose Add a Mac in Settings, under Account & devices (with several Macs: Your Macs, then Add a Mac), and scan its setup code. The first one stays. This needs the current iPhone app.',
           },
           { q: 'Rename a device', a: 'Your devices shows a device’s name and lets you remove it. It has no rename.' },
         ],
@@ -579,7 +579,7 @@ export const HELP_SECTIONS: Section[] = [
     blocks: [
       {
         kind: 'p',
-        text: 'Something broke? Choose [[Report a bug]] at the bottom of the screen on a phone (in a thread, tap Open menu, then Settings), in the ⋯ menu at the top of a thread on a computer, in ((Settings → Help & updates → Report a problem)), at the end of this section, or in the command palette (Command-K). Talos takes a picture of the screen you were on. Mark it up with Pen, Arrow, Box or Text, and use Blur to hide anything private: Blur really pixelates that part of the picture before it is sent. Say what went wrong, then press [[Send report]]. Nothing leaves your Mac until you do.',
+        text: 'Something broke? Choose [[Report a bug]] at the bottom of the screen on a phone (in a thread, tap Open menu, then Settings), in the ⋯ menu at the top of a thread on a computer, in ((Settings → Help & updates → Report a problem)), at the end of this section, or in the command palette (Command-K). Talos takes a picture of the screen you were on. Mark it up with Pen, Arrow, Box or Text, and use Blur to hide anything private: Blur really pixelates that part of the picture before it is sent. Say what went wrong, then press [[Send report]]. Opening the form brings recent errors and log lines from your Mac to your screen, through your Talos server, which doesn’t store them. The report is sent only when you press the button.',
       },
       {
         kind: 'p',

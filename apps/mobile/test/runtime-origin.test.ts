@@ -50,11 +50,12 @@ describe('the active relay origin is set only by a native scan', () => {
   it('only the Add-relay save path writes the relay list, and only the scan sheet reaches it', () => {
     // Any write to a RelayStore (add, setActive, reset) or a call into the save path, whatever the variable is called.
     const writes = filesWith(
-      /\b(?:(?:[a-z][A-Za-z]*)?[sS]tore(?:\(\))?\??|runtime|self\.runtime)\.(?:add|setActive|reset|save)\(|AddRelayFlow\.save\(/,
+      /\b(?:(?:[a-z][A-Za-z]*)?[sS]tore(?:\(\))?\??|runtime|self\.runtime)\.(?:add|setActive|activate|reset|save)\(|AddRelayFlow\.save\(/,
     )
     expect(writes).toEqual([
       'App/App/Relay/AddRelayFlow.swift',
       'App/App/Relay/AddRelayViewController.swift',
+      'App/App/Relay/MacSwitcher.swift',
       'App/App/Relay/RelayRuntime.swift',
     ])
     const sheet = read(`${APP}Relay/AddRelayViewController.swift`)
@@ -69,11 +70,13 @@ describe('the active relay origin is set only by a native scan', () => {
     ])
   })
 
-  it('openAddRelay takes no argument from the page', () => {
+  it('openAddRelay and openMacs take no argument from the page', () => {
     const plugin = read(`${APP}Plugins/TalosRelay.swift`)
-    const body = swiftBody(plugin, '@objc func openAddRelay')
-    // The call object is only ever answered (reject, resolve), never read.
-    expect(body.replace(/\bcall\.(?:reject|resolve)\(/g, '')).not.toMatch(/\bcall\b/)
+    for (const method of ['@objc func openAddRelay', '@objc func openMacs']) {
+      const body = swiftBody(plugin, method)
+      // The call object is only ever answered (reject, resolve), never read.
+      expect(body.replace(/\bcall\.(?:reject|resolve)\(/g, '')).not.toMatch(/\bcall\b/)
+    }
     expect(plugin).not.toMatch(
       /\bgetString\b|\bgetObject\b|\bgetArray\b|\bgetInt\b|\bgetBool\b|\bhasOption\b|\boptions\b/,
     )
@@ -96,7 +99,7 @@ describe('the active relay origin is set only by a native scan', () => {
       /allowsBuildTimeFallback \? CompiledRelay\.url\(bundle: bundle\) : nil/,
     )
     // The extension and the quick actions ask for the active relay, not the build-time one.
-    expect(read(`${IOS}TalosShareExtension/ShareModel.swift`)).toContain('SharedRelayOrigin.current()')
+    expect(read(`${IOS}TalosShareExtension/ShareModel.swift`)).toContain('SharedRelayOrigin.currentActive()')
     expect(read(`${APP}Plugins/TalosQuickAct.swift`)).toContain('SharedRelayOrigin.currentActive()')
   })
 
@@ -125,6 +128,10 @@ describe('the active relay origin is set only by a native scan', () => {
     expect(receive.indexOf('blocksPluginCall')).toBeLessThan(receive.indexOf('allowsPluginCall'))
     const guardSrc = read(`${IOS}BridgeGuard/Sources/BridgeGuard/BridgeGuard.swift`)
     expect(guardSrc).toMatch(/blockedPluginIds: Set<String> = \["CapacitorCookies", "CapacitorHttp"\]/)
+    // The allowed app plugins are exactly the ones the app registers.
+    const names = (src: string, re: RegExp) => [...src.matchAll(re)].map((m) => m[1]).sort()
+    const allowed = guardSrc.match(/appPluginIds: Set<String> = \[([^\]]*)\]/)?.[1] ?? ''
+    expect(names(allowed, /"(\w+)"/g)).toEqual(names(allSources.map(read).join('\n'), /jsName = "(\w+)"/g))
   })
 
   it('the prompt() channel refuses cookie and HTTP plugin prompts before it forwards anything', () => {

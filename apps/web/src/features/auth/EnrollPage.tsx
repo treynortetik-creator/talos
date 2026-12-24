@@ -1,18 +1,21 @@
 // `/enroll#code` (spec 8.2, 5.3). Two halves: passkey, then the device key bound to the code. The code lives in the URL
 // fragment only, and a pasted one only in this page's memory (#2209). On iOS outside the Home Screen app the code is NOT
-// consumed: the page offers [Copy setup link].
+// consumed: the page offers [Copy link] and shows the steps (IphoneSteps.tsx).
 import { type RefObject, useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
-import { MAC_APP_CONNECT, MAC_PHONE_LINK, PAIR_WAYS, useHost } from '../../lib/hostWords.ts'
+import { failure } from '../../lib/failure.ts'
+import { hostWords, MAC_APP_CONNECT, MAC_PHONE_LINK, PAIR_WAYS, useHost } from '../../lib/hostWords.ts'
 import { createHttp } from '../../lib/http.ts'
 import { getShell, inShell } from '../../lib/native/shell.ts'
 import { getPlatform } from '../../lib/platform.ts'
 import type { SocketClient } from '../../lib/socketClient.ts'
+import { FailureNote } from '../../ui/FailureNote.tsx'
 import { Button, Input } from '../../ui/index.ts'
 import { markFirstRun } from '../agent-config/firstRun.ts'
-import { Card, EnrollDeadEnd } from './EnrollCards.tsx'
-import { EnrollError, parseSetupLink, runEnrollment } from './passkeys.ts'
+import { Card, EnrollConfirm, EnrollDeadEnd } from './EnrollCards.tsx'
+import { IphoneConnect, IphoneInstall } from './IphoneSteps.tsx'
+import { EnrollError, parseSetupLink, runEnrollment, SETUP_FAILED } from './passkeys.ts'
 import { CONFIRM_WAIT_MS, dropOlderLink, pendingId, readPending, usePendingConfirm } from './pendingConfirm.ts'
 import { useSession } from './session.ts'
 import { useLeaveIfPaired } from './stillPaired.ts'
@@ -25,8 +28,8 @@ type Step =
   | { kind: 'confirm'; id: string; words: string[]; deviceId: string; deadline: number }
   | { kind: 'timeout'; id: string; words: string[]; deviceId: string }
   | { kind: 'denied' }
-  | { kind: 'expired' }
-  | { kind: 'error'; message: string }
+  | { kind: 'expired'; why?: string | undefined }
+  | { kind: 'error'; message: string; why?: string | undefined }
   | { kind: 'done' }
 
 const http = createHttp()
@@ -121,7 +124,11 @@ export function EnrollPage() {
   )
 
   const start = async (c: string) => {
-    if (!client.ensureDevice) return setStep({ kind: 'error', message: 'This build cannot enroll.' })
+    if (!client.ensureDevice)
+      return setStep({
+        kind: 'error',
+        message: "This copy of Talos can't set up a device. Update Talos, then open your setup link again.",
+      })
     setStep({ kind: 'running' })
     const mine = ++run.current
     try {
@@ -139,12 +146,13 @@ export function EnrollPage() {
     } catch (e) {
       if (run.current !== mine) return
       if (e instanceof EnrollError) {
-        if (e.kind === 'expired') return setStep({ kind: 'expired' })
+        if (e.kind === 'expired') return setStep({ kind: 'expired', why: e.why })
         if (e.kind === 'cancelled') return setStep({ kind: 'ready' })
         if (e.kind === 'invalid_link') return setStep({ kind: 'paste', error: e.message })
-        return setStep({ kind: 'error', message: e.message })
+        return setStep({ kind: 'error', message: e.message, why: e.why })
       }
-      setStep({ kind: 'error', message: 'Setup failed.' })
+      const { text, why } = failure(e, SETUP_FAILED, [c])
+      setStep({ kind: 'error', message: text, why })
     }
   }
 
@@ -195,7 +203,7 @@ export function EnrollPage() {
     if (text === null)
       return setStep({
         kind: 'paste',
-        error: "Your browser wouldn't let Talos read the clipboard. Paste the setup link into the field below instead.",
+        error: "Talos couldn't read the clipboard. Paste the link below.",
       })
     const c = text ? parseSetupLink(text) : null
     if (!c) return setStep({ kind: 'paste', error: "That doesn't look like a setup link." })
@@ -207,47 +215,15 @@ export function EnrollPage() {
   switch (step.kind) {
     case 'ios-install':
       return (
-        <Card mascot="pleased" title={`Add ${agent} to your Home Screen first`}>
-          <p className="m-0 text-text-2">
-            {code
-              ? 'A Home Screen app keeps its own passkey and device key, so set it up there. Your setup link has not been used yet.'
-              : 'A Home Screen app keeps its own passkey and device key, so set it up there.'}
-          </p>
-          <ol className="m-0 w-full list-decimal pl-6 text-left">
-            {/* #851: the Copy step only when there is a link to copy (its button below shows only then) */}
-            {code &&
-              (copyFailed ? (
-                <li>Press and hold the link below, then tap Copy.</li>
-              ) : (
-                <li>Tap Copy setup link below.</li>
-              ))}
-            <li>
-              Tap the Share button in Safari, then <strong>Add to Home Screen</strong>.
-            </li>
-            {code ? (
-              <li>Open {agent} from your Home Screen and tap Paste setup link.</li>
-            ) : (
-              <li>
-                Open {agent} from your Home Screen. Start pairing on your computer, copy the setup link it gives you,
-                then tap Paste setup link.
-              </li>
-            )}
-          </ol>
-          {code && (
-            <Button onClick={() => void copyLink()} className="w-full">
-              {copied ? 'Copied' : 'Copy setup link'}
-            </Button>
-          )}
+        <IphoneInstall hasLink={code !== null} copied={copied} onCopy={() => void copyLink()}>
+          {!code && <p className="m-0 text-center text-text-2">First, {PAIR_WAYS}.</p>}
           {copyFailed && (
             <>
               <p role="alert" className="m-0 text-danger">
-                Could not copy the link. This browser would not let {agent} copy it.
+                Could not copy the link. Press and hold it below, then tap Copy.
               </p>
-              <label htmlFor="setup-link" className="text-left text-sm text-text-2">
-                Setup link
-              </label>
               <Input
-                id="setup-link"
+                aria-label="Setup link"
                 readOnly
                 value={location.href}
                 onFocus={(e) => e.currentTarget.select()}
@@ -257,62 +233,81 @@ export function EnrollPage() {
               />
             </>
           )}
-        </Card>
+        </IphoneInstall>
       )
-    case 'paste':
+    case 'paste': {
+      const pasteClipboard = async () => paste(await platform.clipboard.read())
+      const whereFrom = (
+        <p className="m-0 text-text-2">
+          {macApp
+            ? MAC_APP_CONNECT
+            : host === 'mac'
+              ? MAC_PHONE_LINK
+              : `Start pairing on your computer: ${PAIR_WAYS}. Copy the link it gives you, then paste it here.`}
+        </p>
+      )
+      const typeIt = (
+        <form
+          className="flex w-full flex-col gap-2"
+          onSubmit={(e) => {
+            e.preventDefault()
+            void paste(pasted)
+          }}
+        >
+          <label htmlFor="link" className="text-left text-sm text-text-2">
+            Or type the link or code
+          </label>
+          <Input
+            id="link"
+            value={pasted}
+            onChange={(e) => setPasted(e.target.value)}
+            autoComplete="off"
+            autoCapitalize="off"
+            spellCheck={false}
+          />
+          <Button type="submit" variant="outline">
+            Continue
+          </Button>
+        </form>
+      )
+      const problem = step.error && (
+        <p role="alert" className="m-0 text-danger">
+          {step.error}
+        </p>
+      )
+      // From the iPhone's Home Screen there is one button; the rest comes only when that paste did not work.
+      if (ios && !shell)
+        return (
+          <IphoneConnect onPaste={() => void pasteClipboard()}>
+            {problem && (
+              <>
+                {problem}
+                {typeIt}
+              </>
+            )}
+          </IphoneConnect>
+        )
       return (
         <Card mascot="pleased" title={`Set up ${agent} on this device`}>
-          {macApp ? (
-            <p className="m-0 text-text-2">{MAC_APP_CONNECT}</p>
-          ) : host === 'mac' ? (
-            <p className="m-0 text-text-2">{MAC_PHONE_LINK}</p>
-          ) : (
-            <p className="m-0 text-text-2">
-              Start pairing on your computer: {PAIR_WAYS}. Copy the link it gives you, then paste it here.
-            </p>
-          )}
-          <Button className="w-full" onClick={async () => paste(await platform.clipboard.read())}>
+          {whereFrom}
+          <Button className="w-full" onClick={() => void pasteClipboard()}>
             Paste setup link
           </Button>
-          <form
-            className="flex w-full flex-col gap-2"
-            onSubmit={(e) => {
-              e.preventDefault()
-              void paste(pasted)
-            }}
-          >
-            <label htmlFor="link" className="text-left text-sm text-text-2">
-              Or type the link or code
-            </label>
-            <Input
-              id="link"
-              value={pasted}
-              onChange={(e) => setPasted(e.target.value)}
-              autoComplete="off"
-              autoCapitalize="off"
-              spellCheck={false}
-            />
-            <Button type="submit" variant="outline">
-              Continue
-            </Button>
-          </form>
-          {step.error && (
-            <p role="alert" className="m-0 text-danger">
-              {step.error}
-            </p>
-          )}
+          {typeIt}
+          {problem}
         </Card>
       )
+    }
     case 'ready':
       return (
         <Card mascot="pleased" title={`Set up ${agent} on this device`}>
           <p className="m-0 text-text-2">
             {shell
               ? 'This setup link signs you in, then your computer asks you to confirm this device.'
-              : 'You will create a passkey, then your computer asks you to confirm this device.'}
+              : `This device will offer to save a passkey: it lets you sign in the way you unlock this device, with no new password. Then ${hostWords(host).computer} asks you to confirm this device.`}
           </p>
           <Button className="w-full" onClick={() => code && void start(code)}>
-            {shell ? 'Continue' : ios ? 'Continue with Face ID' : 'Continue with passkey'}
+            Continue
           </Button>
         </Card>
       )
@@ -325,17 +320,7 @@ export function EnrollPage() {
         </Card>
       )
     case 'confirm':
-      return (
-        <Card mascot="pleased" title="Check your computer">
-          <p className="m-0 text-text-2">Check that your computer shows these four words, and confirm them there:</p>
-          <p className="m-0 font-mono text-lg font-semibold" data-testid="fingerprint">
-            {step.words.join(' ')}
-          </p>
-          <p role="status" className="m-0 text-sm text-text-2">
-            Waiting for your computer to confirm this device.
-          </p>
-        </Card>
-      )
+      return <EnrollConfirm words={step.words} smallWindow={macApp && parseSetupLink(location.hash) !== null} />
     case 'timeout':
       return (
         <EnrollDeadEnd
@@ -357,13 +342,19 @@ export function EnrollPage() {
     case 'denied':
       return <EnrollDeadEnd kind="denied" host={host} macApp={macApp} onPaste={() => setStep({ kind: 'paste' })} />
     case 'expired':
-      return <EnrollDeadEnd kind="expired" host={host} macApp={macApp} onPaste={() => setStep({ kind: 'paste' })} />
+      return (
+        <EnrollDeadEnd
+          kind="expired"
+          why={step.why}
+          host={host}
+          macApp={macApp}
+          onPaste={() => setStep({ kind: 'paste' })}
+        />
+      )
     case 'error':
       return (
         <Card mascot="worried" title="Something went wrong">
-          <p role="alert" className="m-0 text-text-2">
-            {step.message}
-          </p>
+          <FailureNote said={{ text: step.message, why: step.why }} className="m-0 text-text-2" />
           <Button variant="outline" onClick={() => setStep(code ? { kind: 'ready' } : { kind: 'paste' })}>
             Try again
           </Button>

@@ -99,7 +99,7 @@ describe('a failed card', () => {
     }
   })
 
-  it('Try again sends one message that names the card, never its title or reason, and asks for a new card', async () => {
+  it('Try again sends one message that names neither the card\u2019s id nor its title or reason, and asks for a new card', async () => {
     const card = failed()
     const client = show(card)
     const button = screen.getByRole('button', { name: 'Try again' })
@@ -110,10 +110,22 @@ describe('a failed card', () => {
     expect(sent).toHaveLength(1)
     expect(sent[0]).toMatchObject({ thread_id: card.thread_id })
     expect(sent[0]?.text).toBe(
-      `Card ${card.id} failed. Check whether any of it ran, then show me a new card to try again.`,
+      'That failed. Check whether any of it ran, then ask me again before you try it once more.',
     )
     expect(client.sent.filter((f) => String(f.type).startsWith('card'))).toEqual([])
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+  })
+
+  it('a failed permission card keeps the raw answer in Details, but not the words that stop a second try', async () => {
+    const over = { kind: 'permission', result: { ok: false, text: 'spawn python3 ENOENT', at } }
+    show(failed(over))
+    expect(screen.getByRole('article').textContent).toContain('Open Details to see what happened.')
+    expect(screen.getByRole('article').textContent).not.toContain('ENOENT')
+    await userEvent.click(screen.getByRole('button', { name: 'Details' }))
+    expect(screen.getByRole('article').textContent).toContain('ENOENT')
+    const text = 'It may still have gone through, so check before you try again.'
+    show(failed({ ...over, result: { ok: false, ran: 'unknown', text, at } }))
+    expect(screen.getAllByRole('article').at(-1)?.textContent).toContain(text)
   })
 
   /** The look of Ask again on an expired card, which Try again shares. */
@@ -157,6 +169,7 @@ describe('a failed card', () => {
     show(card)
     expect(lineClass()).toContain('text-danger')
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
-    expect(screen.getAllByText(new RegExp(card.result?.text ?? 'no reason'))).toHaveLength(1)
+    const why = card.kind === 'permission' ? 'Open Details to see' : (card.result?.text ?? 'no reason')
+    expect(screen.getAllByText(new RegExp(why))).toHaveLength(1)
   })
 })

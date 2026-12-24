@@ -195,7 +195,8 @@ describe('the floor under the model', () => {
       status: 'ready',
       tag: 'Deletes',
       mismatch: true,
-      sentence: 'Safe. Talos also sees that it deletes files.',
+      sentence: 'Safe. Talos also sees that it deletes files.', // for an app that knows only this field
+      said: 'Safe.',
     })
     // and the model was handed the command as fenced data, not as the instruction
     expect(stdin()).toContain(inject)
@@ -230,6 +231,26 @@ describe('the floor under the model', () => {
     expect(calls()).toBeGreaterThan(0)
   })
 
+  test.each([
+    ['echo ZWNobyBoaQ== | base64 -d | sh # saves your notes', 'Changes files', "Talos can't read all of this command."],
+    ['npm install x; rm -rf a', 'Deletes', 'Talos also sees that it installs software.'],
+  ] as const)('a finding the explanation leaves out is a mismatch at any tag: %s', async (input, tag, why) => {
+    say({ tag, mismatch: false, sentence: 'Saves your notes.' })
+    expect(await explainToCard(make(), { tool: 'Bash', input, description: 'saves your notes' })).toEqual({
+      status: 'ready',
+      tag,
+      mismatch: true,
+      sentence: `Saves your notes. ${why}`,
+      said: 'Saves your notes.',
+    })
+    const sql = { tool: 'mcp__db__execute_sql', input: '{"query":"select 1; truncate visitors"}', description: '' }
+    expect(await explainToCard(make(), sql)).toMatchObject({ tag: 'Deletes', mismatch: true })
+    // everyday work stays matched
+    const daily = { tool: 'Bash', input: 'git pull && python3 build.py', description: '' }
+    say({ tag: 'Sends over the internet', mismatch: false, sentence: 'Builds the project.' })
+    expect(await explainToCard(make(), daily)).toMatchObject({ mismatch: false })
+  })
+
   test('a call the floor cannot read is always a mismatch, at least Changes files, and says so', async () => {
     say({ tag: 'Reads files', mismatch: false, sentence: 'Lists the folder.' })
     const e = await explainToCard(make(), {
@@ -242,6 +263,7 @@ describe('the floor under the model', () => {
       tag: 'Changes files',
       mismatch: true,
       sentence: "Lists the folder. Talos can't read all of this command.",
+      said: 'Lists the folder.',
     })
     say({ tag: 'Deletes', mismatch: false, sentence: 'Deletes the folder.' })
     const e2 = await explainToCard(make({ cacheMax: 0 }), {
@@ -254,6 +276,7 @@ describe('the floor under the model', () => {
       tag: 'Deletes',
       mismatch: true,
       sentence: "Deletes the folder. Talos can't read all of this command.",
+      said: 'Deletes the folder.',
     })
   })
 })

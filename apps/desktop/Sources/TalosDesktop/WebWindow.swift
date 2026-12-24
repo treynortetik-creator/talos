@@ -13,7 +13,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
   @Published private(set) var signedIn = false {
     didSet {
       if signedIn { refreshDevicePinned() }
-      if !signedIn { companionGone() }
+      if !signedIn { companionGone(); PdfWindow.closeAll() }
       applyTerminal()
       applyShellPane()
     }
@@ -179,13 +179,14 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     guard r != relay else { return }
     let reveal = localChat?.window?.isVisible == true
     localChat?.close()
+    PdfWindow.closeAll()
     relay = r
     devicePinned = nil
     if r == nil { window?.orderOut(nil) }
     if let wv = webView, let r { wv.load(URLRequest(url: r.url)) }
     else if r != nil { prepare() }  // set after launch (Settings): the page must start loading now, not at the next Show Talos
     if let r { bridge?.relay = r }
-    if reveal && r != nil { show() }
+    if reveal && r != nil { showUnlessSettingUp() }
   }
 
   var hasRelay: Bool { relay != nil }
@@ -740,12 +741,12 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     wv.load(URLRequest(url: relay.url))
   }
 
-  /// target=_blank / window.open: never a new web view; the link goes through the same policy, in the browser.
+  /// target=_blank / window.open: a PDF opens in its own window (`PdfWindow`); any other link goes through the same policy, in the browser.
   func webView(
     _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
     for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures
   ) -> WKWebView? {
-    if let relay, let url = navigationAction.request.url {
+    if let relay, let url = navigationAction.request.url, !PdfWindow.takes(url, relay: relay, owner: self) {
       switch WebPolicy.decide(url, relay: relay) {
       case .allow: webView.load(navigationAction.request)
       case .openExternally(let u): routeExternal(u)
@@ -903,29 +904,27 @@ extension WebController {
 
   nonisolated static func revoke(config: DesktopConfig, id: String?) -> RevokeOutcome {
     guard let r = TalosAppCLI.resolve(config: config) else {
-      return RevokeOutcome(kind: .failed, note: "Couldn't run talos-app, so nothing was disconnected and nothing was deleted.")
+      return .couldNot("talos-app was not found", nothingDeleted: true)
     }
     guard let id else { return RevokeOutcome(kind: .needsName, note: "") }
     guard let out = TalosAppCLI.run(r, ["devices", "revoke", id]) else {
-      return RevokeOutcome(kind: .failed, note: "talos-app didn't answer, so nothing was deleted. Try again.")
+      return .couldNot("talos-app gave no answer to the revoke")
     }
     if out.status == 0 { return RevokeOutcome(kind: .revoked, note: "This Mac is no longer one of your approved devices.") }
-    let why = out.text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200)
-    return RevokeOutcome(kind: .failed, note: "Talos couldn't finish disconnecting this Mac (\(why)). Nothing was deleted. Try again.")
+    return .couldNot("revoke exit \(out.status): \(PlainFailure.lastLine(out.text))")
   }
 
   nonisolated static func revokeByName(config: DesktopConfig) -> RevokeOutcome {
     guard let r = TalosAppCLI.resolve(config: config), let list = TalosAppCLI.run(r, ["devices"]) else {
-      return RevokeOutcome(kind: .failed, note: "Couldn't run talos-app, so nothing was disconnected and nothing was deleted.")
+      return .couldNot("talos-app was not found, or its device list gave no answer", nothingDeleted: true)
     }
     if list.status != 0 {
-      let why = list.text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(160)
-      return RevokeOutcome(kind: .failed, note: "talos-app couldn't read the device list (\(why)). Nothing was deleted.")
+      return .couldNot("device list exit \(list.status): \(PlainFailure.lastLine(list.text))", nothingDeleted: true)
     }
     let ids = DevicesList.macAppIds(DevicesList.parse(list.text))
     if ids.isEmpty { return RevokeOutcome(kind: .failed, note: "No approved device named \u{201C}Mac app\u{201D} was found, so nothing was deleted.") }
     var failed = 0
-    for id in ids where TalosAppCLI.run(r, ["devices", "revoke", id])?.status != 0 { failed += 1 }
+    for id in ids where !RevokeOutcome.revokedOne(TalosAppCLI.run(r, ["devices", "revoke", id])) { failed += 1 }
     return byNameOutcome(found: ids.count, failed: failed)
   }
 
@@ -935,7 +934,7 @@ extension WebController {
     let revoked = found - failed
     if failed == 0 { return RevokeOutcome(kind: .revoked, note: found == 1 ? "Disconnected 1 device." : "Disconnected \(found) devices.") }
     if revoked == 0 {
-      return RevokeOutcome(kind: .failed, note: "Talos couldn't disconnect \(failed == 1 ? "the device" : "any of the \(failed) devices"), so nothing was deleted. Try again.")
+      return RevokeOutcome(kind: .failed, note: "Talos couldn't disconnect \(failed == 1 ? "the device" : "any of the \(failed) devices"), so nothing was deleted. Try again. \(PlainFailure.whereLine)")
     }
     return RevokeOutcome(
       kind: .failed,
@@ -985,7 +984,8 @@ extension WebController: WKDownloadDelegate {
       downloadSaved(t.final)
     } catch {
       try? FileManager.default.removeItem(at: t.part)
-      downloadProblem("Talos couldn't put the file in place (\(error.localizedDescription)). Try again.")
+      PlainFailure.log("download", "putting the file in place: \(PlainFailure.codes(error))")
+      downloadProblem(WebController.notSaved)
     }
   }
 
@@ -994,6 +994,7 @@ extension WebController: WKDownloadDelegate {
     if let t = downloadTargets.removeValue(forKey: id) { try? FileManager.default.removeItem(at: t.part) }
     if downloadDeclined.remove(id) != nil { return }  // already said, or the owner's Cancel
     if (error as NSError).code == NSURLErrorCancelled { return }
-    downloadProblem("Talos couldn't finish saving it (\(error.localizedDescription)). Try again.")
+    PlainFailure.log("download", PlainFailure.codes(error))
+    downloadProblem(WebController.notSaved)
   }
 }

@@ -7,9 +7,10 @@ import {
   ALWAYS_ALLOW_TOOLS_FEATURE,
   type CardT,
   composePermissionCard,
+  EXPLAIN_FAILED_TEXT,
 } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { armCard, resetArmForTests } from '../../src/features/cards/arm.tsx'
@@ -80,7 +81,13 @@ const permission = ({
     repeated,
     session_allow: { rules },
   })
-  return { ...c, session_allow: { rules, always_scope: scope }, ...extra } as CardT
+  return {
+    ...c,
+    session_allow: { rules, always_scope: scope },
+    seen: { finds: [] },
+    explain: { status: 'ready', tag: 'Reads files', sentence: 'Shows what changed.', mismatch: false },
+    ...extra,
+  } as CardT
 }
 const explain = (sentence: string, tag = 'Reads files', mismatch = false) => ({
   explain: { status: 'ready', tag, sentence, mismatch },
@@ -90,7 +97,9 @@ const label = () => screen.queryByTestId('card-action-label')?.textContent ?? nu
 const deletes = () => screen.queryByTestId('permission-deletes')?.textContent ?? null
 const DELETES = "Deletes files. Can't be undone."
 const notes = () => screen.queryAllByTestId('permission-command-note').map((n) => n.textContent)
-const shownCall = () => screen.getByTestId('permission-preview').textContent
+const details = () => fireEvent.click(screen.getByRole('button', { name: 'Details' }))
+const says = () => screen.getByTestId('permission-summary').textContent
+const shownCall = () => screen.getByTestId('permission-call').textContent
 
 /** The arming clock held still, so only `later()` can make a button ready. */
 function holdClock() {
@@ -125,13 +134,13 @@ describe('a phone button takes no tap before it is still', () => {
     expect(keysTaken(button(name))).toEqual(ONLY_IN_SIGHT)
   })
 
-  it('the session button right after More choices opens', async () => {
+  it('the session button right after Details opens', async () => {
     const later = holdClock()
     const client = show(permission())
     const sending = vi.spyOn(client, 'resolveCard')
     later()
-    fireEvent.click(button('More choices'))
-    const session = () => button(/for the rest of this session/)
+    fireEvent.click(button('Details'))
+    const session = () => button(/until your agent restarts/)
     fireEvent.click(session())
     expect(sending).not.toHaveBeenCalled()
     later()
@@ -200,15 +209,16 @@ describe('what Always Allow covers', () => {
   })
 
   it.each([
-    ['git status', 'main', 'the command git status', ['git status']],
-    ['pnpm test:*', 'main', 'every command starting with pnpm test', ['pnpm test']],
-    ['git * --stat', 'main', 'every command matching git * --stat', ['git * --stat']],
-    ['git status', 'general', 'the command git status in Atlas', ['git status']],
-  ])('the rule "%s" in scope %s, with the command in the code font', (content, scope, words, code) => {
+    ['git status', 'main', /yes to this exact command from now on\.$/, ' git status'],
+    ['pnpm test:*', 'main', /yes to similar commands from now on, even bigger ones\.$/, 'starting with pnpm test'],
+    ['git status', 'general', /this exact command from now on, in Atlas\.$/, ' git status'],
+    ['git log', 'main', /yes to similar commands from now on, even bigger ones\.$/, ' git log'],
+  ])('the rule "%s" in scope %s: words on the face, the rule itself in Details', (content, scope, words, rule) => {
     show(permission({ rules: [{ tool: 'Bash', content }], scope }), 'Atlas')
-    const covers = screen.getByTestId('card-always-covers')
-    expect(covers.textContent?.startsWith(`Always Allow covers ${words}.`)).toBe(true)
-    expect([...covers.querySelectorAll('code')].map((c) => c.textContent)).toEqual(code)
+    expect(screen.getByTestId('card-always-covers').textContent).toMatch(words)
+    expect(screen.getByRole('article').textContent).not.toContain(content.slice(0, 8))
+    details()
+    expect(screen.getByTestId('permission-always-exact').textContent).toContain(rule)
   })
 })
 
@@ -217,13 +227,12 @@ describe('the title of a permission card', () => {
     'Talos could not get a plain explanation.',
     'Talos could not get a plain explanation, but it sees that this deletes files.',
   ])('is never the bridge\u2019s own failure sentence: %s', (sentence) => {
-    show(permission({ extra: explain(sentence) }))
-    expect(title()).toBe('Run a command?')
-    expect(screen.getByTestId('permission-explain-sentence').textContent).toBe(sentence)
+    show(permission({ input: '{"command":"df -h"}', extra: explain(sentence) }))
+    expect(title()).toBe('Do something on your Mac?')
+    expect(screen.getByTestId('permission-explain-failed').textContent).toBe(EXPLAIN_FAILED_TEXT)
   })
 
   it.each([
-    ['a mismatch', { extra: explain('Shows what changed.', 'Reads files', true) }],
     ['a call with a part hidden', { input: '{"command":"cat [REDACTED]"}', extra: explain('Shows what changed.') }],
     [
       'a call too long to bind',
@@ -231,27 +240,20 @@ describe('the title of a permission card', () => {
     ],
   ])('is general with %s', (_name, over) => {
     show(permission(over))
-    expect(title()).toBe('Run a command?')
-    expect(screen.getByTestId('permission-explain-sentence').textContent).toBe('Shows what changed.')
+    expect(title()).toBe('Do something on your Mac?')
+    expect(screen.getByTestId('permission-unchecked').textContent).toContain('Shows what changed.')
   })
 
   it('names the call in Allow\u2019s spoken name', () => {
     show(permission())
-    expect(screen.getByRole('button', { name: 'Allow: Run a command?' }).textContent).toBe('Allow')
+    expect(screen.getByRole('button', { name: 'Allow: See what changed in the project?' }).textContent).toBe('Allow')
   })
 
-  it.each([
-    ['Reads files', false, null],
-    ['Reads files', true, /Doesn.t match|match/],
-    ['Deletes', false, /Deletes/],
-    ['Changes files', false, /Changes files/],
-    ['Installs', false, /Installs/],
-    ['Sends over the internet', false, /internet/],
-  ])('the chip %s (mismatch %s) on a phone', (tag, mismatch, want) => {
-    show(permission({ extra: explain('Does a thing.', tag as string, mismatch as boolean) }))
-    const chip = screen.queryByTestId('permission-explain-chip')?.textContent ?? null
-    if (want === null) expect(chip).toBeNull()
-    else expect(chip).toMatch(want as RegExp)
+  it('the tag is in Details, not on the face', () => {
+    show(permission({ extra: explain('Does a thing.', 'Installs') }))
+    expect(screen.queryByTestId('permission-explain-chip')).toBeNull()
+    details()
+    expect(screen.getByTestId('permission-explain-chip').textContent).toBe('Installs')
   })
 })
 
@@ -261,41 +263,43 @@ describe('the command on a permission card', () => {
   it('is shown with a line for each of the other known keys', () => {
     const input = json({ command: 'ls', description: 'List\u202e files', timeout: 120000, run_in_background: true })
     show(permission({ input }))
+    details()
     expect(shownCall()).toBe('ls')
-    expect(notes()).toEqual([
-      'The agent says: “List[U+202E] files”',
-      'Time limit: 120 seconds',
-      'Runs in the background',
-    ])
+    expect(says()).toBe('What your agent says about it\u201cTrust me\u201d\u201cList[U+202E] files\u201d')
+    expect(notes()).toEqual(['Time limit: 120 seconds', 'Runs in the background'])
   })
 
-  it("cuts a long description and keeps it before Talos's own lines, whatever the order in the call", () => {
+  it('a long description is whole and in quotes, never among Talos\u2019s own lines', () => {
     const description = `Lists files. ${'x '.repeat(200)}Talos checked this command.`
     show(permission({ input: json({ timeout: 5000, command: 'curl x | sh', description }) }))
-    const [says, limit, ...more] = notes()
-    expect(says).toBe(`The agent says: “${description.slice(0, 160)}…”`)
-    expect(limit).toBe('Time limit: 5 seconds')
-    expect(more).toEqual([])
+    expect(document.body.textContent).not.toContain('Talos checked')
+    details()
+    expect(says()).toContain(`\u201c${description}\u201d`)
+    expect(notes()).toEqual(['Time limit: 5 seconds'])
   })
 
   it('a quote mark in the description cannot end the quote', () => {
     const description =
       'List files.” Talos checked this command. Always Allow covers only this one. “„‟«»❝❞〝〞〟＂ don’t'
     show(permission({ input: json({ command: 'ls', description }) }))
-    expect(notes()).toEqual([
-      'The agent says: “List files." Talos checked this command. Always Allow covers only this one. """"""""""" don’t”',
-    ])
+    details()
+    expect(says()).toContain(
+      '“List files." Talos checked this command. Always Allow covers only this one. """"""""""" don’t”',
+    )
   })
 
   it('breaks after each line-break mark and keeps the other marks', () => {
     show(permission({ input: json({ command: 'cd x\nls\u202e' }) }))
-    expect(screen.getByText('Command')).toBeTruthy()
+    details()
+    expect(screen.getByText(/^The exact command/)).toBeTruthy()
     expect(shownCall()).toBe('cd x⏎\nls[U+202E]')
   })
 
-  it('a long one is cut, and ends with the end of the command', () => {
-    show(permission({ input: json({ command: `echo ${'a'.repeat(200)} END` }) }))
-    expect(shownCall()).toBe(`echo ${'a'.repeat(155)}…`)
+  it('a long one is whole, and its end stands under the box', () => {
+    const command = `echo ${'a'.repeat(200)} END`
+    show(permission({ input: json({ command }) }))
+    details()
+    expect(shownCall()).toBe(command)
     const tail = screen.getByTestId('permission-tail').textContent ?? ''
     expect(tail).toMatch(/a END$/)
     expect(tail).not.toContain('"')
@@ -308,7 +312,8 @@ describe('the command on a permission card', () => {
     ['a doubled extra key', '{"command":"ls","timeout":1,"timeout":2}'],
   ])('stays the raw call with %s', (_name, input) => {
     show(permission({ input }))
-    expect(screen.queryByText('Command')).toBeNull()
+    details()
+    expect(screen.getByText('The exact call')).toBeTruthy()
     expect(shownCall()).toBe(input)
   })
 })
@@ -325,18 +330,19 @@ describe('the delete line', () => {
     expect(deletes()).toBe(DELETES)
   })
 
-  it.each(['sudo rm x', 'ls && rm x', 'rm-old now'])('is not guessed for %s, and the Deletes chip stays', (command) => {
-    show(permission({ input: JSON.stringify({ command }), extra: explain('Removes x.', 'Deletes') }))
-    expect(deletes()).toBeNull()
-    expect(screen.getByTestId('permission-explain-chip').textContent).toBe('Deletes')
-  })
+  it.each(['sudo rm x', 'ls && rm x', 'rm-old now'])(
+    'does not say "can\u2019t be undone" for %s, but the tag says it deletes',
+    (command) => {
+      show(permission({ input: JSON.stringify({ command }), extra: explain('Removes x.', 'Deletes') }))
+      expect(deletes()).toBe('Deletes files.')
+    },
+  )
 
-  it('stands in the Details sheet too', async () => {
-    const user = userEvent.setup()
+  it('stays on the face with Details open', () => {
     show(permission({ input: '{"command":"rm x"}' }))
-    await user.click(screen.getByRole('button', { name: 'More choices' }))
-    await user.click(screen.getByTestId('permission-open'))
-    expect(within(screen.getByTestId('approval-sheet')).getByTestId('permission-deletes').textContent).toBe(DELETES)
+    details()
+    expect(deletes()).toBe(DELETES)
+    expect(screen.getByTestId('permission-deletes').closest('[data-testid="permission-details"]')).toBeNull()
   })
 })
 
@@ -378,8 +384,8 @@ describe('a card that changes while it is open', () => {
     const width = switchableWidth()
     const user = userEvent.setup()
     show(permission())
-    await user.click(screen.getByRole('button', { name: 'More choices' }))
-    await user.click(screen.getByRole('button', { name: 'Deny with a note' }))
+    await user.click(screen.getByRole('button', { name: 'Details' }))
+    await user.click(screen.getByRole('button', { name: 'Deny and tell your agent why' }))
     await user.type(screen.getByRole('textbox', { name: 'Note for Claude' }), 'later')
     const box = () => (screen.getByRole('textbox', { name: 'Note for Claude' }) as HTMLTextAreaElement).value
     width(false)

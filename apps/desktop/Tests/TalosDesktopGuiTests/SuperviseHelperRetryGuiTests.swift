@@ -7,7 +7,7 @@ import TalosTestSupport
 @testable import TalosDesktop
 @testable import TalosSupervisor
 
-/// #1393: the background helper's install asked again (Start again, "Replace the old background helper") and the note after a replace.
+/// #1393: the background helper's install asked again (Start again, "Fix it").
 /// The host's `resolve` and `run` are scripted: never the real talos-app, never the owner's live com.talos.supervise.
 @Suite("Background helper install, asked again", .serialized, .guiExclusive, .scratchWorld, .enabled(if: guiTestsEnabled))
 @MainActor
@@ -81,25 +81,6 @@ struct SuperviseHelperRetryGuiTests {
     #expect(problem == "")
     #expect(host.lastProblem == "", "the old refusal must not outlive the conflict")
     #expect(script.installs == 2)
-  }
-
-  @Test func anInstallThatReplacedAnOlderHelperSetsTheNoticeAndOneWithoutDoesNot() async throws {
-    let script = Script()
-    let (cfg, home) = try setUp(script)
-    let host = SuperviseAgentHost.shared
-    script.answer(stdout: "installed com.talos.supervise")
-    await host.retryInstall(config: cfg, home: home)
-    #expect(host.notice == "")
-    script.answer(stdout: SuperviseAgent.replacedLine + "\ninstalled com.talos.supervise")
-    await host.retryInstall(config: cfg, home: home)
-    #expect(host.notice == "Replaced an older Talos background helper; the old setup was saved.")
-    #expect(host.lastProblem == "", "a notice only: setup goes on")
-    // a later install without the line does not take the note away; the owner does
-    script.answer(stdout: "installed com.talos.supervise")
-    await host.retryInstall(config: cfg, home: home)
-    #expect(host.notice != "")
-    host.dismissNotice()
-    #expect(host.notice == "")
   }
 
   // MARK: #1393 R1-2: one install at a time

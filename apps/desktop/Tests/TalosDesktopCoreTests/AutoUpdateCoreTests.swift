@@ -63,6 +63,21 @@ struct AutoUpdateCoreTests {
     version: "1.5.0", old_version: "1.4.0", checkout: "/home/alex/talos", old_ref: "main", old_head: String(repeating: "a", count: 40),
     helper_pid: 42, started_at: "2026-11-14T20:00:00Z")
 
+  /// #2071: the line after an update says the agent restarted, and only when it did.
+  @Test func theLineAfterAnUpdateSaysTheAgentRestartedOnlyWhenItDid() {
+    var p = Self.pending
+    #expect(AutoUpdate.updatedLine("1.5.0", restarted: p.restartedMain) == "Updated to 1.5.0, your agent restarted.")
+    p.bridge_on_target = true
+    #expect(AutoUpdate.updatedLine("1.5.0", restarted: p.restartedMain) == "Talos updated to 1.5.0.", "it already ran the new code")
+    p.main_runtime = "sdk"
+    #expect(p.restartedMain, "on the SDK it restarts with the helper")
+    p.helper_on_target = true
+    #expect(!p.restartedMain)
+    p = Self.pending
+    p.setup_unfinished = true
+    #expect(!p.restartedMain, "no agent yet")
+  }
+
   @Test func theRunningVersionDecides() {
     let p = Self.pending
     // the new version running is not enough: the swap's ok comes only after the health gate saw its report
@@ -90,6 +105,29 @@ struct AutoUpdateCoreTests {
     #expect(
       AutoUpdate.settle(pending: p, result: .init(ok: false, why: "no-such-reason"), running: "1.4.0", helperAlive: false)
         == .failed(.stopped, restoreCheckout: false), "an unknown reason costs the reason, not the line")
+  }
+
+  @Test func aFullDiskIsSaidAsAFullDiskNotAsAnUnsignedRelease() {
+    let err = "install: stopped, nothing was installed: not enough free space, it needs about 0.9 GB\n"
+    #expect(
+      AutoUpdate.failedLine(
+        "1.5.0", why: AutoUpdate.installFailure(exit: 11), old: "1.4.0", detail: AutoUpdate.spaceDetail(fromInstallError: err))
+        == "Talos couldn't update to 1.5.0: there isn't enough free space on this Mac (it needs about 0.9 GB). It's still on 1.4.0. Free up some space, then try again.")
+    #expect(AutoUpdate.installFailure(exit: 9) == .notarized)
+  }
+
+  /// The sentence never carries the technical cause; the window's Details does, with the log, for every reason there is.
+  @Test func everyFailureIsPlainAndItsExactCauseIsBehindDetails() {
+    for why in AutoUpdate.Failure.allCases {
+      let line = AutoUpdate.failedLine("1.5.0", why: why, old: "1.4.0", detail: "notes.txt")
+      for word in ["signature", "signed", "download is not", "code folder", "packages", "repository"] {
+        #expect(!line.contains(word), "\(why): \(line)")
+      }
+      let w = UpdateStatus.failed(line: line, logPath: "/home/alex/.talos/logs/audit.log", cause: AutoUpdate.cause(why, detail: "notes.txt")).words
+      #expect(w.detail == line)
+      #expect(w.more?.contains(why.words) == true && w.more?.contains("notes.txt") == true && w.more?.contains("audit.log") == true, "\(why)")
+    }
+    #expect(UpdateStatus.failed(line: "x", logPath: "/l/audit.log").words.more == "The log is /l/audit.log.", "no cause known: the log alone")
   }
 
   @Test func healthyMeansMainRunningAndTheBridgeLiveOnTheRelay() {

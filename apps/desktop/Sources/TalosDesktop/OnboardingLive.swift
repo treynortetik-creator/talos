@@ -101,10 +101,19 @@ enum OnboardingLive {
     deps.startNeedsSignIn = { mark.signedOut(FileManager.default.contents(atPath: model.workersHome + "/" + SdkMainStop.statusFile)) }
     deps.replaceHelper = { await model.retrySuperviseAgent() }
     deps.copyDetails = { reason, step in copyDetails(reason: reason, step: step, talosHome: model.workersHome) }
+    deps.configured = { model.configured }
+    deps.loadResume = { SetupResume.load(home: home) }
+    deps.saveResume = { $0.save(home: home) }
+    deps.activity = .shared
     deps.join = JoinLive.deps(model: model, configureWeb: { web.configure(relayUrl: $0, configEnv: $1) })
     deps.restartAgent = { model.restartToApply() }
     deps.forgetWindowRelay = { web.forgetRelayForNow() }
     deps.showTalos = { web.show() }
+    deps.showSetup = {
+      guard case .window(let n) = PressWindows.place(of: .setup), let window = NSApp.window(withWindowNumber: n) else { return }
+      NSApp.activate(ignoringOtherApps: true)
+      window.makeKeyAndOrderFront(nil)
+    }
     // the hello is asked of the bridge, never typed into a chat: pending until the bridge has taken it (HelloDelivery)
     deps.requestHello = { phone in
       HelloDelivery.save(HelloDelivery.Pending(phoneConnected: phone), home: home)
@@ -263,7 +272,7 @@ enum OnboardingLive {
     agent: AgentFolderFlow, progress: @escaping @Sendable (Int) -> Void, tools: @escaping @Sendable (OnboardingCoordinator.ToolsSignal) -> Void,
     ignoreSpace: Bool = false, schedulerNote: @MainActor (String) -> Void
   ) async -> ProvisionOutcome {
-    // Apple's installer refuses when the Mac is short of room (it asked for 19.18 GB on macOS 26): ask the owner to make room BEFORE
+    // Apple's installer refuses when the Mac is short of room (it asked for 19.18 GB on macOS 26, less on 15): ask the owner to make room BEFORE
     // triggering it, never after it has put its own error on screen
     if !ignoreSpace, !CloneProvisioner.commandLineToolsInstalled(),
       let have = ToolsSpace.shortfall(available: ToolsSpace.availableBytes(home: NSHomeDirectory()))
@@ -439,6 +448,7 @@ final class LivePhonePairing: PhonePairing {
     switch p {
     case .confirm(let words): onEvent?(.pairWords(words))
     case .blocked(.notRunning), .blocked(.starting): onEvent?(.pairFailed(OnboardingCopy.pairNoAgent))
+    case .blocked(.claudeSignedOut): onEvent?(.pairFailed(SignInHelp.signedOutTitle))
     case .blocked: break
     case .failed: onEvent?(.pairFailed(OnboardingCopy.pairFailed))
     default: break
@@ -520,7 +530,7 @@ final class LiveMacPairing: MacPairing {
   private func phaseChanged(_ p: PairingPhase) {
     guard running, controller.purpose == .thisMac else { return }
     switch p {
-    case .failed, .mismatch, .blocked(.notRunning), .blocked(.starting): fail(OnboardingCopy.macFailed)
+    case .failed, .mismatch, .blocked(.notRunning), .blocked(.starting), .blocked(.claudeSignedOut): fail(OnboardingCopy.macFailed)
     // the owner closed the small window (its X ends the try); the restart's own end of the old try is not that
     case .idle where !controller.cancellingForRestart: fail(OnboardingCopy.macClosed)
     default: break
@@ -626,6 +636,7 @@ enum OnboardingShared {
   private static var coordinator: OnboardingCoordinator?
   /// The setup screens already opened since this launch (in memory: every launch starts again).
   static var openedThisRun = false
+  static var appQuitting = false
   static func get(model: SupervisorController) -> OnboardingCoordinator {
     if let c = coordinator { return c }
     let c = OnboardingLive.coordinator(model: model, agent: AgentFolderFlow(model: model))
@@ -633,6 +644,8 @@ enum OnboardingShared {
     return c
   }
   static var isActive: Bool { coordinator?.isActive ?? false }
+  /// The answer to a quit: only one that goes ahead keeps the setup window's close from counting as the owner's.
+  static func quitAnswered(goesAhead: Bool) { appQuitting = goesAhead }
   /// Setup's Connect this Mac step is on screen (the page's Start again belongs to it then).
   static var thisMacStepActive: Bool { coordinator?.pageRestartBelongsToSetup ?? false }
 }

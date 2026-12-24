@@ -170,6 +170,8 @@ export interface SdkThreadPort extends SdkHostPort {
   /** The session ended: its nonce and ready file go. */
   release?(threadId: string): void
   maxLive?(): number | null
+  /** How many sessions the computer's memory lets stay open while they are in use (cap-room.ts); none: `maxLive` alone. */
+  keepLive?(): number | null
   /** Slots held by sessions this runner does not own (the pane engine's live count). */
   liveElsewhere?(): number
   /** Does the pane engine still hold this thread (a session, or a pid)? A start waits for it: one owner at a time. */

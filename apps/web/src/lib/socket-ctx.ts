@@ -40,6 +40,7 @@ import type {
 } from './socket-types.ts'
 import type { Storage } from './storage.ts'
 import type { createUnknownNotes } from './unknownFrames.ts'
+import { withoutDeletedMessages } from './unreadUpdate.ts'
 
 export type SocketCtx = {
   opts: SocketClientOptions
@@ -206,6 +207,12 @@ export type SocketCtx = {
   raceTimer: ReturnType<typeof setTimeout> | null
   /** Makes a candidate the current dial (socket-candidate.ts): the old socket went, and what was dialled beside it carries on. */
   adoptCand: (sock: WebSocket) => void
+  /** The next dial goes over HTTPS (https-socket.ts): this network was found to block WebSockets. */
+  overHttps: boolean
+  /** While the link runs over HTTPS: tries a WebSocket beside it now and then. */
+  socketTimer: ReturnType<typeof setInterval> | null
+  /** This network blocks WebSockets but not HTTPS (socket-blocked.ts); `first`: found out just now. */
+  goOverHttps: (first: boolean) => void
   /** When the page was last hidden (ms), until it is shown again. */
   hiddenAt: number | null
   /** Starts over the reconnect backoff when this socket has stayed up STABLE_MS. */
@@ -426,7 +433,8 @@ export function createSocketCtx(opts: SocketClientOptions): SocketCtx {
     saveOrderCapMs: opts.saveOrderCapMs ?? 10_000,
     store,
     meta,
-    set: (fn: (s: ClientState) => Partial<ClientState>) => store.setState((s) => ({ ...s, ...fn(s) })),
+    set: (fn: (s: ClientState) => Partial<ClientState>) =>
+      store.setState((s) => withoutDeletedMessages({ ...s, ...fn(s) })),
     batch,
     setMeta: (p: Partial<ConnectionMeta>) => meta.setState((m) => ({ ...m, ...p })),
     listeners: new Map(),
@@ -494,6 +502,8 @@ export function createSocketCtx(opts: SocketClientOptions): SocketCtx {
     raceTimer: null,
     adoptCand: () => {},
     candTimer: null,
+    overHttps: false,
+    socketTimer: null,
     hiddenAt: null,
     stableTimer: null,
     dialAt: 0,

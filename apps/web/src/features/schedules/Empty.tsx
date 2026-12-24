@@ -6,7 +6,7 @@ import { placeWords, useHost } from '../../lib/hostWords.ts'
 import { Button } from '../../ui/index.ts'
 import { Mascot, type MascotState } from '../../ui/Mascot.tsx'
 import { ShowDetails } from '../../ui/ShowDetails.tsx'
-import { COPY, fill } from './constants.ts'
+import { COPY, fill, needsNewerServer, OLD_SERVER_JOB } from './constants.ts'
 import type { EmptyKind } from './logic.ts'
 import { Ticks } from './shared.tsx'
 import { refreshSchedules } from './sync.ts'
@@ -61,8 +61,7 @@ export function EmptyState({
       body = <p className="text-sm text-text-2">{placeWords(COPY.schedulerNotFinished, host)}</p>
       break
     case 'old_chronos': {
-      const v = snapshot?.health.adapter.version
-      title = `Chronos ${v ?? ''}${v ? ' ' : ''}is installed. ${COPY.oldChronos}`.replace('  ', ' ')
+      title = COPY.oldChronos
       body = <p className="text-sm text-text-2">{placeWords(COPY.schedulerOld, host)}</p>
       break
     }
@@ -129,10 +128,23 @@ export function EmptyState({
       break
     case 'unreadable': {
       mascot = 'worried'
-      const why =
-        snapshot?.unreadable[0]?.unreadable ??
-        snapshot?.health.issues.find((i) => i.code === 'registry_unreadable')?.text
-      title = `Your scheduler's job file can't be read${why ? `: ${why}` : '.'}`
+      const broken = snapshot?.unreadable.find((u) => !needsNewerServer(u.unreadable))
+      const why = broken?.unreadable ?? snapshot?.health.issues.find((i) => i.code === 'registry_unreadable')?.text
+      if (!why && snapshot?.unreadable.length) {
+        title = OLD_SERVER_JOB
+        break
+      }
+      title = "Talos can't read your scheduled jobs."
+      body = (
+        <div className="text-sm text-text-2">
+          <p>Ask your agent to fix them.</p>
+          {why ? (
+            <ShowDetails>
+              <code>{why}</code>
+            </ShowDetails>
+          ) : null}
+        </div>
+      )
       break
     }
     case 'no_answer':

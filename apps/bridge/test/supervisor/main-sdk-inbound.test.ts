@@ -3,6 +3,7 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fakeClock, loadExampleConfig, t } from '@talos-app/testkit'
 import { Bridge } from '../../src/bridge.ts'
+import { runCall } from '../../src/call-note.ts'
 import { loadEnv } from '../../src/config.ts'
 import { buildGuardConfig, guardDecision } from '../../src/guards/rules.ts'
 import { nullLogger } from '../../src/log.ts'
@@ -210,9 +211,85 @@ it('quarantines a bad replay row and continues polling after a channel failure',
   expect(ticks).toBe(2)
 })
 
-it('the pane delivers a crashed SDK session’s claimed and waiting messages exactly once', async () => {
+/** What Talos wrote in the chat to ask the owner whether a message arrived. */
+const questions = (b: Bridge) =>
+  b.ctx.store
+    .page({ thread_id: b.ctx.config.config.default_thread, limit: 50 })
+    .messages.filter((m) => m.author === 'system' && m.text?.includes("can't tell if your agent got this"))
+    .map((m) => m.text)
+
+it('the owner is asked about a message the SDK session already had, and the pane does not get it again', async () => {
   const sdk = await world()
-  const meta = { kind: 'text', trust: 'owner' }
+  const owner = { kind: 'text', trust: 'owner', thread_id: 'general' }
+  await sdk.b.ctx.emit({ content: 'Book it', meta: { ...owner, message_id: 'm_switch' } })
+  await sdk.b.ctx.emit({ content: 'Pay it', meta: { ...owner, message_id: 'm_second' } })
+  await sdk.b.ctx.emit({ content: 'Answered already', meta: { ...owner, message_id: 'm_answered' } })
+  const seen = (await sdk.batch()).messages.map((n: Notification) => n.meta.message_id)
+  await sdk.b.ctx.emit({ content: 'never read', meta: { ...owner, message_id: 'm_waiting' } })
+  sdk.b.ctx.seen.debt?.snapshot('general') // the table is there
+  sdk.b.ctx.store.db.run(
+    "INSERT OR REPLACE INTO reply_debt(message_id,session,thread_id,at,state) VALUES ('m_answered','s','general',0,'answered')",
+  )
+  await sdk.b.stop() // read, and gone before the next read could acknowledge it
+  const pane = await world('cli', sdk.home, false)
+  pane.b.setEmit(async (n) => {
+    seen.push(n.meta.message_id)
+  })
+  await pane.b.poll()
+  await pane.b.poll()
+  expect(seen).toEqual(['m_switch', 'm_second', 'm_answered', 'm_waiting'])
+  const asked = ['Book it', 'Pay it'].map(
+    (words) =>
+      `Talos restarted and can't tell if your agent got this: "${words}". If nothing happens, tell your agent again.`,
+  )
+  expect(questions(pane.b).sort()).toEqual(asked)
+  await pane.b.stop()
+  const next = await world('cli', sdk.home)
+  await next.b.poll()
+  expect(next.channels).toEqual([])
+  expect(questions(next.b)).toHaveLength(2) // asked once, not at every start
+})
+
+it('a new SDK session is not handed the owner’s message the earlier one had; a restarted bridge of the same one is', async () => {
+  const sdk = await world()
+  await sdk.b.ctx.emit({ content: 'Book it', meta: { kind: 'text', trust: 'owner', thread_id: 'general' } })
+  await sdk.b.ctx.emit({ content: 'tick', meta: { kind: 'wake', trust: 'system' } })
+  const read = async (w: typeof sdk, mainSession: string) => {
+    const r = await runCall({ mainSession }, () => w.b.callTool('read_inbound', {}))
+    return JSON.parse(r.content[0]!.text!).messages
+  }
+  const had = await read(sdk, 'first')
+  await sdk.b.stop()
+  const same = await world('sdk', sdk.home)
+  expect(await read(same, 'first')).toEqual(had)
+  expect(questions(same.b)).toEqual([])
+  expect(await read(same, 'second')).toEqual([had[1]])
+  expect(await read(same, 'second')).toEqual([had[1]])
+  expect(questions(same.b)).toEqual([
+    `Talos restarted and can't tell if your agent got this: "Book it". If nothing happens, tell your agent again.`,
+  ])
+})
+
+it('a pane that ends while a message is on its way to it leaves the question to the owner', async () => {
+  const sdk = await world()
+  await sdk.b.ctx.emit({ content: 'Book it', meta: { kind: 'text', trust: 'owner', thread_id: 'general' } })
+  await sdk.b.stop()
+  const pane = await world('cli', sdk.home, false)
+  pane.b.setEmit(() => new Promise(() => {})) // the channel has it and the process dies before it answers
+  void pane.b.poll()
+  const rows = () => pane.b.ctx.store.db.query('SELECT was_claimed FROM main_inbound').all()
+  for (let i = 0; i < 100 && JSON.stringify(rows()) !== '[{"was_claimed":1}]'; i++) await Bun.sleep(5)
+  expect(rows()).toEqual([{ was_claimed: 1 }])
+  await pane.b.stop()
+  const next = await world('cli', sdk.home)
+  await next.b.poll()
+  expect(next.channels).toEqual([])
+  expect(questions(next.b)).toHaveLength(1)
+})
+
+it('the pane delivers Talos’s own notice a crashed SDK session had once more, marked, and a waiting message exactly once', async () => {
+  const sdk = await world()
+  const meta = { kind: 'wake', trust: 'system' }
   await sdk.b.ctx.emit({ content: 'claimed by SDK', meta })
   const [claimed] = (await sdk.batch()).messages
   expect(claimed.delivery_id).toBeTruthy()
@@ -240,7 +317,7 @@ it('the pane delivers a crashed SDK session’s claimed and waiting messages exa
 
 it('keeps the SDK batch claimed until the switch hold clears', async () => {
   const sdk = await world()
-  await sdk.b.ctx.emit({ content: 'pending', meta: { kind: 'text', trust: 'owner' } })
+  await sdk.b.ctx.emit({ content: 'pending', meta: { kind: 'wake', trust: 'system' } })
   const claimed = await sdk.batch()
   await sdk.b.stop()
   holdMainInbound(sdk.home, true)

@@ -24,16 +24,6 @@ const emptyJson = (raw: string) => {
   }
 }
 
-/** No thread is on the Raw feed: every one opens on Chat, picked or not. */
-const allChat = (raw: string) => {
-  try {
-    const v: unknown = JSON.parse(raw)
-    return typeof v !== 'object' || v === null || !Object.values(v).includes('raw')
-  } catch {
-    return true
-  }
-}
-
 const BIGGER_TEXT: readonly string[] = ['large', 'larger', 'largest']
 
 export const DEVICE_PREFS: readonly DevicePref[] = [
@@ -67,7 +57,6 @@ export const DEVICE_PREFS: readonly DevicePref[] = [
   { key: 'talos-chat-sounds', label: 'Chat sounds', isDefault: (r) => r !== 'on' },
   { key: 'talos.audio.speed', label: 'Audio speed', isDefault: (r) => !SPEEDS.some((x) => x === Number(r) && x !== 1) },
   { key: SEND_SHORTCUT_KEY, label: 'Send messages with', isDefault: (r) => !isSendShortcutChange(r) },
-  { key: 'talos.curtainView', label: 'Chat or Raw feed', isDefault: allChat },
   { key: 'talos.drive.phone_voice', label: 'Phone’s voice as a fallback', isDefault: (r) => r !== '0' },
   { key: 'talos.keymap.v1', label: 'Keyboard shortcuts', isDefault: emptyJson },
 ]

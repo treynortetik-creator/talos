@@ -127,4 +127,14 @@ struct StatusLineTests {
     #expect(!checks.unreachable)
   }
 
+  @Test func theMenuHasTheEntryThePageNamesInTheSameWords() throws {
+    let page = try String(contentsOf: ShellPaneReachTests.repo.appending(path: "apps/web/src/lib/hostWords.ts"), encoding: .utf8)
+    // the sentence: the first quoted text after the constant's name
+    let name = try #require(page.range(of: "export const MAC_APP_CONNECT ="))
+    let sentence = try #require(page[name.upperBound...].split(separator: "'", omittingEmptySubsequences: false).dropFirst().first)
+    #expect(sentence.contains(MacWords.connectThisMac) && sentence.contains(OnboardingCopy.menuSetUp))
+    #expect(StatusMenuModel.showsConnect(setupNeeded: false, notConnected: true, fix: .signIn), "another button above does not hide it")
+    #expect(!StatusMenuModel.showsConnect(setupNeeded: false, notConnected: true, fix: .connectMac), "never twice")
+    #expect(!StatusMenuModel.showsConnect(setupNeeded: true, notConnected: true, fix: .setUp), "before setup: Set up Talos…")
+  }
 }

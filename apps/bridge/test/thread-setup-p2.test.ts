@@ -523,7 +523,7 @@ describe('the lead starts with a working session on first start', () => {
     expect(r.isError, text(r)).toBeFalsy()
     expect(threadSessionMode(cfg(x), 'garden')).toBe('dedicated')
     expect(said(x)).toContain('Garden now has its own session (uses your Claude plan).')
-    expect(said(x)).toContain(`Garden now works in ${join(home, 'site', 'b')}.`)
+    expect(said(x)).toContain('Garden now works in the b folder')
     const sync = await x.relay.expectFrame(
       'config.sync',
       (f) =>

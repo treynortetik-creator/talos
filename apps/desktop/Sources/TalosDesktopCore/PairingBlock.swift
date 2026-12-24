@@ -10,12 +10,19 @@ public enum PairingBlock {
     case starting
     /// Not started, stopped, blocked or stopping; `reason` is the supervisor's own plain sentence when it has one.
     case notRunning(reason: String?)
+    /// Not up, and Claude isn't signed in on this Mac.
+    case claudeSignedOut
+
+    /// Claude not being signed in is why an agent isn't up, so it is what gets said, never "starting" or "not running". A running
+    /// agent is never blocked.
+    public func behindSignIn(_ signedOut: Bool) -> AgentState { signedOut && self != .running ? .claudeSignedOut : self }
   }
 
   public enum Decision: Equatable, Sendable {
     case proceed
     case starting
     case notRunning(reason: String?)
+    case claudeSignedOut
   }
 
   /// nil state: the caller cannot tell (no supervisor to ask), which never blocks.
@@ -24,6 +31,7 @@ public enum PairingBlock {
     case nil, .running?: return .proceed
     case .starting?: return .starting
     case .notRunning(let r)?: return .notRunning(reason: r)
+    case .claudeSignedOut?: return .claudeSignedOut
     }
   }
 
@@ -35,7 +43,7 @@ public enum PairingBlock {
     var waited: TimeInterval = 0
     var last = poll()
     while waited < bound {
-      if last == .running { return last }
+      if last == .running || last == .claudeSignedOut { return last }
       if case .notRunning(let r) = last, r != nil { return last }
       sleep(interval)
       waited += interval
@@ -51,6 +59,7 @@ public enum PairingBlock {
     case .starting: return (SignInHelp.startingTitle, SignInHelp.startingBody)
     case .notRunning(let reason):
       return (SignInHelp.noAgentTitle, [reason, SignInHelp.noAgentBody].compactMap { $0 }.joined(separator: " "))
+    case .claudeSignedOut: return (SignInHelp.signedOutTitle, SignInHelp.signedOutBody)
     }
   }
 }

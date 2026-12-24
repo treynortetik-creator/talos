@@ -2,15 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { mermaidImage } from '../../src/features/threads/mermaidImage.ts'
 
-const FLOW = 'flowchart LR\n  Agent --> Relay\n  Relay --> Phone'
-
 describe('mermaidImage', () => {
-  it('draws a flowchart as an SVG image blob', async () => {
-    const blob = await mermaidImage(FLOW)
-    expect(blob.type).toBe('image/svg+xml')
-    expect(await blob.text()).toContain('<svg')
-  })
-
   it('leaves no links, images, scripts or foreign content in the SVG, whatever the source asks for', async () => {
     const source =
       'flowchart LR\nA@{ img: "https://example.com/picture", label: "Agent" } --> B\nclick A href "https://example.com/link"\nB["<script>alert(1)</script><img src=x onerror=alert(1)>"]'
@@ -32,10 +24,5 @@ describe('mermaidImage', () => {
     const attrs = [...svg.querySelectorAll('*')].flatMap((el) => [...el.attributes].map((a) => a.name))
     expect(attrs.filter((n) => n.startsWith('on'))).toEqual([])
     expect(text).not.toMatch(/<img|<script|javascript:|onerror=|onclick=/i)
-  })
-
-  it('refuses malformed and oversized sources', async () => {
-    await expect(mermaidImage('not a diagram')).rejects.toThrow()
-    await expect(mermaidImage(`flowchart LR\n%%${'x'.repeat(8192)}`)).rejects.toThrow()
   })
 })

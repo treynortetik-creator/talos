@@ -18,13 +18,26 @@ let scrolled = false
 /** The framed page (an app card) under the mouse. */
 let frame: HTMLIFrameElement | null = null
 
+/** When the owner's own input last scrolled up or down. A click, or a wide table pushed sideways, is no such input. */
+let scrolledAt = Number.NEGATIVE_INFINITY
+export const ownerScrolledAt = (): number => scrolledAt
+/** Counts the places the owner asked for (Jump, a send, a turn or a card picked): what moved the thread for them before is over. */
+let places = 0
+export const placesAsked = (): number => places
+
+const touched = (): void => {
+  last = performance.now()
+}
+
 /** App code that scrolls the thread for the owner says so just before it does. */
 export const markOwnerScroll = (): void => {
-  last = performance.now()
+  touched()
+  places++
 }
 
 /** The owner asked for the end (opened a thread, sent, tapped Jump): what they did before says nothing about leaving it. */
 export const clearOwnerScroll = (): void => {
+  places++
   last = Number.NEGATIVE_INFINITY
   pressed = false
 }
@@ -51,8 +64,11 @@ const inTextBox = (e: Event): Element | null => (e.target instanceof Element ? e
 export function watchOwnerScroll(scroller: HTMLElement): () => void {
   // Page Up and Home scroll the thread from the message box too (timelineScroll.tsx); any other key there is typing.
   const key = (e: KeyboardEvent) => {
-    if (SCROLL_KEYS.has(e.key)) scrolled = true
-    if (!inTextBox(e) || e.key === 'PageUp' || e.key === 'Home') markOwnerScroll()
+    if (SCROLL_KEYS.has(e.key)) {
+      scrolled = true
+      if (!inTextBox(e) || !e.key.startsWith('Arrow')) scrolledAt = performance.now()
+    }
+    if (!inTextBox(e) || e.key === 'PageUp' || e.key === 'Home') touched()
   }
   // A press on a text box outside the thread only puts the caret there.
   const elsewhere = (e: Event) => {
@@ -60,17 +76,21 @@ export function watchOwnerScroll(scroller: HTMLElement): () => void {
     return box !== null && !scroller.contains(box)
   }
   const pointing = (e: Event) => {
-    if (!elsewhere(e)) markOwnerScroll()
+    if (!elsewhere(e)) touched()
+  }
+  const scrolling = (e?: Event) => {
+    scrolled = true
+    if (!(e instanceof WheelEvent) || Math.abs(e.deltaY) >= Math.abs(e.deltaX)) scrolledAt = performance.now()
   }
   // A held mouse button (the scroll bar, a text selection) scrolls for as long as it is down, also outside the thread.
   const down = (e: PointerEvent) => {
     if (elsewhere(e)) return
     pressed = true
-    if (e.target === scroller) scrolled = true // its scroll bar, which makes no click
-    markOwnerScroll()
+    if (e.target === scroller) scrolling() // its scroll bar, which makes no click
+    touched()
   }
   const up = () => {
-    if (pressed) markOwnerScroll()
+    if (pressed) touched()
     pressed = false
   }
   // The release of a scroll bar is not always reported; a move with no button down says it happened.
@@ -82,14 +102,11 @@ export function watchOwnerScroll(scroller: HTMLElement): () => void {
   }
   // The browser scrolls a control into view when it takes focus.
   const focus = (e: FocusEvent) => {
-    if (e.target !== scroller && e.target instanceof Node && scroller.contains(e.target)) markOwnerScroll()
+    if (e.target !== scroller && e.target instanceof Node && scroller.contains(e.target)) touched()
   }
   const off = new AbortController()
   const on = { capture: true, passive: true, signal: off.signal }
   document.addEventListener('keydown', key, on)
-  const scrolling = () => {
-    scrolled = true
-  }
   const clicked = () => {
     scrolled = false
   }

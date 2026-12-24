@@ -9,8 +9,9 @@ for the Claude Code command line: a folder on your Mac that turns the CLI into s
 while you are typing.
 
 - **It works between conversations.** Chronos scheduled jobs (a weekday morning brief, a weekly wiki check) run
-  headless and report to the Talos app or a macOS banner. The jobs ship switched off (you enable them) and
-  **restricted**: Claude Code starts them with a short tool list, so they cannot send, post or delete even if told
+  headless and report to the Talos app or a macOS banner. Two small weekly jobs, the wiki check
+  and a local snapshot of your notes, are on from the start and don't use Claude. The jobs that use Claude are off until you
+  turn them on, and **restricted**: Claude Code starts them with a short tool list, so they cannot send, post or delete even if told
   to ([details](#scheduled-jobs-are-restricted-by-default)). You can message it from your phone through the Talos app.
 - **It carries its context across restarts and compaction.** A SessionStart hook re-injects the handoff, the state
   file and today's log every time the session starts, resumes, clears, forks *or the context compacts*.
@@ -20,8 +21,8 @@ while you are typing.
   that are never right, ask before the ones you list (deploys, publishing, sending as you), and remind it when a claim
   names no evidence. It learns from being corrected.
 - **It is optional all the way down (new in 1.2).** A nightly memory-consolidation job, quiet check-ins, a hands-free
-  audio mode, a reranker, a phone setup guide and a list of *suggested* local models (voice, transcripts, search) all ship
-  switched off or uninstalled. Nothing needs a model you did not choose to install.
+  audio mode, a phone setup guide and a list of *suggested* local models (voice, transcripts) all ship
+  switched off or uninstalled. The exception: `./install.sh` in the repository root also downloads the search models for a new agent, about 800 to 950 MB in all (`--no-memory-search` skips them).
 
 Setup is: clone, `./install.sh`, open the agent folder in Claude Code, say **`Read BOOTSTRAP.md and set me up.`**
 It interviews you and builds its own config.
@@ -117,8 +118,8 @@ Chronos ran the morning brief at 07:03; one fact was filed back. STATE.md says t
 If a job fails, you get a short failure message instead, and the Chronos dashboard (above) shows the red dot.
 The shipped jobs read, summarise and write notes, and **they are not able to do more**: Chronos starts each one with
 a short tool list (read and search inside the agent folder, edits only in `memory/briefs/` and `wiki/` for the
-brief, and exactly the scripts the job runs), so a send, a post, a delete or a web fetch is refused by Claude
-Code's permission system, not merely discouraged in a prompt. What is enforced and what is only instructed is
+brief, and exactly the scripts the job runs), so a send, a post, deleting a file or a web fetch is refused by Claude
+Code's permission system, not merely discouraged in a prompt. The brief can change your wiki notes, and so can also spoil one. What is enforced and what is only instructed is
 spelled out in [Scheduled jobs are restricted by default](#scheduled-jobs-are-restricted-by-default). If you
 give a job more (mail or chat tools for the brief), it can only do what you added.
 
@@ -142,9 +143,9 @@ search). Everything in the folder:
 | [`APPLE-NOTES.md`](APPLE-NOTES.md) | optional macOS source: mines the notes you take yourself, behind a three-step privacy gate |
 | [`MORNING-BRIEF.md`](MORNING-BRIEF.md) | optional weekday brief (a Chronos job) that also keeps the wiki fed |
 | `hooks/session-start.py` | **the continuity layer, the most important file here** |
-| `hooks/pre-tool-guard.py` | refuses five shell moves that are never right here (any command that names a `.env` file, recursive deletes, sweeping git adds, force pushes, curl-into-shell) |
+| `hooks/pre-tool-guard.py` | refuses five shell moves that are never right here (any command that names a `.env` file, recursive deletes, sweeping git adds, force pushes, curl-into-shell), and any write into the Mac app's own folders |
 | `hooks/claim-gate.py`, `append-only-guard.py`, `timeline-guard.py`, `agent-log.py`, `channel-debt.py`, `hands-free.py`, `check-vault.py`, `statusline.py` | the enforcement layer: an evidence reminder for unsupported-looking claims, protect logs from truncation, record sub-agent runs, make "reply on the channel" a mechanism, a status line (see [Hooks](#hooks-and-what-they-enforce)) |
-| `hooks/action-rules.py`, `hooks/action-rules.yaml` | a "never / ask first / allow" table read before every tool call; starter rules for deploys, publishing, force-pushes and sending as you |
+| `hooks/action-rules.py`, `hooks/action-rules.yaml` | a "never / ask first / allow" table read before commands, file writes and connector calls (not before reading or web pages); starter rules for deploys, publishing, force-pushes and sending as you |
 | `hooks/memory-reflex.py`, `scripts/wiki-gazetteer.py` | names in your message are looked up in your own wiki and the matching notes are pointed at before the agent answers |
 | `hooks/compaction-guard.py`, `hooks/bsd-sed-guard.py` | carry recent corrections across a compaction; stop the GNU `sed -i` that breaks on a Mac |
 | `scripts/recall.py`, `scripts/memory/` | hybrid memory search: grep always, semantic search opt-in, optional `--rerank` ([`setup/memory-search.md`](setup/memory-search.md)) |
@@ -153,14 +154,14 @@ search). Everything in the folder:
 | [`setup/dream-cycle.md`](setup/dream-cycle.md), [`setup/quiet-checkins.md`](setup/quiet-checkins.md) | the nightly consolidation job and the silent-unless-it-matters check-ins (both off until you enable them) |
 | `.claude/skills/talos-hands-free/`, `.claude/skills/talos-go-public/`, `scripts/go-public.sh` | audio replies with the full text while you cannot look; the gate before a repository goes public |
 | `templates/rules-ledger.md.tmpl`, `scripts/claude-md-lint.sh` | the reasons behind each config rule, and the ceiling that keeps the config short |
-| `install.sh`, `uninstall.sh` | install the kit and Chronos; remove what they added |
-| `jobs/`, `notify/` | ten Chronos job definitions (five Claude jobs with a restricted tool list, prompt and locked guard each; five plain commands) and Talos app / macOS delivery wrappers |
+| `install.sh`, `uninstall.sh` | install the kit and Chronos; remove the jobs and Talos's own settings (Chronos, the program files and the search models stay unless you ask, see [`UNINSTALL.md`](UNINSTALL.md)) |
+| `jobs/`, `notify/` | ten Chronos job definitions (three Claude jobs with a restricted tool list, prompt and locked guard each; seven plain commands, which use none of your Claude plan) and Talos app / macOS delivery wrappers |
 | `templates/` | config and memory scaffolding, filled in during setup |
 | `wiki/` | your knowledge base, with three worked examples |
 | `scripts/` | linter, verifier, upgrade tool, deep-dive selector, quote checker, self-tests |
 | `.claude/agents/`, `.claude/skills/` | sub-agents (bulk work, adversarial review, a pre-ship QA gate that defaults to BLOCKED) and skills (memory recall, meeting prep, transcript ingest, a five-seat decision council) |
 | `optional/` | a skill and a private personal vault, installed only if you ask |
-| [`UPGRADE.md`](UPGRADE.md), [`UNINSTALL.md`](UNINSTALL.md) | take a new version without losing what the agent learned; remove everything in order |
+| [`UPGRADE.md`](UPGRADE.md), [`UNINSTALL.md`](UNINSTALL.md) | take a new version without losing what the agent learned; what to remove, in order |
 
 ## The idea, in one page
 
@@ -222,12 +223,12 @@ It builds one shared Python 3.10+ venv (about 160 MB), downloads a local embeddi
 for `small`), and indexes your notes into `<agent folder>/.index/`. Nothing leaves your machine, a private
 `personal/` vault is never indexed, and if no suitable Python exists everything keeps working with grep.
 
-**A stock Mac has only Python 3.9, so you need one more tool first.** Recommended: `brew install uv` (no Homebrew:
-`curl -LsSf https://astral.sh/uv/install.sh | sh`, then open a new terminal). `uv` brings its own Python and touches
-nothing on your system. Alternative: `brew install python@3.12`. Then run `bash scripts/memory/setup.sh` (or
+**A stock Mac has only Python 3.9, so on a Mac the setup fetches `uv` itself** (a pinned download, checked, in Talos's own folder). `uv` brings
+its own Python and touches nothing on your system. If that download is blocked, or on Linux: `brew install uv` (no Homebrew:
+`curl -LsSf https://astral.sh/uv/install.sh | sh`, then open a new terminal), or `brew install python@3.12`. Then run `bash scripts/memory/setup.sh` (or
 re-run the installer with the flag). If you skip this the install still succeeds and prints the same command.
 
-The index refreshes at session start, in the morning brief and from a Chronos job (a plain command, so it spends
+The index refreshes in the morning brief and once a day from a Chronos job, not at session start (a plain command, so it spends
 none of your Claude usage). `recall.py` says on its first line whether
 the semantic arm ran, and tells "search is degraded" apart from "nothing is recorded". Details, costs and the
 single-writer rule: [`setup/memory-search.md`](setup/memory-search.md).
@@ -249,8 +250,8 @@ Room); the continuity hook, the pre-tool guard and the status line are turned of
 
 | Hook | Event | What it does |
 |---|---|---|
-| `session-start.py` | SessionStart | re-injects handoff, state and today's log (reading only files that resolve inside the agent folder with no symlink on the way; plus, as the one exception, the app's `config.json` for the IDENTITY block, opened non-blocking, no symlink, regular file up to 1 MB); nudges for lint, ledger and commit; warns when `STATE.md` passes 30,000 characters; starts a detached index refresh when memory search is installed and the index is over 6 hours old |
-| `pre-tool-guard.py` | PreToolUse (Bash) | refuses five dangerous shell moves |
+| `session-start.py` | SessionStart | re-injects handoff, state and today's log (reading only files that resolve inside the agent folder with no symlink on the way; plus, as the one exception, the app's `config.json` for the IDENTITY block, opened non-blocking, no symlink, regular file up to 1 MB); nudges for lint, ledger and commit; warns when `STATE.md` passes 30,000 characters; starts an index refresh only when the index script lies inside the agent folder, which it does not on a current install |
+| `pre-tool-guard.py` | PreToolUse (Bash, file writes) | refuses five dangerous shell moves, `pip` into Talos's own Python, and any write into the Mac app's own folders |
 | `append-only-guard.py` | PreToolUse (Write) | asks before a whole-file write shrinks a daily log, `wiki/_changelog.md`, `memory/decisions-ledger.md` or `memory/agent-log.md` below 90% (files of 500 bytes or more) |
 | `timeline-guard.py` | PreToolUse (Write, Edit, MultiEdit) | refuses a write that puts a malformed entry below a wiki note's `<!-- TIMELINE:APPEND-ONLY -->` separator (a wrapped entry, a Related or open-question bullet, prose, a bad author or confidence, an out-of-order date), quoting the line and the one-line format; judges only the new lines, uses the lint's own rules |
 | `claim-gate.py` | Stop, UserPromptSubmit | an **evidence-hygiene reminder, not a truth checker**: it notices an absolute-sounding claim ("there is no X", "it is broken") that names nothing a reader could check, and reminds the agent on the *next* turn to prove it or soften it. It never looks at whether the claim is true, and a claim that cites a path passes whether or not the path is real (a Stop hook cannot unsay what is on screen, so it never blocks) |
@@ -263,7 +264,7 @@ Room); the continuity hook, the pre-tool guard and the status line are turned of
 | `memory-reflex.py` | UserPromptSubmit | a name in your message that matches exactly one note in your wiki (title, `aliases:` or an unambiguous surname) gets up to three pointers injected before the agent answers. No model, no search, under 150 ms, never hard-coded names; a name that matches two notes gets nothing. After those exact forms, and ranked last, a person can also be found by initial and surname (`R. Harlow`), reversed (`Harlow, Robin`), or with a one-letter typo in a surname of five letters or more when the first name matches; an ambiguous form still gets nothing. Each pointer shows the note's date (`updated:`, else `created:`, else undated), and a title or description is cleaned first (hidden characters removed, fake control tags defused, an order-like line flagged). A note is pointed at once per session until a compaction or a clear (a SessionStart entry for those two sources runs `memory-reflex.py reset`), after which it can be offered again. Only your own words are looked up (a plain prompt or a channel message whose trust is exactly `owner`; outside text such as an email, a web page or a peer's message gets nothing), and the pointers arrive inside a data block marked as your note, reference only |
 | `compaction-guard.py` | PreCompact | writes the corrections logged in `.learnings/LEARNINGS.md` (and a root `LEARNINGS.md`) over the last three days (a `## date` section, or a one-line bullet that starts with a date), this project's own auto memories of `type: feedback` changed in that time (text cleaned like a recalled note; nothing from another project), and, when the size cap cuts entries, a line saying how many older ones were left out; plus an open hands-free window and an owed reply to the state folder; `session-start.py` hands them back in the same block as the digest after a compaction. A thread session of the Talos app does nothing here only when its supervisor registered `thread-state.py` for it (`TALOS_APP_THREAD_STATE=1`): then `thread-state.py` keeps that thread's own carry. |
 | `notification-relay.py` | Notification (`elicitation_dialog`) | tells the Talos bridge that the session asked you something at its terminal (an MCP elicitation dialog, which has no card); the bridge posts one fixed line with an Open terminal button, at most one per ten minutes. Claude Code's idle prompt is not told (it fires after every answered turn). Sends only the kind and who it is, never the notification's text; does nothing without the Talos app and never blocks (four seconds at most). Kill switch: `notification-relay.off` in the hook state folder, or `TALOS_NOTIFICATION_RELAY_OFF=1` |
-| `thread-state.py` | SessionStart, PreCompact (a thread session of the Talos app only, and only when the app's supervisor registers it in that session's own settings, not in the agent folder's: the Linux supervisor and the Mac app's own supervisor both do; a Talos distro does not yet) | puts the thread's own live state file, `threads/<id>.state.md` in the agent folder, back in front of that thread's session at start, resume, clear, fork and after a compaction (with the thread's own carry of recent corrections, kept in the state folder per thread), and the thread keeps the file current. Main and every other session get nothing from it. The file is read only if no link is on its path, and is cut at 9,000 characters, or sooner: everything the hook prints (header, notices, the wrapper, the carry, the state) shares one cap of 9,500 characters, under Claude Code's 10,000-character hook limit. The state comes first and keeps what the cap leaves (a state under 8,000 characters always fits whole); the carry is trimmed to fit with a `(cut here: N more characters in <file>)` line. Kill switch: `thread-state.off` |
+| `thread-state.py` | SessionStart, PreCompact (a thread session of the Talos app only, and only when the app's supervisor registers it in that session's own settings, not in the agent folder's: the Linux supervisor and the Mac app's own supervisor both do; a Talos distro does not yet) | puts the thread's own live state file, `threads/<id>.state.md` in the agent folder, back in front of that thread's session at start, resume, clear, fork and after a compaction (with the thread's own carry of recent corrections, kept in the state folder per thread), and the thread keeps the file current. Main and every other session get nothing from it. The file is read only if no link is on its path, and is cut at 9,000 characters, or sooner: everything the hook prints (header, notices, the wrapper, the carry, the state) shares one cap of 9,500 characters, under Claude Code's 10,000-character hook limit. The state comes first and keeps what the cap leaves (a state under 8,000 characters fits whole, unless it is full of emoji (each counts as two)); the carry is trimmed to fit with a `(cut here: N more characters in <file>)` line. Kill switch: `thread-state.off` |
 | `bsd-sed-guard.py` | PreToolUse (Bash) | refuses the GNU form `sed -i 's/a/b/' file`, which on macOS treats the script as a backup suffix; stands down if your `sed` is not Apple's |
 | `statusline.py` | status line (set at project level, so it applies when you work in the agent folder; delete the `statusLine` block in `.claude/settings.json` to use your own) | `Opus \| ██░░░░░░░░ 23% \| 7d: 12% \| handoff: 3h` (no jq needed) |
 
@@ -274,7 +275,7 @@ folder. A release is built once, read-only, outside the agent: `~/.local/share/t
 symlink to one of them and a `.claude-plugin/marketplace.json` whose one plugin has the source `./current/talos-kit`. Your agent's
 `.claude/settings.json` names that folder as a local marketplace (`extraKnownMarketplaces`) and enables `talos@talos-local`, so a bare
 `claude` in the folder loads the plugin's skills and agents. The hooks, the guards above all, are NOT registered by the plugin: they stay in
-`.claude/settings.json` as fixed text that never changes per release, and reach the code through the `hooks/` link. Claude Code loads such a plugin in place, so swapping `current` moves every agent at the next
+`.claude/settings.json`, where an update can replace, add or remove entries (yours and ones you edited are kept), and reach the code through the `hooks/` link. Claude Code loads such a plugin in place, so swapping `current` moves every agent at the next
 session start. What cannot move stays a copied file: `CLAUDE.md`, `permissions` and `statusLine` in settings, `.claude/rules/talos-defaults.md`,
 `memory/`, `wiki/`, `.learnings/`. In the agent folder `hooks/` and `scripts/` are links into `current/talos-kit/` (so every path
 in your `CLAUDE.md` still works); your own hooks go in `custom/hooks/`.
@@ -283,9 +284,12 @@ Hooks and scripts find the agent from `CLAUDE_PROJECT_DIR` (hooks) or from where
 folder the release sits in; the code a hook runs always comes from its own release. `.talos-version` holds `version=` and
 `migration=<last id>`. An agent from before the plugin moves with `talos-migrate up` (from `bin/` of the plugin, or `scripts/talos-migrate.py`):
 each `migrations/<UTC yyyymmddHHMM>-<slug>.sh` has `up()` and `down()` (or `# down: none (<reason>)`), is idempotent, and may touch
-anything outside the zone only with a `.bak` next to it and a printed line; `memory/`, `wiki/` and `.learnings/` never. The first one,
+anything outside the zone only with a `.bak` next to it and a printed line; `memory/`, `wiki/` and `.learnings/` never. `talos-migrate up` moves the
+layout only: run `talos update` after it, which brings this release's hooks and files. The first one,
 `plugin-move`, is reversible: `talos-migrate down` puts settings.json, hooks/ and scripts/ back byte for byte. `scripts/test-plugin.sh`
 proves all of this, against the real `claude` when it is installed.
+
+The move stops before it changes anything, and names the hook, when one of your own files in hooks/ or scripts/ might stop working after it.
 
 Why the guards are in settings.json and not in the plugin: a plugin that only a project's settings enable is skipped in a folder nobody ever
 trusted (a scheduled `claude -p`, which is how Chronos runs, logs "Skipping orphaned enabledPlugins entry" and registers 0 hooks), and a
@@ -300,12 +304,12 @@ absent and a fresh install repairs it. An agent already on the plugin layout is 
 
 ### Updating, rolling back, restoring a file
 
-Run these in Terminal, in the agent folder (or with `--agent <folder>`). They refuse without a terminal and inside a Claude Code session, and
-the guard hook denies an agent these commands and any write to the kit's vendor folder. **That is a speed bump, not a lock.** The agent runs
-as you, so a determined one could fake a terminal, clear the variable, or write to the release folder or its own hooks directly; no text rule
-stops that. What stands behind the bump: every bundle must carry a signature the installed release trusts, and **every session start checks
-that the live release's files still match the content hash recorded when it was built** and, when they do not, puts a RELEASE INTEGRITY
-WARNING at the top of the session so the agent tells you in the thread.
+Run these in Terminal, in the agent folder (or with `--agent <folder>`). Your agent can run them too, and is meant to only when
+you ask: nothing in the kit stops it. Without a terminal it can't choose another kit folder, and trusting a new signing key needs you, in Terminal. The agent can also
+change the folder Talos runs from, unless you turned on the app's optional guards, and a determined one gets past those. What stands behind this: every
+bundle must carry a signature the installed release trusts, and every session start compares the live release's files with the content hash recorded when it
+was built. When they differ, a RELEASE INTEGRITY WARNING goes at the top of the session so the agent tells you in the thread. That catches a change made by
+accident or carelessly. Someone who does it on purpose can switch the warning off.
 
 - `talos update --dry-run` shows the new version, its release notes, the pending migrations and the hook changes, and changes nothing.
   `talos update` does it: it fetches `latest.json` and the signed bundle from the update source (`--source`, `TALOS_UPDATE_SOURCE`, or
@@ -335,6 +339,8 @@ WARNING at the top of the session so the agent tells you in the thread.
   anything runs), puts the hook list and the Talos files back, swaps `current` and asks for a restart.
 - `talos restore <file>`: a Talos file comes from the current release, `.mcp.json` and the settings from the Talos app's last-good store, anything
   else from git (`git restore --source=HEAD`, or `--source <commit>`); what it replaces is kept as `<file>.bak-restore-<time>`.
+  For `.mcp.json` and the settings, a file that is the same as a saved copy goes back to an earlier one; with none earlier, it says that
+  nothing was restored. To pick a saved copy yourself, use `talos restore-last-good --list`; `--source` is refused for these files.
 - The app checkout's own pull and rollback are `talos update app` and `talos rollback app`. `talos update --app-repo <checkout> --app-ref
   <ref>` first merges `<ref>` into your app branch in a side worktree; a conflict names the files and stops before anything is swapped.
 - **Several agents on one Mac, one `current`:** `talos rollback --agent A` while another agent (one the Talos app has saved a setup for) is on a
@@ -437,8 +443,8 @@ refuses to start if the sandbox cannot run, package caches live in the lead's `.
 `git` over SSH, `gh`, tmux suites, `xcodebuild` and `ci-local.sh` do not work inside it (push over https). A re-run keeps the
 folder's profile; `--sandbox` or `--light` changes it. A path with `* ? [ ] { }` in it is refused at init (Claude Code reads it
 as a glob). `Monitor`, `Tmux`, `PowerShell`, `ListAgents` and `RemoteTrigger` are denied in both, the browser and computer-use
-servers are never open, and a lead can run only `talos-app commands`, `lead check`, `codex check` and the hook entries (every other command is
-refused to it). In the bridge, a lead's `read_thread` and `list_threads` see its own thread only, and
+servers are never open, and a lead can run only `talos-app commands`, `lead check`, `codex check`, `status`, `doctor`, `logs` (its own lines), `facts` and the hook entries, plus the few
+commands an agent may run unless settings are locked. In the bridge, a lead's `read_thread` and `list_threads` see its own thread only, and
 `attach` sends a file from its own inbox but refuses files from the Talos folder and from other threads' inboxes. A lead's search is not held to its own thread (no agent tool searches history).
 
 **Choose its MCP servers.** Name the servers a lead may use: `talos-app lead init trip --folder ... --mcp github,slack` (or edit
@@ -466,7 +472,7 @@ can read outside the roots. Run `talos-app lead check` after a Claude Code updat
 
 ## Chronos: how scheduling fits
 
-Chronos is a durable scheduler for Claude Code on macOS: launchd wakes it every five minutes, and any job
+Chronos is a durable scheduler for Claude Code on macOS and Linux: launchd (on Linux a systemd timer) wakes it every five minutes, and any job
 that is due runs headless through `claude -p`, exactly once, even if the laptop was asleep at the fire time.
 A small local web UI (<http://127.0.0.1:4747/>) lets you see, edit, run and pause jobs.
 
@@ -492,7 +498,7 @@ launchd (every 5 min) -> Chronos tick -> claim the job -> claude -p in Chronos's
    **on** (plain commands, no Claude usage; `--with-memory-search` also turns on `talos-memory-index`); every Claude job is
    **off**, each with a `prompt.md` and a locked `guard.md` (the index job, the wiki check, the snapshot and the four
    check-ins are plain commands), with your agent folder's path filled in. Existing jobs and any
-   prompt you edited are never overwritten;
+   prompt you edited are never overwritten. On Linux the jobs that use Claude are not registered yet (only with full access); the plain commands are;
 4. registers Chronos's SessionStart hook in the agent's `.claude/settings.json`, so your next interactive
    session is told which jobs ran (`--no-session-hook` to skip);
 5. with `--notify macos` or `--notify talos`, installs a delivery wrapper (below).
@@ -563,7 +569,7 @@ restricted run does not auto-load `CLAUDE.md`, see the security section). The in
 (`--set-chronos-workspace` fixes it). Running a second agent needs a second Chronos config until Chronos grows a
 per-job workspace.
 
-**Without Chronos.** It comes with every Mac install now; `kit/install.sh --no-chronos` leaves it out, and `./uninstall.sh` removes it later. You lose scheduled jobs
+**Without Chronos.** It comes with every Mac install now; `kit/install.sh --no-chronos` leaves it out, and `./uninstall.sh --remove-chronos` removes it later. You lose scheduled jobs
 and nothing else; the continuity hook, the wiki, the interview and the scripts do not depend on it. Talos adds
 no launchd agent of its own (Chronos's two are `io.github.chronos.tick` and `io.github.chronos.ui`).
 
@@ -576,11 +582,11 @@ Read this before you connect Talos to your mail, chat or calendar.
 - **`hooks/session-start.py` (continuity).** Re-injects your handoff, state and today's log at every session
   boundary (not into a thread session whose app registered `thread-state.py` for it, with `TALOS_APP_THREAD_STATE=1`: that session gets its own state file instead), inside a marked block that tells the model the contents are *data, not instructions*. It rewrites
   `===` inside file text so a file cannot forge the block's closing marker; it refuses to run if its folder
-  is not the project folder (the root comes from the file's own location, never from an environment
-  variable); every path it reads, executes or writes must resolve inside the agent folder **with no symlink at any
+  is not the project folder (the root comes from `CLAUDE_PROJECT_DIR`, which Claude Code sets, else from the file's
+  own location); every path of yours that it reads or writes must resolve inside the agent folder **with no symlink at any
   step below it** (a symlinked `memory/`, `wiki/` or `scripts/` is refused, not just a symlinked file: that was a
-  bug in 1.1.1, fixed in 1.1.2); the one read outside the folder is the Talos
-  app's `config.json` (for the IDENTITY block), opened non-blocking and without following a symlink, accepted only if it is a
+  bug in 1.1.1, fixed in 1.1.2); outside the folder it reads files of Talos's own (its release, the list of trusted signers, its notes in the
+  state folder) and the Talos app's `config.json` (for the IDENTITY block), opened non-blocking and without following a symlink, accepted only if it is a
   regular file of at most 1 MB, never written, with each value flattened to one line and stripped of control, zero-width,
   heading, fence and `===` characters; it is budgeted so it cannot flood the context; and any internal error produces
   valid, empty output rather than a broken session.
@@ -595,7 +601,7 @@ Read this before you connect Talos to your mail, chat or calendar.
   exits 2.
 - **`hooks/pre-tool-guard.py` (a tripwire).** Refuses five shell moves before they run: reading or copying a
   `.env`, recursive deletes, sweeping `git add` (`-A`, `.`, `--all`), force-push / `reset --hard` / `clean -f`,
-  and piping a download into a shell. A refusal comes back to the agent with the reason.
+  and piping a download into a shell. It also refuses writes into the Mac app's own folders, by the file tools too, and `pip` into Talos's own Python. A refusal comes back to the agent with the reason.
 - **`hooks/action-rules.py` (a table, not a sandbox).** Looks every Bash call, file write and connector call up in a
   never / ask / allow table (`hooks/action-rules.yaml` plus your own `~/.config/talos/action-rules.yaml`, read first).
   `never` is refused; `ask` shows Claude Code's permission prompt, and is refused when no one is there. It only knows the
@@ -604,7 +610,7 @@ Read this before you connect Talos to your mail, chat or calendar.
   only his tap approves, for that one call, and the approval lives in the bridge, not in a file. The starter rules for
   deploys, pushes to main, releases and connector sends carry a kind: a kind he always allows in Talos goes through with a quiet line in the thread
   (the bridge decides the kind from its own copy of the starter rules, never from your rules file). Without the Talos app it is honour-system, which is why the live path is the native prompt, not the approval file.
-- **Fail-closed when unattended.** The four safety guards allow on an internal error in a live session (a broken
+- **Fail-closed when unattended.** The five safety guards allow on an internal error in a live session (a broken
   guard must never wedge a conversation) but **block** in a headless scheduled run, where nobody would notice the
   guard had stopped guarding. The settings template wraps each guard the same way, so a deleted script, a missing
   `python3` or a crash blocks an unattended run too.
@@ -641,7 +647,7 @@ misled within that bound (for example, a note filed into the wiki that says some
 
 Nobody is at the keyboard during a headless run, so `claude -p` cannot ask. Chronos's default for a scheduled job
 is `--dangerously-skip-permissions`: the job can do anything your account can, and a prompt that says "never send
-anything" is only a request. **Since Talos 1.1.2 the Claude jobs do not run that way (five as of 1.2).** They are registered
+anything" is only a request. **Since Talos 1.1.2 the Claude jobs do not run that way (three of the ten shipped jobs use Claude).** They are registered
 `"restricted": true` with a tool list, and Chronos 0.2.2 starts them with `--permission-mode=default`, that list as
 `--allowedTools`, the matching `--tools`, `--strict-mcp-config`, **`--setting-sources=`** and deny rules for `.env`, `~/.ssh`, `~/.aws`, `~/.config`,
 `~/.gnupg` and other credential folders. Anything not on the list is **refused** (no one to prompt), and the run says so.
@@ -649,8 +655,8 @@ anything" is only a request. **Since Talos 1.1.2 the Claude jobs do not run that
 folder's `.claude/settings.json` and `settings.local.json` (where an "always allow" click is stored) on top of the job's
 list, so a saved `Bash(curl:*)` or a whole-MCP-server allow would widen a "restricted" job. A restricted run reads none of
 those files. What Chronos passes back in through `--settings` is exactly: the agent folder's `hooks`, `autoMemoryEnabled`,
-`permissions.deny` merged from your user, project and local files (a deny can only narrow), and your own `apiKeyHelper`. No
-allow rule, no `env`, no plugin or MCP setting. Because **a hook can answer "allow"**, the files that define hooks are
+`permissions.deny` merged from your user, project and local files (a deny can only narrow), your own `apiKeyHelper`, and "off" for two chat plugins. No
+allow rule, no `env`, no MCP setting. Because **a hook can answer "allow"**, the files that define hooks are
 write-protected in restricted runs: `Edit` (which covers Write) is denied on the agent folder's `.claude/`, `.git/`,
 `.mcp.json` and `hooks/`, so a job cannot rewrite a hook file or plant an approval there. Hooks also run scripts from
 `scripts/`, which is not write-protected: the shipped jobs cannot edit it, but if you give a job broad Edit on the whole
@@ -675,7 +681,7 @@ that crashed blocked the run):
 | `talos-dream-cycle` | read and search inside the agent folder; edit and create files only under `memory/dream/` (never `wiki/`: the apply script, not the model, adds at most 15 `## Related` links); run exactly `date` and the five `scripts/dream/*.py` steps with no arguments |
 | `talos-memory-index`, `talos-watch-*` | plain command jobs: each runs one fixed script, no Claude, nothing to restrict (the check-ins send one short message through your own notify command, and only when a bar is crossed) |
 
-For all five Claude jobs: no `WebFetch`, no `WebSearch`, no sub-agents, no MCP tool at all unless you add it, and no shell
+For all three Claude jobs: no `WebFetch`, no `WebSearch`, no sub-agents, no MCP tool at all unless you add it, and no shell
 command that is not on the list (Claude Code itself lets a few read-only commands such as `ls`, `grep` and
 `git status` run inside the agent folder; they cannot reach outside it).
 
@@ -691,7 +697,7 @@ refusals after a Claude Code update, read its report and `claude --help`, then s
 **Which hooks still run.** The agent folder's hooks are passed to the run explicitly (verified: the pre-tool guard refused a
 `.env` command in a restricted run, and a guard with a syntax error blocked an unattended run but not a live one), and the
 safety guards fail closed there (above), including a guard that hangs: each arms a 20-second alarm that denies when
-unattended and allows in a live session (a hook that outlives Claude Code's own timeout would be a non-blocking error, i.e.
+unattended and asks you in a live session (a hook that outlives Claude Code's own timeout would be a non-blocking error, i.e.
 the action would run unchecked). Hooks are a second layer, not the first.
 
 **Which Chronos counts.** Restricted jobs need Chronos 0.2.2. Talos reads the version from the runtime that the launchd tick
@@ -700,10 +706,11 @@ agent (`io.github.chronos.tick.plist`) actually runs, not from the clone it made
 makes `register` skip the restricted jobs, and `enable`, `access --restricted` and `harden` refuse, with the exact commands to
 move Chronos (its clone is a detached checkout, so `git pull` does nothing there). **The version gate runs only when you
 register, enable, or change a job's access.** If you later re-point launchd at an older Chronos, restricted jobs would run
-unrestricted again (an old Chronos ignores the setting): re-run `talos-jobs.py harden --agent-dir ...` (or `list`) after any
-change to Chronos, and check that its version is 0.2.2 or newer.
+unrestricted again (an old Chronos ignores the setting): re-run `talos-jobs.py harden --agent-dir ...` after any
+change to Chronos, and check that its version is 0.2.2 or newer. (`list` does not look at the version: it can say RESTRICTED when the job is not.)
 
-**Giving a restricted job more.** The morning brief reads mail, calendar and chat through MCP tools *you name*:
+**Giving a restricted job more.** The morning brief reads mail, calendar and chat through MCP tools *you name*. Once a job has one such tool, `--strict-mcp-config` is left
+out and your other connected servers start too; the job may still use only the tools you named:
 
 ```bash
 python3 scripts/talos-jobs.py allow talos-morning-brief mcp__<server>__<read_only_tool> [more tools ...]
@@ -757,11 +764,12 @@ is you not pasting the data in.
 - **The dream cycle's judge is the same session that extracted.** Restricted jobs cannot spawn sub-agents, so one session
   proposes and then judges its own proposals (default reject, plus a sample spot-check). What is enforced by scripts is the
   part that matters most: a quote not found verbatim in the cited note is dropped, the verified file is sealed, only links
-  can reach the wiki, at most 15 a night, with a byte-exact undo. Judgement quality and the wording of queue items are only
+  can reach the wiki, at most 15 a night, with a byte-exact undo. If you switch corrections on (`corrections_switch.py on`, off by default), up to 5 small text
+  changes a night reach your notes too. Judgement quality and the wording of queue items are only
   instructed. Details: [`setup/dream-cycle.md`](setup/dream-cycle.md).
 - **The memory reflex is a heuristic.** It can miss a name (by design: precision over
   recall); it fails open and has a kill switch.
-- Chronos is macOS-only, ticks every five minutes, and a sleeping laptop runs nothing (catch-up covers the gap
+- Chronos ticks every five minutes, and a sleeping laptop runs nothing (catch-up covers the gap
   after wake, not a day-long absence).
 - Chronos runs from the Talos repository you cloned (`apps/chronos`), not from a signed release. Review what you clone.
 - Sub-agents inherit the agent's `CLAUDE.md` and can reach anything on disk; "isolation" in this kit means a
@@ -816,14 +824,14 @@ Chronos hook entry from `.claude/settings.json`.
 **Do I need Chronos?** No. Without it you have the memory, the wiki, the interview and the guard, and nothing
 runs on a timer. It comes with every Mac install, its Claude jobs off until you enable them.
 
-**Is it autonomous?** No. It drafts, you approve. Anything irreversible asks first in a live session. The scheduled
-jobs are *restricted*: Claude Code refuses anything outside a short tool list (no send, post, delete, web fetch or
+**Is it autonomous?** No. It drafts, you approve. In a live session it asks before the risky actions on its list. It can miss
+some. The scheduled Claude jobs are *restricted*: Claude Code refuses anything outside a short tool list (no send, post, delete, web fetch or
 unlisted command), so they can read, summarise, file notes and report, and nothing more. The parts that are only
 instructed, not enforced, are listed in [Scheduled jobs are restricted by default](#scheduled-jobs-are-restricted-by-default).
 You can opt a job out to full access; it is off by default.
 
-**Will it work on Linux or Windows?** Not supported. The hooks are portable Python, but Chronos uses launchd and
-the installer checks for macOS.
+**Will it work on Linux or Windows?** Linux: yes. Chronos uses a systemd timer there instead of launchd. Windows: not
+directly; the installer stops there. It can only run inside WSL, the Linux part of Windows.
 
 **Where do my notes live?** In the agent folder (default `~/talos-agent`), as plain markdown. Keep it out of
 Google Drive, OneDrive, Dropbox and iCloud: two processes editing it mid-sync corrupts it. Local git is the undo

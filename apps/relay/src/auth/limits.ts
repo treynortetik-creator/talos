@@ -43,6 +43,11 @@ export const LIMITS: Record<string, Limit[]> = {
     { capacity: 30, windowMs: MIN },
     { capacity: 600, windowMs: DAY },
   ],
+  // The Lock Screen box's own token from the app (no cookie: a one-time ticket is the credential). Per IP, checked before anything is read.
+  follow_box: [
+    { capacity: 30, windowMs: MIN },
+    { capacity: 600, windowMs: DAY },
+  ],
   // Schedules (docs/SCHEDULES.md S2.4). sched_read is keyed per socket; the rest are one budget for the single owner.
   sched_read: [{ capacity: 12, windowMs: MIN }],
   sched_patch: [{ capacity: 30, windowMs: HOUR }],

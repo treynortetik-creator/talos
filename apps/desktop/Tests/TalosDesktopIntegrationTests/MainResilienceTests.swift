@@ -154,6 +154,7 @@ struct RestartCannotLaunchTests {
     #expect(
       r.tickUntil(60) { if case .startFailed(let why)? = stopReason(r.phase()) { return why.contains("does not exist") } else { return false } },
       "\(r.phase()), audit: \(r.audit)")
+    #expect(r.audit.contains("start_failed why=the agent folder "), "the log keeps the exact reason: \(r.audit)")
     #expect(r.notPossible("folder_missing") == 3, "the first try and two more: \(r.audit)")
     #expect(r.audit.contains("restart_not_possible tries=3 why=folder_missing"), "audit: \(r.audit)")
     #expect(r.wait(10) { r.gaveUpPosts.count == 1 }, "the phone is told: \(r.posts)")

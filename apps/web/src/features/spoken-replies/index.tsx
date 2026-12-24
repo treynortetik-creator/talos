@@ -2,9 +2,11 @@
 // the persona were archived on 2026-11-19: tag archive/voice-2026-11-19, docs/archived/voice.md.)
 import { useId, useState } from 'react'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
+import type { Said } from '../../lib/failure.ts'
+import { FailureNote } from '../../ui/FailureNote.tsx'
 import type { SettingsSectionProps } from '../contracts.ts'
 import { DrivingRow } from '../drive/DrivingRow.tsx'
-import { connectionRefusal, friendlyPatchError } from '../threads/manage/useThreadPatch.ts'
+import { patchFailure } from '../threads/manage/useThreadPatch.ts'
 import { VoiceOnThisMac } from '../voice-local/VoiceOnThisMac.tsx'
 
 type ReplyWithVoice = 'always' | 'never'
@@ -36,14 +38,14 @@ function SpokenReplies({ readOnly }: { readOnly: boolean }) {
   const client = useTalosClient()
   const saved = useTalos((s) => spokenRepliesChoice(s.config?.voice_notes.reply_with_voice))
   const ready = useTalos((s) => s.config !== null)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<Said | null>(null)
   const id = useId()
   const pick = async (next: string) => {
     setError(null)
     try {
       await client.patchConfig({ voice_notes: { reply_with_voice: next } })
     } catch (e) {
-      setError(connectionRefusal(e) ?? friendlyPatchError(e)) // the select shows the saved value, so it is back on it
+      setError(patchFailure(e)) // the select shows the saved value, so it is back on it
     }
   }
   return (
@@ -71,11 +73,7 @@ function SpokenReplies({ readOnly }: { readOnly: boolean }) {
         Never: replies come as text. Driving mode still reads every reply to you until it ends.
       </p>
       <p className="m-0 text-sm text-text-2">Replies that come with a spoken version always include audio.</p>
-      {error && (
-        <p role="alert" className="m-0 text-sm text-danger">
-          {error}
-        </p>
-      )}
+      {error && <FailureNote said={error} className="m-0 text-sm text-danger" />}
     </div>
   )
 }

@@ -35,10 +35,10 @@ test('a bridge restart while Main keeps running does not post the same sign-in c
   const first = bridge()
   await raiseMcpSignInCards(first)
   await raiseMcpSignInCards(first)
-  expect(rows.map((r) => r.text)).toEqual(['Sign in to docs', 'Sign in to docs from Main'])
+  expect(rows.map((r) => r.text)).toEqual(['Sign in to docs', 'Sign in to docs'])
 
   // the bridge restarts; Main (same epoch) and the thread session are untouched and nothing about docs changed
   const second = bridge()
   await raiseMcpSignInCards(second)
-  expect(rows.map((r) => r.text)).toEqual(['Sign in to docs', 'Sign in to docs from Main'])
+  expect(rows.map((r) => r.text)).toEqual(['Sign in to docs', 'Sign in to docs'])
 })

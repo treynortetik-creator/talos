@@ -32,15 +32,6 @@ extension Rig {
   func tmuxRun(_ args: [String]) -> RunResult {
     ProcessRunner.run([Rig.tmuxPath!, "-L", socket, "-f", Rig.tmuxConf] + args, env: loginEnv)
   }
-
-  /// SIGKILLs the fake agent's group, only after checking it is the group of the fake this test launched.
-  func killFakeAgent(_ pid: Int32) {
-    guard let s = ProcessInspect.snapshot(pid), s.pgid == pid, s.commandLine.contains("fake-claude") else {
-      Issue.record("refusing to signal \(pid): not our fake")
-      return
-    }
-    killpg(pid, SIGKILL)
-  }
 }
 
 @Suite("Review D1: tmux pane targeting", .serialized, .enabled(if: Rig.hasTmux))

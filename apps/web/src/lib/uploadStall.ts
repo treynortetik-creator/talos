@@ -25,13 +25,45 @@ export class UploadStalledError extends TalosClientError {
   }
 }
 
+let sessionEnds = 0
+/** A session end: an upload started before it is not sent again, because a new try would go out as whoever signs in next. */
+export const stopUploadRetries = (): void => {
+  sessionEnds++
+}
+
 /**
- * `client.uploadMedia` with the stall limit: rejects with `UploadStalledError` and cancels the request. The wait is raced as
+ * `client.uploadMedia` with the stall limit: rejects with `UploadStalledError`. An upload that went silent part way is sent
+ * once more first: after a short network cut the old connection can stay silent long after the network is back, and a new
+ * request gets through (#2472). One that never moved, or whose bytes were all handed over (the relay may have it already,
+ * and would store it twice), is not.
+ */
+export async function uploadWithStallLimit(
+  client: Pick<TalosClient, 'uploadMedia'>,
+  blob: Blob,
+  meta: UploadMeta,
+): Promise<AttachmentRefT> {
+  const startedIn = sessionEnds
+  let sent = 0
+  const onProgress = (f: number) => {
+    sent = f
+    meta.onProgress?.(f)
+  }
+  try {
+    return await uploadOnce(client, blob, { ...meta, onProgress })
+  } catch (e) {
+    const partWay = sent > 0 && sent < 1
+    if (!(e instanceof UploadStalledError) || !partWay || meta.signal?.aborted || startedIn !== sessionEnds) throw e
+    return uploadOnce(client, blob, meta)
+  }
+}
+
+/**
+ * One try: gives up with `UploadStalledError` and cancels the request when it stalls. The wait is raced as
  * well as signalled, so an upload that ignores its signal cannot hold the caller. `onProgress` is always passed on, even
  * when the caller has none: without it the client uses a plain fetch, which reports nothing, and the limit would then bound
  * the whole upload instead of a stall.
  */
-export async function uploadWithStallLimit(
+async function uploadOnce(
   client: Pick<TalosClient, 'uploadMedia'>,
   blob: Blob,
   meta: UploadMeta,

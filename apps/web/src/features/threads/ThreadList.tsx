@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useSearchParams } from 'react-router'
 import { useTalos } from '../../lib/client.ts'
 import { shortAge } from '../../lib/format.ts'
+import { TEXT_SIZE_PERCENT, useTextSize } from '../../lib/theme.ts'
 import { useThreadStatus } from '../../lib/threadStatus.ts'
 import { cn } from '../../ui/cn.ts'
 import { IconBell, IconClose } from '../../ui/icons.tsx'
@@ -76,6 +77,8 @@ function Row({ t, by, sub = false, mark = 0 }: { t: ThreadT; by?: string | undef
   const last = useTalos((s) => newestMessage(ownValue(s.messages, t.id)))
   // the one "Needs you" rule (pending, not expired, hash checks): the dot agrees with the tab badge and Home
   const attention = useAwaitingOwner(t.id).length > 0
+  // at a larger text size the status drops below the name when both don't fit; else the name shrinks to a letter
+  const bigText = TEXT_SIZE_PERCENT[useTextSize()] > 100
   return (
     <li>
       <ThreadRowWithSettings
@@ -100,7 +103,7 @@ function Row({ t, by, sub = false, mark = 0 }: { t: ThreadT; by?: string | undef
         >
           <ThreadIcon id={t.id} icon={t.icon} color={t.color} size={sub ? 36 : 44} />
           <span className="min-w-0 flex-1">
-            <span className="flex items-center gap-2">
+            <span className={cn('flex items-center gap-x-2', bigText && 'flex-wrap')}>
               <span className={cn('truncate text-[1.0625rem]', unread > 0 ? 'font-semibold' : 'font-medium')}>
                 {t.name}
               </span>

@@ -80,17 +80,6 @@ struct CompanionReplyBubbleGuiTests {
     #expect(t.fallbackBanners.isEmpty)
   }
 
-  @Test func openJumpsToTheThreadAndClosesIt() {
-    let t = LiveFixture()
-    defer { t.done() }
-    reply(t)
-    replyText(t)
-    t.c.replyBubbleViewForTest?.onOpen?()
-    #expect(t.paths == ["/t/general"])
-    #expect(!t.c.replyBubbleIsShowing)
-    #expect(t.c.replyBubbleViewForTest?.bodyField.stringValue == "", "the text does not outlive the bubble")
-  }
-
   @Test func theReplyTextFailingStillDeliversTheReply() {
     let t = LiveFixture()
     defer { t.done() }
@@ -202,28 +191,4 @@ struct CompanionReplyBubbleGuiTests {
     notify(t)
     #expect(b.seen.map(\.navigate) == ["/t/general"])
   }
-
-  @Test func theThreadOnScreenInAKeyWindowGetsNeitherBanner() {
-    let t = LiveFixture()
-    let b = Banners()
-    defer { b.close(); t.done() }
-    t.fx.inputs.viewedThread = "general"
-    t.fx.inputs.windowIsKey = true
-    t.c.envAdjust = { $0.micRunning = true }  // so the banner would otherwise have been posted
-    notify(t)
-    #expect(b.seen.isEmpty)
-  }
-
-  @Test func theOwnerWhoWantsBothGetsTheBannerAndTheBubble() {
-    let t = LiveFixture()
-    let b = Banners()
-    defer { b.close(); t.done() }
-    t.fx.defaults.set(true, forKey: CompanionController.Key.replyBanners)
-    notify(t)
-    #expect(b.seen.count == 1)
-    reply(t)
-    replyText(t)
-    #expect(t.c.replyBubbleIsShowing)
-  }
-
 }

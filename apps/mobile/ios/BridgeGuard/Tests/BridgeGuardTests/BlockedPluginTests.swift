@@ -1,19 +1,26 @@
 import XCTest
 @testable import BridgeGuard
 
-/// Capacitor's own cookie and HTTP plugins are never reachable from a page: the web app does not use them, and getCookies
-/// reads the app-wide cookie jar for any URL, which would carry one relay's cookies to another relay's page.
+/// A page reaches the app's own plugins and the few stock calls it makes, nothing else: getCookies reads the app-wide cookie jar for any
+/// URL, and persistServerBasePath would keep the app from loading any Mac at the next start.
 final class BlockedPluginTests: XCTestCase {
     func testCookieAndHttpPluginsAreBlocked() {
-        for id in ["CapacitorCookies", "CapacitorHttp"] {
+        for id in ["CapacitorCookies", "CapacitorHttp", "CAPHttpPlugin", "CAPCookiesPlugin", "TalosRelayPlugin"] {
             XCTAssertTrue(BridgeGuard.blocksPluginCall(body: ["pluginId": id, "methodName": "getCookies", "options": ["url": "https://a.example.test"]]), id)
         }
     }
 
     func testTheAppsOwnPluginsAreNotBlocked() {
-        for id in ["TalosShare", "TalosPush", "TalosRelay", "Haptics", "Keyboard"] {
-            XCTAssertFalse(BridgeGuard.blocksPluginCall(body: ["pluginId": id, "methodName": "x"]), id)
+        for (id, method) in [("TalosShare", "x"), ("TalosPush", "x"), ("TalosRelay", "x"), ("Haptics", "impact"), ("Console", "log")] {
+            XCTAssertFalse(BridgeGuard.blocksPluginCall(body: ["type": "message", "pluginId": id, "methodName": method]), id)
         }
+    }
+
+    func testEveryOtherStockCallIsBlocked() {
+        for (id, method) in [("WebView", "persistServerBasePath"), ("Haptics", "vibrate"), ("Keyboard", "setResizeMode"), ("SystemBars", "hide")] {
+            XCTAssertTrue(BridgeGuard.blocksPluginCall(body: ["type": "message", "pluginId": id, "methodName": method]), id)
+        }
+        XCTAssertTrue(BridgeGuard.blocksPluginCall(body: ["type": "cordova", "pluginId": "TalosPush", "methodName": "x"]))
     }
 
     func testAMessageThatNamesNoPluginIsBlockedNotWavedThrough() {
@@ -24,8 +31,7 @@ final class BlockedPluginTests: XCTestCase {
     }
 
     func testTheNameIsExactNotACaseOrPrefixMatch() {
-        // A different spelling is a different (unregistered) plugin; the block list is for the two real ones.
-        XCTAssertFalse(BridgeGuard.blocksPluginCall(body: ["pluginId": "capacitorcookies2"]))
+        for id in ["capacitorcookies2", "talosrelay", "TalosRelay2"] { XCTAssertTrue(BridgeGuard.blocksPluginCall(body: ["pluginId": id]), id) }
     }
 
     // MARK: The prompt() channel
@@ -65,7 +71,7 @@ final class BlockedPluginTests: XCTestCase {
 
     func testAPromptShapedLikeTheChannelThatCannotBeReadIsBlocked() {
         // Capacitor's handler would not dispatch these either; a page gains nothing by sending them.
-        for prompt in ["{", #"{"type":"#, #"{"type":7}"#, #"{"action":"CapacitorCookies.set"}"#, #"{"type":null}"#, "{curly words}"] {
+        for prompt in ["{", #"{"type":"#, #"{"type":7}"#, #"{"action":"CapacitorCookies.set"}"#, #"{"type":null}"#, "{curly words}", "\u{FEFF}" + capacitorPrompts[1]] {
             XCTAssertTrue(BridgeGuard.blocksPrompt(prompt), prompt)
         }
     }

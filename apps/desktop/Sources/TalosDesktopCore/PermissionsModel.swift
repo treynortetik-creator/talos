@@ -149,11 +149,11 @@ public enum PermissionsModel {
       .openSettings(settingsBase + "Privacy_AllFiles")
     ),
     (
-      .accessibility, "Use the mouse and keyboard", "Your agent clicks and types for you, only in apps you allow",
+      .accessibility, "Use the mouse and keyboard", "Your agent clicks and types for you, in almost any app unless you limit it",
       .grant(settingsBase + "Privacy_Accessibility")
     ),
     (
-      .screenRecording, "See the screen", "Your agent sees the screen, only in apps you allow",
+      .screenRecording, "See the screen", "Your agent sees the screen, in almost any app unless you limit it",
       .grant(settingsBase + "Privacy_ScreenCapture")
     ),
     (.automation, "Work in other apps", "Lets your agent work in Mail, Calendar, Finder and other apps", .triggerPrompt),

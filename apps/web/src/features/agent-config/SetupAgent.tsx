@@ -2,10 +2,12 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router'
 import { TalosClientError, useTalosClient } from '../../lib/client.ts'
+import type { Said } from '../../lib/failure.ts'
 import { type HostWords, useHostWords } from '../../lib/hostWords.ts'
+import { FailureNote } from '../../ui/FailureNote.tsx'
 import { Button } from '../../ui/index.ts'
 import { NOT_CONNECTED_LINE, useWriteBlock } from '../settings/offline.ts'
-import { friendlyPatchError } from '../threads/manage/useThreadPatch.ts'
+import { patchFailure } from '../threads/manage/useThreadPatch.ts'
 import { SETUP_THREAD_ID, startSetup } from './setupThread.ts'
 
 /** The Setup button with the agent's computer unreachable: "Your Mac is offline." and the rest. */
@@ -18,7 +20,7 @@ export function SetupAgent() {
   const navigate = useNavigate()
   const words = useHostWords()
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<Said | null>(null)
 
   const start = async () => {
     if (busy) return // not disabled: a disabled control drops keyboard focus on some phones
@@ -35,7 +37,7 @@ export function SetupAgent() {
       setError(
         e instanceof TalosClientError && e.code === 'mac_offline'
           ? setupOfflineText(words)
-          : friendlyPatchError(e, 'threads'),
+          : patchFailure(e, 'threads'),
       )
     } finally {
       setBusy(false)
@@ -51,11 +53,7 @@ export function SetupAgent() {
       <Button onClick={start} aria-busy={busy} data-testid="set-up-my-agent">
         Set up my agent
       </Button>
-      {error ? (
-        <p role="alert" className="m-0 text-sm text-danger">
-          {error}
-        </p>
-      ) : null}
+      {error ? <FailureNote said={error} className="m-0 text-sm text-danger" /> : null}
     </div>
   )
 }

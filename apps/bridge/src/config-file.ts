@@ -29,6 +29,7 @@ import {
   threadRemovalIssue,
   validateAgentConfig,
   withDeletedThreads,
+  withoutPastSnoozes,
   writeSwitchOnFirstUse,
 } from '@talos-app/protocol'
 import { withoutGoneThreadRules } from './always-rules.ts'
@@ -460,8 +461,9 @@ export class ConfigFile {
     const cur = this.config
     // A pick of the colour theme replaces one independent value, so it is not judged against the revision: two picks made
     // while the Mac was offline both carry the same old base, and the later one must win, not be refused.
-    const themeOnly = !opts.agent && Object.keys(patch).length === 1 && 'theme' in patch
-    if (baseRev !== cur.rev && !(themeOnly && baseRev < cur.rev))
+    // A snooze names only the rows it changes, so the same holds for it.
+    const independent = !opts.agent && Object.keys(patch).length === 1 && ('theme' in patch || 'snoozed' in patch)
+    if (baseRev !== cur.rev && !(independent && baseRev < cur.rev))
       return { ok: false, code: 'config_conflict', message: `config is at rev ${cur.rev}` }
     // Inside an existing thread, keys the app left out keep their value (an older app can't wipe color/topic).
     const effective = Array.isArray(patch.threads)
@@ -477,6 +479,8 @@ export class ConfigFile {
     if (macOnly) return { ok: false, code: 'config_field_forbidden', message: macOnly }
     const checked = parseConfig({ ...merged, rev: cur.rev + 1, version: 1 }, this.schema)
     if (!checked.ok) return { ok: false, code: 'bad_frame', message: checked.message }
+    if ('snoozed' in patch && checked.config.snoozed)
+      checked.config.snoozed = withoutPastSnoozes(checked.config.snoozed, now)
     const inherited = newInheritedThread(cur, checked.config)
     if (inherited) return { ok: false, code: 'bad_frame', message: inheritedMessage(inherited) }
     // one name per thread: only a thread this patch renames or adds is judged, so a config that already has a pair still saves

@@ -19,7 +19,6 @@ export type RouteWait = {
   still: boolean
   /** Where the element was then: a clip that has moved since is playing, whatever the clock says. */
   pos: number
-  onRefused: (() => void) | undefined
 }
 
 /** The start that has taken the route and not called play() yet. At most one. */

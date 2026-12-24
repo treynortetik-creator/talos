@@ -316,11 +316,11 @@ export const isStockThemeApplied = (t: AppliedTheme) => painted !== undefined &&
 let deviceReset = false
 
 /**
- * The way back from a theme the owner cannot read, reachable without signing in (`?theme=default`, and the "Reset theme"
- * link on the sign-in screen). Talos on THIS device for as long as the page lives, or until the owner picks a theme.
+ * The way back from a theme the owner cannot read, reachable without signing in (`?theme=default`).
+ * Talos on THIS device for as long as the page lives, or until the owner picks a theme.
  * It writes nothing: no config patch, no stored marker. Whatever the config says is left alone.
  */
-export function resetStockTheme() {
+function resetStockTheme() {
   deviceReset = true
   setStockTheme('talos')
 }

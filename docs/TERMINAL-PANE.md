@@ -110,7 +110,7 @@ Run, and the terminal's own answers to a program that asks it something (where t
 
 **Run in Terminal (owner, 2026-11-18).** In the Mac app, the ▶ on a shell block in an agent message opens this thread's pane
 and runs the block there, one click, no second ask (the owner's rule: a tap is the approval; a script with characters beyond
-plain ASCII still asks twice, as every Run does). It is the signed Run of `docs/SECURITY.md` ("Run button") with
+plain ASCII still asks twice, as every Run does). It is the signed Run (`apps/bridge/src/run.ts`) with
 `run_where: 'pane'`, and it reaches the shell only along this path:
 
 - The bridge consumes it exactly like any Run (its shape, `run_block`, its ages, once per tap's message id), then, instead of

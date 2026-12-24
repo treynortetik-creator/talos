@@ -653,7 +653,8 @@ public final class Supervisor: @unchecked Sendable {
 
   func fail(_ reason: StopReason) {
     phase = .stopped(reason)
-    audit("start_failed", [:])
+    // the whole reason: what the window shows is one plain sentence
+    if case .startFailed(let why) = reason { audit("start_failed", ["why": String(why.split(whereSeparator: \.isNewline).joined(separator: " ").prefix(600))]) } else { audit("start_failed", [:]) }
     emit(.stopped(reason))
     publish()
   }
@@ -740,6 +741,7 @@ public final class Supervisor: @unchecked Sendable {
     default: break
     }
     if giveUpIfTmuxStaysSilent() { return }  // after the looks above: a tmux that answers this tick is never given up on
+    stopLineTick()
     recoveryTick(now)
     restartCheckTick(now)
     guardHookTick(now)

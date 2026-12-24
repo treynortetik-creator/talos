@@ -515,7 +515,7 @@ If the Mac is offline, the relay answers `error{ref, code:'mac_offline'}` at onc
 | run now                                 | owner device                                | no (already approved)          | no                                              |
 | retry headless (runs a probe)           | owner device                                | no                             | no                                              |
 
-No card asks for a passkey, high risk or not: the owner's signed tap approves it (docs/SECURITY.md, No step-up).
+No card asks for a passkey, high risk or not: the owner's signed tap approves it (docs/SECURITY.md, "Sign-in and devices").
 
 ### S2.4 Limits (bytes are UTF-8)
 
@@ -791,7 +791,8 @@ Chronos 0.2 can already put jobs into a session. Its SessionStart hook arms Cron
 - **Let Talos run my jobs** (`schedule.control{take_over}`, signed by the owner's device, behind a confirm) does step 4 alone
   from the app. It approves nothing and converts nothing: a job with no matching approved record goes on hold until the owner
   reviews it in the app, and Chronos still refuses while a `both` job remains. The app sends it only to a relay that lists
-  `schedule-take-over/1`.
+  `schedule-take-over/1`. Saving a new job in the form sends the same action first while Talos does not manage the registry. It
+  asks before that only when an enabled job would go on hold.
 - **The agent rule.** The agent instructions (S6.2) forbid arming in-session timers for jobs in the scheduler.
 
 
@@ -1133,20 +1134,20 @@ and `workers.status`, both already sent.
 
 One banner shows the worst issue first, with the mascot `worried` at 24 px, plain words and a button.
 
-| Issue                         | Banner                                                                                              | Button                 |
-| ----------------------------- | --------------------------------------------------------------------------------------------------- | ---------------------- |
-| `session_runner_conflict`     | "Chronos's own session timers are still on, so Talos won't run jobs (to avoid running them twice)." | [How to fix]           |
-| `paused_all`                  | "Scheduler paused. Nothing runs on its own."                                                        | [Resume]               |
-| `tick_missing`                | "Your scheduler hasn't checked in since 8:35 AM."                                                   | [How to fix]           |
-| waiting + `no_session`        | "Your agent session isn't running. <n> jobs are waiting."                                           | [How to fix]           |
-| `tcc_suspected`               | "Background runs are stuck. macOS is probably waiting for your permission."                         | [How to fix]           |
-| `headless_blocked`            | "Background runs are off until this is fixed. Session jobs are unaffected."                         | [How to fix] · [Retry] |
-| `launch_stalled` / `run_hung` | "A background run is stuck: <name>."                                                                | [How to fix]           |
-| `adapter_timeout`             | "Your scheduler didn't answer in 15 s."                                                             | [How to fix]           |
-| `held_jobs`                   | "<n> jobs changed outside the app and are on hold: <names> and N more."                             | [Review]               |
-| `registry_synced_folder`      | "Your scheduler's files are in a synced folder. Two Macs could run the same job."                   | [How to fix]           |
-| `legacy_both_runner`          | "<n> jobs still have a background backup."                                                          | [How to fix]           |
-| `missed_recently`             | "<n> jobs were missed in the last day."                                                             | [Show]                 |
+| Issue                         | Banner                                                                                                | Button                 |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------- | ---------------------- |
+| `session_runner_conflict`     | "Another timer on your computer still runs your jobs, so Talos doesn't, to avoid running them twice." | [How to fix]           |
+| `paused_all`                  | "Scheduler paused. Nothing runs on its own."                                                          | [Resume]               |
+| `tick_missing`                | "Your scheduler hasn't checked in since 8:35 AM."                                                     | [How to fix]           |
+| waiting + `no_session`        | "Your agent session isn't running. <n> jobs are waiting."                                             | [How to fix]           |
+| `tcc_suspected`               | "Background runs are stuck. macOS is probably waiting for your permission."                           | [How to fix]           |
+| `headless_blocked`            | "Background runs are off until this is fixed. Session jobs are unaffected."                           | [How to fix] · [Retry] |
+| `launch_stalled` / `run_hung` | "A background run is stuck: <name>."                                                                  | [How to fix]           |
+| `adapter_timeout`             | "Your scheduler didn't answer in 15 s."                                                               | [How to fix]           |
+| `held_jobs`                   | "<n> jobs changed outside the app and are on hold: <names> and N more."                               | [Review]               |
+| `registry_synced_folder`      | "Your scheduler's files are in a synced folder. Two Macs could run the same job."                     | [How to fix]           |
+| `legacy_both_runner`          | "<n> jobs still have a background backup."                                                            | [How to fix]           |
+| `missed_recently`             | "<n> jobs were missed in the last day."                                                               | [Show]                 |
 - **[How to fix]** opens a sheet with `issue.fix` as numbered plain-text steps. The sheet stays on the problem it was opened
   for: when another problem takes over the banner it does not change, and when the scheduler no longer reports its own, it
   says so and keeps the answer of a Restart or Retry on screen until the owner closes it. A scheduler that did not answer is
@@ -1406,13 +1407,14 @@ Why this and not the alternatives:
    running in its window" only when the job was never offered; "it was skipped at its time (paused) and did not come due
    again in its window" when the session answered the offer with SKIP; "the session was asked to run it and never started
    it" when an offer went out and no `schedule_run_start` claimed it. A window that closes at midnight or later, or while the
-   computer sleeps past midnight, is told the next day from the snapshot's `misses` (the job's `today` is then the next run). That looks back two days: a Friday
-   evening miss first seen on Monday is not told. The day of a job with several times is told by its last slot, unless a slot
+   computer sleeps past midnight, is told the next day from the snapshot's `misses` (the job's `today` is then the next run). That looks back seven days
+   (Talos forgets what it told after eight). A miss of the last two days gets its own row and alert; older ones first seen now, after the Mac
+   was off for days, share one line in the main chat, without an alert, a repair or an entry in the heartbeat's schedule failures. The day of a job with several times is told by its last slot, unless a slot
    that started while its window was open took it over and ran, failed, stalled or can still run.
    **No row** (and nothing for the heartbeat's schedule failures) when nobody expected the run: the job is off or paused
    (the app's row switch is a pause) or everything is paused. What counts is the close of the window: a job that was paused or
    held then and is resumed or approved by the time the bridge looks is quiet too, and so is one made or changed since
-   (`quiet` in `misses`; Chronos keeps the owner's ended pauses of the last week in `pauses.json`). Nor when the owner stopped the thread's own session and it was not
+   (`quiet` in `misses`; Chronos keeps the owner's ended pauses of the last nine days in `pauses.json`). Nor when the owner stopped the thread's own session and it was not
    left owing the run: `workers.json` has it `parked` with `stopped_why` `owner`, the supervisor's heartbeat is
    fresh with `workers_supported`, and no clock offer of that slot is still outstanding (one given back with SKIP is
    not). Chronos still calls such a day `missed`; the bridge marks it as handled, so it is not announced later, after a
@@ -1448,7 +1450,7 @@ action happened.
 | `ran`     | `ran-<id>-<ds>`                                                                                                                                      | — (Run now with `again` → `running`)                                                                                                                                                                                                                                                                                                           |
 | `failed`  | `failed-<id>-<ds>`                                                                                                                                   | — (Run now → `running`)                                                                                                                                                                                                                                                                                                                        |
 | `stalled` | `stalled-<id>-<ds>` (headless launch stall; claim released, no `failed-`)                                                                            | **terminal for the tick (N5)**: it never re-spawns a stalled `(id, ds)`, before or after Retry clears `headless.blocked`. Only the owner's Run now (either place) → `running`. After a successful Retry, the result sheet lists stalled jobs still inside their window, each with [Run now]. Window end → shown as "Missed (background stuck)" |
-| `missed`  | now ≥ fire + `catchup_min` with no `ran-`/`failed-`/`stalled-` and no claim                                                                          | — (Run now → `running`)                                                                                                                                                                                                                                                                                                                        |
+| `missed`  | now ≥ fire + `catchup_min` with no `ran-`/`failed-`/`stalled-` and no claim; not when the job was made later                                         | — (Run now → `running`)                                                                                                                                                                                                                                                                                                                        |
 
 Edge rules that every implementation and both fakes must pass (contract cases, S9):
 

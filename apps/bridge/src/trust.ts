@@ -196,12 +196,17 @@ export const FENCE_ON_TEXT =
   "Thread fence on: a thread's own session and its sub-agents are kept out of the Talos home again, from their next start."
 const FENCE_SEEN_KEY = 'dev_thread_fence_seen'
 
+/** What the owner reads when trust mode ("Fewer questions" on screen) goes on and off; the agent gets the fuller texts below. */
+const TRUST_ON_SHOWN =
+  'Fewer questions is on. After your agent restarts, it does most of what you ask without a card. It still asks before it sends or posts in your name, spends money or deletes for good. To turn this off: Settings → Privacy & sharing → Approvals.'
+const TRUST_OFF_SHOWN = 'Fewer questions is off. After your agent restarts, it asks you with cards as before.'
+
 /**
- * What the owner is told when trust mode goes on. It says only what holds: the agent reads the looser card rules after its next
+ * What the agent is told when trust mode goes on. It says only what holds: the agent reads the looser card rules after its next
  * restart, and Claude Code's own permission prompts are not touched (docs/SECURITY.md "Trust mode"), so under Ask me each tool still asks.
  */
 export const TRUST_ON_TEXT =
-  "Trust mode is on. After your agent's next restart, your own messages run without a card or passkey unless they send as you, spend money or delete for good. It does not change Claude Code's own permission prompts: with Settings › Permissions on Ask me, you are still asked before each tool. Turn it off in the app (Settings) or with: talos-app trust off"
+  "Fewer questions (trust mode) is on. After your agent's next restart, your own messages run without a card or passkey unless they send as you, spend money or delete for good. It does not change Claude Code's own permission prompts: with Settings › Permissions on Ask me, you are still asked before each tool. Turn it off in the app (Settings) or with: talos-app trust off"
 
 export async function noteTrustFlip(ctx: BridgeContext): Promise<boolean> {
   if (ctx.mode !== 'live' || ctx.worker) return false
@@ -209,10 +214,11 @@ export async function noteTrustFlip(ctx: BridgeContext): Promise<boolean> {
   const seen = ctx.store.kvGet(SEEN_KEY) === 'on'
   if (on === seen) return false
   ctx.store.kvSet(SEEN_KEY, on ? 'on' : 'off')
-  await postSystemNotice(
-    ctx,
-    on ? TRUST_ON_TEXT : 'Trust mode is off. Cards and passkey steps are back to the standard rules.',
-    { toAgent: true },
-  )
+  await postSystemNotice(ctx, on ? TRUST_ON_SHOWN : TRUST_OFF_SHOWN, {
+    toAgent: true,
+    agentText: on
+      ? TRUST_ON_TEXT
+      : 'Fewer questions (trust mode) is off. Cards and passkey steps are back to the standard rules.',
+  })
   return true
 }

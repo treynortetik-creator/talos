@@ -53,7 +53,26 @@ export function openLinkLabel(href: string): string {
   return place ? `Open in ${place[1]}` : `Open on ${hostname.replace(/^www\./, '')}`
 }
 
-export const TRUNCATED_NOTICE = 'Some mail was skipped: more than 200 messages arrived at once.'
+export const TRUNCATED_NOTICE = 'Not everything fits in this list. Mark some items done to see more.'
+
+export const FULL_NOTICE = 'Your inbox is full, so the oldest items are being deleted.'
+
+/** The relay lists at most this many items that are about to go. */
+const EXPIRING_MAX = 200
+
+/** Said while new items are about to be deleted; `elsewhere` counts those in the other tab. Null when there are none. */
+export function expiringNotice(items: InboxItemT[], tab: InboxTab, elsewhere = 0): string | null {
+  const here = tabItems(items, tab).filter((i) => i.expires_soon && i.state === 'new').length
+  const total = here + elsewhere
+  if (total === 0) return null
+  const other = tab === 'priority' ? 'Other' : 'Priority'
+  const n = here || elsewhere
+  const count = here >= EXPIRING_MAX ? `${n} or more` : `${n}`
+  const what = `${count} new ${n === 1 ? 'item' : 'items'}${here ? '' : ` in ${other}`}`
+  const rest = here && elsewhere ? `, and ${elsewhere} more in ${other},` : ''
+  const keep = total === 1 ? 'Snooze it to keep it.' : 'Snooze the ones you want to keep.'
+  return `${what}${rest} will be deleted within 7 days. ${keep}`
+}
 
 export const unreadableNotice = (n: number) =>
   n === 1 ? '1 item could not be read and is left out.' : `${n} items could not be read and are left out.`

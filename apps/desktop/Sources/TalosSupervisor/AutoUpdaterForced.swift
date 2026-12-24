@@ -8,6 +8,8 @@ struct ForcedThreads {
   var skip = false
   var listFailed = false
   var busy: [String] = []
+  /// The owner pressed Update now (not the grace window ending by itself): an open setup window does not hold it.
+  var byOwner = false
   init(pressedAt: Double? = nil) { self.pressedAt = pressedAt }
 }
 
@@ -75,7 +77,7 @@ extension AutoUpdater {
   /// A look's reasons, split for an Update now: `hold` is what still holds it (Main's reasons, and the thread agents' until the owner
   /// pressed Update now anyway; the 2-hour limit of the whole wait applies to both), `threads` the thread agents' reasons that hold it now. Main's draft never holds it.
   func forcedSplit(_ raw: [String], now: Double) -> (hold: [String], threads: [String]) {
-    let all = raw.filter { $0 != UpdateWaitReason.mainDraft.logToken }
+    let all = raw.filter { $0 != UpdateWaitReason.mainDraft.logToken && !(forcedThreads.byOwner && $0 == UpdateWaitReason.setupInUse.logToken) }
     let theirs = all.filter { UpdateWaitReason(logToken: $0).isThread }
     let main = all.filter { !UpdateWaitReason(logToken: $0).isThread }
     forcedThreads.busy = theirs.compactMap { UpdateWaitReason(logToken: $0).threadId }

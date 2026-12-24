@@ -63,6 +63,21 @@ describe('useSession.refresh on a 401', () => {
     expect(order[0]).toBe('stop(status=authed,keepQueue=true)') // an expired session tells the client to keep its queue
   })
 
+  it('a 401 from a proxy or a sign-in portal opens the app as offline and erases nothing', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('<h1>Sign in to the network</h1>', { status: 401 })),
+    )
+    const storage = createMemoryStorage()
+    await storage.put('cache', 'me', { device_pinned: true })
+    await storage.put('outbox', 'm1', { text: 'not sent yet' })
+    const stop = vi.fn()
+    expect(await useSession.getState().refresh(storage, stop)).toBe('authed')
+    expect(useSession.getState().offline).toBe(true)
+    expect(stop).not.toHaveBeenCalled()
+    expect(await storage.all('outbox')).toHaveLength(1)
+  })
+
   it('does not stop the client when the network is merely down', async () => {
     vi.stubGlobal(
       'fetch',

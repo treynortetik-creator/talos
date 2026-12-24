@@ -90,12 +90,12 @@ describe('the success screen redirect belongs to its own pairing', () => {
       history.replaceState(null, '', `/enroll#${newEnrollCode()}`)
       dispatchEvent(new HashChangeEvent('hashchange'))
     })
-    expect(screen.getByRole('button', { name: 'Continue with passkey' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeTruthy()
     await act(async () => {
       vi.advanceTimersByTime(t(5000))
     })
     expect(screen.queryByText('Home screen')).toBeNull()
-    expect(screen.getByRole('button', { name: 'Continue with passkey' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeTruthy()
   })
 
   it('with no replacement link the success screen still goes Home after its delay', async () => {

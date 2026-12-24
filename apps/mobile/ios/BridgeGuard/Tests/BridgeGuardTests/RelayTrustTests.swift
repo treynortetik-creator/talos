@@ -48,6 +48,16 @@ final class RelayTrustTests: XCTestCase {
         XCTAssertEqual(guardian.devicePermission(isMainFrame: true, frameOrigin: relay, pageURL: page, trust: .pass), .grant)
     }
 
+    func testOnlyAListenerWaitsForTheCheck() {
+        func waits(_ method: String, _ trust: RelayTrustState, main: Bool = true) -> Bool {
+            guardian.waitsForMacCheck(body: ["methodName": method], isMainFrame: main, frameOrigin: relay, pageURL: page, trust: trust)
+        }
+        XCTAssertTrue(waits("addListener", .unverified(lastVerified: t0, reason: .network)))
+        XCTAssertFalse(waits("storeGrant", .unverified(lastVerified: t0, reason: .network)))
+        XCTAssertFalse(waits("addListener", .unverified(lastVerified: t0, reason: .network), main: false))
+        XCTAssertFalse(waits("addListener", .failed(reason: "bad_sig")))
+    }
+
     // MARK: the state machine
 
     func testAPairedRelayStartsUnverifiedNotPass() {

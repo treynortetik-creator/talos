@@ -26,6 +26,8 @@ export type ToolAsk = {
   toolUseID: string
   toolName: string
   toolInput: Record<string, unknown>
+  /** Set when a sub-agent made the call: what the thread's own agent is told or asked never reaches it. */
+  agentId?: string
   /** What the SDK says about the request (the card's text). */
   title?: string
   description?: string
@@ -155,6 +157,8 @@ export type ToolAsks = {
     decision: SdkApprovalDecisionT,
     feedback?: string,
     answers?: Record<string, string | string[]>,
+    /** Nobody answered in time: `feedback` is the whole refusal, and it is not put down as the owner's. */
+    unanswered?: boolean,
   ): boolean
   /**
    * Shows the owner a question or a form (not a tool approval) and waits. Null: nobody could be asked, or the ask was withdrawn (the signal
@@ -300,6 +304,7 @@ export function createToolAsks(
         toolUseID,
         toolName,
         toolInput,
+        ...(options.agentID !== undefined ? { agentId: options.agentID } : {}),
         ...(options.title !== undefined ? { title: options.title } : {}),
         ...(options.description !== undefined ? { description: options.description } : {}),
         ...(options.decisionReason !== undefined ? { decisionReason: options.decisionReason } : {}),
@@ -335,7 +340,7 @@ export function createToolAsks(
   return {
     canUseTool,
     askOwner,
-    answer(toolUseID, nonce, decision, feedback, answers) {
+    answer(toolUseID, nonce, decision, feedback, answers, unanswered) {
       const w = waiting.get(toolUseID)
       if (!w || w.ask.nonce !== nonce) return false
       waiting.delete(toolUseID)
@@ -355,6 +360,7 @@ export function createToolAsks(
           toolUseID,
           suggestions: w.ask.updates, // the list the ask showed, computed once
           ...(feedback === undefined ? {} : { feedback }),
+          ...(unanswered ? { unanswered } : {}),
         }),
       )
       return true

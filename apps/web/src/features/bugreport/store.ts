@@ -40,6 +40,8 @@ const stopRunning = () => {
   clearTimeout(running.limit)
   running = null
 }
+/** On the root while the app takes its own picture of the web view (pixels): text marked data-private is hidden in it (theme/app.css). */
+const SHOT_CLASS = 'talos-shot'
 const frames = () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())))
 
 /**
@@ -101,8 +103,13 @@ export const useBugReport = create<State>((set, get) => ({
     let native: Capture | null = null
     try {
       // a screenshot of pixels: the palette must be gone from the screen first
-      if (nativeSnapshot()) native = await frames().then(() => fromNative(400))
+      if (nativeSnapshot()) {
+        // the app photographs the screen as it is, so what must not be in a bug picture (a Mac's name) is hidden on the screen first
+        document.documentElement.classList.add(SHOT_CLASS)
+        native = await frames().then(() => fromNative(400))
+      }
     } finally {
+      document.documentElement.classList.remove(SHOT_CLASS)
       starting = false
     }
     if (round !== mine) return

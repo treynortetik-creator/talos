@@ -21,6 +21,7 @@ import {
   type SpeakReason,
   sha256Hex,
   speakableText,
+  spokenLines,
 } from '@talos-app/protocol'
 import type { Clock } from '../clock.ts'
 import type { BridgeEnv, BridgePaths } from '../config.ts'
@@ -34,7 +35,7 @@ import { AUDIO_MIME, SPEAK_CACHE_PREFIX, synthesize, type TtsCancel, type TtsRes
 import type { SpeakBody } from '../v2-seams.ts'
 import type { VoiceRoute } from '../voice/route.ts'
 import { audioDurationMs, canJoin, joinAudio, joinable } from './audio-join.ts'
-import { speakChunks } from './chunks.ts'
+import { speakChunks, speakMarks } from './chunks.ts'
 import { PieceGate } from './piece-gate.ts'
 import { SERVE_READY_MS, TtsServer } from './tts-serve.ts'
 
@@ -271,11 +272,19 @@ export class SpeakService {
       ...extra,
     })
 
+    // which paragraph is read when, worked out from the text at each answer (nothing of it is kept with the audio)
+    const marks = (parts?: AttachmentRefT[]): Partial<SpeakBody> => {
+      const lines = spokenLines(msg.text ?? '')
+      if (!lines) return {}
+      if (!parts) return { marks: speakMarks(say.text, [say.text], lines) }
+      return { marks: speakMarks(say.text, chunks, lines).slice(0, parts.length) }
+    }
     const ready = (e: Entry): SpeakBody =>
       body({
         state: 'ready',
         ...(e.ref ? { media: e.ref } : {}),
         ...(e.parts ? { parts: e.parts, done: true } : {}),
+        ...(e.parts && e.parts.length !== chunks.length ? {} : marks(e.parts)),
       })
     const hit = this.readCache(f.message_id, sha)
     if (hit) {
@@ -315,12 +324,12 @@ export class SpeakService {
     if (!out) {
       if (job.parts.length === 0) return body({ state: 'working', wait_s: waitS })
       job.shown = job.parts.length
-      return body({ state: 'partial', parts: [...job.parts], done: false, wait_s: waitS })
+      return body({ state: 'partial', parts: [...job.parts], done: false, wait_s: waitS, ...marks(job.parts) })
     }
     // pieces that were held (PieceGate) when a later one failed: the app gets them once, then the failure (it plays the start)
     if (!out.ok && job.late && job.parts.length > job.shown) {
       job.shown = job.parts.length
-      return body({ state: 'partial', parts: [...job.parts], done: false, wait_s: waitS })
+      return body({ state: 'partial', parts: [...job.parts], done: false, wait_s: waitS, ...marks(job.parts) })
     }
     if (!out.ok) return failed(out)
     return ready(out.entry)

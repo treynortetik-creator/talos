@@ -31,7 +31,7 @@ keep the clock schedule as well. A one-shot job cannot have triggers.
 4. At most `event_rate_per_hour` (default **6**) events fire per job per hour. The rest wait and fire when
    the budget returns. (A queued webhook delivery is dropped after 24 hours; a Gmail search only looks at the
    last day, `newer_than:1d`.)
-   Events for a job on hold wait until you approve it: webhooks up to 24 hours, at most 20; files at most 20 (newest first); Gmail and GitHub at most 10.
+   Events for a job on hold wait until you approve it: webhooks up to 24 hours, at most 20; files at most 20 (newest first); Gmail at most 100; GitHub at most 10.
    When more than 20 files arrived during the hold, the rest are skipped and Chronos says so through `notify`: "N files arrived while this
    job was on hold; the newest 20 will run. The rest were skipped."
 5. Success is a clean exit with no error result. Chronos then writes the done-marker, saves the final
@@ -77,7 +77,8 @@ which must print JSON on stdout:
 
 ```json
 {"emails": [{"id": "stable-message-id", "from": "...", "to": "...", "subject": "...", "date": "...",
-             "hasAttachments": false, "attachmentNames": [], "body": "only with --body"}]}
+             "hasAttachments": false, "attachmentNames": [], "body": "only with --body"}],
+ "total": 1}
 ```
 
 `examples/gmail/imap-search.py` is a ready-made adapter using Gmail's IMAP interface and an App Password
@@ -91,6 +92,11 @@ which must print JSON on stdout:
 Any other tool works as long as it prints that JSON. Mail whose subject contains **`[Chronos]`** never fires
 a trigger, so tag any mail Chronos itself sends and it cannot loop. With `"body": true` more outside text
 reaches the run; leave it off unless the job needs the message text.
+
+The number is the most messages to print, newest first. When all 10 are new (and on the first check) Chronos calls the command again with
+`100`, so an adapter must honour the number. The oldest new message runs first. When more came in than one check can read, or the second
+read fails, Chronos runs what it has and says through `notify` how many older ones it skipped. It knows that number from `total`, how many
+messages the search found; without `total` (optional) it only says that some may have been skipped.
 
 ### github
 

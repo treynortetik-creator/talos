@@ -43,7 +43,7 @@ Talos ships ten, in `jobs/`:
 | `talos-dream-cycle` | daily 02:30 | nightly consolidation (a restricted Claude job): at most 15 verified `## Related` links, the rest queued in `memory/dream/QUEUE.md`; [dream-cycle.md](dream-cycle.md) |
 | `talos-watch-am`, `-mid`, `-pm`, `-eve` | weekdays 09:45, 12:15, 14:45, 18:45 | quiet check-ins: command jobs, silent unless something crosses a bar; [quiet-checkins.md](quiet-checkins.md) |
 
-All ten ship **disabled**, and the five Claude jobs ship **restricted** (below). Enable one with `python3 scripts/talos-jobs.py enable talos-morning-brief`
+The install turns on the two weekly jobs. The other eight stay off, and the three Claude jobs are **restricted** (below). Enable one with `python3 scripts/talos-jobs.py enable talos-morning-brief`
 (add `--time 06:40 --days weekdays` to change the schedule), or tick Enabled in the Chronos web UI at
 <http://127.0.0.1:4747/>. Pause everything at once from the UI, or by touching `~/.chronos/PAUSED`.
 

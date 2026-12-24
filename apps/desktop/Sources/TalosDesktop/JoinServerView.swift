@@ -20,16 +20,15 @@ struct JoinServerContent: View {
   @FocusState private var fieldFocused: Bool
 
   private var phase: JoinScreen.Phase { model.screen.phase }
+  /// Once joined, the title says so instead of still asking for the link.
+  private var shownTitle: String { if case .joined = phase { return JoinCopy.joined } else { return title } }
 
   var body: some View {
     VStack(spacing: 20) {
-      Image(systemName: "link").font(.system(size: 30, weight: .regular)).foregroundStyle(OB.ink)
-        .frame(width: 72, height: 72).background(RoundedRectangle(cornerRadius: 20).fill(OB.paper))
-        .overlay(RoundedRectangle(cornerRadius: 20).stroke(OB.line, lineWidth: 1)).accessibilityHidden(true)
-      Text(title).font(OB.heading(30)).accessibilityAddTraits(.isHeader)
+      setupHeading(shownTitle).multilineTextAlignment(.center)
       switch phase {
       case .entering: entering
-      case .joining(let host): working(JoinCopy.joining(host: host))
+      case .joining(let host): working(JoinCopy.joining, host: host)
       case .undoing: working(JoinCopy.undoing)
       case .askUndo(let to, let from): askUndo(to: to, from: from)
       case .askDiscard(let why): askDiscard(why)
@@ -38,7 +37,7 @@ struct JoinServerContent: View {
       case .needRejoin(let why): needRejoin(why)
       case .stuck(let why): stuck(why)
       case .askReplace(let why, _): replace(why)
-      case .joined(let host): done(JoinCopy.joined(host: host), button: joined.primaryLabel, action: joined.primary, note: joined.note)
+      case .joined(let host): done(nil, host: host, button: joined.primaryLabel, action: joined.primary, note: joined.note)
       case .undone(let host): done(JoinCopy.undone(host: host), button: JoinCopy.closeButton, action: { back?() }, note: nil)
       case .refused(let why): refused(why)
       case .trouble(let t): trouble(JoinCopy.trouble(t))
@@ -52,15 +51,26 @@ struct JoinServerContent: View {
     VStack(spacing: 14) {
       Text(intro).font(OB.body(16)).foregroundStyle(OB.muted).multilineTextAlignment(.center)
         .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 480)
-      TextField(JoinCopy.fieldHint, text: Binding(get: { model.screen.text }, set: { model.edit($0) }))
-        .textFieldStyle(.roundedBorder).frame(maxWidth: 480).focused($fieldFocused)
-        .onSubmit { model.send(.join) }
-        .accessibilityLabel(JoinCopy.fieldLabel).accessibilityIdentifier("join-field")
-        .onAppear { fieldFocused = true }
-      Text(model.screen.fieldLine ?? " ").font(OB.body(model.screen.canJoin ? 18 : 14, model.screen.canJoin ? .semibold : .regular))
-        .foregroundStyle(model.screen.canJoin ? OB.ink : OB.muted).multilineTextAlignment(.center)
-        .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 480, minHeight: 44)
-        .accessibilityIdentifier("join-line")
+      HStack(spacing: 8) {
+        TextField(JoinCopy.fieldHint, text: Binding(get: { model.screen.text }, set: { model.edit($0) }))
+          .textFieldStyle(.roundedBorder).focused($fieldFocused)
+          .onSubmit { model.send(.join) }
+          .accessibilityLabel(JoinCopy.fieldLabel).accessibilityIdentifier("join-field")
+          .onAppear { fieldFocused = true }
+        // macOS's own button (it says "Paste" in the Mac's language): the app sees the clipboard only on the press, so macOS asks nothing
+        PasteButton(payloadType: String.self) { texts in
+          if let text = texts.first { model.edit(text) }
+        }
+        .labelStyle(.titleOnly).accessibilityIdentifier("join-paste")
+      }
+      .frame(maxWidth: 480)
+      VStack(spacing: 2) {
+        Text(model.screen.fieldLine ?? JoinCopy.lost).font(OB.body(model.screen.canJoin ? 18 : 14, model.screen.canJoin ? .semibold : .regular))
+          .foregroundStyle(model.screen.canJoin ? OB.ink : OB.muted).multilineTextAlignment(.center)
+          .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("join-line")
+        if let host = model.screen.fieldHost { address(host) }
+      }
+      .frame(maxWidth: 480, minHeight: 44)
       Button(JoinCopy.joinButton) { model.send(.join) }.buttonStyle(PillStyle(height: 52, padding: 36, size: 17))
         .keyboardShortcut(.defaultAction).disabled(!model.screen.canJoin).accessibilityIdentifier("join-button")
       if let host = model.undoHost {
@@ -69,10 +79,19 @@ struct JoinServerContent: View {
     }
   }
 
-  private func working(_ line: String) -> some View {
-    HStack(spacing: 10) {
-      OBSpinner(size: 20)
-      Text(line).font(OB.body(16, .medium))
+  /// The server's address, small: never the headline, never left out.
+  private func address(_ host: String) -> some View {
+    Text(host).font(OB.body(13)).foregroundStyle(OB.muted).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+      .accessibilityIdentifier("join-host")
+  }
+
+  private func working(_ line: String, host: String? = nil) -> some View {
+    VStack(spacing: 6) {
+      HStack(spacing: 10) {
+        OBSpinner(size: 20)
+        Text(line).font(OB.body(16, .medium))
+      }
+      if let host { address(host) }
     }
     .accessibilityElement(children: .combine).accessibilityIdentifier("join-working")
   }
@@ -134,11 +153,13 @@ struct JoinServerContent: View {
     }
   }
 
-  private func done(_ line: String, button: String, action: @escaping () -> Void, note: String?) -> some View {
+  /// `line`: nil when the title already says it. `host`: the address, small under it.
+  private func done(_ line: String?, host: String? = nil, button: String, action: @escaping () -> Void, note: String?) -> some View {
     VStack(spacing: 14) {
       HStack(spacing: 10) {
         Image(systemName: "checkmark.circle.fill").foregroundStyle(OB.done).accessibilityHidden(true)
-        Text(line).font(OB.body(20, .semibold))
+        if let line { Text(line).font(OB.body(20, .semibold)) }
+        if let host { address(host) }
       }
       .accessibilityElement(children: .combine).accessibilityIdentifier("join-done")
       if let note { Text(note).font(OB.body(14)).foregroundStyle(OB.muted).multilineTextAlignment(.center).frame(maxWidth: 440) }
@@ -168,7 +189,7 @@ struct JoinServerContent: View {
   }
 
   private func sentence(_ s: String) -> some View {
-    Text(s).font(OB.body(15)).foregroundStyle(OB.danger).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+    Text(s).font(OB.body(15)).textSelection(.enabled).foregroundStyle(OB.danger).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
       .frame(maxWidth: 480).accessibilityIdentifier("join-sentence")
   }
 }

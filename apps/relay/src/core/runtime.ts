@@ -6,13 +6,15 @@ import type { WorkersStatusT } from '@talos-app/protocol'
 import type Database from 'better-sqlite3'
 import type { RelayEnv } from '../env.ts'
 import type { Clock, CryptoService, Logger, PushTransport, RelayServices } from '../services.ts'
-import { snapshotBytes } from '../snapshot.ts'
+import { freeSpareSnapshots, type SnapshotLog, snapshotBytes } from '../snapshot.ts'
+import { VERSION } from '../version.ts'
 import { createNtfySink } from './alerts-ntfy.ts'
 import { AttestRouter } from './attest.ts'
 import { backfillOwnReports, bugReportBytes, sweepBugReports } from './bug-reports.ts'
 import { CardReminder } from './card-reminder.ts'
 import { createCryptoService } from './crypto.ts'
 import { openDatabase, rollbackFailedStart } from './db.ts'
+import { FollowEngine } from './follow.ts'
 import { HealthWatch } from './health.ts'
 import { Hub } from './hub.ts'
 import { closeBridgeNotOnKey } from './hub-bridge-conn.ts'
@@ -21,8 +23,9 @@ import { FileMediaStore } from './media.ts'
 import { registerNyxSignIn } from './nyx-signin.ts'
 import { pagesBytes, sweepPages } from './pages-store.ts'
 import { CorePush, createWebPushTransport, NoopTransport } from './push.ts'
-import { type ApnsSender, apnsConfigFromEnv, createApnsSender } from './push-apns.ts'
+import { type ApnsSender, apnsCollapseKey, apnsConfigFromEnv, createApnsSender } from './push-apns.ts'
 import { QuietSummary } from './quiet-summary.ts'
+import { ensureRelayId } from './relay-descriptor.ts'
 import { SessionWait } from './session-wait.ts'
 import { Store } from './store.ts'
 import { type DiskSpace, readDiskSpace, storageProblem } from './volume.ts'
@@ -47,6 +50,8 @@ export type CoreRuntime = {
   attest: AttestRouter
   /** Tells the owner once when a thread's session has waited on him too long (core/session-wait.ts). */
   sessionWait: SessionWait
+  /** The Lock Screen box: the Mac's picture in, Live Activity pushes out (core/follow.ts). */
+  follow: FollowEngine
   transport: PushTransport
   webDir: string | null
   dataDir: string
@@ -97,8 +102,8 @@ export function createRelayServices(opts: CreateOptions): RelayServices {
   const { env } = opts
   const clock = opts.clock ?? systemClock
   const log = opts.log ?? createLogger(env.LOG_LEVEL, { hashKey: logHashKeyFor(env.DATA_KEY, env.RELAY_LOG_HASH_KEY) })
-  const db =
-    opts.db ?? openDatabase(env.DATA_DIR, { snapshot: { log: (level, msg, fields) => log[level](fields ?? {}, msg) } })
+  const snapshotLog: SnapshotLog = (level, msg, fields) => log[level](fields ?? {}, msg)
+  const db = opts.db ?? openDatabase(env.DATA_DIR, { snapshot: { log: snapshotLog } })
   const crypto = createCryptoService(env.DATA_KEY)
   const store = new Store(db, crypto, clock, log)
   store.deleted.atStart(log)
@@ -126,6 +131,7 @@ export function createRelayServices(opts: CreateOptions): RelayServices {
       : apnsConfig
         ? createApnsSender({
             config: apnsConfig,
+            collapseKey: apnsCollapseKey(env.DATA_KEY, ensureRelayId(db)),
             clock,
             log: log.child({ mod: 'apns' }),
             ...(opts.apnsAuthority ? { authority: opts.apnsAuthority } : {}),
@@ -197,6 +203,20 @@ export function createRelayServices(opts: CreateOptions): RelayServices {
     config: () => hub.agentConfig(),
   })
 
+  const follow = new FollowEngine({
+    db,
+    crypto,
+    clock,
+    log: log.child({ mod: 'follow' }),
+    store,
+    apns,
+    config: () => hub.agentConfig(),
+    atScreen: () => hub.anyVisible(),
+    macOnline: () => hub.bridgeOnline(),
+  })
+  hub.onBridgeFrame('follow.state', (frame) => follow.onState(frame.rows))
+  hub.onBridgeFrame('config.sync', () => follow.kick()) // names on or off, a switch, quiet hours: the box shows the new setting now
+  hub.onBridgeGone(() => follow.macGone())
   const attest = new AttestRouter(clock, hub)
   const stoppers: Array<() => void> = []
   let sweepTimer: unknown = null
@@ -246,9 +266,17 @@ export function createRelayServices(opts: CreateOptions): RelayServices {
     step('storage check', warnStorage)
   }
   const warnStorage = () => {
-    const space = disk()
-    const why = storageProblem(env, space, volumeBytes)
+    let space = disk()
+    let why = storageProblem(env, space, volumeBytes)
     if (!why || clock.now() - lastCapWarn <= 86_400_000) return
+    if (why === 'free_low') {
+      // The sweeps above took all that has expired. Old database copies are the last thing that may go without asking: only if
+      // that is not enough is the owner told.
+      step('old database snapshots', () => freeSpareSnapshots(db, env.DATA_DIR, VERSION, snapshotLog))
+      space = disk()
+      why = storageProblem(env, space, volumeBytes)
+      if (!why) return
+    }
     lastCapWarn = clock.now()
     if (why === 'cap') log.warn({ mb: toMb(volumeBytes()), cap_mb: env.VOLUME_SOFT_CAP_MB }, 'volume soft cap exceeded')
     else log.warn({ free_mb: toMb(space?.free ?? 0), total_mb: toMb(space?.total ?? 0) }, 'volume nearly full')
@@ -272,6 +300,7 @@ export function createRelayServices(opts: CreateOptions): RelayServices {
   runtimes.set(services, {
     attest,
     sessionWait,
+    follow,
     store,
     hub,
     media,
@@ -286,6 +315,7 @@ export function createRelayServices(opts: CreateOptions): RelayServices {
       health.start()
       cardReminder.start()
       sessionWait.start()
+      follow.start()
       quietSummary.start()
       // reports stored before they were queued to the Mac (or whose queueing failed) go now, the hub being up, and every few minutes
       runReconcile()
@@ -304,6 +334,7 @@ export function createRelayServices(opts: CreateOptions): RelayServices {
       attest.stop()
       cardReminder.stop()
       sessionWait.stop()
+      follow.stop()
       quietSummary.stop()
       health.stop()
       hub.helperRestart.stop()

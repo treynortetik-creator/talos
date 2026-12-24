@@ -1042,7 +1042,7 @@ def set_job_paused(cfg, jid, paused):
 
 
 EVERY_JOB = "*"              # no job id can be this
-PAUSES_KEEP_DAYS = 7         # longer than any window `last_miss` asks about
+PAUSES_KEEP_DAYS = 9         # longer than any window `last_miss` asks about
 
 
 def _aware_utc(text):
@@ -2799,8 +2799,20 @@ def limited_day_path(cfg, jid, ds):
     return os.path.join(cfg["state_dir"], "usagelimit-%s-%s" % (jid, ds))
 
 
-def _closed_without_running(cfg, jid, ds):
-    return "stalled" if os.path.exists(limited_day_path(cfg, jid, ds)) else "missed"
+def _made_too_late(job, ds, f):
+    """True when the job was made once nothing could start the fire `f` (run key `ds`) any more: its window had closed, or a later slot had
+    taken it over. A job without a readable `created` is never excused."""
+    try:
+        born = _aware_utc(job.get("created")).astimezone(zone_info()).replace(tzinfo=None)
+    except (ValueError, TypeError, AttributeError):
+        return False
+    return not window_open(f, born, job) or (is_times(job) and not job.get("once") and newer_slot_started(job, ds, born))
+
+
+def _closed_without_running(cfg, job, ds, f):
+    if os.path.exists(limited_day_path(cfg, job["id"], ds)):
+        return "stalled"
+    return "not_due" if _made_too_late(job, ds, f) else "missed"
 
 
 def _window_end_utc(f, job):
@@ -2829,6 +2841,7 @@ def window_minutes(job):
 def day_state(cfg, job, d, at=None):
     """The state of ONE scheduled day (`d`, a datetime.date) for a job: not_due | pending | held | waiting | running | ran |
     failed | stalled | missed. `missed` appears only at or after fire + catchup_min; before that the day is `waiting`.
+    A time that was over before the job was made is not_due, not missed.
     A one-shot's day is the date it was set for."""
     at = at or now()
     jid = job["id"]
@@ -2863,7 +2876,7 @@ def day_state(cfg, job, d, at=None):
         return "pending"
     if window_open(f, at, job):
         return "waiting"
-    return _closed_without_running(cfg, jid, ds)
+    return _closed_without_running(cfg, job, ds, f)
 
 
 SLOT_PRECEDENCE = ("running", "waiting", "held", "pending", "stalled", "failed", "missed", "ran")
@@ -2895,9 +2908,9 @@ def slot_state(cfg, job, d, ds, f, at):
     elif window_open(f, at, job):
         st = "waiting"
         if newer_slot_started(job, ds, at):
-            st = _closed_without_running(cfg, jid, ds)            # superseded by a later slot that has started
+            st = _closed_without_running(cfg, job, ds, f)         # superseded by a later slot that has started
     else:
-        st = _closed_without_running(cfg, jid, ds)
+        st = _closed_without_running(cfg, job, ds, f)
     if st in ("pending", "waiting") and is_held(cfg, job):
         return "held"                # only a slot that could still run is held; a past one is just missed, not "held" on yesterday's key
     return st
@@ -2951,7 +2964,7 @@ def current_day(cfg, job, at=None):
     return at.date(), day_state(cfg, job, at.date(), at)
 
 
-MISS_LOOKBACK_DAYS = 2           # an older miss is history, not news
+MISS_LOOKBACK_DAYS = 7           # below the 8 days Talos remembers what it told, PAUSES_KEEP_DAYS and PRUNE_DAYS
 
 
 def last_miss(cfg, job, at=None):
@@ -2977,7 +2990,7 @@ def last_miss(cfg, job, at=None):
         ds, f = day[-1]                  # the day of a job with `times` is told by its last slot
         state = slot_state(cfg, job, d, ds, f, at) if several else day_state(cfg, job, d, at)
         if state == "held" and not window_open(f, at, job):
-            state = _closed_without_running(cfg, job["id"], ds)          # held or not, nothing can run it now
+            state = _closed_without_running(cfg, job, ds, f)          # held or not, nothing can run it now
         if state != "missed":
             return None
         end = _window_end_utc(f, job)

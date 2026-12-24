@@ -20,8 +20,10 @@ public struct EnrollOutput: Sendable {
   private var buffer = ""
   private var seen = Set<String>()
   private var fingerprints = Set<String>()
+  private var names = Set<String>()
   /// The labels in front of the two extra lines, exactly as the program prints them (enroll-cli.ts).
   static let phoneLabel = "For the Talos phone app: "
+  static let nameLabel = "Mac name for the Talos phone app: "
   static let expiryLabel = "This link works until: "
   /// When the program says the link stops working. nil: an older program that does not say.
   public private(set) var expiresAt: Date?
@@ -41,6 +43,20 @@ public struct EnrollOutput: Sendable {
     s.utf8.count == 43 && s.utf8.allSatisfy {
       ($0 >= 65 && $0 <= 90) || ($0 >= 97 && $0 <= 122) || ($0 >= 48 && $0 <= 57) || $0 == 45 || $0 == 95
     }
+  }
+
+  /// What the program writes for the Mac's name (enroll-link.ts): only characters that never need escaping or encoding survive, and at
+  /// most 40 characters of any kind, so at most 480 bytes. Anything else is left out of the link; the link still works.
+  static func isEncodedName(_ s: String) -> Bool {
+    !s.isEmpty && s.utf8.count <= 480 && s.utf8.allSatisfy {
+      ($0 >= 65 && $0 <= 90) || ($0 >= 97 && $0 <= 122) || ($0 >= 48 && $0 <= 57) || "-_.!~*'()%".utf8.contains($0)
+    }
+  }
+
+  /// The Mac's name as the program wrote it into the phone link (still percent-encoded), when it gave exactly one.
+  public var macNameEncoded: String? {
+    guard case .code = result, names.count == 1 else { return nil }
+    return names.first
   }
 
   static func date(_ s: String) -> Date? {
@@ -68,6 +84,12 @@ public struct EnrollOutput: Sendable {
       let line = String(raw).trimmingCharacters(in: .whitespaces)
       if line.hasPrefix(Self.expiryLabel) {
         if expiresAt == nil { expiresAt = Self.date(String(line.dropFirst(Self.expiryLabel.count))) }
+        continue
+      }
+      if line.hasPrefix(Self.nameLabel) {
+        // the Mac's name for the phone's list, as the program wrote it (percent-encoded); it never decides anything
+        let encoded = String(line.dropFirst(Self.nameLabel.count))
+        if Self.isEncodedName(encoded) { names.insert(encoded) }
         continue
       }
       if line.hasPrefix(Self.phoneLabel) {
@@ -264,7 +286,7 @@ public struct PairingSession: Sendable {
   public var link: String? {
     guard let relay = output.relay, case .code(let c) = output.result else { return nil }
     return relay.url.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/enroll#" + c
-      + (output.fingerprint.map { "&fp=" + $0 } ?? "")
+      + (output.fingerprint.map { "&fp=" + $0 + (output.macNameEncoded.map { "&name=" + $0 } ?? "") } ?? "")
   }
 
   /// The code to send to the page now, or nil (nothing yet, already sent, or two different links were seen).

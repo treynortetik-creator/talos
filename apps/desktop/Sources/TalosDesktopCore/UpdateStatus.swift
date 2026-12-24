@@ -37,8 +37,8 @@ public enum UpdateStatus: Equatable, Sendable {
   /// A release is waiting, but the Talos code folder it would move was never accepted by the owner (`AllowUpdatesCopy`): the window
   /// offers Allow updates, and nothing runs until the owner really clicks it.
   case needsAllow(version: String, clone: String)
-  /// `line`: one plain sentence; `logPath`: where the details are.
-  case failed(line: String, logPath: String)
+  /// `line`: one plain sentence; `logPath` and `cause` (the exact reason): shown behind Details.
+  case failed(line: String, logPath: String, cause: String? = nil)
   /// The probe found a newer version and the full check (fetching and verifying it) has begun: no timeout runs, this stays until the
   /// updater says something else.
   case fetching(version: String)
@@ -151,6 +151,8 @@ public enum UpdateStatus: Equatable, Sendable {
   public struct Words: Equatable, Sendable {
     public var headline: String
     public var detail: String
+    /// What the window shows only behind Details: the exact cause, builds, the log.
+    public var more: String? = nil
   }
 
   public var words: Words {
@@ -184,10 +186,10 @@ public enum UpdateStatus: Equatable, Sendable {
     case .postponed(let v, let why):
       return Words(
         headline: "Update to Talos \(UpdateStatus.one(v)) is waiting",
-        detail: "\(UpdateStatus.one(why)) Talos tries again later, less often each time. Press Update now to try right away.")
+        detail: "\(UpdateStatus.one(why)) Talos tries again later, less often each time. Press \(AboutCopy.installButton) to try right away.")
     case .relayBehind(let v, let relay, let app, let why):
       let also = why.isEmpty ? "" : " Talos is also waiting for a quiet moment: \(UpdateStatus.quietReason(why))."
-      return Words(headline: "Waiting for the Talos server", detail: AutoUpdate.relayBehindLine(version: v, relay: relay, app: app) + also)
+      return Words(headline: "Waiting for the Talos server", detail: AutoUpdate.relayBehindLine + also, more: AutoUpdate.relayBehindDetails(version: v, relay: relay, app: app))
     case .waitingForTurn(let v, let why, let draft, let threads):
       let note: String
       switch draft {
@@ -204,7 +206,7 @@ public enum UpdateStatus: Equatable, Sendable {
       }
       return Words(
         headline: UpdateStatus.waitHeadline(why),
-        detail: "Talos \(UpdateStatus.one(v)) goes in the moment this is over. Nothing is cut off.\(note)")
+        detail: "Talos \(UpdateStatus.one(v)) goes in the moment this is over. If your agent is working then, that work is cut off, and Talos sends it again or tells you.\(note)")
     case .preparing(let v):
       return Words(headline: "Getting ready for Talos \(UpdateStatus.one(v))", detail: "Updating your Talos code folder and its packages.")
     case .restarting(let v):
@@ -215,8 +217,10 @@ public enum UpdateStatus: Equatable, Sendable {
       return Words(headline: "Done", detail: "Talos is now on \(UpdateStatus.one(v)).")
     case .needsAllow(_, let clone):
       return Words(headline: AllowUpdatesCopy.title, detail: AllowUpdatesCopy.body(clone))
-    case .failed(let line, let logPath):
-      return Words(headline: "The update didn\u{2019}t work", detail: "\(UpdateStatus.one(line)) Details are in \(UpdateStatus.one(logPath)).")
+    case .failed(let line, let logPath, let cause):
+      return Words(
+        headline: "The update didn\u{2019}t work", detail: UpdateStatus.one(line),
+        more: (cause.map { "The exact reason: \(UpdateStatus.one($0)). " } ?? "") + "The log is \(UpdateStatus.one(logPath)).")
     case .fetching(let v):
       return Words(headline: "Getting Talos \(UpdateStatus.one(v))\u{2026}", detail: "Talos is fetching the update and checking it is genuine.")
     case .availableAfterSetup(let v):

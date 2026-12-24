@@ -7,6 +7,7 @@ import {
   AGENT_SETTING_PATHS,
   type CardT,
   describeValue,
+  hasDuplicateJsonKey,
   labelOfPath,
   type PermissionRequestT,
   permissionHiddenReasons,
@@ -15,7 +16,6 @@ import {
   TALOS_TOOL_NAMES,
   TALOS_TOOL_PREFIX,
 } from '@talos-app/protocol'
-import { hasDuplicateJsonKey } from './jsonDupKeys.ts'
 
 const TITLE_VALUE_MAX = 60
 const LINE_MAX = 200
@@ -197,4 +197,70 @@ export function talosToolWords(request: PermissionRequestT): TalosToolWords | un
 export function talosToolWordsOf(card: CardT): TalosToolWords | undefined {
   const r = permissionRequestOf(card)
   return r ? talosToolWords(r) : undefined
+}
+
+/** The parts of a Talos tool's call that mean something to a person, by the tools' own names for them. */
+const PART_LABELS: Readonly<Record<string, string>> = {
+  text: 'Message',
+  message: 'Message',
+  body: 'Message',
+  note: 'Note',
+  question: 'Question',
+  title: 'Title',
+  subject: 'Title',
+  name: 'Name',
+  query: 'Looks for',
+  reason: 'Why',
+  why: 'Why',
+  instructions: 'Instructions',
+  prompt: 'What it is told to do',
+  destination: 'To',
+  to: 'To',
+  url: 'Address',
+}
+const MODE_WORDS: Readonly<Record<string, string>> = {
+  auto: 'From now on: your agent asks you only about risky things.',
+  ask: 'From now on: your agent asks you each time.',
+  bypass: 'From now on: your agent never asks you again, whatever it does.',
+}
+const text = (json: string): string => (/^".*"$/s.test(json) ? `\u201c${json.slice(1, -1)}\u201d` : json)
+
+export type FaceWords = {
+  title: string
+  lines: string[]
+  /** Something that decides the call has no name for a person: the card then says that Talos can't tell. */
+  unsure: boolean
+}
+/** The same words for the face of a card, where no field name and no data stand: what they leave out is in Details, and a line says so. */
+export function faceWords({ title, lines }: TalosToolWords): FaceWords {
+  const out: string[] = []
+  let more = false
+  let unsure = false
+  for (const line of lines) {
+    const setting = /^(.*?) \u2192 (.*)$/s.exec(line)
+    const [, key = '', json = ''] = /^([\w $-]+): (.*)$/s.exec(line) ?? []
+    if (line === 'No details.') continue
+    if (setting) {
+      const [, name = '', value = ''] = setting
+      // a setting without a name of its own is shown by its path in the settings file
+      if (/[._]/.test(name) || /^[a-z]/.test(name)) unsure = true
+      else out.push(/^[[{]/.test(value) ? `${name}: a new value, shown in Details` : `${name}: ${text(value)}`)
+    } else if (key === 'mode' && title === TITLES.permission_mode) {
+      const mode = MODE_WORDS[json.slice(1, -1)]
+      if (mode) out.push(mode)
+      else unsure = true
+    } else if (key === 'Why') out.push(`Why, in your agent's words: ${text(json)}`)
+    else if (Object.hasOwn(PART_LABELS, key) && /^"/.test(json)) out.push(`${PART_LABELS[key]}: ${text(json)}`)
+    else if (key === 'thread_id' || key === 'In thread') more = true
+    else unsure = true
+  }
+  if (more) out.push('There is a little more to this in Details.')
+  return {
+    title:
+      unsure || /\u2192 [[{]/.test(title)
+        ? 'Change Talos settings'
+        : title.replace(/ \u2192 (.*)$/s, (_, v: string) => ` to ${text(v)}`),
+    lines: out,
+    unsure,
+  }
 }

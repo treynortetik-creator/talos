@@ -4,6 +4,7 @@ import { SCHEDULES_FEATURE_V2, threadSessionMode } from '@talos-app/protocol'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { EMPTY_PRESENCE, useTalos, useTalosClient } from '../../lib/client.ts'
+import type { Said } from '../../lib/failure.ts'
 import { cn } from '../../ui/cn.ts'
 import { IconMore, IconPlus } from '../../ui/icons.tsx'
 import {
@@ -18,18 +19,19 @@ import {
 } from '../../ui/index.ts'
 import { Meander } from '../../ui/Meander.tsx'
 import { ScrollRegion } from '../../ui/ScrollRegion.tsx'
+import { ShowDetails } from '../../ui/ShowDetails.tsx'
 import { prefillComposer } from '../composer/composerStore.ts'
 import { PHONE_QUERY, useMediaQuery } from '../settings/useMedia.ts'
 import { useThreadSessionsSupported, useWorkersStatus } from '../thread-sessions/store.ts'
 import { useAgentName } from '../threads/useThreads.ts'
-import { COPY, SEARCH_AFTER } from './constants.ts'
+import { COPY, needsNewerServer, OLD_SERVER_JOB, SEARCH_AFTER } from './constants.ts'
 import { EmptyState, EXAMPLE_TEXTS } from './Empty.tsx'
 import { FilterBar, GroupSection, NextUp } from './GroupList.tsx'
 import { HealthBanner, OfflineBanner } from './Health.tsx'
 import { HeartbeatSection } from './heartbeat/HeartbeatRow.tsx'
 import { isHeartbeat } from './heartbeat/logic.ts'
 import { emptyKind, groupByThread, type JobFilter, organize, pickBanner, runnerOf } from './logic.ts'
-import { CAPS, Notice, refusalWords, useSchedTime } from './shared.tsx'
+import { CAPS, Notice, refusal, useSchedTime } from './shared.tsx'
 import { refreshSchedules } from './sync.ts'
 
 export function useTellAgent() {
@@ -96,7 +98,7 @@ export function SchedulesScreen() {
   if (connection === 'offline' || connection === 'unreachable') RELAY_FAILED.add(client)
   const presenceKnown = !noPresence || RELAY_FAILED.has(client)
   const t = useSchedTime(slice.snapshot?.health ?? null)
-  const [notice, setNotice] = useState<string | null>(null)
+  const [notice, setNotice] = useState<Said | null>(null)
   const [newOpen, setNewOpen] = useState(false)
   const [pauseAskOpen, setPauseAskOpen] = useState(false)
   const [pauseBusy, setPauseBusy] = useState(false)
@@ -127,7 +129,7 @@ export function SchedulesScreen() {
       void refreshSchedules(client)
     } catch (e) {
       setPauseAskOpen(false)
-      setNotice(refusalWords(e))
+      setNotice(refusal(e))
     } finally {
       setPauseBusy(false)
     }
@@ -301,8 +303,19 @@ export function SchedulesScreen() {
             <ul className="m-0 list-none divide-y divide-line p-0">
               {snap.unreadable.map((u) => (
                 <li key={u.id} className="px-4 py-2 text-sm">
-                  <span className="font-medium">{u.id}</span>
-                  <span className="block text-text-2">{u.unreadable} Edit it at the Mac.</span>
+                  <span className="font-medium">A job</span>
+                  {needsNewerServer(u.unreadable) ? (
+                    <span className="block text-text-2">{OLD_SERVER_JOB}</span>
+                  ) : (
+                    <>
+                      <span className="block text-text-2">Talos can't read it. Ask your agent to fix it.</span>
+                      <ShowDetails>
+                        <code>
+                          {u.id}: {u.unreadable}
+                        </code>
+                      </ShowDetails>
+                    </>
+                  )}
                 </li>
               ))}
             </ul>

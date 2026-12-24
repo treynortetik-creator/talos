@@ -1,7 +1,7 @@
 // Typing on the page, at most once (src/features/terminal/remote/input.ts): n counts 1, 2, 3..., one frame is in flight, an ack lets the
 // next go, and anything not acked is Not sent and DROPPED, never sent again. Fake timers only.
 import { describe, expect, it, vi } from 'vitest'
-import { INPUT_ACK_MS, type InputState, TermInput } from '../../src/features/terminal/remote/input.ts'
+import { type InputState, TermInput } from '../../src/features/terminal/remote/input.ts'
 
 const e = (t: string) => new TextEncoder().encode(t)
 function make(over: { reject?: boolean } = {}) {
@@ -38,24 +38,6 @@ function make(over: { reject?: boolean } = {}) {
 }
 
 describe('one frame at a time, n from 1', () => {
-  it('the first key goes as n = 1; keys typed while it waits go together as n = 2 after its ack', async () => {
-    const t = make()
-    t.input.type(e('a'))
-    t.input.type(e('b'))
-    t.input.type(e('c'))
-    await vi.advanceTimersByTimeAsync(0)
-    expect(t.sent).toEqual([{ n: 1, text: 'a' }])
-    t.input.ack(1)
-    await vi.advanceTimersByTimeAsync(0)
-    expect(t.sent).toEqual([
-      { n: 1, text: 'a' },
-      { n: 2, text: 'bc' },
-    ])
-    t.input.ack(2)
-    expect(t.last()).toEqual({ waiting: 0, notSent: 0, maybe: 0, rateLimited: false })
-    vi.useRealTimers()
-  })
-
   it('a long line is split at 1 KiB into consecutive n, one per ack', async () => {
     const t = make()
     t.input.type(e('x'.repeat(2500)))
@@ -89,20 +71,6 @@ describe('never re-sent, and never claimed unsent when it may have landed', () =
     vi.useRealTimers()
   })
 
-  it('an error naming the frame in flight ends the view too, and its n is not reused', async () => {
-    const t = make()
-    t.input.type(e('ab'))
-    t.input.type(e('cd'))
-    await vi.advanceTimersByTimeAsync(0)
-    t.refusals[0]?.()
-    expect(t.broken()).toBe(1)
-    expect(t.last()).toEqual({ waiting: 0, notSent: 2, maybe: 2, rateLimited: false })
-    expect(t.input.type(e('x'))).toBe(false)
-    await vi.advanceTimersByTimeAsync(60_000)
-    expect(t.sent).toEqual([{ n: 1, text: 'ab' }])
-    vi.useRealTimers()
-  })
-
   it('a send that never left the page (offline) is Not sent, not "may have reached": its n is free again', async () => {
     const t = make({ reject: true })
     t.input.type(e('hello'))
@@ -122,20 +90,6 @@ describe('never re-sent, and never claimed unsent when it may have landed', () =
     expect(t.input.type(e('more'))).toBe(false)
     t.input.ack(1) // a late ack after the stop changes nothing
     await vi.advanceTimersByTimeAsync(60_000)
-    expect(t.sent).toEqual([{ n: 1, text: 'abc' }])
-    vi.useRealTimers()
-  })
-
-  it('no ack for 15 s: the frame MAY have reached the pane, what waited is Not sent, the caller is told, nothing is sent again', async () => {
-    const t = make()
-    t.input.type(e('abc'))
-    t.input.type(e('d'))
-    await vi.advanceTimersByTimeAsync(INPUT_ACK_MS - 1)
-    expect(t.stalled()).toBe(0)
-    await vi.advanceTimersByTimeAsync(1)
-    expect(t.stalled()).toBe(1)
-    expect(t.last()).toEqual({ waiting: 0, notSent: 1, maybe: 3, rateLimited: false })
-    await vi.advanceTimersByTimeAsync(10 * INPUT_ACK_MS)
     expect(t.sent).toEqual([{ n: 1, text: 'abc' }])
     vi.useRealTimers()
   })

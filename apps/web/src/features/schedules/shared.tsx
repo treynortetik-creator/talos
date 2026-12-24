@@ -1,9 +1,13 @@
 // Small pieces the Schedules screens share: time formatting in the scheduler's zone, a field wrapper, a notice, and the
 // status line. Colours come from tokens; every status is words first (SPEC 8.1).
-import type { SchedulerHealthT, ScheduleT } from '@talos-app/protocol'
+import type { Host, SchedulerHealthT, ScheduleT } from '@talos-app/protocol'
 import { type ReactNode, useId } from 'react'
 import { useTalos } from '../../lib/client.ts'
+import { type Failure, failure, type Said } from '../../lib/failure.ts'
+import { placeWords } from '../../lib/hostWords.ts'
+import { isPlainReason } from '../../lib/plainReason.ts'
 import { cn } from '../../ui/cn.ts'
+import { FailureNote } from '../../ui/FailureNote.tsx'
 import { Mascot } from '../../ui/Mascot.tsx'
 import { useNow } from '../cards/util.ts'
 import { useAgentName } from '../threads/useThreads.ts'
@@ -92,6 +96,11 @@ export function Field({
   )
 }
 
+const BACKUP_REFUSAL =
+  'Nothing was changed. Some jobs have a background backup that has to be turned off on your computer first.'
+/** The Mac refusing "take over" for jobs with a background backup: its own text names them and the step. */
+const isBackupRefusal = (why: string) => why.startsWith('Nothing was changed: some jobs also have a background')
+
 /** The bridge's refusal in plain words (S5.6 "Run now refused"). */
 export function refusalWords(e: unknown): string {
   const code = (e as { code?: string } | null)?.code
@@ -106,12 +115,24 @@ export function refusalWords(e: unknown): string {
       return 'Your Mac is offline. Try again when it is back.'
     case 'schedule_not_found':
       return 'That job is gone.'
-    // the bridge words these well (rate_limited, schedule_read_only, stale, scheduler_unavailable ...): show them as they are
     case 'internal':
-      return "Your Mac didn't answer. Try again."
-    default:
-      return (e as Error | null)?.message || 'Something went wrong.'
+      return "Your Mac didn't answer. Check whether it happened before you try again."
+    default: {
+      const why = (e as Error | null)?.message ?? ''
+      if (isPlainReason(why)) return why
+      if (isBackupRefusal(why)) return BACKUP_REFUSAL
+      // the Mac's own promise that nothing happened is kept, without the raw reason after it
+      return why.startsWith('Nothing was changed')
+        ? "That didn't work. Nothing was changed."
+        : "That didn't work. Check what changed before you try again."
+    }
   }
+}
+
+/** `refusalWords`, in the host's own words when one is given, with the exact reason for behind Details. */
+export function refusal(e: unknown, host?: Host | null): Failure {
+  const f = failure(e, refusalWords(e))
+  return host === undefined ? f : { ...f, text: placeWords(f.text, host) }
 }
 
 /**
@@ -123,21 +144,22 @@ export function Notice({
   onClose,
   aboveBar = false,
 }: {
-  text: string | null
+  text: Said | null
   onClose: () => void
   aboveBar?: boolean
 }) {
   if (!text) return null
   return (
     <div
-      role="status"
       data-testid="schedules-notice"
       className={cn(
         'fixed inset-x-4 z-40 mx-auto flex max-w-md items-center gap-3 rounded-card border border-line bg-surface p-3 text-sm text-text shadow-[var(--inset-highlight)] md:bottom-6',
         aboveBar ? 'bottom-[calc(9rem+env(safe-area-inset-bottom))]' : 'bottom-24',
       )}
     >
-      <span className="flex-1">{text}</span>
+      <div className="min-w-0 flex-1">
+        <FailureNote said={text} role="status" className="m-0" />
+      </div>
       <button type="button" className="min-h-11 px-2 text-text-2 underline" onClick={onClose}>
         Dismiss
       </button>

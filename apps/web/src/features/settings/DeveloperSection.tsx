@@ -4,9 +4,11 @@
 import { DEV_ROWS, type DevRow } from '@talos-app/protocol'
 import { useId, useRef, useState } from 'react'
 import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
+import { failure, type Said } from '../../lib/failure.ts'
 import { placeWords, useHost } from '../../lib/hostWords.ts'
+import { FailureNote } from '../../ui/FailureNote.tsx'
 import { Switch } from '../../ui/index.ts'
-import { connectionRefusal, friendlyPatchError } from '../threads/manage/useThreadPatch.ts'
+import { patchFailure } from '../threads/manage/useThreadPatch.ts'
 import { useWriteBlock } from './offline.ts'
 import type { SectionProps } from './sections.tsx'
 
@@ -42,7 +44,7 @@ export function DeveloperSection({ readOnly }: SectionProps) {
   const modeDescId = useId()
   const [busy, setBusy] = useState(false)
   const saving = useRef(false) // state lags a same-tick second tap
-  const [err, setErr] = useState<string | null>(null)
+  const [err, setErr] = useState<Said | null>(null)
   if (!config) return null
   const open = MODE_ROWS.every((r) => devValue(config, r) === r.open)
 
@@ -55,10 +57,9 @@ export function DeveloperSection({ readOnly }: SectionProps) {
       await client.patchConfig({ dev })
     } catch (e) {
       setErr(
-        connectionRefusal(e) ??
-          (e instanceof TalosClientError && e.code === 'config_field_forbidden'
-            ? placeWords(DEVELOPER_TEXT.update, host)
-            : friendlyPatchError(e)),
+        e instanceof TalosClientError && e.code === 'config_field_forbidden'
+          ? failure(e, placeWords(DEVELOPER_TEXT.update, host))
+          : patchFailure(e),
       )
     } finally {
       saving.current = false
@@ -106,11 +107,7 @@ export function DeveloperSection({ readOnly }: SectionProps) {
         !readOnly && ( // read-only: the settings screen gives the reason once, above the section
           <p className="m-0 text-text-2">{placeWords('Your Mac has to be online to change this.', host)}</p>
         )}
-      {err && (
-        <p role="alert" className="m-0 text-danger">
-          {err}
-        </p>
-      )}
+      {err && <FailureNote said={err} className="m-0 text-danger" />}
     </section>
   )
 }

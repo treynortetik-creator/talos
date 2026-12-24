@@ -3,8 +3,10 @@
 // picked. Both are ordinary owner-signed config.patch changes.
 import { useId, useState } from 'react'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
+import type { Said } from '../../lib/failure.ts'
+import { FailureNote } from '../../ui/FailureNote.tsx'
 import { Button, Input } from '../../ui/index.ts'
-import { connectionRefusal, friendlyPatchError } from '../threads/manage/useThreadPatch.ts'
+import { patchFailure } from '../threads/manage/useThreadPatch.ts'
 
 export function WorkWording({ readOnly }: { readOnly: boolean }) {
   const client = useTalosClient()
@@ -12,7 +14,7 @@ export function WorkWording({ readOnly }: { readOnly: boolean }) {
   const [label, setLabel] = useState<string | null>(null)
   const [note, setNote] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [err, setErr] = useState<string | null>(null)
+  const [err, setErr] = useState<Said | null>(null)
   const [saved, setSaved] = useState(false)
   const ids = { label: useId(), note: useId(), keep: useId() }
   if (!work) return null
@@ -31,7 +33,7 @@ export function WorkWording({ readOnly }: { readOnly: boolean }) {
       setSaved(true)
       return true
     } catch (e) {
-      setErr(connectionRefusal(e) ?? friendlyPatchError(e))
+      setErr(patchFailure(e))
       return false
     } finally {
       setBusy(false)
@@ -100,11 +102,7 @@ export function WorkWording({ readOnly }: { readOnly: boolean }) {
           Saved.
         </p>
       )}
-      {err && (
-        <p role="alert" className="m-0 text-sm text-danger">
-          {err}
-        </p>
-      )}
+      {err && <FailureNote said={err} className="m-0 text-sm text-danger" />}
     </div>
   )
 }

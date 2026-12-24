@@ -14,7 +14,7 @@
 set -euo pipefail
 
 # Kept out of the public tree: the private build spec and its follow-up list, the CI audit, the internal audits
-# (docs/audits/), the manual smoke journals, the maintainer-only review scripts, a maintainer's private denylist, the
+# (docs/audits/), the internal working documents (docs/internal/), the manual smoke journals, the maintainer-only review scripts, a maintainer's private denylist, the
 # self-hosted runner workflow (a public repository must not hand pull requests to a self-hosted runner) and the plan for the
 # maintainer's CI machines.
 EXCLUDE=(
@@ -22,6 +22,7 @@ EXCLUDE=(
   "docs/CI-AUDIT-2026-10-31.md"
   "docs/FOLLOWUPS.md"
   "docs/audits/"
+  "docs/internal/"
   "scripts/smoke/"
   "apps/desktop/scripts/review-d0-test.sh"
   "apps/desktop/scripts/review-d0-recheck-test.sh"

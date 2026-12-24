@@ -18,11 +18,17 @@
     <div id="root">
       <!-- The launch screen, on screen before any script runs: the same picture in the same place as the iPhone's native one
            and as src/features/launch/BootScreen.tsx, which takes over from it. Change all three together. Style attributes
-           only: the page's Content-Security-Policy refuses a <style> block. -->
+           only: the page's Content-Security-Policy refuses a <style> block.
+           The line is for a page whose script never runs: app.css shows it after 6 seconds. No link beside it: a link would
+           drop the invite's code after the #, and the browser's own reload keeps it. The iPhone app loads this page too. -->
       <div
         data-boot-screen
         style="position: fixed; inset: 0; z-index: 80; background: #141110 url('/brand/talos/talos-icon-512.png') center / 35.15625vmin no-repeat"
-      ></div>
+      >
+        <p class="boot-slow" style="visibility: hidden">
+          This is taking longer than usual. Reload this page, or close Talos and open it again.
+        </p>
+      </div>
     </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

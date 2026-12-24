@@ -54,6 +54,17 @@ struct EnrollOutputTests {
     #expect(s.link == vector.link)
   }
 
+  /// The Mac's name comes on a line of its own (the phone link line stays as older Mac apps read it); one that is not plain text is left out and the link still pairs.
+  @Test func theMacsNameRidesInThePhoneLinkAndABadOneDropsOut() {
+    let base = "https://relay.example.com/enroll#\(code)&fp=\(Self.fp)"
+    var named = PairingSession(relay: relay, deviceName: nil)
+    #expect(named.update(screen: Self.phoneScreen(base) + "Mac name for the Talos phone app: Studio%20Mac\n") == code)
+    #expect(named.link == base + "&name=Studio%20Mac")
+    var bad = PairingSession(relay: relay, deviceName: nil)
+    #expect(bad.update(screen: Self.phoneScreen(base) + "Mac name for the Talos phone app: <b>x</b>\n") == code)
+    #expect(bad.link == base)
+  }
+
   @Test func aPhoneLineThatIsNotWholeOrNotOursAddsNothing() {
     let plain = "https://relay.example.com/enroll#\(code)"
     for bad in ["\(plain)&fp=short", "\(plain)&fp=\(Self.fp)&fp=\(Self.fp)", "https://evil.example/enroll#\(code)&fp=\(Self.fp)"] {

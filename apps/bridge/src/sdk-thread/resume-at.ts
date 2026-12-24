@@ -314,7 +314,7 @@ export async function rewindStoredThread(
   const finish = (text: string, sessionId?: string) => {
     const before = rec.entry
     const previousResult = rec.rewindResult
-    if (sessionId) rec.entry = withSessionId(rec.entry, sessionId)
+    if (sessionId) rec.entry = { ...withSessionId(rec.entry, sessionId), turn_session: sessionId }
     rec.rewindResult = { id: controlId, ok: sessionId !== undefined, text }
     if (!save()) {
       rec.entry = before

@@ -4,7 +4,8 @@ import TalosShareCore
 
 /// `TalosShare.setToken({token, scopes})` and `TalosShare.clearToken()` (IOS-SPEC 6.1). The token goes straight into the
 /// shared Keychain group for the share extension. There is no read method, and no relay argument: the extension posts to
-/// the active relay (`SharedRelayOrigin`). Any extra field in the call (a `relay`, say) is ignored.
+/// the active relay (`SharedRelayOrigin`), with the token of that pairing: it is named by the profile the calling page's web view was
+/// built from, never by a value the page sends. Any extra field in the call (a `relay`, say) is ignored.
 @objc(TalosSharePlugin)
 public class TalosSharePlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "TalosSharePlugin"
@@ -23,7 +24,7 @@ public class TalosSharePlugin: CAPPlugin, CAPBridgedPlugin {
             let data = StoredShareToken.encode(secret: secret, scopes: scopes)
         else { return call.reject("that share token is not valid") }
         do {
-            try KeychainTokenStore.save(data)
+            try KeychainTokenStore.save(data, keyId: TalosPluginGate.keyId(bridge))
             call.resolve()
         } catch {
             call.reject("could not store the share token")
@@ -33,7 +34,7 @@ public class TalosSharePlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func clearToken(_ call: CAPPluginCall) {
         guard TalosPluginGate.allows(bridge) else { return call.reject("not allowed from this page") }
         do {
-            try KeychainTokenStore.clear()
+            try KeychainTokenStore.clear(keyId: TalosPluginGate.keyId(bridge))
             call.resolve()
         } catch {
             call.reject("could not clear the share token")

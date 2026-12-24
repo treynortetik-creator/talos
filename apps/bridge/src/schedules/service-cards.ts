@@ -563,7 +563,7 @@ export async function failStuckCards(this: ScheduleService) {
             ok: false,
             text:
               row.binding.kind === 'app_action'
-                ? 'The bridge restarted before this finished. It may not have run. Check before asking again.'
+                ? 'Talos restarted before this finished. It may not have run. Check before asking again.'
                 : RESTARTED_SAVING,
             ...(row.binding.kind === 'app_action' ? { ran: 'unknown' as const } : {}),
             at: this.iso(),

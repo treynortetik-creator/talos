@@ -515,9 +515,17 @@ final class RecordingProbe: SystemProbe, @unchecked Sendable {
   private var _sent: [URLRequest] = []
   /// The Mac's own signed rows (`SystemPost`), recorded and never sent: no test reaches a network.
   var sent: [URLRequest] { lock.withLock { _sent } }
+  /// What the next `send`s answer, oldest first; `.sent` once used up.
+  private var _sendAnswers: [PostOutcome] = []
+  var sendAnswers: [PostOutcome] {
+    get { lock.withLock { _sendAnswers } }
+    set { lock.withLock { _sendAnswers = newValue } }
+  }
   func send(_ request: URLRequest) -> PostOutcome {
-    lock.withLock { _sent.append(request) }
-    return .sent
+    lock.withLock {
+      _sent.append(request)
+      return _sendAnswers.isEmpty ? .sent : _sendAnswers.removeFirst()
+    }
   }
 }
 

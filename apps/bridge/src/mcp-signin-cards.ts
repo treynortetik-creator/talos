@@ -113,7 +113,7 @@ export async function raiseMcpSignInCards(ctx: BridgeContext): Promise<void> {
 }
 
 /**
- * The short note a thread shows for a server its own session reported as needing a sign-in: "Sign in to <name> from Main". It holds no
+ * The short note a thread shows for a server its own session reported as needing a sign-in: "Sign in to <name>". It holds no
  * address; its one tap is the owner-signed start for MAIN's session (the thread never signs in itself). One note per (thread, server) while
  * the server keeps being reported; when it is not reported any more (signed in, then `/mcp reconnect` read) a later report gets a new note.
  * The thread runners write the list (session/mcp-signin-needs.ts, a file no session can read); only the bridge posts the note.
@@ -134,7 +134,7 @@ async function raiseThreadNotes(
       map.set(key, { epoch: run ?? '', server: name, thread, at: now })
       const action: MessageActionT = { kind: 'mcp_signin', server: name, thread }
       try {
-        await postSystemNotice(ctx, `Sign in to ${name} from Main`, {
+        await postSystemNotice(ctx, `Sign in to ${name}`, {
           thread: threadRef(ctx, thread),
           actions: [action],
           throwIfUnsent: true,

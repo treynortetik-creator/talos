@@ -41,11 +41,11 @@ export const COPY = {
   editWhy: 'Edit it at the Mac.',
   title: 'Schedules',
   empty: 'No schedules yet',
-  noScheduler: 'No scheduler on your Mac yet. {agent} uses Chronos to run jobs on a schedule.',
+  noScheduler: 'No scheduler on your Mac yet. {agent} needs it to run jobs on a schedule.',
   schedulerNotFinished:
     'The scheduler did not finish installing on your Mac. Choose Report a bug in Talos so it can be fixed.',
   schedulerOld: 'The scheduler on your Mac is out of date. Choose Report a bug in Talos so it can be fixed.',
-  oldChronos: 'Schedules need 0.3 or newer.',
+  oldChronos: 'Schedules need a newer scheduler.',
   bridgeOld: 'Update Talos on your Mac to use Schedules.',
   updateApp: 'Update the app to use Schedules.',
   turnedOff: 'Schedules are turned off on your Mac.',
@@ -58,3 +58,7 @@ export const COPY = {
 
 export const fill = (s: string, vars: Record<string, string>): string =>
   s.replace(/\{(\w+)\}/g, (_, k: string) => vars[k] ?? `{${k}}`)
+
+export const OLD_SERVER_JOB = 'Update your Talos server and this app to see this job.'
+/** The Mac holds back a job an older server or app can't carry (bridge `NEEDS_V2`): nothing is wrong with the job. */
+export const needsNewerServer = (why: string) => why.includes('need schedules/2')

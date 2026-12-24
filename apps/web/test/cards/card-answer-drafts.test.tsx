@@ -95,7 +95,8 @@ const kinds: Kind[] = [
     name: 'a deny note',
     card: permission,
     fill: () => {
-      fireEvent.click(armed(button('Deny with a note')))
+      fireEvent.click(button('Details'))
+      fireEvent.click(armed(button('Deny and tell your agent why')))
       type(WORDS)
     },
     send: 'Send deny',

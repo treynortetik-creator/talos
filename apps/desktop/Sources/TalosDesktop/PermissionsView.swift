@@ -122,7 +122,7 @@ struct PermissionsView: View {
       guard r.kind == .screenRecording else { return r }
       var s = r
       s.title = MacWords.screenRowTitle
-      s.why = "Your agent sees the screen and clicks and types for you, only in apps you allow"
+      s.why = "Your agent can see, click and type in almost any app on this Mac, unless you limit it under \"\(ScreenAllowedAppsModel.title)\"."
       s.state = combined
       return s
     }

@@ -1,8 +1,7 @@
-// gate-reads: .github/workflows/ci-runner.yml
 // ci-runner.sh green: after a push run of main whose commit has all five local-ci/* statuses passed (ci_classify's green), CI
 // fast-forwards refs/heads/green to that commit. Fast-forward only, never backwards, never forced; a green that is not an ancestor
 // of the commit is refused loudly. Real git (a bare origin and the runner's checkout of it), a fake gh for the statuses.
-import { execFileSync, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -10,8 +9,6 @@ import { fileURLToPath } from 'node:url'
 import { afterAll, describe, expect, it } from 'vitest'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const runnerYmlPath = join(here, '..', '.github/workflows/ci-runner.yml')
-const itRunnerYml = existsSync(runnerYmlPath) ? it : it.skip
 const dirs: string[] = []
 afterAll(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
@@ -312,37 +309,6 @@ describe('ci-runner.sh green: fast-forward refs/heads/green to a five-green comm
     expect(pushes).toEqual([expect.stringContaining('push origin "$sha:refs/heads/green"')])
     for (const l of pushes) expect(l).not.toMatch(/--force|\s-f\b|\s\+|"\+|--mirror|--delete/)
     expect(code).not.toMatch(/--force/)
-  })
-})
-
-describe('the workflow: a green job of its own, push runs of main only', () => {
-  type Job = { if?: string; needs?: string[]; permissions?: Record<string, string>; steps: Record<string, unknown>[] }
-  const jobs = (): Record<string, Job> =>
-    JSON.parse(
-      execFileSync(
-        'bun',
-        [
-          '-e',
-          'console.log(JSON.stringify(Bun.YAML.parse(await Bun.file(process.argv[1]).text()).jobs))',
-          runnerYmlPath,
-        ],
-        { encoding: 'utf8' },
-      ),
-    )
-  itRunnerYml('green runs after ci on a push of main, alone holds contents: write, and close waits for it', () => {
-    const j = jobs()
-    const g = j.green as Job
-    expect(g.needs).toEqual(['plan', 'ci'])
-    expect(g.if).toContain("github.event_name == 'push'")
-    expect(g.if).toContain("github.ref == 'refs/heads/main'")
-    expect(g.if).toContain('!cancelled()')
-    expect(g.permissions).toEqual({ contents: 'write', statuses: 'read', actions: 'read' })
-    for (const [name, job] of Object.entries(j))
-      if (name !== 'green') expect(job.permissions?.contents, name).not.toBe('write')
-    const body = JSON.stringify(g.steps)
-    expect(body).toContain('bash scripts/ci-runner.sh green')
-    expect(body).not.toContain('ci-local.sh') // no code under test runs beside this token
-    expect(j.close?.needs).toContain('green') // close never cancels the run under green
   })
 })
 

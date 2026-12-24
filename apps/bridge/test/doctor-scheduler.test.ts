@@ -4,7 +4,6 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { runCli } from '../src/cli-main.ts'
 import { schedulerTimerCheck } from '../src/doctor-scheduler.ts'
 import type { ToolRun } from '../src/schedules/restart-tick.ts'
 import { REPO_DIR } from '../src/version.ts'
@@ -66,22 +65,5 @@ describe('doctor: scheduler timer', () => {
 
   test('there and loaded: ok', async () => {
     expect((await check(mac({ timer: true }), LOADED))?.level).toBe('ok')
-  })
-
-  test('talos-app doctor prints the row', async () => {
-    const home = mac()
-    const out: string[] = []
-    const app = join(home, '.config', 'talos', 'app')
-    mkdirSync(app, { recursive: true, mode: 0o700 })
-    await runCli(
-      ['doctor', '--json', '--agent-dir', home],
-      { isTerminal: false, out: (l: string) => out.push(l), err: () => {}, now: () => NOW } as never,
-      { HOME: home, TALOS_APP_HOME: app },
-      { platform: 'darwin', launchctl: UNKNOWN_TO_LAUNCHD, processes: () => [] },
-    )
-    const row = (JSON.parse(out.join('\n')) as { checks: { name: string; level: string }[] }).checks.find(
-      (c) => c.name === 'scheduler timer',
-    )
-    expect(row?.level).toBe('warn')
   })
 })

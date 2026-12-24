@@ -4,6 +4,7 @@ import { type ComponentProps, useState } from 'react'
 import { cn } from '../../ui/cn.ts'
 import { IconClose } from '../../ui/icons.tsx'
 import { Link } from '../../ui/link.tsx'
+import { ShowDetails } from '../../ui/ShowDetails.tsx'
 import { type DotShape, StatusDot } from '../../ui/StatusDot.tsx'
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle } from '../../ui/sheet.tsx'
 import { HEADER_WORD } from '../threads/headerFold.ts'
@@ -108,6 +109,11 @@ export function SessionSheet({
           {words.short}
         </p>
         <SheetDescription className="mt-2 mb-0 text-sm">{words.long}</SheetDescription>
+        {words.folder && (
+          <ShowDetails>
+            <code>{words.folder}</code>
+          </ShowDetails>
+        )}
         {words.step && (
           <p className="mt-3 mb-0 rounded-button bg-surface-2 p-2 text-sm">
             <span className="font-semibold">To go on: </span>

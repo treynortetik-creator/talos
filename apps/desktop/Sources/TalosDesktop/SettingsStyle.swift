@@ -4,12 +4,12 @@ import TalosDesktopCore
 
 /// The look of Mac settings, from the approved mock (SetAgent, SetPhone, SetAccess, SetGeneral, SetAdvanced): the same cream, Cinzel
 /// and Inter as the setup, update and About windows (`OB`, `UpdatePalette`), a sidebar, cards of one-line rows with green switches,
-/// and clay accents. Everything here is looks only; what a row says and does is in the tab that uses it.
+/// and clay accents. It is dark when the Mac is. Everything here is looks only; what a row says and does is in the tab that uses it.
 @MainActor
 enum SP {
   static let cream = OB.cream
   static let card = OB.paper
-  static let nav = Color(hex: 0xEFE0C4)
+  static let nav = Color(light: 0xEFE0C4, dark: 0x0C0A09)
   static let line = OB.line
   static let rowLine = OB.track
   static let ink = OB.ink
@@ -18,8 +18,8 @@ enum SP {
   static let done = OB.done
   static let link = OB.link
   static let danger = OB.danger
-  static let switchOff = Color(hex: 0xC9B38F)
-  static let orange = Color(hex: 0x9A3F12)
+  static let switchOff = Color(light: 0xC9B38F, dark: 0x5A4A3C)
+  static let orange = Color(light: 0x9A3F12, dark: 0xE9B44C)
   static let width: CGFloat = 900
   static let height: CGFloat = 640
   static let sidebarWidth: CGFloat = 210
@@ -157,7 +157,7 @@ struct SettingsPillStyle: ButtonStyle {
   @Environment(\.isEnabled) private var enabled
 
   func makeBody(configuration: Configuration) -> some View {
-    let fg: Color = kind == .primary ? SP.ink : (kind == .danger ? SP.danger : SP.ink)
+    let fg: Color = kind == .primary ? OB.onAccent : (kind == .danger ? SP.danger : SP.ink)
     configuration.label
       .font(OB.body(13, kind == .primary ? .semibold : .regular))
       .foregroundStyle(fg)

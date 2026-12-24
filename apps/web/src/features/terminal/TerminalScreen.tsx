@@ -13,9 +13,12 @@ import { rememberedTab, rememberTab, resumeSentence, useTerminalSessions } from 
 
 const whole = (n: number) => Math.min(TERMINAL_RECT_MAX, Math.max(0, Math.round(n)))
 
+/** The agent's own tab. Plain words, not its name: this screen has no client to read the name from. */
+const MAIN_NAME = 'Your agent'
+
 const MAIN: TerminalSessionItemT = {
   id: 'main',
-  name: 'Main agent',
+  name: MAIN_NAME,
   state: 'unknown',
   key: '1',
   panel: 'terminal',
@@ -222,7 +225,11 @@ function Panel({ item, bridge }: { item: TerminalSessionItemT; bridge: ShellBrid
 function Screen({ bridge }: { bridge: ShellBridge }) {
   const listed = useTerminalSessions((s) => s.items)
   // No list yet (an older Mac app, or the first moment): Main alone, as this screen always was, and no strip.
-  const items = useMemo(() => (listed && listed.length > 0 ? listed : [MAIN]), [listed])
+  // The Mac app calls the agent's own tab "Main".
+  const items = useMemo(
+    () => (listed && listed.length > 0 ? listed : [MAIN]).map((i) => (i.id === 'main' ? { ...i, name: MAIN_NAME } : i)),
+    [listed],
+  )
   const hasStrip = listed !== null && listed.length > 0
   const [picked, setPicked] = useState(() => useTerminalSessions.getState().wanted ?? rememberedTab())
   // A remembered tab that is gone (the thread was archived) falls back to Main without forgetting the owner's last pick.
@@ -336,8 +343,8 @@ function Screen({ bridge }: { bridge: ShellBridge }) {
         </Space>
         {hasStrip && shown && (
           <p className="shrink-0 border-t border-line bg-surface px-4 py-2 text-xs text-text-2">
-            Typing here goes to {current.id === 'main' ? 'the main agent' : `${current.name}'s agent`}. Ctrl+1 to 9
-            switch tabs.
+            Typing here goes to {current.id === 'main' ? 'your agent' : `${current.name}'s agent`}. Ctrl+1 to 9 switch
+            tabs.
           </p>
         )}
       </div>

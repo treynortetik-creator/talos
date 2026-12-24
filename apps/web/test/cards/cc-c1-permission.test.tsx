@@ -1,21 +1,12 @@
 // WP-C1 (docs/CLAUDE-CODE.md C3.2): the permission card. Allow is one tap on the card's face (owner, 2026-11-21); the whole call is
-// behind Details, never cut by the app, with Claude's own summary after it; a card that does not show all of its
-// call keeps Allow with a note saying what is missing (only a repeated id has none), and an old card says it may already have
-// been answered at the Mac.
+// behind Details, never cut by the app, with the agent's own words after it, in quotes; a card that does not show all of its
+// call keeps Allow with a note saying what is missing (only a repeated id has none).
 
-import {
-  composePermissionCard,
-  PERMISSION_OLD_CLIENT_WARNING,
-  PERMISSION_REPEAT_WARNING,
-  permissionHiddenWarning,
-} from '@talos-app/protocol'
+import { composePermissionCard } from '@talos-app/protocol'
 import { permissionFixtures } from '@talos-app/testkit'
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { createMemoryRouter, RouterProvider } from 'react-router'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { approvalIsOpen } from '../../src/lib/approvalOpen.ts'
-import { ClientProvider } from '../../src/lib/client.ts'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { armed } from '../helpers/arm.ts'
 import { installAlwaysVisible } from '../helpers/intersection.ts'
 import { LiveCard, renderWith, setup } from './helpers.tsx'
@@ -24,8 +15,9 @@ const NOW = Date.parse('2026-10-28T15:00:00.000Z')
 const make = (
   over: Partial<Parameters<typeof composePermissionCard>[0]['request']> = {},
   extra: Partial<Parameters<typeof composePermissionCard>[0]> = {},
-) =>
-  composePermissionCard({
+) => ({
+  seen: { finds: [] },
+  ...composePermissionCard({
     request: {
       request_id: 'abcde',
       tool_name: 'Bash',
@@ -38,7 +30,8 @@ const make = (
     now: NOW,
     client_version: '2.1.312',
     ...extra,
-  })
+  }),
+})
 
 let restoreIO = () => {}
 beforeEach(() => {
@@ -46,15 +39,13 @@ beforeEach(() => {
 })
 afterEach(() => {
   restoreIO()
-  vi.useRealTimers()
 })
 
 const open = async () => {
   await userEvent.click(armed(screen.getByTestId('permission-open')))
-  return screen.getByTestId('approval-sheet')
+  return screen.getByTestId('permission-details')
 }
-const allowBtn = () =>
-  within(screen.getByTestId('approval-sheet')).getByRole('button', { name: /^Allow/ }) as HTMLButtonElement
+const allowBtn = () => screen.getByRole('button', { name: /^Allow/ }) as HTMLButtonElement
 
 describe('the compact card in the thread', () => {
   it('shows the plan and preserves additional inputs for the same signed approval', async () => {
@@ -66,8 +57,8 @@ describe('the compact card in the thread', () => {
     expect(
       screen.getByText(/Group the photos/, { exact: false, selector: 'div.whitespace-pre-wrap' }).textContent,
     ).toBe(plan)
-    expect(screen.getByTestId('permission-preview').textContent).toContain('allowedPrompts')
-    await userEvent.click(armed(screen.getByRole('button', { name: 'Start this plan' })))
+    expect(screen.getByTestId('permission-plan-more').textContent).toContain('more in this than the plan')
+    await userEvent.click(armed(allowBtn()))
     await waitFor(() =>
       expect(client.sent.at(-1)).toMatchObject({
         type: 'card.resolve',
@@ -77,25 +68,22 @@ describe('the compact card in the thread', () => {
     )
   })
 
-  it('shows the start of the call, the tail, Deny, and a way into the sheet; Allow is not in the thread', () => {
+  it('shows Deny, Details and Allow, with the call behind Details', () => {
     const c = make({ input_preview: `${'a'.repeat(400)}; rm -rf ~` })
     renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
-    const preview = screen.getByTestId('permission-preview')
-    expect(preview.textContent?.endsWith('…')).toBe(true)
-    expect(preview.textContent?.length).toBeLessThan(200)
-    expect(screen.getByTestId('permission-tail').textContent).toContain('; rm -rf ~')
+    expect(screen.queryByTestId('permission-call')).toBeNull()
+    expect(screen.queryByTestId('permission-preview')).toBeNull()
     expect(screen.getByRole('button', { name: 'Deny' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Details' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Allow' })).toBeTruthy() // one tap, on the face
-    expect(screen.queryByTestId('approval-sheet')).toBeNull()
-    expect(approvalIsOpen()).toBe(false)
+    expect(screen.getByRole('button', { name: /^Allow anyway/ })).toBeTruthy() // one tap, on the face
+    expect(screen.queryByTestId('permission-details')).toBeNull()
   })
 
-  it('Allow on the card face is one tap: it sends a primary resolve with the rendered hash and opens no sheet', async () => {
+  it('Allow on the card face is one tap: it sends a primary resolve with the rendered hash and opens nothing', async () => {
     const c = make()
     const client = setup({ cards: [c] })
     renderWith(<LiveCard id={c.id} />, client)
-    await userEvent.click(armed(screen.getByRole('button', { name: 'Allow' })))
+    await userEvent.click(armed(screen.getByRole('button', { name: /^Allow:/ })))
     await waitFor(() => expect(client.sent.some((f) => f.type === 'card.resolve')).toBe(true))
     expect(client.sent.at(-1)).toMatchObject({
       type: 'card.resolve',
@@ -104,8 +92,7 @@ describe('the compact card in the thread', () => {
       payload_hash: c.payload_hash,
     })
     expect(client.sent.at(-1)).not.toHaveProperty('always')
-    expect(screen.queryByTestId('approval-sheet')).toBeNull()
-    expect(approvalIsOpen()).toBe(false)
+    expect(screen.queryByTestId('permission-details')).toBeNull()
   })
 
   it('offers no Always allow (a permission rule needs Claude Code to suggest one first), even with the feature on', () => {
@@ -116,28 +103,12 @@ describe('the compact card in the thread', () => {
     expect(screen.queryByRole('button', { name: /^Always allow/ })).toBeNull()
   })
 
-  it('a card with no Allow shows no Allow on the face either', () => {
+  it('a card with no Allow (a repeated id) has the whole call in a scrolling box in Details', async () => {
     const c = make({}, { repeated: true })
     renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
-    expect(screen.queryByRole('button', { name: 'Allow' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Details' })).toBeNull()
-  })
-
-  it('a card with no Allow (a repeated id) keeps the whole call in its scrolling box and has no way into the sheet', () => {
-    const c = make({}, { repeated: true })
-    renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
-    expect(screen.getByTestId('permission-call').className).toContain('max-h-80')
-    expect(screen.queryByTestId('permission-open')).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Allow' })).toBeNull()
-    expect(screen.getByRole('status').textContent).toContain(PERMISSION_REPEAT_WARNING)
-  })
-
-  it('a card with a part Claude Code hid keeps its way into the sheet, with the note naming what is not shown', () => {
-    const c = make({ input_preview: '{"command": "cat <<EOF \u22ef 4812 code points elided \u22ef EOF"}' })
-    renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
-    expect(screen.getByRole('button', { name: 'Details' })).toBeTruthy()
-    expect(screen.getByRole('status').textContent).toContain(permissionHiddenWarning(['elided']))
-    expect(screen.getByRole('status').textContent).not.toMatch(/at the Mac/)
+    expect(within(await open()).getByTestId('permission-call').className).toContain('max-h-80')
+    expect(screen.queryByRole('button', { name: /^Allow/ })).toBeNull()
+    expect(screen.getByRole('status').textContent).toContain('answer this one on your Mac')
   })
 
   it('Deny from the thread sends card.resolve kill with the app-computed hash', async () => {
@@ -155,72 +126,37 @@ describe('the compact card in the thread', () => {
   })
 })
 
-describe('the full-screen approval sheet', () => {
-  function renderReviewRoute() {
+describe('Details', () => {
+  it('the same button closes it without sending anything', async () => {
     const c = make()
     const client = setup({ cards: [c] })
-    const router = createMemoryRouter(
-      [
-        { path: '/', element: <p>Home</p> },
-        { path: '/t/:thread', element: <LiveCard id={c.id} /> },
-      ],
-      { initialEntries: ['/', '/t/general'] },
-    )
-    render(
-      <ClientProvider client={client}>
-        <RouterProvider router={router} />
-      </ClientProvider>,
-    )
-    return { client, router }
-  }
-
-  it('browser Back closes permission review and leaves the source card in General', async () => {
-    const { client, router } = renderReviewRoute()
+    renderWith(<LiveCard id={c.id} />, client)
     await open()
-    await act(() => router.navigate(-1))
-    expect(screen.queryByTestId('approval-sheet')).toBeNull()
-    expect(router.state.location.pathname).toBe('/t/general')
-    expect(screen.getByRole('heading', { name: 'Allow Bash?' })).toBeTruthy()
+    await userEvent.click(armed(screen.getByTestId('permission-open')))
+    expect(screen.queryByTestId('permission-details')).toBeNull()
     expect(client.sent.some((f) => f.type === 'card.resolve')).toBe(false)
-    await act(() => router.navigate(-1))
-    expect(router.state.location.pathname).toBe('/')
   })
 
   it('opens when the card is tapped, shows the whole call, the summary and the pinned tail, and owns the screen', async () => {
     const c = make({ input_preview: 'echo <img src=x onerror=alert(1)>', description: 'Say hi **bold**' })
     renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
     const sheet = await open()
-    expect(sheet.style.position).toBe('fixed')
-    expect(Number(sheet.style.zIndex)).toBeGreaterThan(1_000_000)
     const call = within(sheet).getByTestId('permission-call')
     expect(call.textContent).toBe(c.body)
     expect(call.querySelector('img')).toBeNull()
-    expect(within(sheet).getByTestId('permission-summary').textContent).toContain('Say hi **bold**')
+    expect(within(sheet).getByTestId('permission-summary').textContent).toContain('\u201cSay hi **bold**\u201d')
     expect(within(sheet).getByTestId('permission-tail').textContent).toContain('onerror=alert(1)>')
-    expect(within(sheet).getByRole('button', { name: 'Deny' })).toBeTruthy()
-    expect(approvalIsOpen()).toBe(true) // every floating thing is told to stand down
+    expect(within(sheet).getByText(/^The exact command/)).toBeTruthy()
   })
 
   it('does not open by itself when the card is opened from a push or /card/:id (highlighted): the card is armed, Details is there', () => {
     const c = make()
     renderWith(<LiveCard id={c.id} highlighted />, setup({ cards: [c] }))
-    expect(screen.queryByTestId('approval-sheet')).toBeNull()
-    expect(approvalIsOpen()).toBe(false)
+    expect(screen.queryByTestId('permission-details')).toBeNull()
     expect(screen.getByRole('button', { name: 'Details' })).toBeTruthy()
   })
 
-  it('Close closes it without sending anything and clears the flag', async () => {
-    const c = make()
-    const client = setup({ cards: [c] })
-    renderWith(<LiveCard id={c.id} />, client)
-    await open()
-    await userEvent.click(armed(screen.getByTestId('approval-close')))
-    expect(screen.queryByTestId('approval-sheet')).toBeNull()
-    expect(approvalIsOpen()).toBe(false)
-    expect(client.sent.some((f) => f.type === 'card.resolve')).toBe(false)
-  })
-
-  it('Allow from the sheet is enabled at once and sends a primary resolve with the same hash', async () => {
+  it('Allow with Details open is enabled at once and sends a primary resolve with the same hash', async () => {
     const c = make()
     const client = setup({ cards: [c] })
     renderWith(<LiveCard id={c.id} />, client)
@@ -237,13 +173,13 @@ describe('the full-screen approval sheet', () => {
     })
   })
 
-  it('Deny from the sheet sends a kill; the call need not have been read', async () => {
+  it('Deny with Details open sends a kill; the call need not have been read', async () => {
     const c = make({ input_preview: 'x'.repeat(5000) })
     const client = setup({ cards: [c] })
     renderWith(<LiveCard id={c.id} />, client)
     await open()
     expect(allowBtn().disabled).toBe(false)
-    const deny = within(screen.getByTestId('approval-sheet')).getByRole('button', { name: 'Deny' }) as HTMLButtonElement
+    const deny = screen.getByRole('button', { name: 'Deny' }) as HTMLButtonElement
     expect(deny.disabled).toBe(false)
     await userEvent.click(armed(deny))
     await waitFor(() => expect(client.sent.at(-1)).toMatchObject({ action: 'kill', card_id: c.id }))
@@ -261,7 +197,7 @@ describe('the full-screen approval sheet', () => {
   })
 })
 
-describe('the sheet gates nothing: no scroll gate, no zoom gate, no hint', () => {
+describe('Details gate nothing: no scroll gate, no zoom gate, no hint', () => {
   it('Allow is enabled with a long call unread and no IntersectionObserver at all', async () => {
     const g = globalThis as unknown as { IntersectionObserver: unknown }
     const saved = g.IntersectionObserver
@@ -282,24 +218,24 @@ describe('Allow on every card but a repeated id (every fixture)', () => {
       const c = make(fx.params, { card_id: 'c_01JBF3V7Q8K2M4N6P8R0S2T4E1', ...(fx.repeated ? { repeated: true } : {}) })
       renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
       expect(screen.getByRole('button', { name: 'Deny' })).toBeTruthy()
-      expect(screen.queryByRole('button', { name: 'Allow' }) !== null).toBe(fx.allow)
-      if (fx.repeated) expect(screen.getByRole('status').textContent).toContain(PERMISSION_REPEAT_WARNING)
+      expect(screen.queryByRole('button', { name: /^Allow/ }) !== null).toBe(fx.allow)
+      if (fx.repeated) expect(screen.getByRole('status').textContent).toContain('answer this one on your Mac')
       else if (fx.hidden.length > 0)
-        expect(screen.getByRole('status').textContent).toContain(permissionHiddenWarning(fx.hidden))
+        expect(screen.getByRole('status').textContent).toContain("Part of this isn't shown here.")
     })
   }
 
   it('an old Claude Code (below 2.1.234) says so and keeps the way to Allow', () => {
     const c = make({}, { client_version: '2.1.210' })
     renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
-    expect(screen.getByText(PERMISSION_OLD_CLIENT_WARNING)).toBeTruthy()
+    expect(screen.getByRole('status').textContent).toContain('part of this may be missing here')
     expect(screen.getByRole('button', { name: 'Details' })).toBeTruthy()
   })
 
   it('a tampered card (body changed after hashing) is not offered at all', () => {
     const c = { ...make(), body: '{"command": "rm -rf /"}' }
     renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
-    expect(screen.queryByRole('button', { name: 'Allow' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Allow:/ })).toBeNull()
   })
 
   it('another channel adds a one-line note and the way to Allow stays', () => {
@@ -311,22 +247,7 @@ describe('Allow on every card but a repeated id (every fixture)', () => {
   })
 })
 
-describe('"May already be answered at the Mac"', () => {
-  it('appears 60 s after the request, not before', () => {
-    vi.useFakeTimers({ now: NOW + 5_000 })
-    const c = make()
-    renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
-    expect(screen.queryByText('May already be answered at the Mac')).toBeNull()
-    act(() => {
-      vi.advanceTimersByTime(60_000)
-    })
-    expect(screen.getByText('May already be answered at the Mac')).toBeTruthy()
-    // Allow and Deny stay: the line is a hint, the bridge decides
-    expect(within(screen.getByRole('article')).getByRole('button', { name: 'Deny' })).toBeTruthy()
-  })
-})
-
-// A call with no description (a Bash call Claude gave none for): never a bare "Claude's summary" heading with nothing under
+// A call with no description (a Bash call Claude gave none for): never a bare heading with nothing under
 // it (the owner's phone, 2026-11-12 19:04, a long heredoc). Blank means empty or only spaces. The protocol already shows a
 // line break or a tab as a mark (⏎ ⇥), and an invisible character as [U+XXXX]: those are shown, not replaced.
 describe('a call with no description', () => {
@@ -336,23 +257,25 @@ describe('a call with no description', () => {
     ['only spaces', '   ', undefined],
     ['empty, on a long heredoc', '', HEREDOC],
   ] as const) {
-    it(`${name}: the sheet says "No description given" under the heading`, async () => {
+    it(`${name}: Details say "No description given" under the heading`, async () => {
       const c = make({ description, ...(input_preview ? { input_preview } : {}) })
       renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
       const s = within(await open()).getByTestId('permission-summary')
-      expect(s.textContent).toBe("Claude's summaryNo description given")
+      expect(s.textContent).toBe('What your agent says about itNo description given')
     })
-    it(`${name}: a card without Allow says it in the thread too`, () => {
+    it(`${name}: a card without Allow says it too`, async () => {
       const c = make({ description, ...(input_preview ? { input_preview } : {}) }, { repeated: true })
       renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
-      expect(screen.getByTestId('permission-summary').textContent).toBe("Claude's summaryNo description given")
+      expect(within(await open()).getByTestId('permission-summary').textContent).toBe(
+        'What your agent says about itNo description given',
+      )
     })
   }
   it('line breaks and tabs are not blank: their marks are shown, not replaced', async () => {
     const c = make({ description: '\n\t \n' })
     renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
     const s = within(await open()).getByTestId('permission-summary')
-    expect(s.textContent).toBe("Claude's summary\u23ce\u21e5 \u23ce")
+    expect(s.textContent).toBe('What your agent says about it\u201c\u23ce\u21e5 \u23ce\u201d')
   })
   it('an invisible character is not blank: it is shown, not replaced', async () => {
     const c = make({ description: '​' })

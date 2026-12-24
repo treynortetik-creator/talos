@@ -103,12 +103,24 @@ const controls = (c: ReturnType<typeof setup>) => c.sent.filter((f) => f.type ==
 const messages = (c: ReturnType<typeof setup>) => c.sent.filter((f) => f.type === 'message')
 
 describe('the / picker in an SDK thread', () => {
-  it('lists the thread’s own skill, and says it sends as a message', async () => {
+  it('lists the thread’s own skill by a readable name', async () => {
     const { emit } = mount()
     await emit(THREAD_LIST)
     await userEvent.type(box(), '/trip')
     const opt = (await screen.findByText('/trip-skill')).closest('[role=option]') as HTMLElement
-    expect(opt.textContent).toContain('Sends as message')
+    expect(opt.textContent).toContain('Trip skill')
+  })
+
+  it('neither "/" nor the first letters of a command left out of the list can clear the chat', async () => {
+    const { client, emit } = mount()
+    await emit(listOf(...['clear', 'compact', 'recap'].map((n) => row(n, 'builtin', 'control'))))
+    await userEvent.type(box(), '/{Enter}')
+    await wait()
+    expect(controls(client)).toHaveLength(0)
+    expect(messages(client)).toHaveLength(0)
+    await userEvent.type(box(), 'r{Enter}')
+    await waitFor(() => expect(controls(client)).toHaveLength(1))
+    expect(JSON.stringify(controls(client)[0])).toContain('recap')
   })
 
   it('never shows Main’s list in the thread', async () => {

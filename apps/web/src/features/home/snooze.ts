@@ -1,6 +1,7 @@
-// Local snoozes on this device, shared by Home and the nav badge so the two counts cannot drift: a snooze made on Home
-// reaches every reader at once. The stored text is the truth; the map is parsed from it and kept while the text is unchanged.
-import { type CardT, cardExpiryMs } from '@talos-app/protocol'
+// The snoozes as this device shows them, shared by Home and the nav badge so the two counts cannot drift: a snooze made on Home
+// reaches every reader at once. The stored text is what is drawn; the map is parsed from it and kept while the text is unchanged.
+// The owner's other devices get them through the config (SnoozeSync.tsx sends and takes them over).
+import { type AgentConfigT, type CardT, cardExpiryMs, type SnoozeT } from '@talos-app/protocol'
 import { useSyncExternalStore } from 'react'
 
 const SNOOZE_KEY = 'talos.home.snoozed'
@@ -71,17 +72,85 @@ export function saveSnoozed(map: ReadonlyMap<string, number>, nowMs: number): vo
 // Beside a snoozed thread's own entry stands the wait it was snoozed for, under a key no id can have.
 const waitPrefix = (id: string) => `wait:${id}@`
 
-/** Keeps, or with no time ends, this device's snooze of one row, over what is stored now. `wait` is `HomeRow.wait`. */
-export function setSnooze(id: string, until: number | undefined, wait?: string): void {
-  const nowMs = Date.now()
-  const map = loadSnoozed(nowMs)
+function put(map: Map<string, number>, id: string, s: SnoozeT | null): void {
   map.delete(id)
   for (const key of [...map.keys()]) if (key.startsWith(waitPrefix(id))) map.delete(key)
-  if (until !== undefined) {
-    map.set(id, until)
-    if (wait !== undefined) map.set(waitPrefix(id) + wait, until)
-  }
+  if (!s) return
+  map.set(id, Date.parse(s.until))
+  if (s.wait !== undefined) map.set(waitPrefix(id) + s.wait, Date.parse(s.until))
+}
+
+/** Keeps, or with no time ends, the snooze of one row, over what is stored now. `wait` is `HomeRow.wait`. */
+export function setSnooze(id: string, until: number | undefined, wait?: string): void {
+  const nowMs = Date.now()
+  const s =
+    until === undefined ? null : { until: new Date(until).toISOString(), ...(wait === undefined ? {} : { wait }) }
+  saveUnshared({ ...loadUnshared(), [id]: { s } }) // first: the save below tells SnoozeSync there is something to send
+  const map = loadSnoozed(nowMs)
+  put(map, id, s)
   saveSnoozed(map, nowMs)
+}
+
+const UNSHARED_KEY = 'talos.home.snoozed.unshared'
+/**
+ * A change made here that the owner's config does not show yet: the snooze, or null for one ended. `rev`: it was handed over
+ * while the config stood there, and the Mac has not answered. Once the config has moved on, the config is right.
+ */
+export type Unshared = Record<string, { s: SnoozeT | null; rev?: number }>
+let memoryUnshared: string | null = null
+
+/** With nothing stored yet, every snooze kept here is from before snoozes were shared, so none is in the config. */
+export function loadUnshared(): Unshared {
+  try {
+    const raw = memoryUnshared ?? localStorage.getItem(UNSHARED_KEY)
+    if (raw !== null) return (JSON.parse(raw) as Unshared | null) ?? {}
+  } catch {
+    return {}
+  }
+  const map = loadSnoozed(Date.now())
+  const out: Unshared = {}
+  for (const [id, until] of map) {
+    if (id.startsWith('wait:')) continue
+    const wait = [...map.keys()].find((key) => key.startsWith(waitPrefix(id)))?.slice(waitPrefix(id).length)
+    out[id] = { s: { until: new Date(until).toISOString(), ...(wait === undefined ? {} : { wait }) } }
+  }
+  return out
+}
+
+export function saveUnshared(rows: Unshared): void {
+  const raw = JSON.stringify(rows)
+  try {
+    localStorage.setItem(UNSHARED_KEY, raw)
+    memoryUnshared = null
+  } catch {
+    memoryUnshared = raw
+  }
+}
+
+/** At sign-out: a snooze made for this Talos, sent or not, never reaches the next one paired in this browser. */
+export function forgetSnoozes(): void {
+  memoryRaw = null
+  memoryUnshared = null
+  try {
+    localStorage.removeItem(SNOOZE_KEY)
+    localStorage.removeItem(UNSHARED_KEY)
+  } catch {}
+  for (const l of listeners) l()
+}
+
+/** Takes over the snoozes of the owner's config, with this device's own changes that are not in it yet on top. */
+export function takeShared(config: Pick<AgentConfigT, 'rev' | 'snoozed'>): void {
+  const nowMs = Date.now()
+  const unshared = Object.fromEntries(
+    Object.entries(loadUnshared()).filter(([, c]) => c.rev === undefined || c.rev === config.rev),
+  )
+  saveUnshared(unshared)
+  const map = new Map<string, number>()
+  for (const [id, s] of Object.entries(config.snoozed ?? {})) put(map, id, s)
+  for (const [id, c] of Object.entries(unshared)) put(map, id, c.s)
+  const now = loadSnoozed(nowMs)
+  const next = [...map].filter(([, until]) => until > nowMs)
+  if (next.length !== now.size || next.some(([key, until]) => now.get(key) !== until)) saveSnoozed(map, nowMs)
 }
 
 /**
@@ -92,6 +161,21 @@ export function isSnoozed(map: ReadonlyMap<string, number>, nowMs: number, id: s
   if ((map.get(id) ?? 0) <= nowMs) return false
   if (wait === undefined || map.has(waitPrefix(id) + wait)) return true
   return ![...map.keys()].some((key) => key.startsWith(waitPrefix(id)))
+}
+
+/**
+ * When a held-back card is back, on this device's clock; undefined when it is not held back. The snooze may come from a device
+ * whose clock is ahead, so its end alone is not trusted: `SNOOZE_LEAD_MS` before the card expires (the relay's clock) it is back,
+ * whatever the snooze says.
+ */
+export function cardBackAt(
+  map: ReadonlyMap<string, number>,
+  card: Pick<CardT, 'id' | 'expires_at' | 'relay_expires_at'>,
+  nowMs: number,
+  relayNowMs: number,
+): number | undefined {
+  const back = Math.min(map.get(card.id) ?? 0, nowMs + cardExpiryMs(card) - relayNowMs - SNOOZE_LEAD_MS)
+  return back > nowMs ? back : undefined
 }
 
 let cache: { raw: string; map: ReadonlyMap<string, number> } | null = null

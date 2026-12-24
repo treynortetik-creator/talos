@@ -57,7 +57,7 @@ describe('root install.sh: Chronos comes with Talos', () => {
       // the app's Schedules tab: a scheduler, never "No scheduler is installed"
       const s = schedules(sb)
       expect(s).not.toContain('No scheduler')
-      expect(s).toContain('Chronos')
+      expect(s).toMatch(/^Scheduler: .*\(chronos \d/m)
     },
     scaled(300_000),
   )

@@ -8,10 +8,14 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { FakeRelay, fakeSdkQuery, t, waitFor } from '@talos-app/testkit'
 import { runCli } from '../../src/cli.ts'
 import { MAIN_APP_PANE_FILE, MAIN_LIVE_FILE, raiseMainWake } from '../../src/main-wake.ts'
-import { releaseLock, takeLock } from '../../src/supervisor/lock.ts'
+import { applyControl, claimControl, stopMarkerKind, stopMarkerText } from '../../src/supervisor/cli.ts'
+import { releaseLock, SUPERVISOR_FILES, takeLock } from '../../src/supervisor/lock.ts'
 import { MainBridge } from '../../src/supervisor/main-bridge.ts'
 import { macMainWiring } from '../../src/supervisor/main-mac-wiring.ts'
 import { MainRuntime } from '../../src/supervisor/main-runtime.ts'
+import { mainStateText, writeMainState } from '../../src/supervisor/main-state.ts'
+import { readBridgePid } from '../../src/supervisor/takeover.ts'
+import { startHarness } from '../helpers.ts'
 import { macOf, world } from './config-dir-world.ts'
 
 const flush = () => new Promise<void>((resolve) => setImmediate(resolve))
@@ -354,4 +358,52 @@ it(
     }
   },
   t(90_000),
+)
+
+it(
+  '#1759: a helper that restarts while the Stop stands brings up the bridge alone, and the phone’s Start runs Main on it',
+  async () => {
+    const { w, main } = awayWorld()
+    const phone = await startHarness({ home: w.home, startBridge: false })
+    const login = w.deps.loginEnv
+    w.deps.loginEnv = () => ({ ...login(), PATH: process.env.PATH ?? '' })
+    mkdirSync(join(w.home, 'run'), { recursive: true })
+    w.deps.publish = (s) => writeMainState(w.home, mainStateText(s))
+    writeFileSync(join(w.home, 'bridge.env'), `TALOS_APP_RELAY_URL=${phone.relay.httpUrl}\n`)
+    writeFileSync(join(w.home, SUPERVISOR_FILES.stopped), stopMarkerText('stop'))
+    expect(takeLock(w.home)).toBe(true)
+    try {
+      await main.attachOrStart(false)
+      await main.tick()
+      await phone.relay.expectFrame('hello', (f) => f.role === 'bridge')
+      // a Start sent before the relay has counted the Mac online is refused as mac_offline
+      await phone.relay.expectFrame('presence', (f) => f.bridge_online === true, { direction: 'to_app' })
+      await waitFor(
+        () => phone.relay.frames.some((f) => f.frame.type === 'health.beat' && f.frame.beat.main === 'stopped'),
+        t(20_000),
+        'a beat says Main is stopped',
+      )
+      expect(w.sdk.children).toHaveLength(0)
+      expect(existsSync(join(w.home, MAIN_LIVE_FILE))).toBe(false)
+      const pid = readBridgePid(join(w.home, 'bridge.pid'))?.record
+      expect(pid?.pid).toBeGreaterThan(1)
+      const req = await phone.app.sendAgentRecover('start')
+      const answer = await phone.relay.expectFrame('agent.recover.result', (r) => r.control_id === req.control_id, {
+        answerTo: req,
+      })
+      expect(answer.ok).toBe(true)
+      await applyControl(w.home, claimControl(join(w.home, SUPERVISOR_FILES.control)), main)
+      expect(main.status().phase).toBe('running')
+      expect(w.sdk.children).toHaveLength(1)
+      expect(stopMarkerKind(w.home)).toBe('none')
+      expect(readBridgePid(join(w.home, 'bridge.pid'))?.record).toEqual(pid)
+    } finally {
+      main.halt()
+      await main.idle()
+      await (main as unknown as { sdk: { bridge: MainBridge } }).sdk.bridge.close()
+      releaseLock(w.home)
+      await phone.stop()
+    }
+  },
+  t(60_000),
 )

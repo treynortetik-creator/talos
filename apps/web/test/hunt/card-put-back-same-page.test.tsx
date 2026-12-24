@@ -29,6 +29,21 @@ describe('a card put back to pending on the page that decided it', () => {
     await waitFor(() => expect(resolve).toHaveBeenCalledTimes(2))
   })
 
+  it('comes back with the edit, so the next tap does not send the unedited text', async () => {
+    const card = makeCard()
+    const client = setup({ cards: [card] })
+    const resolve = vi.spyOn(client, 'resolveCard').mockResolvedValue()
+    renderWith(<LiveCard id={card.id} />, client)
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message body' }), { target: { value: 'My own words' } })
+    fireEvent.click(armed(screen.getByRole('button', { name: 'Send edited' })))
+    await screen.findByTestId('collapse-line')
+    act(() => client.emit('card.update', { card_id: card.id, state: 'pending', reason: 'resolve_rejected' }))
+    fireEvent.click(armed(await screen.findByRole('button', { name: 'Send edited' })))
+    await waitFor(() => expect(resolve).toHaveBeenCalledTimes(2))
+    expect(resolve.mock.calls[1]?.[1].edited).toMatchObject({ body: 'My own words' })
+  })
+
   it('stays "Sending…" for another card put back, and for an update that only repeats the state', async () => {
     const { card, client } = await tapped(/^Send/)
     act(() => client.emit('card.update', { card_id: makeCard().id, state: 'pending', reason: 'resolve_rejected' }))

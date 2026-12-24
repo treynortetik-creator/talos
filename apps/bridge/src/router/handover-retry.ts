@@ -1,9 +1,11 @@
 // A hand-over to Main that failed for a reason of its own (never a stop). An owner's message is never given up: it is tried again by itself,
 // each wait longer than the last, for as long as Main has not got it, and the owner is told once. How often it failed and that the owner was
 // told are on the `main_handover` row; the waits are in memory, because a start tries every row that is left at once (router.resume).
-import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
+import { type BridgeContext, defaultThreadRef, postSystemNotice, queuedForMain, threadRef } from '../context.ts'
 import type { Notification } from '../notify.ts'
+import { originalId } from '../sent-again-id.ts'
 import type { RouteRow, WorkerStore } from '../worker/store.ts'
+import { shownLine } from './update-resend.ts'
 
 /** The wait after the 1st, 2nd, ... failure; the last one repeats. */
 const WAITS_MS = [5_000, 30_000, 120_000, 600_000, 1_800_000]
@@ -55,9 +57,78 @@ export async function sayOnce(
   }
 }
 
+/**
+ * Main may already have this message, and nothing here can tell. The owner's own words and taps are never sent a second time by themselves:
+ * the owner is asked (#721, #722). A scheduled job starts once by its run id, and nobody can send a notice of Talos's own again (a card that
+ * ran out is one): those are sent again.
+ */
+export const ownerDecides = (n: Notification) =>
+  n.meta.trust === 'owner' && n.meta.kind !== 'schedule_run' && n.meta.card_action !== 'expired'
+/** Main got it, whatever the row says: it answered the message, or carried out the approved card. */
+export function settled(ctx: BridgeContext, n: Notification) {
+  const { message_id: id, card_id: card } = n.meta
+  const debt = id ? ctx.seen.debt?.get(id)?.state : undefined
+  if (debt === 'answered' || debt === 'no_answer') return true
+  // only an approval: a "no" or a change request is "done" as soon as the tap is queued
+  if (!card || n.meta.card_action !== 'primary') return false
+  const state = ctx.ledger.get(card)?.state
+  return state === 'done' || state === 'failed'
+}
+/** What the owner is asked about, in their words where there are any. */
+function asked(ctx: BridgeContext, n: Notification) {
+  const { message_id: id, kind, card_id } = n.meta
+  // a note that sums up several messages carries the id of only one of them
+  if (kind === 'backlog') return 'the messages you sent while your computer was offline'
+  const card = kind === 'card_action' && card_id ? ctx.ledger.get(card_id)?.binding.title : undefined
+  if (card) return `your answer to "${card}"`
+  const original = id ? originalId(id) : undefined // a copy sent again has Talos's own line around the words
+  const sent = original ? ctx.store.getMessage(original) : undefined
+  if (sent?.text?.trim()) return `this: "${shownLine({ ...n, content: sent.text })}"`
+  if (sent?.attachments.length && !sent.share_content) return 'the file you sent'
+  // what Talos wrote around a reply, a shared page or a copy is not the owner's words
+  if (sent || original !== id || n.meta.reply_to || n.meta.share_source) return 'your message'
+  return `this: "${shownLine(n)}"`
+}
+/**
+ * Asks the owner, in `thread`, whether the message arrived. `end` ends the row that would send it, once the line is queued.
+ * False: the line could not be queued, and the row stays.
+ */
+export async function askIfArrived(
+  ctx: BridgeContext,
+  n: Notification,
+  thread: string | undefined,
+  end: () => void,
+): Promise<boolean> {
+  const id = n.meta.message_id
+  let queued = false
+  const onQueued = () => {
+    queued = true
+    end()
+    if (id && thread) ctx.seen.withdrawn(thread, id) // the owner has heard about it: not told a second time as unanswered
+  }
+  try {
+    await postSystemNotice(
+      ctx,
+      `Talos restarted and can't tell if your agent got ${asked(ctx, n)}. If nothing happens, tell your agent again.`,
+      {
+        // a thread removed meanwhile shows nothing
+        thread: thread && ctx.config.thread(thread) ? threadRef(ctx, thread) : defaultThreadRef(ctx),
+        throwIfUnsent: true,
+        onQueued,
+      },
+    )
+    if (!queued) onQueued() // sent without an outbox row
+  } catch (e) {
+    ctx.log.warn('owner not asked about a message', { error: (e as Error).message })
+  }
+  return queued
+}
+
 export class HandoverRetry {
   private readonly timers = new Map<string, unknown>()
   private readonly telling = new Set<string>()
+  /** Messages Main is being given right now, by id. */
+  private readonly sending = new Set<string>()
   private closed = false
 
   constructor(
@@ -67,6 +138,59 @@ export class HandoverRetry {
     /** Hands the message to Main again (router.redeliver). */
     private readonly again: (row: RouteRow) => void,
   ) {}
+
+  /** Gives Main the message. Its hand-over row, if it has one, says so meanwhile: a stop in between leaves the mark, and the owner is asked. */
+  async send(n: Notification, emit: (n: Notification) => Promise<void>): Promise<void> {
+    const id = n.meta.message_id
+    if (!id || !this.store.hasMainHandover(id)) return emit(n)
+    this.store.markSending(id, true) // cannot be written: nothing is sent, and the hand-over is tried again
+    this.sending.add(id)
+    try {
+      await emit(n)
+    } catch (e) {
+      try {
+        this.store.markSending(id, false) // refused: Main has not got it
+      } catch (err) {
+        this.ctx.log.warn('main hand-over not marked as refused', { error: (err as Error).message })
+      }
+      throw e
+    } finally {
+      this.sending.delete(id)
+    }
+  }
+
+  /**
+   * Main has the message: the hand-over row goes. Dying between the emit returning and this delete leaves the row with its mark, and
+   * nothing on Main's side drops a repeated message id: the next start does not send it again (`keptBack`).
+   */
+  end(id: string): void {
+    try {
+      this.store.endMainHandover(id, this.ctx.clock.now())
+    } catch (e) {
+      this.ctx.log.warn('main hand-over not cleared', { error: (e as Error).message })
+    }
+  }
+
+  /**
+   * True: this row is not to be repeated. Its message is on its way right now, or Main may have it already and it is the owner's to decide
+   * (`ownerDecides`). Such a row ends quietly when Main answered it, or when it still waits in Main's inbox (that inbox delivers it or asks,
+   * so the owner is not asked twice). Else the owner is asked; a line that could not be queued is asked again after a wait.
+   */
+  keptBack(row: RouteRow): boolean {
+    const { ctx } = this
+    const { message_id: id, notification: n } = row
+    if (this.sending.has(id)) return true
+    if (!ownerDecides(n) || !this.store.mayHaveReachedMain(id)) return false
+    this.begin(id)
+    if (settled(ctx, n) || queuedForMain(ctx, id)) {
+      this.end(id)
+      return true
+    }
+    void askIfArrived(ctx, n, n.meta.thread_id || row.thread_id, () => this.end(id)).then((queued) => {
+      if (!queued) this.askLater(id)
+    })
+    return true
+  }
 
   /** Main did not get this message. `repeat`: it was not the first try. */
   failed(row: Failed, e: Error, repeat: boolean): void {
@@ -89,11 +213,7 @@ export class HandoverRetry {
       return
     }
     if (failures < TELL_AFTER) return
-    try {
-      store.endMainHandover(id, ctx.clock.now())
-    } catch (err) {
-      ctx.log.warn('main hand-over not cleared', { error: (err as Error).message })
-    }
+    this.end(id)
     const thread = threadRef(ctx, this.shownIn(row.notification, row.thread_id))
     postSystemNotice(ctx, GIVEN_UP, { thread }).catch((err) =>
       ctx.log.warn('hand-over notice not posted', { error: (err as Error).message }),
@@ -124,6 +244,16 @@ export class HandoverRetry {
   close(): void {
     this.closed = true
     for (const id of [...this.timers.keys()]) this.begin(id)
+  }
+
+  private askLater(id: string): void {
+    let failures = 1
+    try {
+      failures = this.store.failMainHandover(id) // each wait longer than the last
+    } catch (e) {
+      this.ctx.log.warn('main hand-over failure not counted', { error: (e as Error).message })
+    }
+    this.arm(id, failures)
   }
 
   private arm(id: string, failures: number): void {

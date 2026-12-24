@@ -120,7 +120,7 @@ struct OnboardingReadinessGuiTests {
     c.facts = nil
     co.send(.getStarted)
     #expect(await pumpUntil(5) { co.flow.readFailed })
-    #expect(co.flow.readinessRows[0].detail == OnboardingCopy.rowUnreadable && !co.flow.startEnabled)
+    #expect(co.flow.claudeRow.detail == OnboardingCopy.rowUnreadable && !co.flow.startEnabled)
     let reads = c.factReads
     await pump(0.4)
     #expect(c.factReads == reads, "it stopped asking")

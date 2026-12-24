@@ -113,7 +113,7 @@ public enum MediaPolicy {
         switch statusCode {
         case 404, 410: return "This file is no longer available. Files are kept for a limited time."
         case 401, 403: return "Talos could not open this file. Sign in again, then retry."
-        default: return "Talos could not load this file (error \(statusCode)). Check your connection and retry."
+        default: return "Talos couldn't open this file. Check your connection and try again."
         }
     }
 

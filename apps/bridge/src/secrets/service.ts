@@ -7,12 +7,14 @@
 //     writes the one key file, forgets the value and says so. Two answers at once: the first wins, the second is refused.
 //   - The value is a local in `give` and nowhere else: it is not passed to a message, a card, a log, an error or the ledger.
 //   - Settings' list, replace and delete (`keys`) use the same writer; a replacement field is a one-time key with no card.
+//   - A key the owner pasted in a chat (`keys` op `new`, #2500) is the same one-time field for a name that is not taken: it never replaces a key.
 import {
   bindingFrom,
   Card,
   type CardT,
   type Frame,
   type FrameOf,
+  findPastedKey,
   newId,
   newSecretKeyPair,
   openSecret,
@@ -20,11 +22,15 @@ import {
   SECRET_CARD_FEATURE,
   SECRET_CARD_LIFETIME_MS,
   SECRET_CARDS_OPEN_MAX,
+  SECRET_PLAIN_NAME_MAX,
   SECRET_TOOL_WAIT_MS,
   SECRET_WORDING,
   SecretCardPayload,
   type SecretCardPayloadT,
   type SecretKeyRowT,
+  secretLine,
+  secretNameFrom,
+  threadSessionMode,
   trimPastedLineEnd,
   validateCard,
 } from '@talos-app/protocol'
@@ -32,8 +38,10 @@ import type { ResolutionRecord } from '../cards-ledger.ts'
 import { type BridgeContext, threadRef } from '../context.ts'
 import { cardCreateFrame, cardUpdateFrame } from '../frames-out.ts'
 import { secretOutcomeNotification } from '../notify.ts'
+import { isFleetLead } from '../peer/fleet.ts'
 import { assertFrameFits } from '../transport.ts'
 import {
+  agentFolder,
   deleteKeyFile,
   KeyFileError,
   keyFileExists,
@@ -55,8 +63,8 @@ type Of<T extends Frame['type']> = FrameOf<T>
 
 type Pending = {
   cardId: string
-  /** 'card' has a card in the thread; 'settings' is a one-time field for replacing a saved key. */
-  kind: 'card' | 'settings'
+  /** 'card' has a card in the thread; 'settings' is a one-time field for replacing a saved key; 'new' is one for a key the owner pasted. */
+  kind: 'card' | 'settings' | 'new'
   priv: CryptoKey
   pub: string
   name: string
@@ -71,9 +79,14 @@ type Pending = {
   timer?: unknown
 }
 
+type KeysAnswer = Omit<Of<'secret.keys_result'>, 'v' | 'id' | 'ts' | 'type' | 'relay' | 'request_id'>
 export type GiveAnswer = { state: 'saved' | 'refused'; text: string }
 
+const TAKEN = 'You already have a key with that name. Choose another name.'
+
 const quote = (p: string) => `'${p.replace(/'/g, `'\\''`)}'`
+const usage = (name: string, path: string) =>
+  `${name}="$(cat ${quote(path)})" your-command. Never print it, never write it into another file.`
 const say = (t: string, v: Record<string, string>) => t.replace(/\{(\w+)\}/g, (_m, k: string) => v[k] ?? '')
 
 export class SecretCards {
@@ -371,6 +384,11 @@ export class SecretCards {
       if (value === '') return refuse('Nothing was entered.')
       // still this request after the await (a No thanks or an expiry may have ended it), and still open in the ledger, BEFORE a write
       if (this.pending.get(p.cardId) !== p) return refuse(SECRET_WORDING.closed)
+      // a key of this name was saved since the field was made: a pasted key never replaces one
+      if (p.kind === 'new' && this.taken(p.agentKey, p.name, p.label)) {
+        this.drop(p)
+        return refuse(TAKEN)
+      }
       const claim = this.claim(p)
       if (!claim) return refuse(SECRET_WORDING.closed)
       let path: string
@@ -389,10 +407,7 @@ export class SecretCards {
       this.noteSaved(p)
       const text = say(SECRET_WORDING.saved, { name: p.label })
       await this.finishCard(p, claim, 'done', true, text)
-      this.drop(
-        p,
-        `saved as ${p.name}. Use it only like this: ${p.name}="$(cat ${quote(path)})" your-command. Never print it, never write it into another file.`,
-      )
+      this.drop(p, `saved as ${p.name}. Use it only like this: ${usage(p.name, path)}`)
       return { state: 'saved', text }
     } finally {
       value = ''
@@ -419,14 +434,37 @@ export class SecretCards {
     }
   }
 
+  /** The agent was told the owner saved a key called `label`: how to use it, from the agent's own folder only. Never a value, never a card. */
+  savedUsage(agentKey: string, label: string): string {
+    const row = this.rowCalled(agentKey, secretNameFrom(label), label)
+    return row
+      ? `saved as ${row.name}. Use it only like this, with the variable name your command needs: ${usage(row.name, keyPath(this.ctx.paths.home, agentKey, row.name))}`
+      : 'not found: no key with that name is saved for you. Ask for it with a private card (request_secret without saved).'
+  }
+
+  /** The saved key the owner calls `label`, else the one kept under `name`. */
+  private rowCalled(agentKey: string, name: string, label: string): SecretKeyRowT | undefined {
+    const home = this.ctx.paths.home
+    const rows = readIndex(home).filter((r) => r.agent_key === agentKey && keyFileExists(home, agentKey, r.name))
+    return rows.find((r) => r.label.toLowerCase() === label.toLowerCase()) ?? rows.find((r) => r.name === name)
+  }
+
+  /** The name is on a saved key of this agent, or on a card that waits for one. */
+  private taken(agentKey: string, name: string, label: string): boolean {
+    return (
+      keyFileExists(this.ctx.paths.home, agentKey, name) ||
+      this.rowCalled(agentKey, name, label) !== undefined ||
+      this.openFor(agentKey).some((p) => p.name === name)
+    )
+  }
+
   // ---- Settings -> Saved keys ----
 
   /** The list, a one-time field for a replacement, or a delete. Names and dates only. */
-  async keys(
-    f: Of<'secret.keys'>,
-  ): Promise<Omit<Of<'secret.keys_result'>, 'v' | 'id' | 'ts' | 'type' | 'relay' | 'request_id'>> {
+  async keys(f: Of<'secret.keys'>): Promise<KeysAnswer> {
     const { ctx } = this
     const home = ctx.paths.home
+    if (f.op === 'new') return this.prepareNew(f)
     const rows = readIndex(home).filter((r) => keyFileExists(home, r.agent_key, r.name))
     if (f.op === 'list') return { ok: true, keys: rows }
     const row = rows.find((r) => r.agent_key === f.agent_key && r.name === f.name)
@@ -445,27 +483,53 @@ export class SecretCards {
       return { ok: true, text: `Deleted. ${SECRET_WORDING.deleteNote}` }
     }
     if (!this.available()) return { ok: false, text: 'Update the app or the relay to replace a key.' }
-    const pair = await newSecretKeyPair()
-    const p: Pending = {
-      cardId: newId('c'),
+    return this.openField({
       kind: 'settings',
-      priv: pair.privateKey,
-      pub: pair.pub,
       name: row.name,
       label: row.label,
       agent: row.agent,
       agentKey: row.agent_key,
-      threadId: '',
       path: row.path,
+    })
+  }
+
+  /** A one-time field for a key the owner pasted: the thread decides whose it is, and only the label is the page's. */
+  private async prepareNew(f: Of<'secret.keys'>): Promise<KeysAnswer> {
+    const { ctx } = this
+    const no = (text: string): KeysAnswer => ({ ok: false, text })
+    if (!this.available()) return no('Update the app or the relay to save a key.')
+    const thread = ctx.config.thread(f.thread_id ?? '')
+    // the thread that takes jobs from other installs has no keys of the owner's (request_secret refuses it too)
+    if (!thread || thread.archived || isFleetLead(ctx.config.config, thread.id))
+      return no("A key can't be saved in this chat.")
+    const label = secretLine(f.label, SECRET_PLAIN_NAME_MAX)
+    if (!label) return no('Give the key a short name.')
+    if (findPastedKey(label)) return no('That is a key, not a name. Give it a short name.')
+    const name = secretNameFrom(label)
+    const agentKey = threadSessionMode(ctx.config.config, thread.id) === 'dedicated' ? agentFolder(thread.id) : 'main'
+    if (this.taken(agentKey, name, label)) return no(TAKEN)
+    const agent = thread.name
+    return this.openField({ kind: 'new', name, label, agent, agentKey, path: keyPath(ctx.paths.home, agentKey, name) })
+  }
+
+  /** A fresh key pair and five minutes to answer: a field with no card. */
+  private async openField(
+    a: Pick<Pending, 'name' | 'label' | 'agent' | 'agentKey' | 'path'> & { kind: 'settings' | 'new' },
+  ): Promise<KeysAnswer> {
+    const { ctx } = this
+    const pair = await newSecretKeyPair()
+    const p: Pending = {
+      ...a,
+      cardId: newId('c'),
+      priv: pair.privateKey,
+      pub: pair.pub,
+      threadId: '',
       busy: false,
       waiters: [],
     }
     p.timer = ctx.clock.setTimeout(() => this.drop(p), SECRET_SETTINGS_FIELD_MS)
     this.pending.set(p.cardId, p)
-    return {
-      ok: true,
-      prepared: { card_id: p.cardId, pub: pair.pub, name: row.name, agent: row.agent, path: row.path },
-    }
+    return { ok: true, prepared: { card_id: p.cardId, pub: pair.pub, name: p.name, agent: p.agent, path: p.path } }
   }
 
   // ---- a restart ends every open card, visibly ----

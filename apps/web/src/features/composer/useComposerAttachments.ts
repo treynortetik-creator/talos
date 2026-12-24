@@ -46,8 +46,10 @@ export function useComposerAttachments(o: {
   taRef: RefObject<HTMLTextAreaElement | null>
   setText: Dispatch<SetStateAction<string>>
   setError: Dispatch<SetStateAction<string | null>>
+  /** Takes a paste that holds a well-known key, which then does not go into the box (PastedKeyLine.tsx). */
+  holdKey: (pasted: string) => boolean
 }) {
-  const { client, storage, threadId, text, taRef, setText, setError } = o
+  const { client, storage, threadId, text, taRef, setText, setError, holdKey } = o
   // The + menu. Its three file inputs live OUTSIDE the popover (always mounted): the menu closes the moment a choice is
   // made, and an input unmounted with it would never deliver the picked files (iOS returns from the picker later).
   const [menuOpen, setMenuOpen] = useState(false)
@@ -169,17 +171,26 @@ export function useComposerAttachments(o: {
     }
     if (pasted === '') return
     e.preventDefault()
-    const ta = e.currentTarget
+    if (!holdKey(pasted)) insert(e.currentTarget, pasted)
+  }
+  const insert = (ta: HTMLTextAreaElement, words: string) => {
     // The editing command keeps the browser's undo stack, so one Undo restores what the paste replaced; a direct
     // value write would wipe it. Where the command is unavailable, write the range ourselves.
     let done = false
     try {
-      done = document.execCommand('insertText', false, pasted)
+      done = document.execCommand('insertText', false, words)
     } catch {
       // fall through to the direct write
     }
-    if (!done) ta.setRangeText(pasted, ta.selectionStart, ta.selectionEnd, 'end')
+    if (!done) ta.setRangeText(words, ta.selectionStart, ta.selectionEnd, 'end')
     setText(ta.value) // the auto-grow effect runs off `text`
+  }
+  /** "Paste anyway" on a held paste: into the box where the caret was, as the paste would have gone. */
+  const pasteHeld = (words: string) => {
+    const ta = taRef.current
+    if (!ta) return
+    ta.focus({ preventScroll: true }) // the editing command writes into the focused box; it keeps its caret and selection
+    insert(ta, words)
   }
   // The picker is over (files chosen or dismissed): the menu is closed, and typing continues in the box.
   // biome-ignore lint/correctness/useExhaustiveDependencies: taRef is stable; the list is kept as it was
@@ -220,6 +231,7 @@ export function useComposerAttachments(o: {
     keepAndClear,
     removeFileChip,
     onPaste,
+    pasteHeld,
     onPick,
     choosePicker,
     stopWaiting: native.stopWaiting,

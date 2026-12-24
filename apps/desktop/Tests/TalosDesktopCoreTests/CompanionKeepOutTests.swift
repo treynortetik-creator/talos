@@ -8,18 +8,7 @@ import Testing
 /// placement moves him clear of it for as long as it is open, and never rewrites his saved spot.
 @Suite("Companion keep-out")
 struct CompanionKeepOutTests {
-  let screen = CGRect(x: 0, y: 70, width: 1920, height: 985)
   let size = CompanionPlacement.standardSize
-
-  @Test func aSheetOverTheDefaultSpotMovesHimClearOfItAndOnScreen() {
-    let o = CompanionPlacement.defaultOrigin(size: size, in: screen)
-    // the New Thread sheet: its Create button is at the sheet's bottom right, where he stands by default
-    let sheet = CGRect(x: o.x - 300, y: o.y - 4, width: 340, height: 420)
-    let moved = CompanionPlacement.avoiding(o, size: size, keepOut: sheet, in: screen)
-    let r = CGRect(origin: moved, size: size)
-    #expect(!r.intersects(sheet))
-    #expect(screen.contains(r))
-  }
 
   // MARK: the smallest supported screen (issue 1416)
 

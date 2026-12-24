@@ -22,6 +22,7 @@ import { armIdleTimer, noteBackgroundTasks } from './background-tasks.ts'
 import { overLine, parkLine, roomFor, slotsHeld, waitingLine } from './cap-room.ts'
 import { isNativeMaintenanceCommand } from './command-policy.ts'
 import { notStartedLine, RESTART } from './control-notice.ts'
+import { markSaved, tellGone, turnEnded } from './conversation-gone.ts'
 import { debtPaid, folderReplaced, owedStart } from './folder-debt.ts'
 import { DEFAULT_BOUNDS, type GroupBounds } from './group.ts'
 import { type CancelledStart, hasConversation, noteAsk, parkHeldStart, waitsOf } from './held-start.ts'
@@ -75,7 +76,7 @@ import * as retry from './start-retry.ts'
 import { moveTo, type SdkState } from './states.ts'
 import { holdAgain, jobResult, noteTaken, releaseSteer, steerEcho, steerResult } from './steer.ts'
 import { noteSteerMoves, steerIn } from './steer-move.ts'
-import { emptyTaskNotification, sdkStopLine, steerSilenceLine, turnCutLine } from './stop-reason.ts'
+import { emptyTaskNotification, notedStop, sdkStopLine, steerSilenceLine, turnCutLine } from './stop-reason.ts'
 import { judgeTurn, noteRoot, reportUnclaimed, startsTurn } from './unclaimed.ts'
 
 export type { NotifyResult } from './runner-util.ts'
@@ -434,9 +435,8 @@ export class SdkThreadRunner {
   }
 
   /** Takes what the pane engine left for this thread: the conversation to go on with, and a message left owed (runner-util.ts). */
-  private takeHandoff(rec: Rec): Handoff | null | 'unwritable' {
-    return takeHandoffFor(rec, this.p.handoff, () => this.save(rec))
-  }
+  private readonly takeHandoff = (rec: Rec): Handoff | null | 'unwritable' =>
+    takeHandoffFor(rec, this.p.handoff, () => this.save(markSaved(rec, this.p)))
 
   /** A planned stop: wait (at most `ms`) for the turns that are running to end, so none is cut. Nothing new is started meanwhile. */
   async drain(ms: number = DRAIN_MS): Promise<void> {
@@ -514,7 +514,7 @@ export class SdkThreadRunner {
     }
     // the live cap: a quiet SDK session of ours makes room; none that can, over the limit or hold (cap-room.ts)
     const [max, elsewhere] = [p.maxLive?.() ?? null, p.liveElsewhere?.() ?? 0]
-    const room = roomFor(this.recs.values(), now, max, elsewhere)
+    const room = roomFor(this.recs.values(), now, max, elsewhere, p.keepLive?.() ?? null)
     if (room === 'hold') {
       const held = hold(HOLD.cap)
       this.say(rec.id, waitingLine(rec, this.recs.values(), max, elsewhere, this.nameOf))
@@ -537,11 +537,10 @@ export class SdkThreadRunner {
     }
     rec.holdSince = null
     this.switchHold(rec, false) // only now: a hold just above still waits, so the router must too
-    const { sessionId, resume } = prepareSession(rec, thread, p, env, now)
+    const session = { ...prepareSession(rec, thread, p, env, now), env }
     this.go(rec, 'starting')
     p.trace?.begin?.(rec.id)
     // a resume whose MCP servers never finish connecting: the same plan once more, then talos-app alone (mcp-stall.ts); any other start is one try
-    const session = { sessionId, resume, env }
     let out = await this.launch(rec, thread, session, 'a')
     const dropped = 'stalled' in out ? out.stalled : []
     for (const mode of ['b', 'c'] as const) {
@@ -557,6 +556,7 @@ export class SdkThreadRunner {
     }
     if (rec.gen === out.up && rec.state === 'starting') {
       this.say(rec.id, overLine(rec, room === 'over', p))
+      tellGone(rec, session.gone, p)
       if (out.mode === 'c') {
         // the session is up without the servers: the owner is told once, by name (a name is cleaned and cut, a definition never read)
         p.audit('sdk_mcp_dropped', { thread: rec.id, servers: dropped.slice(0, 20).map(safeMcpName).join(',') })
@@ -721,9 +721,9 @@ export class SdkThreadRunner {
     rec.turn = null
     if (unclaimed) reportUnclaimed(this.p.audit, rec.id, unclaimed, (line) => this.say(rec.id, line))
     this.p.turnUsage?.(rec.id, m, rec.entry.turn_started_at)
-    if (!ownersEnd && !told) this.say(rec.id, sdkStopLine(m, this.nameOf(rec.id), undefined, limit)) // the result's own words
+    if (!ownersEnd && !told) this.say(rec.id, notedStop(this.p.audit, rec.id, m, this.nameOf(rec.id), limit))
     const at = isoOf(this.p.clock.now())
-    rec.entry = { ...rec.entry, last_turn_at: at, last_active_at: at, turn_started_at: null }
+    rec.entry = turnEnded(rec, at, this.p)
     this.event({ kind: 'turn_ended', at, thread: rec.id, sessionId: rec.entry.session_id, transcriptPath: null })
     if (rec.state !== 'running' || steer === 'hold') {
       this.save(rec)

@@ -18,7 +18,13 @@ struct ForgetByNameOutcomeTests {
   @Test func noRevokeWorkedSoNothingIsDeleted() {
     let o = WebController.byNameOutcome(found: 2, failed: 2)
     #expect(!o.ok && !o.wipe)
-    #expect(o.note == "Talos couldn't disconnect any of the 2 devices, so nothing was deleted. Try again.")
+    #expect(o.note == "Talos couldn't disconnect any of the 2 devices, so nothing was deleted. Try again. \(PlainFailure.whereLine)")
+  }
+
+  @Test func aFailureNeverShowsWhatTheProgramPrinted() {
+    let o = WebController.RevokeOutcome.couldNot("revoke exit 2: Error: ENOENT /home/alex/x.json")
+    #expect(!o.wipe && o.note == "Talos couldn\u{2019}t disconnect this Mac. Try again. \(PlainFailure.whereLine)", "after a revoke was sent nothing is promised")
+    #expect(WebController.RevokeOutcome.couldNot("not found", nothingDeleted: true).note.contains(" Nothing was deleted. "))
   }
 
   @Test func someWorkedSoTheCountIsSaidAndTheSignInGoes() {
@@ -184,9 +190,6 @@ struct MainThreadAndNoticesGuiTests {
 
   // MARK: the Talos home
 
-}
-
-extension MainThreadAndNoticesGuiTests {
 }
 
 extension MainThreadAndNoticesGuiTests {

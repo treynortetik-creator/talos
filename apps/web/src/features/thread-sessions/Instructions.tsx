@@ -7,14 +7,17 @@
 import { AGENTS_MD_FEATURE, AGENTS_MD_WORDING, type ThreadT } from '@talos-app/protocol'
 import { useEffect, useId, useRef, useState } from 'react'
 import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
+import { type Failure, failure } from '../../lib/failure.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { Button, Textarea } from '../../ui/index.ts'
+import { ShowDetails } from '../../ui/ShowDetails.tsx'
 
 export const INSTRUCTIONS_TEXT = {
   title: 'Instructions',
-  about: "AGENTS.md in this thread's folder. Its agent reads it when it starts.",
-  edit: 'Edit AGENTS.md',
-  none: 'No AGENTS.md yet. What you write here becomes this thread’s AGENTS.md.',
+  about: "What this thread's agent should always know. It reads this when it starts.",
+  file: "AGENTS.md in this thread's folder.",
+  edit: 'Edit instructions',
+  none: 'No instructions yet. What you write here becomes this thread’s instructions.',
   noFolder: 'Pick a folder for this thread’s agent to give it its own instructions.',
   saved: 'Saved. This thread’s agent reads it next time it starts.',
   reload: 'Reload',
@@ -23,7 +26,7 @@ export const INSTRUCTIONS_TEXT = {
   outside: 'Changed outside Settings since your last save here. Save to keep it as it is now.',
   kept: 'Your text is kept. The file on your Mac is now:',
   keptTooLarge: `Your text is kept. ${AGENTS_MD_WORDING.tooLarge} Once it is smaller, press Reload.`,
-  viewDiff: 'View the diff',
+  viewDiff: 'See what changed',
   failed: "Your Mac didn't answer. Try again.",
 } as const
 
@@ -38,7 +41,7 @@ export function useInstructionsDraft() {
   const [loaded, setLoaded] = useState<Loaded | null>(null)
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
-  const [note, setNote] = useState<{ text: string; tone: 'ok' | 'error'; stale?: boolean } | null>(null)
+  const [note, setNote] = useState<({ tone: 'ok' | 'error'; stale?: boolean } & Failure) | null>(null)
   const [tooLarge, setTooLarge] = useState(false)
   const onScreen = useRef(false)
   const dirty = loaded !== null && draft !== shown(loaded.text)
@@ -100,7 +103,7 @@ export function Instructions({ thread, kept }: { thread: ThreadT; kept?: Instruc
 
   const say = (e: unknown, stale = false) =>
     setNote({
-      text: e instanceof TalosClientError && e.message ? e.message : INSTRUCTIONS_TEXT.failed,
+      ...failure(e, e instanceof TalosClientError && e.message ? e.message : INSTRUCTIONS_TEXT.failed),
       tone: 'error',
       stale,
     })
@@ -153,6 +156,9 @@ export function Instructions({ thread, kept }: { thread: ThreadT; kept?: Instruc
         {INSTRUCTIONS_TEXT.title}
       </h3>
       <p className="m-0 text-xs text-text-2">{INSTRUCTIONS_TEXT.about}</p>
+      <div className="text-xs">
+        <ShowDetails>{INSTRUCTIONS_TEXT.file}</ShowDetails>
+      </div>
       {!hasFolder ? (
         <p className="m-0 pt-1 text-xs text-text-2" data-testid="instructions-no-folder">
           {INSTRUCTIONS_TEXT.noFolder}
@@ -193,7 +199,7 @@ export function Instructions({ thread, kept }: { thread: ThreadT; kept?: Instruc
           )}
           {loaded.sha === null && draft === '' && <p className="m-0 text-xs text-text-2">{INSTRUCTIONS_TEXT.none}</p>}
           <label htmlFor={`${id}-md`} className="sr-only">
-            AGENTS.md
+            Instructions
           </label>
           <Textarea
             id={`${id}-md`}
@@ -239,6 +245,11 @@ export function Instructions({ thread, kept }: { thread: ThreadT; kept?: Instruc
             </Button>
           )}
         </p>
+      )}
+      {note?.why && (
+        <div className="text-xs">
+          <ShowDetails>{note.why}</ShowDetails>
+        </div>
       )}
     </section>
   )

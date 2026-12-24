@@ -3,11 +3,10 @@ import CoreImage
 import SwiftUI
 import TalosDesktopCore
 
-/// What the screens show besides the flow's own state: facts the app knows (time spent, the sign-in page's link, a code box).
+/// What the screens show besides the flow's own state: facts the app knows (the sign-in page's link, a code box).
 struct OnboardingExtras: Equatable {
   /// What Welcome's menu starts on: the choice this setup was already given; nil: none yet.
   var savedPermissionMode: PermissionMode?
-  var downloadElapsed: TimeInterval = 0
   var signInLink: String?
   var signInWantsCode = false
   /// `talos-app claude install` ended without Claude being there: the Claude row says so under its button.
@@ -17,9 +16,9 @@ struct OnboardingExtras: Equatable {
   var failureDetail: String?
   /// Copy details was pressed on the failed screen showing now.
   var detailsCopied = false
-  /// #1393: the failed Start screen offers "Replace the old background helper" (the helper's refusal names an older kit's helper).
+  /// #1393: the failed Start screen offers "Fix it and start" (the helper's refusal names an older kit's helper).
   var replaceHelperOffered = false
-  /// #1393: "Replace the old background helper" is running (up to two minutes): the screen says so and Start again waits.
+  /// #1393: "Fix it and start" is running (up to two minutes): the screen says so and Start again waits.
   var replacing = false
   /// The invite screen: what going on without an invite would set aside (nil: nothing would move).
   var oldRelayWarning: String?
@@ -57,7 +56,7 @@ struct OnboardingActions {
   var retryPairing: () -> Void = {}
   /// A start that failed: try again, or copy the details.
   var startAgain: () -> Void = {}
-  /// "Replace the old background helper" on a failed start whose cause is an older kit's helper.
+  /// "Fix it and start" on a failed start whose cause is an older kit's helper.
   var replaceHelper: () -> Void = {}
   var macTryAgain: () -> Void = {}
   var setUpWithoutServer: () -> Void = {}
@@ -106,6 +105,7 @@ struct OnboardingRootView: View {
       }
     }
     .frame(width: OB.width, height: OB.height)
+    .environment(\.colorScheme, .light)  // the setup window is cream either way: some of its parts have fixed light colours
   }
 }
 
@@ -147,7 +147,7 @@ private struct WelcomeScreen: View {
       HStack(spacing: 40) {
         Robot(size: 200)
         VStack(alignment: .leading, spacing: 16) {
-          Text(OnboardingCopy.welcomeTitle).font(OB.heading(40)).tracking(0.8).accessibilityAddTraits(.isHeader)
+          setupHeading(OnboardingCopy.welcomeTitle, size: 36)  // one line beside the robot: 40 was wider than its column
           muted(OnboardingCopy.welcomeBody, size: 17)
           VStack(alignment: .leading, spacing: 10) {
             ForEach(Array(OnboardingCopy.welcomeSteps.enumerated()), id: \.offset) { i, t in
@@ -180,7 +180,6 @@ private struct ReadyScreen: View {
   var actions: OnboardingActions
 
   private var pct: Int { if case .running(let p) = flow.download { return p } else { return 100 } }
-  private var bar: OnboardingFlow.ReadyBar { OnboardingFlow.readyBar(pct: pct, done: flow.download == .done, elapsed: extras.downloadElapsed) }
 
   var body: some View {
     OBFrame(flow: flow) {
@@ -188,21 +187,14 @@ private struct ReadyScreen: View {
         HStack(spacing: 24) {
           Robot(size: 96, decorative: true)
           VStack(alignment: .leading, spacing: 8) {
-            Text(extras.updatingFolder ? OnboardingCopy.updatingTitle : OnboardingCopy.readyTitle).font(OB.heading(30)).accessibilityAddTraits(.isHeader)
+            setupHeading(extras.updatingFolder ? OnboardingCopy.updatingTitle : OnboardingCopy.readyTitle)
             muted(extras.updatingFolder ? OnboardingCopy.updatingBody : OnboardingCopy.readyBody)
           }
         }
-        VStack(alignment: .leading, spacing: 10) {
-          HStack {
-            Text(OnboardingCopy.readyDownloading).font(OB.body(14, .medium))
-            Spacer()
-            Text(bar.detail).font(OB.body(14)).foregroundStyle(OB.muted)
-          }
-          OBBar(pct: bar.pct, label: "Download progress")
-        }
+        // one bar for the whole step, and no time: the work comes in jumps, so any guess at the rest was wrong
+        OBBar(pct: pct, label: "Setup progress")
         VStack(alignment: .leading, spacing: 10) {
           ForEach(Array(OnboardingFlow.readyLines(pct: pct, done: flow.download == .done).enumerated()), id: \.offset) { i, state in
-            let titles = [OnboardingCopy.readyHome, OnboardingCopy.readyDownloading, OnboardingCopy.readyChecking]
             HStack(spacing: 12) {
               switch state {
               case .done:
@@ -210,7 +202,7 @@ private struct ReadyScreen: View {
               case .active: OBSpinner()
               case .waiting: Circle().fill(OB.dot).frame(width: 8, height: 8).frame(width: 22, height: 22)
               }
-              Text(titles[i]).font(OB.body(15, state == .active ? .medium : .regular)).foregroundStyle(state == .waiting ? OB.muted : OB.ink)
+              Text(OnboardingCopy.readyLines[i]).font(OB.body(15, state == .active ? .medium : .regular)).foregroundStyle(state == .waiting ? OB.muted : OB.ink)
             }
             .accessibilityElement(children: .combine)
             .accessibilityValue(state == .done ? "done" : (state == .active ? "in progress" : "waiting"))
@@ -219,7 +211,6 @@ private struct ReadyScreen: View {
       }
       .padding(.horizontal, 64)
     } footer: {
-      Text(OnboardingCopy.readyFooter).font(OB.body(13)).foregroundStyle(OB.muted).frame(maxWidth: .infinity, alignment: .leading)
       Button(OnboardingCopy.continueButton, action: actions.continuePressed).buttonStyle(PillStyle()).disabled(!flow.continueLit)
     }
   }
@@ -235,7 +226,7 @@ private struct AppleToolsScreen: View {
     OBFrame(flow: flow) {
       HStack(spacing: 40) {
         VStack(alignment: .leading, spacing: 14) {
-          Text(flow.tools.isNeedSpace ? OnboardingCopy.spaceTitle : OnboardingCopy.appleTitle).font(OB.heading(28)).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+          setupHeading(flow.tools.isNeedSpace ? OnboardingCopy.spaceTitle : OnboardingCopy.appleTitle, size: 28)
           switch flow.tools {
           case .asking:
             if flow.appleBehind {
@@ -321,7 +312,7 @@ private struct OfflineScreen: View {
             .frame(width: 96, height: 96).background(RoundedRectangle(cornerRadius: 24).fill(OB.paper))
             .overlay(RoundedRectangle(cornerRadius: 24).stroke(OB.line, lineWidth: 1)).accessibilityHidden(true)
           VStack(alignment: .leading, spacing: 8) {
-            Text(OnboardingCopy.offlineTitle).font(OB.heading(30)).accessibilityAddTraits(.isHeader)
+            setupHeading(OnboardingCopy.offlineTitle)
             muted(OnboardingCopy.offlineBody)
           }
         }
@@ -364,7 +355,7 @@ private struct StoppedScreen: View {
             .frame(width: 96, height: 96).background(RoundedRectangle(cornerRadius: 24).fill(OB.paper))
             .overlay(RoundedRectangle(cornerRadius: 24).stroke(OB.line, lineWidth: 1)).accessibilityHidden(true)
           VStack(alignment: .leading, spacing: 8) {
-            Text(failure.heading).font(OB.heading(30)).accessibilityAddTraits(.isHeader)
+            setupHeading(failure.heading)
             muted(failure.sentence)
           }
         }
@@ -404,7 +395,7 @@ private struct ThisMacScreen: View {
   var body: some View {
     OBFrame(flow: flow) {
       VStack(alignment: .leading, spacing: 20) {
-        Text(OnboardingCopy.macTitle).font(OB.heading(30)).accessibilityAddTraits(.isHeader)
+        setupHeading(OnboardingCopy.macTitle)
         if case .failed(let why) = flow.mac {
           Text(why).font(OB.body(15)).foregroundStyle(OB.danger).fixedSize(horizontal: false, vertical: true)
           muted(OnboardingCopy.sendThis, size: 14)
@@ -437,7 +428,7 @@ private struct PhoneScreen: View {
     OBFrame(flow: flow) {
       VStack(alignment: .leading, spacing: 24) {
         VStack(alignment: .leading, spacing: 8) {
-          Text(OnboardingCopy.phoneTitle).font(OB.heading(30)).accessibilityAddTraits(.isHeader)
+          setupHeading(OnboardingCopy.phoneTitle)
           muted(OnboardingCopy.phoneBody)
         }
         HStack(spacing: PhoneChoiceLayout.gap) {
@@ -511,7 +502,7 @@ struct JoinStepScreen: View {
       }
       Spacer()
       if flow.needsInviteChoice, case .entering = model.screen.phase {
-        Button(JoinCopy.withoutInvite, action: actions.withoutInvite).buttonStyle(PillStyle(kind: .outline))
+        Button(JoinCopy.withoutInvite, action: actions.withoutInvite).buttonStyle(LinkStyle())
       }
     }
   }
@@ -545,7 +536,7 @@ private struct PairScreen: View {
           }
         }
         VStack(alignment: .leading, spacing: 16) {
-          Text(OnboardingCopy.pairTitle).font(OB.heading(28)).accessibilityAddTraits(.isHeader)
+          setupHeading(OnboardingCopy.pairTitle, size: 28)
           VStack(alignment: .leading, spacing: 6) {
             ForEach(Array(OnboardingCopy.pairSteps(link: link).enumerated()), id: \.offset) { i, t in
               HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -664,7 +655,6 @@ struct OnboardingWindowView: View {
   @ObservedObject var model: SupervisorController
   @ObservedObject private var coordinator: OnboardingCoordinator
   @Environment(\.dismissWindow) private var dismissWindow
-  private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
   init(model: SupervisorController) {
     _model = ObservedObject(wrappedValue: model)
@@ -675,25 +665,23 @@ struct OnboardingWindowView: View {
   var body: some View {
     OnboardingRootView(flow: coordinator.flow, extras: coordinator.extras, actions: coordinator.actions, join: coordinator.join)
       .background(PressWindowReader(site: .setup))
-      .onAppear {
-        OnboardingDismissal.clear(home: NSHomeDirectory())  // opened again (the menu or a launch): the earlier close is forgotten
-        coordinator.windowOpened()
-        coordinator.setCloseWindow { dismissWindow(id: "onboarding") }
-        // A Mac that is already set up never sees the new screens (an existing install, or this one finished).
-        if !OnboardingMarker.isNeeded(configured: model.configured, pending: OnboardingMarker.isPending(home: NSHomeDirectory())),
-          coordinator.flow.step == .welcome
-        {
-          dismissWindow(id: "onboarding")
-        }
-      }
-      .onDisappear {
-        coordinator.windowClosed()
-        // closed by the owner before the end while this Mac still needs setup: remembered, so the launch does not open it again
-        let home = NSHomeDirectory()
-        if coordinator.flow.step != .hello, OnboardingMarker.isNeeded(configured: model.configured, pending: OnboardingMarker.isPending(home: home)) {
-          OnboardingDismissal.set(home: home)
-        }
-      }
-      .onReceive(tick) { _ in coordinator.tick() }
+      .background(
+        SetupWindowWatch(
+          home: NSHomeDirectory(), finished: { coordinator.flow.step == .hello }, needed: { needed },
+          closed: { coordinator.windowClosed() }, reopened: { appeared() })
+      )
+      .onAppear { appeared() }
+  }
+
+  private var needed: Bool {
+    OnboardingMarker.isNeeded(configured: model.configured, pending: OnboardingMarker.isPending(home: NSHomeDirectory()))
+  }
+
+  private func appeared() {
+    OnboardingDismissal.clear(home: NSHomeDirectory())  // opened again (the menu or a launch): the earlier close is forgotten
+    coordinator.windowOpened()
+    coordinator.setCloseWindow { dismissWindow(id: "onboarding") }
+    // A Mac that is already set up never sees the new screens (an existing install, or this one finished).
+    if !needed, coordinator.flow.step == .welcome { dismissWindow(id: "onboarding") }
   }
 }

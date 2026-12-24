@@ -39,9 +39,9 @@ function open(text = '# Old\n') {
 type User = ReturnType<typeof userEvent.setup>
 const edit = async (user: User) => {
   await user.click(screen.getByRole('button', { name: INSTRUCTIONS_TEXT.edit }))
-  return (await screen.findByRole('textbox', { name: 'AGENTS.md' })) as HTMLTextAreaElement
+  return (await screen.findByRole('textbox', { name: 'Instructions' })) as HTMLTextAreaElement
 }
-const box = () => screen.getByRole('textbox', { name: 'AGENTS.md' }) as HTMLTextAreaElement
+const box = () => screen.getByRole('textbox', { name: 'Instructions' }) as HTMLTextAreaElement
 const go = (user: User, name: string) => user.click(screen.getByRole('tab', { name }))
 
 it.each(['Overview', 'Tools', 'Schedules', 'Memory', 'Activity', 'Settings'])(
@@ -50,7 +50,7 @@ it.each(['Overview', 'Tools', 'Schedules', 'Memory', 'Activity', 'Settings'])(
     const { client, thread, user } = open()
     await user.type(await edit(user), WORDS)
     await go(user, other)
-    expect(screen.queryByRole('textbox', { name: 'AGENTS.md' })).toBeNull()
+    expect(screen.queryByRole('textbox', { name: 'Instructions' })).toBeNull()
     await go(user, 'Instructions')
     expect(box().value).toBe(`# Old\n${WORDS}`)
     await user.click(screen.getByRole('button', { name: INSTRUCTIONS_TEXT.save }))
@@ -110,7 +110,7 @@ it('says a save went through when the owner left the tab while it was being sent
   client.fakeAgentsMd.changeOnMac(thread.id, MACS)
   await go(user, 'Instructions')
   expect(await screen.findByText(INSTRUCTIONS_TEXT.saved)).toBeTruthy()
-  expect(screen.queryByRole('textbox', { name: 'AGENTS.md' })).toBeNull()
+  expect(screen.queryByRole('textbox', { name: 'Instructions' })).toBeNull()
   expect((await edit(user)).value).toBe(MACS)
 })
 

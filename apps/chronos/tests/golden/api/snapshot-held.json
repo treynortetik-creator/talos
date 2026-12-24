@@ -11,7 +11,13 @@
   "jobs_file": "$HOME/.config/chronos/jobs.json",
   "state_dir": "$HOME/.chronos/state",
   "registry_synced_folder": false,
-  "misses": [],
+  "misses": [
+    {
+      "id": "legacy-both",
+      "ds": "2026-10-02",
+      "quiet": true
+    }
+  ],
   "schedules": [
     {
       "id": "daily-digest",

@@ -203,10 +203,15 @@ function failureLine(card: CardT, agent: string): { line: string; saysWhy: boole
   return { line: `⚠ Couldn't ${verbFor(FAIL_VERB, card.kind)} · Ask ${agent} to retry`, saysWhy: false }
 }
 
+/** What stands there for a permission card: the raw answer ("spawn python3 ENOENT") is code to a person, so it is behind Details. */
+export const FAILED_IN_DETAILS = 'Open Details to see what happened.'
+
 /** The reason to show under a failed card's line. Null when there is none, or when the line itself already says it. */
 export function failureReason(card: CardT): string | null {
   if (!isFailure(card) || failureLine(card, '').saysWhy) return null
-  return card.result?.text.trim() || null
+  const text = card.result?.text.trim()
+  if (!text) return null
+  return card.kind === 'permission' ? FAILED_IN_DETAILS : text
 }
 
 /**
@@ -249,6 +254,7 @@ const EXPIRED_REASON_WORDS = new Map<string, string>([
   ['replaced_by_hook', 'A newer card for the same request replaced this one.'],
   ['prompt_over', 'The prompt was already over, so this card was closed.'],
   ['timeout', 'Nobody answered in time, so this card was closed.'],
+  ['timeout_ask_again', 'Nobody answered in time, so this card was closed.'],
   ['send_failed', 'Talos could not finish sending this, so this card was closed.'],
   ['unblocked', 'Nobody answered in time, so your agent carried on without an answer.'],
 ])

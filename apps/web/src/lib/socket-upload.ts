@@ -1,7 +1,7 @@
 // Media upload: size and digest checks, and the POST to the relay.
 import { type AttachmentRefT, FORM_SENDABLE_TYPES, routes, textTypeOfFile } from '@talos-app/protocol'
 import { TalosClientError, type UploadMeta } from './client.ts'
-import { endReasonOf, HttpError } from './http.ts'
+import { endReasonOf, HttpError, sessionOver } from './http.ts'
 import { MAX_UPLOAD_BYTES } from './socket-constants.ts'
 import type { SocketCtx } from './socket-ctx.ts'
 
@@ -77,7 +77,7 @@ export function createSocketUpload(c: SocketCtx) {
       // Keep the server's reason (`{ error | message }`) so the composer can say why, e.g. a full disk.
       const body = await res.json().catch(() => undefined)
       // A 401 that answers after close() belongs to the session that ended: it must not sign out the next one.
-      if (res.status === 401 && c.epoch === began && !c.closed)
+      if (sessionOver(res.status, body) && c.epoch === began && !c.closed)
         setMeta({ authFailed: true, authReason: endReasonOf(body) })
       throw new HttpError(res.status, undefined, body)
     }

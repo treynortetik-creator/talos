@@ -4,11 +4,11 @@ import Foundation
 public enum JoinCopy {
   public static let choiceTitle = "Join a server"
   public static let choiceBody = "Paste the invite link someone sent you."
-  public static let title = "Join a server"
-  public static let firstRunTitle = "Do you have an invite link?"
+  public static let title = "Add your invite link"
+  public static let firstRunTitle = "Paste your invite link, if you have one"
   public static let firstRunBody =
-    "You don't need one. With a link from someone who runs a Talos server, Talos also works on your phone. Without one, it works on this Mac, and you can add a server later."
-  public static let body = "Paste the link from your email or Slack message to connect this Mac. If you need an invite, ask someone who runs a Talos server."
+    "It links your phone and this Mac through a Talos server, a computer that passes messages between them. No link? Press Continue without an invite. Talos then works on this Mac only. You can add a link later."
+  public static let body = "Paste the link from your email or message. No link? Ask the person who helps you with Talos."
   public static let withoutInvite = "Continue without an invite"
   /// On the invite screen, only when going on without an invite would set an earlier server setup aside (`OldRelayLeftovers`). `folder` is the
   /// real place as the owner sees it (the hidden Talos folder, `~/.config/talos/app/app-old-<date>`).
@@ -26,11 +26,15 @@ public enum JoinCopy {
   }
   public static let fieldLabel = "Invite link"
   public static let fieldHint = "Paste the invite link"
-  public static func confirm(host: String) -> String { "Join \(host)?" }
+  /// Under the empty field.
+  public static let lost = "Lost it? Open the invite again and copy the link."
+  /// The question about a pasted invite. Its server's address stands small under it (`JoinScreen.fieldHost`): it says little to most
+  /// people, but it is what they agree to, so it is always there.
+  public static let confirm = "Join this Talos?"
   public static let joinButton = "Join"
   public static let back = "Back"
-  public static func joining(host: String) -> String { "Joining \(host)\u{2026}" }
-  public static func joined(host: String) -> String { "Joined \(host)" }
+  public static let joining = "Joining\u{2026}"
+  public static let joined = "You joined this Talos"
   public static let startButton = "Start Talos"
   public static let closeButton = "Close"
   public static let tryAgain = "Try again"
@@ -87,8 +91,8 @@ public enum JoinCopy {
   /// What a screen can show on its own (the command's own sentences come from it and are shown as they are).
   public static var all: [String] {
     [
-      choiceTitle, choiceBody, title, firstRunTitle, firstRunBody, body, withoutInvite, fieldLabel, fieldHint, confirm(host: "talos.example.com"), joinButton, back,
-      joining(host: "talos.example.com"), joined(host: "talos.example.com"), startButton, closeButton, tryAgain, switchButton, keepButton,
+      choiceTitle, choiceBody, title, firstRunTitle, firstRunBody, body, withoutInvite, fieldLabel, fieldHint, lost, confirm, joinButton, back,
+      joining, joined, startButton, closeButton, tryAgain, switchButton, keepButton,
       goBack(host: "talos.example.com"), askDiscard(why: "A sentence."), discardButton, notNow, discarding, undoNeededButton, rejoinButton, askUndo(to: "talos.example.com", from: "other.example.com"), askUndo(to: "talos.example.com", from: nil), stay(host: "other.example.com"), stay(host: nil), undoing, undone(host: "talos.example.com"), copyDetails, copied, oldServerWarning(folder: "~/.config/talos/app/app-old-2026-12-13"), oldServerMoved(folder: "~/.config/talos/app/app-old-2026-12-13"), oldServerNotMoved,
       oldServerLeftInPlace, oldServerStuck(folder: "~/.config/talos/app/app-old-2026-12-13"), startedNote, restartNote, restartButton, settingsButton,
       notALink, noCode, timedOut, unreadable, cannotRun, repairStuck,

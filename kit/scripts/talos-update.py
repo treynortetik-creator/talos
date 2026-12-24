@@ -64,7 +64,7 @@ from _update_app import app_merge, chronos_refresh, git  # noqa: E402
 from _update_fetch import fetch_bytes  # noqa: E402
 from _update_notes import relay_note, release_notes  # noqa: E402
 from _update_files import earlier_backups, own_backups, restore_agent_files, sync_agent_files  # noqa: E402
-from _update_folders import follow_all, last_good_folders  # noqa: E402
+from _update_folders import follow_all, last_good_folders, last_good_version  # noqa: E402
 from _update_trust import cmd_trust_key, combined_allowed  # noqa: E402
 from _update_common import (FAILED, HALF, NAMESPACE, OK, PLUGIN_DIR, PR, PRINCIPAL, USAGE, Interrupted, Stop, Stops,  # noqa: E402
                             atomic_write, die_point, load_script, owner_terminal_only, resolve_agent, resolve_vendor, rm_tree,
@@ -528,7 +528,9 @@ def agent_lag(agent, cur, cur_rel):
     """Why this agent folder is not on the release `current` names (another agent's update moved `current` under it), or ''."""
     m = read_marker(agent)
     mv = m.get("version", "")
-    if mv and mv != cur:
+    if not mv:
+        return "its .talos-version does not say which release it is on"
+    if mv != cur:
         if PR.version_key(mv) > PR.version_key(cur):
             raise Stop("this agent folder is on release %s but `current` names the older %s (another agent rolled back). Run `talos rollback` "
                        "for this agent to bring it back too." % (mv, cur))
@@ -591,8 +593,13 @@ def catch_up(agent, vendor, fd, cur, why, stops, restart=True):
     such a failure, and one that comes during the undo waits for its end."""
     new_rel = rel_dir(vendor, cur)
     mv = read_marker(agent).get("version", "")
-    old_rel = rel_dir(vendor, mv) if mv and os.path.isfile(os.path.join(rel_dir(vendor, mv), ".claude-plugin", "plugin.json")) else new_rel
+    # not known, too, without migration=: `upgrade.sh --into` stamps today's version and leaves the hook list alone. Never another release in
+    # its place: each hook that one has would count as removed by the owner
+    old_rel = rel_dir(vendor, mv if mv and read_marker(agent).get("migration") else "unknown")
     say("This agent folder is behind release %s (%s). Bringing it up to date; `current` stays as it is." % (cur, why))
+    if not os.path.isdir(old_rel):
+        say("  Talos doesn't know or no longer has the version this folder came from, so it can't tell if you removed a Talos hook yourself "
+            "or never had it. Every missing one is added.")
     before = settings_bytes(agent)
     from_mig = read_marker(agent).get("migration", "")
     record = {}           # what each Talos file was before this run touched it (_update_files.py), so a failure puts exactly that back
@@ -639,22 +646,22 @@ def catch_up(agent, vendor, fd, cur, why, stops, restart=True):
             # the files go back to the old release below, so the version goes back too: else no later run sees that the folder is behind. The
             # migrations still listed as done are still applied (their down did not run), so the next run, which skips them, is right
             attempt(".talos-version", lambda: load_script(os.path.join(new_rel, "scripts", "talos-migrate.py"), "talos_migrate_half").write_marker(
-                agent, version=mv or cur))
+                agent, version=mv))
         left = []
         if tm2_ok:
             # each step on its own: a full disk that stops one must not keep the Talos files from going back
             def marker_back():
-                tm2.write_marker(agent, version=mv or cur, migration=from_mig)
+                tm2.write_marker(agent, version=mv, migration=from_mig)       # never `cur`: the next try would take each missing hook for a removed one
             attempt(".talos-version", marker_back)   # first: if the rest fails, the next `talos update` still sees the lag
             left = attempt("settings.json", lambda: undo_reconcile(agent, before, ours, old_rel, new_rel, fd, cur))
         left = left + attempt("the Talos files", lambda: restore_agent_files(agent, new_rel, old_rel, record, "rollback-%s" % (mv or cur)))
         if tm2_ok and broken and broken[0].startswith(".talos-version"):
             broken.pop(0)
             attempt(".talos-version", marker_back)      # once more, after the others: a disk that was full a moment ago may not be now
-            if read_marker(agent).get("version") == cur != (mv or cur):
+            if read_marker(agent).get("version") == cur != mv:
                 broken.append("its .talos-version still says release %s while its files are those of release %s, so a later `talos update` would "
                               "not see that it is behind. In Terminal, set the line `version=%s` in %s, then run: talos update --agent '%s'"
-                              % (cur, mv, mv, os.path.join(agent, ".talos-version"), agent))
+                              % (cur, mv or "(not recorded)", mv, os.path.join(agent, ".talos-version"), agent))
         kept = own_backups(agent, record) + earlier_backups(agent, new_rel, cur, record)
         if broken:
             warn("talos update: and undoing it failed too: %s" % "; ".join(broken + ["not as it was: %s" % line for line in left + kept]))
@@ -702,7 +709,7 @@ def undo_reconcile(agent, before, ours, old_rel, new_rel, fd, cur):
         write_settings(agent, before)
         say("  settings.json is back to its exact original bytes")
         return []
-    if old_rel == new_rel:
+    if not os.path.isdir(old_rel):
         raise Stop("settings.json changed while this ran, and the release it was made for is no longer installed, so its hook list stays on "
                    "release %s" % cur, HALF)
     reconcile_run(agent, new_rel, old_rel, fd, "undo-update-to-%s" % cur)
@@ -844,25 +851,6 @@ def cmd_rollback(a):
     return OK
 
 
-def last_good_version(agent, rel):
-    d = os.path.join(app_home(), "last-good")
-    try:
-        names = sorted((n for n in os.listdir(d) if re.fullmatch(r"\d{8}T\d{9}Z", n)), reverse=True)
-    except OSError:
-        raise Stop("the Talos app's last-good store (%s) does not exist on this Mac, so there is nothing to restore %s from." % (d, rel))
-    for n in names:
-        try:
-            meta = json.load(open(os.path.join(d, n, "meta.json"), encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if os.path.realpath(str(meta.get("agent_dir", ""))) != agent or rel not in (meta.get("files") or []):
-            continue
-        p = os.path.join(d, n, *rel.split("/"))
-        if os.path.isfile(p) and not os.path.islink(p):
-            return n, p
-    raise Stop("the last-good store has no saved copy of %s for this agent folder (%s)." % (rel, agent))
-
-
 def cmd_restore(a):
     # no terminal check (owner ruling 2026-11-14): the agent runs `talos restore` when the owner asks; releases are signature-checked,
     # so it can only move to a kit someone the owner trusts signed. Adding a signer (trust-key) stays the owner's, at a terminal.
@@ -908,6 +896,9 @@ def cmd_restore(a):
         say("restored %s from the current release (%s)" % (rel, os.path.basename(os.path.dirname(cur_rel))))
         return OK
     if rel in SHARED:
+        if a.source:
+            raise Stop("nothing was restored. --source does not work for %s. To pick a saved copy yourself, run "
+                       "talos restore-last-good --list, then talos restore-last-good --version <number> --file %s" % (rel, rel), USAGE)
         name, p = last_good_version(agent, rel)
         data = open(p, "rb").read()
         try:

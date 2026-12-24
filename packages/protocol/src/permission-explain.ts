@@ -13,8 +13,7 @@ export const ExplainTagSchema = z.enum(EXPLAIN_TAGS)
 export const EXPLAIN_SENTENCE_MAX = 700
 /** A pending explanation older than this (from the card's creation) is shown as failed: the update was lost or never sent. */
 export const EXPLAIN_GIVE_UP_MS = 15_000
-export const EXPLAIN_FAILED_TEXT = "Couldn't explain this one"
-export const EXPLAIN_MISMATCH_SUFFIX = "Doesn't match"
+export const EXPLAIN_FAILED_TEXT = "Talos can't tell what this does. If you're not sure, press Deny."
 
 export const PermissionExplain = z.discriminatedUnion('status', [
   z.object({ status: z.literal('pending') }),
@@ -22,7 +21,10 @@ export const PermissionExplain = z.discriminatedUnion('status', [
     status: z.literal('ready'),
     tag: ExplainTagSchema,
     mismatch: z.boolean(),
+    /** For an app from before `Card.seen`: the explanation and, after it, what Talos saw. Every other app shows `said`. */
     sentence: z.string().min(1).max(EXPLAIN_SENTENCE_MAX),
+    /** The explanation alone, when `sentence` holds more. */
+    said: z.string().min(1).max(EXPLAIN_SENTENCE_MAX).optional(),
   }),
   z.object({ status: z.literal('failed') }),
 ])
@@ -30,11 +32,6 @@ export type PermissionExplainT = z.infer<typeof PermissionExplain>
 
 export function moreSevereTag(a: ExplainTag, b: ExplainTag): ExplainTag {
   return EXPLAIN_TAGS.indexOf(b) > EXPLAIN_TAGS.indexOf(a) ? b : a
-}
-
-/** The chip text: the tag, or "<Tag> · Doesn't match". */
-export function explainChip(e: { tag: ExplainTag; mismatch: boolean }): string {
-  return e.mismatch ? `${e.tag} · ${EXPLAIN_MISMATCH_SUFFIX}` : e.tag
 }
 
 export type ExplainShown =
@@ -46,7 +43,8 @@ export type ExplainShown =
 /** What a card should show now: nothing (no explainer), waiting, failed (or waiting for too long), or the explanation. */
 export function explainShown(explain: PermissionExplainT | undefined, createdAt: string, now: number): ExplainShown {
   if (!explain) return { kind: 'none' }
-  if (explain.status === 'ready') return { kind: 'ready', explain }
+  if (explain.status === 'ready')
+    return { kind: 'ready', explain: { ...explain, sentence: explain.said ?? explain.sentence } }
   if (explain.status === 'failed') return { kind: 'failed' }
   return now - Date.parse(createdAt) >= EXPLAIN_GIVE_UP_MS ? { kind: 'failed' } : { kind: 'waiting' }
 }

@@ -224,6 +224,13 @@ enum NativeKeyStore {
         group().map { RelayStore(backing: SystemKeychain(accessGroup: $0)) }
     }
 
+    /// This phone's own name for a pairing (nil with one Mac or when it is not on the phone): what a notification's title says when the
+    /// phone put the Mac's name there. Never anything a push brought.
+    static func macName(forKeyId keyId: String) -> String? {
+        guard let profiles = try? relayStore()?.list() else { return nil }
+        return MacNames.shown(forKeyId: keyId, in: profiles)
+    }
+
     /// The key id of the pairing the app is on now (nil when nothing is paired or the list cannot be read).
     static func activeKeyId(store: RelayStore?) -> String? {
         guard let store, let profile = try? store.active() else { return nil }

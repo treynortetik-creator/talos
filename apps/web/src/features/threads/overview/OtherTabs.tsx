@@ -9,7 +9,9 @@ import {
 } from '@talos-app/protocol'
 import { useMemo, useState } from 'react'
 import { useTalos, useTalosClient } from '../../../lib/client.ts'
+import type { Said } from '../../../lib/failure.ts'
 import { useFeature } from '../../../lib/v2Client.ts'
+import { FailureNote } from '../../../ui/FailureNote.tsx'
 import { Button, Switch } from '../../../ui/index.ts'
 import { Link } from '../../../ui/link.tsx'
 import { threadFolderPath, useFeaturesKnown, useThreadFilesOn } from '../../files/threadFilesLink.ts'
@@ -67,8 +69,8 @@ export function InstructionsTab({
         <Panel title="Instructions">
           <p className={note} data-testid="instructions-needs-session">
             {view.offered
-              ? 'Instructions (AGENTS.md) need the thread\u2019s own agent. Turn on "Its own agent" in the Settings tab.'
-              : `${agent} answers this thread, and the thread has no AGENTS.md of its own.`}
+              ? 'To give this thread its own instructions, turn on "Its own agent" in the Settings tab.'
+              : `${agent} answers this thread. It has no instructions of its own.`}
           </p>
         </Panel>
       )}
@@ -91,11 +93,7 @@ export function SaveRow({ form }: { form: ThreadForm }) {
         </span>
       )}
       {!form.macOnline && <span className="text-xs text-text-2">Changes need your Mac online.</span>}
-      {form.err && (
-        <p role="alert" className="m-0 text-sm text-danger">
-          {form.err}
-        </p>
-      )}
+      {form.err && <FailureNote said={form.err} className="m-0 text-sm text-danger" />}
     </div>
   )
 }
@@ -145,11 +143,7 @@ export function ToolsTab({ thread }: { thread: ThreadT }) {
       <p className="m-0 pt-1 text-xs text-text-2">
         Saving restarts this thread’s agent when it finishes its current reply.
       </p>
-      {err && (
-        <p role="alert" className="m-0 pt-1 text-xs text-danger">
-          {err}
-        </p>
-      )}
+      {err && <FailureNote said={err} className="m-0 pt-1 text-xs text-danger" />}
     </Panel>
   )
 }
@@ -157,7 +151,7 @@ export function ToolsTab({ thread }: { thread: ThreadT }) {
 /** This thread's jobs, in the Schedules screen's own group and rows. */
 export function SchedulesTab({ thread }: { thread: ThreadT }) {
   const { jobs, snap, t } = useThreadJobs(thread.id)
-  const [notice, setNotice] = useState<string | null>(null)
+  const [notice, setNotice] = useState<Said | null>(null)
   const agent = useAgentName()
   const config = useTalos((s) => s.config)
   const threads = useTalos((s) => s.threads)
@@ -195,15 +189,7 @@ export function SchedulesTab({ thread }: { thread: ThreadT }) {
   )
 }
 
-function OpenGroup({
-  g,
-  when,
-  onNotice,
-}: {
-  g: OrgGroup
-  when: (iso: string) => string
-  onNotice: (t: string) => void
-}) {
+function OpenGroup({ g, when, onNotice }: { g: OrgGroup; when: (iso: string) => string; onNotice: (t: Said) => void }) {
   const [open, setOpen] = useState(true)
   return <GroupSection g={g} open={open} onOpen={setOpen} when={when} onNotice={onNotice} />
 }
@@ -239,11 +225,7 @@ export function MemoryTab({ thread }: { thread: ThreadT }) {
             This agent can read your shared notes, find notes by names you mention, and remember where it left off.
             Changes take full effect the next time it starts.
           </p>
-          {err && (
-            <p role="alert" className="text-danger">
-              {err}
-            </p>
-          )}
+          {err && <FailureNote said={err} className="text-danger" />}
         </>
       ) : (
         <p className={note}>{agent} answers this thread using its memory.</p>

@@ -137,7 +137,7 @@ struct OnboardingJoinGuiTests {
     defer { try? FileManager.default.removeItem(atPath: h) }
     await atJoin(co)
     co.join.edit("\u{201C}Relay.Example.COM/join#c=" + code + "\u{201D}.")
-    #expect(co.join.screen.fieldLine == "Join relay.example.com?")
+    #expect(co.join.screen.fieldLine == JoinCopy.confirm && co.join.screen.fieldHost == "relay.example.com")
     #expect(calls.runs.isEmpty)  // asking is not joining
     co.join.send(.join)
     #expect(await pumpUntil(5) { co.join.screen.phase == .joined(host: "relay.example.com") })

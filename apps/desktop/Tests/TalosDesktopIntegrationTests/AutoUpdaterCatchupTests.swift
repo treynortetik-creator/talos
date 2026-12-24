@@ -89,7 +89,7 @@ struct AutoUpdaterCatchupTests {
     #expect(r.log().components(separatedBy: "pnpm install").count - 1 == 1, "the packages installed once: \(r.log())")
     #expect(r.audit().contains("auto_update catchup_done"))
     #expect(r.healthAsked.get().first?.0 == r.b, "the same proof the updater asks of a new app")
-    #expect(r.posts.get() == [AutoUpdate.updatedLine("1.5.0")])
+    #expect(r.posts.get() == [AutoUpdate.updatedLine("1.5.0", restarted: true)])
     #expect(r.spawns.get().isEmpty, "no app swap: the app is already the new one")
   }
 
@@ -120,7 +120,7 @@ struct AutoUpdaterCatchupTests {
     Self.drive(r, Self.launch(r, commit: r.b))
     #expect(r.head() == r.a && r.restartsOnto.get().isEmpty && r.spawns.get().isEmpty, "a dev folder with changes of its own")
     #expect(r.audit().contains("catchup_skipped why=checkout_dirty"))
-    #expect(r.posts.get().count == 1 && r.posts.get()[0].contains("changes of its own"), "the owner can fix it, so it is said: \(r.posts.get())")
+    #expect(r.posts.get().count == 1 && r.posts.get()[0].contains("own files on this Mac were changed"), "the owner can fix it, so it is said: \(r.posts.get())")
     Self.drive(r, Self.launch(r, commit: r.b))
     #expect(r.posts.get().count == 1, "once")
   }
@@ -266,7 +266,7 @@ struct AutoUpdaterCatchupTests {
     #expect(r.head() == r.b && r.posts.get().isEmpty, "not rolled back yet: \(r.audit())")
     proof.set(true)
     Self.drive(r, u, max: 2)
-    #expect(r.posts.get() == [AutoUpdate.updatedLine("1.5.0")])
+    #expect(r.posts.get() == [AutoUpdate.updatedLine("1.5.0", restarted: true)])
   }
 
   // R1-2: a redirect written into the checkout's config after the preflight changes nothing
@@ -306,7 +306,7 @@ struct AutoUpdaterCatchupTests {
     Self.drive(r, u)
     #expect(r.head() == r.b && r.restartsOnto.get() == [r.b], "the press ran the same catch-up")
     #expect(u.status == .done(version: "1.5.0"))
-    #expect(r.posts.get().last == AutoUpdate.updatedLine("1.5.0"))
+    #expect(r.posts.get().last == AutoUpdate.updatedLine("1.5.0", restarted: true))
   }
 
   /// A launch whose Main is never quiet: its wait runs out at the cap, and that counts as one try.
@@ -408,7 +408,7 @@ struct AutoUpdaterCatchupTests {
     Self.drive(r, Self.launch(r, commit: r.b, helper: helper))
     #expect(r.log().isEmpty, "no second prepare: \(r.log())")
     #expect(r.restartsOnto.get() == [r.b] && helper.restarts.get() == [r.b], "Main and the helper restarted onto it")
-    #expect(r.posts.get() == [AutoUpdate.updatedLine("1.5.0")])
+    #expect(r.posts.get() == [AutoUpdate.updatedLine("1.5.0", restarted: true)])
     #expect(!FileManager.default.fileExists(atPath: Self.pendingPath(r)))
     #expect(r.audit().contains("catchup_resumed"))
   }
@@ -449,7 +449,7 @@ struct AutoUpdaterCatchupTests {
     r.busy.set([])
     Self.drive(r, u, max: 6)
     #expect(r.restartsOnto.get() == [r.b] && helper.restarts.get() == [r.b])
-    #expect(r.posts.get() == [AutoUpdate.updatedLine("1.5.0")])
+    #expect(r.posts.get() == [AutoUpdate.updatedLine("1.5.0", restarted: true)])
   }
 
   @Test func aResumedRunWithAutomaticUpdatesOffOffersFinishUpdateAndRestartsNothing() throws {

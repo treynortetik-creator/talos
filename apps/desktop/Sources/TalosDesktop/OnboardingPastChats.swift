@@ -40,7 +40,7 @@ struct PastChatsSheet: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
-      Text(PastChatsCopy.title).font(OB.heading(24)).accessibilityAddTraits(.isHeader)
+      setupHeading(PastChatsCopy.title, size: 24)
       switch phase {
       case .looking: waiting(PastChatsCopy.looking)
       case .adding: waiting(PastChatsCopy.adding)

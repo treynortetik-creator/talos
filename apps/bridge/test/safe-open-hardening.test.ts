@@ -215,18 +215,22 @@ describe('the search attachment reader', () => {
   })
 
   test('a hard link whose in-folder name is removed after the handle check passed is refused (the old link-count guard read 1 here)', () => {
-    const { base, dir, idx, sidecar } = media()
-    put(join(base, 'outside.txt'), `${SECRET}\n`)
-    linkSync(join(base, 'outside.txt'), join(dir, `${ID}.txt`))
-    sidecar(join(dir, `${ID}.txt`))
     let fired = 0
-    openSeam.afterVerified = (p) => {
-      if (!p.endsWith('.txt')) return // the sidecar is opened first
-      openSeam.afterVerified = undefined
-      fired++
-      unlinkSync(join(dir, `${ID}.txt`)) // only the outside name is left: the handle's link count reads 1
+    // macOS now and then gives a linked file's other name as its realpath: the reader then refuses it before the open, so the
+    // window is never reached. A fresh file each time until it is; every one must be refused.
+    for (let i = 0; i < 20 && !fired; i++) {
+      const { base, dir, idx, sidecar } = media()
+      put(join(base, 'outside.txt'), `${SECRET}\n`)
+      linkSync(join(base, 'outside.txt'), join(dir, `${ID}.txt`))
+      sidecar(join(dir, `${ID}.txt`))
+      openSeam.afterVerified = (p) => {
+        if (!p.endsWith('.txt')) return // the sidecar is opened first
+        openSeam.afterVerified = undefined
+        fired++
+        unlinkSync(join(dir, `${ID}.txt`)) // only the outside name is left: the handle's link count reads 1
+      }
+      expect(idx.read(ID, want(MINE))).toBeNull()
     }
-    expect(idx.read(ID, want(MINE))).toBeNull()
     expect(fired).toBe(1)
   })
 

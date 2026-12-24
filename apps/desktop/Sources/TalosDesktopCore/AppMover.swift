@@ -2,13 +2,11 @@ import Foundation
 
 /// The words of the "Move to Applications folder" question and what follows it.
 public enum AppMoveCopy {
-  public static let title = "Move Talos to your Applications folder?"
+  public static let title = "Move Talos to Applications?"
   public static let bodyElsewhere =
-    "Talos works best from the Applications folder in your home folder: that is where it can update itself and start when you log in. It will copy itself there and open again."
+    "Applications is where your Mac keeps its apps, and Talos works best from there. It closes, then opens again by itself."
   public static let bodyTemporary =
-    "macOS is running Talos from a temporary copy, so it can't update itself or start when you log in. Move it to your Applications folder? It copies itself there and opens again."
-  /// Said once, after a copy opened from /Applications moved itself to ~/Applications without a question (#1422).
-  public static let movedFromSystemFolder = "Talos moved itself to the Applications folder in your home folder, where it can update itself."
+    "Applications is where your Mac keeps its apps. Talos can't update itself from where it is now. It closes, then opens again by itself."
   public static func body(_ r: AppLocation.Reason) -> String {
     switch r {
     case .temporary: return bodyTemporary
@@ -18,7 +16,6 @@ public enum AppMoveCopy {
   }
   public static let move = "Move to Applications folder"
   public static let doNotMove = "Do not move"
-  public static let movedTitle = "Talos moved"
   public static let failedTitle = "Talos couldn't move itself"
   public static func failed(_ why: String) -> String {
     "\(why) You can drag Talos into your Applications folder yourself, then open it from there."
@@ -39,8 +36,8 @@ public enum AppMoveCopy {
     "An older Talos is running from \(dir) and wouldn't quit, so Talos didn't replace it. Quit it yourself, then open this Talos again."
   }
   public static let all = [
-    title, bodyElsewhere, bodyTemporary, movedFromSystemFolder, failedFromSystemFolder("x"), move, doNotMove, failedTitle, keptTitle, keptTalos, keptOther, keptOlder,
-    replaceTitle, replaceBody, replace, keepOlder, wontQuit("x"), movedTitle,
+    title, bodyElsewhere, bodyTemporary, failedFromSystemFolder("x"), move, doNotMove, failedTitle, keptTitle, keptTalos, keptOther, keptOlder,
+    replaceTitle, replaceBody, replace, keepOlder, wontQuit("x"),
   ]
 }
 
@@ -401,7 +398,6 @@ public enum AppMoveOffer {
     case .moved(let to, _):
       // a move that worked starts the once-alerts afresh: a later, different failure is said again
       forgetAlerted()
-      if silent { report(AppMoveCopy.movedTitle, AppMoveCopy.movedFromSystemFolder) }
       relaunch(to)
       return .moved(to)
     case .kept(let at, let isTalos):

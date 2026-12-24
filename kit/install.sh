@@ -886,8 +886,8 @@ elif [ "$RERANKER" = 1 ] || [ "$RERANKER" = auto ]; then
     mkdir -p "$AGENT_DIR/.index" && : > "$AGENT_DIR/.index/.rerank-wanted"
     _rrc=0; bash "$AGENT_DIR/scripts/memory/fetch-reranker.sh" ${_rr_gate[@]+"${_rr_gate[@]}"} || _rrc=$?
     if [ "$_rrc" = 0 ] && [ -x "${XDG_DATA_HOME:-$HOME/.local/share}/talos/venv/bin/python" ]; then
-      # time one rerank now, for the speed check that is coming (kept in .index/rerank-time.json)
-      "${XDG_DATA_HOME:-$HOME/.local/share}/talos/venv/bin/python" "$AGENT_DIR/scripts/memory/mem_rerank.py" --probe "$AGENT_DIR" --force 2>&1 | sed 's/^/   /' || true
+      # its speed test takes minutes, so nobody waits for it here: the agent's first session runs it in the background (hooks/session-start.py)
+      : > "$AGENT_DIR/.index/.rerank-time-wanted"
     fi
     # the marker means "wanted and not there yet": gone once the model is downloaded (0) or skipped for memory (3)
     if [ "$_rrc" = 0 ] || [ "$_rrc" = 3 ]; then rm -f "$AGENT_DIR/.index/.rerank-wanted"

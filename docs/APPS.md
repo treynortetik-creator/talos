@@ -2,7 +2,7 @@
 
 Some connectors ship a small interactive view with their tools: a chart, a form, a board. This page explains how Talos
 shows one in a thread, what you approve first, what the view may do, and what it may not. The security side is in
-[SECURITY.md](SECURITY.md) (section "MCP Apps (opt-in)"). The bridge settings are in [bridge.md](bridge.md).
+[SECURITY.md](SECURITY.md) (section "MCP Apps"). The bridge settings are in [bridge.md](bridge.md).
 
 ## Status and scope
 
@@ -276,8 +276,7 @@ answer is a loopback, private, link-local, shared-address, unique-local or multi
 forms), and the connection itself is opened only to an address that passed the same check, so a name that changes its
 answer between the check and the connection is refused. The one exception is the approved server's own address when you
 approved a local server (`localhost` or a loopback address such as `127.0.0.1` or `::1`; never a name, never a LAN address).
-The MCP traffic itself is not sent through this guard; that gap is listed in SECURITY.md ("No address check on the MCP
-connection itself"). If it stops, it prints the exact reason and host and nothing to open.
+The MCP traffic itself is not sent through this guard, so there is no address check on the MCP connection itself. If it stops, it prints the exact reason and host and nothing to open.
 
 Tokens and the client registration go to the Keychain. A server without dynamic client registration cannot be used for app-only buttons. `apps logout <server>` deletes the server's Keychain items. A running bridge closes its connection to that server within seconds, or when a call already sent ends. Afterward its app-only buttons fail with `direct_auth` and its no-tap calls become cards until the
 next scan, and no token refresh brings the sign-in back. If the Keychain fails while a token refresh is being saved, Talos keeps the new tokens in memory and uses them only after it has read that you are still signed in. If the bridge stops before it could save them, you may have to sign in again. If the server no longer accepts the stored sign-in, `apps login` offers the sign-in page again. The

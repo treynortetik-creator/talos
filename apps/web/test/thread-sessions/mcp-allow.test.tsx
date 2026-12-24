@@ -89,7 +89,7 @@ describe('the MCP servers control', () => {
     const { client, box } = await mount()
     await userEvent.click(within(box).getByRole('switch', { name: 'Limit tools' }))
     await waitFor(() => expect(list(client)).toEqual([]))
-    expect(box.textContent).toMatch(/Only talos-app and these/)
+    expect(box.textContent).toMatch(/Only Talos and the tools you add here/)
     await userEvent.click(within(box).getByRole('switch', { name: 'Limit tools' }))
     await waitFor(() => expect(list(client)).toBeUndefined())
     expect(patches(client)).toHaveLength(2)

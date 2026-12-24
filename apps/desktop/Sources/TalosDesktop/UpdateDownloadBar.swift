@@ -3,7 +3,7 @@
 // here it is a straight bar, as the update window has the room.
 import SwiftUI
 
-/// How much of the update has been downloaded. Drawn in the window's own fixed colours, so it reads the same in light and dark appearance.
+/// How much of the update has been downloaded. Drawn in the window's own colours, light or dark.
 struct UpdateDownloadBar: View {
   /// 0 to 1.
   var fraction: Double

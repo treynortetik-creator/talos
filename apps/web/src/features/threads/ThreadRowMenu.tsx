@@ -12,6 +12,7 @@ import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { cn } from '../../ui/cn.ts'
+import { FailureNote } from '../../ui/FailureNote.tsx'
 import { Popover, PopoverAnchor, PopoverContent } from '../../ui/index.ts'
 import { EDGE_PX } from '../phone/edgeSwipe.ts'
 import { withArchiveToggled } from './archiveTree.ts'
@@ -312,9 +313,13 @@ export function ThreadRowMenu({
           {thread.archived ? 'Restore' : 'Archive'}
         </button>
         {(note ?? err ?? blocked ?? (!macOnline ? mac : null)) && (
-          <p role="status" data-testid="row-menu-note" className="m-0 px-3 pb-2 text-xs text-text-2">
-            {note ?? err ?? blocked ?? mac}
-          </p>
+          <FailureNote
+            said={note ?? err ?? blocked ?? mac}
+            role="status"
+            data-testid="row-menu-note"
+            className="m-0 px-3 pb-2 text-xs text-text-2"
+            detailsClassName="px-3"
+          />
         )}
       </PopoverContent>
       {/* never hidden by a change behind it (the Mac away for a moment): the sheet holds a typed name, and holds its own Start */}

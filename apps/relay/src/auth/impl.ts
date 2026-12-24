@@ -140,7 +140,12 @@ export function createAuthImplementation(
       nowS: Math.floor(services.clock.now() / 1000),
       keys: core.trustedKeys(),
     })
-    if (!res.ok) return { ok: false, reason: res.reason }
+    if (!res.ok) {
+      // the Mac sends its removals before it dials: with a key this relay does not know, it never gets to the hello
+      if (res.reason === 'unknown_key' && url.pathname.startsWith('/bridge/devices/'))
+        helloRefusedAt = services.clock.now()
+      return { ok: false, reason: res.reason }
+    }
     // Burn the nonce only after the signature checked out, so garbage cannot fill the cache.
     if (!core.useNonce(`http:${res.keyId}:${res.nonce}`)) return { ok: false, reason: 'nonce_replayed' }
     return { ok: true, keyId: res.keyId }

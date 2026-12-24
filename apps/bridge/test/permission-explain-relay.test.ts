@@ -167,12 +167,15 @@ describe('the hook path', () => {
     const { done, ac } = startHook(x)
     const card = await hookCard(x)
     expect(card.explain).toEqual({ status: 'pending' })
+    // the call names no folder, so where `build/` leads is not known
+    expect(card.seen?.finds).toEqual(['deletes files', "Talos can't see everything this does."])
     const u = await nextExplain(x, card.id)
     expect(u.explain).toEqual({
       status: 'ready',
       tag: 'Deletes',
       mismatch: true,
       sentence: 'Cleans up the build folder. Talos also sees that it deletes files.',
+      said: 'Cleans up the build folder.',
     })
     await x.app.resolveCard(card, 'kill', card.payload_hash)
     expect(await done).toMatchObject({ decision: 'deny' })

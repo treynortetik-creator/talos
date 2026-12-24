@@ -7,10 +7,6 @@ import TalosSupervisor
 /// `No conversation found with session ID`). Every place that reads it takes both.
 let resumeWordings = ["No session found with ID", "No conversation found with session ID:"]
 
-@Suite("Both resume-missing wordings, in every matcher")
-struct ResumeWordingCoreTests {
-}
-
 @Suite("Both resume-missing wordings, in the running app", .serialized, .enabled(if: Rig.hasTmux))
 struct ResumeWordingIntegrationTests {
   @Test(arguments: resumeWordings)

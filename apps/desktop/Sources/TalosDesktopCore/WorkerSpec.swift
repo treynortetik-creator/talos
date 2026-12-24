@@ -505,6 +505,15 @@ public struct WorkerSpec: Equatable, Sendable {
       "hooks": [["type": "command", "timeout": 3600, "command": WorkerHook.command(hook, for: session)]]
     ])
     hooks["PermissionRequest"] = entries
+    // the same program at the end of each turn: a message the app did not dare to type a line for reaches the session then
+    // (apps/bridge/src/hub/turn-end.ts). It gives up after 3 seconds by itself
+    if hooks["Stop"] == nil || hooks["Stop"] is [Any] {
+      var ends = (hooks["Stop"] as? [Any]) ?? []
+      ends.append([
+        "hooks": [["type": "command", "timeout": 5, "command": WorkerHook.command(hook, for: session)]]
+      ])
+      hooks["Stop"] = ends
+    }
     WorkerPreTool.add(to: &hooks, session: session)  // the PreToolUse record the permission hook looks its call up by (pretool-hook.ts)
     out["hooks"] = hooks
     return out

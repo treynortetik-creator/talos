@@ -131,6 +131,23 @@ describe('auto-redeploy', () => {
     )
     expect(w.railway.redeploys()).toHaveLength(1)
   })
+  test('a release the relay did not come back from is not sent again after the old one is put back', async () => {
+    const w = world({ relayRelease: '0.1.6' })
+    await connectProject(w)
+    w.railway.onRedeploy = () => {
+      w.relay.moveTo = '0.1.8'
+      w.relay.after = 1_000 // every look gets a 503
+    }
+    const t = setup(w)
+    await t.tick()
+    t.later(11 * 60_000)
+    await t.tick()
+    expect(t.rows.at(-1)).toContain("did not come back within ten minutes. Talos won't send it again by itself.")
+    w.relay.moveTo = undefined // the owner put 0.1.6 back
+    t.later(25 * HOUR)
+    await t.tick()
+    expect(w.railway.redeploys()).toHaveLength(1)
+  })
   test('off: nothing is asked of Railway, the relay or the releases list', async () => {
     const w = world({ relayRelease: '0.1.6' })
     await connectProject(w)

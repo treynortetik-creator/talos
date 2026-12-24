@@ -62,7 +62,7 @@ describe('hidden characters in a card', () => {
     expect(shown).toContain('⟦U+202E⟧')
   })
 
-  it('a permission card shows them as tokens in its title, the call, the summary line and the reason', () => {
+  it('a permission card shows them as tokens in the call, the agent\u2019s words and the reason, and its title comes from the call', () => {
     const base = composePermissionCard({
       request: {
         request_id: 'abcde',
@@ -85,9 +85,10 @@ describe('hidden characters in a card', () => {
     const card = { ...edited, payload_hash: payloadHash(bindingFrom(edited)) } // a card that is as the Mac made it, not an altered one
     const { container } = renderWith(<LiveCard id={card.id} />, setup({ cards: [card] }))
     expect(container.textContent).not.toContain(RLO)
-    expect(screen.getByRole('heading').textContent).toBe('Allow⟦U+202E⟧ Bash?')
+    expect(screen.getByRole('heading').textContent).toBe('Do something on your Mac?')
+    fireEvent.click(screen.getByTestId('permission-open'))
     expect(screen.getByTestId('permission-call').textContent).toBe('rm⟦U+202E⟧ -rf')
-    expect(screen.getByTestId('permission-summary').textContent).toContain('Run⟦U+202E⟧tests')
+    expect(screen.getByTestId('permission-summary').textContent).toContain('Run[U+202E]tests')
     expect(screen.getByRole('status').textContent).toContain('Careful⟦U+202E⟧now')
   })
 

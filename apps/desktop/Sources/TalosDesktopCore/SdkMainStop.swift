@@ -90,7 +90,7 @@ public struct SdkMainStop: Equatable, Sendable {
   }
 
   /// The helper's status says Claude is signed out (`needsYou`: a login dialog, what the bridge's `signin` flag is made from). The setup then
-  /// leads to its own sign-in step; the helper's sentence names a Terminal command, which the app does not show for this.
+  /// leads to its own sign-in step; the helper's sentence sends the owner to the menu, which the app does not show for this.
   /// It counts for THIS start only when a launch after the start began wrote it (#1432 R1-1): every launch clears `needsYou` and mints a new
   /// `startId`, so the login must carry an id other than the one on file when the start began (`ignoringStartId`), and a stamp not before
   /// `notBefore` (the supervisor restamps `updated` at every republish, so the stamp alone would take an old login for new). No id, or no
@@ -130,13 +130,12 @@ public struct SdkMainStop: Equatable, Sendable {
     return first.isEmpty ? nil : String(first.prefix(200))
   }
 
-  /// The sentence on screen. A note about the connection to Claude (an MCP error, a closed connection) is said in the owner's words; any other
-  /// note is the supervisor's own sentence; with none, the reason alone.
+  /// The sentence on screen. The supervisor's own note (an exit code, a file name) never shows here: it goes into Copy details (`startDetails`).
+  /// Only a note about the connection to Claude (an MCP error, a closed connection) has words of its own.
   public var sentence: String {
     if let note {
       let n = note.lowercased()
       if n.contains("mcp error") || n.contains("connection closed") { return OnboardingCopy.startConnectionStopped }
-      return note
     }
     return reason == "crash_loop" ? OnboardingCopy.startKeptStopping : OnboardingCopy.startDidNotStart
   }

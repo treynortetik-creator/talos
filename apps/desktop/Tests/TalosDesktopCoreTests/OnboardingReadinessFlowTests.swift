@@ -3,7 +3,7 @@ import Testing
 
 @testable import TalosDesktopCore
 
-/// The one readiness screen that replaces the separate Sign in and Starting Talos steps: Claude, Phone, Folder, and a Start that is
+/// The one readiness screen that replaces the separate Sign in and Starting Talos steps: Claude, and a Start that is
 /// lit only when the Claude row is Ready.
 @Suite("Onboarding readiness screen")
 struct OnboardingReadinessFlowTests {
@@ -152,7 +152,7 @@ struct OnboardingReadinessFlowTests {
     var f = at(shown)
     f.apply(.readinessFailed)
     #expect(f.readFailed && !f.startEnabled)
-    #expect(f.readinessRows[0].detail == OnboardingCopy.rowUnreadable)
+    #expect(f.claudeRow.detail == OnboardingCopy.rowUnreadable)
     #expect(f.apply(.readinessRetry) == [.checkReadiness])
     #expect(!f.readFailed && f.claude == .checking)
   }

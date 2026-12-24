@@ -196,7 +196,7 @@ never fails the install, and `talos-app doctor` says so with the retry command).
 
 **By default, for questions, where it is fast.** A query is a question when it ends with `?`, starts with who, what, when, where,
 why, how, which, did, do, does, is, are, was, were, can or should, or contains decide, decided or decision. A question is
-reranked by itself only if the model is installed AND `.index/rerank-time.json` (the install and the daily index job time one cold rerank (a fresh worker, because every `recall.py` run starts one) and one warm one, and keep both there; `mem_rerank.py --probe <agent folder> --force` measures again) says the cold one (`cold_seconds`) took under 8.0 seconds on this
+reranked by itself only if the model is installed AND `.index/rerank-time.json` (timed once, in the background of the agent's first session after the install or by the daily index job, at low priority and never on battery: one cold rerank (a fresh worker, because every `recall.py` run starts one) and one warm one; `mem_rerank.py --probe <agent folder> --force` measures again) says the cold one (`cold_seconds`) took under 8.0 seconds on this
 computer; a file without `cold_seconds`, from an older install, counts as no timing yet until the next probe. Anything else, and a plain topic or a name, is not reranked unless you pass `--rerank`. When reranking is off for a
 question, one line a day on stderr says why: `reranking is off on this computer (it took N s)`, `(no timing yet)` or
 `(model not installed)`. `--no-rerank` turns it off for one query.

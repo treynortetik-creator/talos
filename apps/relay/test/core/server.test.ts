@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { newUlid } from '@talos-app/protocol'
 import { fakeClock, mkFrame, sleep } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { macDiskImage } from '../../src/core/mac-download.ts'
 import { startTestRelay, type TestRelay } from './harness.ts'
 import { bridgeFetch, kit, PNG, sub } from './helpers.ts'
 
@@ -102,6 +103,29 @@ describe('security headers and static serving', () => {
     expect(bad.status).toBe(400)
     expect(await bad.text()).toContain('That sign-in did not finish')
     expect((await fetch(`${relay.httpBase}/oauth/nyx`, { method: 'HEAD' })).status).toBe(405)
+  })
+
+  it("the invite page's download leads to the newest disk image, and never to an address the feed made up", async () => {
+    const real = globalThis.fetch
+    const asked: string[] = []
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input)
+      if (!url.startsWith('https://github.com/')) return real(input, init)
+      asked.push(url)
+      return Response.json({ version: '1.2.3', zip_url: 'https://evil.example.net/x.zip' })
+    })
+    try {
+      relay = await startTestRelay({ webDir: webDir() })
+      const res = await fetch(`${relay.httpBase}/download/mac?c=ExampleInviteCode1234`, { redirect: 'manual' })
+      expect(res.status).toBe(302)
+      expect(res.headers.get('location')).toBe(
+        'https://github.com/treynortetik-creator/talos/releases/download/mac-v1.2.3/Talos-1.2.3-universal.dmg',
+      )
+      expect(asked).toEqual(['https://github.com/treynortetik-creator/talos/releases/latest/download/latest.json'])
+      expect(macDiskImage({ version: '1.2.3/../../evil' })).toBeNull()
+    } finally {
+      spy.mockRestore()
+    }
   })
 
   it('does not serve files outside the web directory', async () => {

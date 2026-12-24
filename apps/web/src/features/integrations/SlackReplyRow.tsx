@@ -4,12 +4,14 @@
 import { SHELL_FEATURE_SLACK_BOT_TOKEN } from '@talos-app/protocol'
 import { useId, useState } from 'react'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
+import type { Said } from '../../lib/failure.ts'
 import { useHost } from '../../lib/hostWords.ts'
 import { getShell, shellFeatures } from '../../lib/native/shell.ts'
+import { FailureNote } from '../../ui/FailureNote.tsx'
 import { Switch } from '../../ui/index.ts'
 import { NOT_CONNECTED_LINE, useWriteBlock } from '../settings/offline.ts'
 import { useMacAppHas } from '../thread-sessions/store.ts'
-import { connectionRefusal, friendlyPatchError } from '../threads/manage/useThreadPatch.ts'
+import { patchFailure } from '../threads/manage/useThreadPatch.ts'
 
 export const AUTO_REPLY_LABEL = 'Let my agent reply in Slack without asking'
 export const AUTO_REPLY_LINE =
@@ -31,7 +33,7 @@ export function SlackReplyRow({ connectionId }: { connectionId: string }) {
   const macAppHas = useMacAppHas(SHELL_FEATURE_SLACK_BOT_TOKEN)
   const block = useWriteBlock()
   const [busy, setBusy] = useState(false)
-  const [err, setErr] = useState<string | null>(null)
+  const [err, setErr] = useState<Said | null>(null)
   const id = useId()
   // an older bridge never writes the key, so it gets no row (it would not know the switch either)
   if (reply === undefined) return null
@@ -44,7 +46,7 @@ export function SlackReplyRow({ connectionId }: { connectionId: string }) {
       // a connection is switched off with null (a merge patch deletes the key), never with false
       await client.patchConfig({ slack_auto_reply: { [connectionId]: on ? true : null } })
     } catch (e) {
-      setErr(connectionRefusal(e) ?? friendlyPatchError(e)) // the switch follows the saved config, so it goes back
+      setErr(patchFailure(e)) // the switch follows the saved config, so it goes back
     } finally {
       setBusy(false)
     }
@@ -67,11 +69,7 @@ export function SlackReplyRow({ connectionId }: { connectionId: string }) {
         />
       </div>
       <p className="m-0 text-sm text-text-2">{block === 'link' ? NOT_CONNECTED_LINE : AUTO_REPLY_LINE}</p>
-      {err ? (
-        <p role="alert" className="m-0 text-sm text-danger">
-          {err}
-        </p>
-      ) : null}
+      {err ? <FailureNote said={err} className="m-0 text-sm text-danger" /> : null}
     </div>
   )
 }

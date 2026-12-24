@@ -17,6 +17,7 @@ apps/relay/src/auth
 apps/web/src/lib/deviceKey.ts
 apps/web/src/lib/stepup.ts
 docs/SECURITY.md
+docs/internal/SECURITY-DETAILS.md
 apps/bridge/src/inbound.ts
 apps/bridge/src/history-store.ts
 apps/bridge/src/cards-ledger.ts

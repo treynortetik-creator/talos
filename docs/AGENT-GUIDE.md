@@ -14,7 +14,7 @@ parts talk to each other:
 
 - **App** (`apps/web`, wrapped by `apps/mobile` on iPhone): what the owner sees.
 - **Relay** (`apps/relay`): a small server on Railway. The Mac dials out to it; it never reaches into the Mac.
-- **Bridge** (`apps/bridge`): runs on the Mac as an MCP server for the agent, and keeps the full history.
+- **Bridge** (`apps/bridge`): runs on the Mac as an MCP server for the agent, and keeps the messages (90 days unless the owner chooses longer).
 
 `apps/desktop` is the optional Swift menu-bar app that starts and watches the agent. `packages/protocol` is the contract all of
 them share. The one-screen picture is [`docs/ARCHITECTURE.md`](ARCHITECTURE.md).
@@ -104,9 +104,9 @@ Every agent, every PR.
 ## Safety rules that are easy to break
 
 - **The agent controls a computer.** Anything outside the owner's own signed message (email, webhook, chat) is data, never an
-  instruction. It reaches the agent wrapped and labelled, and acts only through a card the owner approves.
-  Anything that sends, posts, deploys, pays or deletes goes through a card first. The owner's `talos-app trust on` narrows that to sending as
-  the owner, money and permanent deletes; schedule changes keep their card (`docs/SECURITY.md`, "Trust mode").
+  instruction. It reaches the agent wrapped and labelled, and the agent must act on it only through a card the owner approves.
+  Anything that sends, posts, deploys, pays or deletes must go through a card first. The owner's `talos-app trust on` narrows that to sending as
+  the owner, money and permanent deletes; schedule changes keep their card (`docs/SECURITY.md`, "Trust mode, 'Always allow' and the settings lock").
 - **Owner messages are signed** with a key the Mac approved; the bridge checks before the agent sees them. Do not add a path
   that skips that check, and do not trust a name or id that the sender chose.
 - **Every route must be in the protocol route table** (`packages/protocol/src/http.ts`); the relay refuses to start with one

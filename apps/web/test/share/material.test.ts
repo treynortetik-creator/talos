@@ -3,22 +3,8 @@
 // share-target handler. Shared title, text and URL travel in `share_content`; `text` is the typed note only.
 import { OwnerAttachmentRef, ShareContent } from '@talos-app/protocol'
 import { describe, expect, it } from 'vitest'
-import {
-  buildShareFrame,
-  materialFromParams,
-  normalizeMaterial,
-  SHARE_TARGET_PATH,
-} from '../../src/features/share/material.ts'
+import { buildShareFrame, normalizeMaterial, SHARE_TARGET_PATH } from '../../src/features/share/material.ts'
 import { handleShareTarget, memoryPendingStore } from '../../src/features/share/shareTarget.ts'
-
-const q = (s: string) => new URLSearchParams(s)
-
-describe('materialFromParams (bookmarklet, GET share target)', () => {
-  it('reads url, title and text', () => {
-    const m = materialFromParams(q('url=https%3A%2F%2Fexample.com%2Fa&title=A+page&text=hello'))
-    expect(m).toMatchObject({ url: 'https://example.com/a', title: 'A page', text: 'hello', files: [] })
-  })
-})
 
 describe('normalizeMaterial', () => {
   it('canonicalises the url so it fits the signed ShareContent', () => {

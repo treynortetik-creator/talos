@@ -415,12 +415,12 @@ struct WorkerUpdateRestartGuardsTests {
     #expect(r.audits("guard_hook_gone thread=trip").count == 1, "\(r.auditLines)")
     #expect(r.audits("update_restart_queued thread=trip why=guard_hook_gone").count == 1)
     #expect(r.starts.last?.contains("--resume") == true, "resumed, never fresh")
-    #expect(r.wait(5) { notices.value.contains { $0.contains("Thread trip's guard hook can't start (its Bun moved)") } }, "\(notices.value)")
+    #expect(r.wait(5) { notices.value.contains { $0.contains(GuardsRefresh.threadHookGoneLine("trip")) } }, "\(notices.value)")
     // the session's settings (JSON may write `/` as `\/`) name the new bun by its file name, unique to this test
     #expect((try? String(contentsOfFile: r.talosHome + "/workers/trip/settings.json", encoding: .utf8))?.contains((new as NSString).lastPathComponent) == true)
     usleep(1_500_000)
     #expect(r.starts.count == 2, "restarted once")
-    #expect(notices.value.filter { $0.contains("guard hook can't start") }.count == 1)
+    #expect(notices.value.filter { $0.contains(GuardsRefresh.threadHookGoneLine("trip")) }.count == 1)
   }
 
   @Test func whenTheGuardsBunIsGoneTooTheThreadIsToldAboutButNotRestartedIntoTheSameGoneBun() throws {
@@ -437,7 +437,7 @@ struct WorkerUpdateRestartGuardsTests {
     #expect(r.wait(10) { r.liveCount("trip") == 1 }, "\(r.why("trip"))")
     try FileManager.default.removeItem(atPath: old)
     #expect(r.wait(10) { r.audits("guard_hook_gone thread=trip").count == 1 }, "\(r.auditLines)")
-    #expect(r.wait(5) { notices.value.contains { $0.contains("Thread trip's guard hook can't start") } })
+    #expect(r.wait(5) { notices.value.contains { $0.contains(GuardsRefresh.threadHookGoneLine("trip")) } })
     usleep(2_000_000)
     #expect(r.starts.count == 1, "a restart would pin the same gone bun: it waits for Main's refresh")
     #expect(r.audits("guard_hook_gone thread=trip").count == 1, "said once")

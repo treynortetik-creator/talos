@@ -943,6 +943,7 @@
       "nonce",
       "ready",
       "look",
+      "handed",
       "dialog-card.json",
       "dialog-answer.json",
       "main-dialog-answer.json",

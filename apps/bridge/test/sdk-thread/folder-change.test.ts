@@ -12,6 +12,7 @@ import { createSdkRunner } from '../../src/sdk-thread/wiring.ts'
 import { sessionSaved } from '../../src/supervisor/cli.ts'
 import { dedicatedThreads } from '../../src/supervisor/workers-wiring.ts'
 import { writeWake } from '../../src/worker/files.ts'
+import { giveSession } from '../../src/worker-lifecycle/switch.ts'
 
 const flush = async () => {
   for (let i = 0; i < 60; i++) await Promise.resolve()
@@ -34,6 +35,7 @@ function rig() {
   let oldGroup = false
   const refused = new Set<string>()
   const starts: Array<{ cwd: string; id: string; resume: boolean }> = []
+  const posts: string[] = []
   let opts: unknown = { cwd: a }
   let n = 0
   const make = () =>
@@ -67,7 +69,10 @@ function rig() {
           cwd: r.thread.cwd,
         }
       },
-      post: async () => 'sent',
+      post: async (_, text) => {
+        posts.push(text)
+        return 'sent'
+      },
       loginEnv: () => ({ PATH: '/usr/bin', HOME: root }),
       sessionSaved: (cwd, id) => sessionSaved(cwd, id, join(root, '.claude')),
       newSessionId: () => `aaaaaaaa-0000-4000-8000-${String(++n).padStart(12, '0')}`,
@@ -145,6 +150,7 @@ function rig() {
     },
     refused,
     starts,
+    posts,
     message,
     talkedInA,
     set: (o: unknown) => {
@@ -197,6 +203,75 @@ describe('a start in another folder that never ran a turn', () => {
     await flush()
     await x.runner().park('trip', 'owner')
     expect(x.runner().entryOf('trip')).toMatchObject({ session_id: x.starts.at(-1)!.id, previous_ids: [id] })
+  })
+})
+
+describe('a saved conversation that Claude Code deleted (#2178)', () => {
+  const lines = ({ posts }: ReturnType<typeof rig>) =>
+    posts.filter((t) => t.includes('saved conversation for this thread is gone'))
+
+  it('is told once, when the new session is up; a thread that never had a turn stays quiet', async () => {
+    const x = rig()
+    const gone = () => lines(x)
+    await x.runner().notify('trip', 'resume')
+    await x.runner().park('trip', 'owner')
+    await x.talkedInA() // no turn before this one, and no transcript either
+    await x.message()
+    x.sdk.last().finishTurn()
+    await flush()
+    await x.runner().park('trip', 'owner')
+    expect(gone()).toEqual([])
+
+    rmSync(join(x.root, '.claude'), { recursive: true })
+    x.refused.add(x.a)
+    await x.runner().notify('trip', 'resume') // no message: the session comes up idle, so no turn marks it again
+    expect(x.runner().stateOf('trip')).toBe('failed')
+    expect(gone()).toEqual([])
+    x.refused.clear()
+    await x.runner().notify('trip', 'resume')
+    expect(x.starts.at(-1)).toMatchObject({ resume: false })
+    expect(gone()).toHaveLength(1)
+    await x.runner().park('trip', 'owner')
+    const before = x.starts.length
+    await x.restartBridge()
+    await x.message()
+    expect(x.starts).toHaveLength(before + 1)
+    expect(gone()).toHaveLength(1)
+  })
+
+  it('is told for a thread parked before an update, when only its times say it had a turn', async () => {
+    const x = rig()
+    await x.talkedInA()
+    x.edit(({ turn_session: _, ...entry }) => entry)
+    // before the restart, which would mark a transcript that is still there
+    rmSync(join(x.root, '.claude'), { recursive: true })
+    await x.restartBridge()
+    await x.message()
+    expect(lines(x)).toHaveLength(1)
+  })
+
+  it('is told for a conversation handed over from a terminal and deleted before its first turn here', async () => {
+    const x = rig()
+    const id = 'bbbbbbbb-0000-4000-8000-000000000001'
+    const project = join(x.root, '.claude', 'projects', x.a.replace(/[^A-Za-z0-9]/g, '-'))
+    mkdirSync(project, { recursive: true })
+    writeFileSync(join(project, `${id}.jsonl`), '{}\n')
+    giveSession(join(x.root, 'home'), 'trip', id, false, x.a)
+    await x.tick()
+    rmSync(join(x.root, '.claude'), { recursive: true })
+    await x.message()
+    expect(lines(x)).toHaveLength(1)
+  })
+
+  it('says nothing after a turn that saved no transcript', async () => {
+    const x = rig()
+    await x.message()
+    x.sdk.last().finishTurn()
+    await flush()
+    await x.runner().park('trip', 'owner')
+    await x.message()
+    expect(x.starts).toHaveLength(2)
+    expect(lines(x)).toEqual([])
   })
 })
 

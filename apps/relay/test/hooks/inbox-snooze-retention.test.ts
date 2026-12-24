@@ -1,12 +1,12 @@
-// The clean-up that deletes inbox rows after BUFFER_DAYS leaves a snoozed item alone, and a woken one gets those days again.
+// The clean-up keeps an item nobody has opened 30 days and a handled one BUFFER_DAYS, and leaves a snoozed item alone.
 import { afterEach, describe, expect, it } from 'vitest'
 import { resetAuthImplementation } from '../../src/auth/contract.ts'
 import { framesOf, type Loose, type Setup, setup } from './harness.ts'
 
 afterEach(() => resetAuthImplementation())
-
 const H = 3600_000
 const DAY = 24 * H
+const FRAME = { v: 1, type: 'inbox.update', id: '01JBF3WA0H1J2K3M4N5P6Q7R8S', ts: '2026-10-28T15:00:00.000Z' }
 
 async function one(opts: Parameters<typeof setup>[0] = {}) {
   const s = setup(opts)
@@ -21,15 +21,7 @@ async function one(opts: Parameters<typeof setup>[0] = {}) {
 const list = async (s: Setup, state = '') =>
   ((await (await s.api('GET', `/api/inbox?tab=priority${state}`)).json()) as { items: Loose[] }).items
 const states = async (s: Setup) => (await list(s)).map((i) => [i.id, i.state])
-const update = (s: Setup, id: string, over: Loose) =>
-  s.f.bus.injectAppFrame({
-    v: 1,
-    type: 'inbox.update',
-    id: '01JBF3WA0H1J2K3M4N5P6Q7R8S',
-    ts: '2026-10-28T15:00:00.000Z',
-    event_id: id,
-    ...over,
-  })
+const update = (s: Setup, id: string, over: Loose) => s.f.bus.injectAppFrame({ ...FRAME, event_id: id, ...over })
 const snooze = (s: Setup, id: string, ms: number) =>
   update(s, id, { state: 'snoozed', snooze_until: new Date(s.f.clock.now() + ms).toISOString() })
 async function pass(s: Setup, ms: number, step = H) {
@@ -52,12 +44,11 @@ describe('a snoozed inbox item and the 7-day clean-up', () => {
     expect(framesOf(s.f.bus.toAppsLog, 'inbox.update').map((f) => f.state)).toEqual(['snoozed', 'new'])
   })
 
-  it('a woken item stays its 7 days from the wake-up, and then goes', async () => {
+  it('a woken item stays its 30 days from the wake-up, and then goes', async () => {
     const { s, id } = await one()
     await pass(s, 6 * DAY + 20 * H, DAY)
     await snooze(s, id, 10 * H)
-    await pass(s, 10 * H)
-    await pass(s, 7 * DAY, 12 * H)
+    await pass(s, 10 * H + 30 * DAY, 10 * H)
     expect(await states(s)).toEqual([[id, 'new']])
     await pass(s, H)
     expect(await states(s)).toEqual([])
@@ -72,12 +63,21 @@ describe('a snoozed inbox item and the 7-day clean-up', () => {
       await snooze(s, id, 2 * DAY)
       await pass(s, DAY)
       await update(s, id, { state })
-      await pass(s, 6 * DAY, DAY)
+      await pass(s, (state === 'new' ? 29 : 6) * DAY, DAY)
       expect((await list(s, state === 'done' ? '&state=done' : '')).map((i) => [i.id, i.state])).toEqual([[id, state]])
       await pass(s, DAY + H)
       expect(s.count('hooks_events')).toBe(0)
     },
   )
+
+  it('an item nobody opened is kept past 7 days and marked before it goes; opening it keeps it 7 more (#2400)', async () => {
+    const { s, id } = await one()
+    await pass(s, 29 * DAY, DAY)
+    expect((await list(s))[0]).toMatchObject({ id, state: 'new', expires_soon: true })
+    await update(s, id, { state: 'read' })
+    await pass(s, 6 * DAY, DAY)
+    expect(await states(s)).toEqual([[id, 'read']])
+  })
 
   it('a wake-up the apps could not be told about is kept and tried again', async () => {
     const { s, id } = await one()

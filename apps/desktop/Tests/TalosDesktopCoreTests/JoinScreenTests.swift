@@ -25,7 +25,7 @@ struct JoinScreenTests {
     #expect(JoinScreen().fieldLine == nil)
     #expect(!JoinScreen().canJoin)
     let s = entered()
-    #expect(s.fieldLine == "Join relay.example.com?")
+    #expect(s.fieldLine == JoinCopy.confirm && s.fieldHost == "relay.example.com")
     #expect(s.canJoin)
     #expect(entered("hello there").fieldLine == JoinCopy.notALink)
     #expect(!entered("hello there").canJoin)

@@ -6,9 +6,12 @@ import Foundation
 /// enough disk space. 19.18 GB is needed but only 19.16 GB is available." Apple documents no figure for this
 /// (Apple's "Installing the command line tools" page in the Xcode documentation says nothing about space) and the tools themselves
 /// are a few GB installed, so the installer is reserving headroom well above their size; 20 GB (decimal, as macOS counts) clears what it asked.
-/// Unverified beyond that one observation: if Apple's figure is found to be lower, lower this one constant.
+/// On macOS 15 the installer went on to its license with 16.1 GB free (2026-12-11, #1417; the install itself was not seen through), so
+/// before macOS 26 Talos asks for 16. macOS 14 was not measured and follows 15. One observation each: correct the number when a better one is known.
 public enum ToolsSpace {
-  public static let requiredBytes: Int64 = 20_000_000_000
+  public static func required(macOS major: Int) -> Int64 { major >= 26 ? 20_000_000_000 : 16_000_000_000 }
+  /// For the macOS this Mac runs.
+  public static let requiredBytes: Int64 = required(macOS: ProcessInfo.processInfo.operatingSystemVersion.majorVersion)
   /// Opens System Settings at General > Storage.
   public static let storageSettingsURL = "x-apple.systempreferences:com.apple.settings.Storage"
 

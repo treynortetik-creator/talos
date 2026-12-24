@@ -168,6 +168,10 @@ public enum StatusMenuModel {
   /// tell that the sign-in ran out there; on the terminal only when one is needed. Never beside the same button above.
   public static func showsSignIn(onSdk: Bool, signedOut: Bool, fix: Fix?) -> Bool { (onSdk || signedOut) && fix != .signIn }
 
+  /// "Connect this Mac…" stands in the menu whenever a set-up Mac's window is not connected, whatever the status line's button is: the
+  /// window's page sends people to it by name. Never twice; before setup the menu's way on is "Set up Talos…".
+  public static func showsConnect(setupNeeded: Bool, notConnected: Bool, fix: Fix?) -> Bool { !setupNeeded && notConnected && fix != .connectMac }
+
   /// The Your agent card's "Quit Talos and stop my agent": wherever its plain Stop cannot end the agent (a host that keeps it
   /// running, or the background helper running it). Elsewhere the card's Stop does.
   public static func offersQuitAndStop(keepsAgent: Bool, onSdk: Bool) -> Bool { keepsAgent || onSdk }

@@ -134,3 +134,18 @@ describe('a phone whose key is really gone', () => {
     expect(window.location.pathname).toBe('/enroll')
   })
 })
+
+it.each([
+  ['never connected: asks for the link at once', false, 'Paste link', false],
+  ['connected before: the sign-in page, as in any browser', true, 'Sign in', false],
+  ['chats left that could not be removed: the page that says so', false, 'Sign in', true],
+])('signed out, opened from an iPhone Home Screen, %s', async (_, paired, name, uncleared) => {
+  const { setPlatform, webPlatform } = await import('../../src/lib/platform.ts')
+  setPlatform({ ...webPlatform, isIos: () => true, installState: () => 'installed' })
+  vi.stubGlobal('fetch', async () => Response.json({ error: 'unauthorized' }, { status: 401 }))
+  const { show, storage } = await app({ paired })
+  if (uncleared) storage.clear = async () => Promise.reject(new Error('blocked'))
+  show()
+  await screen.findByRole('button', { name }, { timeout: t(10_000) })
+  if (uncleared) await screen.findByText(/could not be removed from this device/)
+})

@@ -30,7 +30,7 @@ it('Main (SDK) still gets the short pause line for a plain 429', () => {
       result: 'Overloaded',
       errors: [],
     } as never),
-  ).toContain('in a minute')
+  ).toContain('Wait a minute')
 })
 
 const NOW = 1_000_000_000

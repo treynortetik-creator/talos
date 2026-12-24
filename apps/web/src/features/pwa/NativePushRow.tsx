@@ -17,12 +17,12 @@ import {
 } from './nativePush.ts'
 import { sendNativeTest } from './push.ts'
 
+const OLD_COPY =
+  "This copy of the Talos app can't get notifications. Install the newest one from the place you got it, then come back here."
 const SETUP: Record<'build' | 'capability' | 'server', string> = {
-  build:
-    "This copy of the Talos app was built without push, so it can't receive notifications. Install the current Talos build from TestFlight or the App Store, then come back here.",
-  capability:
-    "This copy of the Talos app was built without the push capability, so it can't receive notifications. Install the current Talos build from TestFlight or the App Store, then come back here.",
-  server: "Your Talos server doesn't have an Apple push key yet. Add the key, then come back here.",
+  build: OLD_COPY,
+  capability: OLD_COPY,
+  server: "Notifications aren't ready on your Talos server. Tell the person who helps you with Talos.",
 }
 
 export function statusText(v: NativePushView): string {
@@ -97,7 +97,7 @@ export function NativePushRow({
       {view.kind === 'on' && rich !== null && (
         <p className="m-0 text-sm text-text-2" data-testid="native-push-text">
           {rich
-            ? 'Replies and cards show their words on this phone, with Reply and Approve buttons for simple ones. Apple only gets a fixed phrase; the words travel sealed and only this phone can open them. Your Talos server can still read them.'
+            ? "Notifications show the message itself. Simple ones have Reply and Approve buttons. Apple can't read them. Your Talos server can."
             : 'Notifications show a fixed phrase. Message text and the Reply and Approve buttons are off for this phone.'}
         </p>
       )}

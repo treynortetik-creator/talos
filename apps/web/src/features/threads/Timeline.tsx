@@ -1,8 +1,8 @@
-import type { AttachmentRefT, CardT, InboxItemT, MessageT } from '@talos-app/protocol'
-import { cardExpiryMs, ownValue } from '@talos-app/protocol'
+import type { AttachmentRefT, CardT, InboxItemT } from '@talos-app/protocol'
+import { ownValue } from '@talos-app/protocol'
 import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { TalosClientError, useTalos, useTalosClient, useTalosShallow } from '../../lib/client.ts'
+import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
 import { dayLabel } from '../../lib/format.ts'
 import { editingInside } from '../../lib/keyboardViewport.ts'
 import { heldShift, passPlaces, restartWaits, sweepPlaces } from '../../lib/pressArm.ts'
@@ -10,8 +10,6 @@ import { getTextSize, TEXT_SIZE_PERCENT } from '../../lib/theme.ts'
 import { RowErrorBoundary, rowRevision } from '../../ui/ErrorBoundary.tsx'
 import { Button } from '../../ui/index.ts'
 import { ScrollRegion } from '../../ui/ScrollRegion.tsx'
-import { placedAt } from '../cards/logic.ts'
-import { useRelayNow } from '../cards/util.ts'
 import { type FindRequest, type OlderPage, ThreadFind } from '../find/ThreadFind.tsx'
 import { type ReadingPlace, useReadingPlace } from '../find/useReadingPlace.ts'
 import { isCovered, whenUncovered } from '../look/idle/cover.ts'
@@ -39,54 +37,24 @@ import {
 import { useBrowserMoves } from './landing.ts'
 import { takeLanded } from './liveReply.ts'
 import { MessageView, TimelineCard } from './MessageView.tsx'
-import { collapseNoticeBursts } from './noticeBursts.ts'
 import { outlineTurns } from './outlineTurns.ts'
 import { clearOwnerScroll, markOwnerScroll, ownerMayScroll, watchOwnerScroll } from './ownerScroll.ts'
 import { QuoteSelection } from './QuoteSelection.tsx'
 import { useRewind } from './RewindDialog.tsx'
 import { dropLine, keepLine, lineWaits, noteLine } from './readerLine.ts'
+import { ReadAlongProvider, useThreadReading } from './readMark.ts'
 import { TurnOutline } from './TurnOutline.tsx'
-import { isAhead, oldestStoredKey, orderTimelineRows, type Row, rewoundMessages } from './timelineRows.ts'
+import { oldestStoredKey, rewoundMessages } from './timelineRows.ts'
 import { useImageViewer } from './useImageViewer.ts'
 import { useReplySound } from './useReplySound.ts'
 import { useAgentName, useThreadName } from './useThreads.ts'
-import { answeredCards, answeredLast, showNext, useWaitingKey } from './waitingCards.ts'
-import { useWaitingEditStore } from './waitingEditStore.ts'
+import { asSeen, useTimelineRows } from './useTimelineRows.ts'
+import { answeredCards, answeredLast, showNext } from './waitingCards.ts'
 import { backToPlace, type Places, placesInView } from './windowCut.ts'
 
-const EMPTY: MessageT[] = []
 // What a row that shows no card, or no inbox item, is handed: the same empty list every time, so memo() sees no change.
 const NO_CARDS: CardT[] = []
 const NO_INBOX: InboxItemT[] = []
-
-type TimelineRows = { rows: Row[]; messages: MessageT[]; cards: CardT[]; waiting: string }
-/** The thread's rows: its messages plus its cards, ordered by `orderTimelineRows`; `waiting`: waitingCards.ts. */
-export function useTimelineRows(threadId: string): TimelineRows {
-  const messages = useTalos((s) => ownValue(s.messages, threadId)) ?? EMPTY
-  // Shallow-equal: a card changing in another thread leaves this thread's list as it was, so this timeline stays put.
-  const cards = useTalosShallow((s) => s.cards.filter((c) => c.thread_id === threadId))
-  // A pending card passes its expiry with no frame to say so: the signature changes when one does, so the rows re-sort.
-  const now = useRelayNow() // a card's expiry is on the relay's clock
-  const lapsed = cards.map((c) => (c.state === 'pending' && cardExpiryMs(c) <= now ? 1 : 0)).join('')
-  // `now` stands still while the window is hidden, so a reply that lands meanwhile looks ahead of it until the next tick.
-  // The count drops when `now` passes such a row, and the day headings are worked out again.
-  const ahead = useMemo(
-    () =>
-      messages.filter((m) => isAhead(Date.parse(m.created_at), now)).length +
-      cards.filter((c) => isAhead(Date.parse(placedAt(c)), now)).length,
-    [messages, cards, now],
-  )
-  const inStrip = useWaitingEditStore((s) => ownValue(s.inStrip, threadId)) // they wait above the message box instead
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `lapsed` and `ahead` stand for `now`, which would re-sort every tick
-  const rows = useMemo(
-    () =>
-      collapseNoticeBursts(
-        orderTimelineRows(messages, cards, now).filter((r) => !inStrip?.includes(r.message?.id ?? '')),
-      ),
-    [messages, cards, lapsed, ahead, inStrip],
-  )
-  return { rows, messages, cards, waiting: useWaitingKey(rows, cards, now) }
-}
 
 // scrollTop can have fractional pixels while the heights are rounded.
 const atBottom = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight <= 1
@@ -280,15 +248,16 @@ export function Timeline({
   const autoPages = useRef(0)
   const pageCap = Math.min(10, Math.ceil(opened.unread / SHORT_THREAD_ROWS) + 1)
   const paging = hasMore && marker.needMore && autoPages.current < pageCap
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `away` ends when a held view reaches the end, and then it is read
   useEffect(() => {
     const mark = () => {
       if (document.hidden) return
       // The idle scene hides this thread: what arrives behind it is not read until it is uncovered and painted (see below)
       if (isCovered(threadId)) return
-      // Nothing on screen yet while the Mac may hold unread messages: they have not been seen, so they stay unread. This
-      // sits here, not around the first call, so a tab switch cannot clear them either.
+      // Not seen, so still unread: what the Mac may hold while nothing is on screen yet, and what came in below a held view
+      // (`held`). This sits here, not around the first call, so a tab switch cannot clear them either.
       const shown = lastSeq > 0 || messages.length > 0 || !hasMore
-      if (!shown || paging) return
+      if (!shown || paging || held.current) return
       // The count includes replies on catch-up pages still to come: a mark now would clear them unseen. This runs again
       // when the last page is in. The store is asked too: a tab switch can come before this render has caught up with it.
       if (catchingUp || client.store.getState().catchingUp) return
@@ -302,7 +271,7 @@ export function Timeline({
       document.removeEventListener('visibilitychange', mark)
       offUncovered()
     }
-  }, [client, threadId, lastSeq, inboxSeq, hasMore, messages.length, paging, catchingUp])
+  }, [client, threadId, lastSeq, inboxSeq, hasMore, messages.length, paging, catchingUp, away])
 
   // Older rows were prepended: keep the owner on the message they were reading, not at the top of the new page.
   // A decided card older than the loaded window can be the first row and stay it through a prepend, so the first stored
@@ -338,12 +307,15 @@ export function Timeline({
     [noteEnd],
   )
 
+  // The one who may take the thread from its end besides the owner: the paragraph being read aloud. It gives it back (readMark.ts).
+  const finger = useRef(false)
+  const held = useRef(false)
+  const reading = useThreadReading({ scrollRef, stick, leftEnd, held, finger, findOpen, pinToBottom })
+
   // Following new content must not move an answer button the owner has in view, and nothing moves under a finger that is
   // down: such a button is kept where it is (content growing above it scrolls along) and Jump offers what came below.
   // Not in a thread the owner has not touched since opening it, however late it grows, nor behind another window: the end wins.
   // A button that moves then takes no press until it has been still again (pressArm.ts), and that press is a touch: it is held.
-  const finger = useRef(false)
-  const held = useRef(false)
   const untouched = useRef(true)
   const landsOnEnd = useCallback((el: HTMLDivElement): boolean => {
     if (held.current || leftEnd.current || findOpen.current) return false
@@ -450,6 +422,11 @@ export function Timeline({
     return () => document.removeEventListener('visibilitychange', again)
   }, [connection, readySeq, scrollRef])
 
+  // A new reply wins over an old one being read, before anything below asks whether the thread is at its end.
+  useLayoutEffect(() => {
+    if (newArrivals(seen.current, asSeen(rows)) > 0) reading.arrived()
+  }, [rows, reading])
+
   // buttons wait for this run's first `ready`: a cached snapshot can hold a question already answered elsewhere
   const choicesIds = shownChoicesIds(messages, readySeq !== undefined && connection === 'online')
   const question = choicesIds.at(-1)
@@ -527,6 +504,7 @@ export function Timeline({
       if (readingPlace.current) readingPlace.current = 'end'
       fold.fold() // drawn before the next frame; the size check then takes the view to the new end
       pinToBottom(el)
+      untouched.current = true // the reply is followed too, also with another question's buttons in view
     } else follow(el)
   }, [rows.length, scrollRef, pinToBottom, follow])
 
@@ -542,18 +520,15 @@ export function Timeline({
     else pinToBottom(el)
   }, [cut])
 
-  // Rows that arrive while the owner is scrolled away are counted on the jump button.
+  // Rows that arrive while the owner is scrolled away, or the view is held, are counted on the jump button.
   useLayoutEffect(() => {
-    const view = rows.map((r) => ({ key: r.key, author: r.message?.author, seq: r.message?.seq, at: Date.parse(r.at) }))
-    if (!stick.current) {
-      const n = newArrivals(seen.current, view)
-      if (n > 0) setFresh((c) => c + n)
-    }
+    const view = asSeen(rows)
+    const n = !stick.current || held.current ? newArrivals(seen.current, view) : 0
+    if (n > 0) setFresh((c) => c + n)
     seen.current = seenOf(view)
   }, [rows])
 
-  // The viewport changes with the keyboard. The content also changes size without a DOM mutation
-  // (images decoding, fonts loading, cards and code blocks settling). Observe both before the first paint.
+  // The keyboard resizes the view; images, fonts, cards and code the content. Observe both before the first paint.
   const expandedAt = useRef(0)
   useLayoutEffect(() => {
     const el = scrollRef.current
@@ -597,7 +572,7 @@ export function Timeline({
       if (leftEnd.current) {
         if (stayOnLine(el)) return
         // The thread can fit again after a resize without firing a scroll event.
-        if (atBottom(el)) pinToBottom(el)
+        if (atBottom(el) && !reading.gliding()) pinToBottom(el)
         return
       }
       // Leave an expanded row where the owner opened it.
@@ -615,7 +590,7 @@ export function Timeline({
     ro.observe(el)
     ro.observe(body)
     return () => ro.disconnect()
-  }, [scrollRef, pinToBottom, follow, stayOnLine])
+  }, [scrollRef, pinToBottom, follow, stayOnLine, reading])
 
   // A new open restarts history paging. The unread line marks a row without moving the viewport.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the open starts over with `generation`
@@ -677,6 +652,9 @@ export function Timeline({
     const moved = lastTop.current - el.scrollTop
     if (moved >= 0 && leftEnd.current && atBottom(el) && lineWaits()) return // cut off by the browser (readerLine.ts)
     if (moved !== 0) dropLine()
+    const belongsAtEnd = endBox.current !== null && !leftEnd.current && !findOpen.current && !finger.current
+    if (moved !== 0 && !atBottom(el) && belongsAtEnd && !editingInside(el) && reading.glideRunsOn())
+      return pinToBottom(el)
     const settling =
       moved > 0 &&
       !atBottom(el) &&
@@ -690,7 +668,8 @@ export function Timeline({
       !editingInside(el) &&
       (movedByLayout(endBox.current, el) || browserMoves.explain(el, moved, untouched.current))
     if (settling) return follow(el)
-    if (el.scrollTop !== lastTop.current && !atBottom(el)) movedOn.current = true
+    const byReading = reading.moved(el, lastTop.current, (px) => browserMoves.explain(el, px, true))
+    if (el.scrollTop !== lastTop.current && !atBottom(el) && !byReading) movedOn.current = true
     if (atBottom(el)) leftEnd.current = false
     else if (el.scrollTop < lastTop.current || (held.current && el.scrollTop > lastTop.current)) {
       leftEnd.current = true
@@ -736,7 +715,15 @@ export function Timeline({
 
   // Where the owner was reading when the find bar opened (find/useReadingPlace.ts).
   const readingPlace = useRef<ReadingPlace>(null)
-  useReadingPlace(readingPlace, find !== undefined, { scrollRef, stick, leftEnd, untouched, pinToBottom, settleAt })
+  useReadingPlace(readingPlace, find !== undefined, {
+    scrollRef,
+    stick,
+    leftEnd,
+    untouched,
+    awayForIt: reading.awayForIt,
+    pinToBottom,
+    settleAt,
+  })
 
   const jump = (e: React.MouseEvent<HTMLButtonElement>) => {
     const el = scrollRef.current
@@ -853,7 +840,7 @@ export function Timeline({
   // useful: the server may still hold earlier messages of its own.
   const olderNeedsMac = older === 'mac_offline' && !macOnline
   let prevDay = ''
-  return (
+  const thread = (
     <VoiceOrderContext.Provider value={order}>
       <div className={`relative flex min-h-0 flex-col ${bare ? 'max-h-[45%] flex-none' : 'flex-1'}`}>
         <TurnOutline
@@ -997,4 +984,5 @@ export function Timeline({
       <ImageViewer att={viewer} onClose={closeViewer} />
     </VoiceOrderContext.Provider>
   )
+  return <ReadAlongProvider value={reading.messages}>{thread}</ReadAlongProvider>
 }

@@ -76,6 +76,9 @@ struct RecoveryState {
   var restartCheck = RestartCheckState()
   /// How often Main's start lines go out (row 12) and the one post in flight: their own gate, apart from the request lines'.
   var startLines = MainRestartCheck.PhoneLines()
+  /// The newest line that says Main is not up, until it has gone out (`postStopLine`), and its number (a late answer for an older one is not heard).
+  var stopLine: StopLine?
+  var stopLineRun = 0
 }
 
 /// The Mac half of "Restart agent" on the phone, and the one automatic restore. The decisions are
@@ -333,7 +336,8 @@ extension Supervisor {
   func postCrashLoopOnce() {
     guard !recovery.crashLoopPosted else { return }
     recovery.crashLoopPosted = true
-    postToPhone { CrashPost.text(agentName: $0, at: CrashPost.clockTime(Date())) }
+    let at = CrashPost.clockTime(Date())  // a later try still names this time
+    postStopLine { CrashPost.text(agentName: $0, at: at) }
   }
 
   /// `talos-app post <default thread> <text>` (headless). `text` is built from the agent's name. Used by the crash-loop post too.
@@ -345,7 +349,8 @@ extension Supervisor {
   @discardableResult
   /// `done` runs on the queue once the post has finished, whichever way (also at once when nothing was started).
   /// `result` says how the post came out (`.failed` also when nothing could be started); a caller that must send until it has gone out uses it.
-  func postToPhone(asMac: Bool = true, _ text: (String?) -> String, done: (@Sendable () -> Void)? = nil, result: (@Sendable (PostOutcome) -> Void)? = nil) -> Bool {
+  /// `settled` hears the same once the Mac's own row has answered too, where `result` only knows that one was started.
+  func postToPhone(asMac: Bool = true, _ text: (String?) -> String, done: (@Sendable () -> Void)? = nil, result: (@Sendable (PostOutcome) -> Void)? = nil, settled: (@Sendable (PostOutcome) -> Void)? = nil) -> Bool {
     let env = launchEnv().merging(["TALOS_APP_HOME": talosAppHome]) { _, b in b }  // the installer's wrapper may pin another home
     let found = resolveTalosApp(env: env)
     let app = CrashPost.readAppConfig(probe.readFile(talosAppHome + "/config.json"))
@@ -356,10 +361,12 @@ extension Supervisor {
       defer { done?() }
       guard let macLine else {
         result?(.failed)
+        settled?(.failed)
         return false
       }
-      let started = postSystemRow(macLine, thread: config.notifyThread ?? app.defaultThread, env: env)
+      let started = postSystemRow(macLine, thread: config.notifyThread ?? app.defaultThread, env: env, answered: settled)
       result?(started ? .unknown : .failed)  // the Mac's own row is on its way: said, but not known to have arrived
+      if !started { settled?(.failed) }
       return started
     }
     let text = line
@@ -372,9 +379,14 @@ extension Supervisor {
         me.value?.audit("post", ["ok": outcome == .sent ? "1" : "0"])
         // refused (a config.json the CLI can't load, say): the Mac's own row; a timeout may have been sent, so never twice
         var said = outcome
-        if outcome == .failed, let macLine, me.value?.postSystemRow(macLine, thread: thread, env: env) == true { said = .unknown }
+        var rowStarted = false
+        if outcome == .failed, let macLine, me.value?.postSystemRow(macLine, thread: thread, env: env, answered: settled) == true {
+          said = .unknown
+          rowStarted = true
+        }
         result?(said)
         done?()
+        if !rowStarted { settled?(said) }
       }
     }
     return true

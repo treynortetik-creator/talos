@@ -50,8 +50,10 @@ enum TrustWords {
         }
     }
 
+    /// Removing a Mac here tells that Mac nothing.
+    static let stillNotifies = "That Mac may still send this phone notifications until you remove the phone on that Mac."
     static let removeTitle = "Remove this Talos server?"
-    static let removeMessage = "You'll need to pair this phone again."
+    static let removeMessage = "You'll need to pair this phone again. " + stillNotifies
 
     static let failTitle = "This is not your Mac"
     static func failBody(host: String) -> String {
@@ -67,7 +69,8 @@ enum TrustWords {
 
     static func repinTitle(host: String) -> String { "Your Mac's key changed" }
     static func repinMessage(host: String) -> String {
-        "The Mac behind \(host) is now using a new key. If you ran talos-app rotate, continue. If you did not, remove this Talos server."
+        "The Mac behind \(host) now uses a new security key. If you changed it yourself, continue. "
+            + "If you didn't, or you're not sure, remove this Talos server."
     }
 }
 
@@ -84,18 +87,29 @@ private func makeButton(_ title: String, id: String, primary: Bool, _ action: @e
     return b
 }
 
+/// "Switch Mac" on the banner and the full screen, which are dark in light mode too: light words, or they can't be read.
+private func makeSwitchMac(_ action: @escaping () -> Void) -> UIButton {
+    let b = makeButton("Switch Mac", id: "trust.switch", primary: false, action)
+    b.overrideUserInterfaceStyle = .dark
+    return b
+}
+
 /// Over the top of the read-only page: what is off, with Retry and Details. Details shows the reason, the server address, when the Mac
-/// was last confirmed, and "Remove this Talos server", so Remove cannot be hit by accident. Native, so the page cannot touch it.
+/// was last confirmed, "Switch Mac" and "Remove this Talos server", so Remove cannot be hit by accident. Native, so the page cannot touch it.
 final class TrustBannerView: UIView {
     let message = UILabel()
     let detailsLabel = UILabel()
     private(set) var retry: UIButton!
     private(set) var details: UIButton!
+    private(set) var switchMac: UIButton!
     private(set) var remove: UIButton!
     private(set) var detailsShown = false
+    /// "Switch Mac" is only offered with more than one Mac on the phone.
+    private let severalMacs: Bool
 
     /// `onRemove` only reports the tap: the one who owns the banner asks the owner first.
-    init(onRetry: @escaping () -> Void, onRemove: @escaping () -> Void) {
+    init(onRetry: @escaping () -> Void, onSwitch: @escaping () -> Void, onRemove: @escaping () -> Void, severalMacs: Bool = true) {
+        self.severalMacs = severalMacs
         super.init(frame: .zero)
         backgroundColor = UIColor(red: 0x4A / 255, green: 0x2A / 255, blue: 0x12 / 255, alpha: 1)
         accessibilityIdentifier = "trust.banner"
@@ -118,6 +132,8 @@ final class TrustBannerView: UIView {
         details.accessibilityLabel = "Details"
         details.accessibilityHint = "Shows why and when your Mac last answered."
         details.accessibilityValue = "Hidden"
+        switchMac = makeSwitchMac(onSwitch)
+        switchMac.isHidden = true
         remove = makeButton("Remove this Talos server", id: "trust.remove", primary: false, onRemove)
         remove.role = .destructive
         remove.configuration?.baseForegroundColor = .systemRed
@@ -128,7 +144,7 @@ final class TrustBannerView: UIView {
         buttons.axis = .horizontal
         buttons.spacing = 12
         buttons.distribution = .fillEqually
-        let stack = UIStackView(arrangedSubviews: [message, buttons, detailsLabel, remove])
+        let stack = UIStackView(arrangedSubviews: [message, buttons, detailsLabel, switchMac, remove])
         stack.axis = .vertical
         stack.spacing = 8
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -150,6 +166,7 @@ final class TrustBannerView: UIView {
     private func toggleDetails() {
         detailsShown.toggle()
         detailsLabel.isHidden = !detailsShown
+        switchMac.isHidden = !detailsShown || !severalMacs
         remove.isHidden = !detailsShown
         details.accessibilityValue = detailsShown ? "Shown" : "Hidden"
         setNeedsLayout()
@@ -157,10 +174,59 @@ final class TrustBannerView: UIView {
     }
 }
 
+/// "Switch Mac" in a strip of its own at the top, for a page that shows no way to the list of Macs itself (sign-in, setup, the offline
+/// page, a page older than the list). The strip has its own room (`height` is added to the page's top safe area), so it lies on nothing.
+/// It ends where the phone's own safe area begins: the clock stays as it was.
+final class MacBarView: UIView {
+    private(set) var button: UIButton!
+
+    init(onSwitch: @escaping () -> Void) {
+        super.init(frame: .zero)
+        backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? brand : UIColor(red: 0xFA / 255, green: 0xF3 / 255, blue: 0xE6 / 255, alpha: 1) }
+        accessibilityIdentifier = "macs.bar"
+        // Very large text would take the screen from the page under it.
+        maximumContentSizeCategory = .accessibilityMedium
+        button = makeButton("Switch Mac", id: "macs.bar.switch", primary: false, onSwitch)
+        button.accessibilityHint = "Shows the Macs on this phone."
+        button.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(button)
+        NSLayoutConstraint.activate([
+            button.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: 16),
+            button.centerYAnchor.constraint(equalTo: centerYAnchor),
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not built from a storyboard") }
+
+    /// The button at the text size it has now, with 4 points above and below.
+    var height: CGFloat { max(44, button.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).height).rounded(.up) + 8 }
+}
+
 /// The question before a Talos server is removed from the banner.
 enum RemoveConfirm {
     static func alert(onRemove: @escaping () -> Void) -> UIAlertController {
-        let alert = UIAlertController(title: TrustWords.removeTitle, message: TrustWords.removeMessage, preferredStyle: .alert)
+        alert(title: TrustWords.removeTitle, message: TrustWords.removeMessage, onRemove: onRemove)
+    }
+
+    /// The same question about one Mac picked in the list.
+    static func alert(mac label: String, onRemove: @escaping () -> Void) -> UIAlertController {
+        alert(
+            title: "Remove \(label)?",
+            message: "Unsent messages to it are lost. To stop its notifications, also remove this phone on that Mac.",
+            onRemove: onRemove)
+    }
+
+    static func failed() -> UIAlertController {
+        let alert = UIAlertController(
+            title: "Couldn't remove this Talos server", message: "Talos could not change this phone's list of Talos servers. Nothing was removed.", preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default))
+        return alert
+    }
+
+    private static func alert(title: String, message: String, onRemove: @escaping () -> Void) -> UIAlertController {
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
         alert.view.accessibilityIdentifier = "trust.remove.confirm"
         alert.addAction(UIAlertAction(title: "Remove", style: .destructive) { _ in onRemove() })
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
@@ -168,13 +234,13 @@ enum RemoveConfirm {
     }
 }
 
-/// The full-screen native screen for `.failed` and `.hardBlock`: it loads no page. A fail offers only "Remove this Talos server and pair again";
-/// a hard block also offers Retry.
+/// The full-screen native screen for `.failed` and `.hardBlock`: it loads no page. A fail offers "Switch Mac" and "Remove this Talos
+/// server and pair again"; a hard block also offers Retry.
 final class TrustBlockView: UIView {
     let titleLabel = UILabel()
     let body = UILabel()
 
-    init(title: String, text: String, onRetry: (() -> Void)?, onRemove: @escaping () -> Void) {
+    init(title: String, text: String, onRetry: (() -> Void)?, onSwitch: @escaping () -> Void, onRemove: @escaping () -> Void, severalMacs: Bool = true) {
         super.init(frame: .zero)
         backgroundColor = brand
         accessibilityIdentifier = onRetry == nil ? "trust.fail" : "trust.block"
@@ -192,6 +258,7 @@ final class TrustBlockView: UIView {
         body.textAlignment = .center
         var views: [UIView] = [titleLabel, body]
         if let onRetry { views.append(makeButton("Retry", id: "trust.retry", primary: true, onRetry)) }
+        if severalMacs { views.append(makeSwitchMac(onSwitch)) }
         views.append(makeButton("Remove this Talos server and pair again", id: "trust.remove", primary: onRetry == nil, onRemove))
         let stack = UIStackView(arrangedSubviews: views)
         stack.axis = .vertical

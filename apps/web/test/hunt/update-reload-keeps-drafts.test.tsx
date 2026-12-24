@@ -163,10 +163,10 @@ describe('Settings > Agent edits kept after leaving Settings', () => {
 describe("a thread's Overview edits while another of its tabs is open", () => {
   type User = ReturnType<typeof typist>
   const go = (user: User, name: string) => user.click(screen.getByRole('tab', { name }))
-  const box = () => screen.getByRole('textbox', { name: 'AGENTS.md' })
+  const box = () => screen.getByRole('textbox', { name: 'Instructions' })
   const openFile = async (user: User) => {
     await user.click(screen.getByRole('button', { name: INSTRUCTIONS_TEXT.edit }))
-    await screen.findByRole('textbox', { name: 'AGENTS.md' })
+    await screen.findByRole('textbox', { name: 'Instructions' })
   }
   /** The page on `tab`, with a file on the Mac written with CRLF: opening it is not an edit. */
   const overview = (tab = 'instructions') => {

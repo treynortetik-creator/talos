@@ -214,7 +214,7 @@ describe('work for a thread the Mac flagged as deaf falls back now, not at its c
     meta: { message_id: id, thread_id: 'trip', kind: 'schedule_run', trust: 'owner', schedule_id: 'report' } as never,
   })
 
-  test('a flagged thread: a scheduled run goes to Main at once and an owner message waits a minute (thread-offer-hold.test.ts) before it is parked', async () => {
+  test('a flagged thread: a scheduled run goes to Main at once and an owner message waits a minute (thread-offer.test.ts) before it is parked', async () => {
     const hh = await hub()
     liveWorker(hh)
     flag(hh, NEEDS_YOU_UNTYPEABLE)
@@ -235,7 +235,7 @@ describe('work for a thread the Mac flagged as deaf falls back now, not at its c
       await r.route(run('r1'))
       expect(got.map((n) => n.meta.message_id)).toEqual(['r1']) // Main has the run now
       await r.route(owner('m1'))
-      // held for a minute first (the flag often clears by itself), then parked with the screen named as the cause (thread-offer-hold.test.ts)
+      // held for a minute first (the flag often clears by itself), then parked with the screen named as the cause (thread-offer.test.ts)
       expect(store.offer('m1')).toBeUndefined()
       expect(store.route('m1')?.deadline_at).toBe((store.route('m1')?.woke_at ?? 0) + 60_000)
       expect(got).toHaveLength(1) // the message is not given to Main by itself

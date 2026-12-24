@@ -4,14 +4,15 @@
 import type { ScheduleT } from '@talos-app/protocol'
 import { useState } from 'react'
 import { useTalos, useTalosClient } from '../../../lib/client.ts'
+import type { Said } from '../../../lib/failure.ts'
 import { cn } from '../../../ui/cn.ts'
 import { Switch } from '../../../ui/index.ts'
 import { Link } from '../../../ui/link.tsx'
 import { onHold } from '../logic.ts'
-import { CAPS, refusalWords, TONE, useSchedTime } from '../shared.tsx'
+import { CAPS, refusal, TONE, useSchedTime } from '../shared.tsx'
 import { heartbeatView, rowOutcome } from './logic.ts'
 
-function HeartbeatRow({ s, onNotice }: { s: ScheduleT; onNotice: (t: string) => void }) {
+function HeartbeatRow({ s, onNotice }: { s: ScheduleT; onNotice: (t: Said) => void }) {
   const client = useTalosClient()
   const snap = useTalos((st) => st.schedules.snapshot)
   const t = useSchedTime(snap?.health ?? null)
@@ -41,7 +42,7 @@ function HeartbeatRow({ s, onNotice }: { s: ScheduleT; onNotice: (t: string) => 
     try {
       await client.schedules.controlSchedule(s.paused ? 'resume' : 'pause', s.id)
     } catch (e) {
-      onNotice(refusalWords(e))
+      onNotice(refusal(e))
     } finally {
       setBusy(false)
     }
@@ -80,7 +81,7 @@ function HeartbeatRow({ s, onNotice }: { s: ScheduleT; onNotice: (t: string) => 
   )
 }
 
-export function HeartbeatSection({ rows, onNotice }: { rows: ScheduleT[]; onNotice: (t: string) => void }) {
+export function HeartbeatSection({ rows, onNotice }: { rows: ScheduleT[]; onNotice: (t: Said) => void }) {
   if (rows.length === 0) return null
   return (
     <section data-group="heartbeat" aria-labelledby="sg-heartbeat">

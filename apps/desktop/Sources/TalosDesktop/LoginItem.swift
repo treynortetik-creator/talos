@@ -58,11 +58,18 @@ final class LoginItemController: ObservableObject {
       switch m.turnOn() {
       case .registered: message = "Talos will start when you log in."
       case .needsApproval(let s): message = s
-      case .fellBackToLaunchAgent: message = "Talos will start when you log in (through a LaunchAgent)."
-      case .failed(let e): message = "Couldn't turn it on: \(e)"
+      case .fellBackToLaunchAgent: message = "Talos will start when you log in."
+      case .failed(let e):
+        PlainFailure.log("login item on", "\(e)")
+        message = "That didn\u{2019}t work. Try again, or add Talos in System Settings under Login Items. \(PlainFailure.whereLine)"
       }
     } else {
-      if case .failed(let e)? = m.turnOff() { message = "Couldn't turn it off: \(e)" } else { message = "" }
+      if case .failed(let e)? = m.turnOff() {
+        PlainFailure.log("login item off", "\(e)")
+        message = "That didn\u{2019}t work. Try again, or remove Talos in System Settings under Login Items. \(PlainFailure.whereLine)"
+      } else {
+        message = ""
+      }
     }
     refresh()
   }

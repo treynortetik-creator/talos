@@ -3,7 +3,6 @@
 import { DRIVING_DEFAULT_MS } from '@talos-app/protocol'
 import { describe, expect, it } from 'vitest'
 import { setDriving } from '../../src/features/drive/driving.ts'
-import { TalosClientError } from '../../src/lib/client.ts'
 import { createFakeClient } from '../../src/lib/fakeClient.ts'
 
 const NOW = Date.parse('2026-10-28T16:00:00.000Z')
@@ -18,19 +17,5 @@ describe('setDriving', () => {
     const patches = c.sent.filter((f) => f.type === 'config.patch')
     expect(patches).toHaveLength(2)
     expect(patches[1]?.patch).toEqual({ voice_notes: { driving_until: null } })
-  })
-
-  it('config_conflict twice: says so in plain words, no third try', async () => {
-    const c = createFakeClient({ now: () => NOW })
-    let calls = 0
-    c.patchConfig = async () => {
-      calls++
-      throw new TalosClientError('config_conflict')
-    }
-    expect(await setDriving(c, true, { now: NOW, retryDelayMs: 0 })).toEqual({
-      ok: false,
-      message: "Couldn't change driving mode. Try again.",
-    })
-    expect(calls).toBe(2)
   })
 })

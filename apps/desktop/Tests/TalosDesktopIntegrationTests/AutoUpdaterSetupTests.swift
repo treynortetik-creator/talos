@@ -101,7 +101,7 @@ struct AutoUpdaterSetupTests {
     #expect(r.healthAsked.get().isEmpty, "no Main proof is waited for")
     #expect(Set(r.mainRestarts.get()) == [r.b], "a running bridge is still restarted onto the release (a no-op when none runs): \(r.mainRestarts.get())")
     next.tick()
-    #expect(r.posts.get().contains(AutoUpdate.updatedLine("1.5.0")), "\(r.posts.get())")
+    #expect(r.posts.get().contains(AutoUpdate.updatedLine("1.5.0", restarted: false)), "\(r.posts.get())")
   }
 
   @Test func ifMainIsUpTheNormalProofApplies() throws {
@@ -257,7 +257,7 @@ struct AutoUpdaterSetupTests {
     #expect(r.healthAsked.get().isEmpty && r.audit().contains("auto_update healthy version=1.5.0"), "\(r.audit())")
     #expect(r.head() == r.b && !r.log().contains("--rollback"))
     next.tick()
-    #expect(r.posts.get().contains(AutoUpdate.updatedLine("1.5.0")))
+    #expect(r.posts.get().contains(AutoUpdate.updatedLine("1.5.0", restarted: false)))
   }
 
   // MARK: the record

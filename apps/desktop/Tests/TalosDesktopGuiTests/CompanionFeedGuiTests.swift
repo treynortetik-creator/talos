@@ -101,9 +101,15 @@ struct CompanionFeedGuiTests {
 
   func loadRealPage(_ r: Rig) async throws {
     let js = try Self.harness.get()
-    r.wv.loadHTMLString("<html><body></body></html>", baseURL: Self.base)
-    await pump(0.4)
-    _ = try? await r.wv.evaluateJavaScript(js)
+    r.wv.loadHTMLString("<html><body id=\"rig\"></body></html>", baseURL: Self.base)
+    // The page itself says when it is there: a script put in too early runs in the empty page before it and is gone.
+    var there = false
+    for _ in 0..<500 where !there {
+      there = (try? await r.wv.evaluateJavaScript("document.body?.id === 'rig' && document.readyState === 'complete'")) as? Bool == true
+      if !there { await pump(0.02) }
+    }
+    try #require(there, "the test page never loaded")
+    _ = try await r.wv.evaluateJavaScript(js + "\n;null")
   }
 
   func js(_ r: Rig, _ s: String) async throws -> Any? { try await r.wv.evaluateJavaScript(s) }

@@ -905,7 +905,7 @@ if [ "$rc" = 0 ]; then
   say "updated"
   exit 0
 fi
-case "$rc" in 2) why=location ;; 3|6) why=not_quit ;; 8) why=relay ;; 9) why=app_check ;; 10) why=identity ;; *) why=install ;; esac
+case "$rc" in 2) why=location ;; 3|6) why=not_quit ;; 8) why=relay ;; 9) why=app_check ;; 10) why=identity ;; 11) why=no_space ;; *) why=install ;; esac
 # install.sh can stop AFTER it put the new app in place (its last step, opening the new app, failing is one way): then the app and the
 # checkout go back together, the same rollback as any later failed step, never a new app left on the old checkout.
 if installed_new; then

@@ -3,10 +3,12 @@
 import { NYX_URL_PROBLEM, nyxSignInUrl, parseNyxUrl } from '@talos-app/protocol'
 import { useId, useState } from 'react'
 import { useTalosClient } from '../../lib/client.ts'
+import type { Said } from '../../lib/failure.ts'
 import { getPlatform } from '../../lib/platform.ts'
+import { FailureNote } from '../../ui/FailureNote.tsx'
 import { Button, Input } from '../../ui/index.ts'
 import type { WriteBlock } from '../settings/offline.ts'
-import { connectionRefusal, friendlyPatchError } from '../threads/manage/useThreadPatch.ts'
+import { patchFailure } from '../threads/manage/useThreadPatch.ts'
 import { NYX_TEXT } from './nyxText.ts'
 
 export function NyxForm({
@@ -27,7 +29,7 @@ export function NyxForm({
   const hint = useId()
   const err = useId()
   const [value, setValue] = useState(initial)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<Said | null>(null)
   const [busy, setBusy] = useState(false)
 
   const submit = async () => {
@@ -41,7 +43,7 @@ export function NyxForm({
       await client.patchConfig({ memory: { nyx_url: url.href } })
     } catch (e) {
       setBusy(false)
-      return setError(connectionRefusal(e) ?? friendlyPatchError(e))
+      return setError(patchFailure(e))
     }
     setBusy(false)
     const signIn = nyxSignInUrl(url.href) as string
@@ -84,11 +86,7 @@ export function NyxForm({
           {block === 'mac' ? NYX_TEXT.macOffline : NYX_TEXT.notConnected}
         </p>
       )}
-      {error && (
-        <p id={err} role="alert" className="m-0 text-sm text-danger" data-testid="nyx-error">
-          {error}
-        </p>
-      )}
+      {error && <FailureNote said={error} id={err} className="m-0 text-sm text-danger" data-testid="nyx-error" />}
       <div className="flex flex-wrap gap-2">
         <Button type="submit" aria-busy={busy} disabled={busy || block !== null} data-testid="nyx-connect">
           {busy ? NYX_TEXT.saving : NYX_TEXT.connect}

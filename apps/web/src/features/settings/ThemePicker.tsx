@@ -6,6 +6,7 @@
 import { STOCK_THEME_IDS, STOCK_THEMES, type StockThemeId, THEMES_V2_FEATURE } from '@talos-app/protocol'
 import { useState } from 'react'
 import { TalosClientError, useTalosClient } from '../../lib/client.ts'
+import type { Failure } from '../../lib/failure.ts'
 import {
   getStockTheme,
   pickStockTheme,
@@ -15,8 +16,9 @@ import {
   useStockTheme,
 } from '../../lib/theme.ts'
 import { useFeature } from '../../lib/v2Client.ts'
+import { FailureNote } from '../../ui/FailureNote.tsx'
 import { Button } from '../../ui/index.ts'
-import { friendlyPatchError } from '../threads/manage/useThreadPatch.ts'
+import { patchFailure } from '../threads/manage/useThreadPatch.ts'
 import { NOT_CONNECTED_LINE, useWriteBlock } from './offline.ts'
 
 const SAVED_OFFLINE = 'Saved. It applies on your other devices when your Mac is back.'
@@ -59,7 +61,7 @@ export function ThemePicker({ readOnly: readOnlyProp }: { readOnly: boolean }) {
   // An older Mac drops iris and harbor to talos, so they are offered only once it lists themes/2 (or already holds one).
   const feature = useFeature(THEMES_V2_FEATURE)
   const ids = STOCK_THEME_IDS.filter((id) => !NEWER_IDS.includes(id) || feature !== 'off' || current === id)
-  const [note, setNote] = useState<{ kind: 'saved' | 'error'; text: string } | null>(null)
+  const [note, setNote] = useState<({ kind: 'saved' | 'error' } & Failure) | null>(null)
   const choose = async (id: StockThemeId) => {
     const before = getStockTheme()
     setNote(null)
@@ -76,7 +78,7 @@ export function ThemePicker({ readOnly: readOnlyProp }: { readOnly: boolean }) {
         setStockTheme(before)
         restoreStockThemeReset(wasReset)
       }
-      setNote({ kind: 'error', text: friendlyPatchError(e) })
+      setNote({ kind: 'error', ...patchFailure(e) })
     }
   }
   return (
@@ -111,11 +113,7 @@ export function ThemePicker({ readOnly: readOnlyProp }: { readOnly: boolean }) {
         </p>
       )}
       <p className="m-0 text-sm text-text-2">On all your devices. Light, dark and text size stay per device.</p>
-      {note?.kind === 'error' && (
-        <p role="alert" className="m-0 text-sm text-danger">
-          {note.text}
-        </p>
-      )}
+      {note?.kind === 'error' && <FailureNote said={note} className="m-0 text-sm text-danger" />}
       {note?.kind === 'saved' && (
         <p role="status" className="m-0 text-sm text-text-2">
           {note.text}

@@ -1,15 +1,17 @@
-// The composer `/` picker (docs/CLAUDE-CODE.md C4.3). Typing "/" at the start of the box lists the inventory's
-// commands, skills and plugin commands; choosing one goes through planPaletteRun (via the controller): a skill becomes
+// The composer `/` picker (docs/CLAUDE-CODE.md C4.3). Typing "/" at the start of the box lists the short list
+// (shortList.ts); choosing one goes through planPaletteRun (via the controller): a skill becomes
 // the ordinary text message "/name", a built-in control becomes a signed session.control.
 import { fixedBuiltinCommands, type InventoryCommandT } from '@talos-app/protocol'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useStore } from 'zustand'
 import { cn } from '../../ui/cn.ts'
-import { commandBlock, filterCommands, GROUPS, sdkMainControls } from './logic.ts'
+import { commandBlock, GROUPS, sdkMainControls } from './logic.ts'
+import { BUILTIN_LINES, searchShort, shortList } from './shortList.ts'
 import { type Outcome, useSessionController } from './store.ts'
 
 export type PickerItem = {
   cmd: InventoryCommandT
+  title: string
   disabled: boolean
   reason: string
   badge: string
@@ -21,6 +23,7 @@ type HeldPick = { threadId: string; words: string; item: PickerItem }
 export type PickResult = { clearText: boolean; fillText?: string; note?: Outcome }
 
 const rowKey = (it: PickerItem) => `${it.cmd.source}:${it.cmd.name}`
+type CloseCommands = typeof import('./closeCommands.ts').closeCommands
 const SLASH = /^\/([^\s]*)$/
 
 export function useSlashPicker(text: string, threadId: string) {
@@ -52,29 +55,59 @@ export function useSlashPicker(text: string, threadId: string) {
   }, [heldPick, text])
   const held = heldPick?.threadId === threadId && heldPick.words === text ? heldPick.item : null
   const m = SLASH.exec(text)
-  const open = m !== null && dismissedFor !== text && held === null
   const query = m?.[1] ?? ''
+  const rows = useMemo(() => shortList(commands), [commands])
+  const open = m !== null && dismissedFor !== text && held === null
 
+  const [closeCommands, setCloseCommands] = useState<CloseCommands | null>(null)
+  useEffect(() => {
+    if (!open || closeCommands) return
+    let gone = false
+    import('./closeCommands.ts').then(
+      (f) => !gone && setCloseCommands(() => f.closeCommands),
+      () => {}, // offline: the list matches as typed
+    )
+    return () => {
+      gone = true
+    }
+  }, [open, closeCommands])
+
+  const searched = useMemo(
+    () => (open && query !== '' ? searchShort(rows, commands, query) : undefined),
+    [open, rows, commands, query],
+  )
+  /** No command name holds what was typed: the rows are only near it, so Enter must not run one unseen. */
+  const guessing = searched?.named.length === 0
   const items: PickerItem[] = useMemo(() => {
     if (!open) return []
-    const found = filterCommands(commands, `/${query}`)
+    const found = !searched
+      ? rows.map((r) => r.cmd)
+      : searched.found.length > 0
+        ? searched.found
+        : (closeCommands?.(commands, query) ?? [])
     // An empty query lists everything by group, so the arrow keys walk the screen top to bottom. A typed query keeps the
     // match order (names that start with it first), whatever the group.
     const order = new Map(GROUPS.map((g, i) => [g.source, i]))
     const listed =
       query === '' ? [...found].sort((a, b) => (order.get(a.source) ?? 9) - (order.get(b.source) ?? 9)) : found
-    return listed.map((cmd, i) => ({
-      cmd,
-      id: `slash-opt-${i}`,
-      ...commandBlock(cmd, modOnline || (cmd.name === 'compact' && mainControls), commands),
-    }))
-  }, [open, commands, query, modOnline, mainControls])
+    return listed.map((cmd, i) => {
+      const row = rows.find((r) => r.cmd === cmd)
+      const block = commandBlock(cmd, modOnline || (cmd.name === 'compact' && mainControls), commands)
+      return {
+        cmd,
+        id: `slash-opt-${i}`,
+        ...block,
+        title: row?.title ?? cmd.name,
+      }
+    })
+  }, [open, rows, commands, query, modOnline, mainControls, searched, closeCommands])
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new query starts at the top
   useEffect(() => setActiveKey(null), [query])
-  // a highlight whose row is gone falls back to the top row
+  // A highlight whose row is gone falls back to the top row. A guess is highlighted only once the owner moves to it, so
+  // Enter still sends the words as typed. A bare "/" highlights nothing: no Enter by accident may clear a chat.
   const active = Math.max(
-    0,
+    guessing || query === '' ? -1 : 0,
     items.findIndex((it) => rowKey(it) === activeKey),
   )
   const setActive = useCallback((i: number) => setActiveKey(items[i] ? rowKey(items[i]) : null), [items])
@@ -107,22 +140,22 @@ export function useSlashPicker(text: string, threadId: string) {
         return true
       }
       if (key === 'ArrowUp') {
-        setActive((active - 1 + items.length) % items.length)
+        setActive((Math.max(active, 0) - 1 + items.length) % items.length)
         return true
       }
       if (key === 'Enter') {
         const it = items[active]
         if (it) choose(it)
-        return true
+        return it !== undefined || query === ''
       }
       if (key === 'Tab' && complete) {
-        const it = items[active]
+        const it = items[Math.max(active, 0)]
         if (it) complete(it)
         return true
       }
       return false
     },
-    [open, items, active, text, setActive],
+    [open, items, active, text, query, setActive],
   )
 
   /** `item` was picked and `words` stand for it in the box: the list stays closed on them, and sending them runs that row. */
@@ -130,8 +163,12 @@ export function useSlashPicker(text: string, threadId: string) {
   /** The pick went out: the same words written again are a new choice. */
   const release = (item: PickerItem) => setHeldPick((h) => (h?.item === item ? null : h))
 
-  return { open, items, active, setActive, pick, onKey, held, hold, release, query }
+  return { open, items, guessing, active, setActive, pick, onKey, held, hold, release, query }
 }
+
+/** The line under a row: a skill's own description; a built-in's plain name says enough, except for compact and clear. */
+const about = ({ cmd, warning }: PickerItem) =>
+  warning || (cmd.source !== 'builtin' ? cmd.description : (BUILTIN_LINES[cmd.name] ?? ''))
 
 export type SlashPickerState = ReturnType<typeof useSlashPicker>
 
@@ -156,7 +193,7 @@ export function SlashPicker({ picker, onChoose }: { picker: SlashPickerState; on
       <div role="listbox" id="slash-list" aria-label="Commands">
         {items.map((it, i) => {
           const g = GROUPS.find((x) => x.source === it.cmd.source)?.label ?? ''
-          const header = grouped && g !== lastGroup
+          const header = grouped && g !== lastGroup && it.cmd.source !== 'builtin'
           lastGroup = g
           return (
             <div key={`${it.cmd.source}:${it.cmd.name}`}>
@@ -178,21 +215,19 @@ export function SlashPicker({ picker, onChoose }: { picker: SlashPickerState; on
                 data-testid="slash-option"
                 data-name={it.cmd.name}
                 onPointerDown={(e) => e.preventDefault()}
-                onMouseEnter={() => picker.setActive(i)}
+                onMouseMove={() => picker.setActive(i)} // not mouseenter: a row that opens under a resting pointer is not a pick
                 onClick={() => onChoose(it)}
                 className={cn(
-                  'flex min-h-11 cursor-pointer items-center justify-between gap-3 rounded-button px-3 py-1.5',
+                  'flex min-h-11 cursor-pointer flex-col justify-center rounded-button px-3 py-1.5',
                   i === active && 'bg-surface-2',
                   it.disabled && 'cursor-default italic',
                 )}
               >
-                <span className="min-w-0">
-                  <span className="block truncate font-mono text-sm">/{it.cmd.name}</span>
-                  <span className="block truncate text-xs text-text-2">{it.warning || it.cmd.description}</span>
+                <span className="flex min-w-0 items-baseline gap-2">
+                  <span className="truncate text-sm">{it.title}</span>
+                  <span className="max-w-[45%] shrink-0 truncate text-xs text-text-2">/{it.cmd.name}</span>
                 </span>
-                <span data-testid="slash-badge" className="shrink-0 text-xs text-text-2">
-                  {it.disabled ? '' : it.badge}
-                </span>
+                {about(it) && <span className="block truncate text-xs text-text-2">{about(it)}</span>}
               </div>
             </div>
           )

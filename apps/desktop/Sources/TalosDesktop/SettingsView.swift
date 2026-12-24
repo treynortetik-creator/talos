@@ -34,7 +34,7 @@ final class SettingsNavigator: ObservableObject {
     }
   }
   @Published var selected: Tab = .agent
-  /// Set by "Get the full app" in the chat window: Settings opens on Advanced with the Join a server sheet already up.
+  /// Set by "Add invite link" in the chat window: Settings opens on Advanced with the Join a server sheet already up.
   @Published var joinRequested = false
 }
 
@@ -119,7 +119,6 @@ struct SettingsView: View {
         drafts.follow(model.configNow)
       }
     ) { joinSheet }
-    .environment(\.colorScheme, .light)  // cream either way: the text is fixed ink, like the About and update windows
     .onAppear {
       cfg = model.configNow
       sdkDefaultOn = SdkDefault.read(atPath: SupervisorController.configPath)
@@ -148,7 +147,7 @@ struct SettingsView: View {
     .onChange(of: nav.selected) { if nav.selected == .agent { loadThreads() } }
   }
 
-  /// A press of "Get the full app" asked for the Join a server sheet: put it up once, with the field empty.
+  /// A press of "Add invite link" asked for the Join a server sheet: put it up once, with the field empty.
   private func takeJoinRequest() {
     guard nav.joinRequested else { return }
     nav.joinRequested = false
@@ -186,7 +185,7 @@ struct SettingsView: View {
         Text(tab.title).font(OB.body(tab == .advanced ? 13 : 14, on ? .semibold : .regular))
         Spacer(minLength: 0)
       }
-      .foregroundStyle(on ? SP.ink : (tab == .advanced ? SP.muted : SP.ink))
+      .foregroundStyle(on ? OB.onAccent : (tab == .advanced ? SP.muted : SP.ink))
       .padding(.horizontal, 12)
       .frame(minHeight: 40)
       .background(RoundedRectangle(cornerRadius: 10).fill(on ? SP.accent : Color.clear))

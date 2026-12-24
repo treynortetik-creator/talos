@@ -17,7 +17,7 @@ import { z } from 'zod'
 import { recordLiveVersion } from './apps/live-version.ts'
 import { agentInstructions, Bridge } from './bridge.ts'
 import { reportOldBun } from './bun-floor.ts'
-import { progressNotify, runCall } from './call-note.ts'
+import { MAIN_SESSION_META, progressNotify, runCall } from './call-note.ts'
 import { loadEnv, paths } from './config.ts'
 import { readJsonFile } from './fsutil.ts'
 import { recordHealthyStart } from './good-starts.ts'
@@ -234,6 +234,7 @@ async function main() {
       {
         notify: progressNotify(req.params._meta?.progressToken, (n) => extra.sendNotification(n as never)),
         signal: extra.signal,
+        mainSession: req.params._meta?.[MAIN_SESSION_META],
       },
       () => bridge.callTool(req.params.name, args),
     )

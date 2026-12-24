@@ -64,7 +64,19 @@ export class SeenTracker {
   /** The record of owner messages read and not yet answered (reply-debt.ts): a post settles it through `answered`, the same seam as the older records. */
   debt?: Pick<
     ReplyDebt,
-    'snapshot' | 'settle' | 'arm' | 'owed' | 'live' | 'owedAll' | 'due' | 'get' | 'set' | 'abandon' | 'takeStill'
+    | 'snapshot'
+    | 'settle'
+    | 'arm'
+    | 'owed'
+    | 'live'
+    | 'owedAll'
+    | 'due'
+    | 'get'
+    | 'set'
+    | 'abandon'
+    | 'takeStill'
+    | 'hold'
+    | 'askStill'
   >
   /** Per process. A reconnect keeps it; a restart does not, which is how an earlier session's entries are told apart. */
   readonly run = newUlid()
@@ -493,6 +505,12 @@ export function touchThread(ctx: BridgeContext, thread: string) {
   }
 }
 
+const AGENT_TEXT_KEY = 'agent_text:'
+
+/** What the agent reads of a message in the history: a notice's `agentText` when it has one, else its text. */
+export const agentReads = (ctx: BridgeContext, m: { id: string; text?: string | undefined }): string | undefined =>
+  ctx.store.kvGet(AGENT_TEXT_KEY + m.id) ?? m.text
+
 /**
  * A notice from the bridge itself (device pinned/revoked): a `system` row in the app and, when
  * wanted, a `system` notification to the agent.
@@ -502,6 +520,11 @@ export async function postSystemNotice(
   text: string,
   opts: {
     toAgent?: boolean
+    /**
+     * The agent's own wording, now and whenever it reads the thread again: the person's line in `text` has no warning labels.
+     * Without `toAgent` it starts no turn: it comes with the owner's next message in the thread (clock-meta.ts `system_notice`).
+     */
+    agentText?: string
     thread?: ThreadRef
     id?: string
     handoff?: MessageT['handoff']
@@ -541,6 +564,10 @@ export async function postSystemNotice(
     ...(opts.actions ? { actions: opts.actions } : {}),
     ...(opts.waitingChange ? { waiting_change: opts.waitingChange } : {}),
   }
+  if (opts.agentText !== undefined) {
+    ctx.store.kvSet(AGENT_TEXT_KEY + message.id, opts.agentText)
+    if (!opts.toAgent) ctx.store.kvSet(`agent_later:${message.id}`, opts.agentText)
+  }
   ctx.store.addMessage(message)
   const frame = replyFrame(now, message, {
     ...(opts.silent ? { silent: true } : {}),
@@ -560,12 +587,12 @@ export async function postSystemNotice(
     ctx.log.warn('system notice not sent', { error: (e as Error).message })
   }
   if (opts.toAgent) {
-    await ctx.emit(systemNotification({ thread, text, ts: message.created_at, id: message.id }))
+    await ctx.emit(systemNotification({ thread, text: opts.agentText ?? text, ts: message.created_at, id: message.id }))
   }
 }
 
 /** Is the owner message still in Main's inbox (queued, not yet acknowledged by Main's next read)? */
-function queuedForMain(ctx: BridgeContext, messageId: string): boolean {
+export function queuedForMain(ctx: BridgeContext, messageId: string): boolean {
   try {
     return !!ctx.store.db
       .query("SELECT 1 FROM main_inbound WHERE json_extract(notification,'$.meta.message_id')=? LIMIT 1")

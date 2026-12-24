@@ -314,7 +314,7 @@ export const card: ToolRecord = {
           )
         }
       }
-      ctx.ledger.create(c)
+      ctx.ledger.create(c, 'agent', ctx.worker?.thread ?? '')
       let r: DurableResult
       try {
         r = await sendCard(ctx, createFrame, replacesPending ? c.supersedes : undefined)
@@ -377,7 +377,11 @@ export const cardResult: ToolRecord = {
       // A schedule card's outcome is the bridge's: it wrote (or failed to write) the job, and only it says what happened (S3.4)
       if (row.actor === 'bridge')
         throw new ToolError(`card ${id} is a scheduler card: the bridge reports its result, not you`)
-      if (row.state !== 'resolved') throw new ToolError(`card ${id} is not awaiting a result (state: ${row.state})`)
+      // ended by a restart as "may not have reached your agent": the session that made it may still say once how it went
+      const by = ctx.worker?.thread ?? ''
+      const late = ctx.ledger.lateReportOpen(id, by, ctx.clock.now())
+      if (row.state !== 'resolved' && !late)
+        throw new ToolError(`card ${id} is not awaiting a result (state: ${row.state})`)
       if (row.resolution?.action !== 'primary')
         throw new ToolError(`card ${id} was not approved; there is nothing to report`)
       const state = args.ok ? 'done' : 'failed'
@@ -389,14 +393,18 @@ export const cardResult: ToolRecord = {
       // A worker's frame can fail outright (hub down, and card.update has no HTTP path): send first, so a failure
       // leaves the card open and the result can be retried. The live bridge's outbox never loses it.
       if (ctx.worker) await ctx.transport.sendDurable(update)
-      if (!ctx.ledger.finish(id, args.ok)) throw new ToolError(`card ${id} is not awaiting a result`)
+      const taken = late ? ctx.ledger.finishLate(id, by, args.ok, ctx.clock.now()) : ctx.ledger.finish(id, args.ok)
+      if (!taken) throw new ToolError(`card ${id} is not awaiting a result`)
       touchThread(ctx, row.thread_id)
       if (!ctx.worker) {
         try {
           await ctx.transport.sendDurable(update)
         } catch (e) {
           // Nothing was queued, so nothing will ever tell the app: put the card back so the result can be reported again.
-          if (e instanceof OutboxEnqueueError) ctx.ledger.reopen(id, args.ok)
+          if (e instanceof OutboxEnqueueError) {
+            if (late) ctx.ledger.reopenLate(id, by, args.ok, ctx.clock.now())
+            else ctx.ledger.reopen(id, args.ok)
+          }
           throw e
         }
       }

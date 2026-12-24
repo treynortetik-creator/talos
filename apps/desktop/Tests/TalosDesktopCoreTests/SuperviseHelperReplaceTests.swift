@@ -3,8 +3,7 @@ import Testing
 
 @testable import TalosDesktopCore
 
-/// #1393: when the app offers "Replace the old background helper", what the notice after a replace is made of, and when Start again asks
-/// the helper's install again.
+/// #1393: when the app offers "Fix it", and when Start again asks the helper's install again.
 @Suite("Background helper replace")
 struct SuperviseHelperReplaceTests {
   static let old1 = "The old background helper would not stop, so the app did not replace it."
@@ -23,7 +22,7 @@ struct SuperviseHelperReplaceTests {
       #expect(SuperviseAgent.menuOffersReplace(.running(pid: 4), problem: l), "the old helper reads as running")
       let lines = SuperviseAgent.menuLines(.running(pid: 4), problem: l)
       #expect(!lines.contains(SuperviseAgent.menuLine(.running(pid: 4))), "no \"running\" line while the refusal stands: \(lines)")
-      #expect(lines == [SuperviseAgent.problemLine(l)!])
+      #expect(lines == [SuperviseAgent.shown(SuperviseAgent.problemLine(l)!)])
     }
     for l in Self.other {
       #expect(!SuperviseAgent.offersReplace(problem: l), Comment(rawValue: l))

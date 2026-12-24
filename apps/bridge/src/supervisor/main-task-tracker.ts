@@ -38,6 +38,8 @@ type Task = {
   /** When a live row became `unknown`. Once its child is gone it leaves the panel keepEndedMs later, as an ended row does; before that it stays. */
   unknownAt?: number
   background: boolean
+  /** The SDK said it started in the foreground: unless it is moved to the background, a turn Stop ends it. */
+  foreground: boolean
   /** The tool call that started it (`task_started.tool_use_id`): how the host knows a command it moved is this task. */
   toolUseId?: string
   /** The level set has named it: from then on, a level set without it means it ended. */
@@ -229,6 +231,7 @@ export class MainTaskTracker {
           ...(str(o.parent_task_id) ? { parentId: str(o.parent_task_id) } : {}),
           startedAt: this.now(),
           background: true,
+          foreground: false,
           inLevel: true,
         })
         changed = true
@@ -273,6 +276,7 @@ export class MainTaskTracker {
       ...(str(m.parent_task_id) ? { parentId: str(m.parent_task_id) } : {}),
       startedAt: old && !isEndedAgentStatus(old.status) ? (old.startedAt ?? this.now()) : this.now(),
       background,
+      foreground: m.is_backgrounded === false,
       inLevel: old?.inLevel ?? false,
       ...(tool ? { toolUseId: tool } : {}),
     }
@@ -296,6 +300,7 @@ export class MainTaskTracker {
         status: 'running',
         startedAt: this.now(),
         background: false,
+        foreground: false,
         inLevel: false,
       }
       this.tasks.set(id, t)
@@ -368,8 +373,8 @@ export class MainTaskTracker {
   }
 
   /**
-   * What a turn Stop leaves running: whether a background task (or a shell, monitor, workflow) is still there to stop, and whether
-   * more rows are live than the panel can list (AGENT_LIMITS.rows), so some running tasks are not on the sheet.
+   * What a turn Stop leaves running: whether a background task (or a shell, monitor, workflow not known to run in the foreground) is
+   * still there to stop, and whether more rows are live than the panel can list (AGENT_LIMITS.rows), so some running tasks are not on the sheet.
    */
   backgroundState(): { live: boolean; unlisted: boolean } {
     if (!this.ready || this.gone) return { live: false, unlisted: false }
@@ -378,7 +383,7 @@ export class MainTaskTracker {
     for (const t of this.tasks.values()) {
       if (!this.stoppableRow(t)) continue
       count++
-      if (t.background || t.inLevel || t.kind !== 'subagent') live = true
+      if (t.background || t.inLevel || (t.kind !== 'subagent' && !t.foreground)) live = true
     }
     return { live, unlisted: count > AGENT_LIMITS.rows }
   }

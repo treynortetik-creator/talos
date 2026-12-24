@@ -64,7 +64,7 @@ struct JoinLiveGuiTests {
     #expect(!j.undoOffered)
 
     j.edit("\u{201C}Relay.Example.COM/join#c=" + Self.code + "\u{201D}.")
-    #expect(j.screen.fieldLine == "Join relay.example.com?")
+    #expect(j.screen.fieldLine == JoinCopy.confirm && j.screen.fieldHost == "relay.example.com")
     j.send(.join)
     #expect(await pumpUntil(20) { j.screen.phase == .joined(host: "relay.example.com") })
     #expect(model.configNow.relayUrl == "auto", "desktop.json follows bridge.env, which the command wrote")

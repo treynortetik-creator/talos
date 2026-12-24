@@ -45,7 +45,7 @@ Railway side.
   - **Auto-update is on once connected.** At most once an hour the bridge compares its relay with the published releases; when the relay
     is `behind` and that release was not already tried, it redeploys once and says so in the default thread ("Your online relay is
     updating to X", then "is on X" or "didn't update to X: <reason>. Run talos-app relay update to try again"). After a failure it does
-    not retry the same release by itself for 24 hours. `talos-app relay auto off` turns it off (always allowed to an agent), `relay auto on`
+    not retry the same release by itself for 24 hours, and never when the relay did not come back from it. `talos-app relay auto off` turns it off (always allowed to an agent), `relay auto on`
     turns it on. `talos-app relay status` shows what is connected, the switch and the last attempt (never the token);
     `talos-app relay disconnect` forgets the token and the file; your agent may run it unless "Lock Talos settings" is on (the same rule as `relay update`).
   - **A relay the Mac app set up** holds the Railway login in the app (the app refreshes it; the bridge never sees a Railway token). The
@@ -88,7 +88,8 @@ Railway side.
   does not redeploy. `apps/relay/test/deploy-watch.test.ts` fails if the Dockerfile copies something that list does not
   cover.
 - **Daily backups** of the volume: switch them on in the volume's **Backups** tab. They hold the passkey registration, the
-  device list and the integration connections. They are useless without `DATA_KEY`, which you must keep separately.
+  device list and the integration connections. Messages, files and connection secrets in them can't be read without `DATA_KEY`,
+  which you must keep separately. Page titles, device names, thread ids and the agent's one-line summaries of Inbox items can.
 - **Domain.** Use the generated `*.up.railway.app` address. **Moving to a custom domain later voids every passkey and
   every enrolled device**: set `PUBLIC_ORIGIN` and `RP_ID` to the new host, redeploy, then enroll each device again and
   revoke the old ones (see decision [0001](decisions/0001-domain-and-rp-id.md)).
@@ -97,7 +98,7 @@ Railway side.
 - **Order of operations.** Create the project and volume, set the variables except `BRIDGE_PUBKEY`, deploy, run
   `talos-app init` on the Mac, set `BRIDGE_PUBKEY`, redeploy, run `talos-app enroll`, add the phone.
 - **Update order.** Deploy the relay before updating the Mac. A new Mac behind an old relay refuses the old app's unsigned `media.fetch`, and the old relay turns each refusal into a row in the default thread.
-- **Rollback.** Redeploy the previous build in Railway. The database only gains columns, so older code mostly still runs. One exception: inbox and webhook events are stored sealed from the release that encrypts them (`hooks_events.event_enc`). Rolling back to the release just before that one is safe, because it already reads sealed rows. Rolling back to a build older than that cannot read them: the inbox fails to load and webhook delivery stops until you redeploy a newer build.
+- **Rollback.** Redeploy the previous build in Railway. To stay on it, also run `talos-app relay auto off`: otherwise Talos moves the relay to the next new release by itself. The database only gains columns, so older code mostly still runs. One exception: inbox and webhook events are stored sealed from the release that encrypts them (`hooks_events.event_enc`). Rolling back to the release just before that one is safe, because it already reads sealed rows. Rolling back to a build older than that cannot read them: the inbox fails to load and webhook delivery stops until you redeploy a newer build.
 - **Cost.** Railway's Hobby plan costs $5 a month and includes $5 of usage. The relay uses roughly $1.50 to $3.25 of it (memory,
   a little CPU, up to 5 GB of volume); your other projects share the rest, so check the usage page. The free trial ends after 30
   days or $5 of use, and then the relay stops. The free plan puts it to sleep, so the phone loses the Mac.

@@ -110,22 +110,23 @@ public enum SuperviseAgent {
     if case .running = s {
       // #1393 R1-1: an older kit's helper shares the label, so it can read as running while this home has no helper of its own: while
       // its refusal stands, the menu says the problem, not "running"
-      if offersReplace(problem: problem), let why = problemLine(problem) { return [why] }
+      if offersReplace(problem: problem), let why = problemLine(problem) { return [shown(why)] }
       return [menuLine(s)]
     }
     guard let why = problemLine(problem) else { return [menuLine(s)] }
-    return [menuLine(s), why]
+    return [menuLine(s), shown(why)]
   }
 
   /// What `problemLine` says for a first line that has engineer words in it.
   public static let genericProblemLine = "It could not be set up; the details are in the log."
 
   /// #1393: an install refused because an older kit's helper is in the way starts its first line like this (the bridge's own plain
-  /// sentence, never one of the words `problemLine` replaces). Only then is "Replace the old background helper" offered.
+  /// sentence, never one of the words `problemLine` replaces). Only then is "Fix it" offered.
   public static let oldHelperPrefix = "The old background helper"
 
-  /// #1393: the one line an `--app` install prints (stdout) when it replaced an older helper and saved the old setup.
-  public static let replacedLine = "Replaced an older Talos background helper; the old setup was saved."
+  /// What the owner reads for the old-helper refusal. The refusal itself stays as the bridge wrote it: `offersReplace` looks for its first words.
+  public static let olderPartLine = "An older part of Talos is in the way."
+  public static func shown(_ line: String) -> String { offersReplace(problem: line) ? olderPartLine : line }
 
   public static func offersReplace(problem: String) -> Bool {
     problem.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix(oldHelperPrefix)
@@ -135,11 +136,6 @@ public enum SuperviseAgent {
   /// helper is loaded with a process, so the state says running).
   public static func menuOffersReplace(_ s: State, problem: String) -> Bool {
     offersReplace(problem: problem)
-  }
-
-  /// The notice for an install's output: the replaced line when the output has it as a line of its own, else nil.
-  public static func replacedNotice(output: String) -> String? {
-    output.split(whereSeparator: \.isNewline).contains { $0.trimmingCharacters(in: .whitespaces) == replacedLine } ? replacedLine : nil
   }
 
   /// A problem's first line only when it is plain words of its own (not the generic stand-in): what a slow start may show instead of

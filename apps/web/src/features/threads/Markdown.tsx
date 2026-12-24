@@ -8,6 +8,7 @@ import { codeLang, codeStrip } from './codeStrip.ts'
 import { MermaidBlocks } from './MermaidBlocks.tsx'
 import { markdownPieces, renderPieces } from './markdownPieces.ts'
 import { type RunContext, useRunSlots } from './RunButton.tsx'
+import { useReadMark } from './readMark.ts'
 import { remeasure, useScrollFade } from './scrollFade.ts'
 import { TableCopyButtons } from './TableCopy.tsx'
 
@@ -19,6 +20,7 @@ export function Markdown({
   onOpenFile,
   diagrams,
   appLinks = false,
+  readId,
 }: {
   text: string
   run?: RunContext
@@ -29,6 +31,8 @@ export function Markdown({
   diagrams?: boolean
   /** An agent's answer: a link to one of Talos's own pages opens it here. Without it such a link is plain text. */
   appLinks?: boolean
+  /** The message this is, when it can be read aloud: the paragraph being read is marked. */
+  readId?: string | undefined
 }) {
   // Temml loads the first time a formula appears; the version bump draws the formulas once it is there.
   const math = useSyncExternalStore(subscribeMath, getMathVersion)
@@ -64,6 +68,7 @@ export function Markdown({
     for (const table of Array.from(box.current?.querySelectorAll('table') ?? [])) table.tabIndex = 0
   }, [html])
   useScrollFade(box, html)
+  useReadMark(box, html, text, readId)
   const onClick = (e: MouseEvent<HTMLDivElement>) => {
     const wrap = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-wrap-code]')
     if (wrap) {

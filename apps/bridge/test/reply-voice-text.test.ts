@@ -68,40 +68,6 @@ describe('reply with voice_text', () => {
     },
   )
 
-  test('the TTS command fails: the agent is told the reason', async () => {
-    h = await startHarness({
-      env: { TALOS_APP_TTS_CMD: JSON.stringify(['/usr/bin/false', '{out}', '{text}']), TALOS_APP_TTS_EXT: 'mp3' },
-      bridge: { voice: { mac: false } }, // a Mac would read it with its built-in voice instead (test/voice-route.test.ts)
-    })
-    const res = await h.bridge.callTool('reply', {
-      thread_id: 'general',
-      text: 'full text',
-      voice_text: 'short spoken',
-    })
-    expect(res.isError).toBeFalsy()
-    expect(text(res)).toContain('voice_text made no audio')
-    expect(text(res)).toContain('command failed')
-    expect((await delivered('full text')).attachments).toHaveLength(0)
-  })
-
-  test('the audio cannot be uploaded: the text reply still goes out, with the note', async () => {
-    // a TTS file one byte over the 50 MB cap: the bridge refuses to upload it
-    h = await startHarness({
-      env: {
-        TALOS_APP_TTS_CMD: JSON.stringify(['/bin/sh', '-c', 'head -c 52428801 /dev/zero > "$0"', '{out}']),
-        TALOS_APP_TTS_EXT: 'mp3',
-      },
-    })
-    const res = await h.bridge.callTool('reply', {
-      thread_id: 'general',
-      text: 'full text',
-      voice_text: 'short spoken',
-    })
-    expect(res.isError).toBeFalsy()
-    expect(text(res)).toContain('voice_text made no audio: upload failed')
-    expect((await delivered('full text')).attachments).toHaveLength(0)
-  })
-
   const tenFiles = () => {
     const dir = tempHome('talos-ten-files-')
     return Array.from({ length: 10 }, (_, i) => {

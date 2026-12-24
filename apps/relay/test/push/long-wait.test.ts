@@ -5,7 +5,7 @@ import { buildCard, fakeClock, mkFrame, t, waitFor } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_AGENT_CONFIG } from '../../src/core/default-config.ts'
 import { CorePush, NoopTransport } from '../../src/core/push.ts'
-import { createApnsSender } from '../../src/core/push-apns.ts'
+import { apnsCollapseId, createApnsSender } from '../../src/core/push-apns.ts'
 import { SessionWait } from '../../src/core/session-wait.ts'
 import type { Logger } from '../../src/services.ts'
 import { startTestRelay } from '../core/harness.ts'
@@ -54,6 +54,7 @@ async function rig(cfg: Partial<AgentConfigT> = {}) {
     transport: web,
     config,
     apns: createApnsSender({
+      collapseKey: 'relay-one',
       config: { keyId: 'KEYID12345', teamId: 'TEAMID1234', keyP8: key.p8, bundleId: 'com.example.talos' },
       clock,
       log,
@@ -102,7 +103,7 @@ describe('a session that waits on an owner whose phone is out of reach', () => {
     await s.show({ general: { kind: 'trust this folder', since: s.ago(11) } })
     expect(x.fake.requests).toHaveLength(1)
     expect(Math.round(x.lives(0))).toBe(12)
-    expect(x.fake.requests[0]?.collapseId).toBe('thread:general')
+    expect(x.fake.requests[0]?.collapseId).toBe(apnsCollapseId('relay-one', 'thread:general'))
   })
 
   it('Apple refuses for five hours: tried every hour, the phone gets it once, the browser rang once', async () => {

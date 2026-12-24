@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -317,6 +317,65 @@ describe('R1-6: space', () => {
     expect(lines).toContain('not enough free disk space for a snapshot; not migrating')
     expect(dump(join(dir, 'relay.sqlite'))).toEqual(before)
     expect(listSnapshots(dir)).toEqual([])
+  })
+
+  it('old snapshots make room, but never the newest sound one or the one from before a half-done update (#2399)', () => {
+    const dir = seeded()
+    const now = ticking()
+    const live = new Database(join(dir, 'relay.sqlite'))
+    const take = () => takeSnapshot(live, dir, { version: 'x', now }).name
+    const [old, wayBack] = [take(), take()]
+    live.exec("insert into _migrations (module, name, applied_at) values ('core', '0001_half', 1)")
+    const [half, newest] = [take(), take()]
+    live.close()
+    const empty = 'relay-20261231T000000000Z-before-vx.sqlite' // damaged: must not count as the newest
+    writeFileSync(join(dir, 'snapshots', empty), '')
+    const update = (free: () => number) =>
+      openDatabase(dir, { migrate: { dir: migrationsWith(V2) }, snapshot: { ...noLog, now, freeBytes: free } })
+    expect(() => update(() => 1024)).toThrow(SnapshotSpaceError)
+    expect(listSnapshots(dir)).toEqual([old, wayBack, half, newest, empty]) // no use, so nothing went
+    // Room for the next one only once both spare ones are gone.
+    const gone = () => [old, half].filter((n) => !existsSync(join(dir, 'snapshots', n))).length
+    const size = readFileSync(join(dir, 'relay.sqlite')).length
+    const need = Math.ceil(size * 1.2) + 16 * 1024 * 1024
+    const seen = new Set<string>()
+    const free = () => {
+      seen.add(listSnapshots(dir).join())
+      return need - 2 + gone()
+    }
+    update(free).close()
+    expect([...seen].slice(0, 3)).toEqual([
+      [old, wayBack, half, newest, empty].join(),
+      [wayBack, half, newest, empty].join(),
+      [wayBack, newest, empty].join(),
+    ])
+  })
+
+  it('the copy from before an update stays when its starts were killed in different migrations (#2399)', () => {
+    const dir = seeded()
+    const now = ticking()
+    const live = new Database(join(dir, 'relay.sqlite'))
+    const take = (version: string) => takeSnapshot(live, dir, { version, now }).name
+    const commit = (name: string) =>
+      live.prepare("insert into _migrations (module, name, applied_at) values ('core', ?, 1)").run(name)
+    const earlier = take('w')
+    const wayBack = take('x')
+    commit('0001_first')
+    const half = take('x')
+    commit('0001_second')
+    live.close()
+    const size = (name: string) => statSync(join(dir, 'snapshots', name)).size
+    const spare = size(earlier)
+    const need = Math.ceil(statSync(join(dir, 'relay.sqlite')).size * 1.2) + 16 * 1024 * 1024
+    const update = (short: number) => {
+      const free = () => need - short + (existsSync(join(dir, 'snapshots', earlier)) ? 0 : spare)
+      const snapshot = { ...noLog, version: 'x', now, freeBytes: free }
+      openDatabase(dir, { migrate: { dir: migrationsWith(V2) }, snapshot }).close()
+    }
+    expect(() => update(spare + 1)).toThrow(SnapshotSpaceError)
+    expect(listSnapshots(dir)).toEqual([earlier, wayBack, half])
+    update(spare)
+    expect(listSnapshots(dir)).toEqual([wayBack, half, expect.stringMatching(/-before-vx\.sqlite$/)])
   })
 })
 

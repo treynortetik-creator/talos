@@ -412,6 +412,10 @@ routes.post('/api/auth/logout', rate('auth'), csrf, sessionAny, (c) => {
       c.get('services').db.prepare('delete from core_native_grants where device_id = ?').run(sess.deviceId)
       c.get('services').db.prepare('delete from core_push_last where device_id = ?').run(sess.deviceId)
       c.get('services').db.prepare('delete from core_push_subs where device_id = ?').run(sess.deviceId)
+      // ...and the Lock Screen box (#1713): an end goes to the box that is showing, then its tokens go (core/follow.ts endAndForget).
+      const follow = findRuntime(c.get('services'))?.follow
+      if (follow) void follow.endAndForget(sess.deviceId)
+      else c.get('services').db.prepare('delete from core_follow_activity where device_id = ?').run(sess.deviceId)
     }
   }
   c.get('services').bus.revalidateApps() // its live socket closes now, not at the next reconnect
@@ -427,6 +431,10 @@ routes.post('/api/auth/logout-all', rate('auth'), csrf, session, async (c) => {
   const cancelled = core.signOutEverywhere()
   c.get('services').db.prepare('delete from core_push_devices').run()
   c.get('services').db.prepare('delete from core_native_grants').run()
+  // the Lock Screen box (#1713): every phone's box is ended, then the tokens go
+  const followAll = findRuntime(c.get('services'))?.follow
+  if (followAll) void followAll.endAndForget()
+  else c.get('services').db.prepare('delete from core_follow_activity').run()
   c.get('services').db.prepare('delete from core_push_last').run()
   // Browser and Home Screen push subscriptions are not tied to a session, so they would keep delivering after this.
   c.get('services').db.prepare('delete from core_push_subs').run()
@@ -505,6 +513,8 @@ routes.post(
     const id = c.req.param('id') ?? ''
     if (!DeviceId.safeParse(id).success || !core.revokeDevice(id)) return c.json({ error: 'not_found' }, 404)
     services.bus.revalidateApps() // the revoked phone's live socket closes with 4401
+    // the Lock Screen box (#1713) goes with the phone: its end is sent, and tried again if Apple does not take it
+    void findRuntime(services)?.follow.endAndForget(id)
     await services.bus.toBridge(frame('device.revoked', { device_id: id }, services.clock.now()), {
       durable: true,
       ttl_s: 7 * 24 * 3600,
@@ -597,6 +607,7 @@ routes.post('/bridge/devices/:id/revoke', ...bridgeBodyGuard, async (c) => {
   const sharedPasskey = core.sharesPasskey(id)
   if (!core.revokeDevice(id)) return c.json({ error: 'not_found' }, 404)
   services.bus.revalidateApps()
+  void findRuntime(services)?.follow.endAndForget(id) // the Lock Screen box (#1713) goes with the phone
   await services.bus.toApps(
     frame('device.pinned', { device_id: id, ok: false, reason: 'revoked' }, services.clock.now()),
     { durable: false },
@@ -623,7 +634,10 @@ export function register(services: RelayServices): void {
       firstPins.set(d.id, now)
     }
     if (f.ok) st.core.setPinned(d.id, true)
-    else st.core.declineDevice(d.id)
+    else {
+      st.core.declineDevice(d.id)
+      void findRuntime(services)?.follow.endAndForget(d.id) // a phone the Mac no longer trusts shows no box
+    }
     // The hub already stored this durable bridge frame, fanned it out to the apps and sent the "New device pinned" push;
     // doing either again here made two frames and two pushes per pin. What is left is acting on it: re-gate live sockets.
     services.bus.revalidateApps()

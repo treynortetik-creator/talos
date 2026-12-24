@@ -1,5 +1,5 @@
 // The reconnect schedule and the session check after refused dials: what happens once a socket is gone.
-import { endReasonOf, HttpError } from './http.ts'
+import { endReasonOf, HttpError, sessionOver } from './http.ts'
 import type { SocketCtx } from './socket-ctx.ts'
 
 /** After repeated refused connections, ask /api/me whether the session is gone; if so stop and flag authFailed. */
@@ -9,7 +9,7 @@ export async function probeSession(c: SocketCtx) {
   try {
     await c.http.get('/api/me')
   } catch (e) {
-    if (e instanceof HttpError && e.status === 401 && !c.closed) {
+    if (e instanceof HttpError && sessionOver(e.status, e.body) && !c.closed) {
       if (c.retryTimer) clearTimeout(c.retryTimer)
       c.retryTimer = null
       c.set(() => ({ connection: 'offline' }))

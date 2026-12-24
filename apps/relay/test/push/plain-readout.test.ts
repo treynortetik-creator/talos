@@ -204,6 +204,7 @@ describe('the sender says which body it sent and why it was plain', () => {
     fake = await startFakeApns(key.publicKey)
     const u = fake.url
     return createApnsSender({
+      collapseKey: 'relay-one',
       config: { keyId: 'KEYID12345', teamId: 'TEAMID1234', keyP8: key.p8, bundleId: 'com.example.talos' },
       clock: fakeClock(),
       log: silent,

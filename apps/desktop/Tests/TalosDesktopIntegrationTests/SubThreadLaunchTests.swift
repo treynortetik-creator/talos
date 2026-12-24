@@ -199,7 +199,3 @@ struct SubThreadLaunchTests {
   }
 
 }
-
-extension SubThreadLaunchTests {
-
-}

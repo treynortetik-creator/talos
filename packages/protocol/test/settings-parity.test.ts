@@ -23,6 +23,8 @@
 // reply go out as the bot with no card); the config gained an optional object, absent by default.
 // Changed on purpose (2026-12-22, #2233): a setting with no value yet reads as null, not undefined (JSON drops undefined from a card's payload,
 // so its card could never be applied), and a card line says "not set".
+// Changed on purpose (2026-12-23, #563): snoozed is a phone leaf the agent is refused by name (what the owner snoozed on Home); the config
+// gained an optional object, absent by default.
 // Refresh the file only on purpose: WRITE_GOLDEN=1 vitest run packages/protocol/test/settings-parity.test.ts
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

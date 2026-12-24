@@ -1,5 +1,7 @@
+import { useStripRoom } from '../../lib/macInfo.ts'
 import { detectShell } from '../../lib/native/detect.ts'
 import { isNativeShell } from '../../lib/native.ts'
+import { cn } from '../../ui/cn.ts'
 import { Button } from '../../ui/index.ts'
 import { Mascot } from '../../ui/Mascot.tsx'
 import { Meander } from '../../ui/Meander.tsx'
@@ -83,9 +85,10 @@ export function StorageRecovery({
   /** Offered only for a key that stays unreadable (a phone restored from a backup keeps the row, not what unlocks it). */
   onPairAgain?: () => void
 }) {
+  const stripRoom = useStripRoom()
   const { title, text } = body(kind, wipeMode, where)
   return (
-    <main className="grid min-h-dvh place-items-center bg-bg p-6">
+    <main className={cn('grid min-h-dvh place-items-center bg-bg p-6', stripRoom)}>
       <div className="flex max-w-[360px] flex-col items-center gap-4 text-center">
         <Mascot state="worried" size={120} name="Talos" decorative />
         <h1 className="m-0 font-display text-2xl font-semibold">{title}</h1>

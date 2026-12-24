@@ -10,6 +10,7 @@ import { parseArgs } from 'node:util'
 import {
   bridgeKeyFingerprintFromB64,
   deriveEnrollAuth,
+  encodedMacName,
   enrollAuthHash,
   enrollCodeId,
   fingerprintWords,
@@ -40,6 +41,8 @@ export type EnrollCli = {
   fail(message: string): Error
   /** Whether the link may carry `fp=` (default ENROLL_LINK_FP); the tests turn it on to cover that path. */
   linkFp?: boolean
+  /** This Mac's name for the phone's list (the link carries it; nothing logs it). */
+  macName?(): string
 }
 
 /**
@@ -47,6 +50,8 @@ export type EnrollCli = {
  * `&fp=` in the link. Off gives the plain link and asks for no descriptor, the link before phase 2.
  */
 export const ENROLL_LINK_FP = true
+/** The line in front of the Mac's name (percent-encoded) for the Mac app's phone QR (EnrollOutput.swift reads it by these exact words). */
+export const NAME_LABEL = 'Mac name for the Talos phone app: '
 export type EnrollIO = {
   out(line: string): void
   prompt(question: string): Promise<string>
@@ -205,6 +210,9 @@ async function newCode(
     codeId,
     link: formatEnrollLink(relayUrl, code),
     fpLink: formatEnrollLink(relayUrl, code, fp),
+    // the phone's QR in a terminal keeps the Mac's name; the Mac app gets it on a line of its own (see the `noQr` branch below)
+    nameLink: formatEnrollLink(relayUrl, code, fp, cli.macName?.()),
+    macName: fp ? encodedMacName(cli.macName?.() ?? '') : '',
     fp,
     noFp,
     oldRelay,
@@ -299,18 +307,28 @@ async function showCode(
   made: Made,
 ): Promise<number> {
   const now = io.now()
-  const { codeId, link, fpLink, fp, noFp, oldRelay, expiresAt } = await newCode(relay, cli, files, label, now, made)
+  const { codeId, link, fpLink, nameLink, macName, fp, noFp, oldRelay, expiresAt } = await newCode(
+    relay,
+    cli,
+    files,
+    label,
+    now,
+    made,
+  )
   io.out('Open this link on the device you want to add (it works once, for 10 minutes):')
   // `--no-qr` is the Mac app, which takes a line that STARTS with the relay origin as the code: the first line stays the plain
   // link. The fingerprint link goes on a second line that starts with words, and the time the link stops working on a third:
   // the Mac app reads both by those exact words (EnrollOutput.swift) for a phone's QR and its countdown.
   io.out(noQr ? link : fpLink)
   if (noQr && fp) io.out(`For the Talos phone app: ${fpLink}`)
+  // The name has a line of its own, and the line above stays exactly as older Mac apps read it (they need 43 characters after `&fp=`).
+  // A Mac app that does not know this line skips it (it has no `/enroll#`).
+  if (noQr && fp && macName) io.out(`${NAME_LABEL}${macName}`)
   if (noQr) io.out(`This link works until: ${expiresAt}`)
   if (noFp) io.out(NO_FP_TEXT)
   if (!noQr) {
     io.out('Or point the phone camera at this code:')
-    const lines = await cli.renderQr(fpLink)
+    const lines = await cli.renderQr(nameLink)
     if (lines) for (const l of lines) io.out(l)
     else io.out('(The code could not be drawn here; use the link above.)')
   }

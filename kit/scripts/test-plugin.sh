@@ -45,7 +45,7 @@ REALHOME="$HOME"
 ORIGPATH="$PATH"
 fresh_home(){ # $1 = name: an empty fake HOME with every Talos and Claude variable cleared
   export HOME="$SB/$1"; rm -rf "$HOME"; mkdir -p "$HOME"
-  unset CLAUDE_PROJECT_DIR CLAUDE_PLUGIN_ROOT CHRONOS_RUN TALOS_UNATTENDED TALOS_APP_HOME TALOS_KIT_HOME XDG_STATE_HOME XDG_DATA_HOME
+  unset CLAUDE_CONFIG_DIR CLAUDE_PROJECT_DIR CLAUDE_PLUGIN_ROOT CHRONOS_RUN TALOS_UNATTENDED TALOS_APP_HOME TALOS_KIT_HOME XDG_STATE_HOME XDG_DATA_HOME
   export XDG_CONFIG_HOME="$HOME/.config" TALOS_VENDOR_DIR="$HOME/.local/share/talos"
 }
 # hash_tree PATH...: names, modes, link targets and bytes. hash_data PATH...: the same plus sizes and modification times.
@@ -224,6 +224,68 @@ ls "$LA/.claude" | grep -q 'bak-.*-down' && ok "down keeps a .bak of the setting
 fresh_home h3b; LB="$HOME/legacy"; legacy_agent "$LB"; python3 "$KIT/scripts/plugin-release.py" build --vendor "$TALOS_VENDOR_DIR/kit" --activate >/dev/null 2>&1
 out="$(cd "$LB" && python3 "$(vendor_release "$TALOS_VENDOR_DIR/kit")/scripts/talos-migrate.py" up --agent "$LB" 2>&1)"
 { <<<"$out" grep -q 'restore-last-good store is not reachable' && ls "$LB/.claude" | grep -q "settings.json.bak-$ID"; } && ok "without a restore-last-good store the .bak next to settings.json is the saved copy, and plugin-move says so" || no "no-store path wrong" "$out"
+
+# #2268: a guard of the owner's still refuses (exit 2) after the move, whatever it is called; one that can't follow stops the move with nothing changed
+fresh_home h3d; LD8="$HOME/legacy"; legacy_agent "$LD8"; python3 "$KIT/scripts/plugin-release.py" build --vendor "$TALOS_VENDOR_DIR/kit" --activate >/dev/null 2>&1
+printf '#!/bin/sh\nexit 2\n' > "$LD8/hooks/my-guard"; cp "$LD8/hooks/my-guard" "$LD8/scripts/guard.sh"; cp "$LD8/hooks/my-guard" "$LD8/hooks/local.sh"; chmod +x "$LD8/hooks/my-guard"
+printf 'cd "$(dirname "$0")/.." && [ -f .talos-version ] && exit 2\n' > "$LD8/hooks/up.sh"
+# a guard whose helper goes up from its own place, and a wrapper of the owner's own folder that calls a file that will move
+printf 'import helper\nraise SystemExit(2)\n' > "$LD8/hooks/deep.py"; printf 'import os\nROOT = os.path.dirname(os.path.dirname(__file__))\n' > "$LD8/hooks/helper.py"
+mkdir -p "$LD8/my-hooks"; printf 'exec sh "$CLAUDE_PROJECT_DIR/hooks/local.sh"\n' > "$LD8/my-hooks/wrap.sh"
+owner_hook(){ python3 - "$LD8/.claude/$1" "$2" <<'PY'
+import json, os, sys
+s = json.load(open(sys.argv[1])) if os.path.exists(sys.argv[1]) else {}
+s.setdefault("hooks", {})["PreToolUse"] = [{"hooks": [{"type": "command", "command": c}]} for c in sys.argv[2].split("\n") if c]
+json.dump(s, open(sys.argv[1], "w"))
+PY
+}
+move8(){ python3 "$(vendor_release "$TALOS_VENDOR_DIR/kit")/scripts/talos-migrate.py" up --agent "$LD8" 2>&1; }
+bad8=""
+for c in 'settings.json|python3 "$CLAUDE_PROJECT_DIR/hooks/deep.py"|hooks/deep.py' 'settings.json|bash "$CLAUDE_PROJECT_DIR"/my-hooks/wrap.sh|my-hooks/wrap.sh names hooks/local.sh' 'settings.json|cd hooks && sh local.sh|hooks/local.sh' 'settings.json|bash "$CLAUDE_PROJECT_DIR/hooks/up.sh"|hooks/up.sh' 'settings.local.json|sh hooks/local.sh --key s3cret|hooks/local.sh'; do
+  IFS='|' read -r f cmd name <<<"$c"; owner_hook "$f" "$cmd"; H8="$(hash_tree "$LD8")"; out="$(move8)"; rc=$?
+  { [ "$rc" != 0 ] && [ "$(hash_tree "$LD8")" = "$H8" ] && <<<"$out" grep -qF "PreToolUse in .claude/$f ($name)" && ! <<<"$out" grep -q s3cret; } || bad8="$bad8 [$cmd: rc=$rc $out]"
+done
+[ -z "$bad8" ] && ok "a guard that can't follow the move stops it: the guard is named, its text is not printed, nothing is changed" || no "a guard was lost, or not named" "$bad8"
+owner_hook settings.local.json ""; owner_hook settings.json '"$CLAUDE_PROJECT_DIR"/hooks/my-guard
+bash "$CLAUDE_PROJECT_DIR/scripts/guard.sh"'
+out="$(move8)"; rc=$?; got="$(python3 -c 'import json,sys; [print(h["command"]) for e in json.load(open(sys.argv[1]))["hooks"]["PreToolUse"] for h in e["hooks"]]' "$LD8/.claude/settings.json" \
+  | while IFS= read -r c; do ( cd "$LD8" && CLAUDE_PROJECT_DIR="$LD8" sh -c "$c" >/dev/null 2>&1 </dev/null ); printf '%s ' $?; done)"
+{ [ "$rc" = 0 ] && [ -L "$LD8/hooks" ] && [ "$got" = "2 2 " ]; } && ok "a guard with no extension and one in scripts/ still refuse after the move" || no "a guard went off with the move (rc=$rc, exits: $got)" "$out"
+
+# #2268 again: an old template's retired hook, a guard moved without Talos's files, a link, a program, a wrapper's wrapper, a re-run
+fresh_home h3e; LD8="$HOME/legacy"; legacy_agent "$LD8"; python3 "$KIT/scripts/plugin-release.py" build --vendor "$TALOS_VENDOR_DIR/kit" --activate >/dev/null 2>&1
+REL9="$(vendor_release "$TALOS_VENDOR_DIR/kit")"; mkdir -p "$LD8/my-hooks/alone"
+# what the 1.2.0 template registered, as it was written then
+old9='f="$CLAUDE_PROJECT_DIR/hooks/tg-claim-check.py"; [ -f "$f" ] || exit 0; command -v python3 >/dev/null 2>&1 || exit 0; python3 "$f" pre'
+printf 'raise SystemExit(0)\n' > "$LD8/hooks/tg-claim-check.py"
+printf '#!/bin/sh\n# local.sh\nexit 2\n' > "$LD8/hooks/local.sh"; printf '#!/bin/sh\nexit 2\n' > "$LD8/hooks/target.sh"; ln -s "$LD8/hooks/target.sh" "$LD8/hooks/link.sh"
+printf 'import _talos_common\nraise SystemExit(2)\n' > "$LD8/my-hooks/alone/g.py"; cp "$LD8/my-hooks/alone/g.py" "$LD8/my-hooks/g.py"; cp "$LD8/hooks/_talos_common.py" "$LD8/my-hooks/"
+printf 'exec sh "$CLAUDE_PROJECT_DIR/hooks/local.sh"\n' > "$LD8/my-hooks/wrap.sh"; printf 'exec sh "$CLAUDE_PROJECT_DIR/my-hooks/wrap.sh"\n' > "$LD8/my-hooks/outer.sh"
+printf '\177ELF\0\0nothing\0' > "$LD8/my-hooks/prog"; printf '\177ELF\0\0hooks/local.sh\0' > "$LD8/my-hooks/prog-hit"
+bad9=""
+for c in 'python3 "$CLAUDE_PROJECT_DIR/my-hooks/alone/g.py"|my-hooks/alone/g.py needs Talos' 'sh "$CLAUDE_PROJECT_DIR/hooks/link.sh"|(hooks/link.sh)' \
+    '"$CLAUDE_PROJECT_DIR/my-hooks/prog-hit"|my-hooks/prog-hit names hooks/local.sh' 'sh "$CLAUDE_PROJECT_DIR/my-hooks/outer.sh"|my-hooks/wrap.sh names hooks/local.sh' \
+    'cd "$CLAUDE_PROJECT_DIR/my-hooks" && ./wrap.sh|my-hooks/wrap.sh may be run'; do
+  cmd="${c%|*}"; name="${c##*|}"; owner_hook settings.json "$cmd"; H8="$(hash_tree "$LD8")"; out="$(move8)"; rc=$?
+  { [ "$rc" != 0 ] && [ "$(hash_tree "$LD8")" = "$H8" ] && <<<"$out" grep -qF "$name"; } || bad9="$bad9 [$cmd: rc=$rc $out]"
+done
+[ -z "$bad9" ] && ok "a guard without Talos's file, an absolute link into hooks/, a program or a wrapper's wrapper naming a moving file, and a loose path each stop the move" || no "a guard was lost, or not named" "$bad9"
+# copies of Talos's own scripts (a worktree) are not what its commands run, and a guard may read a helper that lies beside it
+mkdir -p "$LD8/.claude/worktrees/x"; cp -R "$LD8/hooks" "$LD8/.claude/worktrees/x/"
+kit9="$(python3 -c 'import json,sys; print(next(h["command"] for e in json.load(open(sys.argv[1]))["hooks"]["PreToolUse"] for h in e["hooks"] if "pre-tool-guard.py" in h["command"]))' "$KIT/templates/dot-claude/settings.json")"
+printf '. "$(dirname "$0")/lib9.sh"\nexit 2\n' > "$LD8/my-hooks/helped.sh"; printf 'x=1\n' > "$LD8/my-hooks/lib9.sh"
+owner_hook settings.json "$old9
+$kit9
+sh \"\$CLAUDE_PROJECT_DIR/my-hooks/helped.sh\"
+python3 \"\$CLAUDE_PROJECT_DIR/my-hooks/g.py\"
+\"\$CLAUDE_PROJECT_DIR/my-hooks/prog\"
+sh \"\$CLAUDE_PROJECT_DIR/hooks/local.sh\""
+# a crash after settings.json was written and before the folders moved: the settings name custom/ and the move runs again
+mkdir -p "$LD8/custom/hooks"; cp -p "$LD8/hooks/local.sh" "$LD8/custom/hooks/"
+out="$(python3 "$REL9/scripts/plugin-settings.py" to-plugin --agent "$LD8" --release "$REL9" --kit-home "$TALOS_VENDOR_DIR/kit" --migration "$ID" 2>&1)"; rc=$?
+{ [ "$rc" = 0 ] && grep -q 'custom/hooks/local.sh' "$LD8/.claude/settings.json" && [ ! -L "$LD8/hooks" ]; } && ok "a retired hook of an old template, a guard with Talos's file beside it and a program that names nothing let the move go on" || no "a false stop (rc=$rc)" "$out"
+out="$(move8)"; rc=$?
+{ [ "$rc" = 0 ] && [ -L "$LD8/hooks" ]; } && ok "a second run after a crash finishes the move" || no "the re-run stopped (rc=$rc)" "$out"
 
 # the old upgrade path must not write through the links into the shared release
 out="$(bash "$KIT/scripts/upgrade.sh" --into "$A" --dry-run 2>&1)"; rc=$?

@@ -2,9 +2,9 @@
 export const MCP_SIGN_IN_UI = {
   title: (server: string) => `Sign in to ${server}`,
   openPage: (server: string) => `Sign in to ${server}`,
-  fromMain: (server: string) =>
-    `Sign in from Main. Once Main is signed in to ${server}, run /mcp reconnect ${server} here.`,
-  openFromMain: 'Sign in from Main',
+  fromMain: (agent: string, server: string) =>
+    `Sign in from ${agent}. Once ${agent} is signed in to ${server}, run /mcp reconnect ${server} here.`,
+  openFromMain: (agent: string) => `Sign in from ${agent}`,
   atHost: (host: string) => `at ${host}`,
   openAgain: 'Open the sign-in page',
   alreadyIn: (server: string) => `${server} is already signed in.`,

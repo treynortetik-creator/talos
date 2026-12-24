@@ -36,6 +36,8 @@ export type AudioState = {
   refused: boolean
   /** The clip is wanted but not moving yet (waiting for data, a jump, a fix, or a start being helped along): the row says so, and the lock-screen clock stands still. */
   buffering: boolean
+  /** Started by a tap and no sound yet: the row's button shows that it loads, and a tap on it stops the start. */
+  starting: boolean
   speed: Speed
   /** Bumped when a saved position changes, so rows showing a saved position redraw. */
   rev: number

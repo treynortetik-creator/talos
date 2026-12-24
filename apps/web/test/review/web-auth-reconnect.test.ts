@@ -87,7 +87,7 @@ describe('an expired session seen only as refused upgrades', () => {
       isOnline: () => true,
       fetchImpl: (async (url: string) => {
         probes.push(String(url))
-        return new Response('{}', { status: me, headers: { 'content-type': 'application/json' } })
+        return Response.json(me === 401 ? { error: 'unauthorized' } : {}, { status: me })
       }) as never,
     })
     await client.ensureDevice()

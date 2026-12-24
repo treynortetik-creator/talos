@@ -12,6 +12,7 @@ import {
   activeThreadsIssue,
   applyCardEdits,
   applyMergePatch,
+  askAgainMessageId,
   BROWSER_CLICK_MODS_FEATURE,
   BROWSER_VIEW_FEATURE,
   BUG_WEBHOOK_URL_RULE,
@@ -47,6 +48,7 @@ import {
   resolveThreadsPatch,
   reusedThreadIssue,
   SECRET_CARD_FEATURE,
+  SECRET_NEW_FEATURE,
   SESSION_TYPE_COMMAND_FEATURE,
   SESSION_TYPE_SKILL_FEATURE,
   SETTINGS_LOCK_FEATURE,
@@ -210,6 +212,7 @@ export function seedState(): ClientState {
     },
     relayFeatures: [
       READINESS_FEATURE,
+      SECRET_NEW_FEATURE,
       SECRET_CARD_FEATURE, // the relay carries the private card's sealed value; the fake Mac keeps it (lib/fakeSecret.ts)
       ASK_FILES_FEATURE,
       THREAD_TRACE_PAGE_FEATURE,
@@ -607,7 +610,10 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
         const failed = failNextRecover
         failNextRecover = null
         const text =
-          failed ?? (frame.action === 'restart' ? RECOVER_SENT_TEXT : `Asked the supervisor to ${frame.action} Main.`)
+          failed ??
+          (frame.action === 'restart'
+            ? RECOVER_SENT_TEXT
+            : `${frame.action === 'stop' ? 'Stopping' : 'Starting'} your main agent.`)
         queueMicrotask(() =>
           emit('agent.recover.result', { control_id: frame.control_id, ok: failed === null, text, at: iso() }),
         )
@@ -719,10 +725,11 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
       runBlock,
       runWhere,
       requireLive,
+      aboutCard,
     }): Promise<SendResult> {
       if (requireLive && (store.getState().connection !== 'online' || !store.getState().devicePinned))
         throw new NotSentError('mac_offline', "You're offline.")
-      const clientMsgId = newId('m')
+      const clientMsgId = aboutCard ? askAgainMessageId(aboutCard) : newId('m')
       // the real client stamps the row's receipt when the relay acks it: a queued or held send has none yet
       const state = sendState()
       await owner({

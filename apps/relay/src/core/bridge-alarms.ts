@@ -36,10 +36,15 @@ export class BridgeAlarms {
     this.d.notify({ template: 'bridge_takeover', time: this.ownerClock(r.at) })
   }
 
-  /** A hello from `by` replaced the connected bridge. Three in an hour raise the "bridge key may be in use" push, at most once an hour. */
-  noteSupersede(by: string): void {
+  /**
+   * A hello from `by` replaced the connected bridge, silent for `quietMs`. Three in an hour raise the "bridge key may be in use" push,
+   * at most once an hour. One that had gone silent does not count: a live bridge answers a ping every 5 s, and a Mac whose link died
+   * lets go of it after 12.5 s and comes back over the socket still held here (#1899).
+   */
+  noteSupersede(by: string, quietMs: number): void {
     const now = this.d.clock.now()
     this.lastReplace = { at: now, by }
+    if (quietMs >= 10_000) return
     this.supersedes = this.supersedes.filter((t) => now - t < 3_600_000)
     this.supersedes.push(now)
     if (this.supersedes.length >= 3 && now - this.lastSupersedeAlarm > 3_600_000) {

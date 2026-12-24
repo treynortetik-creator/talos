@@ -31,6 +31,52 @@ for how in left edited gone; do
   { [ "$rc" = 0 ] && [ "$(mv_of "$B")" = 1.3.6-w ] && [ "$baks" = "$want" ] && grep -q '^Words of the last one' "$B/wiki/README.md" && { [ "$how" != edited ] || grep -q '^# owner edit' "$B/$want"; }; } \
     && ok "folders: another installed release's copy ($how) is backed up only when it was edited" || no "folders: $how case (rc=$rc), backups: $baks" "$out"
 done
+# #2267: the release a folder came from is not on this Mac (or none is recorded). A guard the folder never had is added, not called the owner's
+# removal; one still under an older kit's matcher is moved, not doubled; one the owner runs for everything stays so. Also after `talos-migrate up`.
+guards(){ python3 - "$1" "$B/.claude/settings.json" <<'PY'
+import json, sys
+p = sys.argv[2]; s = json.load(open(p)); pre = s["hooks"]["PreToolUse"]
+of = lambda n: [e for e in pre if any(n in h["command"] for h in e["hooks"])]
+if sys.argv[1] == "old":
+    pre.remove(of("action-rules.py")[0]); of("pre-tool-guard.py")[0]["matcher"] = "Bash"; of("check-vault.py")[0].pop("matcher"); json.dump(s, open(p, "w"))
+sys.exit([e.get("matcher") for n in ("action-rules.py", "pre-tool-guard.py", "check-vault.py") for e in of(n)] != ["Bash|Write|Edit|MultiEdit|NotebookEdit|mcp__.*", "Bash|Write|Edit|MultiEdit|NotebookEdit", None])
+PY
+}
+for how in version=1.0.0 kind=git-checkout moved-by-hand; do
+  reset_world; B="$A"; guards old && no "setup: the old folder already has the guards ($how)"
+  case "$how" in moved-by-hand) sed -i.o "s/^version=.*/version=1.0.0/; /^migration=/d" "$B/.talos-version"; python3 "$V/current/talos-kit/scripts/talos-migrate.py" up --agent "$B" >/dev/null 2>&1 ;;
+    *) printf '%s\n' "$how" > "$B/.talos-version" ;; esac
+  out="$(runtty -- "$(BIN)" update --agent "$B" 2>&1)"; rc=$?
+  { [ "$rc" = 0 ] && guards new && [ "$(mv_of "$B")" = "$V1" ] && <<<"$out" grep -q "Every missing one is added" && ! <<<"$out" grep -q 'kept your removal'; } \
+    && ok "a folder whose old release is not here gets the guard it never had ($how)" || no "the missing guard was not added ($how, rc=$rc)" "$out"
+done
+# `upgrade.sh --into` on a copy-layout folder stamps today's version and no migration=, and leaves the hook list alone
+reset_world; B="$A"; guards old && no "setup: the folder already has the guards (upgrade.sh)"
+rm "$B/hooks" "$B/scripts"; cp -R "$SB/kit1/hooks" "$SB/kit1/scripts" "$B/"; printf 'version=1.0.0\n' > "$B/.talos-version"
+out="$(bash "$SB/kit1/scripts/upgrade.sh" --into "$B" --no-gate 2>&1)" || no "setup: upgrade.sh --into failed" "$out"
+{ [ "$(mv_of "$B")" = "$V1" ] && ! grep -q '^migration=' "$B/.talos-version"; } || no "setup: upgrade.sh did not stamp $V1 without migration="
+out="$(runtty -- "$(BIN)" update --agent "$B" 2>&1)"; rc=$?
+{ [ "$rc" = 0 ] && guards new && <<<"$out" grep -q "Every missing one is added" && ! <<<"$out" grep -q 'kept your removal'; } \
+  && ok "a folder carried over by upgrade.sh gets the guard it never had" || no "the missing guard was not added after upgrade.sh (rc=$rc)" "$out"
+# an entry of the owner's own spelling or with fields of its own stays, is named and gets no second one; the next update calls nothing removed
+reset_world; B="$A"; printf 'version=1.0.0\n' > "$B/.talos-version"
+own(){ python3 - "$B/.claude/settings.json" "$B" "$1" <<'PY'
+import json, sys
+p, agent, what = sys.argv[1:]; s = json.load(open(p)); pre = s["hooks"]["PreToolUse"]
+of = lambda n: [(e, h) for l in s["hooks"].values() for e in l for h in e["hooks"] if n in h["command"]]
+if what == "set":
+    of("permission-relay.py")[0][1]["command"] = "python3 %s/hooks/permission-relay.py" % agent
+    of("action-rules.py")[0][1]["async"] = True; of("pre-tool-guard.py")[0][0]["matcher"] = "Bash|Write"; of("pre-tool-guard.py")[0][1]["command"] = "python3 hooks/pre-tool-guard.py"
+    s["disableAllHooks"] = True; json.dump(s, open(p, "w"))
+sys.exit([len(of(n)) for n in ("permission-relay.py", "action-rules.py", "pre-tool-guard.py")] != [1, 1, 2])
+PY
+}
+own set; out="$(runtty -- "$(BIN)" update --agent "$B" 2>&1)"; rc=$?
+{ [ "$rc" = 0 ] && own look && <<<"$out" grep -q 'permission-relay.py: left as it is' && <<<"$out" grep -q 'action-rules.py: your entry also sets async' \
+  && <<<"$out" grep -q 'pre-tool-guard.py: added for Edit|MultiEdit|NotebookEdit only' && <<<"$out" grep -q 'has disableAllHooks'; } \
+  && ok "an entry that may be the owner's stays, is named, and no hook runs twice" || no "the owner's entries were not kept and named (rc=$rc)" "$out"
+R="$V/releases/$V1/talos-kit"; out="$(python3 "$R/scripts/plugin-settings.py" reconcile --agent "$B" --old-release "$R" --new-release "$R" 2>&1)"
+{ own look && ! <<<"$out" grep -q 'kept your removal' && <<<"$out" grep -q 'pre-tool-guard.py: kept as you have it'; } && ok "the next update calls none of them removed" || no "a kept entry was called removed" "$out"
 # one run is waiting (killed mid-way), or another holds the lock, or no terminal and a kit folder of the caller's choice: nothing is changed
 reset_world; TALOS_UPDATE_DIE_AT=migrate runtty -- "$(BIN)" update --agent "$A" --source "$SRC" >/dev/null 2>&1; W14="$(hash_any "$V" "$A")"
 out="$(runtty -- "$(BIN)" folders 2>&1)"; rc=$?

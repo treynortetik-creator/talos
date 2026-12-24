@@ -138,7 +138,8 @@ final class HotkeyController: ObservableObject {
       message = "\(s.display) is already held by another app.\(kept)"
       return false
     case .failed(let st):
-      message = "Couldn't register \(s.display) (error \(st))."
+      PlainFailure.log("shortcut", "RegisterEventHotKey \(s.display): \(st)")
+      message = "\(s.display) can\u{2019}t be used. Try another.\(kept)"
       return false
     }
   }

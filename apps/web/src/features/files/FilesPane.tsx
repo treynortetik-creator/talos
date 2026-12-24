@@ -1,5 +1,5 @@
-// The Files pane: a look at the thread's folder on the Mac, which can add a file (FilesUpload.tsx) but never change one. A tree (folders open in place; a filter keeps the matches
-// in every folder listed so far) and a viewer: Markdown rendered, any other text with line numbers, an image previewed, a PDF opened in the page viewer, a ZIP's files listed, a Word, Excel or PowerPoint file read as text and tables, and
+// The Files pane: a look at the thread's folder on the Mac, which can add a file (FilesUpload.tsx) but never change one. A tree (folders open in place; a filter keeps the matches,
+// also from folders not opened yet) and a viewer: Markdown rendered, any other text with line numbers, an image previewed, a PDF opened in the page viewer, a ZIP's files listed, a Word, Excel or PowerPoint file read as text and tables, and
 // anything else named for what it is. In the pane column the two sit side by side; in the phone's sheet one shows at a time.
 import { type AttachmentRefT, FILES_TEXT_CHUNK, FILES_TEXT_MAX, FILES_WORDING } from '@talos-app/protocol'
 import {
@@ -31,7 +31,7 @@ import { CodeView } from './CodeView.tsx'
 import { type FilesUploader, UploadBar, useFilesUpload } from './FilesUpload.tsx'
 import { MENTION_TEXT, mentionText } from './mention.ts'
 import { OfficePreview } from './OfficePreview.tsx'
-import { allListed, dirAt, FILES_TEXT, type FilesBrowser, type Row } from './useFilesBrowser.ts'
+import { allListed, anyCut, dirAt, FILES_TEXT, type FilesBrowser, type Row } from './useFilesBrowser.ts'
 import { ZipView } from './ZipView.tsx'
 
 const isMarkdown = (path: string) => /\.(md|markdown|mdx)$/i.test(path)
@@ -152,6 +152,16 @@ function Tree({
   }
   const activate = (r: Row) => (r.kind === 'dir' ? b.toggle(r.path) : void b.view(r.path))
   const more = st.listing.more
+  const filtering = b.filter.trim() !== ''
+  const progress = !filtering
+    ? null
+    : b.looking
+      ? FILES_TEXT.looking
+      : !allListed(b.dirs)
+        ? FILES_TEXT.notAllLooked
+        : anyCut(b.dirs)
+          ? FILES_TEXT.tooBigToSearch
+          : null
   return (
     // the status line sits outside the scroller, so it is in view wherever in a long folder the tap was
     <div className="flex min-h-0 flex-1 flex-col">
@@ -162,9 +172,9 @@ function Tree({
         className={cn('min-h-0 flex-1 overflow-y-auto rounded-button', u.over === '' && 'outline-2 outline-focus')}
       >
         {rows.length === 0 ? (
-          <p className="m-0 p-2 text-sm text-text-2">
-            {!b.filter.trim() ? FILES_TEXT.empty : allListed(b.dirs) ? FILES_TEXT.noMatch : FILES_TEXT.noMatchInOpened}
-          </p>
+          !b.looking && (
+            <p className="m-0 p-2 text-sm text-text-2">{filtering ? FILES_TEXT.noMatch : FILES_TEXT.empty}</p>
+          )
         ) : (
           <div ref={list} role="tree" aria-label={FILES_TEXT.title}>
             {rows.map((r, i) => {
@@ -267,6 +277,11 @@ function Tree({
               )
             })}
           </div>
+        )}
+        {progress && (
+          <p role="status" className="m-0 px-2 py-1 text-xs text-text-3">
+            {progress}
+          </p>
         )}
         {more > 0 && <p className="m-0 px-2 py-1 text-xs text-text-3">{FILES_TEXT.moreCount(more)}</p>}
         {st.listing.partial && <p className="m-0 px-2 py-1 text-xs text-text-3">{FILES_WORDING.partial}</p>}

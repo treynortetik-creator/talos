@@ -2,17 +2,20 @@
 
 import type { RouteRes } from '@talos-app/protocol'
 import { create } from 'zustand'
-import { createHttp, endReasonOf, HttpError } from '../../lib/http.ts'
+import { createHttp, endReasonOf, HttpError, sessionOver } from '../../lib/http.ts'
 import { forgetMacAppFeatures } from '../../lib/macAppFeatures.ts'
+import { clearNativeFollow } from '../../lib/nativeFollow.ts'
 import { clearNativeGrant } from '../../lib/nativePush.ts'
 import type { Storage } from '../../lib/storage.ts'
 import { keepsUnsent, sharesStorage } from '../../lib/unsent.ts'
+import { stopUploadRetries } from '../../lib/uploadStall.ts'
 import { resetAgentDraft } from '../agent-config/draftStore.ts'
 import { resetBell } from '../bell/store.ts'
 import { forgetChat } from '../bugreport/fromChat.ts'
 import { resetAnswerDrafts } from '../cards/answerDrafts.ts'
 import { resetEditDrafts } from '../cards/editDrafts.ts'
 import { resetComposer } from '../composer/composerStore.ts'
+import { forgetSnoozes } from '../home/snooze.ts'
 import { clearOpens } from '../palette/opensKey.ts'
 import { forgetNativeChoices } from '../pwa/nativeChoice.ts'
 import { resetListSearches } from '../search/listSearch.ts'
@@ -107,6 +110,7 @@ function resetTabMemory(): void {
     resetEditDrafts,
     resetAnswerDrafts,
     resetComposer,
+    stopUploadRetries,
     resetSearchEntries,
     resetListSearches,
     resetBell,
@@ -170,11 +174,13 @@ export async function clearLocalData(storage: Storage, opts: { keepUnsent?: bool
   try {
     ls()?.removeItem('talos.firstRun')
   } catch {}
+  if (!opts.keepUnsent) forgetSnoozes() // an expired session is the same owner's: a snooze not sent yet still goes out
   forgetMacAppFeatures() // what this pairing's Mac app can do says nothing about the next one's
   useQuietLines.getState().clear() // pane text held in memory for a notice
   useLiveReply.getState().clear() // a reply that was being written
   // The notification keys and grant live in the iPhone Keychain, outside page storage: a signed-out phone must not keep them.
   void clearNativeGrant()
+  void clearNativeFollow() // the Lock Screen box ends on this phone at once, and its mark is deleted
   // ...and the page's record of what the owner chose: applied text ends, and a real sign-out also clears the owner's decision, so the next person to pair this phone gets the
   // default (words on) at their Turn on tap. An expired session (`keepUnsent`) keeps the decision: the same owner is coming back. The server's copy of the grant is taken back on the
   // next open (`reconcileGrant`).
@@ -216,7 +222,7 @@ export const useSession = create<SessionState>((set) => ({
       void storage?.put('cache', ME_KEY, me).catch(() => {})
       return 'authed'
     } catch (e) {
-      if (e instanceof HttpError && e.status === 401) {
+      if (e instanceof HttpError && sessionOver(e.status, e.body)) {
         // Only a session that ran out of time keeps the queue; a revoke, a sign-out or a reason nobody gave wipes it.
         const reason = endReasonOf(e.body)
         const keep = keepsUnsent(reason)
@@ -231,8 +237,9 @@ export const useSession = create<SessionState>((set) => ({
         if (storage) void clearAfterSessionEnd(storage, reason).catch(() => {})
         return 'anon'
       }
-      // Not a sign-out: the network or the server is down. Open the app on the last good identity so the shell, the
-      // cached threads and the composer (outbox) work; the socket client reconnects when the network is back.
+      // Not a sign-out: the network or the server is down, or a proxy answered in the relay's place. Open the app on the last
+      // good identity so the shell, the cached threads and the composer (outbox) work; the socket client reconnects when the
+      // network is back.
       // A storage that never answers must not hold the splash for ever: past the same limit it counts as having nothing cached.
       const cached = await Promise.race([
         storage?.get<Me>('cache', ME_KEY).catch(() => undefined),

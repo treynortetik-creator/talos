@@ -6,17 +6,17 @@ A small menu-bar app for your Mac. It is optional: everything in [`SETUP.md`](SE
   crashes. A new install needs no tmux and no terminal for this. An agent that still runs on the Claude Code CLI runs in a tmux
   session, and Talos presses Enter on its development-channel dialog ("Advanced: an agent on the Claude Code CLI", below); without
   tmux that one stops when you quit Talos.
-- **A menu-bar icon that tells you the truth**: the session, the bridge and the relay each report separately.
+- **A menu-bar icon** and one line under it that tell you how Talos is doing.
 - **Windows**: the Talos web app in its own window, the agent's screen (an optional extra), and a quick-compose panel you can open from any
   app with a hotkey (default Control-Option-Space).
 - **A screenshot hotkey** (default Control-Option-Command-S): drag over part of the screen and the picture waits in the
   last thread's message box, not sent.
 - **Notifications** with fixed text only ("New reply in General"), never message content.
-- **A desktop companion** (off until you turn it on): a small figure that shows when the agent is working or needs you. When idle it breathes, blinks, fidgets and takes short walks along its line, and nine times a day, spread across the whole 24 hours (quiet hours included, at least 40 minutes apart), it goes on a longer round; "Rounds and little moments" in settings turns the fidgets, walks and Rounds off; the breathing, blinks, ember, direct reactions, dozing off and waking stay.
+- **A desktop companion** (on for a new install; turn it off in Mac Permissions & Startup, General): a small figure that shows when the agent is working or needs you. When idle it breathes, blinks, fidgets and takes short walks along its line, and nine times a day, spread across the whole 24 hours (quiet hours included, at least 40 minutes apart), it goes on a longer round; "Let it wander now and then" in settings turns the fidgets, walks and Rounds off; the breathing, blinks, ember, direct reactions, dozing off and waking stay.
 
-**The easy way to install it:** open the [latest release](https://github.com/treynortetik-creator/talos/releases/latest), download the
-file that ends in `.dmg`, open it, and drag Talos onto Applications. Then open Talos from Applications. The first time, it moves
-itself to the Applications folder in your home folder, where it can update itself, and says so. The rest of this page builds it
+**The easy way to install it:** [download Talos for Mac](https://github.com/treynortetik-creator/talos/releases/latest/download/Talos.dmg),
+open the file, and drag Talos onto Applications. Then open Talos from Applications. The first time, it moves
+itself to the Applications folder in your home folder, where it can update itself. The rest of this page builds it
 from source.
 
 ## What you need
@@ -72,8 +72,8 @@ apps/desktop/scripts/install.sh --from-release <https URL or path> --sha256 <sha
 - `release-app.sh` writes the zip, its `.sha256` and a manifest (version, git sha, sha256, architectures, team id). The app
   carries no clone path. With no clone recorded, the app fetches one itself: the public repository at the tag for its own version
   (`mac-v<version>`, not main) into `~/Library/Application Support/app.talos.desktop/talos` (outside the folders macOS protects).
-  First, if `xcode-select -p` fails (no Command Line Tools), it asks macOS to install them (`xcode-select --install`), says to click Install when macOS asks and that it usually takes 5 to 40 minutes, and polls until they are there (60 minutes at most; closing Apple's window is a failure with Try again); no git or python3 runs before that. The code is pinned by the signed app: release-app.sh makes the release's own source tarball (`talos-source-mac-v<version>.tar.gz`, from the public commit the tag names, checked against the public tag; `TALOS_PUBLIC_COMMIT`), stamps its sha256 and that commit into Info.plist (`TalosSourceSHA256`, `TalosSourceCommit`), and release-publish.sh uploads it as a release asset. First setup downloads that asset over https and checks its sha256 before unpacking (no git needed). A build with a commit stamp but no tarball hash clones with git instead, requiring the tag and HEAD to be the stamped commit; a build with no stamp (a development build) will not fetch code by itself. After the hash check the unpacked copy is made a git checkout of the stamped commit (`git init`, `fetch --depth 1 origin <commit>`, `reset`) and must show no difference and no extra file against that commit (`git status --porcelain --ignored` empty), so the git updater can move it; the updater also refuses a folder whose `git rev-parse --show-toplevel` is not itself. If the scheduler could not be added, the install still exits 0 and leaves `~/.config/talos/chronos-not-added.json` (spec: [`SETUP.md`](SETUP.md), "When the scheduler could not be added"); the app runs the installer once and never a second time for the scheduler: when it exits 0 (or, for a rerun on a finished agent, nonzero) and anything is at that path (tested with lstat, never parsed; the same `XDG_CONFIG_HOME` and `HOME` the installer child gets), it says once, in plain words, that the scheduler was not added and the agent works without it. The app never writes or removes the marker, and never shows its reason code. A nonzero exit on a folder that was not there is a failed agent, as before. A recorded clone that was never accepted (an `install.sh` run by hand, or an install from before this) is not silently skipped: Talos shows "Allow Talos to update itself?" (a small panel that never takes focus, with Allow updates and Not now) at the next launch, or within 15 seconds if it is running, and the update window and the menu bar item "Allow updates..." offer the same button while an update waits. Allow updates is a real click (no key, no Accessibility press) and remembers exactly the folder shown, only if the record still names it and it passes the checks; the app's own first-setup clone counts as accepted without a click only when that very run cloned or downloaded and verified it (never a folder that was already there), it is the app's fixed-place clone, named by the app's own record, and passes the same checks. A relaunch asks again: nothing about the question is remembered on disk, only the answer in the Keychain. Not now hides it until the next release or launch. release-publish.sh refuses a release whose app carries TalosSourceSHA256 unless the matching source tarball is in the folder. It installs
-  Claude Code only when missing, with Anthropic's installer script: the exact pinned copy shipped inside the signed app (`Contents/Resources/claude-install.sh`, fetched and sha256-checked at build time; nothing is downloaded at install time, and a copy whose checksum differs is not run), checks
+  First, if `xcode-select -p` fails (no Command Line Tools), it asks macOS to install them (`xcode-select --install`), says to click Install when macOS asks and that it usually takes 5 to 40 minutes, and polls until they are there (60 minutes at most; closing Apple's window is a failure with Try again); no git or python3 runs before that. The code is pinned by the signed app: release-app.sh makes the release's own source tarball (`talos-source-mac-v<version>.tar.gz`, from the public commit the tag names, checked against the public tag; `TALOS_PUBLIC_COMMIT`), stamps its sha256 and that commit into Info.plist (`TalosSourceSHA256`, `TalosSourceCommit`), and release-publish.sh uploads it as a release asset. First setup downloads that asset over https and checks its sha256 before unpacking (no git needed). A build with a commit stamp but no tarball hash clones with git instead, requiring the tag and HEAD to be the stamped commit; a build with no stamp (a development build) will not fetch code by itself. After the hash check the unpacked copy is made a git checkout of the stamped commit (`git init`, a fetch of `<commit>` with its whole history, `reset`) and must show no difference and no extra file against that commit (`git status --porcelain --ignored` empty), so the git updater can move it; the updater also refuses a folder whose `git rev-parse --show-toplevel` is not itself. If the scheduler could not be added, the install still exits 0 and leaves `~/.config/talos/chronos-not-added.json` (spec: [`SETUP.md`](SETUP.md), "When the scheduler could not be added"); the app runs the installer once and never a second time for the scheduler: when it exits 0 (or, for a rerun on a finished agent, nonzero) and anything is at that path (tested with lstat, never parsed; the same `XDG_CONFIG_HOME` and `HOME` the installer child gets), it says once, in plain words, that the scheduler was not added and the agent works without it. The app never writes or removes the marker, and never shows its reason code. A nonzero exit on a folder that was not there is a failed agent, as before. A recorded clone that was never accepted (an `install.sh` run by hand, or an install from before this) is not silently skipped: Talos shows "Allow Talos to update itself?" (a small panel that never takes focus, with Allow updates and Not now) at the next launch, or within 15 seconds if it is running, and the update window and the menu bar item "Allow updates..." offer the same button while an update waits. Allow updates is a real click (no key, no Accessibility press) and remembers exactly the folder shown, only if the record still names it and it passes the checks; the app's own first-setup clone counts as accepted without a click only when that very run cloned or downloaded and verified it (never a folder that was already there), it is the app's fixed-place clone, named by the app's own record, and passes the same checks. A relaunch asks again: nothing about the question is remembered on disk, only the answer in the Keychain. Not now hides it until the next release or launch. release-publish.sh refuses a release whose app carries TalosSourceSHA256 unless the matching source tarball is in the folder. It installs
+  Claude Code when it is missing, and updates one that is too old (or installs over it when that update fails), with Anthropic's installer script: the exact pinned copy shipped inside the signed app (`Contents/Resources/claude-install.sh`, fetched and sha256-checked at build time; nothing is downloaded at install time, and a copy whose checksum differs is not run), checks
   the prerequisites with that clone's own `install.sh --dry-run`, installs the packages with `pnpm install --frozen-lockfile` or,
   when there is no pnpm, the app's own bundled bun (`bun install --frozen-lockfile --ignore-scripts`, also what the updater uses, which installs what `pnpm-lock.yaml` pins;
   `TALOS_JS_RUNTIME=bun` tells the clone's installer to ask for neither node nor pnpm), and records the clone last in
@@ -122,7 +122,7 @@ apps/desktop/scripts/install.sh --from-release <https URL or path> --sha256 <sha
 ### Automatic updates
 
 A Talos installed from a release updates itself from the public repo's releases. Mac Permissions & Startup → General → "Update Talos
-automatically" (`desktop.json` `auto_update`) turns it on or off. It is on for a new install. A `desktop.json` written before the
+by itself" (`desktop.json` `auto_update`) turns it on or off. It is on for a new install. A `desktop.json` written before the
 setting existed has no `auto_update` key and reads as off, so a Mac that is kept up to date another way stays that way until its
 owner switches it on.
 
@@ -130,8 +130,7 @@ owner switches it on.
   default `https://github.com/treynortetik-creator/talos/releases/latest/download/`; https only). The feed is only an address:
   the manifest names its signer's `kid` and must be signed (ECDSA P-256, raw low-S signature) by a release key the app trusts:
   the list pinned in the app (`RELEASE_KEYS` in `packages/protocol/src/release-manifest.ts`, `ReleaseTrust.keys` in
-  `ReleaseManifest.swift`), then Developer ID and notarization. Until the real key is pinned (the placeholder is an empty list),
-  the updater installs nothing and logs `no_release_key`.
+  `ReleaseManifest.swift`), then Developer ID and notarization. A build with no pinned key installs nothing and logs `no_release_key`.
 - A check the timer makes that cannot reach the feed, or cannot fetch the release's code or its whole zip, says nothing and is made once more 2 minutes
   later; only if that one fails too does the update window say so, and the next check is about an hour on. A check the owner asked for
   says a failure at once. When the Mac wakes from sleep, a check is made at the first look at least 15 seconds later (a look comes
@@ -147,12 +146,19 @@ owner switches it on.
   Gatekeeper, the team) and stops. The bridge checkout (the clone the app uses) must have no changes of its own, and the
   release's commit (`git_sha`, a commit of the PUBLIC repo) is fetched into it now; nothing moves yet. All the slow work
   happens here, while the sessions may be busy.
-- Then it waits for a quiet moment: Main and every thread session quiet (no turn, nothing asking you, nothing typed in a box, no key
+- Then it looks for a quiet moment. This look sees only sessions that run in a terminal: Main and every thread session quiet (no turn, nothing asking you, nothing typed in a box, no key
   in an attached terminal for 2 minutes), and no background work under any of their panes (a shell that claude started, a
   command still running, or anything else that is not claude or one of its MCP servers). Quiet must hold for two looks 30 seconds
-  apart. After 2 hours of waiting it gives up until the next check.
-- The default thread gets "Talos will update to 1.5.0 in 2 minutes; send anything to postpone." A message from you in those 2
-  minutes (status.json `last_owner_at` changes) or a session getting busy postpones it by 30 minutes, with one line saying so.
+  apart. It never gives up: if an agent is still working, the default thread gets one line, and after 3 minutes the update goes in anyway. Only
+  your own typing, or a message you just sent, still holds it. Unsent text in Main's box holds it until the text has been the same for 2 hours; a copy is kept.
+- **An agent that runs inside Talos (the default for a new install) is not part of that look.** An automatic update can interrupt it in the middle of an
+  answer, after the notice below. Talos sends that work again, or tells you.
+- Setup counts too. While the setup window is open, setup is unfinished and somebody was busy in it in the last 30 minutes (a
+  press, typing, a new step, or a download or install still running), no automatic update swaps the app. A closed or abandoned setup
+  holds nothing, and your own **Update now** does not wait for it.
+- The default thread gets "Talos will update to 1.5.0 in about 3 minutes. Your main agent restarts then. Send any message to make it
+  wait." (the 2-minute notice and the last two quiet looks). A message from you before the install (status.json `last_owner_at`
+  changes) or a session getting busy postpones it by 30 minutes, with one line saying so.
 - `auto-update-apply.sh --prepare` (a copy) moves the checkout to the release's commit (`git checkout --detach`,
   `pnpm install --frozen-lockfile`). Then quiet is checked again, two looks in a row with no message from you; anything else puts
   the checkout back (`--restore`) and postpones. Then `--swap`, in a session of its own, runs that commit's
@@ -161,8 +167,9 @@ owner switches it on.
 - An app running from a translocated copy (a path under `AppTranslocation`, because it still carried the download flag) never
   updates: it fetches nothing and says once in the default thread "Talos is running from a temporary copy; move it to
   Applications and reopen it, then updates can install." (`AutoUpdaterTests.aTranslocatedAppRefusesToUpdateAndSaysSoOnce`).
-- Right before the swap the running app must pass the same health check itself (Main running, the bridge live on the relay);
-  if it does not, the checkout goes back and the update waits for the next window, with nothing said.
+- Right before the swap the running app must pass the same health check itself (Main running, the bridge live on the relay). "Update now"
+  checks less: with the agent inside Talos it asks only that the agent is up, and a Mac whose setup never finished skips the check.
+  If the check fails, the checkout goes back, the default thread gets one line, and the update is tried again after 30 minutes, then less often, up to every 6 hours.
 - The health gate: the swap then waits, in its own session, up to 5 minutes for the NEW app's own report that it came up healthy
   (`$TALOS_APP_HOME/auto-update/healthy-<version>.json`, which only the app of that version writes). Healthy there means Main
   running under the new app, and the live bridge on the relay running the release's commit (`status.json` `bridge_commit`),
@@ -172,15 +179,16 @@ owner switches it on.
   from `Talos.app`'s own executable), `install.sh --rollback` puts the previous app back, the code folder goes back to the previous
   commit, and the previous app opens and posts "Talos 1.5.0 didn't start properly, so it went back to 1.4.0. The update is paused
   for a week." If the rollback itself fails, the line says so and the kept copy stays as `.Talos.app.previous`. Only after the
-  report does the new app post "Talos updated to ...".
+  report does the new app post that it updated.
 - `$TALOS_APP_HOME/auto-update/skipped.json` holds the versions the health gate rolled back and when; each is skipped for 7 days
   and then tried once more (a newer version is tried at once). Delete the file to try again sooner.
 - The relay is not waited for. A newer bridge talks to an older relay through the features each side lists in its hello and
   `ready` (`packages/protocol/src/features-cap.ts`): a feature the relay does not list yet is left out or refused plainly. Until
   the relay deploys, the web app may show its "newer than this app" note.
 - Anything that fails before the swap leaves the app and the checkout as they were; a failure after the checkout moved puts it
-  back. The default thread gets one line: "Talos updated to 1.5.0. The relay updates separately." or "Talos couldn't update to
-  1.5.0: <why>. It's still on 1.4.0." A failure is said once per version and reason, and that version is not tried again for a
+  back. Two cases stay as they are and say so: a code folder with settings Talos doesn't trust stays on the new version, and a way back that can't be checked waits
+  for **Try again** in the update window. The default thread gets one line: "Updated to 1.5.0, your agent restarted."
+  ("Talos updated to 1.5.0." when Main did not have to restart) or "Talos couldn't update to 1.5.0: <why>. It's still on 1.4.0." A failure is said once per version and reason, and that version is not tried again for a
   day. A swap that has not said how it ended after 30 minutes is stopped (its process, known by pid and start time), the
   checkout goes back and the line is posted. Every step is a row in the Mac app's log (`auto_update ...`).
   Once the new app is healthy, and before the result is written, the swap runs the new tree's `talos-update.py folders`: every agent folder the
@@ -190,7 +198,7 @@ owner switches it on.
   `auto-update/apply.log` names it; an update that is rolled back never touched one.
   When the swap went through but the kit step had a problem (the sealed kit release could not be made, the kit changed without a new
   `kit/VERSION`, or an agent folder could not follow or the swap was stopped before every folder had), the result's `kit_warning` is written as the row `auto_update kit_warning level=warn version=... why=...` and the owner gets a
-  second plain line after "Talos updated to ...": "Updated to <v>, but your agent's tools could not be updated, so it keeps the previous
+  second plain line after that one: "Updated to <v>, but your agent's tools could not be updated, so it keeps the previous
   ones. Talos will try again with the next update." When agent folders are the only thing that did not follow, the tools are the new ones, and the
   line is "Updated to <v>, but some of your agent's own files could not be updated. Talos will try again with the next update." The raw reason is in
   the audit row only. The update still counts as done. To keep the second case from happening, `scripts/kit-version-check.py` (run by
@@ -206,10 +214,9 @@ owner switches it on.
   waiting for the relay (both builds, and what to do), waiting for a quiet moment (and why), getting ready, restarting the agent,
   done, or the failure in one line with the log's path. While the code folder waits for the owner's OK the window says "Allow Talos to update itself?" with an Allow updates button. Once a release is downloaded and verified the menu bar menu shows "Install update...", the other two read "Update to x..."
   with a dot and a banner says so once (a panel that never takes focus and can never become key); "Update now" runs the same
-  prepare, swap and health gate, skipping only the 2-hour wait and the 2-minute notice: while a turn is running or the owner is typing
-  it stays waiting ("Waiting for your agent to finish its turn") and NOTHING moves (the code folder stays on the old commit under the
-  old app); then the same 2 quiet looks in a row, then the prepare and the swap together (a turn that starts meanwhile puts the folder
-  back and it waits again); after 2 hours of waiting it gives up with nothing moved.
+  prepare, swap and health gate, skipping the wait for the agents and the 2-minute notice. **It does not wait for your agent**: what the agent was doing
+  is cut off, and Talos sends it again or tells you. Only your own typing, or a message you just sent, still holds it, and then nothing moves
+  (the code folder stays on the old commit under the old app). One quiet look is enough. After 2 hours of waiting it gives up with nothing moved.
   "What's new" (Command-I) opens that release's notes in the browser: the tag comes from the verified manifest, the address is always the
   public repo's releases page, and the button shows only while the window names that same version. A page that is gone is said in an alert;
   the alert and a lookup still running end with that button (window closed, update moved on, newer release).
@@ -221,12 +228,12 @@ owner switches it on.
   future-dated, oversized or malformed file is ignored and removed. The 30-second look is how soon it is seen. The relay's build
   is read from its `/healthz`; it is called behind only when its commit is in the clone and an ancestor of the release's.
 - Main's launch always carries `--dangerously-load-development-channels server:talos-app` (`MainChannelFlag`, added to the launch
-  and never to the saved command), so a command saved or imported without it still gets pushed messages after an update. The launch
+  and saved in the command too), so a command saved or imported without it still gets pushed messages after an update. The launch
   fingerprint, parts and seal are computed over the flags as launched; an install confirmed over its saved flags before this is
   sealed again once over the launched ones (audit row `channels_flag_reseal`), only when its old seal verifies.
 - `install.sh` keeps a clone that is already recorded (and passes the recorded-clone rules: a real path with no link, owned by the
   user and not writable by others, not in the Talos home, the agent folder, a thread's own folder, the support folder or a temp folder) when it runs from another checkout, and says which it kept;
-  `--use-this-clone` switches. The updater never writes the recorded clone at all.
+  `--use-this-clone` switches. An update writes the record again with the same folder.
 - Turning the switch off stops a check or a waiting update at the next look (30 seconds), putting the checkout back if it had
   moved; a swap already started finishes.
 
@@ -241,10 +248,13 @@ tree equals a fresh local export of that private commit, so a tag moved to someo
 `apps/desktop/scripts/release-key.swift sign` with the Secure Enclave key file in `TALOS_RELEASE_KEY`, made once by
 `release-key.swift create --out ~/.config/talos/release-key/<kid>.se`, outside the repo and every backup), then
 `release-publish.sh <tag>` (`--dry-run` first; `--rc` makes a release candidate: a prerelease that is not the latest, still with `latest.json` and its `.sig`, no check skipped; `scripts/release-cut.sh` runs this whole chain). It refuses unless gh is the owner's account, the public tag is at latest.json's
-commit, that commit's `Talos-Source` is the build's `source_sha`, and that private commit has all five local-ci statuses green (check, mod, image, desktop, mobile); it
+commit, that commit's `Talos-Source` is the build's `source_sha`, and that private commit has all five local-ci statuses green (check, mod, image, desktop, mobile; a job may be carried over from an older commit's pass with a written reason, `scripts/release-carry.sh`, and one skipped because none of its inputs changed counts as green); it
 runs the personal-data check over the generated notes ("What's new": up to seven plain sentences from `CHANGELOG.md` on what changed since the latest release, or your own words with `--summary-file`) and prints `release <version>: ok` or `FAILED: <why>`.
 
 ### Going back one version
+
+**Turn off "Update Talos by itself" first.** With it on, the older app sees the newer release at its next check, about a minute after it opens, and
+installs it again; going back by hand does not skip that version.
 
 Each install that replaces a Talos keeps the copy it replaced, hidden beside the app as `~/Applications/.Talos.app.previous`.
 One copy is kept, and only if it still passes `codesign --verify`. To put it back:
@@ -272,13 +282,19 @@ apps/desktop/scripts/install.sh --rollback
 Open Talos. On a Mac with no Talos yet, the **Set up Talos** window opens by itself; every step is a click. Close it and the Talos
 menu brings it back with **Set up Talos…**.
 
+If Talos restarts in the middle of setup (an update, a restart of the Mac), setup opens again where you were, with a pasted invite
+link still in its box; nothing presses **Join** for you. The link is kept in a file only you can read, until the join works, setup
+ends or you close it. A link older than 24 hours goes at the next step in setup or the next time Talos starts. Until setup is finished or closed, the big Talos window does not open by itself, and a
+click on the Dock icon brings setup forward. The one exception is connecting this Mac: the window opens there so you can press
+**Continue**, and setup comes back in front once the Mac is connected.
+
 Did you already make the agent folder and connect your own server ([`SETUP.md`](../SETUP.md), steps 3 to 5)? Close that window and
 use "Advanced: use a folder I already have" below: without an invite, the setup window sets this Mac up without a server.
 
 1. **Welcome to Talos**. Choose how much your agent asks before it acts, then press **Get started**.
 2. **Getting Talos ready**. Talos fetches what it needs and makes your agent's folder. If macOS shows its own window for Apple's free
    tools, click **Install**, then Agree. Press **Continue** if it does not go on by itself.
-3. **Do you have an invite link?** You don't need one. With a link from someone who runs a Talos server, paste it and press **Join**;
+3. **Paste your invite link, if you have one**. With a link from someone who runs a Talos server, paste it and press **Join**;
    Talos then also works on your phone. Without one, press **Continue without an invite**: Talos then runs on this Mac alone, and you
    can join a server later in Mac Permissions & Startup, Phone & Mac.
 4. **Get Talos going**. You need a paid Claude plan. Press **Install Claude** if this Mac does not have it. Press **Sign in with Claude** and finish in the browser;
@@ -312,7 +328,8 @@ fix for the rest. Nothing blocks.
   never deletes). If it stops part-way it says so and
   leaves the folder for you to move aside.
 - **Adopt** connects a Claude Code folder you already use. A card shows what would change; **Connect** changes only the
-  folder's `.mcp.json` (your other servers stay) and, if you have MCP apps, their hooks in `.claude/settings.local.json`.
+  folder's `.mcp.json` (your other servers stay) and, if you have MCP apps, their hooks in `.claude/settings.local.json`. Old Talos hooks that no longer
+  run are removed first, from either settings file.
   CLAUDE.md, `memory/`, `wiki/` and your skills are never touched. Invalid JSON changes nothing, and a `talos-app` entry
   that runs another clone is replaced only if you say so. A kit 1.x folder also gets a card offering to show what
   `kit/scripts/upgrade.sh --into <folder> --dry-run` would change.
@@ -339,9 +356,11 @@ and starts it again with the saved command and the same conversation; an agent o
 development-channel dialog once.
 While a turn is running it asks first. A command with no permission flag shows Auto (Claude Code's own default since 2.1.283);
 an imported command with `--dangerously-skip-permissions` shows Bypass all; any other combination (plan, accept edits, two
-flags that disagree) shows "Custom (from your launch command)" and is left alone until you choose a mode. Under Bypass all
+flags that disagree) shows "Custom (set in Advanced)" and is left alone until you choose a mode. Under Bypass all
 no permission cards reach your phone. Any saved launch command the running agent does not have yet (a choice saved
-without restarting, an edit in the launch box, an import) shows **Restart to apply**, one button that restarts the same way.
+without restarting, an edit in the launch box, an import) shows a **Restart** or **Restart now** button that restarts the same way.
+**An agent that runs inside Talos (the default for a new install)** changes its mode at once when you ask it to: no restart, no popup on the Mac, and one line in the thread
+("Main changed its permission mode to Auto."). Bypass is refused there unless Main was started with it allowed. The rest of this paragraph is about an agent in a terminal.
 The agent can change the mode when you ask it to (`permission_mode`, docs/bridge.md); the Mac does it only while **Lock
 Talos settings** is off, and a change toward more freedom (Auto or Bypass all) after text from outside reached the agent
 waits for your Allow on a card. A switch by the agent to Bypass all always posts a visible line to your phone ("Your agent asked to switch itself to Bypass all, and the setting is saved", with the way back and when it takes effect: the restart waits for the agent to finish, and the Mac cannot know you asked, so it says what happened and how to undo it), and the Mac's startup popup for the changed launch is titled "Start with Bypass all?" (the phone card for that dialog still uses the shared wording; naming the mode there needs a protocol change).
@@ -376,8 +395,8 @@ the pane: the next start of the same changed launch asks again. Only a click at 
 only, never read with a prompt), so a program that only writes the file cannot make an edited launch look confirmed. A missing
 key, a missing or wrong MAC or a Keychain that cannot be read all count as "not confirmed": the warning waits for your click
 on the Mac popup, and the click seals it again. The key survives an update of the app when the update is signed with the same certificate (check
-it with `apps/desktop/scripts/keychain-survival-probe.sh`); a build that cannot read the existing item (signed another way, ad hoc) never
-re-seals, so every start of that build shows the popup, which is safe and costs a click.
+it with `apps/desktop/scripts/keychain-survival-probe.sh`); a build signed by someone else keeps a key of its own, so you answer once. Only an
+unsigned (ad hoc) build asks at every start, which is safe and costs a click.
 
 **What the seal does not stop.** It stops accidental and casual auto-accepts of a changed launch: an edited confirmed launch
 in `desktop.json` is not trusted. `desktop.json` is writable by anything running as you. Only the confirmed launch is sealed;
@@ -417,14 +436,13 @@ channels"), so a chat channel does not lose its connection by accident.
   start of a session, so it applies the next time the agent starts. It is a file of its own beside the kit's
   `talos-defaults.md`: an update never replaces it, and Talos only ever changes a file it wrote (it carries a first line
   saying so). Empty text removes that file.
-- **Tool prompts as approval cards.** A new install (`talos-app init`) turns `permission_relay` on; the agent folder's
+- **Show questions as cards.** A new install (`talos-app init`) turns `permission_relay` on; the agent folder's
   `.mcp.json` is written with bun's absolute path. An install you already have is not changed. To turn the cards off:
-  Settings → Privacy & sharing → Approvals, "Tool prompts as approval cards" (or `permission_relay: false` in `~/.config/talos/app/config.json`),
+  Settings → Privacy & sharing → Approvals, "Show questions as cards" (or `permission_relay: false` in `~/.config/talos/app/config.json`),
   then restart the agent.
-- **Join a server.** On a new Mac, setup asks for the invite before Start. Paste the link from email or Slack and confirm the
-  server name. Opening the link on a phone shows how to use it on the Mac. “Continue without an invite” sets up this Mac alone.
+- **Join a server.** On a new Mac, setup asks for the invite before Start. Paste the link from email or Slack and press Join. Opening the link on a phone shows how to use it on the Mac. “Continue without an invite” sets up this Mac alone.
   You can also join later from Mac Permissions & Startup, Advanced, “Join a server...”. The field reads the link tolerantly (`InviteInput.parse`, the Swift twin of
-  `parseInvite`, held to the shared vectors in `packages/protocol/test-vectors/invite-parse.json`) and asks "Join <server>?";
+  `parseInvite`, held to the shared vectors in `packages/protocol/test-vectors/invite-parse.json`) and asks "Join this Talos?", with the server's address small under it;
   nothing runs before that. Joining runs `talos-app join --link - --json` and writes the link (rebuilt from what was read, so a host and
   a code become the same link) plus a newline to its standard input: the invite code is never in the arguments, so `ps` never shows it.
   It runs with the app's scrubbed login environment, off the main thread, in its own process group, with a 90 second limit, and the app
@@ -461,17 +479,17 @@ The menu under the icon is short, with no submenus:
 3. **Sign in to Claude…** (with the agent on the SDK it is always there, since the app cannot always tell that the sign-in
    ran out; in the terminal, only while the agent is signed out), **Install update…** (only when one is ready),
    **Allow updates…** (only while an answer is owed), **Settings…**, Mac Permissions & Startup…, and, below a divider, one Quit item:
-   **Quit Talos** when the agent keeps running (tmux), **Quit Talos and my agent** when it stops with the app.
+   **Quit Talos** when the agent keeps running (tmux or the SDK), **Quit Talos and my agent** when it stops with the app.
 
 **Settings…** opens the Settings inside the Talos window. While that page cannot help (no server joined, signed out, or it
 cannot load) it opens the Mac window instead. Mac Permissions & Startup… opens the Mac window: Your agent (status, Start and
 Stop), Phone & Mac, Privacy & access, General (Help & about, updates) and Advanced.
 
-The Bridge line is read from `$TALOS_APP_HOME/status.json`, which the live bridge rewrites every 15 seconds and whenever
+The bridge's state is read from `$TALOS_APP_HOME/status.json`, which the live bridge rewrites every 15 seconds and whenever
 its connection changes (see [`bridge.md`](bridge.md), "status.json"). It says healthy only if the file is under 45 seconds
 old, the process in it is still running, it is the live bridge, and it is connected to the relay. **A bridge that was
-already running before you updated never wrote that file: restart the agent once** (**Restart my agent**)
-and the Bridge line leaves "unknown". `talos-app status` and `talos-app status --json` show the same facts from a terminal.
+already running before you updated never wrote that file: restart the agent once** (**Restart my agent**);
+until then the menu can keep saying "Talos is checking the connection…". `talos-app status` and `talos-app status --json` show the same facts from a terminal.
 
 ## Everyday use
 
@@ -487,8 +505,8 @@ and the Bridge line leaves "unknown". `talos-app status` and `talos-app status -
 | Stop or restart the agent                                      | Menu, **Restart my agent**. **Stop your agent** is in Mac Permissions & Startup, Your agent; **Quit Talos and stop my agent** there ends the agent where quitting alone would leave it running; a thread that runs without a window may keep running. |
 | Quit Talos with the keyboard                                   | Hold Command-Q for about a second and let go, or press it twice. Change it: Mac Permissions & Startup, General.                                                                                                                                       |
 | Start Talos when I log in                                      | Mac Permissions & Startup, General. Off by default.                                                                                                                                                                                                   |
-| Turn the companion on                                          | Mac Permissions & Startup, General, or the Window menu.                                                                                                                                                                                               |
-| Update Talos                                                   | Build again and run `install.sh`; a tmux agent keeps running through it.                                                                                                                                                                              |
+| Turn the companion on or off                                   | Mac Permissions & Startup, General, or the Window menu.                                                                                                                                                                                               |
+| Update Talos                                                   | It updates itself. Look now: **Install update…** in the menu, when one is ready. A build of your own: build again and run `install.sh`; a tmux agent keeps running through it.                                                                        |
 | Go back to running it in Terminal                              | Mac Permissions & Startup: **Copy Terminal command** on Advanced, **Stop your agent** on Your agent, then paste it in Terminal.                                                                                                                       |
 
 ## How a new reply reaches you
@@ -497,17 +515,17 @@ With the companion on, a new reply in a thread comes from him, not from a macOS 
 
 - His bubble shows the thread name in capitals with "new reply" ("WORK · new reply"), the first line of the reply (cut with "…"), and two buttons. **Open**, or a click on the bubble, takes you to that thread. **Later** puts it away; the reply stays in Talos.
 - It stays until you press Open or Later, or for 30 seconds. A pointer on him or on the bubble holds it, and a new reply restarts the clock.
-- Several replies at once make one bubble, such as "3 new replies: Work, OC Test…". Open then goes to your main thread with the bell open.
+- Several replies at once make one bubble, such as "3 new replies: Work, OC Test…". Open then goes to your main thread; the bell there shows the other replies.
 - **What is on screen.** The first line is asked of the Talos page when the reply lands, shown in his bubble, cleared when the bubble goes, never put in a notification and never stored. The bubble is a window on your screen like any other: a screenshot, a screen share or a mirrored display can show it. The app asks macOS to leave it out of captures, but does not rely on that and does not promise it. If the text of a reply must never be seen, turn him off or snooze him.
 - **While you work in the Talos window**, the page decides. A reply it would have shown as its own jump banner (another thread than the one on screen, a thread that notifies, a fresh reply; a card page counts as its thread) is held for him instead. He is told what is held, takes each one into his bubble, and tells the page which ones he showed, so you get one delivery, not two. A reply that lands while its thread is mid-turn waits for the turn to end, so the first line is the real one. He ignores the 60 second pause the plain bubble has. A drag does not lose it: it shows when you drop him.
 - **A reply is never lost.** Every reply the page holds ends as exactly one of: his bubble, a macOS banner he posted, or the page's own jump banner. When he stops (snoozed, hidden, off, a call, quiet hours, the setting off, something that needs you, no feed, or the app quits), the page shows one jump banner, the newest, for what it still holds. If Talos is not in front when he stops, he posts the macOS banner for what he had taken instead. In quiet hours he posts no banner, and the page keeps the reply for its own banner. A reply held longer than 15 minutes (a very long turn) is posted as a macOS banner. A reload of the page forgets what it held (the unread count stays). A browser, the phone and an app with no companion see no change.
 
 **The companion keeps off an open sheet (`modal_view`).** A sheet such as New Thread has its Create button at the bottom right, where he stands by default. The page sends `modal_view` with `rect` (`x`, `y`, `width`, `height`: whole CSS pixels from the page's top left, the box around every open dialog) when a dialog opens, moves or resizes, and `rect: null` when the last one closes. It sends nothing to a browser or to a Mac app whose user agent lacks the `modal-view` feature, and says it again after every `ready`. The Mac cuts the rectangle to the web view (page pixels are points, so the backing scale does not matter), places it from the web view's top edge on the screen, and moves him to the nearest spot clear of it on his display, with his controls, bubble, tray and card following. Only the display moves: his saved spot is not rewritten, he goes back when the sheet closes (staying put if the pointer is over him or over his spot), no walk starts while a sheet is open, and one under way stops through the usual stop. With no sheet open the page sends the message composer's box instead, marked `composer: true` and only to a Mac app that lists `modal-composer`: he stands above it (so he never covers Send), and a walk may start only if its whole stretch at his height stays clear of the box. A sheet that fills the display leaves him where he is. A signed-out page, a hidden window, a window wholly behind other windows, or a new document counts as no sheet.
 
-**He keeps off every control too (`controls_view`, #1581).** To a Mac app that lists `controls-view` the page also sends `rects`: where each button, link, switch, label and field on screen is (at most 400, cut to what their scrolling lists show; with a sheet open: the sheet's and its menus', whatever beside or over it still takes a click, and the usage text). It sends them once the page has been still for a quarter of a second, or every second while it is not, and only when they changed. He moves to the nearest spot on his display that touches none of them, and goes back to his saved spot when it is free. When a full window leaves no free spot he stands where he hides the least: the end of a long row, not a small button. While the pointer is on him or on one of his panels, or his menu is open, he waits and steps aside after; a message window open beside him also holds back the way home, and a walk is finished first. Only a sheet or the message box that comes over him moves him at once. While the Talos window is wholly behind other windows its controls do not count, and he goes back to his saved spot; they count again as soon as any of the window shows.
+**He keeps off every control too (`controls_view`, #1581).** To a Mac app that lists `controls-view` the page also sends `rects`: where each button, link, switch, label and field on screen is (at most 400, cut to what their scrolling lists show; with a sheet open: the sheet's and its menus', whatever beside or over it still takes a click, and the usage text). After those come the words of the conversation on screen, one box around each paragraph, list item or notice line. It sends them once the page has been still for a quarter of a second, or every second while it is not, and only when they changed. He moves to the nearest spot on his display that touches none of them, and goes back to his saved spot when it is free. When a full window leaves no free spot he stands where he hides the least: the end of a long row, not a small button. While the pointer is on him or on one of his panels, or his menu is open, he waits and steps aside after; a message window open beside him also holds back the way home, and a walk is finished first. Only a sheet or the message box that comes over him moves him at once. While the Talos window is wholly behind other windows its controls do not count, and he goes back to his saved spot; they count again as soon as any of the window shows.
 - **When Talos is in the background**, the page's banner comes as a macOS banner, as before, and he takes it only when he can say it: on screen, awake, not in quiet hours, no call, a live feed, and not showing something that needs you. A reply in a thread whose turn is running keeps its banner (his Done waits for that turn). A reply in the thread on screen gets nothing only while Talos is the window in front; a window that is merely visible does not count as read.
 - Quiet hours (Settings, quiet window) hold his bubble back and add no banner. They never change how he looks or moves: he idles, reacts to clicks and drags and walks as he does by day. Only Reduce Motion, Low Power, a running mic, Mini mode and a hidden panel hold his animation still. The app does not read macOS Focus, so Focus silences the macOS banner but not his bubble, as with every other bubble of his; turn him off or snooze him to silence it.
-- Settings, Companion: **Mini Talos delivers thread replies** (on by default). Off gives the short one-line "New reply in <thread>" bubble and the page's own banners. **Also show reply banners** (off by default) also posts the macOS banner when Talos is in the background; it does nothing while you are working in the Talos window.
+- Settings, Companion: **It brings me new replies** (on by default). Off gives the short one-line "New reply in <thread>" bubble and the page's own banners. **Also show reply banners with the Talos character**, on Advanced (off by default), also posts the macOS banner when Talos is in the background; it does nothing while you are working in the Talos window.
 
 ## The agent's screen: Main and every thread session
 
@@ -530,7 +548,7 @@ only the Mac can answer has **Open claude in this folder** instead: answer the q
 
 ## The Terminal screen: a tab for every session
 
-Sidebar, **Terminal** (Mac app only; a browser or the phone app has no shell and `/terminal` goes to your main thread). Across the top is a strip
+Sidebar, **Terminal** (in the Mac app; on a phone or in a browser the same entry offers a remote terminal, with a shell choice, once your Mac allows it). Across the top is a strip
 of tabs: **Main**, then every thread that has its own session, each with a state dot and a word: working, live, parked, needs you,
 failed (also starting, stopping, not started). The picked tab is underlined; the raw Claude CLI terminal is below it. The list is
 the same one the agent's screen window shows, so the two always agree.
@@ -567,14 +585,14 @@ the page sends `terminal_leave` when the screen is closed (a null room only mean
 following the sessions), and the Mac sends `terminal_sessions`, `terminal_resume_result` and `terminal_select` (a tab it switched itself). The page lists `terminal-tabs/1` in `ready`; the Mac sends the
 list only to a signed-in page that says so.
 
-The **Thread sessions** tab is still there for the one case below.
+The **Thread agents** tab is still there for the one case below.
 
 - **Needs attention because it stopped at a question only this Mac can answer** (a session from before a prompt was kept for
   you, or one nobody answered for 15 minutes): nothing is waiting in a pane. The tab shows what the dialog said and a button,
   **Open claude in this folder**, which starts a plain `claude` in the thread's folder in the tab. You read the dialog and
   answer it yourself. Closing the window ends that claude. Then open the thread's settings in the app and press **Restart**:
-  that resumes the same conversation. (A message alone does not start it; while the thread shows Needs attention, main
-  answers. **Start fresh** begins a new conversation.)
+  that resumes the same conversation. (A message alone does not start it; while the thread shows Needs attention, your message waits
+  and a card lets you give it to Main. **Start fresh** begins a new conversation.)
 
 ## The Terminal pane: your own shell beside a thread
 
@@ -588,15 +606,15 @@ is tested, is in [`docs/TERMINAL-PANE.md`](TERMINAL-PANE.md).
 
 - **"Blocked: another session holds the channels".** The agent is still running somewhere else (Terminal). Stop that one
   first.
-- **The menu says the Bridge is "unknown".** The bridge has not written `status.json` yet. Restart the agent so it runs this
+- **The menu keeps saying "Talos is checking the connection…".** The bridge has not written `status.json` yet. Restart the agent so it runs this
   version of the bridge.
-- **The Bridge shows down, but the agent is running.** Run `talos-app status` and `talos-app doctor` in a terminal;
+- **The menu says Talos can't reach its server, but the agent is running.** Run `talos-app status` and `talos-app doctor` in a terminal;
   `talos-app logs` shows the bridge log.
 - **Sign in cannot find `talos-app`.** Run `apps/bridge/scripts/install.sh` again (it puts `talos-app` on your PATH), or
   type the command in Settings, Window, for example `bun run <repo>/apps/bridge/src/cli.ts`. Talos also finds the bridge
   folder from the agent folder's `.mcp.json`.
 - **The agent restarted itself.** That is the crash restart working. The log says why: `~/Library/Logs/Talos/supervisor.log`
-  (event names and ids, no text).
+  (event names, ids, reasons and sometimes file names, never your messages).
   A restart that cannot launch yet (another session holds the channels, `claude` is not found, the agent folder is not there) is
   tried again with the same waits, five tries in all and outside the crash loop's count (log: `restart_not_possible`). If it still cannot, the
   Mac ends at Blocked or "couldn't start" and posts one line to your default thread (`restart_gave_up`). A start you make
@@ -638,8 +656,8 @@ is tested, is in [`docs/TERMINAL-PANE.md`](TERMINAL-PANE.md).
   launched is deleted and not acted on, so a tap made while the app was closed does not start the agent when you reopen it. Your
   Stop is not remembered across a quit: after you reopen the app it is no longer stopped, so a new phone Restart tap sent after
   the reopen does start the agent. Only the setting "Start the agent when Talos opens" is kept, and with it off the app does not
-  start the agent by itself on open. The phone is not told what the Mac did with its Restart tap: it says "sent to your Mac" and that the app
-  decides (nothing happens if the app is not running). A restore cut off by quitting the app tells nobody, because the quit ends
+  start the agent by itself on open. The phone first says "sent to your Mac". If the Mac refuses or can't finish the restart, a line in the thread says why. Nothing
+  happens if the app is not running. A restore cut off by quitting the app tells nobody, because the quit ends
   the process. After a phone restart or an automatic restore, if Claude Code stops at the dev-channel warning
   and Talos did not press Enter (the screen was not exactly the expected warning), the app posts "Main is waiting at your Mac: answer the Talos popup there" to your default thread, once per start (not for a start you make yourself at the Mac).
 - **Main is stopped only for a warning that stays; it counts as up when its bridge is live.** After the Enter the app sends (its own, the
@@ -652,8 +670,8 @@ is tested, is in [`docs/TERMINAL-PANE.md`](TERMINAL-PANE.md).
   click, however long; the stop comes only if the warning is still up 15 seconds after your own click or tap. A blank screen, another dialog or a screen that cannot be read is never that stop: Main stays starting and the "start is
   taking too long" warning comes at two minutes. "Gone" is read by shape (Claude's input box up, no dialog at the bottom of the screen), so a resumed conversation that quotes the warning's words is not mistaken for it. A start that never showed the warning is running once the input box is up and 15 seconds have passed; a live bridge alone is not enough (it is up before the warning is drawn).
 - **Main running without its bridge.** Within 60 seconds (`bridgeWait`) of the warning being answered, the bridge (the talos-app MCP
-  server, Main's child) must have written a live `status.json` (stamped after this start, by a process of Main's group). If not, Needs you says "Main is running but
-  its Talos bridge didn't start", with the last line of Claude Code's log for that server when it can be read
+  server, Main's child) must have written a live `status.json` (stamped after this start, by a process of Main's group). If not, Needs you says "Your agent is running but
+  Talos on your Mac didn't start", with the last line of Claude Code's log for that server when it can be read
   (`~/Library/Caches/claude-cli-nodejs/<agent folder>/mcp-logs-talos-app/`). A damaged `config.json` in the Talos home (not valid
   JSON, so the bridge refuses to start) is named as the reason first, since that log often says only that the connection closed.
   Main is not stopped. The line clears when the bridge goes live.
@@ -692,7 +710,7 @@ is tested, is in [`docs/TERMINAL-PANE.md`](TERMINAL-PANE.md).
   after 30 seconds, then at longer gaps up to 5 minutes. A start waits only for the first read after the app opens (12 seconds
   at most); later retries never hold one. While no read has worked and `claude` is not on the `PATH` in use, a thread
   session is not started: the start is held (the log says `worker_start_held`) and goes ahead once the login shell answers; after
-  two minutes the message goes to Main as it does when every session slot is busy. If a Finder-opened app keeps saying
+  two minutes the start is dropped, a line says it will try again with your next message, and your message waits in the thread, where a card offers it to Main. If a Finder-opened app keeps saying
   `path_from=app`, pin `PATH` in `desktop.json` `env`.
 - **`.mcp.json` names bun by its absolute path** (no `PATH` is written: the session keeps its own, with `~/.local/bin` and `/opt/homebrew/bin`; the server runs `src/server.ts` directly), written by `install-mcp`, adopt and
   setup, because Claude Code starts the server with the session's PATH, and Main can start with a bare one. `talos-app doctor`
@@ -705,13 +723,13 @@ is tested, is in [`docs/TERMINAL-PANE.md`](TERMINAL-PANE.md).
 
 ## Files
 
-| Where                                              | What                                                      |
-| -------------------------------------------------- | --------------------------------------------------------- |
-| `~/Applications/Talos.app`                         | The app (by default)                                      |
-| `~/Applications/.Talos.app.previous`               | The version the last install replaced (`--rollback`)      |
-| `~/Library/Application Support/Talos/desktop.json` | Your session settings (0600)                              |
-| `~/Library/Logs/Talos/supervisor.log`              | What the supervisor did: event names and ids only         |
-| `$TALOS_APP_HOME/status.json`                      | The bridge's health, written by the bridge, read by Talos |
+| Where                                              | What                                                                                                                             |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `~/Applications/Talos.app`                         | The app (by default)                                                                                                             |
+| `~/Applications/.Talos.app.previous`               | The version the last install replaced (`--rollback`)                                                                             |
+| `~/Library/Application Support/Talos/desktop.json` | Your session settings (0600)                                                                                                     |
+| `~/Library/Logs/Talos/supervisor.log`              | What the supervisor did, and why something in the app failed: event names, ids, reasons and sometimes file names, never messages |
+| `$TALOS_APP_HOME/status.json`                      | The bridge's health, written by the bridge, read by Talos                                                                        |
 
 ## Tests
 

@@ -14,13 +14,19 @@ import { z } from 'zod'
 import { RawP256 } from './act-device.ts'
 import { b64urlDecode, b64urlEncode, utf8 } from './encoding.ts'
 import { frame, ownerFrame } from './frame-base.ts'
-import { CardId, IsoTs, Ulid } from './ids.ts'
+import { CardId, IsoTs, ThreadId, Ulid } from './ids.ts'
 import { importRawP256 } from './push-rich.ts'
 
 const subtle = () => globalThis.crypto.subtle
 
 /** In the relay's `ready` (the page and the Mac read it there): this relay carries `secret.give` and `secret.result`. The page lists it in its own hello when it draws the card. */
 export const SECRET_CARD_FEATURE = 'secret-card/1'
+
+/**
+ * In `ready.features`: this relay passes `secret.keys` with op `new` (a key the owner pasted, which no agent asked for). Whether the
+ * connected Mac takes it is `WorkersStatus.save_key`: an older one of either refuses the whole frame, so the page offers it only with both.
+ */
+export const SECRET_NEW_FEATURE = 'secret-new/1'
 
 /** The real name the key is kept under, as a shell variable: Talos chooses the path from it, the agent never names a file. */
 export const SecretName = z.string().regex(/^[A-Z][A-Z0-9_]{0,63}$/)
@@ -127,12 +133,17 @@ export const SecretKeyRow = z.strictObject({
 })
 export type SecretKeyRowT = z.infer<typeof SecretKeyRow>
 
-/** Settings -> Saved keys: the list, a fresh private field to replace one (`prepare`), and Delete. Signed by the owner's device. */
+/**
+ * Settings -> Saved keys: the list, a fresh private field to replace one (`prepare`), and Delete. `new` is a fresh private field for a key
+ * the owner pasted in the chat `thread_id` and calls `label`: the Mac chooses the agent, the real name and the file. Signed by the owner's device.
+ */
 export const SecretKeysFrame = ownerFrame('secret.keys', {
   request_id: Ulid,
-  op: z.enum(['list', 'prepare', 'delete']),
+  op: z.enum(['list', 'prepare', 'delete', 'new']),
   agent_key: z.string().min(1).max(80).optional(),
   name: SecretName.optional(),
+  thread_id: ThreadId.optional(),
+  label: z.string().min(1).max(SECRET_PLAIN_NAME_MAX).optional(),
 })
 
 /** The Mac's answer. `prepared` is what the page needs to seal a replacement: a one-time card id and its public key. Never a value. */
@@ -238,4 +249,15 @@ export function secretLine(s: unknown, max: number): string | null {
   const spaced = Array.from(s, (ch) => (hidden(ch.codePointAt(0) ?? 0) ? ' ' : ch)).join('')
   const one = spaced.replace(/\s+/g, ' ').trim()
   return one ? Array.from(one).slice(0, max).join('') : null
+}
+
+/** The real name for a key the owner named in plain words: "OpenAI key" is OPENAI_KEY. Always a valid SecretName. */
+export function secretNameFrom(label: string): string {
+  const plain = label
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, '_')
+    .replace(/^_|_$/g, '')
+  return (/^[A-Z]/.test(plain) ? plain : `KEY_${plain}`).slice(0, 64).replace(/_$/, '')
 }

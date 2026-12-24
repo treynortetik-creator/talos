@@ -2,8 +2,9 @@ import { join, resolve } from 'node:path'
 import type { MainStatus } from '@talos-app/protocol'
 import { removeFile } from '../fsutil.ts'
 import { appWillFallBack, holdMainInbound, MAIN_SWITCH_REFRESH_MS, MAIN_TURN_FILE } from '../main-wake.ts'
+import type { ExpiryLine } from '../sdk-thread/auth-expiry.ts'
 import type { MainAskCards } from '../sdk-thread/main-asks.ts'
-import type { SdkQueryFn } from '../sdk-thread/port.ts'
+import type { SdkMessage, SdkQueryFn } from '../sdk-thread/port.ts'
 import { holdMainTerminalHandover, mainTerminalRequested } from '../sdk-thread/terminal-flip.ts'
 import { escHintShown } from '../worker-lifecycle/index.ts'
 import { APP_PANE_WAIT_LINE, AppPaneMain, type PaneMain } from './app-pane-main.ts'
@@ -11,6 +12,8 @@ import { type MainDeps, MainSupervisor } from './main.ts'
 import { followMainMode, restoredPaneArgs } from './main-permission-state.ts'
 import { MainSdkHost } from './main-sdk.ts'
 import { switchRefusal } from './main-sdk-config-dir.ts'
+import { signInRefused } from './main-sdk-limits.ts'
+import { StoppedBridgeHold } from './main-stopped-bridge.ts'
 import { StoppedMainClaim } from './main-stopped-claim.ts'
 import { NoPaneHost } from './no-pane-host.ts'
 import { claudeIsReady, draftPresent } from './screen.ts'
@@ -51,6 +54,8 @@ export class MainRuntime {
   /** A Mac: tells an app that opens to wait while the stopped Main and its bridge are still here. */
   private readonly claim: StoppedMainClaim
   private appLeftLookAt = Number.NEGATIVE_INFINITY
+  /** A Mac: the bridge alone for a Stop that stood when the helper started (#1759). */
+  private readonly stoppedBridge?: StoppedBridgeHold
   constructor(
     private readonly home: string,
     private readonly d: MainDeps,
@@ -67,21 +72,16 @@ export class MainRuntime {
           restoredPaneArgs(resolve(dir, env.TALOS_APP_HOME ?? home), id, args, dir, env, d.tell),
         paneModeFollow: (dir, env, from, to) => followMainMode(resolve(dir, env.TALOS_APP_HOME ?? home), from, to, d),
       })
-    this.sdk = new MainSdkHost(
-      d,
-      home,
-      queryFn,
-      undefined,
-      cards,
-      mac
-        ? async () => {
-            const c = d.config()
-            if ('error' in c || c.runtime !== 'sdk') return 'Main waits: the owner now wants the pane'
-            // the bridge this supervisor just spawned writes bridge.pid too: it must not read as the app’s pane coming back
-            return (await mac.paneGone((pid) => this.sdk.bridge.owns(pid))) ? null : APP_PANE_WAIT_LINE
-          }
-        : undefined,
-    )
+    const mayLaunch = mac
+      ? async () => {
+          const c = d.config()
+          if ('error' in c || c.runtime !== 'sdk') return 'Main waits: the owner now wants the pane'
+          // the bridge this supervisor just spawned writes bridge.pid too: it must not read as the app’s pane coming back
+          return (await mac.paneGone((pid) => this.sdk.bridge.owns(pid))) ? null : APP_PANE_WAIT_LINE
+        }
+      : undefined
+    this.sdk = new MainSdkHost(d, home, queryFn, undefined, cards, mayLaunch)
+    this.stoppedBridge = mayLaunch && new StoppedBridgeHold(d, home, this.sdk, mayLaunch)
     this.active = this.cli
     this.claim = new StoppedMainClaim(d.wallMs, d.audit)
     const other = mac?.otherBridge
@@ -189,6 +189,15 @@ export class MainRuntime {
     this.sdk.bridge.retryIfDown()
     this.sayStatus()
   }
+  /**
+   * A Mac whose helper started while the owner's Stop stands: the bridge comes up without Main, and from then on it is as after a live
+   * Stop, so the phone says stopped and its Start works (#1759). Only the owner's Start starts Main.
+   */
+  private async bridgeWhileStopped() {
+    // a queued Start goes first: a tick queued before it must not begin another launch ahead of it
+    if (!this.ownerStopped || this.gaveUp || this.startRuns) return
+    if (await this.stoppedBridge?.look()) this.active = this.sdk
+  }
   private desired() {
     const c = this.d.config()
     if ('error' in c) return this.active
@@ -242,6 +251,15 @@ export class MainRuntime {
   signedOut() {
     return this.active.signedOut()
   }
+  /** A thread session's message, for the flag the Mac app's sign-in reads. It reads it only while Main is on the SDK. */
+  threadSignIn(msg: SdkMessage) {
+    if (this.active === this.sdk || !signInRefused(msg)) this.d.signInNeed?.message(msg)
+  }
+  /** The sign-in line as the owner can act on it: the app's menu starts a new login only for Main on the SDK. */
+  signInLine(line: ExpiryLine | null | undefined): ExpiryLine | null {
+    if (!line || line === 'card' || (this.mac && this.active === this.sdk)) return line ?? null
+    return line === 'computer' ? 'computer_no_menu' : 'card_once_heard_no_menu'
+  }
   launchEnv() {
     return this.active.launchEnv()
   }
@@ -249,6 +267,7 @@ export class MainRuntime {
     this.halted = true
     this.releaseHold()
     this.active.halt()
+    if (this.mac && this.active !== this.sdk) this.sdk.halt() // a bridge that is just being started for a stopped Main (#1759)
   }
   sdkIdle() {
     return this.sdk.idle()
@@ -297,6 +316,7 @@ export class MainRuntime {
     })
   }
   start(opts: { anyway?: boolean } = {}) {
+    this.stoppedBridge?.cancel() // a bridge launch that hangs must not hold the owner's Start up
     return this.starting(async () => {
       this.ownerStopped = false
       this.forgetGaveUp()
@@ -307,8 +327,11 @@ export class MainRuntime {
         ['idle', 'stopped', 'blocked'].includes(this.active.status().phase)
       ) {
         const next = this.desired()
-        if (this.mac && next === this.sdk && this.active === this.cli && !(await this.paneGone()))
-          return this.waitForAppPane(true)
+        if (this.mac && next === this.sdk && this.active === this.cli) {
+          if (!(await this.paneGone())) return this.waitForAppPane(true)
+          // a Stop came meanwhile: the SDK would not start, and as the active host it would keep the stopped bridge from coming up (#1759)
+          if (this.sdk.stopPending()) return
+        }
         this.active = next
       }
       if (this.active === this.cli) {
@@ -361,6 +384,8 @@ export class MainRuntime {
     await this.cli.tick()
   }
   tick() {
+    // a bridge launch for a stopped Main can hang for a minute: ticks would only pile up behind it
+    if (this.stoppedBridge?.running) return Promise.resolve()
     return this.serial(async () => {
       this.sdk.checkAppSpoke()
       const desired = this.desired()
@@ -387,6 +412,15 @@ export class MainRuntime {
         await this.cli.start()
         return this.clearCutMarkerOnPane()
       }
+      // stopped, and the owner now wants the terminal: the app's pane must not meet the bridge that was kept for the phone
+      if (
+        this.mac &&
+        this.ownerStopped &&
+        this.active === this.sdk &&
+        desired === this.cli &&
+        this.sdk.status().phase === 'stopped'
+      )
+        await this.waitForAppPane(false)
       if (this.mac && this.active === this.cli && !this.switching) {
         // cli to sdk on a Mac: nothing of ours stops. The SDK starts once the app's pane is gone, never before.
         const wants = desired === this.sdk && !this.ownerStopped && !this.gaveUp
@@ -400,6 +434,7 @@ export class MainRuntime {
           this.appPane.waiting = wants
           // the SDK is wanted but the owner's Stop holds it: say stopped, so the app's Start reaches it (#1555)
           this.appPane.ownerStopped = desired === this.sdk && this.ownerStopped
+          if (desired === this.sdk) await this.bridgeWhileStopped()
         }
       }
       if (!this.switching && desired === this.active) this.releaseHold()

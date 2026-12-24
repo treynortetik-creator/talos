@@ -234,6 +234,21 @@ final class RichPushTests: XCTestCase {
         XCTAssertNil(RichPush.act(for: .approveLow, shown: retitled, userInfo: info, userText: nil))
     }
 
+    /// With two Macs the phone shows the Mac's name as the title; the Approve hash still covers "Talos", as the relay, the bridge and the page hash it.
+    func testAnApproveWithAMacNameInTheTitleHashesTalosAndOnlyTheOwnNameIsOurs() throws {
+        let key = P256.KeyAgreement.PrivateKey()
+        let content = RichContent(subtitle: "General", body: "Archive 3 old drafts", kind: "card", threadId: "general", cardId: "c_1", risk: "low", payloadHash: "sha256:h")
+        let out = RichPush.deliver(inbound(category: "TALOS_CARD"), opened: content, keyId: "key-a", sealKey: key, activeKeyId: "key-a", actCert: true, macName: "Studio")
+        XCTAssertEqual(out.title, "Studio")
+        let rich = try XCTUnwrap(out.userInfo["talos_rich"] as? [String: String])
+        XCTAssertEqual(rich["shown"], RichPush.shownHash("Archive 3 old drafts", subtitle: "General"), "the same hash the protocol makes, with the title Talos")
+        let own: (String) -> String? = { $0 == "key-a" ? "Studio" : nil }
+        let shown = RichPush.displayed(title: "Studio", subtitle: "General", body: "Archive 3 old drafts", userInfo: out.userInfo, ownName: own)
+        XCTAssertNotNil(RichPush.act(for: .approveLow, shown: shown, userInfo: out.userInfo, userText: nil))
+        let other = RichPush.displayed(title: "Approve: pay the invoice", subtitle: "General", body: "Archive 3 old drafts", userInfo: out.userInfo, ownName: own)
+        XCTAssertNil(RichPush.act(for: .approveLow, shown: other, userInfo: out.userInfo, userText: nil))
+    }
+
     // MARK: what the extension delivers
 
     private func inbound(category: String = "TALOS_CARD", rich: [String: String]? = nil) -> RichPush.Delivery {

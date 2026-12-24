@@ -51,7 +51,9 @@ CREATE TABLE IF NOT EXISTS cards (
   expires_at TEXT NOT NULL,
   resolved_at TEXT,
   resolution_json TEXT,
-  actor TEXT NOT NULL DEFAULT 'agent'
+  actor TEXT NOT NULL DEFAULT 'agent',
+  frame_json TEXT,
+  explain_json TEXT
 );
 CREATE TABLE IF NOT EXISTS outbox (
   ord INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -139,6 +141,10 @@ export class HistoryStore {
     addColumnIfMissing(this.db, 'outbox', 'card_id', 'TEXT')
     // cards from before Schedules: every old row was minted by the agent (docs/SCHEDULES.md S3.4)
     addColumnIfMissing(this.db, 'cards', 'actor', "TEXT NOT NULL DEFAULT 'agent'")
+    // the card.create the relay took, kept while the card waits (keepCardFrame)
+    addColumnIfMissing(this.db, 'cards', 'frame_json', 'TEXT')
+    // the card.update with a permission card's explanation, kept as long (keepCardExplain)
+    addColumnIfMissing(this.db, 'cards', 'explain_json', 'TEXT')
     // a row copied from an earlier Claude chat keeps the chat's own time in created_at; this is when it came in (pruneOld)
     addColumnIfMissing(this.db, 'messages', 'copied_at', 'TEXT')
   }
@@ -317,6 +323,24 @@ export class HistoryStore {
     if (!this.listeners.length) return
     const ord = this.ordOf(id)
     if (ord !== undefined) this.told({ op: 'transcript', ord, msg })
+  }
+
+  /**
+   * The notices kept for the agent (`agent_later:<id>`, context.ts) that came to this thread between the owner's last message and
+   * `messageId`. By order of arrival, so a phone's wrong clock loses none, a message handed over twice brings the same ones, and
+   * the message after it brings none.
+   */
+  noticesBefore(threadId: string, messageId: string): string[] {
+    return this.db
+      .query<{ value: string }, [string, string]>(
+        `SELECT k.value FROM kv k JOIN messages n ON n.id = substr(k.key, 13) JOIN messages me ON me.id = ?
+         WHERE k.key >= 'agent_later:' AND k.key < 'agent_later;' AND n.thread_id = ? AND n.ord < me.ord AND NOT EXISTS (
+           SELECT 1 FROM messages o WHERE o.thread_id = n.thread_id AND o.ord > n.ord AND o.ord < me.ord AND o.author = 'owner'
+             AND o.copied_at IS NULL AND COALESCE(json_extract(o.json, '$.via'), 'app') != 'share')
+         ORDER BY n.ord`,
+      )
+      .all(messageId, threadId)
+      .map((r) => r.value)
   }
 
   /**
@@ -563,6 +587,35 @@ export class HistoryStore {
   }
   outboxCount(): number {
     return (this.db.query('SELECT COUNT(*) AS n FROM outbox').get() as { n: number }).n
+  }
+
+  // ---- the frames of waiting cards (#2225) -------------------------------------------------------------------
+
+  /**
+   * Keeps the `card.create` the relay took, as it was sent, for as long as the card waits: a relay put back to an earlier
+   * backup has lost the card, and only this frame can bring it back. Nothing is kept for a card that is no longer pending,
+   * and `CardLedger` erases it in the same statement that ends the wait.
+   */
+  keepCardFrame(cardId: string, json: string) {
+    this.db.query("UPDATE cards SET frame_json = ? WHERE id = ? AND state = 'pending'").run(json, cardId)
+  }
+  /** Keeps the `card.update` that carries a permission card's explanation, as it was sent, for as long as the card waits. */
+  keepCardExplain(cardId: string, json: string) {
+    this.db.query("UPDATE cards SET explain_json = ? WHERE id = ? AND state = 'pending'").run(json, cardId)
+  }
+  /**
+   * What the relay was given for each card still waiting at `now` (ms), oldest first: its card.create and, once there is one,
+   * its explanation. A card past its time is left out, whatever its state says.
+   */
+  waitingCardFrames(now: number): Array<{ id: string; create: string; explain: string | null }> {
+    const rows = this.db
+      .query(
+        "SELECT id, frame_json, explain_json, expires_at FROM cards WHERE state = 'pending' AND frame_json IS NOT NULL ORDER BY created_at",
+      )
+      .all() as Array<{ id: string; frame_json: string; explain_json: string | null; expires_at: string }>
+    return rows
+      .filter((r) => now < Date.parse(r.expires_at))
+      .map((r) => ({ id: r.id, create: r.frame_json, explain: r.explain_json }))
   }
 
   // ---- kv ----------------------------------------------------------------------------------------------------

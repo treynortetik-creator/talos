@@ -1,6 +1,6 @@
 // The permission limit of a fleet job. A TASK carries the mode its caller's session runs in (`mode_limit`); the machine that receives
-// it runs the job at the narrower of that and its own, and never wider. This is a permission boundary, so every unknown answers
-// "narrowest" on the sender's side and "refuse" on the receiver's: a mode that cannot be read, named or ranked is never guessed at.
+// it runs the job at the narrower of that and its own, and never wider. This is a permission boundary, so a mode that cannot be
+// read, named or ranked is never guessed at: the sender sends no TASK (fleet.ts) and the receiver refuses one.
 //
 // The local ceiling comes from Main's launch policy. fleet-session.ts reads the active query independently.
 import { existsSync, readFileSync } from 'node:fs'
@@ -9,6 +9,7 @@ import { FLEET_MODES, FleetMode, type FleetModeT } from '@talos-app/protocol'
 import { mainClaudeDir } from '../claude-dir.ts'
 import type { BridgeContext } from '../context.ts'
 import { guardsFile, mainLaunchPath } from '../guards/main-launch.ts'
+import { isMacAppHome, macMainArgs } from '../supervisor/mac-main.ts'
 import { bypassRuledOut, mainMode } from '../supervisor/main-mode.ts'
 import {
   incomparable,
@@ -30,7 +31,7 @@ const RANK: Record<FleetModeT, number> = {
   bypassPermissions: 4,
 }
 
-/** The narrowest mode a sender declares when it cannot tell its own. */
+/** The narrowest of the modes: what two that cannot be ranked against each other come to. */
 export const NARROWEST_FLEET_MODE: FleetModeT = FLEET_MODES[0]
 
 /** A value read as a fleet mode: only one of the six names, as written (no alias, no case folding), else undefined. */
@@ -64,12 +65,13 @@ function launchArgs(args: string[], talosHome: string): string[] {
  * The configured ceiling on this install, as the planner reads it for every thread session (supervisor/main-mode.ts: one
  * implementation, so what a TASK claims is what the threads run with), or undefined when it cannot be known here: no
  * supervisor.json, a file that is not what it should be, or a mode flag that is not one of the six names. The owner's arguments
- * come from supervisor.json and the guards' settings are added as the launch adds them; the mode flag
- * (`--permission-mode`, which the permission_mode tool changes) outranks the settings. A settings mode that Claude Code does not
+ * come from supervisor.json (on the Mac app's own home with none there, from desktop.json: mac-main.ts) and the guards'
+ * settings are added as the launch adds them; the mode flag (`--permission-mode`, which the permission_mode tool changes)
+ * outranks the settings. A settings mode that Claude Code does not
  * know, or a `--settings` that cannot be read, is `plan` (the planner's own rule). `managedDir` is for tests.
  */
 export function ownFleetMode(
-  ctx: Pick<BridgeContext, 'paths' | 'env'>,
+  ctx: Pick<BridgeContext, 'paths' | 'env' | 'config'>,
   io: { managedDir?: string } = {},
 ): FleetModeT | undefined {
   let raw: unknown
@@ -85,7 +87,12 @@ export function ownFleetMode(
   const userHome = ctx.env.userHome
   const agentDir =
     o.agent_dir === '~' ? userHome : o.agent_dir.startsWith('~/') ? join(userHome, o.agent_dir.slice(2)) : o.agent_dir
-  const args = launchArgs(given, ctx.paths.home)
+  const chosen =
+    o.args === undefined && isMacAppHome(ctx.paths.home, userHome)
+      ? macMainArgs(userHome, agentDir, ctx.config.config, given)
+      : given
+  if (!chosen) return undefined
+  const args = launchArgs(chosen, ctx.paths.home)
   const inputs = { agentDir, talosHome: ctx.paths.home, claudeDir: mainClaudeDir({}, userHome) }
   const managed = managedSettings(io.managedDir ?? managedSettingsDir(), agentDir)
   const own = mainSettings(args, agentDir)
@@ -96,21 +103,16 @@ export function ownFleetMode(
   if (bypassRuledOut(inputs, args, {}, own, managed.bypassDisabled, settingSources(args))) {
     if (mode.name === 'bypassPermissions') return 'default'
   }
-  // a mode flag that is not one of the six names cannot be ranked here: unknown (the sender then says plan, the receiver refuses)
+  // a mode flag that is not one of the six names cannot be ranked here: unknown (the sender sends no TASK, the receiver refuses)
   return parseFleetMode(mode.name ?? 'default')
 }
 
 /**
  * The limit a TASK carries: its observed mode capped by policy, narrowed again by `asked` when a caller passes one (it can
- * only narrow). A mode that cannot be read here is the narrowest, never the widest.
+ * only narrow). Both readings are required: a caller that could not make one has no limit to send.
  */
-export function callerLimit(
-  ctx: Pick<BridgeContext, 'paths' | 'env'>,
-  active?: FleetModeT,
-  asked?: FleetModeT,
-): FleetModeT {
-  const policy = ownFleetMode(ctx)
-  const own = policy && active ? narrower(active, policy) : NARROWEST_FLEET_MODE
+export function callerLimit(policy: FleetModeT, active: FleetModeT, asked?: FleetModeT): FleetModeT {
+  const own = narrower(active, policy)
   return asked === undefined ? own : narrower(own, asked)
 }
 

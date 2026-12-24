@@ -3,7 +3,9 @@
 // ends the work. And none is parked for nothing: when parking every quiet one without work would still leave no room, all are left alone.
 // The start then goes over the limit and says so if a quiet session works, else it waits and says for whom. The count comes down again
 // when that work has ended, by the idle park or by the next start that needs the room.
-import { CAP_HOLD_MS, WORKER_TIMING } from '@talos-app/protocol'
+// A quiet session used in the last minutes stays open as well while the Mac's memory has room (`keepLive`): else threads the owner goes
+// back and forth between would park each other at every message. A start still waits when that many are in a turn.
+import { CAP_HOLD_MS, DEFAULT_MAX_LIVE, WORKER_TIMING } from '@talos-app/protocol'
 import { busyLine } from '../supervisor/bg-work.ts'
 import { BACKGROUND_TASK_CEILING_MS, holdsBackground, reportDue } from './background-tasks.ts'
 import type { SdkThreadPort } from './port.ts'
@@ -21,14 +23,25 @@ function works(rec: Rec, now: number): boolean {
   return (holdsBackground(rec) && !(quietMs >= BACKGROUND_TASK_CEILING_MS)) || reportDue(rec, now)
 }
 
+/** A session quiet for less than this is still in use: the owner may be reading its answer. */
+const IN_USE_MS = 10 * 60_000
+
+/** How many sessions may stay open by the computer's memory: six with 32 GB, in proportion with less, never more than six. */
+export const keepLiveFor = (memoryBytes: number): number => Math.min(6, Math.floor((memoryBytes / 2 ** 30) * (6 / 32)))
+
+/** Parked before any other: not used for a while, and no loop that would end with it. */
+const unused = (r: Rec, now: number): boolean =>
+  !r.hasCrons && !(now - Date.parse(r.entry.last_active_at ?? '') < IN_USE_MS)
+
 const holdsSlot = (r: Rec): boolean => SDK_SLOT_STATES.includes(r.state)
 
 /** How many sessions hold a slot. */
 export const slotsHeld = (recs: Iterable<Rec>): number => [...recs].filter(holdsSlot).length
 
 /**
- * Room for one more: `free` (a slot is free, or no limit is known), the session to park first (only when parking quiet ones without work
- * can bring the count under the limit), `over` (it cannot, since quiet ones still work: start over the limit), or `hold` (it cannot,
+ * Room for one more: `free` (a slot is free, no limit is known, or only sessions still in use could make room and there are fewer than
+ * `keep`; a limit set below the default is kept strictly), the session to park first (only when parking quiet ones without work can bring
+ * the count under the limit), `over` (it cannot, since quiet ones still work: start over the limit), or `hold` (it cannot,
  * since the slots are in a turn or the pane engine's: `elsewhere`).
  */
 export function roomFor(
@@ -36,14 +49,17 @@ export function roomFor(
   now: number,
   max: number | null,
   elsewhere: number,
+  keep: number | null,
 ): Rec | 'free' | 'over' | 'hold' {
   const all = [...recs]
   const held = slotsHeld(all) + elsewhere
   if (max === null || held < max) return 'free'
   const quiet = all.filter((r) => r.state === 'idle')
   const free = quiet.filter((r) => !works(r, now))
-  const victim = held - free.length < max ? idleVictim(free) : undefined
-  return victim ?? (free.length < quiet.length ? 'over' : 'hold')
+  if (held - free.length >= max) return free.length < quiet.length ? 'over' : 'hold'
+  const old = free.filter((r) => unused(r, now))
+  if (held - old.length >= max && max >= DEFAULT_MAX_LIVE && held < (keep ?? 0)) return 'free'
+  return idleVictim(old) ?? idleVictim(free) ?? 'hold'
 }
 
 /** A thread's name inside a line: no control or invisible characters, no quotes that would end it early, at most 40 characters. */

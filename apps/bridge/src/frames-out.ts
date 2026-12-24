@@ -6,6 +6,7 @@ import {
   type CardT,
   clipUnits,
   type ErrorCodeT,
+  type FollowRowT,
   type Frame,
   type McpServerEntryT,
   type MessageT,
@@ -61,6 +62,14 @@ export const turnPushFrame = (
   thread_id,
   text: clipUnits(text, TurnPushFrame.shape.text.maxLength ?? Infinity),
   ...(outcome ? { outcome } : {}),
+})
+
+/** Each thread's state for the Lock Screen box (protocol follow.ts; router/follow-publisher.ts): ids and four state words only. */
+export const followStateFrame = (now: number, n: number, rows: FollowRowT[]): Of<'follow.state'> => ({
+  ...env(now),
+  type: 'follow.state',
+  n,
+  rows,
 })
 
 /** A `peer link` card's pairing code, once, to the app socket that approved the card (`ref` is the id of its card.resolve). Never durable. */

@@ -128,7 +128,7 @@ for a in "$@"; do [ "$prev" = --dir ] && dir="$a"; [ "$a" = --rc ] && rc=true; [
 [ "$dry" = 0 ] || { echo "release 1.2.3: dry run ok"; exit 0; }
 [ -f "$W_STATE/publish-not-rc" ] && rc=false
 dmg='{"name":"Talos-1.2.3-universal.dmg"},'; [ -f "$W_STATE/publish-no-dmg" ] && dmg=""
-printf '{"isPrerelease":%s,"assets":[{"name":"Talos-1.2.3-universal.zip"},%s{"name":"latest.json"},{"name":"latest.json.sig"}]}' "$rc" "$dmg" > "$W_STATE/release.json"
+printf '{"isPrerelease":%s,"assets":[{"name":"Talos-1.2.3-universal.zip"},%s{"name":"Talos.dmg"},{"name":"latest.json"},{"name":"latest.json.sig"}]}' "$rc" "$dmg" > "$W_STATE/release.json"
 [ -f "$W_STATE/feed-moves" ] && echo 1.2.3 > "$W_STATE/feed"
 echo "release 1.2.3: ok"
 `

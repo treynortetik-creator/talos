@@ -153,11 +153,6 @@ struct WorkerUpdateCheckTests {
 
   // MARK: the caller's environment and desktop.json (Fable R1-1, R1-2)
 
-  /// What the caller (a Terminal) has: the rig's home, and nothing else of its own.
-  static func cleanCaller(_ r: WorkerRig) -> [String: String] {
-    ["HOME": r.root + "/home", "USER": "alex", "LOGNAME": "alex", "SHELL": "/bin/zsh", "TMPDIR": NSTemporaryDirectory(), "LANG": "en_US.UTF-8"]
-  }
-
   /// The rig's fake-claude switches, as desktop.json `env` would carry them (they ride over the login shell's).
   static func overrides(_ r: WorkerRig) -> [String: String] { r.env.filter { !["PATH", "HOME", "LANG"].contains($0.key) } }
 

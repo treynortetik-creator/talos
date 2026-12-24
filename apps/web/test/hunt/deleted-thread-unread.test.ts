@@ -3,8 +3,9 @@
 // icon's number (badgeCount over the store) never counts messages no screen can clear.
 import { badgeCount, newId } from '@talos-app/protocol'
 import { mkFrame } from '@talos-app/testkit'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import ready from '../../../../packages/protocol/fixtures/frames/ready.json'
+import { filtersFor, searchCached } from '../../src/features/search/logic.ts'
 import { createSocketClient, type SocketClient } from '../../src/lib/socketClient.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { type FakeWs, resetFakeSockets, FakeWs as Ws } from '../helpers/fake-ws.ts'
@@ -88,4 +89,42 @@ it('an older config replayed by catch-up does not take away a listed thread`s un
   expect(st().lastSeq).toBe(seq) // the replay was taken
   expect(st().config?.deleted_threads).toEqual([]) // and `ready`'s newer config stays
   expect(st().unread).toEqual({ old: 2 })
+})
+
+it('search on this device no longer finds a deleted thread`s messages, live or after it was off during the delete', async () => {
+  const found = () => {
+    const all = filtersFor({ threadId: '', from: 'any', hasFile: false, range: 'any' }, 0)
+    return searchCached(st().messages, 'words', all, 'newest').map((h) => h.thread_id)
+  }
+  const archived = { ...old, id: 'archived', name: 'Archived' }
+  ws.deliver('config.sync', configFrame([...cfg.threads, old, archived], []))
+  for (const id of ['old', 'general', 'archived']) reply(id)
+  expect(found().sort()).toEqual(['archived', 'general', 'old'])
+  const saved = st().messages
+  const gone = configFrame([...cfg.threads, archived], ['old'])
+  ws.deliver('config.sync', gone)
+  reply('old')
+  expect(found().sort()).toEqual(['archived', 'general'])
+
+  // a device that was off holds the old copy, and hears of the delete from `ready`
+  client.close()
+  const storage = createMemoryStorage()
+  await storage.put('cache', 'snapshot', { messages: saved, threads: [...cfg.threads, old, archived], config: cfg })
+  client = createSocketClient({
+    storage,
+    wsUrl: 'ws://relay.test/ws',
+    WebSocketImpl: Ws as unknown as typeof WebSocket,
+    isOnline: () => true,
+  })
+  await client.ensureDevice()
+  await client.start({ pinned: true })
+  expect(found()).toContain('old')
+  ws = Ws.all.at(-1) as FakeWs
+  ws.open()
+  readyWith({ agent_config: gone.config, threads: gone.config.threads })
+  expect(found().sort()).toEqual(['archived', 'general'])
+  await vi.waitFor(async () => {
+    const snap = await storage.get<{ messages: object }>('cache', 'snapshot')
+    expect(Object.keys(snap?.messages ?? {}).sort()).toEqual(['archived', 'general'])
+  })
 })

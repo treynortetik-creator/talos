@@ -2,19 +2,21 @@
 // thread and says what goes, then one owner-signed config.patch whose thread list leaves it out. The Mac judges it again at the
 // moment of deletion and says no in words. Shown only when the Mac sends `deleted_threads` in its config (an older one would only drop it from
 // the list and keep its history).
+
 import type { ThreadT } from '@talos-app/protocol'
 import { useId, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { Button } from '../../../ui/index.ts'
 import { useThreadDeletes } from '../manage/threadLimit.ts'
 import type { ThreadForm } from '../manage/useThreadForm.ts'
+import { DELETE_WAITING_CARDS } from '../manage/useThreadPatch.ts'
 
 /** Whether Delete is offered for this thread at all (the Mac still decides). */
 export const canOfferDelete = (t: ThreadT, defaultThread: string): boolean =>
   t.archived && t.kind !== 'system' && t.id !== defaultThread && t.id !== 'general' && t.id !== 'main'
 
 /** Said beside Delete and on its confirm card while the thread has a card waiting: the Mac refuses it too. */
-export const DELETE_WAITING_CARDS = 'It has cards waiting. Answer or dismiss its waiting cards first.'
+export { DELETE_WAITING_CARDS }
 
 export function DeleteThread({
   thread,
@@ -73,8 +75,10 @@ export function DeleteThread({
         Delete “{thread.name}”?
       </legend>
       <p className="m-0 text-sm">
-        This removes the thread and its history from Talos on your Mac, for good. Your files and folders on the computer
-        are not touched. You can't bring it back, only start a new thread.
+        This deletes the thread and its messages from Talos on your Mac. You can't bring it back, only start a new
+        thread. The copy on your Talos server goes later, normally within 7 days. Web pages your agent published stay on
+        your server; the app can't delete them yet. Files you sent in it and Claude's own record of the chat stay on
+        your Mac, and your folders are not touched.
       </p>
       {/* Cancel first: a second quick tap on the place of the Delete button lands on Cancel */}
       {blocked && <p className="m-0 text-sm text-danger">{DELETE_WAITING_CARDS}</p>}

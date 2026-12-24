@@ -13,7 +13,7 @@ import { useEffect, useState } from 'react'
 import { useLocation } from 'react-router'
 import { useStore } from 'zustand'
 import { useTalos } from '../../lib/client.ts'
-import { placeWords, useHost } from '../../lib/hostWords.ts'
+import { hostSteps, placeWords, useHost } from '../../lib/hostWords.ts'
 import { cn } from '../../ui/cn.ts'
 import { Badge, Button, Tabs, TabsContent, TabsList, TabsTrigger } from '../../ui/index.ts'
 import { Link } from '../../ui/link.tsx'
@@ -26,12 +26,14 @@ import { AGENT_TOOLS_ANCHOR } from '../settings/settingsIndex.ts'
 import { PendingWakes } from '../thread-sessions/PendingWakes.tsx'
 import { useWorkersStatus, WORKER_STATE_TEXT } from '../thread-sessions/store.ts'
 import { connectionRefusalOf } from '../threads/manage/useThreadPatch.ts'
+import { useAgentName } from '../threads/useThreads.ts'
 import { AddPlugin } from './AddPlugin.tsx'
 import {
   CTX_LAST_KNOWN_TEXT,
   compactTokens,
   groupCommands,
-  INSTALL_HINT,
+  NO_CONTROLS_TEXT,
+  RESTART_THREAD_AGENT,
   resetsAt,
   resetWords,
   routeBadge,
@@ -142,10 +144,10 @@ function Context({ state, threadId, live }: { state: SessionStateT | undefined; 
             disabled={busyCtl}
             onClick={() => void ctl.compact(threadId)}
           >
-            Make room
+            Compact
           </Button>
           {ctx !== undefined && ctx.used > ROOM_NOTE_PCT && (
-            <p className="m-0 text-xs text-text-2">Sums up the older part of this chat.</p>
+            <p className="m-0 text-xs text-text-2">Your agent keeps a summary and gets room again.</p>
           )}
           {state?.busy && <p className="m-0 text-xs text-text-2">Starts after this answer.</p>}
         </div>
@@ -196,7 +198,7 @@ function Usage({ state, now }: { state: SessionStateT | undefined; now: number }
 // ---- busy word ----------------------------------------------------------------------------------------------------
 
 function BusyWord({ state }: { state: SessionStateT }) {
-  const word = state.compacting ? 'Making room' : state.busy ? 'Working' : 'Idle'
+  const word = state.compacting ? 'Compacting' : state.busy ? 'Working' : 'Idle'
   return (
     <span
       data-testid="session-busy"
@@ -213,11 +215,11 @@ function BusyWord({ state }: { state: SessionStateT }) {
 
 // ---- outcome line -------------------------------------------------------------------------------------------------
 
-/** The Mac still answers "Make room" in Claude Code's own words. */
+/** The Mac still answers "Compact" in Claude Code's own words. */
 const roomWords = (text: string): string =>
   text
     .replace(/^Compacts after this turn\.?$/, 'Starts after this answer.')
-    .replace(/^Compacting\.$/, 'Making room…')
+    .replace(/^Compacting\.$/, 'Compacting…')
     .replace(/^Compacted\..*$/, 'Done. This chat has room again.')
 
 function OutcomeLine({ outcome, waiting }: { outcome: Outcome | undefined; waiting: boolean }) {
@@ -360,16 +362,17 @@ function ThreadSessionRows() {
 
 /**
  * SDK Main has no mod, so no agents snapshot ever comes. Its own state (hooks-sourced, scope main) still says it is up:
- * show Main as one row, running while that state is fresh, `unknown` once it lapsed. Never "No agents running."
+ * show it as one row, by its name, running while that state is fresh, `unknown` once it lapsed. Never "No agents running."
  */
 function SdkMainRow() {
   const ctl = useSessionController()
+  const agent = useAgentName()
   const phase = useStore(ctl.store, (s) => s.phase)
   const status = phase === 'live' ? 'running' : 'unknown'
   return (
     <p data-testid="agents-sdk-main" className="m-0 flex min-h-11 items-center gap-2 text-sm">
       <AgentStatusMark status={status} />
-      <span className="font-semibold">Main</span>
+      <span className="min-w-0 break-words font-semibold">{agent}</span>
       <span className="text-text-2">· {STATUS_WORD[status]} on the SDK</span>
     </p>
   )
@@ -501,6 +504,7 @@ export function PluginsTab({ inventory }: { inventory: SessionInventoryT | undef
  * the commands, MCP servers and plugins. The docked panel and the sheets leave all of that out.
  */
 export function SessionPanel({ threadId, inline }: { threadId: string; inline?: boolean }) {
+  const host = useHost()
   const toolsFirst = useLocation().hash === `#${AGENT_TOOLS_ANCHOR}`
   const ctl = useSessionController()
   const state = useStore(ctl.store, (s) => s.state)
@@ -527,7 +531,7 @@ export function SessionPanel({ threadId, inline }: { threadId: string; inline?: 
         <div className="flex justify-end">
           {phase === 'offline' ? (
             <Badge tone="neutral" data-testid="mod-offline">
-              Mod offline
+              Controls offline
             </Badge>
           ) : (
             <BusyWord state={state} />
@@ -540,7 +544,8 @@ export function SessionPanel({ threadId, inline }: { threadId: string; inline?: 
           data-testid="mod-hint"
           className="m-0 rounded-button border border-line bg-surface-2 px-3 py-2 text-sm text-text-2"
         >
-          {INSTALL_HINT}
+          {NO_CONTROLS_TEXT}
+          {state?.scope === 'main' ? ` ${hostSteps(host).modQuiet}` : state?.scope ? ` ${RESTART_THREAD_AGENT}` : null}
         </p>
       )}
 

@@ -199,7 +199,7 @@ test('a late refusal of a card the owner answered Keep waiting changes nothing',
 
 const ownerLines = () =>
   h.relay.frames.filter(
-    (f) => f.direction === 'from_bridge' && JSON.stringify(f).includes('A card from your agent could not be delivered'),
+    (f) => f.direction === 'from_bridge' && JSON.stringify(f).includes("A card from your agent couldn't be delivered"),
   ).length
 const looks = async (n: number, everyMs: number) => {
   for (let i = 0; i < n; i++) await lookAfter(everyMs)

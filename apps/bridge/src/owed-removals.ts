@@ -2,9 +2,13 @@
 // still serves it until it is told. The removal is remembered in the bridge's own store, by the device's id, and the relay is asked again
 // about once a minute until it answers. Only a removal that has passed the rules of `devices_revoke` (cli-ops.ts) gets here. It is never
 // let go without a line to the owner. A phone paired again has a new key and so a new id: an old removal cannot reach it.
+// A server put back to an earlier backup has forgotten the removals made since, so `tellAll` names every one again (#2222).
+import { DeviceId } from '@talos-app/protocol'
 import type { BridgeContext } from './context.ts'
 import { postSystemNotice } from './context.ts'
-import { type RelayHttp, RelayHttpError } from './relay-http.ts'
+import type { Logger } from './log.ts'
+import { RelayClient, type RelayClientOptions } from './relay-client.ts'
+import { RelayHttp, RelayHttpError } from './relay-http.ts'
 
 const KEY = 'owed_removals'
 export const REMOVAL_RETRY_MS = 60_000
@@ -28,6 +32,7 @@ export class OwedRemovals {
   private nextAt = 0
   /** The ids a call runs for now. */
   private readonly asking = new Set<string>()
+  private round: Promise<void> | undefined
 
   constructor(private readonly ctx: BridgeContext) {}
 
@@ -67,6 +72,46 @@ export class OwedRemovals {
     } finally {
       this.asking.delete(id)
     }
+  }
+
+  /**
+   * Tells the relay of every device removed on this computer, taken before or not: it may have been put back to a backup that still lets
+   * one in. Runs before every dial (`revoke` then signs with that dial's key) and before a write over HTTP (`beforeWrite`).
+   * Throws unless the relay took them all, and then nothing may be sent to it.
+   */
+  async tellAll(revoke = (id: string) => this.ctx.http.revokeDevice(id)): Promise<void> {
+    const { ctx } = this
+    const devices = ctx.devices.list()
+    const oneLeft = devices.some((d) => d.pinned_at && !d.revoked_at)
+    const owed = this.ids()
+    // an owed one with no approved device left is held back, as in `askAgain`
+    const gone = devices.filter(
+      (d) => d.revoked_at && DeviceId.safeParse(d.id).success && (oneLeft || !owed.includes(d.id)),
+    )
+    for (let i = 0; i < gone.length; i += 4)
+      await Promise.all(
+        gone.slice(i, i + 4).map((d) =>
+          revoke(d.id).catch((e) => {
+            if (!unknownThere(e)) throw e
+          }),
+        ),
+      )
+  }
+
+  /** `tellAll` for a write over HTTP: writes that come at the same time share one round. */
+  async beforeWrite(client: { connected: boolean; silentForMs: number } | undefined): Promise<void> {
+    // A socket heard from just now was dialled after the relay had every removal (`clientAfterRemovals`). One that has gone quiet may
+    // be dead, with the relay behind it put back since the dial.
+    if (client?.connected && client.silentForMs < 10_000) return
+    this.round ??= this.tellAll().finally(() => {
+      this.round = undefined
+    })
+    await this.round.catch((e) => {
+      // never the relay's own error: the caller would read its status as the answer to what it wanted to send
+      throw new Error(
+        `Not sent: the server hasn't confirmed yet that your removed devices are signed out (${(e as Error).message}).`,
+      )
+    })
   }
 
   /** Called at every poll. */
@@ -120,3 +165,27 @@ export class OwedRemovals {
 
 /** This bridge's remembered removals. */
 export const removalsOf = (ctx: BridgeContext): OwedRemovals => (ctx.removals ??= new OwedRemovals(ctx))
+
+/** The relay's HTTP API for a bridge: every write waits until the relay has the removals. `now` is read at each write. */
+export const httpAfterRemovals = (
+  url: string,
+  getKey: ConstructorParameters<typeof RelayHttp>[1],
+  fetchFn: ConstructorParameters<typeof RelayHttp>[2],
+  log: Logger,
+  now: () => [BridgeContext, RelayClient | undefined],
+): RelayHttp =>
+  new RelayHttp(
+    url,
+    getKey,
+    fetchFn,
+    undefined,
+    (m, f) => log.warn(m, f),
+    () => {
+      const [ctx, client] = now()
+      return removalsOf(ctx).beforeWrite(client)
+    },
+  )
+
+/** The live connection: before each dial the relay is told of every removal, signed with that dial's key. */
+export const clientAfterRemovals = (ctx: BridgeContext, http: RelayHttp, o: RelayClientOptions): RelayClient =>
+  new RelayClient({ ...o, beforeDial: (key) => removalsOf(ctx).tellAll((id) => http.revokeDevice(id, key)) })

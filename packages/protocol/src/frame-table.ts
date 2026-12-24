@@ -213,6 +213,8 @@ export const FRAME_TABLE = {
   // the end of a dedicated thread's turn: the relay pushes it as a reply and keeps nothing for the apps (turn-push.ts); it acks it
   // itself, as before the table, so it is not durable here
   'turn.push': row({ dirs: [B2R] }),
+  // each thread's state for the Lock Screen box (follow.ts): ephemeral, the relay keeps only the latest and tells no app
+  'follow.state': row({ dirs: [B2R] }),
   'search.query': row({ dirs: [A2R, R2B], signed: 'owner', ephemeral: 'read', family: 'v2_read' }),
   'search.results': row({ dirs: [R2A, B2R], ephemeral: 'read', family: 'v2_read' }),
   'memory.tree': row({ dirs: [A2R, R2B], signed: 'owner', ephemeral: 'read', family: 'v2_read' }),

@@ -1,4 +1,5 @@
-"""_talos_session.py: the IDENTITY and SETUP blocks of the session-start digest. Not a hook itself; nothing registers it.
+"""_talos_session.py: the IDENTITY and SETUP blocks of the session-start digest, and the first session's
+speed test of the reranker. Not a hook itself; nothing registers it.
 
 hooks/session-start.py imports this lazily inside a try, so a missing or broken copy costs those two blocks and never the
 rest of the digest. It takes the folder root and the containment check from the caller (the project root comes from the
@@ -16,6 +17,7 @@ import json
 import os
 import re
 import stat
+import subprocess
 import time
 
 _INVISIBLE = re.compile("[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]")
@@ -310,3 +312,22 @@ def onboarding_block(project_dir, contained, headless, source="startup"):
         )
     except Exception:
         return ""
+
+
+def time_reranker(project_dir, code_root, headless, own_code, contained):
+    """A setup that downloaded the reranker model leaves .index/.rerank-time-wanted instead of making the owner wait for its
+    speed test. The first session runs the test, DETACHED and low-priority. mem_rerank.py removes the mark when it starts, and
+    leaves it for a later session on battery. No mark (every older install): nothing runs. Never throws."""
+    try:
+        idx = os.path.join(project_dir, ".index")
+        if headless or not os.path.isfile(os.path.join(idx, ".rerank-time-wanted")):
+            return
+        base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+        py = os.path.join(base, "talos", "venv", "bin", "python")
+        script = os.path.join(code_root, "scripts", "memory", "mem_rerank.py")
+        if not (os.access(py, os.X_OK) and os.path.isfile(script) and own_code(script) and contained(idx)):
+            return
+        subprocess.Popen([py, script, "--probe", project_dir, "--if-wanted"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, cwd=project_dir, start_new_session=True)   # it lowers its own priority
+    except Exception:
+        pass

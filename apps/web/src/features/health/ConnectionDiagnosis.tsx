@@ -9,10 +9,10 @@ import { diagnosticsText } from './diagnostics.ts'
 import { gatherDiagnostics } from './gather.ts'
 import { healthRows } from './rows.ts'
 
-type Result = 'Connected' | 'Failed' | 'Key refused' | 'Unknown'
-const MARK: Record<Result, string> = { Connected: '✓', Failed: '✕', 'Key refused': '✕', Unknown: '–' }
+type Result = 'Connected' | 'Failed' | 'Not recognized' | 'Unknown'
+const MARK: Record<Result, string> = { Connected: '✓', Failed: '✕', 'Not recognized': '✕', Unknown: '–' }
 
-export const CHECK_SERVER = 'Check your internet connection and that your Talos server is running.'
+export const CHECK_SERVER = 'Check your internet. If it works, tell the person who helps you with Talos.'
 
 export function ConnectionDiagnosis({
   connection,
@@ -39,11 +39,11 @@ export function ConnectionDiagnosis({
         : status?.bridge.online
           ? 'Connected'
           : status?.bridge.auth_refused_at
-            ? 'Key refused'
+            ? 'Not recognized'
             : 'Failed',
     ],
   ]
-  const keyDetail = hops.some(([, result]) => result === 'Key refused') ? hostSteps(host).keyDetail : null
+  const keyDetail = hops.some(([, result]) => result === 'Not recognized') ? hostSteps(host).keyDetail : null
   const facts = gatherDiagnostics({
     rows: status
       ? healthRows(status, { scheduler: undefined, host }).filter((r) => r.id === 'bridge' || r.id === 'relay')
@@ -73,7 +73,7 @@ export function ConnectionDiagnosis({
         {hops.map(([label, result]) => (
           <li
             key={label}
-            className={`flex items-baseline gap-2 ${result === 'Failed' || result === 'Key refused' ? 'text-danger' : 'text-text-2'}`}
+            className={`flex items-baseline gap-2 ${result === 'Failed' || result === 'Not recognized' ? 'text-danger' : 'text-text-2'}`}
           >
             <span aria-hidden="true" className="w-3 shrink-0 text-center">
               {MARK[result]}
@@ -88,23 +88,11 @@ export function ConnectionDiagnosis({
         <p className="m-0 text-text-2">{step}</p>
         {keyDetail && (
           <details>
-            <summary>How to get the key your server needs</summary>
+            <summary>Details</summary>
             <p>{keyDetail}</p>
           </details>
         )}
       </div>
-      <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 font-mono text-xs">
-        <dt>App</dt>
-        <dd>{facts.app}</dd>
-        <dt>Protocol</dt>
-        <dd>v{facts.protocol}</dd>
-        {facts.relay && (
-          <>
-            <dt>Server</dt>
-            <dd>{facts.relay}</dd>
-          </>
-        )}
-      </dl>
       <div className="flex flex-wrap gap-2">
         <Button variant="outline" onClick={onRetry}>
           Retry now

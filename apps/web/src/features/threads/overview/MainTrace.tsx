@@ -2,10 +2,13 @@ import { MAIN_TRACE_FEATURE, type TraceEventT } from '@talos-app/protocol'
 import { useEffect, useState } from 'react'
 import { type TalosClient, useTalos, useTalosClient } from '../../../lib/client.ts'
 import { useFeature } from '../../../lib/v2Client.ts'
+import { IconBook } from '../../../ui/icons.tsx'
 import { Button, Sheet, SheetClose, SheetContent, SheetTitle, SheetTrigger } from '../../../ui/index.ts'
-
-import { CURTAIN_TITLE, CurtainSheet } from '../../curtain/CurtainSheet.tsx'
+import { CURTAIN_LINE, CURTAIN_TITLE, CurtainSheet } from '../../curtain/CurtainSheet.tsx'
+import { useTraceId } from '../../curtain/entry.tsx'
 import { useCurtainListed } from '../../curtain/useCurtain.ts'
+import { PHONE_QUERY } from '../../phone/PhoneChrome.tsx'
+import { useMediaQuery } from '../../settings/useMedia.ts'
 import { useAgentName } from '../useThreads.ts'
 
 function EventRow({ event }: { event: TraceEventT }) {
@@ -89,6 +92,7 @@ function TracePage({ read }: { read: NonNullable<TalosClient['readMainTrace']> }
   )
 }
 
+/** The phone's way to "Behind the curtain" (a computer has it in the thread's menu), and the older view of a Mac that does not page it. */
 export function MainTrace({ threadId }: { threadId: string }) {
   const client = useTalosClient()
   const main = useTalos((s) => s.config?.default_thread)
@@ -96,10 +100,27 @@ export function MainTrace({ threadId }: { threadId: string }) {
   const [open, setOpen] = useState(false)
   const paged = useCurtainListed()
   const agent = useAgentName()
+  const phone = useMediaQuery(PHONE_QUERY)
+  const traceId = useTraceId(threadId)
+  if (paged && client.trace) {
+    if (!phone || traceId === undefined) return null
+    const entry = (
+      <button
+        type="button"
+        data-testid="overview-curtain"
+        className="flex min-h-11 w-full items-center gap-3 rounded-card border border-line bg-surface px-4 py-3 text-left"
+      >
+        <IconBook width={20} height={20} aria-hidden="true" className="shrink-0" />
+        <span className="min-w-0">
+          <span className="block font-semibold">{CURTAIN_TITLE}</span>
+          <span className="block text-sm text-text-2">{CURTAIN_LINE}</span>
+        </span>
+      </button>
+    )
+    return <CurtainSheet threadId={traceId} chatId={threadId} open={open} onOpenChange={setOpen} trigger={entry} />
+  }
   if (threadId !== main || available !== 'on') return null
   const trigger = <Button variant="outline">{CURTAIN_TITLE}</Button>
-  if (paged && client.trace)
-    return <CurtainSheet threadId="main" open={open} onOpenChange={setOpen} trigger={trigger} />
   if (!client.readMainTrace) return null
   return (
     <Sheet open={open} onOpenChange={setOpen}>

@@ -7,7 +7,6 @@ export const TERM_WORDS = {
   // This piece has no indicator on the Mac, so it claims none (the Mac app's "remote viewer open" window is a later piece).
   cardLine: 'Read-only. Nothing you do here types into it.',
   pickerLabel: 'Which terminal',
-  main: 'Main',
   watch: 'Watch',
   watchAgain: 'Watch again',
   opening: 'Opening…',

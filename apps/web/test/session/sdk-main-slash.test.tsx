@@ -67,13 +67,13 @@ const messages = (c: ReturnType<typeof setup>) => c.sent.filter((f) => f.type ==
 const MINE = listOf(row('compact', 'builtin', 'control'), row('mine-this', 'user', 'message'))
 
 describe('the / picker on SDK Main', () => {
-  it('lists a skill the SDK lists, and says it sends as a message', async () => {
+  it('lists a skill the SDK lists by a readable name', async () => {
     const { emit } = mount()
     await wait()
     await emit(MINE)
     await userEvent.type(box(), '/mine')
     const opt = (await screen.findByText('/mine-this')).closest('[role=option]') as HTMLElement
-    expect(opt.textContent).toContain('Sends as message')
+    expect(opt.textContent).toContain('Mine this')
   })
 
   it('picking it sends a signed type_command, and no message', async () => {
@@ -84,6 +84,22 @@ describe('the / picker on SDK Main', () => {
     await userEvent.keyboard('{Enter}')
     await waitFor(() => expect(controls(client)).toHaveLength(1))
     expect(controls(client)[0]).toMatchObject({ action: 'type_command', command: 'mine-this', source: 'user' })
+    expect(messages(client)).toHaveLength(0)
+  })
+
+  it('Enter never runs a name that is only close to what was typed: it goes in the box first (#1668)', async () => {
+    const { client, emit } = mount()
+    await wait()
+    await emit(MINE)
+    await userEvent.type(box(), '/comapct')
+    const opt = (await screen.findByText('/compact')).closest('[role=option]') as HTMLElement
+    expect(opt.getAttribute('aria-selected')).toBe('false')
+    await userEvent.keyboard('{ArrowDown}{Enter}')
+    expect(box().value).toBe('/compact')
+    await wait()
+    expect(controls(client)).toHaveLength(0)
+    await userEvent.keyboard('{Enter}')
+    await waitFor(() => expect(controls(client)).toHaveLength(1))
     expect(messages(client)).toHaveLength(0)
   })
 

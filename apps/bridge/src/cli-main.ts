@@ -54,6 +54,7 @@ import { RelayHttp, RelayHttpError } from './relay-http.ts'
 import { feedDeps, relayReleaseReport } from './release-feed.ts'
 import { runCommand } from './run-command.ts'
 import { cmdSchedules } from './schedules/cli.ts'
+import { hostLabel } from './schedules/discovery.ts'
 import { releaseCheckout, type SourceStamp, stampName } from './source-stamp.ts'
 import { type BridgeLiveness, bridgeLiveness, readStatusFile, runningBridge } from './status-file.ts'
 import { mainTee } from './subagent-tee.ts'
@@ -368,6 +369,7 @@ function enrollCli(env: BridgeEnv, io: CliIO, deps: CliDeps): EnrollCli {
     renderQr: (t) => renderQr(t),
     keyRefusedHint: (e) => keyRefusedHint(env, e),
     fail: (m) => new CliError(m),
+    macName: () => hostLabel(), // the Mac's own name, for the phone's list: in the link only
   }
 }
 

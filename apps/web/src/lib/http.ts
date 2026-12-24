@@ -13,6 +13,14 @@ export class HttpError extends Error {
   }
 }
 
+/**
+ * The session is over only when the relay itself says so: a 401 with its own `{ error: 'unauthorized' }`. A company proxy or a
+ * sign-in portal answers 401 too, and that must never sign anyone out: it would erase the chats and the messages not sent yet.
+ */
+export function sessionOver(status: number, body: unknown): boolean {
+  return status === 401 && (body as { error?: unknown } | null | undefined)?.error === 'unauthorized'
+}
+
 /** Why the relay ended a session, from the body of its 401 (`{ error: 'unauthorized', reason }`); null when it did not say. */
 export function endReasonOf(body: unknown): string | null {
   const r = body && typeof body === 'object' ? (body as { reason?: unknown }).reason : undefined

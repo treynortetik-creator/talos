@@ -29,6 +29,8 @@ socket's peer pid must equal the pid in bridge.pid), so a stand-in listener on t
 gets a decision. It stays silent in an unattended `claude -p` run (CLAUDE_CODE_SESSION_ATTENDED=0), where an ask is refused, and
 in a thread session it runs only from the copy registered in that session's own settings (TALOS_APP_PERM_HOOK_SOURCE=worker), so
 the agent folder's copy of the same hook never raises a second card.
+THE END OF A TURN. The Mac app registers this hook on `Stop` too, for a thread in a terminal: it asks the bridge whether a message waits
+and, only on a yes, sends the session to `read_inbound` with one fixed line (see `turn_end`).
 A test sets TALOS_TEST_SANDBOX to its temp folder, and the hook then never connects to a hub outside it.
 Kill switch: permission-relay.off in the hook state folder, or TALOS_PERMISSION_RELAY_OFF=1. Python 3.9, standard library only. Test: scripts/test-permission-relay.sh
 """
@@ -43,6 +45,7 @@ import uuid
 
 WAIT_S = 3590.0                  # just under the registered 3600 s timeout; Claude Code ends the hook sooner (answered, or its countdown)
 CONNECT_S = 2.0
+STOP_WAIT_S = 3.0                # the whole look for waiting messages at the end of a turn: a bridge that does not answer never holds the turn longer
 MAX_LINE_BYTES = 250 * 1024      # the hub drops a line over 300 KB; an input this big is never sent, so no card shows half of it
 
 try:
@@ -171,7 +174,7 @@ def ask_bridge(req, deadline, parent, watcher):
             return None
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
-        sock.settimeout(CONNECT_S)
+        sock.settimeout(max(0.05, min(CONNECT_S, deadline - time.monotonic())))
         try:
             old = os.getcwd()
         except OSError:
@@ -218,6 +221,8 @@ def ask_bridge(req, deadline, parent, watcher):
             sock.close()
         except Exception:
             pass
+    if req["t"] == "turn_end":
+        return "waiting" if isinstance(msg, dict) and msg.get("t") == "turn_end_result" and msg.get("id") == req["id"] and msg.get("waiting") is True else None
     if not isinstance(msg, dict) or msg.get("t") != "perm_result" or msg.get("id") != req["id"]:
         return None
     d = msg.get("decision")
@@ -919,10 +924,23 @@ def folder_settings_problem():
     return folder_check()[0]
 
 
+def turn_end():
+    """A thread's turn in a terminal ends: if the bridge says a message waits, the session goes on and reads it. The bridge says so once for a message."""
+    thread, nonce = os.environ.get("TALOS_APP_WORKER_THREAD"), os.environ.get("TALOS_APP_WORKER_NONCE")
+    if not thread or not nonce or os.environ.get("TALOS_APP_PERM_HOOK_SOURCE") != "worker" or os.environ.get("CLAUDE_CODE_SESSION_ATTENDED") == "0":
+        return
+    req = {"t": "turn_end", "id": "e_" + uuid.uuid4().hex[:24], "thread_id": thread, "nonce": nonce, "pid": claude_pid()}
+    if ask_bridge(req, time.monotonic() + min(STOP_WAIT_S, wait_seconds()), os.getppid(), _NoWatch(None)) == "waiting":
+        sys.stdout.write(json.dumps({"decision": "block", "reason": "Talos: new message in this thread. Call read_inbound."}) + "\n")
+        sys.stdout.flush()
+
+
 def main():
     try:
         raw = sys.stdin.read() or "{}"
         call = json.loads(raw)
+        if isinstance(call, dict) and call.get("hook_event_name") == "Stop":
+            return turn_end()
         if not isinstance(call, dict) or not isinstance(call.get("tool_name"), str) or not call["tool_name"]:
             return
         call["_raw"] = raw           # the text as Claude Code wrote it: the PreToolUse lookup keys on its raw tool_input (_talos_common.pre_key)

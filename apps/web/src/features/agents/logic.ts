@@ -12,10 +12,10 @@ import {
 } from '@talos-app/protocol'
 
 export const SHELL_KINDS: readonly AgentKindT[] = ['shell', 'monitor']
-export const MOD_MISSING_TEXT = 'Needs the Talos mod (Settings → Advanced → Models and tools).'
+export const MOD_MISSING_TEXT = "No list of agents yet. If one is working and doesn't show here, restart your agent."
 export const EMPTY_TEXT = 'No agents running.'
 /** An empty snapshot from a mod that has since lapsed: the app cannot claim nothing runs now. */
-export const EMPTY_OFFLINE_TEXT = 'No agents when the mod was last seen.'
+export const EMPTY_OFFLINE_TEXT = 'No agents were running when we last heard.'
 
 export const STATUS_WORD: Record<AgentRunStatusT, string> = {
   pending: 'starting',
@@ -76,7 +76,7 @@ export function agentTree(rows: readonly AgentRowT[]): AgentNode[] {
 export type AgentGroups = {
   agents: AgentNode[]
   shells: AgentNode[]
-  /** "2 shells · 1 monitor": the live ones, or every row when none is live (the mod lapsed, or they all ended). */
+  /** How many: the live ones, or every row when none is live (the mod lapsed, or they all ended). */
   shellSummary: string
 }
 
@@ -87,14 +87,7 @@ export function groupAgents(snap: AgentsSnapshotT | undefined, nowMs: number): A
   return {
     agents: agentTree(rows.filter((r) => !isShell(r))),
     shells: agentTree(rows.filter(isShell)),
-    shellSummary:
-      [plural(c.shells, 'shell'), plural(c.monitors, 'monitor')].filter(Boolean).join(' · ') ||
-      [
-        plural(rows.filter((r) => r.kind === 'shell').length, 'shell'),
-        plural(rows.filter((r) => r.kind === 'monitor').length, 'monitor'),
-      ]
-        .filter(Boolean)
-        .join(' · '),
+    shellSummary: String(c.shells + c.monitors || rows.filter(isShell).length || ''),
   }
 }
 

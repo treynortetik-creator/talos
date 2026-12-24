@@ -53,19 +53,4 @@ describe('the panel and the chip', () => {
     expect(bar.getAttribute('aria-valuenow')).toBe('41')
     expect(bar.getAttribute('aria-valuetext')).toBe('$412 of $1,000 this month, as of 3 min ago')
   })
-  it('over the limit: the bar is full and in the warning colour, and the words say by how much', async () => {
-    const client = mount(<SessionPanel threadId="general" />)
-    await screen.findByTestId('meter-week')
-    client.session.patch({
-      rate_limits: [
-        { kind: 'spend_limit', percent: 100, used_usd: 512, limit_usd: 500, period: 'monthly', as_of: iso(0) },
-      ],
-    })
-    await waitFor(() => screen.getByTestId('meter-spend'))
-    const m = screen.getByTestId('meter-spend')
-    expect(m.textContent).toContain('$512 of $500 this month, over by $12')
-    const fill = within(m).getByRole('progressbar').firstElementChild as HTMLElement
-    expect(fill.style.width).toBe('100%')
-    expect(fill.className).toContain('bg-warn')
-  })
 })

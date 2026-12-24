@@ -1797,42 +1797,6 @@ index 00000000..1e00a19f
 +  await expect(page.getByTestId('thread-settings')).toBeVisible()
 +  await expect(section(page)).toHaveCount(0)
 +})
-diff --git a/docs/SECURITY.md b/docs/SECURITY.md
-index ad1a972e..90786502 100644
---- a/docs/SECURITY.md
-+++ b/docs/SECURITY.md
-@@ -720,6 +720,31 @@ before it shipped; each finding of that review has a test in `apps/bridge/test/f
-   back between the checks before and after can have a few names and sizes of that place listed (never its contents: a read goes through the
-   fenced handle). That needs write access inside the thread's folder, which that thread's own session has anyway.
- 
-+## A thread's instructions (AGENTS.md, an owner edit)
-+
-+Thread settings can edit `AGENTS.md` in the folder of a thread with its own session (`packages/protocol/src/frames-agents-md.ts`,
-+`apps/bridge/src/files/agents-md.ts`). Claude Code loads it beside `CLAUDE.md` in thread sessions (`withInstructionFiles`), so a save shapes
-+that thread's next sessions: it is a prompt-injection surface, and it is treated as one.
-+
-+- **Who may save.** A pinned, unrevoked owner device, a signature over the raw frame, fresh and once (`agents_md.read` and `agents_md.write`
-+  run on the same read queue as the Files pane, `inbound-reads.ts`). The owner's call: no passkey step per save, and no card even in trust
-+  mode. The same signed save sent again is refused. It is no agent tool and in no agent instruction; only a live main bridge answers.
-+- **Nothing kept on the way.** The relay routes the request to the Mac and the answer to the asking socket only, by request id and answer
-+  type; it stores none of it and replays none of it to another device or to the Mac reconnecting (`apps/relay/test/core/agents-md-relay.test.ts`).
-+- **Which folder.** A dedicated thread's own folder only, by the supervisor's rules (`agentsMdFolderFor`). Never the shared agent folder,
-+  even for a dedicated thread that runs in it: a save there would be Main's and every shared thread's instructions too. Inside the Files
-+  pane's fence (`FilesService.fencedName`): not in a hidden or refused place, and not what a `.talos-lead` marker protects.
-+- **The file.** Read through one handle with no link followed anywhere in its path, a regular file with one name: a link, or a hard link to
-+  a file elsewhere, is neither read nor replaced. At most 64 KB; a larger file is shown as too large and cannot be saved over from here. A
-+  save is written to a new file in the same folder (created, never an existing one) and renamed over `AGENTS.md`, and only when the file is
-+  still the one the editor loaded (`base_sha`): a change made meanwhile is refused, never lost.
-+- **The agent may edit it too.** Its agents are expected to keep their own instruction files, so nothing refuses an edit made outside
-+  Settings. The Mac keeps, under `<talos home>/threads/<id>/`, the text before each save (`agents-md.prev`) and the text of the last save
-+  (`agents-md.saved`). Settings shows a change made elsewhere as a diff against that save, and the next start of that thread's session posts
-+  one quiet system line in the thread (it never holds the start, and says so once per change).
-+- **What the app trusts.** The answer must be for the thread asked, with a real sha and text within the cap, or it is refused, never shown
-+  or saved over (`apps/web/src/lib/socketAgentsMd.ts`).
-+
- ## The bug report webhook address (an owner setting)
- 
- Where the relay announces a new bug report (`bug_webhook_url`, a Standard Webhooks call signed with the relay's
 diff --git a/packages/protocol/fixtures/frames/agents_md.file.json b/packages/protocol/fixtures/frames/agents_md.file.json
 new file mode 100644
 index 00000000..752c5fd4

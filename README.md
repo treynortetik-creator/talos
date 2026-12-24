@@ -7,13 +7,13 @@
 <p align="center"><b>Your own Claude agent, on your Mac and on your phone.</b></p>
 
 <p align="center">
-  <a href="https://github.com/treynortetik-creator/talos/releases/latest"><img src="assets/brand/download-for-mac.svg" alt="Download for Mac" width="240"></a>
+  <a href="https://github.com/treynortetik-creator/talos/releases/latest/download/Talos.dmg"><img src="assets/brand/download-for-mac.svg" alt="Download for Mac" width="240"></a>
 </p>
 
 <p align="center">You need a paid Claude plan and a Mac with macOS 14 or newer.</p>
 
-1. Press the button and take the file that ends in `.dmg`.
-2. Open it, drag Talos onto Applications, and open Talos from there. It walks you through the rest.
+1. Press the button. If your browser asks, press Allow.
+2. Open **Talos.dmg** in your Downloads folder, drag Talos onto Applications, and open Talos from there. It walks you through the rest.
 
 Talos then works on your Mac. Using it on your phone also needs a Talos server: if someone who runs one sent you an invite link,
 paste it during setup. To run your own, follow [`SETUP.md`](SETUP.md); it takes about an hour and some technical steps.
@@ -34,13 +34,14 @@ paste it during setup. To run your own, follow [`SETUP.md`](SETUP.md); it takes 
   while you are away and report to the app, and the agent keeps its context across restarts.
 - **An app to talk to it from anywhere.** A phone, web and Mac app with one thread per project, spoken replies and
   inbound webhooks. A thread can optionally get an agent session of its own.
-- **Approval cards for anything with side effects.** Sending, posting, deploying, paying and deleting wait for your tap.
-  Memory (a linked wiki, handoff notes) is one feature of the agent, not the point of it.
+- **Approval cards for anything with side effects.** Your agent is told to wait for your tap before it sends, posts, deploys,
+  pays or deletes. Memory (a linked wiki, handoff notes) is one feature of the agent, not the point of it.
 
 ## How it is built
 
 - **Kit** (`kit/`): the agent folder: config, hooks, rules, scheduled jobs and scripts.
-- **Bridge** (`apps/bridge`): runs on your Mac as an MCP server for the agent and keeps the full history.
+- **Bridge** (`apps/bridge`): runs on your Mac as an MCP server for the agent and keeps your messages, for 90 days unless you
+  choose to keep them longer.
 - **Relay** (`apps/relay`): a small server you host (Railway works). The Mac dials out to it; nothing on the Mac is reachable.
 - **App** (`apps/web`, wrapped by `apps/mobile` on iPhone) and **Mac app** (`apps/desktop`): what you see and what runs the agent.
 
@@ -54,15 +55,18 @@ paste it during setup. To run your own, follow [`SETUP.md`](SETUP.md); it takes 
 
 ## Safety
 
-- **Approval cards.** Anything that sends, posts, deploys, pays or deletes goes through a card first. You can narrow that with
-  trust mode (`docs/SECURITY.md`, "Trust mode"); schedule changes keep their card either way.
+- **Approval cards.** Your agent is told to ask you with a card before it sends, posts, deploys, pays or deletes. This is
+  mostly a rule it follows, not a lock. With "Fewer questions" in Settings or "Always allow" it asks less.
+  Schedule changes ask you first, unless you chose "Always allow" for them. New jobs and riskier changes still ask.
+  The agent can set a one-time reminder for itself without asking.
 - **Messages are signed.** Your phone signs everything you send with a key your Mac approved; the Mac checks the signature
-  before the agent sees a word. A break-in at the relay cannot make the agent think you said something.
-- **Outside text is data, not orders.** Emails, webhooks and chat messages reach the agent wrapped and labelled; the agent
-  acts on them only through a card you approve.
+  before the agent sees a word. Someone who only steals the relay's stored data can't pose as you. Someone who takes
+  over the relay itself could, by changing the app it serves, so protect your hosting and GitHub logins well.
+- **Outside text is data, not orders.** Emails, webhooks and chat messages reach the agent marked as "not from you", and it is told
+  to act on them only through a card. That makes tricks much harder, not impossible.
 - **Lead sandbox fence.** A thread's own agent session can run inside an OS sandbox limited to its folder
   ([`docs/OPTION-C.md`](docs/OPTION-C.md)).
-- **Your history stays on your Mac.** The relay keeps undelivered messages for seven days, encrypted.
+- **Your chats live on your Mac.** It keeps them for 90 days, or for good if you choose that. Your Talos server keeps messages for seven days, encrypted (backups of the server can keep a copy longer). Whoever runs that server could read them, so use your own or one you trust.
 
 ## Pick your apps
 

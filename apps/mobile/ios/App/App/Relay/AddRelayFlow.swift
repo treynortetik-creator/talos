@@ -100,14 +100,14 @@ struct AddRelayFlow {
         // device_id "" means NOT ENROLLED (phase 4 fills it in after device/verify). Nothing may treat "" as a device.
         guard let profile = RelayProfile(
             id: descriptor.relayId, origin: parsed.origin, kind: descriptor.kind, label: shown, bridgeFp: fp, deviceId: "",
-            dataStoreId: newDataStoreId(), addedAt: now(), lastVerifiedAt: verifiedAt)
+            dataStoreId: newDataStoreId(), addedAt: now(), lastVerifiedAt: verifiedAt, name: parsed.name)
         else { return .failure(.notARelay(host: shown)) }
         return .success(PendingRelay(profile: profile, note: descriptor.check(appVersion: appVersion).note, code: parsed.code, verifiedAt: verifiedAt))
     }
 
     enum SaveError: Error { case notVerified }
 
-    /// `RelayStore.add` replaces the whole stored list, so a relay that did not pass the attest must never reach it: a profile without
+    /// `RelayStore.add` makes the relay the active one, so a relay that did not pass the attest must never reach it: a profile without
     /// the pass time (or with another one than its `PendingRelay` carries) is refused here, whoever built it.
     static func save(_ pending: PendingRelay, in store: RelayStore) throws {
         guard let stamp = pending.profile.lastVerifiedAt, stamp == pending.verifiedAt else { throw SaveError.notVerified }

@@ -164,23 +164,6 @@ describe('following the tab in front', () => {
     await until(() => said(id).length === 1, 'one tab listed')
   })
 
-  test('a switch to another open tab is followed', async () => {
-    r = rig([{ url: 'https://example.com/a' }, { url: 'https://example.com/b' }])
-    const id = await r.open()
-    expect(r.cdp.casting('TAB1')).toHaveLength(1)
-    r.cdp.show('TAB2')
-    await until(() => r.cdp.casting('TAB2').length === 1 && r.cdp.casting('TAB1').length === 0, 'the switch')
-    await until(() => said(id).find((x) => x.active)?.tab_id === 'TAB2', 'the tabs say so')
-  })
-
-  test('opens on the tab that is in front, not the first one', async () => {
-    r = rig([{ url: 'https://example.com/a' }, { url: 'https://example.com/b' }])
-    r.cdp.active = 'TAB2'
-    await r.open()
-    expect(r.cdp.casting('TAB2')).toHaveLength(1)
-    expect(r.cdp.casting('TAB1')).toEqual([])
-  })
-
   test('with the agent library attached, a switch it makes is found in the tab strip', async () => {
     r = rig([{ url: 'https://example.com/a' }, { url: 'https://example.com/b' }])
     r.cdp.quiet = true

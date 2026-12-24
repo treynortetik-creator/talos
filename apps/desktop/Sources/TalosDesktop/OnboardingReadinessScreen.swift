@@ -1,4 +1,4 @@
-// One readiness screen: Claude, Phone, Folder, and a Start that is lit only when Claude is ready. It is modelled on T3 Code's WelcomePage
+// One readiness screen: Claude, and a Start that is lit only when Claude is ready. It is modelled on T3 Code's WelcomePage
 // (apps/web/src/onboarding/welcomePage.logic.ts: one list of what is ready and what needs a look, nothing else on the page).
 // Ported from t3code apps/web/src/onboarding/welcomePage.logic.ts, commit a22a4f9b (MIT, Copyright (c) 2026 T3 Tools Inc.; licence text: THIRD_PARTY_NOTICES.md).
 import SwiftUI
@@ -9,13 +9,15 @@ struct ReadinessScreen: View {
   var extras: OnboardingExtras
   var actions: OnboardingActions
   @State private var code = ""
+  /// "I don't have one yet" was pressed: its answer shows.
+  @State private var noPlanShown = false
 
   var body: some View {
     OBFrame(flow: flow) {
       VStack(alignment: .leading, spacing: 12) {
         if case .failed(let why) = flow.start {
-          Text(OnboardingCopy.startFailedTitle).font(OB.heading(30)).accessibilityAddTraits(.isHeader)
-          Text(why).font(OB.body(15)).foregroundStyle(OB.danger).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+          setupHeading(OnboardingCopy.startFailedTitle)
+          Text(SuperviseAgent.shown(why)).font(OB.body(15)).foregroundStyle(OB.danger).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
           if extras.replacing {
             Text(OnboardingCopy.replacingHelper).font(OB.body(15, .medium))
           } else if extras.replaceHelperOffered {
@@ -23,16 +25,15 @@ struct ReadinessScreen: View {
           }
           muted(OnboardingCopy.sendThis, size: 14)
         } else {
-          Text(OnboardingCopy.readinessTitle).font(OB.heading(30)).accessibilityAddTraits(.isHeader)
+          setupHeading(OnboardingCopy.readinessTitle)
           // the sign-in page and its code box need the room while a sign-in runs
           if flow.signIn != .waiting { muted(OnboardingCopy.readinessBody) }
           VStack(spacing: 8) {
-            ForEach(flow.readinessRows, id: \.id) { row in
-              rowView(row)
-            }
+            rowView(flow.claudeRow)
             // gone once Talos starts: a sheet must not sit over the next screen
             if flow.claude == .ready, flow.start == .idle { PastChatsRow(actions: actions) }
           }
+          if !flow.choseLocalSetup, flow.start == .idle { muted(OnboardingCopy.phoneNext, size: 14) }
           if let note = extras.oldRelayNote {
             Text(note).font(OB.body(14)).foregroundStyle(OB.muted).fixedSize(horizontal: false, vertical: true)
               .accessibilityIdentifier("old-server-note")
@@ -81,7 +82,7 @@ struct ReadinessScreen: View {
     let (name, color) = icon(row.tone)
     VStack(alignment: .leading, spacing: 8) {
       HStack(alignment: .firstTextBaseline, spacing: 12) {
-        if row.id == .claude, (flow.claude == .checking && !flow.readFailed) || flow.claude == .installing {
+        if (flow.claude == .checking && !flow.readFailed) || flow.claude == .installing {
           OBSpinner(size: 18)
         } else {
           Image(systemName: name).foregroundStyle(color).accessibilityHidden(true)
@@ -91,9 +92,9 @@ struct ReadinessScreen: View {
           Text(row.detail).font(OB.body(14)).foregroundStyle(OB.muted).fixedSize(horizontal: false, vertical: true)
         }
         Spacer()
-        if row.id == .claude { claudeButton }
+        claudeButton
       }
-      if row.id == .claude { signInDetail }
+      signInDetail
     }
     .padding(12)
     .background(RoundedRectangle(cornerRadius: 14).fill(OB.paper))
@@ -117,6 +118,18 @@ struct ReadinessScreen: View {
       }
     default: EmptyView()
     }
+    }
+  }
+
+  /// "I don't have one yet": the one answer, in place of the question.
+  @ViewBuilder private var noPlan: some View {
+    if noPlanShown {
+      VStack(alignment: .leading, spacing: 0) {
+        Text(OnboardingCopy.noPlanAnswer).font(OB.body(14)).fixedSize(horizontal: false, vertical: true)
+        if let page = URL(string: OnboardingCopy.noPlanPage) { Link(OnboardingCopy.noPlanLink, destination: page).buttonStyle(LinkStyle()) }
+      }
+    } else {
+      Button(OnboardingCopy.noPlan) { noPlanShown = true }.buttonStyle(LinkStyle()).accessibilityIdentifier("no-claude-plan")
     }
   }
 
@@ -144,7 +157,8 @@ struct ReadinessScreen: View {
         }
       case .failed(let m):
         Text(m).font(OB.body(13)).foregroundStyle(OB.danger).fixedSize(horizontal: false, vertical: true)
-      case .idle: EmptyView()
+        noPlan
+      case .idle: noPlan
       }
     }
   }

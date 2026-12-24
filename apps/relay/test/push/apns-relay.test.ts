@@ -286,6 +286,7 @@ describe('rules and dedupe (CorePush over the relay store and a real sender)', (
     await register(w)
     const web = new NoopTransport()
     const sender = createApnsSender({
+      collapseKey: 'relay-one',
       config: { keyId: 'KEYID12345', teamId: 'TEAMID1234', keyP8: key.p8, bundleId: 'com.example.talos' },
       clock: w.clock,
       log: {

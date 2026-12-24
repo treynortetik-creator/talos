@@ -3,15 +3,18 @@
 // line), and the text says the quote is quoted data. Only a message of the same thread is quoted: a reply_to naming another
 // thread's message carries its id, never its words. The same notification feeds main's channel tag and a thread session's
 // read_inbound, so both get it.
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type MessageT, newId } from '@talos-app/protocol'
-import { fakeClock } from '@talos-app/testkit'
+import { fakeClock, t } from '@talos-app/testkit'
+import { postSystemNotice } from '../src/context.ts'
 import { pgidOf } from '../src/hub/server.ts'
 import { type Notification, quoteOf, REPLY_QUOTE_MAX } from '../src/notify.ts'
 import { readInbound } from '../src/tools/read-inbound.ts'
 import { type Harness, startHarness, waitFor } from './helpers.ts'
+
+setDefaultTimeout(t(20_000))
 
 let h: Harness | undefined
 afterEach(async () => {
@@ -40,6 +43,18 @@ const reply = async (thread: string, text: string, replyTo: string) => {
 }
 
 describe('a reply carries the message it replies to', () => {
+  test("a reply to a notice quotes the agent's own wording, with its warning labels, not the person's line", async () => {
+    h = await startHarness()
+    const id = newId('m')
+    await postSystemNotice(h.bridge.ctx, 'New device connected: "iPhone".', {
+      id,
+      agentText: 'New device, name (untrusted text): iPhone',
+    })
+    await reply('general', 'Was that me?', id)
+    await h.waitNotes(1)
+    expect(h.notes[0]?.meta).toMatchObject({ reply_to: id, reply_quote: 'New device, name (untrusted text): iPhone' })
+  })
+
   test("a reply to the agent's message: its id, author and first words travel as quoted data", async () => {
     h = await startHarness()
     const said = agentSaid('general', 'I can book the 9:40 train or the 11:05.\nWhich one?')

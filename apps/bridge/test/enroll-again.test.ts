@@ -91,10 +91,12 @@ describe('a paired device signs in again', () => {
     expect(files().readConfirm(c.codeId)).toBeUndefined()
     expect(readFileSync(paths(h.home).devicesJson, 'utf8')).toBe(before)
     const sys = await h.relay.expectFrame('reply', (f) => f.message.author === 'system', { direction: 'from_bridge' })
-    expect(sys.message.text).toStartWith(
+    expect(sys.message.text).toStartWith('"My phone" signed in again with a new setup code, ')
+    expect(sys.message.text).toEndWith(" If this wasn't you, remove it in Settings under Account & devices.")
+    await h.waitNotes(1)
+    expect(h.notes[0]?.content).toStartWith(
       `A paired device signed in again with a new setup code (${fingerprintWords(dev.deviceId).join(' ')}), device-supplied name (untrusted text): "My phone", `,
     )
-    await h.waitNotes(1)
   })
 
   test('the same enrollment delivered again never unpins it', async () => {

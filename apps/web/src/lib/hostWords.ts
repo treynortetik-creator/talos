@@ -27,7 +27,7 @@ export function hostWords(host: Host | null): HostWords {
     return {
       computer: 'your Mac',
       app: 'the Mac app',
-      offline: 'Your Mac is offline.',
+      offline: placeWords('Your Mac is offline.', host),
       restart: 'On your Mac, choose Restart my agent in the Talos menu bar.',
       signin: null,
       restore: null,
@@ -85,14 +85,21 @@ export function useHost(): Host | null {
   return getShell() !== null ? 'mac' : heard
 }
 
+const ownMacWindowWords = (text: string) =>
+  text
+    .replace(/\b(?:Your|The) Mac is offline\b/g, "Talos on this Mac isn't connected")
+    .replace(/^.+'s Mac is offline\b/, "Talos on this Mac isn't connected") // named after the agent, on a card
+    .replace(/\bMac offline\b/g, 'Not connected')
+
 /**
  * A Mac sentence for the host it is shown on. On a Mac it is the very same text, byte for byte. Elsewhere only the place
  * words change: "your Mac", "the Mac", "a Mac" → "your computer", "this Mac" → "this computer", "Mac online/offline" →
  * "Computer online/offline". "Mac app" is never touched (that is the viewer, not the agent's computer). A sentence that
  * names a Mac-only control or command does not go through here: it gets its own words per host (hostSteps).
+ * The Mac app's own window is the one exception: the owner is sitting at that Mac, so it is never called offline there (#1875).
  */
 export function placeWords(text: string, host: Host | null): string {
-  if (host === 'mac') return text
+  if (host === 'mac') return getShell() === null ? text : ownMacWindowWords(text)
   return text
     .replace(/\b([Yy])our Mac\b(?! app)/g, '$1our computer')
     .replace(/'s Mac\b(?! app)/g, "'s computer") // "Talos's Mac is offline", whatever the name
@@ -140,12 +147,13 @@ const SEND_KEY_LINE =
   'run talos-app doctor --key-details and send the BRIDGE_PUBKEY= line it prints to whoever runs your server.'
 
 const MAC_STEPS: HostSteps = {
-  keyFix: "Your server turned away this Mac's key. Ask whoever runs your server to check the key.",
+  keyFix: 'Tell the person who helps you with Talos.',
   keyDetail: `${OWNER_ADVANCED_STEP} on your Mac, ${SEND_KEY_LINE}`,
   superseded: `Talos on the older computer reconnects on its own within a minute or two. If it does not, this Mac’s key is probably in use elsewhere, so it needs a new one. ${ADVANCED_STEP} on this Mac, run talos-app rotate.`,
   asleep: (days) =>
     `Wake the Mac and open Talos on it: if your agent has stopped, choose Start my agent in the Talos menu bar. Your messages wait on the server for up to ${days}.`,
-  modQuiet: 'Check that Claude is still running on your Mac with the Talos mod loaded.',
+  modQuiet:
+    "If it doesn't answer you: on your Mac, click the Talos icon at the top of the screen and choose Restart my agent. That stops what it is doing and starts it again.",
   loginProof: "This device couldn't prove its key. Open Talos on your Mac and connect this device again.",
   answerThere:
     'It stopped at a question only the Mac can answer. On your Mac, open Mac Permissions & Startup from the Talos menu bar, go to Advanced and press Show my agent’s screen. In the window that opens, pick this thread under Thread agents, and answer it there. Then press Restart here to start it again',
@@ -162,8 +170,12 @@ const MAC_STEPS: HostSteps = {
  */
 export const PAIR_WAYS = 'on a Mac, open the Talos app and use the code it shows'
 
-/** What the Mac app's own window does to sign in: the menu item connects it, no command and no link to copy. The item is MacWords.connectThisMac. */
-export const MAC_APP_CONNECT = 'In the Talos menu bar item on this Mac, choose Connect this Mac…'
+/**
+ * What the Mac app's own window does to sign in: the menu item connects it, no command and no link to copy. The items are
+ * the app's MacWords.connectThisMac and, before setup is finished, OnboardingCopy.menuSetUp (a Swift test compares them).
+ */
+export const MAC_APP_CONNECT =
+  'In the Talos menu bar item on this Mac, choose Connect this Mac…, or Set up Talos… if it says that.'
 /** A phone or another browser, for a Mac: the Mac makes the link. */
 export const CONNECT_A_PHONE = 'Connect a phone…'
 /** Where a Mac makes a phone's setup link after setup, in a sentence's middle ("…, on your Mac, open…"). */
@@ -175,13 +187,14 @@ export function hostSteps(host: Host | null): HostSteps {
   // A computer not known yet (also every first pairing: a device not pinned gets no features, and an older bridge may
   // still say 'windows' or 'linux'): the same talos-app commands, run on the computer itself.
   const unknownSteps: HostSteps = {
-    keyFix: "Your server turned away this computer's key. Ask whoever runs your server to check the key.",
+    keyFix: 'Tell the person who helps you with Talos.',
     keyDetail: `On your computer, ${SEND_KEY_LINE}`,
     superseded:
       'Talos on the older computer reconnects on its own within a minute or two. If it does not, restart Talos on your computer. If you did not start Talos on a second computer, run talos-app rotate on your computer.',
     asleep: (days) =>
       `Wake your computer and check that Talos is still running on it. Your messages wait on the server for up to ${days}.`,
-    modQuiet: 'Check that Claude is still running on your computer with the Talos mod loaded.',
+    modQuiet:
+      "If it doesn't answer you, restart Talos on your computer. That stops what it is doing and starts it again.",
     loginProof: "This device couldn't prove its key. Run talos-app enroll on your computer to set it up again.",
     answerThere:
       'It stopped at a question only your computer can show. On your computer, run talos-app supervise attach for this thread and answer it there. Then press Restart here to start it again',

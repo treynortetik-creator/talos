@@ -246,5 +246,6 @@ final class AppMenu: NSObject, NSMenuItemValidation {
   }
 
   /// Dock icon clicked with no window showing: bring something back.
-  func reopen() { host?.run(.showTalos) }
+  /// A Dock click. During setup it brings setup forward, never the big window.
+  func reopen() { host?.run(SetupHold.holds(.unasked) ? .setupChecklist : .showTalos) }
 }

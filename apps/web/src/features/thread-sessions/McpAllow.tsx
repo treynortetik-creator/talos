@@ -58,7 +58,7 @@ export function McpAllow({
     const name = text.trim()
     if (!name) return
     if (name === 'talos-app') {
-      setProblem('talos-app is always allowed.')
+      setProblem('Talos is always allowed.')
       return
     }
     if (list.includes(name)) {
@@ -74,7 +74,7 @@ export function McpAllow({
       return
     }
     if (!McpAllowList.safeParse([name]).success) {
-      setProblem('A tool name is up to 80 characters, with no commas, control characters or spaces at the ends.')
+      setProblem("That name can't be used. A name is up to 80 characters, with no commas and no spaces at the ends.")
       return
     }
     setProblem(null)
@@ -98,7 +98,7 @@ export function McpAllow({
       </div>
       {!on && inherited && (
         <span data-testid="mcp-allow-inherited">
-          Uses {inherited.from}’s list: talos-app{inherited.list.map((n) => `, ${n}`).join('')}. Turn this on to set its
+          Uses {inherited.from}’s list: Talos{inherited.list.map((n) => `, ${n}`).join('')}. Turn this on to set its
           own, starting from that list.
         </span>
       )}
@@ -110,7 +110,7 @@ export function McpAllow({
       )}
       {on && (
         <>
-          <span>Only talos-app and these. Use the names Claude Code shows, like github.</span>
+          <span>Only Talos and the tools you add here. Type each tool’s name, like github.</span>
           <ul className="m-0 flex list-none flex-col gap-1 p-0" aria-label="Allowed tools">
             {list.map((name) => (
               <li key={name} className="flex min-h-11 items-center justify-between gap-2 text-sm text-text">

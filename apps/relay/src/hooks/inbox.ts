@@ -2,7 +2,16 @@
 // snoozed items wake up on their own.
 import type { FrameOf, InboxItemT } from '@talos-app/protocol'
 import { frame, stripInternal } from './route.ts'
-import { type EventRow, eventOf, type HooksRuntime, MAX_SNOOZE_MS } from './types.ts'
+import {
+  DAY_MS,
+  type EventRow,
+  EXPIRES_SOON_MS,
+  eventOf,
+  type HooksRuntime,
+  MAX_SNOOZE_MS,
+  newItemKeepMs,
+  OLD_NEW_CAP,
+} from './types.ts'
 
 const LIST_LIMIT = 200
 
@@ -41,26 +50,41 @@ export function listInbox(rt: HooksRuntime, tab: 'priority' | 'other', state?: '
   const nonDoneCount = state === 'done' ? 0 : count(`state != 'done' and ${prio}`)
 
   // The tabs show open items and Home's Up next shows snoozes. Limit each before merging them newest first.
-  const newest = (where: string) => `select * from hooks_events where ${where} order by ts desc, event_id desc limit ?`
+  // Two more groups, or an old item behind LIST_LIMIT newer ones could not be reached: the new ones about to be deleted, and
+  // those that changed last (opening one of the first group must not take it away).
+  const newest = (where: string, order = 'ts desc, event_id desc') =>
+    `select * from hooks_events where ${where} order by ${order} limit ?`
+  const keptFrom = 'coalesce(woke_at, created_at)'
+  const soon = rt.now() - newItemKeepMs(rt.services.env.BUFFER_DAYS) + EXPIRES_SOON_MS
+  const expiring = (row: EventRow) => row.state === 'new' && !row.work && (row.woke_at ?? row.created_at) < soon
   const rows = (
     state === 'done'
       ? db.prepare(newest("state = 'done'")).all(LIST_LIMIT + 1)
       : db
           .prepare(
             `select * from (${newest(`${needsAttention} and ${prio}`)})
-             union all
+             union
              select * from (${newest(`state = 'snoozed' and ${prio}`)})
+             union
+             select * from (${newest(`state = 'new' and work = 0 and ${keptFrom} < ? and ${prio}`, keptFrom)})
+             union
+             select * from (${newest(`${needsAttention} and woke_at is not null and ${prio}`, 'woke_at desc')})
              order by ts desc, event_id desc`,
           )
-          .all(LIST_LIMIT, LIST_LIMIT)
+          .all(LIST_LIMIT, LIST_LIMIT, soon, LIST_LIMIT, LIST_LIMIT)
   ) as EventRow[]
   const truncated = state === 'done' ? rows.length > LIST_LIMIT : nonDoneCount > rows.length
   if (state === 'done' && truncated) rows.pop()
+  const old = rt.now() - rt.services.env.BUFFER_DAYS * DAY_MS
+  const full = state !== 'done' && count(`state = 'new' and work = 0 and created_at < ${old}`) >= OLD_NEW_CAP
+  // Both tabs: the app loads one at a time and still warns about the other.
+  const aging = (where: string) => count(`state = 'new' and work = 0 and ${keptFrom} < ${soon} and ${where}`)
+  const going = state === 'done' ? { priority: 0, other: 0 } : { priority: aging(priority), other: aging(other) }
   let unreadable = 0
   return {
     items: rows.flatMap((row) => {
       try {
-        return [itemOf(rt, row)]
+        return [{ ...itemOf(rt, row), ...(expiring(row) ? { expires_soon: true } : {}) }]
       } catch (err) {
         // One item that no longer opens is reported and left out; the rest of the inbox still loads.
         unreadable++
@@ -74,6 +98,8 @@ export function listInbox(rt: HooksRuntime, tab: 'priority' | 'other', state?: '
     counts: attentionCounts,
     ...(truncated ? { truncated: true } : {}),
     ...(unreadable > 0 ? { unreadable } : {}),
+    ...(full ? { full: true } : {}),
+    ...(going.priority + going.other > 0 ? { expiring: going } : {}),
   }
 }
 
@@ -112,8 +138,9 @@ export async function applyInboxUpdate(
     } else {
       sets.push('state = ?', 'snooze_until = ?')
       args.push(f.state, null)
-      if (row.state === 'snoozed') {
-        // Taken out of its snooze by hand: retention starts again, as when it wakes by itself.
+      // A work item's days start again only out of a snooze: opening it must not keep it past what the owner was told.
+      if (row.work ? row.state === 'snoozed' : row.state !== f.state) {
+        // Handled, reopened or taken out of its snooze: retention starts again, so an old item does not go as it is opened.
         sets.push('woke_at = ?')
         args.push(rt.now())
       }

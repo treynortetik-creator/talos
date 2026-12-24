@@ -4,6 +4,7 @@ link but the Talos files inside a folder, its hook list, its migrations and its 
 (sync_agent_files) is in _update_files.py, which `update` and `rollback` use as well. Python 3.9, standard library only."""
 import json
 import os
+import re
 
 from _update_common import FAILED, HALF, OK, Stop, Stops, account_home, app_home, warn
 
@@ -26,6 +27,39 @@ def last_good_folders():
         if isinstance(raw, str) and os.path.isabs(raw) and os.path.realpath(raw) not in out:
             out.append(os.path.realpath(raw))
     return out
+
+
+def last_good_version(agent, rel):
+    """(name, path) of the newest saved copy that would change the file, never one a restore set aside. A file that equals a saved copy
+    goes back to one from BEFORE it: the app saves a damaged file that still parses too, and that damage must not come back (#2461)."""
+    d = os.path.join(app_home(), "last-good")
+    try:
+        names = sorted((n for n in os.listdir(d) if re.fullmatch(r"\d{8}T\d{9}Z", n)), reverse=True)
+    except OSError:
+        raise Stop("the Talos app's last-good store (%s) does not exist on this Mac, so there is nothing to restore %s from." % (d, rel))
+    dst = os.path.join(agent, rel)
+    now, found, same = (open(dst, "rb").read() if os.path.isfile(dst) else None), None, False
+    for n in names:
+        try:
+            meta = json.load(open(os.path.join(d, n, "meta.json"), encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        other = os.path.realpath(str(meta.get("agent_dir", ""))) != agent or rel not in (meta.get("files") or [])
+        if other or meta.get("source") == "restore":
+            continue
+        p = os.path.join(d, n, *rel.split("/"))
+        if not os.path.isfile(p) or os.path.islink(p):
+            continue
+        if now is not None and open(p, "rb").read() == now:
+            found, same = None, True
+        elif found is None:
+            found = n, p
+    if found:
+        return found
+    if same:
+        raise Stop("nothing was restored. %s is the same as a saved copy, and there is no earlier one to go back to. "
+                   "To see all saved copies, run: talos restore-last-good --list" % rel)
+    raise Stop("the last-good store has no saved copy of %s for this agent folder (%s)." % (rel, agent))
 
 
 def app_folder():

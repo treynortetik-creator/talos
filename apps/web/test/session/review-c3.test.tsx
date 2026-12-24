@@ -1,46 +1,11 @@
 // Regression tests for the Claude Code session controls in the web app; each test names the bug it guards.
-import { cleanup, render, screen } from '@testing-library/react'
-import { MemoryRouter } from 'react-router'
+import { cleanup } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
-import { SessionTrigger } from '../../src/features/session/SessionTrigger.tsx'
 import { createSessionController } from '../../src/features/session/store.ts'
-import { ClientProvider } from '../../src/lib/client.ts'
-import { createMemoryStorage } from '../../src/lib/storage.ts'
-import { StorageProvider } from '../../src/lib/storageContext.tsx'
 import { setup } from '../cards/helpers.tsx'
 
 afterEach(cleanup)
 const wait = (ms = 30) => new Promise((r) => setTimeout(r, ms))
-
-describe('R1: the session sheet survives a relay that echoes the bridge features (Schedules S2)', () => {
-  // main's bridge already says hello with features ['schedules/1'] (bridge.ts); feat/schedules-s2's relay echoes them in
-  // presence.features. C3's bridge never adds 'session/1', so useSessionSupported() turns false and the sheet vanishes.
-  // The fix is in the bridge (it now advertises 'session/1'; test/cc-c3.test.ts pins that), so the app keeps its gate for
-  // old bridges and this case is the one a fixed bridge produces.
-  it.each([[['schedules/1', 'session/1']]])('presence.features %j still gets the session button', async (features) => {
-    const client = setup()
-    client.store.setState((s) => ({ presence: { ...s.presence, features } }))
-    render(
-      <StorageProvider storage={createMemoryStorage()}>
-        <ClientProvider client={client}>
-          <MemoryRouter>
-            <SessionTrigger threadId="general" />
-          </MemoryRouter>
-        </ClientProvider>
-      </StorageProvider>,
-    )
-    await wait()
-    // The reading is on screen, so the button is named by it (not by a fixed word that is not in it).
-    const button = screen.getByTestId('session-trigger')
-    const chip = screen.getByTestId('session-chip').textContent?.replace(/\s+/g, '') ?? ''
-    expect(chip).toContain('wk60%')
-    expect(
-      screen.getByRole('button', { name: (name) => name.replace(/\s+/g, '').includes(chip) }),
-      'accessible name contains the visible text',
-    ).toBe(button)
-    expect(button.hasAttribute('aria-label')).toBe(false)
-  })
-})
 
 describe('R4: a result that lands after the phone gave up still shows', () => {
   // Phone 20 s < bridge 45 s backstop < a real compaction. A compact that finishes at 30 s says "The Mac did not answer"

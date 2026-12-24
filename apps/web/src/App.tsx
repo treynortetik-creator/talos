@@ -6,7 +6,7 @@ import { LoginPage } from './features/auth/LoginPage.tsx'
 import { proveDeviceInPlace } from './features/auth/passkeys.ts'
 import { onAppFront } from './features/auth/reread.ts'
 import { StorageRecovery } from './features/auth/StorageRecovery.tsx'
-import { clearAfterSessionEnd, pendingWipe, useSession } from './features/auth/session.ts'
+import { clearAfterSessionEnd, pendingWipe, retryPendingWipe, useSession } from './features/auth/session.ts'
 import { startOwnerClient } from './features/auth/startClient.ts'
 import { BugCornerButton } from './features/bugreport/BugButton.tsx'
 import { spendArm } from './features/cards/arm.tsx'
@@ -14,10 +14,12 @@ import { CHECK_SERVER, ConnectionDiagnosis } from './features/health/ConnectionD
 import { HelpLoading } from './features/help/HelpLoading.tsx'
 import { HELP_PATH } from './features/help/path.ts'
 import { cardGoneState } from './features/home/CardGoneNotice.tsx'
+import { SnoozeSync } from './features/home/SnoozeSync.tsx'
 import { BootScreen } from './features/launch/BootScreen.tsx'
 import { dropTap, signInFrom } from './features/launch/pushRef.ts'
 import { JoinInvitePage } from './features/onboarding/JoinInvitePage.tsx'
 import { RouteTracker } from './features/problems/routes.ts'
+import { startFollowOnOpen } from './features/pwa/followActivity.ts'
 import { refreshNativeOnOpen, startNativeResume } from './features/pwa/nativePush.ts'
 import { PushRefRoute } from './features/pwa/PushRefRoute.tsx'
 import { resubscribeOnOpen } from './features/pwa/push.ts'
@@ -32,6 +34,9 @@ import { PdfRoute } from './features/threads/PdfPreview.tsx'
 import { ThreadScreen, ThreadView } from './features/threads/ThreadScreen.tsx'
 import { ClientProvider, type TalosClient, useTalos, useTalosClient } from './lib/client.ts'
 import { type ConnectionMeta, createMetaStore, MetaProvider } from './lib/connectionMeta.ts'
+import { useHasMacList } from './lib/macInfo.ts'
+import { inShell } from './lib/native/shell.ts'
+import { getPlatform } from './lib/platform.ts'
 import { GONE_GRACE_MS } from './lib/socket-constants.ts'
 import type { SocketClient } from './lib/socketClient.ts'
 import type { Storage } from './lib/storage.ts'
@@ -115,6 +120,7 @@ function Gate({ children, soft = false }: { children: ReactNode; soft?: boolean 
       }),
     [storage, client],
   )
+  useHasMacList(status === 'authed' && hasKey === true && !startFailed)
   // `useNavigate` returns a new function on every location change. Reading it through a ref keeps a route change from
   // re-running /api/me (a new `me` object) and, through that, the whole sign-in effect below.
   const navRef = useRef(nav)
@@ -164,6 +170,7 @@ function Gate({ children, soft = false }: { children: ReactNode; soft?: boolean 
       if (nativeRefreshedFor.current !== client) {
         nativeRefreshedFor.current = client
         void refreshNativeOnOpen({ client })
+        void startFollowOnOpen({ client }) // the Lock Screen box (iPhone app only; a no-op anywhere else)
         // Also once per page load: an open browser proves its device key in place (it never signs in again to do it).
         if (me?.device_pinned) void proveDeviceInPlace(storage)
       }
@@ -222,11 +229,44 @@ function Gate({ children, soft = false }: { children: ReactNode; soft?: boolean 
   return <>{children}</>
 }
 
-/** Leaves for the sign-in page. Where to come back to is read once: this redirect changes the address itself. */
+/**
+ * Leaves for the sign-in page. Where to come back to is read once: this redirect changes the address itself. Talos opened from an
+ * iPhone's Home Screen with no key on it was never connected, or was signed out: only a link connects it, so it asks for that.
+ */
 function ToLogin({ shown }: { shown: string }) {
   const [state] = useState(() => ({ from: signInFrom(shown) }))
+  const client = useTalosClient() as { deviceKey?: () => Promise<unknown> }
+  const storage = useStorage()
+  const [fresh, setFresh] = useState(() => (onHomeScreenIphone() ? null : false))
   useEffect(dropTap, [])
+  useEffect(() => {
+    if (fresh !== null) return
+    const signIn = () => setFresh(false)
+    const giveUp = setTimeout(signIn, KEY_WAIT_MS) // storage that never answers must not hold the page
+    let live = true
+    void (async () => {
+      // chats that could not be removed: the sign-in page says so and tries again
+      if (pendingWipe() && !(await retryPendingWipe(storage))) return false
+      return !(await (client.deviceKey?.() ?? true))
+    })().then(
+      (none) => live && setFresh(none),
+      () => live && signIn(), // a key that cannot be read may be there
+    )
+    return () => {
+      live = false
+      clearTimeout(giveUp)
+    }
+  }, [fresh, client, storage])
+  if (fresh === null) return <BootScreen />
+  if (fresh) return <Navigate to="/enroll" replace />
   return <Navigate to="/login" state={state} replace />
+}
+
+const KEY_WAIT_MS = 3000
+
+function onHomeScreenIphone(): boolean {
+  const p = getPlatform()
+  return p.isIos() && p.installState() === 'installed' && !inShell()
 }
 
 function useMetaAuthFailed(client: TalosClient): boolean {
@@ -291,6 +331,7 @@ export function App({ client, storage }: { client: TalosClient; storage: Storage
     <StorageProvider storage={storage}>
       <ClientProvider client={client}>
         <ThemeSync />
+        <SnoozeSync />
         <SessionBoot />
         <MetaProvider store={metaStore}>
           <AppErrorBoundary>

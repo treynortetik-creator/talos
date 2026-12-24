@@ -31,14 +31,6 @@ struct QuitHoldTests {
       }
       now = end
     }
-
-    /// The keyboard's own repeats while ⌘Q stays down.
-    func holdFor(_ seconds: Double, every step: Double = 0.1) {
-      for _ in 0..<Int((seconds / step).rounded()) {
-        advance(step)
-        #expect(send(.commandQ(isRepeat: true)), "a repeat reached the menu")
-      }
-    }
   }
 
   @Test func onePressOnlyShowsTheHintAndTheHintGoesAway() {

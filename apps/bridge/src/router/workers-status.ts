@@ -54,6 +54,7 @@ export function workersStatus(d: Deps, file: WorkersFileT | null, g: GovernorRea
     governor: g.resets_at ? { state: g.state, resets_at: g.resets_at } : { state: g.state },
     at: new Date(now).toISOString(),
     rewind: true, // controls.ts rewindChat
+    ...(ctx.secretCards ? { save_key: true as const } : {}), // secrets/service.ts prepareNew
     ...(appFeatures ? { app_features: appFeatures } : {}),
     ...(mainWait ? { main_needs_you: mainWait } : {}),
     ...(mainWakes.total > 0 ? { main_wakes: mainWakes.wakes, main_wakes_total: mainWakes.total } : {}),

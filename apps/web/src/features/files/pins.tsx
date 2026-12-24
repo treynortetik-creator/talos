@@ -12,11 +12,13 @@ import {
 } from '@talos-app/protocol'
 import { useMemo, useRef, useState } from 'react'
 import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
+import type { Said } from '../../lib/failure.ts'
 import { isNativeShell } from '../../lib/native.ts'
+import { FailureNote } from '../../ui/FailureNote.tsx'
 import { IconBook } from '../../ui/icons.tsx'
 import { waitForNewRev } from '../drive/driving.ts'
 import { pagePageUrl } from '../pages/pagesData.ts'
-import { connectionRefusal, friendlyPatchError } from '../threads/manage/useThreadPatch.ts'
+import { patchFailure } from '../threads/manage/useThreadPatch.ts'
 import { mediaUrl } from '../threads/media.ts'
 import { Opener } from './Opener.tsx'
 import { useOpenSent } from './useOpenSent.ts'
@@ -88,7 +90,7 @@ export function usePins() {
   const client = useTalosClient()
   const pins = useTalos((s) => s.config?.library_pins) ?? NONE
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<Said | null>(null)
   const saving = useRef(false) // state lags a same-tick second tap
   /** `change` builds the new list from the list as it is now; null means it cannot (the list is full). */
   const write = async (change: (now: readonly LibraryPinT[]) => LibraryPinT[] | null): Promise<boolean> => {
@@ -116,7 +118,7 @@ export function usePins() {
         return await attempt()
       }
     } catch (e) {
-      setError(connectionRefusal(e) ?? friendlyPatchError(e))
+      setError(patchFailure(e))
       return false
     } finally {
       saving.current = false
@@ -173,9 +175,7 @@ function PinControl({ target, className }: { target: PinTarget; className?: stri
         <span className="hidden sm:inline">{pinned ? PIN_TEXT.unpin : PIN_TEXT.pin}</span>
       </button>
       {p.error && (
-        <span role="alert" className="basis-full px-2 pb-1 text-xs text-danger">
-          {p.error}
-        </span>
+        <FailureNote said={p.error} className="m-0 basis-full px-2 pb-1 text-xs text-danger" detailsClassName="px-2" />
       )}
     </>
   )
@@ -245,11 +245,7 @@ export function PinnedSection({ hideEmpty }: { hideEmpty?: boolean }) {
           ))}
         </ul>
       )}
-      {p.error && (
-        <p role="alert" className="m-0 text-xs text-danger">
-          {p.error}
-        </p>
-      )}
+      {p.error && <FailureNote said={p.error} className="m-0 text-xs text-danger" />}
     </section>
   )
 }

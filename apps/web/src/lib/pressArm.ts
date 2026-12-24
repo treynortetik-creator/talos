@@ -1,6 +1,7 @@
 // A button that answers for the owner works once it has been in view, uncovered and still for ARM_MS; the owner's own scrolling
-// does not count as moving. So a tap already on its way never lands on something the owner has not read. Nothing shows it and
-// nothing is queued. The wait is a clock check made at the press, never a timer that a background tab may not run.
+// does not count as moving. So a tap already on its way never lands on something the owner has not read. Nothing shows the wait
+// and nothing is queued; a click it refuses says so (AnswerButton). The wait is a clock check made at the press, never a
+// timer that a background tab may not run.
 // Enter and Space count only while the owner can read the button, else its card comes into view (inSight.ts).
 // HostChip uses the press rule; AnswerButton uses both halves; the thread uses the places to keep a waiting card still.
 

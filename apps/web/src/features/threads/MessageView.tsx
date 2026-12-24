@@ -623,6 +623,7 @@ function Body({ m, onOpenImage }: { m: MessageT; onOpenImage: (a: AttachmentRefT
             onOpenFile={openFile}
             diagrams={m.author !== 'owner'}
             appLinks={m.author === 'agent'}
+            readId={m.author === 'agent' ? m.id : undefined}
           />
         ) : (
           <p className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere]">
@@ -753,6 +754,8 @@ export const MessageView = memo(function MessageView({
       </div>
     )
   }
+  // the stored label also names the part of Talos that wrote it, which is nothing to the reader
+  const handoffLabel = m.handoff?.label.replace(/ \(the bridge\)(?=$|:)/, '') ?? ''
   if (m.author === 'system' && m.handoff?.other_thread_id) {
     return (
       <Link
@@ -762,7 +765,7 @@ export const MessageView = memo(function MessageView({
         data-msg-id={m.id}
         title={m.text}
       >
-        <span className="truncate font-semibold text-text underline underline-offset-2">{m.handoff.label}</span>
+        <span className="truncate font-semibold text-text underline underline-offset-2">{handoffLabel}</span>
         <span className="min-w-0 flex-1 truncate">{m.text}</span>
         <IconArrowUpRight className="size-4 shrink-0" aria-hidden="true" />
       </Link>
@@ -771,7 +774,8 @@ export const MessageView = memo(function MessageView({
   if (m.author === 'system' && m.handoff) {
     // The label is data the bridge set, drawn apart from the body, so the body cannot pass itself off as a label or as a
     // bridge notice (and a body that mentions a security check does not get the worried mascot).
-    const { label, type } = m.handoff
+    const { type } = m.handoff
+    const label = handoffLabel
     const route = label.endsWith(`: ${type}`) ? label.slice(0, -(type.length + 2)) : label
     const [sender, recipient] = route.split(' → ')
     const note = (

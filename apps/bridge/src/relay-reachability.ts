@@ -127,11 +127,19 @@ const PROBE_TIMEOUT_MS = 5_000
 const DNS_ERROR_CODES = new Set(['ENOTFOUND', 'EAI_AGAIN', 'EAI_NONAME'])
 const UNREACHABLE_CODES = new Set(['ENETUNREACH', 'ENETDOWN'])
 
-/** Whether this computer has any address beyond itself; one it gave itself for want of a network (link-local) doesn't count. */
-export function hasNetwork(interfaces: ReturnType<typeof networkInterfaces> = networkInterfaces()): boolean {
+/** This computer's addresses beyond itself, as one text; one it gave itself for want of a network (link-local) doesn't count. '' = no network. */
+export function networkAddresses(interfaces: ReturnType<typeof networkInterfaces> = networkInterfaces()): string {
   return Object.values(interfaces)
-    .flat()
-    .some((a) => a !== undefined && !a.internal && !/^(169\.254\.|fe[89ab])/i.test(a.address))
+    .flatMap((list) => list ?? [])
+    .filter((a) => !a.internal && !/^(169\.254\.|fe[89ab])/i.test(a.address))
+    .map((a) => a.address)
+    .sort()
+    .join(' ')
+}
+
+/** Whether this computer has any network at all. */
+export function hasNetwork(interfaces?: ReturnType<typeof networkInterfaces>): boolean {
+  return networkAddresses(interfaces) !== ''
 }
 
 function failedProbe(error: unknown, online: boolean): EndpointProbe {

@@ -21,11 +21,15 @@ const FOOTER_MODES: Record<string, FleetModeT> = {
   '⏵⏵ bypass permissions on': 'bypassPermissions',
 }
 
-function footerMode(rows: string[] | null): FleetModeT | undefined {
-  if (!rows) return
+/** Where reading a terminal's mode stopped. Fixed words only: it goes to the log, which never holds a row's text. */
+export type FooterMiss = 'no window found' | 'no input box' | 'unknown row under the box' | 'no mode in the rows'
+
+function footerMode(rows: string[] | null): { mode: FleetModeT } | { miss: FooterMiss } {
+  if (!rows) return { miss: 'no window found' }
   const plain = rows.map(stripEscapes)
   const box = inputBox(plain)
-  if (!box || !boxAtColumn0(plain, box) || strangeRowUnder(plain, box[1]) !== null) return
+  if (!box || !boxAtColumn0(plain, box)) return { miss: 'no input box' }
+  if (strangeRowUnder(plain, box[1]) !== null) return { miss: 'unknown row under the box' }
   const modes = new Set<FleetModeT>()
   let shortcuts = false
   for (const row of plain.slice(box[1] + 1)) {
@@ -42,11 +46,15 @@ function footerMode(rows: string[] | null): FleetModeT | undefined {
       if (Object.hasOwn(FOOTER_MODES, part) && mode) modes.add(mode)
     }
   }
-  if (modes.size) return modes.size === 1 ? [...modes][0] : undefined
-  return shortcuts ? 'default' : undefined
+  const [mode] = modes.size ? modes : shortcuts ? (['default'] as const) : []
+  return mode && modes.size <= 1 ? { mode } : { miss: 'no mode in the rows' }
 }
 
-export async function activeFleetMode(ctx: BridgeContext, lead: string | undefined): Promise<FleetModeT | undefined> {
+export async function activeFleetMode(
+  ctx: BridgeContext,
+  lead: string | undefined,
+  missed?: (step: FooterMiss) => void,
+): Promise<FleetModeT | undefined> {
   const { home } = ctx.paths
   const sender = ctx.worker
   const ours = (pid: number) =>
@@ -92,8 +100,29 @@ export async function activeFleetMode(ctx: BridgeContext, lead: string | undefin
   }
   const io = ctx.panes
   const id = await io?.livePane(session, pid)
-  if (!id || !io) return
-  return footerMode(await io.captureEscaped(session, id))
+  const read = id && io ? footerMode(await io.captureEscaped(session, id)) : footerMode(null)
+  if ('mode' in read) return read.mode
+  missed?.(read.miss)
+}
+
+const LOOKS = 3
+const LOOK_AGAIN_MS = 1000
+
+/** activeFleetMode for a sender: a terminal window that could not be read is looked at again, so one bad moment does not decide. */
+export async function senderFleetMode(
+  ctx: BridgeContext,
+  lead: string,
+): Promise<{ mode?: FleetModeT | undefined; missed?: FooterMiss | undefined }> {
+  for (let look = 1; ; look++) {
+    let missed: FooterMiss | undefined
+    const mode = await activeFleetMode(ctx, lead, (step) => {
+      missed = step
+    })
+    if (mode || !missed || look === LOOKS) return { mode, missed }
+    await new Promise<void>((done) => {
+      ctx.clock.setTimeout(done, LOOK_AGAIN_MS)
+    })
+  }
 }
 
 /** Use the next launch's ceiling only for a dedicated receiver known to be between queries. */

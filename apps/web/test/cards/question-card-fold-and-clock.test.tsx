@@ -230,6 +230,7 @@ describe('CD29: card times are written as message times are', () => {
       client_version: '2.1.312',
     })
     show(card)
+    fireEvent.click(screen.getByTestId('permission-open'))
     expect(screen.getByTestId('card-expiry').textContent).toBe('Expires Dec 28, 7:06 PM if untouched')
   })
 })

@@ -3,13 +3,14 @@
 // This file lays the pieces out; the state and effects live in the hooks beside it (useComposerDraft, useComposerTextBox,
 // useComposerSend, useComposerKeyboard, useComposerAttachments) and the parts in ComposerToolbar, ComposerChips and
 // ComposerNotices.
-import { ownValue } from '@talos-app/protocol'
+import { findPastedKey, ownValue } from '@talos-app/protocol'
 import { type MouseEvent, useCallback, useEffect, useRef, useState } from 'react'
 import { useTalosClient } from '../../lib/client.ts'
 import { useStorage } from '../../lib/storageContext.tsx'
 import { SlashPicker, useSlashPicker } from '../session/SlashPicker.tsx'
 import { useSessionController } from '../session/store.ts'
 import { PHONE_QUERY, useMediaQuery } from '../settings/useMedia.ts'
+import { useSaveKey } from '../thread-sessions/store.ts'
 import { WaitingMessages } from '../threads/WaitingMessages.tsx'
 import { AsideDrafts } from './AsideDrafts.tsx'
 import { ChipList, useChipUpkeep } from './ComposerChips.tsx'
@@ -17,6 +18,7 @@ import { ErrorLine, NoteLine, PickingBar, ReplyBar, TooLongBar } from './Compose
 import { QuoteList } from './ComposerQuotes.tsx'
 import { ComposerToolbar } from './ComposerToolbar.tsx'
 import { type Chip, EMPTY_ASIDES, EMPTY_CHIPS, EMPTY_PICKS, EMPTY_QUOTES, useComposerStore } from './composerStore.ts'
+import { PastedKeyLine } from './PastedKeyLine.tsx'
 import { ThreadMentionPicker, useThreadMentionPicker } from './ThreadMentionPicker.tsx'
 import { useAsideDrafts } from './useAsideDrafts.ts'
 import { useChipRefs } from './useChipRefs.ts'
@@ -132,7 +134,16 @@ export function Composer({ threadId, placeholder }: { threadId: string; placehol
     noteNotUploaded,
     stop,
   })
-  const att = useComposerAttachments({ client, storage, threadId, text, taRef, setText, setError })
+  // A paste with a well-known key in it waits above the box instead of going in; leaving the chat drops it
+  const [heldKey, setHeldKey] = useState<{ threadId: string; text: string; n: number } | null>(null)
+  const canSaveKey = useSaveKey()
+  const holdKey = (pasted: string) => {
+    if (!findPastedKey(pasted)) return false
+    setHeldKey((h) => ({ threadId, text: pasted, n: (h?.n ?? 0) + 1 }))
+    return true
+  }
+  useEffect(() => setHeldKey((h) => (h?.threadId === threadId ? h : null)), [threadId])
+  const att = useComposerAttachments({ client, storage, threadId, text, taRef, setText, setError, holdKey })
 
   // A line sent to this thread's composer from outside (see handleCaptureDrop): shown as the error line, then forgotten.
   const notice = useComposerStore((s) => ownValue(s.notices, threadId))
@@ -189,6 +200,23 @@ export function Composer({ threadId, placeholder }: { threadId: string; placehol
         className="composer-card rounded-bubble border border-line bg-surface p-1.5 focus-within:border-text-2"
         onClick={focusPadding}
       >
+        {heldKey?.threadId === threadId && (
+          <PastedKeyLine
+            key={heldKey.n}
+            threadId={threadId}
+            text={heldKey.text}
+            canSave={canSaveKey}
+            onPaste={() => {
+              setHeldKey(null)
+              att.pasteHeld(heldKey.text)
+            }}
+            onDone={({ next, said }) => {
+              setHeldKey(null)
+              if (next) holdKey(next)
+              if (said) setNote({ kind: 'ok', text: said })
+            }}
+          />
+        )}
         {note && <NoteLine note={note} />}
         {picking && <PickingBar what={picking} onStop={att.stopWaiting} />}
         {error && <ErrorLine error={error} />}

@@ -15,7 +15,7 @@ talos_test_sandbox "$SB"
 unset XDG_DATA_HOME TALOS_RERANK_MODEL_DIR
 MR="$KIT/scripts/memory"
 
-# run <agent> <mode> [force]: mode = ok | notinstalled | fail | coldfail ; prints stdout, exit code in $RC
+# run <agent> <mode> [force]: mode = ok | notinstalled | fail | coldfail | battery ; prints stdout, exit code in $RC
 run() {
   python3 -c '
 import sys
@@ -23,6 +23,7 @@ sys.path.insert(0, sys.argv[1])
 import mem_rerank as m
 mode = sys.argv[3]
 m.installed = lambda: mode != "notinstalled"
+m.on_battery = lambda: mode == "battery"
 m.time_cold = (lambda q, p: None) if mode == "coldfail" else (lambda q, p: 4.2)
 m.rerank = (lambda q, p: (list(p), None)) if mode == "fail" else (lambda q, p: (list(p), [0.0] * len(p)))
 sys.exit(m.probe(sys.argv[2], force=(len(sys.argv) > 4)))' "$MR" "$1" "$2" ${3:+force}
@@ -76,9 +77,16 @@ import sys
 sys.path.insert(0, sys.argv[1])
 import mem_rerank as m
 m.installed = lambda: True
+m.on_battery = lambda: False
 m.MEM_PY = sys.argv[3]
 sys.exit(m.probe(sys.argv[2]))' "$MR" "$H" "$SB/fakevenv/python")"; rc=$?
 { [ "$rc" = 0 ] && python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["cold_seconds"]>=0 and d["seconds"]>=0' "$H/.index/rerank-time.json"; } && ok "the cold timing starts a fresh worker process through the real worker protocol and writes both fields" || no "real cold path failed (rc=$rc)" "$out"
+
+# the mark a setup leaves for the first session (#2511): kept while on battery, taken by the run that times
+W="$SB/w"; mkagent "$W" 20; mkdir -p "$W/.index"; : > "$W/.index/.rerank-time-wanted"
+run "$W" battery >/dev/null; [ -e "$W/.index/.rerank-time-wanted" ] && [ ! -e "$W/.index/rerank-time.json" ] && kept=1 || kept=0
+run "$W" ok >/dev/null
+{ [ "$kept" = 1 ] && [ ! -e "$W/.index/.rerank-time-wanted" ] && [ -f "$W/.index/rerank-time.json" ]; } && ok "on battery nothing is timed and the mark stays; on power it is timed and the mark goes" || no "battery or mark wrong (kept=$kept)"
 
 E="$SB/e"; mkagent "$E" 20
 { [ ! -d "$E/.index" ] && run "$E" ok >/dev/null && [ -f "$E/.index/rerank-time.json" ]; } && ok ".index/ missing: created" || no ".index/ was not created"

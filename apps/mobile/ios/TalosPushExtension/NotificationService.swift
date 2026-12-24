@@ -37,12 +37,14 @@ final class NotificationService: UNNotificationServiceExtension {
         let store = NativeKeyStore.relayStore()
         let opened = Self.open(request.content.userInfo, store: store)
         let activeKeyId = NativeKeyStore.activeKeyId(store: store)
+        let macs = (try? store?.list()) ?? []
         deliver(
             opened.map {
                 Self.content(
                     RichPush.deliver(
                         inbound, opened: $0.content, keyId: $0.keyId, sealKey: $0.key, activeKeyId: activeKeyId,
-                        actCert: NativeKeyStore.holdsActCert(keyId: $0.keyId)),
+                        actCert: NativeKeyStore.holdsActCert(keyId: $0.keyId),
+                        macName: MacNames.shown(forKeyId: $0.keyId, in: macs)),
                     from: request.content)
             } ?? plain)
     }

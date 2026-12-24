@@ -51,7 +51,7 @@ export const SCREEN_CONSENT_TEXT = {
   noService: 'the main bridge is not running.',
   title: (app: string) => `Let your agent control ${app} on this Mac?`,
   summary:
-    'Any session of yours on this Mac could then see its windows and click and type in it. Remove it any time on the Mac: Talos → Settings → Permissions → "Apps your agent may control".',
+    'Every agent you run on this Mac can then see this app, and click and type in it. To take this back: on your Mac, click the Talos icon at the top of the screen, then Mac Permissions & Startup → Privacy & access.',
   warning: 'Your agent could click and type in this app.',
   allowed: (app: string) => `Allowed. Your agent can now use ${app} on this Mac.`,
   notSigned: "This approval wasn't signed by your device, so nothing was allowed.",
@@ -59,7 +59,7 @@ export const SCREEN_CONSENT_TEXT = {
     "Talos.app isn't running on this Mac, so nothing was allowed. Open it, then let your agent try again; Talos asks you again.",
   macRefused: (why: string) => `Nothing was allowed: ${why}`,
   restarted:
-    'The bridge restarted before this reached the Mac, so it may not have been allowed. Check on the Mac: Talos → Settings → Permissions → "Apps your agent may control".',
+    'Talos restarted before your answer reached the Mac, so it may not have been allowed. Check on your Mac: Mac Permissions & Startup → Privacy & access.',
 } as const
 
 /** The app the Mac measured, as `ask_info` answers it and as the card's payload carries it. */

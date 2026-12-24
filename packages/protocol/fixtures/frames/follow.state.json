@@ -1,0 +1,19 @@
+{
+  "v": 1,
+  "type": "follow.state",
+  "id": "01JBF3V7Q8K2M4N6P8R0S2T47H",
+  "ts": "2026-10-28T15:32:10.120Z",
+  "n": 7,
+  "rows": [
+    {
+      "thread_id": "general",
+      "state": "waits",
+      "since": "2026-12-23T16:38:10.000Z"
+    },
+    {
+      "thread_id": "research",
+      "state": "working",
+      "since": "2026-12-23T16:36:00.000Z"
+    }
+  ]
+}

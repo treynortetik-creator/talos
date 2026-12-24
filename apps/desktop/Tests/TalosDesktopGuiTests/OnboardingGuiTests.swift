@@ -95,7 +95,7 @@ final class Counts {
   var startHeld = false
   /// The helper's refusal of the start was a sign-in one (`needsYou` dialog login); the account then also reads signed out (#1432).
   var startNeedsSignIn = false
-  /// #1393: the background helper's last problem, and how many times "Replace the old background helper" asked the install again.
+  /// #1393: the background helper's last problem, and how many times "Fix it and start" asked the install again.
   /// The replace does not answer until this is cleared.
   var replaceHeld = false
   var replaces = 0
@@ -245,6 +245,38 @@ struct OnboardingCoordinatorGuiTests {
     // the owner pressing Start the moment it lights, so the older tests keep reading as before; `autoStart: false` is the real screen
     if autoStart { pressStartWhenLit(co) }
     return (co, pairing, c, h)
+  }
+
+  @Test("closing the real setup window is remembered and a quit is not")
+  func closingTheSetupWindowIsRememberedAndAQuitIsNot() async throws {
+    let h = home()
+    #expect(OnboardingMarker.set(home: h))
+    var closes = 0
+    let watch = SetupWindowWatch(home: h, finished: { false }, needed: { true }, closed: { closes += 1 }, reopened: {})
+    let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 240, height: 160), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+    w.isReleasedWhenClosed = false
+    w.contentView = NSHostingView(rootView: Color.clear.background(watch))
+    defer {
+      OnboardingShared.appQuitting = false
+      w.orderOut(nil)
+    }
+    func watched(_ view: NSView) -> Bool { view is SetupWindowWatch.Watcher || view.subviews.contains(where: watched) }
+    w.makeKeyAndOrderFront(nil)
+    #expect(await pumpUntil(3) { w.contentView.map(watched) == true })
+
+    OnboardingShared.appQuitting = true
+    w.performClose(nil)
+    #expect(await pumpUntil(3) { closes == 1 })
+    #expect(!OnboardingDismissal.isSet(home: h), "a quit is not the owner closing setup")
+
+    OnboardingShared.quitAnswered(goesAhead: false)  // the quit was called off
+    w.makeKeyAndOrderFront(nil)
+    #expect(await pumpUntil(3) { w.isVisible })
+    w.performClose(nil)
+    #expect(await pumpUntil(3) { closes == 2 && OnboardingDismissal.isSet(home: h) })
+
+    w.makeKeyAndOrderFront(nil)
+    #expect(await pumpUntil(3) { !OnboardingDismissal.isSet(home: h) }, "seen again is opened again")
   }
 
   @Test func alreadySignedInGoesWelcomeToPhoneToDoneAndStartsTheAgentOnce() async throws {
@@ -620,13 +652,16 @@ struct OnboardingCoordinatorGuiTests {
   // MARK: the agent starts before pairing is offered (install review F, S4)
 
   @Test func thisMacIsConnectedBeforeThePhoneAndChatOpensOnlyAfterThat() async throws {
-    let (co, pairing, c, h) = make(provisions: [.ok], signedIn: true, macPinned: false)
+    var fronted = 0
+    let (co, pairing, c, h) = make(provisions: [.ok], signedIn: true, wire: { $0.showSetup = { fronted += 1 } }, macPinned: false)
     defer { try? FileManager.default.removeItem(atPath: h) }
+    co.windowOpened()
     co.send(.getStarted)
     #expect(await pumpUntil(3) { co.flow.step == .thisMac })
     #expect(c.shown == 0 && pairing.starts == 0)
     c.mac.onEvent?(.macPaired)
     #expect(co.flow.step == .phone)
+    #expect(fronted == 1, "the big window had the connect press: setup comes back in front")
     co.actions.choosePhone()
     #expect(pairing.starts == 1)
     pairing.onEvent?(.pairLink("https://r.example/enroll#abc"))
@@ -673,10 +708,10 @@ struct OnboardingCoordinatorGuiTests {
     co.send(.getStarted)
     #expect(await pumpUntil(3) { co.flow.claude == .signIn })
     #expect(co.flow.step == .readiness && co.flow.start == .idle, "no failed screen, no Terminal command: \(co.flow.start)")
-    #expect(co.flow.readinessRows.first?.detail == OnboardingCopy.rowSignIn)
+    #expect(co.flow.claudeRow.detail == OnboardingCopy.rowSignIn)
   }
 
-  /// #1393: the failed Start screen offers "Replace the old background helper" only when the helper's refusal names an older helper; the
+  /// #1393: the failed Start screen offers "Fix it and start" only when the helper's refusal names an older helper; the
   /// button asks the install again (once), then starts again.
   @Test func theReplaceButtonShowsOnlyForTheOldHelperRefusalAndAsksTheInstallThenStartsAgain() async throws {
     let (co, _, c, h) = make(provisions: [.ok], signedIn: true)

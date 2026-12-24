@@ -103,7 +103,7 @@ export async function retryAttachment(ctx: BridgeContext, mediaId: string): Prom
     const d = await ctx.media.download(pending.ref)
     indexerFor(ctx.store)?.fileDownloaded(mediaId)
     ctx.store.kvDelete(key)
-    return `Downloaded ${mediaId} (${pending.ref.mime}) to ${d.path}`
+    return `Downloaded ${mediaId} (${d.mime}) to ${d.path}`
   } catch (e) {
     if (failedCheck(e)) {
       ctx.store.kvDelete(key)

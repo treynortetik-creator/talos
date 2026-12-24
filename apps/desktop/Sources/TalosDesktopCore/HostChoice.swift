@@ -40,9 +40,11 @@ public enum HostChoice {
     return "You changed where your agent runs. It applies when Talos next opens, so quit and reopen Talos before starting your agent."
   }
 
-  /// What the running app is actually using, in plain words.
-  public static func runningLine(tmux: Bool) -> String {
-    tmux
+  /// What the running app is actually using, in plain words. `onSdk`: the background helper runs Main, and a plain quit leaves it running
+  /// whichever terminal is chosen (`QuitPlan.stopsSdkMain`).
+  public static func runningLine(tmux: Bool, onSdk: Bool) -> String {
+    if onSdk { return "Right now: in the background. The agent keeps running when Talos quits." }
+    return tmux
       ? "Right now: tmux. The agent keeps running when Talos quits."
       : "Right now: Talos's own terminal. The agent stops when Talos quits."
   }

@@ -16,6 +16,7 @@ import {
   recordAudioTrace,
 } from '../problems/audioTrace.ts'
 import { claimDecodeRetry, resetDecodeRetry } from './audioDecodeRetry.ts'
+import { fallbackSrc, pageVisible, reloadElement, setRate } from './audioElement.ts'
 import { createInterruptionTracker, interruptionHandler, SUSPENDED_MS, watchAudioSession } from './audioInterruption.ts'
 import { LockScreen, mediaControlsAvailable } from './audioLockScreen.ts'
 import { Pieces } from './audioPieces.ts'
@@ -40,7 +41,6 @@ import {
 } from './audioRouteWait.ts'
 import type { AudioItem, AudioPart, AudioState } from './audioTypes.ts'
 import { createWaitTrace } from './audioWaitTrace.ts'
-import { mediaUrl } from './media.ts'
 import { loadSpeed, onSpeedStored, type Speed, saveSpeed } from './speed.ts'
 
 export type { AudioItem, AudioPart, AudioState } from './audioTypes.ts'
@@ -68,6 +68,7 @@ let state: AudioState = {
   failed: false,
   refused: false,
   buffering: false,
+  starting: false,
   speed: 1,
   rev: 0,
 }
@@ -76,6 +77,7 @@ let speedLoaded = false
 
 function set(patch: Partial<AudioState>): void {
   state = { ...state, ...patch }
+  if (!wanted) state.starting = false // whatever ended the start
   for (const l of [...listeners]) l()
 }
 
@@ -131,7 +133,7 @@ const pieces = new Pieces({
     finished = false
     if (play && gapless) return advanceGapless(el, src, local, cur)
     loadSource(el, src, local, { cur, buffering: false, duration: pieces.total() })
-    if (play) startPlayback(undefined, true)
+    if (play) startPlayback(true)
   },
   local: () => pendingSeek ?? (el && Number.isFinite(el.currentTime) ? el.currentTime : 0),
   current: () => ({ src: state.src, failed: state.failed }),
@@ -167,15 +169,6 @@ export const endParts = (key: string): void => pieces.end(key)
 export const partSrcChanged = (key: string, mediaId: string, src: string): void => pieces.srcChanged(key, mediaId, src)
 export const currentPartId = (): string | undefined => pieces.currentId()
 
-/** `load()` of the element; jsdom has none. */
-function reloadElement(a: HTMLAudioElement): void {
-  try {
-    a.load?.()
-  } catch {
-    /* jsdom */
-  }
-}
-
 /** Loads `src` into the element at `at` seconds, paused (the store says so too: a play() that then does nothing is no system pause). */
 function loadSource(a: HTMLAudioElement, src: string, at: number, patch: Partial<AudioState>): void {
   startGen++
@@ -188,9 +181,6 @@ function loadSource(a: HTMLAudioElement, src: string, at: number, patch: Partial
   applySpeed()
   reloadElement(a)
 }
-
-/** Same cache-buster `useMediaSrc` puts on every media URL (a bare 410 is cached forever by old Chromium). */
-const fallbackSrc = (mediaId: string) => `${mediaUrl(mediaId)}?c=2`
 
 function audio(): HTMLAudioElement {
   if (el) return el
@@ -213,7 +203,7 @@ function audio(): HTMLAudioElement {
   a.addEventListener('playing', () => {
     applySpeed()
     slowWait.clear() // whatever it was waiting for has come
-    set({ buffering: false })
+    set({ buffering: false, starting: false })
     pushPosition() // the clock runs again
     armStallWatch()
   })
@@ -239,6 +229,14 @@ function audio(): HTMLAudioElement {
       if (!asked) trace('interrupted', { detail: 'stale' })
       armStallWatch()
       return
+    }
+    // WebKit answers a play() it cannot begin yet (the phone's audio is still changing hands) with a pause, before any sound. The tap
+    // stands: the watch starts it again, within its tries, and a start that never takes ends in the line.
+    if (!asked && !a.ended && wanted && !moved && state.item && !fixing && pageVisible()) {
+      calls.paused(state.item.key) // if it was a call after all, its end may still start the clip
+      set({ playing: false, buffering: false, starting: true })
+      pushPosition(false)
+      return armStallWatch(true, START_RETRY_MS)
     }
     // A pause nobody asked for while a clip was playing: a call, Siri or another app took the audio route.
     if (!asked && !a.ended && !fixing && state.item && state.playing) {
@@ -289,14 +287,7 @@ export const audioElement = (): HTMLAudioElement => audio()
 /** Row mount: makes sure the element (and its speed) exists, without loading anything. */
 export const ensureAudio = (): void => void audio()
 
-function applySpeed(): void {
-  const a = el
-  if (!a) return
-  const s = getAudioState().speed
-  a.preservesPitch = true
-  if (a.defaultPlaybackRate !== s) a.defaultPlaybackRate = s
-  if (a.playbackRate !== s) a.playbackRate = s
-}
+const applySpeed = (): void => void (el && setRate(el, getAudioState().speed))
 
 /** The element knows its length: the clip's length (in pieces: this piece's, and the sum of all known). */
 function lengthFrom(d: number): number {
@@ -356,16 +347,17 @@ function onTime(): void {
     armStallWatch() // the jump is not movement: look again from here
     if (fixResume) {
       fixResume = false
-      if (!watchOverdue()) startPlayback(undefined, true) // resuming after the fix is not a tap; after a sleep the overdue tick ends it
+      if (!watchOverdue()) startPlayback(true) // resuming after the fix is not a tap; after a sleep the overdue tick ends it
     }
     return
   }
   if (pendingSeek !== null) return // the jump has not landed yet: the element still reads 0
-  if (Math.abs(a.currentTime - state.cur) > MOVED_S) {
+  if (Math.abs(whole(a.currentTime) - state.cur) > MOVED_S) {
     nudges = 0
+    moved = true
     slowWait.clear() // it is moving: a `waiting` that came before is over
-    if (state.buffering) {
-      set({ buffering: false })
+    if (state.buffering || state.starting) {
+      set({ buffering: false, starting: false })
       pushPosition() // the clock runs again
     }
   }
@@ -385,7 +377,7 @@ function onError(): void {
     // A decode error on bytes that are fine: the same source once more at this spot, and on if he was listening. Once per clip.
     const listening = wanted // what he wants now: a Pause still in flight (its event not here yet) is not undone
     reloadSource(el, 'decode', listening)
-    if (listening) startPlayback(undefined, true)
+    if (listening) startPlayback(true)
     return
   }
   wanted = false
@@ -406,7 +398,7 @@ function onEnded(): void {
     if (!pieces.awaiting) return
     wanted = true
     disarmStallWatch()
-    set({ playing: true, buffering: true, cur: pieces.total() })
+    set({ playing: true, buffering: true, starting: false, cur: pieces.total() })
     pushPosition(false)
     return
   }
@@ -484,8 +476,10 @@ export function reclaimSession(): void {
 // all (no event, a promise that never settles) while its media session counts as interrupted. So a start the owner asked for
 // (`wanted`) that has not moved after a moment is helped, within MAX_NUDGES tries: a pause and play, and last the source loaded
 // again at the same spot with the audio route taken anew. Then it stops, and the row says so. The watch never helps a clip the
-// system paused (a call), and never after the page was suspended: it only completes what a tap asked for.
+// system paused once it had moved (a call), and never after the page was suspended: it only completes what a tap asked for.
 export const STALL_MS = 1500
+/** After a pause that took the start back: long enough for the audio to have changed hands. */
+const START_RETRY_MS = 400
 const MAX_NUDGES = 2
 const MOVED_S = 0.1 // less than this much movement in STALL_MS is not playing
 let stallTimer: ReturnType<typeof setTimeout> | null = null
@@ -502,6 +496,8 @@ let askedPause = false
  * way round: a stale event cannot unset it.
  */
 let wanted = false
+/** The clip has moved since the last tap that started it: a pause from now on is a stop, not a start that did not take. */
+let moved = false
 /** Bumped by every start, open and stop: a refusal from an older start (its promise settles late) does nothing. */
 let startGen = 0
 /** A start the page slept through ended with the line: until the next start, open or stop, an element that starts by itself is stopped. */
@@ -538,7 +534,7 @@ function interrupted(detail: string): void {
 const watchOverdue = (): boolean => stallTimer !== null && Date.now() - watchArmedAt > SUSPENDED_MS
 
 /** `fresh`: a tap starts its own clock, whatever the old watch was owed. */
-function armStallWatch(fresh = false): void {
+function armStallWatch(fresh = false, ms = STALL_MS): void {
   const overdue = !fresh && watchOverdue()
   clearStallTimer()
   const a = el
@@ -596,8 +592,8 @@ function armStallWatch(fresh = false): void {
       nudgePausePending = !b.paused
       pauseElement(b)
     } else reloadSource(b)
-    startPlayback(undefined, true)
-  }, STALL_MS)
+    startPlayback(true)
+  }, ms)
 }
 
 /** A start that the page slept through, with nothing moving: nobody asked for what the element does now. It is stopped (with the refused line when it was still pending), and so is a wait for the route. */
@@ -644,7 +640,7 @@ function reloadSource(a: HTMLAudioElement, detail?: string, takeRoute = true): v
   nudgePausePending = !a.paused
   pauseElement(a)
   pendingSeek = at > 0 ? at : null
-  if (takeRoute && (typeof document === 'undefined' || document.visibilityState === 'visible')) {
+  if (takeRoute && pageVisible()) {
     getPlatform().audioSession.set('auto')
     lock.route = 'none'
   }
@@ -653,13 +649,12 @@ function reloadSource(a: HTMLAudioElement, detail?: string, takeRoute = true): v
   applySpeed() // a load can start the element over at 1x: put the speed back before play()
 }
 
-function startPlayback(onRefused?: () => void, recovery = false): void {
+function startPlayback(recovery = false): void {
   const a = audio()
   // A tap while an earlier start is still waiting for the route joins it: one route call, one play(), the timer goes on.
   const waiting = wanted && !recovery ? pendingWait(startGen, SUSPENDED_MS) : null
   if (waiting) {
     waiting.at = Date.now() // the owner tapped just now
-    waiting.onRefused = onRefused ?? waiting.onRefused
     return
   }
   cancelRouteWait() // an older wait (a source change, a restart) is replaced by this start
@@ -678,13 +673,17 @@ function startPlayback(onRefused?: () => void, recovery = false): void {
   const answered = applySession(true)
   lastSave = Date.now()
   wanted = true
+  if (!recovery) {
+    moved = false
+    if (!state.playing) set({ starting: true })
+  }
   if (!joins) armStallWatch(!recovery)
   if (!answered) {
-    playNow(a, gen, onRefused) // a browser: inside the tap
+    playNow(a, gen) // a browser: inside the tap
     return
   }
   beginRouteWait(
-    { gen, at: tapAt, rearm: !joins, still: a.paused, pos: a.currentTime, onRefused },
+    { gen, at: tapAt, rearm: !joins, still: a.paused, pos: a.currentTime },
     answered,
     () => gen === startGen,
     endRouteWait,
@@ -701,12 +700,12 @@ function endRouteWait(rw: RouteWait, how: 'answer' | 'cap' | 'watch'): void {
     return
   }
   markCapped(how !== 'answer')
-  playNow(a, rw.gen, rw.onRefused)
+  playNow(a, rw.gen)
   if (rw.rearm) armStallWatch(true) // the watch counts from play(), not from the tap (a tap that renewed the wait is a fresh one)
 }
 
 /** Calls play() for the start `gen`: a refusal is told, an older start's answer is ignored. */
-function playNow(a: HTMLAudioElement, gen: number, onRefused?: () => void): void {
+function playNow(a: HTMLAudioElement, gen: number): void {
   markPlayed()
   let p: Promise<void> | undefined
   try {
@@ -722,8 +721,6 @@ function playNow(a: HTMLAudioElement, gen: number, onRefused?: () => void): void
     refuse(name ?? 'unknown')
     // A file this client cannot decode is a load failure: the row's rehydrate line says it (the element's own 'error' may not have come).
     if (name === 'NotSupportedError') onError()
-    // Safari and the Home Screen app refuse play() that did not start from a tap: whoever asked for it can say so in words.
-    if (name === 'NotAllowedError') onRefused?.()
   })
 }
 
@@ -746,7 +743,7 @@ export function open(
   item: AudioItem,
   src: string,
   rest: AudioItem[] = [],
-  opts: { play: boolean; at?: number; onRefused?: () => void } = { play: true },
+  opts: { play: boolean; at?: number } = { play: true },
 ): void {
   const a = audio()
   getAudioState()
@@ -759,7 +756,7 @@ export function open(
     if (opts.at !== undefined) seek(opts.at)
     if (opts.play && !(pieces.awaiting && wanted)) {
       if (pieces.awaiting) resume()
-      else startPlayback(opts.onRefused)
+      else startPlayback()
     }
     return
   }
@@ -790,7 +787,7 @@ export function open(
   a.dataset.piece = pieces.currentId() ?? ''
   applySpeed()
   reloadElement(a)
-  if (opts.play) startPlayback(opts.onRefused)
+  if (opts.play) startPlayback()
   else if (state.item) applySession(false)
   if (pieces.parts) pieces.prefetch(spot.idx + 1) // the next piece comes while this one plays
 }
@@ -830,7 +827,8 @@ export function pause(opts: { handOver?: boolean } = {}): void {
     nudgePausePending = false // this pause is a real one, even right after a restart
     const still = a.paused // already paused (a restart's wait): no pause event will come to say so
     pauseElement(a)
-    if (state.buffering || (still && state.playing)) set({ buffering: false, ...(still ? { playing: false } : {}) })
+    if (state.buffering || state.starting || (still && state.playing))
+      set({ buffering: false, ...(still ? { playing: false } : {}) })
     savePosition()
   }
   pushPosition(false)
@@ -955,6 +953,8 @@ const active = (): boolean => wanted
 /** What the rest of the app calls (and a test hook). */
 export const audioPlayer = {
   open,
+  /** Inside a tap whose clip comes later: Safari then lets the element play without another tap. Silent, and takes no audio route. */
+  unlock: (): void => void (state.item || reloadElement(audio())),
   resume,
   pause,
   pauseRequestCount,
@@ -973,6 +973,7 @@ export const audioPlayer = {
   endParts,
   partSrcChanged,
   currentPartId,
+  place: () => pieces.place(state.cur, state.duration),
   ensure: ensureAudio,
   element: audioElement,
   state: getAudioState,

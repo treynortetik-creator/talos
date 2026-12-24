@@ -2,17 +2,17 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
-<title>Main · Talos</title>
+<title>Talos</title>
 <style>
 :root {color-scheme: light dark; font: 16px system-ui}
 body {max-width: 44rem; margin: auto; padding: 1.5rem; display: flex; flex-direction: column; height: calc(100vh - 3rem)}
 h1 {font-size: 1.3rem} #messages {overflow: auto; flex: 1} article {margin: .8rem 0; white-space: pre-wrap; overflow-wrap: anywhere}
 strong {display: block; font-size: .8rem; opacity: .7} form {display: flex; gap: .6rem} textarea {resize: vertical; flex: 1; padding: .7rem; font: inherit}
 </style>
-<h1>Main</h1>
+<h1>Talos</h1>
 <section id="messages" aria-label="Conversation"></section>
 <p id="notice" role="status"></p>
-<form><textarea id="draft" spellcheck="false" aria-label="Message Main" placeholder="Message Main" maxlength="32000"></textarea><button type="submit" disabled>Send</button></form>
+<form><textarea id="draft" spellcheck="false" aria-label="Message Talos" placeholder="Message Talos" maxlength="32000"></textarea><button type="submit" disabled>Send</button></form>
 <script>
 const api = (request) => window.webkit.messageHandlers.localChat.postMessage(request)
 const notice = document.getElementById('notice')
@@ -40,7 +40,7 @@ async function refresh() {
     list.replaceChildren(...data.messages.map(row => {
       const article = document.createElement('article')
       const author = document.createElement('strong')
-      author.textContent = row.author === 'owner' ? 'You' : row.author === 'agent' ? 'Main' : 'Talos'
+      author.textContent = row.author === 'owner' ? 'You' : 'Talos'
       article.append(author, ...(row.author === 'agent' ? marks(row.text || '') : [row.text || '']))
       return article
     }))

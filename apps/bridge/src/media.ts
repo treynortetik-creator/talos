@@ -17,8 +17,10 @@ import { homedir } from 'node:os'
 import { basename, extname, isAbsolute, join, sep } from 'node:path'
 import { type AttachmentRefT, newId, sha256Hex } from '@talos-app/protocol'
 import type { BridgePaths } from './config.ts'
+import { runArgv } from './exec.ts'
 import { ensureDir, removeFile, writeFileAtomic } from './fsutil.ts'
 import { foldName } from './guards/os-sandbox-folder.ts'
+import { withoutCameraData } from './jpeg-metadata.ts'
 import { leadAttachRefusal } from './lead/marker-roots.ts'
 import type { Logger } from './log.ts'
 import type { RelayHttp } from './relay-http.ts'
@@ -67,6 +69,8 @@ const EXT_BY_MIME: Record<string, string> = {
   'image/jpeg': '.jpg',
   'image/gif': '.gif',
   'image/webp': '.webp',
+  'image/heic': '.heic',
+  'image/heif': '.heif',
   'application/pdf': '.pdf',
   'text/plain': '.txt',
   'text/markdown': '.md',
@@ -126,7 +130,10 @@ export class MediaError extends Error {}
 /** $HOME first (a test or a service can point it elsewhere at run time), the account's home otherwise. */
 const userHome = () => process.env.HOME || homedir()
 
-export type Downloaded = { path: string; ref: AttachmentRefT }
+/** `path` is the file to hand to the agent and `mime` its type; `ref` is what the owner's device signed. */
+export type Downloaded = { path: string; mime: string; ref: AttachmentRefT }
+
+const HEIC_CONVERT_MS = 20_000
 
 /** Whose path is being judged: a thread's own session (`worker`) has the tighter rules `checkUploadable` applies. */
 export type Sender = { worker?: boolean; leadCwd?: string; leadParentCwd?: string; thread?: string }
@@ -168,7 +175,31 @@ export class MediaStore {
     const path = this.localPath(ref.media_id, ext)
     writeFileAtomic(path, bytes, 0o600)
     writeFileAtomic(join(this.p.media, `${ref.media_id}.json`), JSON.stringify({ path, ref }), 0o600)
-    return { path, ref }
+    const jpeg = /\.hei[cf]$/.test(path) ? await this.heicToJpeg(path, ref.media_id) : null
+    return jpeg ? { path: jpeg, mime: 'image/jpeg', ref } : { path, mime: ref.mime, ref }
+  }
+
+  /**
+   * A JPEG copy of an iPhone photo, made with macOS's own `sips`: Chrome and Firefox cannot convert one before the upload,
+   * and the agent cannot open it. The original stays, for `media.fetch`. Null when it cannot be made: the original is used.
+   */
+  private async heicToJpeg(path: string, mediaId: string): Promise<string | null> {
+    const out = this.localPath(mediaId, '.jpg')
+    const r = await runArgv(['/usr/bin/sips', '-s', 'format', 'jpeg', path, '--out', out], HEIC_CONVERT_MS)
+    try {
+      // sips can end well without a picture, and it keeps the place where the photo was taken
+      const made = r.ok ? readRegularFile(out, MAX_FILE_BYTES) : null
+      const jpeg = made && withoutCameraData(made)
+      if (jpeg) {
+        writeFileAtomic(out, jpeg, 0o600)
+        return out
+      }
+      removeFile(out)
+    } catch {
+      // the original is used
+    }
+    this.log?.warn('HEIC photo not converted', { media_id: mediaId, reason: r.ok ? 'no picture' : r.reason })
+    return null
   }
 
   /** True when `st` (a stat of a name or of an open handle) is one of the key files: the same device and inode. */

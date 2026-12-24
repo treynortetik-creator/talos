@@ -37,6 +37,20 @@ export function noteZone(zone: string | undefined): string {
   return zone && formatter(zone) ? zone : systemZone()
 }
 
+/** "Dec 24 at 9:14 PM" on this Mac's clock. A date, never "today": the line it stands in is also read on another day. */
+export function macClock(ms: number): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: systemZone(),
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+  }).formatToParts(ms)
+  const p = (t: string) => parts.find((x) => x.type === t)?.value ?? ''
+  return `${p('month')} ${p('day')} at ${p('hour')}:${p('minute')} ${p('dayPeriod')}`
+}
+
 /** ISO 8601 with offset in `zone`; an unset or unknown zone uses the Mac's. Undefined when `iso` is not a time. */
 export function localTime(iso: string, zone: string | undefined): string | undefined {
   const ms = Date.parse(iso)
@@ -77,7 +91,8 @@ export function localClock(ctx: Pick<BridgeContext, 'config'>, ts: string): { lo
 }
 
 /**
- * The two meta fields for a typed message or a Run tap in `threadId` stamped `ts`. `exceptId` is the note's own message, already in the
+ * The meta fields for a typed message or a Run tap in `threadId` stamped `ts`: the owner's clock, and in `system_notice` what the bridge
+ * noted here since the owner's last message without waking the agent for it (a new device: its marked line, not the owner's words). `exceptId` is the note's own message, already in the
  * history by the time its notification is built. Spread the result into the notification's meta.
  */
 export function clockMeta(
@@ -85,10 +100,12 @@ export function clockMeta(
   threadId: string,
   ts: string,
   exceptId?: string,
-): { local_time?: string; since_last?: string } {
-  const out: { local_time?: string; since_last?: string } = localClock(ctx, ts)
+): { local_time?: string; since_last?: string; system_notice?: string } {
+  const out: { local_time?: string; since_last?: string; system_notice?: string } = localClock(ctx, ts)
   const prev = ctx.store.previousOwnerAt(threadId, ts, exceptId)
   const gap = prev ? humanGap(prev, ts) : undefined
   if (gap) out.since_last = gap
+  const notices = exceptId ? ctx.store.noticesBefore(threadId, exceptId) : []
+  if (notices.length) out.system_notice = notices.join(' ')
   return out
 }

@@ -142,7 +142,7 @@ fps are 43-char base64url text), signed by the OLD key. Entry: `{relay_id, old_p
   Continue / Remove). Stricter than BYOR 10(b) as first written; owner decision of 2026-11-17 (the next point is why).
 - **Key theft:** after a leak, any phone that has not yet moved to the new key can be moved by the thief, who signs a cert from the old key to
   their own key, if they also answer for the pinned origin. A "no-cert" rotate mode does not help; only the confirm and the owner's attention do.
-- **Rollback is a re-pair.** A key older than the pinned one (`BRIDGE_PUBKEY_FORCE=1`, `SECURITY.md:683-684`, or a restored `bridge.key.prev`,
+- **Rollback is a re-pair.** A key older than the pinned one (`BRIDGE_PUBKEY_FORCE=1`, or a restored `bridge.key.prev`,
   `keys.ts:53-58`) has no chain from the pinned key, so it is `fail`. The CLI's FORCE hints (`cli-main.ts:156,539`) and the `rotate` output
   get one line: phones paired before going back to an older key ask to pair again.
 
@@ -156,7 +156,7 @@ fps are 43-char base64url text), signed by the OLD key. Entry: `{relay_id, old_p
   starts only after the attest finishes, so the offline page cannot show mid-check (the launch spinner covers the wait); `startRetryTriggers`
   (:285-314) starts an attest on foreground and network change; the `BridgeGuard` methods and `TalosPluginGate.check` of section 5 read the per-profile
   state; `AddRelayFlow.save` runs only after a pass.
-- **`SECURITY.md` change (not made here):** row at line 25 (stolen bridge key) gains the phone-side pin check and the rotation certificate;
+- **`SECURITY.md` change (not made here):** "If something is taken over", the part on your Mac's key, gains the phone-side pin check and the rotation certificate;
   the "Bridge safety" row at line 60 and the text at 683-684 gain the attest route (public, rate limited, signs only tagged bytes) and say that
   rotation is signed by both keys at the relay and by the old key for phones.
 - **Quick actions after a relay switch (4a.2).** The notification keys (seal and action keys) live in the shared Keychain group and survive a relay

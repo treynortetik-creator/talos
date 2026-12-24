@@ -112,19 +112,6 @@ describe('Own session switch', () => {
     expect(sent.patch.threads.find((t) => t.id === 'garden')?.session).toBe('shared')
   })
 
-  it('the fake Mac, like the bridge: an unrelated edit with a leftover writes no switch and starts nothing', async () => {
-    const client = setup()
-    withConfig(client, (c) => ({ dedicated: undefined, threads: [...c.threads, { ...trip, session: 'dedicated' }] }))
-    // as the app sends it: every thread by id and place, only what changed (wireThreads)
-    const sent = client.store
-      .getState()
-      .threads.map((t) => ({ id: t.id, order: t.order, ...(t.id === 'general' ? { topic: 'Anything' } : {}) }))
-    await act(async () => client.patchConfig({ threads: sent }))
-    const cfg = client.store.getState().config as AgentConfigT
-    expect(cfg.dedicated).toBeUndefined()
-    expect(cfg.threads.find((t) => t.id === 'trip')?.session).toBe('shared')
-  })
-
   it('turning on a thread left dedicated from before names it, so the Mac starts that one', async () => {
     const client = setup()
     withConfig(client, (c) => ({ dedicated: undefined, threads: [...c.threads, { ...trip, session: 'dedicated' }] }))
@@ -227,7 +214,7 @@ describe('Own session switch', () => {
         }),
       )
     await show({ cwd: '/Volumes/Work/trip', folder_missing: true })
-    expect(screen.getByTestId('own-session-state').textContent).toContain('/Volumes/Work/trip')
+    expect(screen.getByTestId('own-session-state').textContent).toContain('its folder, "trip"')
     expect(screen.getByRole('button', { name: 'Restart' })).toBeTruthy()
     await show({ cwd: '/Volumes/Work/trip' })
     expect(screen.getByTestId('own-session-state').textContent).toBe("It didn't start")

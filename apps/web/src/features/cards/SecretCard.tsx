@@ -9,6 +9,7 @@ import { IconLock } from '../../ui/icons.tsx'
 import { Button } from '../../ui/index.ts'
 import { expiredReasonLine, isAltered, isExpiredNow } from './logic.ts'
 import { SecretField } from './SecretField.tsx'
+import { usePutBack } from './usePutBack.ts'
 import { formatClock, revealHidden, useRelayNow } from './util.ts'
 
 const say = (t: string, v: Record<string, string>) => t.replace(/\{(\w+)\}/g, (_m, k: string) => v[k] ?? '')
@@ -53,6 +54,12 @@ export function SecretCard({
   const [sent, setSent] = useState(false)
   const [declined, setDeclined] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  usePutBack(card.id, () => {
+    if (!declined) return
+    setDeclined(false)
+    setDeclining(false)
+    setError("That didn't get through. Press it again.")
+  })
   const parsed = SecretCardPayload.safeParse(card.payload)
   const payload: SecretCardPayloadT | null = parsed.success ? parsed.data : null
   const expired = isExpiredNow(card, now)

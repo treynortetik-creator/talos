@@ -12,7 +12,8 @@ import type { Store } from './store.ts'
 export const HANDLERS_RUN_BEFORE_ACK: ReadonlySet<string> = FRAME_SETS.handlersFirst
 
 export interface Conn {
-  send(text: string): void
+  /** `compress`: pack this frame, for a client that agreed to it (index.ts perMessageDeflate). */
+  send(text: string, compress?: boolean): void
   close(code: number, reason?: string): void
   terminate(): void
   /** Bytes queued on the socket and not yet written (the real socket knows; a fake may not). The terminal stream reads it. */

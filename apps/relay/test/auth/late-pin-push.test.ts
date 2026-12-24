@@ -1,5 +1,6 @@
 // A late Mac y for a device the relay already revoked, whose pairing sign-out-everywhere cancelled, or that it does not know:
 // no "New device pinned" push and no ok pin fanned out to the apps.
+// Below it: sign-out-everywhere also cancels a pairing in progress (the code is dead, a waiting device is never pinned).
 // Uses the real relay, real auth and HTTP, and the testkit FakeBridge as the Mac.
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -183,5 +184,107 @@ describe('a late Mac y for a device the relay no longer accepts', () => {
     expect(core().device(dev.deviceId)).toMatchObject({ revoked: true, pinned: false })
     expect(pushes, 'a "New device pinned" push went out for a cancelled pairing').not.toContain('device_pinned')
     expect(okPins, 'an ok pin was fanned out for a cancelled pairing').toEqual([])
+  })
+})
+
+const signOutEverywhere = (cookie: string) => post('/api/auth/logout-all', {}, cookie)
+
+describe('sign out everywhere versus a pairing in progress', () => {
+  it('a code that was shown but not used is dead afterwards: no session from it, no pairing with it', async () => {
+    const owner = await ownerSession()
+    const shown = await showCode()
+    expect(core().findCode(shown.codeAuth)).not.toBeNull()
+
+    expect((await signOutEverywhere(owner)).status).toBe(204)
+
+    expect(core().findCode(shown.codeAuth)).toBeNull()
+    const again = await post('/api/auth/enroll/session', { code_auth: shown.codeAuth })
+    expect(again.status).toBe(410)
+  })
+
+  it('a phone that already holds a session from the code (code shown, pairing not finished) is refused at device/verify', async () => {
+    const owner = await ownerSession()
+    const shown = await showCode()
+    const phone = cookieOf(await post('/api/auth/enroll/session', { code_auth: shown.codeAuth }))
+
+    expect((await signOutEverywhere(owner)).status).toBe(204)
+
+    const { dev, res } = await finishPhoneHalf(shown.code, phone)
+    expect(res.status).toBeGreaterThanOrEqual(400)
+    expect(core().device(dev.deviceId)).toBeNull()
+    // and a fresh session from the same code is not available either
+    expect((await post('/api/auth/enroll/session', { code_auth: shown.codeAuth })).status).toBe(410)
+  })
+
+  it('a phone that finished its half and waits for the Mac y is never pinned, and the Mac is told it is revoked', async () => {
+    const owner = await ownerSession()
+    const shown = await showCode()
+    const phone = cookieOf(await post('/api/auth/enroll/session', { code_auth: shown.codeAuth }))
+    const { dev, res } = await finishPhoneHalf(shown.code, phone)
+    expect(res.status).toBe(202)
+    expect(core().device(dev.deviceId)?.pinned).toBe(false)
+
+    expect((await signOutEverywhere(owner)).status).toBe(204)
+
+    // the owner's Mac had not answered; its later y must not bring the device in
+    bridge.send({ type: 'device.pinned', device_id: dev.deviceId, ok: true })
+    bridge.send({ type: 'ping', nonce: 'after-y' })
+    await bridge.expectFrame('pong', (f) => f.nonce === 'after-y', { direction: 'in' })
+    expect(core().device(dev.deviceId)).toMatchObject({ pinned: false, revoked: true })
+    expect((await post('/api/auth/enroll/session', { code_auth: shown.codeAuth })).status).toBe(410)
+    await bridge.expectFrame('device.revoked', (f) => f.device_id === dev.deviceId, { direction: 'in' })
+  })
+
+  it('a pairing whose device/verify is running at the moment of sign-out everywhere ends with nothing pinnable', async () => {
+    for (let i = 0; i < 4; i++) {
+      const owner = await ownerSession()
+      const shown = await showCode()
+      const phone = cookieOf(await post('/api/auth/enroll/session', { code_auth: shown.codeAuth }))
+      const [verified] = await Promise.all([finishPhoneHalf(shown.code, phone), signOutEverywhere(owner)])
+      // whichever came first, the end state is the same: the new device is not paired and cannot be
+      const row = core().device(verified.dev.deviceId)
+      expect(row === null || (row.revoked && !row.pinned)).toBe(true)
+      expect(core().findCode(shown.codeAuth)).toBeNull()
+      bridge.send({ type: 'device.pinned', device_id: verified.dev.deviceId, ok: true })
+      bridge.send({ type: 'ping', nonce: `n${i}` })
+      await bridge.expectFrame('pong', (f) => f.nonce === `n${i}`, { direction: 'in' })
+      expect(core().device(verified.dev.deviceId)?.pinned ?? false).toBe(false)
+    }
+  })
+
+  it('sign-out everywhere landing between the code being claimed and the device being written leaves no device', async () => {
+    // device/verify claims the code, then awaits (it derives the device id); the sign-out lands in that window.
+    const owner = await ownerSession()
+    const shown = await showCode()
+    const phone = cookieOf(await post('/api/auth/enroll/session', { code_auth: shown.codeAuth }))
+    const c = core()
+    const claim = c.claimCode.bind(c)
+    c.claimCode = (codeId: string) => {
+      const got = claim(codeId)
+      if (got) {
+        c.deleteAllSessions()
+        c.cancelPairings()
+      }
+      return got
+    }
+    void owner
+    const { dev, res } = await finishPhoneHalf(shown.code, phone)
+    expect(res.status).toBe(410)
+    expect(c.device(dev.deviceId)).toBeNull()
+  })
+
+  it('devices that were already paired stay paired: only sessions end and pending pairings are cancelled', async () => {
+    const owner = await ownerSession()
+    const pinned = core()
+      .devices()
+      .filter((d) => d.pinned)
+    expect(pinned).toHaveLength(1)
+    expect((await signOutEverywhere(owner)).status).toBe(204)
+    expect(
+      core()
+        .devices()
+        .filter((d) => d.pinned && !d.revoked),
+    ).toHaveLength(1)
+    expect((await fetch(`${base}/api/me`, { headers: { cookie: owner } })).status).toBe(401)
   })
 })

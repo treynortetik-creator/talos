@@ -3,10 +3,10 @@ import Foundation
 /// The strip above the chat window that works without a server. Without it the plain window looks broken: there are no
 /// threads and no sidebar, and nothing says the full app comes from joining a server.
 public enum LocalChatBanner {
-  public static let message = "This is your agent's chat on this Mac. For threads, your phone and the full app, join a server."
-  public static let buttonTitle = "Get the full app"
+  public static let message = "Have an invite link? Add it to use Talos on your phone too."
+  public static let buttonTitle = "Add invite link"
   /// The one line on the "unavailable" screen, which keeps its own Start Talos button and leaves joining to the strip.
-  public static let unavailable = "Local chat is unavailable. Start Talos on this Mac, or use the button above to join a server."
+  public static let unavailable = "The chat can't open right now. Press Start Talos."
 
   /// Only while there is no server. With one, the full app opens instead of this window.
   public static func isShown(relayConfigured: Bool) -> Bool { !relayConfigured }

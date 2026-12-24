@@ -160,13 +160,14 @@ export function createOwnerCardSink(d: OwnerCardDeps): ToolAskSink {
         feedback?: string,
         why?: string,
         answers?: Record<string, string | string[]>,
+        unanswered?: boolean,
       ) => {
         if (finished) return
         finished = true
         const entry = open.get(k)
         open.delete(k)
         // the ask's own nonce: an answer meant for an ask that was replaced or withdrawn never lands on a newer one
-        const taken = d.asks(a.thread)?.answer(a.toolUseID, a.nonce, decision, feedback, answers) ?? false
+        const taken = d.asks(a.thread)?.answer(a.toolUseID, a.nonce, decision, feedback, answers, unanswered) ?? false
         if (taken) trace(decision, why)
         else say('sdk_ask_answer_stale', a, { decision })
         if (!entry) return
@@ -177,11 +178,17 @@ export function createOwnerCardSink(d: OwnerCardDeps): ToolAskSink {
         } else entry.sock.destroy()
       }
       // an MCP form nobody answered is dismissed ("cancel"); "decline" is the owner's own no
-      const declined = (why: string) =>
+      const declined = (why: string, ranOut?: string) =>
         finish(
           a.kind === 'elicitation' ? 'cancel' : 'decline',
-          `Talos could not get the owner's answer for this call (${why}). It was not allowed.`,
+          `Talos could not get the owner's answer for this call (${why}). It was not allowed.${
+            ranOut
+              ? ` Its card was ${ranOut}. If the owner asks to be asked again about that card, make exactly this call again, with nothing changed or added. They then get a new card, and only their answer to it allows the call.`
+              : ''
+          }`,
           why,
+          undefined,
+          why === 'timeout',
         )
       if (other !== null && 'problem' in other) {
         say('sdk_ask_refused', a, { problem: other.problem })
@@ -217,6 +224,8 @@ export function createOwnerCardSink(d: OwnerCardDeps): ToolAskSink {
           sdk: true,
           cwd: a.cwd,
           ...(a.defaultToNo ? { default_to_no: true } : {}),
+          // a form is not a call the agent can make again, and a sub-agent's refusal never reaches the thread's agent
+          ...(a.kind === undefined && a.agentId === undefined ? { ask_again: true } : {}),
           tool_name: other !== null && !('problem' in other) ? other.tool_name : a.toolName,
           tool_input: other !== null && !('problem' in other) ? other.tool_input : a.toolInput,
           ...(note ? { note } : {}),
@@ -249,7 +258,7 @@ export function createOwnerCardSink(d: OwnerCardDeps): ToolAskSink {
         if (r.decision === 'allow') return finish(r.session === true && session ? 'acceptForSession' : 'accept')
         if (r.decision === 'deny')
           return finish('decline', r.note ?? (r.reason === 'owner' ? undefined : r.reason), r.reason ?? 'owner')
-        declined(r.reason ?? r.decision)
+        declined(r.reason ?? r.decision, r.card_id)
       })
       sock.on('error', () => declined('no_hub'))
       sock.on('close', () => declined('closed'))

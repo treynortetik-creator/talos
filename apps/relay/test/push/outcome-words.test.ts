@@ -78,7 +78,13 @@ async function pipeline() {
     grantJson: JSON.stringify(grant),
     exp: Date.parse(grant.exp),
   })
-  const sender = createApnsSender({ config: APNS, clock, log, authority: () => fake.url }) as ApnsSender
+  const sender = createApnsSender({
+    collapseKey: 'relay-one',
+    config: APNS,
+    clock,
+    log,
+    authority: () => fake.url,
+  }) as ApnsSender
   cleanups.push(() => sender.close())
   const cfg = DEFAULT_AGENT_CONFIG as AgentConfigT
   const push = new CorePush({

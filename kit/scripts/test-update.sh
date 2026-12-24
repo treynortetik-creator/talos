@@ -498,6 +498,22 @@ cp -p "$SET0" "$SB/settings.good"; python3 "$V/current/talos-kit/scripts/plugin-
 echo '{"broken": true}' > "$SET0"
 out="$(runtty -- "$(BIN)" restore --agent "$A" .claude/settings.json 2>&1)"; rc=$?
 { [ "$rc" = 0 ] && cmp -s "$SET0" "$SB/settings.good" && <<<"$out" grep -qi 'last-good'; } && ok "restore of settings.json (Shared) comes from the app's last-good store, byte for byte; the broken one is kept as .bak-restore-*" || no "restore settings.json (rc=$rc)" "$out"
+# #2461: a damaged file that still parses is saved as the newest copy too; restore must bring back the one from before it
+LGD="$TALOS_APP_HOME/last-good"; cp -Rp "$LGD" "$SB/lg-before"
+echo '{"broken": true}' > "$SET0"; python3 "$V/current/talos-kit/scripts/plugin-settings.py" save-last-good --agent "$A" >/dev/null
+out="$(runtty -- "$(BIN)" restore --agent "$A" .claude/settings.json --source HEAD 2>&1)"; rc=$?
+{ [ "$rc" = 2 ] && grep -q '"broken": true' "$SET0" && <<<"$out" grep -q 'nothing was restored'; } && ok "#2461: --source is refused for settings.json, not ignored" || no "#2461: --source for settings.json (rc=$rc)" "$out"
+out="$(runtty -- "$(BIN)" restore --agent "$A" .claude/settings.json 2>&1)"; rc=$?
+{ [ "$rc" = 0 ] && cmp -s "$SET0" "$SB/settings.good"; } && ok "#2461: when the newest saved copy is the damaged file itself, restore brings back the good one" || no "#2461: restore left the damaged settings.json (rc=$rc)" "$out"
+python3 "$V/current/talos-kit/scripts/plugin-settings.py" save-last-good --agent "$A" >/dev/null; echo '{"broken": true}' > "$SET0"
+LG="$(python3 "$V/current/talos-kit/scripts/plugin-settings.py" save-last-good --agent "$A" >/dev/null; ls "$LGD" | tail -1)"
+python3 - "$LGD/$LG/meta.json" <<'PY'
+import json, sys
+p = sys.argv[1]; m = json.load(open(p)); m["source"] = "restore"; json.dump(m, open(p, "w"))
+PY
+cp -p "$SB/settings.good" "$SET0"; out="$(runtty -- "$(BIN)" restore --agent "$A" .claude/settings.json 2>&1)"; rc=$?
+{ [ "$rc" = 1 ] && cmp -s "$SET0" "$SB/settings.good" && <<<"$out" grep -q 'nothing was restored' && ! <<<"$out" grep -q '  the file as it was'; } && ok "#2461: a good file is not replaced by a saved damaged one (a restore's backup, or an older save), and restore says nothing was restored" || no "#2461: the damage came back over a good file (rc=$rc)" "$out"
+rm -rf "$LGD"; mv "$SB/lg-before" "$LGD"
 LG="$(ls "$TALOS_APP_HOME/last-good" | tail -1)"; python3 - "$TALOS_APP_HOME/last-good/$LG/meta.json" "$SB/other-agent" <<'PY'
 import json, sys
 p = sys.argv[1]; m = json.load(open(p)); m["agent_dir"] = sys.argv[2]; json.dump(m, open(p, "w"))

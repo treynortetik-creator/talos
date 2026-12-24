@@ -571,10 +571,10 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
   let lifecycle: WorkerLifecycle | null = null
   let mainExtras: MainStateExtras | undefined
   const macMain = mac ? macMainWiring(home, userHome, audit, listAgents, tellOwner) : undefined
-  const main = new MainRuntime(
+  const main: MainRuntime = new MainRuntime(
     home,
     {
-      authExpired: () => signIn?.expired() ?? null, // the sign-in driver keeps who is waiting (signin.ts)
+      authExpired: () => main.signInLine(signIn?.expired()), // the sign-in driver keeps who is waiting (signin.ts)
       signInNeed: mainSignInNeed(home, audit, macMain?.login, () => ({ cache: loginEnv, config: launchCfg() })),
       host,
       identity: systemIdentity,
@@ -710,6 +710,7 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
   }
   signIn = signInDriverFor({
     home,
+    userHome,
     env: () => dropTokenEnv({ ...(loginShellEnv() ?? processEnv()), TALOS_APP_HOME: home }),
     claude: (env) => resolveOnPath(launchCfg()?.claudePath ?? 'auto', env),
     main,
@@ -751,7 +752,8 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
       link: sdkLink,
       lifecycle: () => lifecycle,
       resolveClaude: (e) => resolveOnPath(launchCfg()?.claudePath ?? 'auto', e),
-      authExpired: (thread) => signIn?.expired(thread) ?? null,
+      authExpired: (thread) => main.signInLine(signIn?.expired(thread)),
+      signInHeard: (m) => main.threadSignIn(m),
     },
     userHome,
   )

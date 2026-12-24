@@ -83,7 +83,7 @@ export function UndoToHere({ m, onCard }: { m: MessageT; onCard: () => void }) {
       if (waiting.current?.id !== control_id) return // an earlier ask, already answered: not this one's to end
       const text =
         e instanceof TalosClientError && e.code === 'mac_offline'
-          ? `${capital(words.computer)} is offline. Try again when it's back.`
+          ? `${words.offline} Try again when it's back.`
           : e instanceof TalosClientError && e.message
             ? e.message
             : `Couldn't reach ${words.computer}.`

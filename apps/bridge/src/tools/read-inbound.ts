@@ -9,9 +9,10 @@ import {
   QUOTE_FORGERY_CHARS,
   threadSessionMode,
 } from '@talos-app/protocol'
+import { callMainSession } from '../call-note.ts'
 import type { BridgeContext } from '../context.ts'
 import { receiptFrame } from '../frames-out.ts'
-import { claimMainInbound } from '../main-inbound.ts'
+import { askAboutHeld, claimMainInbound } from '../main-inbound.ts'
 import { noteMainTurnThread, turnThreadOf } from '../main-wake.ts'
 import { lookupNotes, type NotePointer } from '../memory/reflex.ts'
 import type { Notification } from '../notify.ts'
@@ -182,7 +183,9 @@ export const readInboundTool: ToolRecord = {
   async handler(ctx, args) {
     const thread = ctx.worker?.thread
     if (!thread && ctx.mode === 'live' && ctx.env.mainSdk && !ctx.closing) {
-      const claimed = claimMainInbound(ctx.store.db, typeof args.ack_batch === 'string' ? args.ack_batch : undefined)
+      const ack = typeof args.ack_batch === 'string' ? args.ack_batch : undefined
+      const claimed = claimMainInbound(ctx.store.db, ack, callMainSession())
+      askAboutHeld(ctx)
       for (const m of claimed.messages)
         ctx.seen?.debt?.arm('main', String(m.meta.thread_id ?? ''), m.meta.message_id ?? '', m.content, m.meta)
       mainReceipts(ctx, claimed.messages)

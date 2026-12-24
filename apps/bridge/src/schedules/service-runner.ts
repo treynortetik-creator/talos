@@ -399,6 +399,9 @@ export async function heartbeatRun(
 /** Why an offer was given back when the agent channel refused its notification; the retry of that slot reuses its run id. */
 export const SEND_FAILED_WHY = 'the agent channel did not take it'
 const CLAIM_FAILED_WHY = 'the scheduler did not answer'
+/** The kept reason as the owner reads it: the stored words are compared (a retry reuses its run id), so they stay. */
+const whyWords = (why: string): string => (why === SEND_FAILED_WHY ? "it couldn't be handed to your agent" : why)
+const jobName = (name: string | undefined): string => (name ? `Scheduled job "${safeLine(name)}"` : 'A scheduled job')
 
 /**
  * A heartbeat slot whose claim threw. The offer is released, so the runner tries the slot again on a later tick (at most
@@ -445,15 +448,15 @@ export async function slotNotStarted(
       trigger: f.trigger,
       started_at: this.iso(),
       finished_at: this.iso(),
-      summary: `Could not start: ${f.why}`,
+      summary: `Could not start: ${whyWords(f.why)}`,
     },
     this.now(),
   )
-  const name = this.lastGood?.schedules.find((s) => s.id === f.id)?.name ?? f.id
+  const known = this.lastGood?.schedules.find((s) => s.id === f.id)?.name
   const count = f.tries > 1 ? ` (tried ${f.tries} times)` : ''
   await postSystemNotice(
     this.ctx,
-    `Scheduled job "${safeLine(name)}" could not start at its time: ${f.why}${count}. Open Schedules.`,
+    `${jobName(known)} could not start at its time: ${whyWords(f.why)}${count}. Open Schedules.`,
     { thread: this.threadOfJob(f.id) },
   )
   this.pendingAlerts.push({ kind: 'job_failed', key: `${f.id}:${f.ds}`.slice(0, 80) })
@@ -464,10 +467,10 @@ export async function slotNotStarted(
 export async function noticeUnreadableAtSlot(this: ScheduleService, id: string, ds: string | null) {
   const key = `unreadable|${id}|${ds ?? ''}`
   if (this.sidecar.wasNotified(key) || !this.sidecar.markNotified(key, this.now())) return
-  const name = this.lastGood?.schedules.find((s) => s.id === id)?.name ?? id
+  const known = this.lastGood?.schedules.find((s) => s.id === id)?.name
   await postSystemNotice(
     this.ctx,
-    `Scheduled job "${safeLine(name)}" couldn't be read at its time, so it was not started. It is tried again shortly.`,
+    `${jobName(known)} couldn't be read at its time, so it was not started. It is tried again shortly.`,
     { thread: this.threadOfJob(id) },
   )
 }

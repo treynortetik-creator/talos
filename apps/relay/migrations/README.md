@@ -35,10 +35,16 @@ What a snapshot holds is its last applied migration (`module/name`): the log lin
 kept, and the one just written is never deleted. A brand-new database, or a boot with nothing pending, takes none. The
 snapshots directory counts toward `VOLUME_SOFT_CAP_MB`.
 
+When the next snapshot does not fit, the relay deletes older ones first, oldest first and only until it fits. Three sound ones
+always stay (one file can be more than one of them): the newest, the newest from before the database's last migration, and the
+oldest named `before-v<version>` for the build that is now starting. If deleting the others would not make enough room, it
+deletes none.
+
 - The relay refuses to migrate, with a log line and a non-zero exit, when another process has the database open (an old deploy
-  still draining on the same volume keeps serving), when the volume has less free space than the database plus a margin, or when
-  the copy cannot be made. Nothing has changed in any of those cases; the platform's retry picks it up.
-- A migration that fails closes the database, puts the snapshot back, deletes that snapshot, logs it and exits non-zero. So does
+  still draining on the same volume keeps serving), when the volume has too little room for the copy even without the older
+  snapshots, or when the copy cannot be made. The database has not changed in any of those cases. The platform's retry picks it
+  up, except for lack of space: make the volume bigger first.
+- A migration that fails closes the database, moves the snapshot back in its place, logs it and exits non-zero. So does
   a start-up check that fails after the migrations ran (a module's registration, or the DATA_KEY check). The runtime's sweeps and
   timers start only after every registration, so nothing but the migrations wrote since the copy. The restore takes the exclusive
   lock again first and does nothing if another process has opened the database since. If the restore itself fails, that is logged

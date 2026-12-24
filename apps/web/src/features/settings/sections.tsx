@@ -4,8 +4,9 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
 import { deleteDeviceKey } from '../../lib/deviceKey.ts'
+import { type Failure, failure } from '../../lib/failure.ts'
 import { capital, PHONE_LINK_STEP } from '../../lib/hostWords.ts'
-import { createHttp, HttpError } from '../../lib/http.ts'
+import { createHttp, HttpError, sessionOver } from '../../lib/http.ts'
 import { detectShell } from '../../lib/native/detect.ts'
 import { type MacNotifyPermission, useMacNotifyPermission } from '../../lib/native/notifyPermission.ts'
 import { isNativeShell } from '../../lib/native.ts'
@@ -30,6 +31,7 @@ import {
 } from '../../lib/theme.ts'
 import { buttonVariants } from '../../ui/button.tsx'
 import { cn } from '../../ui/cn.ts'
+import { FailureNote } from '../../ui/FailureNote.tsx'
 import { GreekIcon } from '../../ui/GreekIcon.tsx'
 import { setIconTile, useIconTile } from '../../ui/greekIcons.ts'
 import { Button, Dialog, DialogContent, DialogDescription, DialogTitle, Input, Switch } from '../../ui/index.ts'
@@ -38,9 +40,10 @@ import { hasSeasonalArt } from '../../ui/mascotClips.ts'
 import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
 import { setSeasonalLooks, usePhoneLayout, useSeasonalLooks } from '../../ui/useMascotLook.ts'
 import { clearLocalData, useSession } from '../auth/session.ts'
+import { FollowRow } from '../pwa/FollowRow.tsx'
 import { NativePushRow } from '../pwa/NativePushRow.tsx'
 import { disablePush, enablePush, resubscribeOnOpen, sendTestPush, usePushState } from '../pwa/push.ts'
-import { friendlyPatchError } from '../threads/manage/useThreadPatch.ts'
+import { knownRefusal, patchFailure, SAVE_FAILED } from '../threads/manage/useThreadPatch.ts'
 import { NOTIFY_LABEL } from '../threads/threadMeta.ts'
 import { useAgentName } from '../threads/useThreads.ts'
 import { AlwaysAllowedSection } from './AlwaysAllowedSection.tsx'
@@ -50,6 +53,7 @@ import { ExtraLockSwitch } from './ExtraLockSwitch.tsx'
 import { RestoreDeviceDefaults } from './RestoreDeviceDefaults.tsx'
 import { SavedKeysSection } from './SavedKeysSection.tsx'
 import { SettingsLockSwitch } from './SettingsLockSwitch.tsx'
+import { SwitchMacRow } from './SwitchMacRow.tsx'
 import { ThemePicker } from './ThemePicker.tsx'
 import { TrustModeSwitch } from './TrustModeSwitch.tsx'
 
@@ -83,7 +87,7 @@ export function ApprovalsSection() {
     <section aria-label="Approvals" className="flex flex-col gap-4">
       <h2 className="m-0 font-display text-xl font-semibold">Approvals</h2>
       <div>
-        <h3 className="m-0 mb-1 text-base font-medium">Trust mode</h3>
+        <h3 className="m-0 mb-1 text-base font-medium">Fewer questions</h3>
         <TrustModeSwitch />
       </div>
       <SettingsLockSwitch />
@@ -200,7 +204,7 @@ export function AccountSection(_props: SectionProps) {
     await load()
     devicesHeading.current?.focus()
   }
-  // An already-ended session (401) is what sign-out wants anyway; any other failure means the relay still has it.
+  // An already-ended session (the relay's 401) is what sign-out wants anyway; any other failure means the relay still has it.
   const signOut = async (path: '/api/auth/logout' | '/api/auth/logout-all') => {
     setErr(null)
     setConfirm(null)
@@ -214,7 +218,7 @@ export function AccountSection(_props: SectionProps) {
         setErr(SIGN_OUT_ALL_REFUSED)
         return
       }
-      if (!(e instanceof HttpError && e.status === 401)) {
+      if (!(e instanceof HttpError && sessionOver(e.status, e.body))) {
         setErr("Couldn't sign out. Check your connection and try again.")
         return
       }
@@ -223,6 +227,7 @@ export function AccountSection(_props: SectionProps) {
   }
   return (
     <section aria-labelledby="acct" className="flex flex-col gap-4">
+      <SwitchMacRow />
       <div id="devices" ref={devicesBlock} className="scroll-mt-4">
         <h2
           id="acct"
@@ -384,16 +389,14 @@ export function AccountSection(_props: SectionProps) {
 // ---- Notifications ------------------------------------------------------------------------------------------------
 type NoteAt = 'master' | 'quiet' | 'names' | 'text' | 'push'
 
-const SAVE_FAILED = "Couldn't save. Try again."
 /**
- * A failed save in plain words. The Mac's own reason stays only where it changes what to do next: its settings file must be
+ * A failed save in plain words. The Mac's own reason matters only where it changes what to do next: its settings file must be
  * repaired there first. Otherwise a refusal of one of these switches is nothing the owner can act on but by trying again.
  */
-function saveFailed(e: unknown): string {
-  if (!(e instanceof TalosClientError)) return SAVE_FAILED
-  if (e.code === 'bad_frame')
-    return e.message.startsWith('config.json ') ? `Couldn't save. Your Mac said: ${e.message}` : SAVE_FAILED
-  return friendlyPatchError(e)
+function saveFailed(e: unknown): Failure {
+  if (!(e instanceof TalosClientError)) return failure(e, SAVE_FAILED)
+  if (e.code === 'bad_frame') return failure(e, knownRefusal(e.message) ?? SAVE_FAILED)
+  return patchFailure(e)
 }
 
 /** The Talos server took the change and keeps it for the Mac, which has not answered yet: nothing has failed. */
@@ -412,7 +415,7 @@ export function NotificationsSection({ readOnly }: SectionProps) {
   const macPermission = useMacNotifyPermission()
   // A note is shown under the control it is about: a section-wide note at the bottom was off-screen on a phone, so a refused
   // switch looked like a tap that did nothing.
-  const [note, setNote] = useState<{ at: NoteAt; text: string; bad?: boolean } | null>(null)
+  const [note, setNote] = useState<({ at: NoteAt; bad?: boolean } & Failure) | null>(null)
   // The saves still waiting for the Mac, by control: a waiting control is dimmed and says it is busy. It is never disabled:
   // a disabled control drops keyboard focus.
   const [waiting, setWaiting] = useState<readonly NoteAt[]>([])
@@ -430,7 +433,7 @@ export function NotificationsSection({ readOnly }: SectionProps) {
       await client.patchConfig(p)
       return true
     } catch (e) {
-      setNote({ at, text: saveFailed(e), bad: !stillOnItsWay(e) })
+      setNote({ at, ...saveFailed(e), bad: !stillOnItsWay(e) })
       return false
     } finally {
       // one entry, not every one: two quiet-hours saves can overlap
@@ -454,13 +457,12 @@ export function NotificationsSection({ readOnly }: SectionProps) {
   }
   const noteFor = (at: NoteAt) =>
     note?.at === at ? (
-      <p
+      <FailureNote
+        said={note}
         role={note.bad ? 'alert' : 'status'}
         data-testid="notifications-note"
         className={note.bad ? 'm-0 text-sm text-danger' : 'm-0 text-sm text-text-2'}
-      >
-        {note.text}
-      </p>
+      />
     ) : null
   return (
     <section aria-labelledby="notif" className="flex flex-col gap-3">
@@ -578,7 +580,10 @@ export function NotificationsSection({ readOnly }: SectionProps) {
       </Row>
       {noteFor('text')}
       {inShell ? (
-        <NativePushRow />
+        <>
+          <NativePushRow />
+          <FollowRow names={namesChoice ?? config?.notifications.show_thread_names ?? 'fixed_only'} />
+        </>
       ) : onMac ? (
         <MacBannersRow permission={macPermission} />
       ) : (

@@ -4,7 +4,7 @@
 // CLI about the code (it reads one line, and takes it only if it is the one it issued) and that keeps its own signed-in state.
 
 import { afterEach, describe, expect, it } from 'bun:test'
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { t } from '@talos-app/testkit'
@@ -39,6 +39,7 @@ if [ "$1" = "auth" ] && [ "$2" = "status" ]; then
   echo '{"loggedIn":false}'; exit 1
 fi
 if [ "$1" = "auth" ] && [ "$2" = "login" ]; then
+  printf '%s' "$BROWSER" > "${dir}/browser"
   echo "Opening browser to sign in..."
   echo "If the browser did not open, visit: https://claude.ai/oauth/authorize?code=true&state=abc123"
   printf "Paste code here if prompted > "
@@ -133,7 +134,8 @@ describe('the flow, against a real child on a real pty', () => {
     flow.start()
     await until(() => flow.state.phase === 'waiting' && flow.state.wantsCode)
     expect((await flow.submitCode('WrongCodeWrongCode123')).ok).toBe(true) // typed; the CLI refuses it
-    await until(() => flow.state.phase === 'waiting' && flow.state.error !== null && flow.state.wantsCode)
+    // the refused login shows its prompt until the fresh one starts: wait for the second one
+    await until(() => flow.state.phase === 'waiting' && flow.state.attempt > 1 && flow.state.wantsCode)
     const st = flow.state
     if (st.phase !== 'waiting') throw new Error('not waiting')
     expect(st.error).toBe('wrong_code')
@@ -494,4 +496,48 @@ describe('what is read off the login’s screen', () => {
     expect(screens.length).toBeGreaterThan(3)
     for (const s of screens) expect(parseSignInScreen(s.rows).url, s.name).toBe(s.url)
   })
+})
+
+describe('nobody pressed anything', () => {
+  it(
+    'starts no login while the Mac app is being set up; once setup is closed on purpose it does, without a browser',
+    async () => {
+      const f = fakeClaude()
+      const app = join(f.dir, 'Library', 'Application Support', 'app.talos.desktop')
+      mkdirSync(app, { recursive: true })
+      writeFileSync(join(app, 'setup-in-progress'), '')
+      writeFileSync(join(f.dir, 'signin-app.json'), JSON.stringify({ v: 1, at: new Date().toISOString() }))
+      const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: f.dir, BROWSER: '/home/alex/bin/browser' }
+      const audit: string[] = []
+      const driver = signInDriverFor({
+        home: f.dir,
+        userHome: f.dir,
+        env: () => env,
+        claude: () => f.claude,
+        main: {
+          signedOut: () => true,
+          status: () => ({ phase: 'running' }) as never,
+          stop: async () => {},
+          start: async () => {},
+        },
+        stoppedFlag: join(f.dir, 'stopped'),
+        tokenStamp: () => null,
+        threads: () => [],
+        workers: { entry: () => undefined, restart: async () => {} },
+        audit: (e) => audit.push(e),
+      })
+      try {
+        await driver.tick()
+        expect(audit).not.toContain('signin_started')
+        writeFileSync(join(app, 'setup-dismissed'), '') // the red button; setup itself is still unfinished
+        await driver.tick()
+        await until(() => driver.link() !== null)
+        expect(readFileSync(join(f.dir, 'browser'), 'utf8')).toBe('/usr/bin/true')
+      } finally {
+        driver.cancel()
+        await driver.settled()
+      }
+    },
+    t(30_000),
+  )
 })

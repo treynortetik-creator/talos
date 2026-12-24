@@ -58,22 +58,12 @@ afterEach(() => {
 
 it.each([
   ['/home', '/home'],
-  ['/needs-you/', '/needs-you'],
   ['/', '/'],
-  ['/threads', '/threads'],
   ['/threads/', '/threads'],
-  ['/t/taxes', '/t/taxes'],
   ['/t/taxes/overview', '/t/taxes/overview'],
   [`/card/${CARD}`, `/card/${CARD}`],
-  ['/schedules', '/schedules'],
-  ['/schedules/new', '/schedules/new'],
   ['/schedules/heartbeat/new', '/schedules/heartbeat/new'],
-  ['/schedules/morning-brief', '/schedules/morning-brief'],
-  ['/settings', '/settings'],
   ['/settings/health', '/settings/health'],
-  ['/search', '/search'],
-  ['/memory', '/memory'],
-  ['/files', '/files'],
   ['/help', '/help'],
 ])('a link to %s in an answer opens that page here', (href, page) => {
   const link = answer(`see [the link](${href})`)

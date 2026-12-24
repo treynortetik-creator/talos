@@ -2,7 +2,7 @@
 // message is made. The first piece is short (it decides how soon sound starts); each later piece may be about twice the one
 // before, up to a cap, so the next piece is usually made before the one playing ends. Cuts fall at sentence ends; a sentence
 // longer than the budget is cut at a clause mark, else at a word. Pure: no clock, no files.
-import { SPEAK_MAX_PARTS } from '@talos-app/protocol'
+import { SPEAK_MAX_MARKS, SPEAK_MAX_PARTS, type SpeakMark } from '@talos-app/protocol'
 
 /** The first piece: at most this many characters (sentences are packed while they fit). */
 export const FIRST_CHUNK_MAX = 160
@@ -100,4 +100,26 @@ export function speakChunks(text: string): string[] {
     chunks.push(tail)
   }
   return chunks
+}
+
+/** Letters and marks without the blanks: cutting and joining pieces changes only blanks, so this places a line in its piece. */
+const solid = (s: string) => len(s.replace(/\s/g, ''))
+
+/** For each of `chunks` (the pieces of `text`), which line of the message is read when. `lines`: where each line of `text` came from. */
+export function speakMarks(text: string, chunks: string[], lines: number[]): SpeakMark[][] {
+  let end = 0
+  const rows = text.split('\n').map((row, i) => {
+    const start = end
+    end += solid(row)
+    return { start, end, line: lines[i] as number }
+  })
+  let to = 0
+  return chunks.map((chunk) => {
+    const from = to
+    to += solid(chunk)
+    return rows
+      .filter((r) => r.end > from && r.start < to)
+      .slice(0, SPEAK_MAX_MARKS)
+      .map((r) => ({ line: r.line, at: Math.max(0, Math.round(((r.start - from) / (to - from)) * 1000) / 1000) }))
+  })
 }
