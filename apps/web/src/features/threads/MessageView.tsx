@@ -28,6 +28,8 @@ import { relayHolds } from './media.ts'
 import { REVEAL } from './messageRow.ts'
 import { NearView } from './NearView.tsx'
 import { QuietLines } from './QuietLines.tsx'
+import { quotesAtSelection } from './QuoteSelection.tsx'
+import { focusBox, quoteOf } from './quote.ts'
 import { runContextOf } from './runBlock.ts'
 import { SpeakButton } from './SpeakButton.tsx'
 import { SystemRowActions } from './SystemRowActions.tsx'
@@ -225,13 +227,6 @@ function Receipt({ m }: { m: MessageT }) {
 
 const excerptOf = replyExcerpt
 
-/** The most of a selected passage that goes into the reply bar. */
-const QUOTE_MAX = 200
-const quoteOf = (t: string) => {
-  const one = t.replace(/\s+/g, ' ').trim()
-  return one.length > QUOTE_MAX ? `${one.slice(0, QUOTE_MAX - 1)}…` : one
-}
-
 async function copyText(t: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(t)
@@ -377,7 +372,6 @@ function MessageActions({
       grace.current = null
     }, LIFT_GRACE_MS)
   }
-  const focusBox = () => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')?.focus()
   const menuId = useId()
   const button = useRef<HTMLButtonElement>(null)
   const leftByTap = useRef(false) // a tap elsewhere closed the menu: the focus stays where that tap put it
@@ -392,6 +386,7 @@ function MessageActions({
         {/* biome-ignore lint/a11y/noStaticElementInteractions: long-press and right-click are the touch and mouse routes to the menu; the keyboard route is the Message actions button inside */}
         <div
           ref={rowRef}
+          data-quote-author={owner ? 'owner' : 'agent'}
           className="group relative"
           onPointerDownCapture={() => {
             // Read before the press can collapse the selection; the menu offers to quote what was selected.
@@ -526,7 +521,7 @@ function MessageActions({
         >
           Reply
         </button>
-        {quote && (
+        {quote && !quotesAtSelection() && (
           <button
             type="button"
             data-testid="msg-quote-selection"

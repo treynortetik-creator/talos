@@ -47,11 +47,6 @@ private func removeScratchConfig() {
 }
 
 @MainActor
-@Suite("Local chat window", .serialized, .guiExclusive, .scratchWorld, .enabled(if: guiTestsEnabled))
-struct LocalChatWindowGuiTests {
-}
-
-@MainActor
 @Suite("Local chat banner", .serialized, .guiExclusive, .scratchWorld, .enabled(if: guiTestsEnabled))
 struct LocalChatBannerGuiTests {
   @Test func noServerWindowShowsTheStripAndItsButtonOpensTheJoinStep() async throws {
@@ -71,13 +66,6 @@ struct LocalChatBannerGuiTests {
     click(button)
     #expect(actions == ["join"])
   }
-}
-
-@MainActor
-@Suite("Mac settings: every door", .serialized, .guiExclusive, .scratchWorld, .enabled(if: guiTestsEnabled))
-struct MacHomesDoorsGuiTests {
-  final class Opened { var ids: [String] = [] }
-
 }
 
 // MARK: Cmd-V without the web window's own Edit menu

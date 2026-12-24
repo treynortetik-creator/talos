@@ -13,9 +13,8 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
-// Not read: this file (it holds the patterns), and the flake reporters' own test, which configures a retry of its own in a scratch
-// project to feed them (the reporters are idle now: nothing in CI retries)
-const NOT_READ = ['scripts/ci-no-retries.test.ts', 'scripts/ci-flake-reporters.test.ts']
+// Not read: this file (it holds the patterns)
+const NOT_READ = ['scripts/ci-no-retries.test.ts']
 const tracked = () =>
   spawnSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
     .stdout.split('\0')

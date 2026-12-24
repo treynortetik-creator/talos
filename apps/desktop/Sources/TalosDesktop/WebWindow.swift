@@ -170,9 +170,8 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
   private var downloadTargets: [ObjectIdentifier: (part: URL, final: URL)] = [:]
   private var downloadDeclined: Set<ObjectIdentifier> = []
 
-  var startLocalTalos: (() -> Void)?
-  var openLocalSettings: (() -> Void)?
-  var openLocalJoin: (() -> Void)?
+  var startLocalTalos: (() -> Void)?, openLocalSettings: (() -> Void)?, openLocalJoin: (() -> Void)?, signInToClaude: (() -> Void)?
+  var claudeSignedOut: (() -> Bool)?
   var localChat: LocalChatWindow?
   var refreshRelay: (() -> RelayOrigin?)?
 

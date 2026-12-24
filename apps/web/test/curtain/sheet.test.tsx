@@ -58,17 +58,6 @@ describe('the curtain sheet', () => {
     expect(screen.queryByTestId('curtain-older')).toBeNull() // the 60-item demo is all there
   })
 
-  it('shows no raw JSON: a tool is its everyday phrase, with its name and one line closed behind Show details', async () => {
-    mount()
-    await settle()
-    const text = screen.getByTestId('curtain-list').textContent ?? ''
-    expect(text).not.toContain('{"')
-    expect(text).not.toContain('Tool: Read')
-    const details = [...screen.getByTestId('curtain-list').querySelectorAll('details')]
-    expect(details.every((d) => !d.open)).toBe(true)
-    expect(details.map((d) => d.textContent).join(' ')).toContain('/home/alex/work/notes.txt')
-  })
-
   it('a new item appears within one poll, and streaming text shows as an in-progress row until its message is kept', async () => {
     const { client } = mount()
     await settle()

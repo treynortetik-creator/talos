@@ -505,7 +505,9 @@ export class MainSdkHost {
       const note = initError?.message ?? startRefusalLine(error, stage)
       this.state.note = note
       this.state.stage = stage
-      this.d.tell?.({ kind: 'sdk_line', text: note, stopped: true })
+      const problem = stage === 'Claude sign-in' ? this.account?.problem_code : null
+      const signIn = problem === 'not signed in' || problem === 'no account report'
+      this.d.tell?.({ kind: 'sdk_line', text: note, stopped: true, ...(signIn ? { signIn: true as const } : {}) })
       this.d.audit('main_sdk_start_refused', { stage })
       const wakeHome = this.env?.TALOS_APP_HOME ?? this.home
       await this.finish('start_failed')

@@ -21,42 +21,45 @@ lines_of() {
   _LO_LINES=($1)
   [ "$noglob" = 1 ] || set +f
 }
-file_readers() { # prints each test that names `f`
-  local f="$1" base path
-  [ -n "$READERS_POOL" ] || return 0
-  # the path as a whole token (not inside a longer name), or the file name in quotes; / is not special in an ERE
-  base="$(printf '%s' "${f##*/}" | sed 's/[][\.*^$+?(){}|]/\\&/g')" # not basename: a name may start with -
-  path="$(printf '%s' "$f" | sed 's/[][\.*^$+?(){}|]/\\&/g')"
-  printf '%s\n' "$READERS_POOL" | tr '\n' '\0' | xargs -0 grep -lE -e "(^|[^A-Za-z0-9_.-])${path}(\$|[^A-Za-z0-9_-])" \
-    -e "['\"\`/]${base}['\"\`]" 2>/dev/null
-}
-folder_readers() { # prints "<test><US><folder>" for each test that lists a folder of `f`'s (US, \037: a name may hold a tab)
-  local d="$1" t re
-  [ -n "$LISTERS" ] || return 0
-  # each folder up from the file, by cutting at the last / (not dirname: a name may start with -)
-  while case "$d" in */*) true ;; *) false ;; esac; do
-    d="${d%/*}"
-    [ -n "$d" ] || break
-    # a top-level folder (the file's own one too) counts only when its tests read it whole; any deeper one counts
-    if [ "${d#*/}" = "$d" ]; then
-      case " $WHOLE_FOLDERS " in *" $d "*) ;; *) continue ;; esac
-    fi
-    # the folder as literal text in the pattern, and the tests NUL-separated to xargs: a folder or test path with a space in it
-    # is one path, not two
-    re="$(printf '%s' "$d" | sed 's/[][\.*^$+?(){}|]/\\&/g')"
-    while IFS= read -r t; do [ -n "$t" ] && printf '%s\037%s\n' "$t" "$d"; done < <(
-      printf '%s\n' "$LISTERS" | tr '\n' '\0' | xargs -0 grep -lE -e "['\"]$re/?['\"]" 2>/dev/null
-    )
+# scan_readers <file>...: which tests read each file, for all of them in one pass over the tests (scripts/gate/readers.pl, which says
+# every rule). Argument i (from 0) gets R_NAMES[i] (the tests of READERS_POOL that name it), R_VIT[i] and R_BUN[i] (a .sh or .py
+# name anywhere in a test of SCRIPT_TESTS / BRIDGE_TESTS) and R_LISTS[i] ("<test><US><folder>", US \037: a name may hold a tab;
+# the tests of LISTERS that list a folder of its), each one a line per answer. A reader that fails, or whose answer is not whole,
+# refuses: never a plan with fewer tests.
+scan_readers() {
+  local out line k i n TAB=$'\t' _LO_LINES=()
+  R_NAMES=() R_VIT=() R_BUN=() R_LISTS=()
+  [ $# -gt 0 ] || return 0
+  out="$({
+    printf 'C\037%s\0' "$@"
+    printf 'P\037%s\0' "$READERS_POOL"
+    printf 'L\037%s\0' "$LISTERS"
+    printf 'V\037%s\0' "$SCRIPT_TESTS"
+    printf 'B\037%s\0' "$BRIDGE_TESTS"
+  } | perl "$GS/gate/readers.pl" "$WHOLE_FOLDERS")" || refuse "the search for the tests that read the changed files failed (above): nothing runs on a partial plan"
+  lines_of "$out" # (no here-string, no process substitution: see lines_of)
+  n=${#_LO_LINES[@]}
+  [ "$n" -gt 0 ] && [ "${_LO_LINES[n - 1]}" = ok ] || refuse "the search for the tests that read the changed files gave no whole answer: nothing runs on a partial plan"
+  unset "_LO_LINES[n - 1]"
+  for line in "${_LO_LINES[@]+"${_LO_LINES[@]}"}"; do
+    k="${line%%"$TAB"*}" line="${line#*"$TAB"}"
+    i="${line%%"$TAB"*}" line="${line#*"$TAB"}"
+    case "$k" in
+      N) R_NAMES[i]="${R_NAMES[i]-}$line"$'\n' ;;
+      V) R_VIT[i]="${R_VIT[i]-}$line"$'\n' ;;
+      B) R_BUN[i]="${R_BUN[i]-}$line"$'\n' ;;
+      L) R_LISTS[i]="${R_LISTS[i]-}$line"$'\n' ;;
+      *) refuse "the search for the tests that read the changed files gave a line that is not one of its own" ;;
+    esac
   done
 }
-guards_reading() { # guards_reading <file> [<pool>]: prints each guard of the pool (default GUARDS) with a gate-reads pattern that matches `f`
-  local f="$1" t p pool="${2-$GUARDS}"
-  [ -n "$pool" ] || return 0
+guards_reading() { # guards_reading <file>: prints each guard of GUARDS with a gate-reads pattern that matches it (reader_pools first)
+  local f="$1" k=0 p
   set -f # a pattern is matched, never expanded against the files (this runs in a $( ) subshell, so it stays there)
-  printf '%s\n' "$pool" | while IFS= read -r t; do
-    [ -n "$t" ] || continue
-    # shellcheck disable=SC2254 # $p unquoted on purpose: it is the pattern
-    for p in $(sed -n 's#^// gate-reads:##p' "$t"); do case "$f" in $p) printf '%s\n' "$t" && break ;; esac; done
+  while [ "$k" -lt "$NGUARDS" ]; do
+    # shellcheck disable=SC2254,SC2086 # $p unquoted on purpose: it is the pattern
+    for p in ${GUARD_PATS[k]}; do case "$f" in $p) printf '%s\n' "${GUARD_FILES[k]}" && break ;; esac; done
+    k=$((k + 1))
   done
 }
 reaches_bridge_suite() { # 0 when a change to `f` runs the whole bridge suite (the rule in plan_suites, below)
@@ -69,19 +72,34 @@ reaches_bridge_suite() { # 0 when a change to `f` runs the whole bridge suite (t
   esac
   return 0
 }
-reader_pools() { # GUARDS, the guards over test files, and READERS_POOL, every test file (for file_readers)
+reader_pools() { # GUARDS, the guards over test files (with their patterns), and READERS_POOL, every test file (for scan_readers)
+  local t _LO_LINES=()
   # shellcheck disable=SC2086
   GUARDS="$(grep -rlE --include='*.test.ts' --include='*.test.tsx' '^// gate-reads:' $VITEST_ROOTS apps/bridge/test 2>/dev/null)"
   # shellcheck disable=SC2086
   READERS_POOL="$(find $VITEST_ROOTS apps/bridge/test \( -name node_modules -prune \) -o \( -name '*.test.ts' -o -name '*.test.tsx' \) -type f -print 2>/dev/null)"
+  # each guard's patterns, read once
+  NGUARDS=0 GUARD_FILES=() GUARD_PATS=()
+  lines_of "$GUARDS"
+  for t in "${_LO_LINES[@]+"${_LO_LINES[@]}"}"; do
+    GUARD_FILES[NGUARDS]="$t"
+    GUARD_PATS[NGUARDS]="$(sed -n 's#^// gate-reads:##p' "$t")" || refuse "the guard $t cannot be read: what it reads is not known"
+    NGUARDS=$((NGUARDS + 1))
+  done
 }
 plan_suites() {
-  local f t d x base named US=$'\037' _LO_LINES=() vit=() bun=() vproj=() folder_tests=() kit_all=0
-  # the tests that list files at all, once (folder_readers runs in a subshell, so it cannot keep a cache of its own)
+  local f t d x i=-1 named US=$'\037' _LO_LINES=() vit=() bun=() vproj=() folder_tests=() kit_all=0
+  # the tests that list files at all
   # shellcheck disable=SC2086
   LISTERS="$(grep -rlE --include='*.test.ts' "$LISTS_FILES" $VITEST_ROOTS apps/bridge/test 2>/dev/null)"
   reader_pools
+  # where a .sh or .py name is looked for (find, like grep -r, follows no link)
+  # shellcheck disable=SC2086
+  SCRIPT_TESTS="$(find $VITEST_ROOTS -name '*.test.ts' -type f -print 2>/dev/null)"
+  BRIDGE_TESTS="$(find apps/bridge/test -name '*.test.ts' -type f -print 2>/dev/null)"
+  scan_readers "${CHANGED[@]+"${CHANGED[@]}"}"
   for f in "${CHANGED[@]+"${CHANGED[@]}"}"; do
+    i=$((i + 1))
     # The bridge: its tests reach a file through other modules (which no list of importers by name finds), read
     # fixtures and JSON by path, and break on a deleted file. So anything under apps/bridge/ but a changed test file, a
     # deletion included, and the fixtures its tests read, run the whole bridge suite (a bridge change that ran a fraction
@@ -103,7 +121,7 @@ plan_suites() {
       *) named=1 ;;
     esac
     if [ "$named" = 1 ]; then
-      lines_of "$(file_readers "$f")"
+      lines_of "${R_NAMES[i]-}"
       for t in "${_LO_LINES[@]+"${_LO_LINES[@]}"}"; do
         folder_tests+=("$t")
         FOLDER_HITS+=("$t <- $f (names it)")
@@ -127,7 +145,7 @@ plan_suites() {
     # tests that read a folder by listing it (kit-tests, kit-pipefail, kit-source...), not by naming the file: any kind of
     # file under kit/ counts, and every .sh or .py
     case "$f" in kit/* | *.sh | *.py)
-      lines_of "$(folder_readers "$f")"
+      lines_of "${R_LISTS[i]-}"
       for x in "${_LO_LINES[@]+"${_LO_LINES[@]}"}"; do
         t="${x%%"$US"*}" d="${x#*"$US"}"
         [ -n "$t" ] || continue
@@ -147,11 +165,9 @@ plan_suites() {
       *.sh | *.py)
         # a shell or Python script is not imported: its tests are the ones that name it (and, above, the ones that list its
         # folder), in the Vitest projects or the bridge
-        base="${f##*/}" # not basename, and grep -e: a name may start with -
-        # shellcheck disable=SC2086
-        lines_of "$(grep -rlF --include='*.test.ts' -e "$base" $VITEST_ROOTS 2>/dev/null)"
+        lines_of "${R_VIT[i]-}"
         vit+=("${_LO_LINES[@]+"${_LO_LINES[@]}"}")
-        lines_of "$(grep -rlF --include='*.test.ts' -e "$base" apps/bridge/test 2>/dev/null)"
+        lines_of "${R_BUN[i]-}"
         bun+=("${_LO_LINES[@]+"${_LO_LINES[@]}"}")
         ;;
       apps/bridge/*) ;; # bun's, above
@@ -280,6 +296,36 @@ plan_areas() {
   uniq_into "VIT" "${VIT[@]+"${VIT[@]}"}"
   uniq_into VPROJ "${VPROJ[@]+"${VPROJ[@]}"}" "${areas[@]}"
   [ "$bun_all" = 0 ] || BUN_ALL=1
+}
+# --direct: of the plan, the test files alone, and with them the test files that name a changed file in a quoted relative path (an
+# import, a mock, a path they spawn; with or without its extension).
+direct_cut() {
+  local f out own kit _LO_LINES=() vit=() bun=("${BUN[@]+"${BUN[@]}"}")
+  # picked for a file of their own, not as one of all the installer and kit tests (kit-source, in plan_suites)
+  own="$(printf '%s\n' "${CHANGED[@]+"${CHANGED[@]}"}" "${FOLDER_HITS[@]+"${FOLDER_HITS[@]%% <- *}"}" "${R_VIT[@]+"${R_VIT[@]}"}")"
+  kit="$([ "$GROUPS_OK" = 0 ] || tg_files kit)"
+  for f in "${VIT[@]+"${VIT[@]}"}"; do
+    case "$f" in *.test.ts | *.test.tsx) ;; *) continue ;; esac
+    ! grep -Fxq -- "$f" <<<"$kit" || grep -Fxq -- "$f" <<<"$own" || continue
+    vit+=("$f")
+  done
+  out="$({ printf '%s\0' "${CHANGED[@]+"${CHANGED[@]}"}"; printf '\0'; printf '%s' "$READERS_POOL"; } | node -e '
+const [changed, pool] = require("fs").readFileSync(0, "utf8").split("\0\0"), path = require("path").posix
+const bare = (f) => f.replace(/\.(d\.)?[cm]?[jt]sx?$/, "").replace(/\/index$/, "")
+const want = new Set(changed.split("\0").filter((f) => f && !/\.test\.tsx?$/.test(f)).map(bare))
+for (const t of pool.split("\n").filter(Boolean)) {
+  const text = require("fs").readFileSync(t, "utf8")
+  for (const [, rel] of text.matchAll(/["\x27`](\.\.?\/[^"\x27`\s]*)["\x27`]/g))
+    if (want.has(bare(path.join(path.dirname(t), rel)))) { console.log(t); break }
+}
+console.log("ok")')" || refuse "the search for the tests that import the changed files failed (above): nothing runs on a partial plan"
+  [ "${out##*$'\n'}" = ok ] || refuse "the search for the tests that import the changed files gave no whole answer"
+  lines_of "${out%ok}"
+  for f in "${_LO_LINES[@]+"${_LO_LINES[@]}"}"; do case "$f" in apps/bridge/*) bun+=("$f") ;; *) vit+=("$f") ;; esac; done
+  uniq_into VIT "${vit[@]+"${vit[@]}"}"
+  uniq_into BUN "${bun[@]+"${bun[@]}"}"
+  VPROJ=() BUN_ALL=0 COREPACK=0 FAST=1 # FAST: from here on it runs as the fast gate does (this change's lines scanned, no heavy lock)
+  say "direct gate: ${#VIT[@]} Vitest and ${#BUN[@]} bridge test files belong to this change; every suite runs overnight"
 }
 plan_corepack() {
   local t

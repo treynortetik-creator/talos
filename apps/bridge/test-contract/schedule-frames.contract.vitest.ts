@@ -23,7 +23,8 @@ defineScheduleFramesContract('real bridge (bun, stdio) + real Chronos', {
     await app.connect()
     const box = new ChronosBox(new Date().toISOString())
     box.configure({ sessionRunner: 'talos', approvalRequired: true })
-    box.create(draft(), new Date().toISOString())
+    // created three days ago, so that whatever the hour one of yesterday's and today's 07:30 runs counts as missed
+    box.create(draft(), new Date(Date.now() - 3 * 86_400_000).toISOString())
     // the box folder is this bridge's test root: its home, HOME and Chronos are all inside it, and box.dispose() removes them together
     const root = box.dir
     sweepAtEnd(root)

@@ -29,6 +29,15 @@ public enum PermissionMode: String, CaseIterable, Equatable, Sendable {
     }
   }
 
+  /// How much it may do without asking: more is freer.
+  public var freedom: Int {
+    switch self {
+    case .ask: return 0
+    case .auto: return 1
+    case .bypass: return 2
+    }
+  }
+
   public var label: String {
     switch self {
     case .auto: return "Auto (recommended)"
@@ -112,7 +121,11 @@ public enum PermissionModeSetting {
   }
   /// The one line under the cards while that is so.
   public static func unappliedLine(saved: PermissionMode, running: PermissionMode) -> String {
-    "Saved as \(saved.label). Your agent is still running in \(running.label) until it restarts."
+    "Saved as \(saved.settingsName). Your agent still works with \(running.settingsName) until it restarts."
+  }
+  /// A stricter mode chosen on a card in the chat: it stays through restarts, until one of the three is chosen here.
+  public static func chosenInChatLine(_ running: PermissionMode) -> String {
+    "You chose \(running.settingsName) in the chat, so your agent works with that. To change it, choose again here."
   }
   public static func refusedLine(_ why: PermissionModeRequest.Refusal) -> String {
     switch why {

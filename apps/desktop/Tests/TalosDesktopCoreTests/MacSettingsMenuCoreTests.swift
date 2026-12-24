@@ -27,33 +27,6 @@ struct SettingsDraftsTests {
 
 }
 
-@Suite("Blocked screen text")
-struct BlockedTextTests {
-  func blocker(_ r: TakeoverCheck.Resource, pid: Int32 = 40, folder: String? = "/home/alex/agent") -> TakeoverCheck.Blocker {
-    TakeoverCheck.Blocker(resource: r, holderPid: 42, sessionPid: pid, folder: folder)
-  }
-
-}
-
-@Suite("Sign-in help")
-struct SignInHelpTests {
-
-}
-
-@Suite("Talos Help")
-struct HelpPageTests {
-
-}
-
-@Suite("Top menu spec")
-struct AppMenuSpecTests {
-
-}
-
-@Suite("Permissions reopen note")
-struct ReopenNoteTests {
-}
-
 @Suite("Quit & Reopen helper", .serialized)
 struct RelaunchWatchdogTests {
   /// A fake `open` that writes the app path it was given into a marker file.
@@ -126,10 +99,5 @@ struct RelaunchWatchdogTests {
     v.waitUntilExit()
     #expect(!FileManager.default.fileExists(atPath: r.marker.path))
   }
-
-}
-
-@Suite("Voice on this Mac row")
-struct VoiceSettingsPageTests {
 
 }

@@ -29,31 +29,7 @@ private func png(_ width: Int, _ height: Int, noise: Bool = false) throws -> Dat
   return out as Data
 }
 
-@Suite("Screenshot hotkey: the shortcut")
-struct ScreenshotShortcutTests {
-
-}
-
-@Suite("Screenshot hotkey: the picture")
-struct CaptureImageTests {
-
-}
-
 // MARK: the picker
-
-@Suite("Screenshot hotkey: the macOS picker")
-struct SystemRegionPickerTests {
-  /// A stand-in for /usr/sbin/screencapture: a script that gets the same arguments (the file is the last one).
-  private func picker(_ body: String, limit: Double = 60) throws -> (SystemRegionPicker, URL) {
-    let dir = URL(fileURLWithPath: TestTemp.base + "shot-" + UUID().uuidString)
-    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-    let tool = dir.appendingPathComponent("tool.sh")
-    try Data("#!/bin/sh\necho \"$@\" > '\(dir.path)/args'\nfor out; do :; done\n\(body)\n".utf8).write(to: tool)
-    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
-    return (SystemRegionPicker(tool: tool.path, limit: limit), dir)
-  }
-
-}
 
 // MARK: the flow
 
@@ -130,8 +106,4 @@ struct CaptureFlowTests {
     #expect(host.delivered.isEmpty && host.told == [line])
   }
 
-}
-
-@Suite("Screenshot hotkey: the message to the page")
-struct CaptureDropMessageTests {
 }

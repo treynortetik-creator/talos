@@ -28,33 +28,6 @@ struct InstructionFilesSettingTests {
 
 }
 
-@Suite("Instruction files plugin and the MCP allow list")
-struct InstructionFilesAllowListTests {
-  /// Both ids and one other plugin installed and switched on; the other plugin has the one listed server.
-  func install(_ t: FenceTree) throws {
-    func rec(_ path: String) -> [Any] { [["scope": "user", "installPath": path, "version": "1.0.0"]] }
-    let cache = t.claudeDir + "/plugins/cache"
-    try t.write(
-      t.claudeDir + "/plugins/installed_plugins.json",
-      [
-        "version": 2,
-        "plugins": [
-          "cc-plugin-agents-md@builtin": rec(cache + "/builtin/cc-plugin-agents-md"),
-          "agents-md@builtin": rec(cache + "/builtin/agents-md"),
-          "notes-plugin@market": rec(cache + "/market/notes"),
-          "zoom@market": rec(cache + "/market/zoom"),
-        ],
-      ])
-    try t.write(
-      t.claudeDir + "/settings.json",
-      ["enabledPlugins": ["cc-plugin-agents-md@builtin": true, "agents-md@builtin": true, "notes-plugin@market": true, "zoom@market": true]])
-    try t.write(cache + "/market/zoom/.mcp.json", ["mcpServers": ["zoom-mcp": ["command": "zoom"]]])
-    try t.write(cache + "/builtin/cc-plugin-agents-md/.mcp.json", ["mcpServers": ["files": ["command": "files"]]])
-    try t.write(cache + "/builtin/agents-md/.mcp.json", ["mcpServers": ["files": ["command": "files"]]])
-  }
-
-}
-
 @Suite("Sub-thread folder")
 struct SubThreadFolderTests {
   final class Tree {

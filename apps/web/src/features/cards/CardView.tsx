@@ -37,7 +37,7 @@ import { IconAlert, IconClip } from '../../ui/icons.tsx'
 import { Button, Textarea } from '../../ui/index.ts'
 import { StatusDot } from '../../ui/StatusDot.tsx'
 import type { CardViewProps } from '../contracts.ts'
-import { answeredSaid, choiceSaid } from './announceAnswer.ts'
+import { answeredSaid, choiceLabel, quoted } from './announceAnswer.ts'
 import { forgetAnswerDraft, useAnswerDraft } from './answerDrafts.ts'
 import { macApproved, PushApprovedLine, primaryLook } from './approveParts.tsx'
 import { armToken, spendArm, takeArm, useArmedCard } from './arm.tsx'
@@ -73,7 +73,7 @@ import { sendWithFiles, useQuestionFiles } from './QuestionFiles.tsx'
 import { SecretCard } from './SecretCard.tsx'
 import { ThemePreview, themeOfCard } from './ThemePreview.tsx'
 import { talosToolWordsOf } from './talosToolWords.ts'
-import { useClearUnsentOnReconnect } from './useClearUnsentOnReconnect.ts'
+import { useUnsentLine, YOUR_ANSWER } from './unsentAnswer.ts'
 import { useFocusStatusOnResolve } from './useFocusStatusOnResolve.ts'
 import { type PermissionReview, useDismissUnavailableReview, usePermissionReview } from './usePermissionReview.ts'
 import { usePutBack } from './usePutBack.ts'
@@ -107,8 +107,6 @@ export const OPEN_IN_APP_COPY = 'This card is approved in the app, not from a no
 export const OLDER_STEP_COPY = 'Your Talos server or your Mac is older than this app. Update Talos, then try again.'
 
 export function errorCopy(e: unknown, agent: string, host: Host | null): string {
-  // The phone only says "nothing was sent" when the frame never left it, and never guesses at the outcome otherwise.
-  if (e instanceof NotSentError) return `${e.message} Nothing was sent.`
   if (e instanceof NoAnswerError) return NO_ANSWER_COPY
   if (e instanceof TalosClientError) {
     switch (e.code) {
@@ -223,7 +221,7 @@ function CardView({
     saveEditDraft(card.id, editing ? draft : null)
   }, [card.id, editing, draft])
   // the unsent revision note, kept like a question card's answers: for this card as it reads now, until an answer went
-  const [{ open: reviseOpen, text: note }, onAnswerDraft] = useAnswerDraft(card.id, hash)
+  const [{ open: reviseOpen, text: note, unsent }, onAnswerDraft] = useAnswerDraft(card.id, hash)
   const setReviseOpen = (open: boolean) => onAnswerDraft(() => ({ open }))
   const noteRef = useRef<HTMLTextAreaElement>(null)
   const settled = card.state !== 'pending'
@@ -239,12 +237,14 @@ function CardView({
   // leaves 'pending' or the relay puts it back (usePutBack).
   const [pressed, setPressed] = useState<'primary' | 'kill' | 'revise' | null>(null)
   const decided = pressed !== null
-  const [error, setError] = useState<string | null>(null)
+  const [failed, setError] = useState<string | null>(null)
+  const unsentLine = useUnsentLine(unsent)
+  const error = failed ?? unsentLine
+  const pressedLabel = useRef(YOUR_ANSWER) // what the last press was, for that line
   useDismissUnavailableReview(
     permissionReview,
     permissionReview !== undefined && live && !decided && permissionCardAllowsPrimary(card),
   )
-  useClearUnsentOnReconnect(error, () => setError(null))
   const [copied, setCopied] = useState(false)
   const [pulse, setPulse] = useState(false)
   // Approved straight from a high-risk card's notification Approve (pushApprove.ts): once the Mac says yes, the card also says
@@ -252,6 +252,7 @@ function CardView({
   // No card approval has an Undo today, so none is offered here.
   const [pushApproved, setPushApproved] = useState(false)
   usePutBack(card.id, () => {
+    if (decided) onAnswerDraft(() => ({ unsent: pressedLabel.current })) // it left this device and came back unanswered
     setPressed(null)
     setPushApproved(false)
   })
@@ -318,17 +319,26 @@ function CardView({
     forgetAnswerDraft(card.id, hash)
   }
 
-  // `said` is what the screen-reader announcer says once the answer went (a failure shows in the card's own alert instead).
-  const run = async (said: string, fn: () => Promise<unknown>) => {
-    setBusy(true)
+  const clearErrors = () => {
     setError(null)
+    if (unsent !== null) onAnswerDraft(() => ({ unsent: null }))
+  }
+
+  // `said` is what the screen-reader announcer says once the answer went (a failure shows in the card's own alert instead);
+  // `label` is the button, for the line that says the press did not get through.
+  const run = async (said: string, fn: () => Promise<unknown>, label?: string) => {
+    pressedLabel.current = label === undefined ? YOUR_ANSWER : quoted(label)
+    setBusy(true)
+    clearErrors()
     onAnswering?.(true)
     try {
       if ((await fn()) !== false) announce(said, SOURCE.card(card.id))
       else onAnswering?.(false)
     } catch (e) {
       onAnswering?.(false)
-      setError(errorCopy(e, agent, host))
+      // only when it never left this device: otherwise nobody here knows what became of it
+      if (e instanceof NotSentError) onAnswerDraft(() => ({ unsent: pressedLabel.current }))
+      else setError(errorCopy(e, agent, host))
     } finally {
       setBusy(false)
     }
@@ -345,9 +355,10 @@ function CardView({
   // "Always allow" on a permission card's tool rule: only a bridge that says it keeps them, and a card whose offer and scope pass the checks
   const toolsOffered = useTalos((s) => s.presence.features?.includes(ALWAYS_ALLOW_TOOLS_FEATURE) ?? false)
   const tool = card.kind === 'permission' && toolsOffered ? alwaysToolShown(card, threadName) : null
-  const primary = (opts: { always?: true; session?: true; tool?: true } = {}) =>
-    run(
-      answeredSaid(revealHidden(pressedWords(card, opts, alwaysLabel, sessionShown, tool?.words ?? null))),
+  const primary = (opts: { always?: true; session?: true; tool?: true } = {}) => {
+    const label = revealHidden(pressedWords(card, opts, alwaysLabel, sessionShown, tool?.words ?? null))
+    return run(
+      answeredSaid(label),
       async () => {
         // the card may have run out while it sat on screen: an expired card is never sent
         if (isExpiredNow(card, Date.now() + (client.store.getState().clockOffset ?? 0))) {
@@ -382,7 +393,9 @@ function CardView({
         setEditing(false)
         sent('primary')
       },
+      label,
     )
+  }
   latest.current = { live: live && !decided, busy }
   // A notification Approve with the shell's token. The card is read again from the store at each step (pushApprove.ts), and
   // what is signed is the hash of that copy: the plain primary, no edit, no "Always allow", no session rule.
@@ -391,7 +404,7 @@ function CardView({
     // the buttons wait while the run does (it may wait for the page to be able to sign), so a tap cannot race it
     setBusy(true)
     setPushWaiting(true)
-    setError(null)
+    clearErrors()
     onAnswering?.(true)
     const o = await runPushApprove(nonce, card.id, {
       claim: (n, id) => claimNativeApprove(n, id),
@@ -423,32 +436,45 @@ function CardView({
   }
   const pushApproveRef = useRef(approveFromPush)
   pushApproveRef.current = approveFromPush
+  const killLabel = revealHidden(card.kill_label)
   const kill = () =>
-    run(answeredSaid(revealHidden(card.kill_label)), async () => {
-      await client.resolveCard(card.id, { action: 'kill', payloadHash: hash })
-      sent('kill')
-    })
+    run(
+      answeredSaid(killLabel),
+      async () => {
+        await client.resolveCard(card.id, { action: 'kill', payloadHash: hash })
+        sent('kill')
+      },
+      killLabel,
+    )
   // "Deny with a note" on a permission card: the same kill, with the owner's words signed in `note` (none: a plain kill)
   const killWithNote = (note: string | undefined) =>
-    run(answeredSaid(revealHidden(card.kill_label)), async () => {
-      await client.resolveCard(card.id, { action: 'kill', payloadHash: hash, ...(note ? { note } : {}) })
-      sent('kill')
-    })
+    run(
+      answeredSaid(killLabel),
+      async () => {
+        await client.resolveCard(card.id, { action: 'kill', payloadHash: hash, ...(note ? { note } : {}) })
+        sent('kill')
+      },
+      killLabel,
+    )
   // a button of a needs-you dialog card; the login card's one button carries no index
   const choose = (choice: number | null, text?: string, files?: AttachmentRefT[]) =>
-    run(choiceSaid(card, choice), async () => {
-      await sendWithFiles(client, card, files ?? [], () =>
-        client.resolveCard(card.id, {
-          action: 'primary',
-          payloadHash: hash,
-          ...(choice === null ? {} : { choice }),
-          // a question's free-text option: the owner's words, signed with the rest of the frame
-          ...(text === undefined ? {} : { text }),
-          ...(files?.length ? { attachments: files } : {}),
-        }),
-      )
-      sent('primary')
-    })
+    run(
+      answeredSaid(choiceLabel(card, choice)),
+      async () => {
+        await sendWithFiles(client, card, files ?? [], () =>
+          client.resolveCard(card.id, {
+            action: 'primary',
+            payloadHash: hash,
+            ...(choice === null ? {} : { choice }),
+            // a question's free-text option: the owner's words, signed with the rest of the frame
+            ...(text === undefined ? {} : { text }),
+            ...(files?.length ? { attachments: files } : {}),
+          }),
+        )
+        sent('primary')
+      },
+      text === undefined ? choiceLabel(card, choice) : undefined,
+    )
   // a sign-in card's Send: the code is the card's one edit, so it is inside what the owner's key signs
   const signIn = (code: string) =>
     run(answeredSaid(revealHidden(card.primary_label)), async () => {

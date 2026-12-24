@@ -35,10 +35,6 @@ struct DesktopConfigSchemaTests {
 
 }
 
-@Suite("PermissionsModel")
-struct PermissionsModelTests {
-}
-
 @Suite("AdoptPlan and CrashPost")
 struct AdoptAndPostTests {
   let id = "0f1e2d3c-4b5a-4968-8776-655443322110"

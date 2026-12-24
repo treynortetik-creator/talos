@@ -4,7 +4,7 @@
 // How it is asked for: the Mac app writes `$TALOS_APP_HOME/onboarding/hello.json` (the same kind of local request file as
 // `auto-update/check-now.json`, the other way round): `{"v":1,"action":"hello","phone":"connected"|"not_connected","ts":<ISO>}`. There is
 // no network route and no frame for it: nothing from the relay, a page, the web app, a peer or a client message can reach this, and
-// the file can choose only between the two templates below, never any text. The file is trusted only for what it is: a real file (not a
+// the file can choose only between the fixed templates below, never any text. The file is trusted only for what it is: a real file (not a
 // link) this user owns, that nobody else can write, small, one known shape with no other keys, and recent.
 //
 // What it is not: the owner's words. The notification is kind `onboarding`, trust `system`; it goes through none of the owner-message
@@ -38,14 +38,16 @@ export const HELLO_CHIPS = ["Let's set up my rules", 'What can you do?', 'Later'
 /** With no phone connected the first suggested reply is the phone. */
 export const HELLO_CHIPS_NO_PHONE = ['Connect my phone', ...HELLO_CHIPS]
 
-/** The fixed text. Two variants and nothing else; no input but the phone state ever reaches it. */
-export function onboardingText(phone: PhoneState): string {
+/** The fixed text: phone connected, not yet, or no server to connect one to (then it promises no phone). No other input reaches it. */
+export function onboardingText(phone: PhoneState, hasServer = true): string {
   const here = say({ mac: 'this Mac', linux: 'this computer' })
   const opening =
     phone === 'connected'
       ? `Hi, I'm Talos. I'm running on ${here}, and your phone is connected, so you can reach me from either.`
-      : `Hi, I'm Talos. I'm running on ${here}. Your phone isn't connected yet, and I'll help you with that next.`
-  const chips = phone === 'connected' ? HELLO_CHIPS : HELLO_CHIPS_NO_PHONE
+      : hasServer
+        ? `Hi, I'm Talos. I'm running on ${here}. Your phone isn't connected yet, and I'll help you with that next.`
+        : `Hi, I'm Talos. I'm running on ${here}, and you can talk to me right here.`
+  const chips = phone === 'not_connected' && hasServer ? HELLO_CHIPS_NO_PHONE : HELLO_CHIPS
   const lines = [
     "This note is from Talos's setup, not from the owner. Setup just finished.",
     'Greet the owner in this chat now, once, in your own voice, with the reply tool, and say these things in this order:',
@@ -57,7 +59,9 @@ export function onboardingText(phone: PhoneState): string {
   ]
   if (phone === 'not_connected')
     lines.push(
-      "Their phone isn't connected. After the hello, lead them through connecting it one step at a time, with a card for each step, in plain words: no addresses, no servers, nothing technical.",
+      hasServer
+        ? "Their phone isn't connected. After the hello, lead them through connecting it one step at a time, with a card for each step, in plain words: no addresses, no servers, nothing technical."
+        : "This Mac has no Talos server, so a phone can't be connected yet. Don't bring the phone up. If they ask, say so plainly: a phone needs a Talos server. With an invite link from someone who runs one, they add it in Mac Permissions & Startup, Phone & Mac, Join a server. Setting up their own takes about an hour and some technical steps. Never promise to connect the phone without a server.",
     )
   return lines.join('\n')
 }
@@ -140,7 +144,7 @@ export async function pollOnboardingHello(ctx: BridgeContext, dir: string): Prom
     await ctx.emit(
       onboardingNotification({
         thread,
-        text: onboardingText(verdict.phone),
+        text: onboardingText(verdict.phone, !!ctx.env.relayUrl),
         ts: iso,
         id: `onb_${now.toString(36)}`,
       }),

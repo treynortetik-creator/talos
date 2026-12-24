@@ -28,7 +28,6 @@ tool red-triage*.test.ts
 tool relay-image-*.test.ts
 tool release-*.test.ts
 tool reliability-select.test.ts
-tool reviewer-eval.test.ts
 tool silent-ci.test.ts
 tool spend.test.ts
 tool test-*.test.ts

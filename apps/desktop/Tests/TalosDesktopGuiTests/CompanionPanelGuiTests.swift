@@ -87,30 +87,7 @@ final class CompanionFixture {
     defaults.set(false, forKey: CompanionController.Key.enabled)
     controller.reconcile(hello: false)
   }
-
-  /// The centre pixel of the sprite layer alone (not the ember overlay), as 0-255 channels.
-  func spritePixel() -> (r: Int, g: Int, b: Int)? {
-    guard let layer = controller.spriteViewForTest?.spriteLayerForTest else { return nil }
-    let w = 96, h = 104
-    let cs = CGColorSpace(name: CGColorSpace.sRGB)!
-    guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: cs,
-      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-    else { return nil }
-    layer.frame = CGRect(x: 0, y: 0, width: w, height: h)
-    layer.render(in: ctx)
-    guard let d = ctx.data else { return nil }
-    let p = d.assumingMemoryBound(to: UInt8.self)
-    let i = ((h / 2) * w + w / 2) * 4
-    return (Int(p[i]), Int(p[i + 1]), Int(p[i + 2]))
-  }
 }
-
-func near(_ a: (r: Int, g: Int, b: Int)?, _ r: Int, _ g: Int, _ b: Int, tol: Int = 8) -> Bool {
-  guard let a else { return false }
-  return abs(a.r - r) <= tol && abs(a.g - g) <= tol && abs(a.b - b) <= tol
-}
-/// The fixture cell colour: R 20+28*col, G 20+24*row, B 200.
-func cell(_ col: Int, _ row: Int) -> (Int, Int, Int) { (20 + 28 * col, 20 + 24 * row, 200) }
 
 @MainActor
 @Suite("Companion panels", .serialized, .guiExclusive, .enabled(if: guiTestsEnabled))

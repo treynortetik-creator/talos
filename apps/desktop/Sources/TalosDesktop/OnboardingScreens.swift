@@ -5,6 +5,8 @@ import TalosDesktopCore
 
 /// What the screens show besides the flow's own state: facts the app knows (time spent, the sign-in page's link, a code box).
 struct OnboardingExtras: Equatable {
+  /// What Welcome's menu starts on: the choice this setup was already given; nil: none yet.
+  var savedPermissionMode: PermissionMode?
   var downloadElapsed: TimeInterval = 0
   var signInLink: String?
   var signInWantsCode = false
@@ -21,7 +23,7 @@ struct OnboardingExtras: Equatable {
   var replacing = false
   /// The invite screen: what going on without an invite would set aside (nil: nothing would move).
   var oldRelayWarning: String?
-  /// The screen after "I don't have an invite": what was moved, or the problem.
+  /// The screen after "Continue without an invite": what was moved, or the problem.
   var oldRelayNote: String?
 }
 
@@ -85,7 +87,7 @@ struct OnboardingRootView: View {
   var body: some View {
     Group {
       switch flow.step {
-      case .welcome: WelcomeScreen(actions: actions)
+      case .welcome: WelcomeScreen(saved: extras.savedPermissionMode, actions: actions)
       case .ready:
         switch flow.download {
         case .offline(let p): OfflineScreen(flow: flow, pct: p, extras: extras, actions: actions)
@@ -131,8 +133,15 @@ private struct Robot: View {
 // MARK: 1 Welcome
 
 private struct WelcomeScreen: View {
-  @State private var permissionMode: PermissionMode = .auto
+  @State private var permissionMode: PermissionMode
   var actions: OnboardingActions
+
+  /// `saved`: what this setup was told before it was cut short; only the owner changes it.
+  init(saved: PermissionMode?, actions: OnboardingActions) {
+    _permissionMode = State(initialValue: saved ?? .auto)
+    self.actions = actions
+  }
+
   var body: some View {
     OBFrame(flow: nil) {
       HStack(spacing: 40) {
@@ -151,9 +160,9 @@ private struct WelcomeScreen: View {
           }
           .padding(.top, 8)
           Picker(PermissionModeSetting.title, selection: $permissionMode) {
-            ForEach(PermissionMode.allCases, id: \.self) { mode in Text(mode.label).tag(mode) }
+            ForEach(PermissionMode.allCases, id: \.self) { mode in Text(mode.settingsName).tag(mode) }
           }
-          Text(permissionMode.settingsBlurb).font(OB.body(14))
+          Text(OnboardingCopy.welcomeMode(permissionMode)).font(OB.body(14)).fixedSize(horizontal: false, vertical: true)
         }
       }
       .padding(.horizontal, 64)
@@ -216,7 +225,7 @@ private struct ReadyScreen: View {
   }
 }
 
-// MARK: 2b One quick Apple install
+// MARK: 2b An install from Apple
 
 private struct AppleToolsScreen: View {
   var flow: OnboardingFlow
@@ -249,7 +258,7 @@ private struct AppleToolsScreen: View {
             HStack {
               Text(OnboardingCopy.appleInstallingLabel).font(OB.body(14, .medium))
               Spacer()
-              Text(pct.map { OnboardingCopy.appleLeft(minutes: max(1, Int((Double(100 - $0) / 20).rounded()))) } ?? OnboardingCopy.appleWorking)
+              Text(OnboardingCopy.appleWorking)
                 .font(OB.body(14)).foregroundStyle(OB.muted)
             }
             OBBar(pct: pct, label: "Apple's tools, installing")
@@ -489,7 +498,7 @@ struct JoinStepScreen: View {
         JoinServerContent(
           model: model,
           joined: JoinServerButtons(primaryLabel: flow.needsInviteChoice ? OnboardingCopy.continueButton : JoinCopy.startButton, primary: actions.joinDone, note: nil),
-          title: flow.needsInviteChoice ? JoinCopy.firstRunTitle : JoinCopy.title, back: Self.close(actions))
+          title: flow.needsInviteChoice ? JoinCopy.firstRunTitle : JoinCopy.title, intro: flow.needsInviteChoice ? JoinCopy.firstRunBody : JoinCopy.body, back: Self.close(actions))
         if let warning, flow.needsInviteChoice, case .entering = model.screen.phase {
           Text(warning).font(OB.body(14)).foregroundStyle(OB.muted).fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 64).accessibilityIdentifier("old-server-warning")

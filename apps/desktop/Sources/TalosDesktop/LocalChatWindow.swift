@@ -14,33 +14,41 @@ final class LocalChatWindow: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
 
   private let start: () -> Void
   private let joinServer: () -> Void
+  private let signIn: () -> Void
 
-  init(home: String, start: @escaping () -> Void, joinServer: @escaping () -> Void) {
+  init(home: String, start: @escaping () -> Void, joinServer: @escaping () -> Void,
+    signIn: @escaping () -> Void = {}) {
     self.home = home
     self.start = start
     self.joinServer = joinServer
+    self.signIn = signIn
   }
 
   @objc private func startTalos() { start() }
+  @objc private func signInToClaude() { signIn() }
   @objc private func getFullApp() { LocalChatBanner.press(open: { _ in joinServer() }) }
 
   /// The strip over the chat: what this window is, and one button that opens Settings with the Join a server sheet up.
-  private lazy var banner: NSTitlebarAccessoryViewController = {
-    let note = NSTextField(wrappingLabelWithString: LocalChatBanner.message)
+  private lazy var banner = strip(LocalChatBanner.message, button: LocalChatBanner.buttonTitle, action: #selector(getFullApp), id: "local-chat-banner")
+  /// Up only while Claude is signed out.
+  private lazy var signInStrip = strip(LocalChatSignIn.message, button: LocalChatSignIn.buttonTitle, action: #selector(signInToClaude), id: "local-chat-sign-in")
+
+  private func strip(_ text: String, button title: String, action: Selector, id: String) -> NSTitlebarAccessoryViewController {
+    let note = NSTextField(wrappingLabelWithString: text)
     note.font = .systemFont(ofSize: 12)
-    let button = NSButton(title: LocalChatBanner.buttonTitle, target: self, action: #selector(getFullApp))
+    let button = NSButton(title: title, target: self, action: action)
     button.bezelStyle = .rounded
     button.controlSize = .small
     let row = NSStackView(views: [note, button])
     row.orientation = .horizontal
     row.spacing = 12
     row.edgeInsets = NSEdgeInsets(top: 6, left: 12, bottom: 6, right: 12)
-    row.identifier = NSUserInterfaceItemIdentifier("local-chat-banner")
+    row.identifier = NSUserInterfaceItemIdentifier(id)
     let bar = NSTitlebarAccessoryViewController()
     bar.layoutAttribute = .bottom
     bar.view = row
     return bar
-  }()
+  }
 
   /// Tests: the strip's words and button.
   var bannerViewForTest: NSStackView? { banner.view as? NSStackView }
@@ -58,7 +66,8 @@ final class LocalChatWindow: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
     return stack
   }
 
-  func show(checkRelay: @escaping @MainActor () -> Void, hasRelay: @escaping @MainActor () -> Bool = { false }) {
+  func show(checkRelay: @escaping @MainActor () -> Void, hasRelay: @escaping @MainActor () -> Bool = { false },
+    signedOut: @escaping @MainActor () -> Bool = { false }) {
     if window == nil {
       let cfg = WKWebViewConfiguration()
       cfg.websiteDataStore = .nonPersistent()
@@ -73,6 +82,8 @@ final class LocalChatWindow: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
       w.isReleasedWhenClosed = false
       w.center()
       w.delegate = self
+      w.addTitlebarAccessoryViewController(signInStrip)
+      signInStrip.isHidden = !signedOut()
       w.addTitlebarAccessoryViewController(banner)
       banner.isHidden = !LocalChatBanner.isShown(relayConfigured: hasRelay())
       window = w
@@ -83,6 +94,7 @@ final class LocalChatWindow: NSObject, WKScriptMessageHandlerWithReply, WKNaviga
           checkRelay()
           if Task.isCancelled { return }
           self?.banner.isHidden = !LocalChatBanner.isShown(relayConfigured: hasRelay())
+          self?.signInStrip.isHidden = !signedOut()
           if let self, !self.loaded, let page {
             let html = try? await Self.request(home, .page)
             guard !Task.isCancelled else { return }
@@ -168,7 +180,7 @@ extension WebController {
     if localChat?.home != home {
       localChat?.close()
       localChat = LocalChatWindow(home: home, start: { [weak self] in self?.startLocalTalos?() },
-        joinServer: { [weak self] in self?.openLocalJoin?() })
+        joinServer: { [weak self] in self?.openLocalJoin?() }, signIn: { [weak self] in self?.signInToClaude?() })
     }
     refreshRelay = { Self.resolveRelay(configured: relayUrl, configEnv: configEnv, home: userHome) }
     configure(relay: refreshRelay?())
@@ -194,6 +206,6 @@ extension WebController {
     localChat?.show(checkRelay: { [weak self] in
       guard let self, let r = self.refreshRelay?() else { return }
       self.configure(relay: r)
-    }, hasRelay: { [weak self] in self?.refreshRelay?() != nil })
+    }, hasRelay: { [weak self] in self?.refreshRelay?() != nil }, signedOut: { [weak self] in self?.claudeSignedOut?() ?? false })
   }
 }

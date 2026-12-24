@@ -128,8 +128,3 @@ struct StatusLineTests {
   }
 
 }
-
-/// #2440: an expired or revoked token leaves the SDK agent running, and only the helper's `claudeSignInNeeded` says so.
-@Suite("Status line: the helper says the SDK agent needs a sign-in")
-struct StatusLineSignInNeededTests {
-}

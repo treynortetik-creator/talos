@@ -6,7 +6,7 @@ import { IconFile } from '../../ui/icons.tsx'
 import { mbWord, useRelayLimits } from '../health/limits.ts'
 import { useComposerStore } from './composerStore.ts'
 import { hasFiles, touchOnly, useNoStrayFileDrop } from './fileDrag.ts'
-import { droppedFiles } from './uploadError.ts'
+import { droppedFiles, FOLDER_WORDS } from './uploadError.ts'
 
 export function DropZone({
   threadId,
@@ -23,6 +23,7 @@ export function DropZone({
   'data-testid'?: string
 }) {
   const dropFiles = useComposerStore((s) => s.dropFiles)
+  const setNotice = useComposerStore((s) => s.setNotice)
   const { uploadMaxMb } = useRelayLimits(false) // read only: the number is there once Health or an error has fetched it
   const [over, setOver] = useState(false)
   const depth = useRef(0) // dragenter/leave fire for every child; count them
@@ -60,7 +61,9 @@ export function DropZone({
         e.preventDefault()
         depth.current = 0
         setOver(false)
-        dropFiles(threadId, droppedFiles(e.dataTransfer))
+        const { files, folder } = droppedFiles(e.dataTransfer)
+        dropFiles(threadId, files)
+        if (folder) setNotice(threadId, FOLDER_WORDS)
       }}
     >
       {children}

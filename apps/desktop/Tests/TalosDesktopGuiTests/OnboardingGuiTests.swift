@@ -214,7 +214,7 @@ struct OnboardingCoordinatorGuiTests {
       c.shown += 1
       c.log.append("show")
     }
-    // an earlier install's relay (#1362): found until the owner presses "I don't have an invite" and the files move
+    // an earlier install's relay (#1362): found until the owner presses "Continue without an invite" and the files move
     var oldRelayThere = oldRelay
     d.hasRelay = { relay || oldRelayThere }
     d.freshSetup = { oldRelay && oldRelayFresh }

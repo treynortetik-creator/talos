@@ -23,7 +23,7 @@ import { PHONE_QUERY, useMediaQuery } from '../settings/useMedia.ts'
 import { useThreadSessionsSupported, useWorkersStatus } from '../thread-sessions/store.ts'
 import { useAgentName } from '../threads/useThreads.ts'
 import { COPY, SEARCH_AFTER } from './constants.ts'
-import { EmptyState } from './Empty.tsx'
+import { EmptyState, EXAMPLE_TEXTS } from './Empty.tsx'
 import { FilterBar, GroupSection, NextUp } from './GroupList.tsx'
 import { HealthBanner, OfflineBanner } from './Health.tsx'
 import { HeartbeatSection } from './heartbeat/HeartbeatRow.tsx'
@@ -35,9 +35,10 @@ import { refreshSchedules } from './sync.ts'
 export function useTellAgent() {
   const nav = useNavigate()
   const threadDefault = useTalos((s) => s.config?.default_thread ?? 'general')
-  return (text: string, threadId?: string | null) => {
+  /** `instead`: texts this one takes the place of while they stand in the box untouched. */
+  return (text: string, threadId?: string | null, instead?: readonly string[]) => {
     const t = threadId ?? threadDefault
-    prefillComposer(t, text, 'append')
+    prefillComposer(t, text, 'append', instead)
     nav(`/t/${t}`)
   }
 }
@@ -236,7 +237,7 @@ export function SchedulesScreen() {
         {/* always mounted: its open How to fix sheet outlives the banner it came from (#2085) */}
         <HealthBanner banner={macOnline && !fullPage ? banner : null} snapshot={snap} onNotice={setNotice} />
         {fullPage ? (
-          <EmptyState kind={fullPage} agent={agent} snapshot={snap} onTell={() => tell('Set up a scheduled job: ')} />
+          <EmptyState kind={fullPage} agent={agent} snapshot={snap} onTell={(text) => tell(text)} />
         ) : loading ? (
           <p role="status" className="p-6 text-center text-text-2">
             Loading…
@@ -244,7 +245,7 @@ export function SchedulesScreen() {
         ) : !snap ? (
           <EmptyState kind="mac_offline" agent={agent} snapshot={null} onTell={() => {}} />
         ) : kind ? (
-          <EmptyState kind={kind} agent={agent} snapshot={snap} onTell={() => tell('Set up a scheduled job: ')} />
+          <EmptyState kind={kind} agent={agent} snapshot={snap} onTell={(text) => tell(text, null, EXAMPLE_TEXTS)} />
         ) : (
           groups && (
             <>

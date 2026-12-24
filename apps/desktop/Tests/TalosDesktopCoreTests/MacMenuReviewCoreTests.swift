@@ -33,11 +33,6 @@ struct SettingsDraftsCommitTests {
 
 }
 
-@Suite("Sign-in text")
-struct SignInTextTests {
-
-}
-
 @Suite("Quit & Reopen rescue rules")
 struct RescueRulesTests {
   @Test func aQuitFromTheDockIsDeliberateButMacOSsOwnAskIsNot() {
@@ -48,22 +43,6 @@ struct RescueRulesTests {
     #expect(!RelaunchWatchdog.isDeliberateQuit(senderBundleId: nil), "an unknown sender keeps the rescue")
   }
 
-}
-
-@Suite("Dock policy follows the windows")
-struct ActivationPolicyRuleTests {
-}
-
-@Suite("Sign in is offered only when the page says signed out")
-struct SignInOfferTests {
-}
-
-@Suite("Sign-in panel offer")
-struct SignInOfferPanelTests {
-}
-
-@Suite("Settings wording")
-struct SettingsWordingTests {
 }
 
 @Suite("The rescue helper: what only the source can show (source check)")

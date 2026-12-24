@@ -1,4 +1,4 @@
-// gate-reads: scripts/release-cut.sh scripts/release-cut-world.ts scripts/leftover-check.sh scripts/check-no-personal.sh scripts/denylist.generic.txt scripts/export-public.sh scripts/*noci* apps/desktop/scripts/*noci* apps/desktop/scripts/make-dmg.sh apps/desktop/scripts/release-app.sh
+// gate-reads: scripts/release-cut.sh scripts/release-carry.sh scripts/release-cut-world.ts scripts/leftover-check.sh scripts/check-no-personal.sh scripts/denylist.generic.txt scripts/export-public.sh scripts/*noci* apps/desktop/scripts/*noci* apps/desktop/scripts/make-dmg.sh apps/desktop/scripts/release-app.sh
 // scripts/release-cut.sh, run for real against a throwaway release machine (scripts/release-cut-world.ts): a real git checkout, real
 // bare origin and public repos, the real leftover-check.sh, and stand-ins for gh, curl, the signing and build scripts. One test per
 // lesson of 12/17-12/18 (the lesson- tests), one per refusal. A refusal is ONE line, "release-cut: step N: <why>", exit 1.
@@ -401,6 +401,55 @@ describe('resume', () => {
     expect(w.cut().status).toBe(1)
     w.setStatuses(FIVE, { mod: ['success', 'skipped: no mod inputs changed since abc1234'] })
     refused(w.cut(), 2, /a release skips nothing/)
+  })
+})
+
+describe('RELEASE_CUT_CARRY: a job may count from an older sha', () => {
+  /** a cut whose file names desktop from the older sha; `row` is desktop's status there, `own` the jobs with a status on the release sha, `extra` more rows of it */
+  const carried = (
+    o: { line?: string; row?: string[]; run?: string; own?: string[]; extra?: string[]; resumed?: string } = {},
+  ) => {
+    const w = world({ older: true })
+    const old = readFileSync(join(w.state, 'older'), 'utf8')
+    const url = `https://github.com/${w.env.PUBLISH_CI_REPO}/actions/runs/4242`
+    const row = ['success', 'passed on ci-runner in 9s', new Date().toISOString(), 'github-actions[bot]', url]
+    w.wr('older.tsv', `local-ci/desktop\t${row.map((v, i) => o.row?.[i] || v).join('\t')}\n`)
+    w.wr('older-run', o.run ?? 'workflow_dispatch|main|CI runner release|.github/workflows/ci-runner.yml\n')
+    w.setStatuses(o.own ?? FIVE.filter((j) => j !== 'desktop'), {}, o.extra)
+    w.wr('carry', `${o.line ?? 'local-ci/desktop OLD tests only'}\n`.replace('OLD', old))
+    if (o.resumed) {
+      mkdirSync(join(w.marks, `release-${VERSION}`), { recursive: true, mode: 0o700 })
+      writeFileSync(w.markerFile('2.run'), `${w.sha}\ndispatched=${o.resumed}\n`)
+    }
+    return { w, old, r: w.cut({ RELEASE_CUT_CARRY: join(w.state, 'carry') }) }
+  }
+  it('runs only the other jobs, says what it carried and keeps it in the marker', () => {
+    const { w, old, r } = carried()
+    expect(r.err).toBe('')
+    expect(r.out).toContain(`CARRIED OVER: local-ci/desktop from ${old.slice(0, 7)}, run 4242: tests only`)
+    expect(w.gh()).toContain('jobs=check,mod,image,mobile')
+    expect(readFileSync(w.markerFile('2.done'), 'utf8')).toContain(`carried=desktop ${old} 4242 tests only`)
+  })
+  it.each<[string, Parameters<typeof carried>[0], RegExp]>([
+    ['a job that is not required', { line: 'local-ci/other OLD why' }, /not a required job/],
+    ['no reason', { line: 'local-ci/desktop OLD' }, /no reason given/],
+    ['no ancestor', { line: `local-ci/desktop ${'b'.repeat(40)} why` }, /not the full sha of an older commit/],
+    ['a red there', { row: ['failure'] }, /not a pass of our runner/],
+    ['a skip there', { row: ['', 'skipped: no desktop inputs changed'] }, /not a pass of our runner/],
+    ['somebody else posted it', { row: ['', '', '', 'someone'] }, /not a pass of our runner/],
+    ['a pass older than a day', { row: ['', '', '2000-01-01T00:00:00Z'] }, /more than a day before the dispatch/],
+    ['no release run', { run: 'push|main|CI runner|x\n' }, /not come from a release run/],
+    ['red, then green', { extra: ['success', 'failure'].map((x) => `local-ci/desktop\t${x}\t`) }, /it is red or not/],
+  ])('refuses before any dispatch: %s', (_, o, why) => {
+    const { w, r } = carried(o)
+    refused(r, 2, why)
+    expect(w.gh()).not.toContain('workflow run')
+  })
+  it('a resume measures the day from the dispatch, not from now', () => {
+    expect(carried({ row: ['', '', '2026-01-01T00:00:00Z'], resumed: '2026-01-01T20:00:00Z' }).r.err).toBe('')
+  })
+  it('a job neither carried nor run refuses', () => {
+    refused(carried({ own: ['check', 'mod', 'image'] }).r, 2, /local-ci\/mobile has no status/)
   })
 })
 

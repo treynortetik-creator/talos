@@ -14,7 +14,7 @@ export function tellAuthExpired(
   try {
     const line = d.authExpired?.()
     if (!line) return false // none wired, or the window's one line went to another chat: this turn keeps its stop line
-    d.tell?.({ kind: 'sdk_line', text: expiryText(line) })
+    d.tell?.({ kind: 'sdk_line', text: expiryText(line), signIn: true })
     return true
   } catch {
     d.audit('main_auth_expired_failed')

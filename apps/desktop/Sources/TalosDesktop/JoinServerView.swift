@@ -15,6 +15,7 @@ struct JoinServerContent: View {
   @ObservedObject var model: JoinServerModel
   var joined: JoinServerButtons
   var title = JoinCopy.title
+  var intro = JoinCopy.body
   var back: (() -> Void)?
   @FocusState private var fieldFocused: Bool
 
@@ -49,7 +50,7 @@ struct JoinServerContent: View {
 
   private var entering: some View {
     VStack(spacing: 14) {
-      Text(JoinCopy.body).font(OB.body(16)).foregroundStyle(OB.muted).multilineTextAlignment(.center)
+      Text(intro).font(OB.body(16)).foregroundStyle(OB.muted).multilineTextAlignment(.center)
         .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 480)
       TextField(JoinCopy.fieldHint, text: Binding(get: { model.screen.text }, set: { model.edit($0) }))
         .textFieldStyle(.roundedBorder).frame(maxWidth: 480).focused($fieldFocused)

@@ -50,9 +50,8 @@ an ordinary edit. Anything else in that file needs the owner. Start with [`AGENT
   `nativeApprovable`). `validateCard` (`packages/protocol/src/card-edits.ts`) refuses a card with no destination unless the
   kind is optional. A new kind that moves money must set `highRiskUnderTrust` or trust mode mints it low risk.
   `permission/ask-rules.ts` is about which tool calls reach the phone, not card risk.
-- Tests that pin the kinds on purpose and must be updated with the change: `packages/protocol/test/card-kinds-pinned.test.ts`,
-  `apps/web/test/cards/kind-table.test.ts`, `packages/protocol/test/card-kind-table.test.ts` and the "agent card kinds" case
-  in `packages/protocol/test/cc-permission.test.ts`.
+- Tests that pin the kinds on purpose and must be updated with the change: `packages/protocol/test/card-kind-table.test.ts`
+  and the "agent card kinds" case in `packages/protocol/test/cc-permission.test.ts`.
 - Rollout: update the relay and the app before the agent uses a new kind. An old relay refuses the card (the agent is told to update it), and an
   app from before the "needs an update" note drops it with no error, so the owner never sees it.
 
@@ -83,8 +82,7 @@ One table, `TOOL_RECORDS` in `apps/bridge/src/tools/table.ts`, holds one record 
   `worker` are kept out (`NOT_MAIN`).
 - What the agent is told: the words of the tools that `instructions.ts` names (`toolInstructions('<name>')`, read from the record)
   sit where that file puts them, among the words that belong to no tool. A tool it does not name is told after them, in table order.
-  `apps/bridge/test/tool-lists.test.ts` and its fixtures, and `apps/bridge/test/tool-table-snapshot.test.ts` with the fixture
-  captured before the table moved (`golden/tool-table-before.json`), pin the exact text, so a changed word fails there.
+  `apps/bridge/test/tool-lists.test.ts` pins which tools each list holds.
 - Counts still edited by hand: `apps/bridge/test/schedules/tools.test.ts` adds up the lists of five named groups and
   compares the sum with what the main session lists, so a tool in a new group fails it until that group is added to the sum.
   `apps/bridge/test/tools.test.ts` holds no count of tools. The testkit's bridge contract names the 12 spec tools itself

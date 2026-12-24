@@ -3,7 +3,7 @@
 import { type MessageT, newId } from '@talos-app/protocol'
 import { mkFrame, waitFor } from '@talos-app/testkit'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { orderTimelineRows } from '../../src/features/threads/Timeline.tsx'
+import { orderTimelineRows } from '../../src/features/threads/timelineRows.ts'
 import { dayLabel } from '../../src/lib/format.ts'
 import { connectedRig, type Rig } from '../helpers/socket-frames.ts'
 

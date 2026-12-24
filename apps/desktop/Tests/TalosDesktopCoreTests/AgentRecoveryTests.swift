@@ -192,20 +192,6 @@ struct AgentRequestFileTests {
 
 }
 
-@Suite("Agent recovery notices")
-struct AgentRecoveryNoticeTests {
-  private let changed = AgentRecovery.RestoreResult.changed(files: ".mcp.json, .claude/settings.json", saved: "2026-11-02 17:02 UTC")
-  private var all: [AgentRecovery.Outcome] {
-    [
-      .restartedOnRequest, .restoreFailed, .restoreSkipped, .ignoredOwnerStopped, .ignoredTooSoon,
-      .restored(.crashLoop, changed, restarted: true), .restored(.bridgeDown, changed, restarted: true),
-      .restored(.crashLoop, .nothingToChange, restarted: true), .restored(.bridgeDown, .unknown, restarted: true),
-      .restored(.bridgeDown, changed, restarted: false), .restored(.bridgeDown, .nothingToChange, restarted: false),
-    ]
-  }
-
-}
-
 @Suite("What restore-last-good said")
 struct RestoreResultTests {
   typealias R = AgentRecovery.RestoreResult
@@ -241,12 +227,4 @@ struct RestoreResultTests {
   func anythingElseIsNotQuoted(_ out: String) {
     #expect(R.parse(out) == .unknown, "\(out)")
   }
-}
-
-@Suite("The request file: nothing but a proof says who asked")
-struct AgentRequestAskedByTests {
-  private func parse(_ extra: String) -> AgentRequest? {
-    AgentRequest.parse(Data(#"{"v":1,"control_id":"c1","action":"restart","ts":1800000000000\#(extra)}"#.utf8))
-  }
-
 }

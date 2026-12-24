@@ -1,4 +1,10 @@
-import { AnnotationMode, GlobalWorkerOptions, getDocument, PDFWorker } from 'pdfjs-dist/legacy/build/pdf.mjs'
+import {
+  AnnotationMode,
+  GlobalWorkerOptions,
+  getDocument,
+  PasswordResponses,
+  PDFWorker,
+} from 'pdfjs-dist/legacy/build/pdf.mjs'
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'
 
 export { AnnotationMode }
@@ -24,9 +30,10 @@ class PdfBinaryDataFactory {
 GlobalWorkerOptions.workerSrc = workerUrl
 const worker = PDFWorker.create({})
 
-export function openPdf(url: string) {
+/** `onLocked` is called when the PDF needs a password, and again after a wrong one. The password goes to the PDF worker on this device only. */
+export function openPdf(url: string, onLocked: (wrong: boolean, unlock: (password: string) => void) => void) {
   // A caller-owned worker survives the destruction of any individual document.
-  return getDocument({
+  const task = getDocument({
     url,
     worker,
     cMapUrl,
@@ -35,4 +42,7 @@ export function openPdf(url: string) {
     useWasm: false,
     disableWorkerRendering: true,
   })
+  task.onPassword = (unlock: (password: string) => void, reason: number) =>
+    onLocked(reason === PasswordResponses.INCORRECT_PASSWORD, unlock)
+  return task
 }

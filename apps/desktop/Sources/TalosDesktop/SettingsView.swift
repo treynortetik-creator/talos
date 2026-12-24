@@ -60,7 +60,10 @@ struct SettingsView: View {
   @State var launchSaved = false
   @State var pendingMode: PermissionMode?
   @State var confirmRestart = false
+  /// The restart being asked about follows a choice among the mode cards (`restartForMode`).
+  @State var chosenAgain = false
   @State var modeNote = ""
+  @State var runningMode: MainSdkLive.Mode?
   @State var threads = ThreadChoices.Listing.unreadable
   @State var generalNote = ""
   @State var joinOpen = false

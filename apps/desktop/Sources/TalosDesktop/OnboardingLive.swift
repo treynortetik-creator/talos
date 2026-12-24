@@ -10,7 +10,7 @@ import TalosSupervisor
 @MainActor
 enum OnboardingLive {
   /// The three closures that decide what happens to an earlier install's relay files (`OldRelayLeftovers`). Nothing here runs at launch:
-  /// `freshSetup` and `oldRelayPlan` only look, and `setAsideOldRelay` is run by the owner's press of "I don't have an invite".
+  /// `freshSetup` and `oldRelayPlan` only look, and `setAsideOldRelay` is run by the owner's press of "Continue without an invite".
   static func wireOldRelay(
     _ deps: inout OnboardingCoordinator.Deps, userHome: String, talosHome: @escaping () -> String, configPath: String,
     now: @escaping () -> Date = { Date() }, dropRelay: @escaping () -> Void
@@ -30,6 +30,29 @@ enum OnboardingLive {
     }
   }
 
+  /// Welcome's choice is kept from the press of Get started and shown again after a quit. Once the folder is ready `desktop.json` has it,
+  /// and is read first: Settings may have changed it since. There a choice goes the way Settings' own does, and only when the owner moved
+  /// the menu: pressing Get started on what Welcome opened with never replaces a custom setting from Advanced.
+  static func wirePermissionMode(
+    _ deps: inout OnboardingCoordinator.Deps, userHome: String, model: SupervisorController, use: @escaping (PermissionMode) -> Void
+  ) {
+    var shown = PermissionMode.auto
+    deps.savedPermissionMode = {
+      var saved = OnboardingMarker.permissionMode(home: userHome)
+      if model.configured, case .mode(let m) = PermissionModeSetting.read(model.configNow.args) { saved = m }
+      shown = saved ?? .auto
+      return saved
+    }
+    deps.choosePermissionMode = { mode in
+      OnboardingMarker.setPermissionMode(mode, home: userHome)
+      use(mode)
+      if mode != shown, model.configured {
+        model.setPermissionMode(mode, restart: true)
+      }
+      shown = mode
+    }
+  }
+
   static func coordinator(model: SupervisorController, agent: AgentFolderFlow, web: WebController = .shared) -> OnboardingCoordinator {
     let home = NSHomeDirectory()
     agent.holdStart = true
@@ -39,7 +62,7 @@ enum OnboardingLive {
     deps.macPairing = LiveMacPairing(config: { model.supervisor.currentConfig() }, web: web)
     deps.thisMacPinned = { web.signedIn }
     deps.home = home
-    deps.choosePermissionMode = { agent.firstRunPermissionMode = $0 }
+    wirePermissionMode(&deps, userHome: home, model: model) { agent.firstRunPermissionMode = $0 }
     deps.provision = { progress, tools, ignoreSpace in
       await provision(agent: agent, progress: progress, tools: tools, ignoreSpace: ignoreSpace, schedulerNote: { model.notice = $0 })
     }

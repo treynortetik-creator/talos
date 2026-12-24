@@ -165,11 +165,3 @@ struct OnboardingReadinessGuiTests {
     #expect(!co.extras.installFailed, "a new try clears the old failure")
   }
 }
-
-/// The live wiring of the runtime seam: the same rule the supervisor reads, never a guess.
-@Suite("Onboarding runtime seam")
-@MainActor
-struct OnboardingRuntimeSeamTests {
-  private func json(_ s: String) -> Data { Data(s.utf8) }
-
-}

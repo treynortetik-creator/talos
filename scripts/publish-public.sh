@@ -97,7 +97,11 @@ HEAD_SHA="$(git -C "$SRC" rev-parse HEAD)"
   echo "publish-public: reading the CI statuses of ${HEAD_SHA:0:7} on $CIREPO"
   ROWS="$(GH_PROMPT_DISABLED=1 gh api --paginate "repos/$CIREPO/commits/$HEAD_SHA/statuses?per_page=100" --jq '.[] | [.context, .state, .description] | @tsv' </dev/null 2>/dev/null)" ||
     die "could not read the CI statuses of ${HEAD_SHA:0:7} on $CIREPO. Nothing was done."
+  # shellcheck source=scripts/release-carry.sh
+  . "$HERE/release-carry.sh"
+  CARRIED=" $(carry_jobs "$SRC" "$HEAD_SHA" "$CIREPO" check mod image desktop mobile nyx | cut -d' ' -f1 | tr '\n' ' ')" || die "a job in RELEASE_CUT_CARRY does not hold (above). Nothing was done."
   for job in check mod image desktop mobile; do
+    case "$CARRIED" in *" $job "*) continue ;; esac
     # a here-string, not a pipe: awk stops at the first match, and a writer still feeding it older rows would die of
     # SIGPIPE, which pipefail and set -e turn into the whole script exiting 141 (Q-PPS)
     row="$(awk -F'\t' -v c="local-ci/$job" '$1 == c { print; exit }' <<<"$ROWS")"
@@ -116,7 +120,7 @@ HEAD_SHA="$(git -C "$SRC" rev-parse HEAD)"
   done
   # a plain landing-gate run leaves out the two longest installer tests: check must carry the "(release)" mark of a release=true run,
   # or that night's nightly-ci/check (which runs them) must be green on this commit
-  case "$(awk -F'\t' '$1 == "local-ci/check" { print $3; exit }' <<<"$ROWS")" in
+  [[ "$CARRIED" == *" check "* ]] || case "$(awk -F'\t' '$1 == "local-ci/check" { print $3; exit }' <<<"$ROWS")" in
     *" (release)"*) ;;
     *) [ "$(awk -F'\t' '$1 == "nightly-ci/check" { print $2; exit }' <<<"$ROWS")" = success ] ||
       die "${HEAD_SHA:0:7} is not release-green: local-ci/check has no \"(release)\" mark and nightly-ci/check is not green on it. Nothing was done." ;;

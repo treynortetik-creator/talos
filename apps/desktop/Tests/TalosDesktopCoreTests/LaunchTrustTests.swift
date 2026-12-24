@@ -335,8 +335,3 @@ struct LaunchTrustOtherSignerTests {
     #expect(SignerKey.key(requirement: #"cdhash H"0123456789abcdef0123456789abcdef01234567""#) == nil)
   }
 }
-
-@Suite("Keychain: prompts stay off while any call is inside")
-struct KeychainQuietTests {
-
-}

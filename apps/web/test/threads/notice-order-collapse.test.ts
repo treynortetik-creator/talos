@@ -2,7 +2,7 @@
 import type { MessageT } from '@talos-app/protocol'
 import { describe, expect, it } from 'vitest'
 import { collapseNoticeBursts } from '../../src/features/threads/noticeBursts.ts'
-import { orderTimelineRows } from '../../src/features/threads/Timeline.tsx'
+import { orderTimelineRows } from '../../src/features/threads/timelineRows.ts'
 
 const DROPPED = 'A message failed its security check and was dropped.'
 const iso = (h: number, min = 0) => new Date(Date.UTC(2026, 11, 13, h, min)).toISOString()

@@ -30,7 +30,7 @@ extension SupervisorController {
 
   /// The agent was seen signed out of Claude, which `claude auth status` may deny: a pane at its sign-in (the app's own look, Main or a
   /// thread), or, with the agent on the SDK, what the background helper publishes.
-  private var claudeSignInSeenGone: Bool {
+  var claudeSignInSeenGone: Bool {
     if case .dialog(let label)? = status.needsYou, Supervisor.isSignIn(label: label) { return true }
     if threadFacts(self).waiting.values.contains(WorkerNotice.signInKind) { return true }
     guard mainOnSdk || mainOnSdkNow else { return false }

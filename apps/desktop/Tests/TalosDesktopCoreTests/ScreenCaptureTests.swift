@@ -150,14 +150,3 @@ struct ScreenCaptureTests {
   }
 
 }
-
-@Suite("Screen PNG")
-struct ScreenPNGTests {
-  func image(_ w: Int, _ h: Int) throws -> CGImage {
-    let ctx = try bitmap(w, h)
-    ctx.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 1, alpha: 1))
-    ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
-    return try #require(ctx.makeImage())
-  }
-
-}

@@ -26,8 +26,6 @@ struct CompanionKeepOutTests {
   /// A 1024x768-point screen, menu bar on top (24) and Dock under (70): the default 1120x780 window is cut to what is left, so the
   /// web view is the whole visible frame. The page's rectangles are in pixels from its top left.
   static let small = CGRect(x: 0, y: 70, width: 1024, height: 674)
-  static let composerCard = TerminalViewRect(x: 272, y: 548, width: 736, height: 118)  // bottom 8 above the window's foot
-  static let sendButton = TerminalViewRect(x: 956, y: 560, width: 44, height: 44)
   static let sheet = TerminalViewRect(x: 252, y: 127, width: 520, height: 420)
   static let createButton = TerminalViewRect(x: 656, y: 495, width: 100, height: 36)
 
@@ -47,14 +45,6 @@ struct CompanionKeepOutTests {
   }
 
   // MARK: the page's buttons, switches and links (issue 1581)
-
-  /// The reported places, in a window that fills the smallest screen: what stands under him by default, and what is around it.
-  static let reported: [(String, [TerminalViewRect])] = [
-    ("Remove", [TerminalViewRect(x: 930, y: 610, width: 60, height: 24), TerminalViewRect(x: 930, y: 540, width: 60, height: 24)]),
-    ("Ask Talos", [TerminalViewRect(x: 880, y: 620, width: 124, height: 40), TerminalViewRect(x: 272, y: 520, width: 736, height: 68)]),
-    ("the Seasonal looks switch", [TerminalViewRect(x: 950, y: 600, width: 44, height: 24), TerminalViewRect(x: 290, y: 600, width: 110, height: 20)]),
-    ("the gear and Edit of a job", [TerminalViewRect(x: 900, y: 590, width: 32, height: 32), TerminalViewRect(x: 940, y: 590, width: 44, height: 32)]),
-  ]
 
   // MARK: the page's rectangle on the screen
 

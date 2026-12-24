@@ -20,7 +20,7 @@ mk red 'echo "✘ Test run with 4 tests in 1 suite failed after 0.5 seconds with
 mk redsummary 'echo "✘ Test run with 4 tests in 1 suite failed after 0.5 seconds with 1 issue."; exit 0'
 mk none 'echo "✔ Test run with 0 tests in 0 suites passed after 0.0 seconds."; exit 0'
 mk allskipped 'echo "➜ Test a() skipped."; echo "✔ Test run with 2 tests in 1 suite passed after 0.001 seconds."; exit 0'
-mk gated_skip 'case "$*" in *.ScreenShotTests*|*.CompanionIdleRecordGuiTests*) echo "➜ Test a() skipped."; echo "✔ Test run with 1 test in 1 suite passed after 0.001 seconds."; exit 0;; esac; echo "✔ Test a() passed after 0.1 seconds."; echo "✔ Test run with 1 test in 1 suite passed after 0.1 seconds."'
+mk gated_skip 'case "$*" in *.CompanionIdleRecordGuiTests*) echo "➜ Test a() skipped."; echo "✔ Test run with 1 test in 1 suite passed after 0.001 seconds."; exit 0;; esac; echo "✔ Test a() passed after 0.1 seconds."; echo "✔ Test run with 1 test in 1 suite passed after 0.1 seconds."'
 mk only_one_bad 'case "$*" in *CompanionLiveGuiTests*) echo "◇ Test run started."; exit 0;; esac; echo "✔ Test a() passed after 0.1 seconds."; echo "✔ Test run with 1 test in 1 suite passed after 0.1 seconds."'
 mk needs_env 'if [ "$TALOS_GUI_TESTS" != 1 ]; then echo "✘ gate off"; exit 1; fi; echo "✔ Test a() passed after 0.1 seconds."; echo "✔ Test run with 1 test in 1 suite passed after 0.1 seconds."'
 mk redcomment 'echo "◇ Test run started."; echo "↳ Testing Library Version: 2403"; echo "↳ Target Platform: arm64e-apple-macos14.0"; echo "✘ Test a() recorded an issue at A.swift:9:5: Expectation failed: n == 4"; echo "↳ start_failed: the tmux socket was gone"; echo "✘ Test run with 1 test in 1 suite failed after 0.1 seconds with 1 issue."; exit 1'
@@ -44,12 +44,12 @@ run none && bad "a filter that matched no tests counted as a pass" || ok "an emp
 run only_one_bad && bad "one suite ending early did not fail the whole run" || { grep -q "FAIL CompanionLiveGuiTests" "$T/out" && ok "one early-ending suite fails the run and is named" || bad "the early suite was not named"; }
 run needs_env && ok "a run only passes with the GUI gate on" || bad "the gate is not set on the child process"
 run allskipped && bad "a suite whose tests were all skipped counted as a pass" || { grep -q "every test was skipped" "$T/out" && ok "an all-skipped suite fails and says why" || bad "failed for the wrong reason"; }
-run gated_skip && { grep -q "skip ScreenShotTests" "$T/out" && ok "the env-gated suites are listed as skipped, not passed" || bad "gated skips not listed"; } || bad "gated suites that skip by design failed the run"
-grep -q "suites passed, 2 skipped" "$T/out" && ok "the closing line counts the skipped suites" || bad "closing line hides the skips"
+run gated_skip && { grep -q "skip CompanionIdleRecordGuiTests" "$T/out" && ok "the env-gated suites are listed as skipped, not passed" || bad "gated skips not listed"; } || bad "gated suites that skip by design failed the run"
+grep -q "suites passed, 1 skipped" "$T/out" && ok "the closing line counts the skipped suites" || bad "closing line hides the skips"
 # A runner that reads its stdin must not take the rest of the suite list with it: every listed suite is still run.
 n="$(bash scripts/gui-tests.sh --list | wc -l | tr -d ' ')"
 run eater && grep -q "gui-tests: $n suites passed" "$T/out" && ok "a runner that reads stdin still gets every suite run ($n)" || { bad "a runner that reads stdin cut the run short"; tail -3 "$T/out"; }
-# Drift guard: every suite whose own @Suite attribute is gated on an env var (TALOS_SHOT_DIR, ...) skips by design
+# Drift guard: every suite whose own @Suite attribute is gated on an env var (TALOS_IDLE_RECORD, ...) skips by design
 # and must be in ENV_GATED, or a full run fails on it. Read from the Swift sources, so a new gated suite cannot be forgotten.
 gated_in_sources="$(awk '/^extension [A-Za-z0-9_]+ *\{/ { inext = 1; next }
      /^\}/ { inext = 0 }

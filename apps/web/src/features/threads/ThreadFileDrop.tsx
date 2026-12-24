@@ -7,7 +7,7 @@ import { type ReactNode, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useComposerStore } from '../composer/composerStore.ts'
 import { hasFiles, touchOnly } from '../composer/fileDrag.ts'
-import { droppedFiles } from '../composer/uploadError.ts'
+import { droppedFiles, FOLDER_WORDS } from '../composer/uploadError.ts'
 import { usePhonePanel } from '../phone/phoneStore.ts'
 
 export function ThreadFileDrop({
@@ -22,6 +22,7 @@ export function ThreadFileDrop({
 }) {
   const nav = useNavigate()
   const dropFiles = useComposerStore((s) => s.dropFiles)
+  const setNotice = useComposerStore((s) => s.setNotice)
   const [over, setOver] = useState(false)
   const depth = useRef(0) // enter and leave fire for every child, and WebKit may not say where the drag went: count them
   if (touchOnly()) return children
@@ -51,9 +52,10 @@ export function ThreadFileDrop({
         e.preventDefault()
         depth.current = 0
         setOver(false)
-        const files = droppedFiles(e.dataTransfer)
-        if (files.length === 0) return // a folder: nothing to attach
+        const { files, folder } = droppedFiles(e.dataTransfer)
+        if (files.length === 0 && !folder) return
         dropFiles(threadId, files, { focus: true })
+        if (folder) setNotice(threadId, FOLDER_WORDS) // the thread's message box says it
         // The thread's own view says when it (and so its message box) is on screen. The address cannot: a past conversation
         // (?m=) shares the thread's path and has no box, and a card's page has another path and shows the whole thread.
         if (usePhonePanel.getState().thread !== threadId) nav(`/t/${threadId}`)

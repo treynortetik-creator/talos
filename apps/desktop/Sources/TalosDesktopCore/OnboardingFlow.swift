@@ -195,7 +195,7 @@ public struct OnboardingFlow: Equatable, Sendable {
 
   public private(set) var needsInviteChoice: Bool
   public private(set) var joinedDuringSetup = false
-  /// The owner chose to go on without a server ("I don't have an invite", or "Set up without a server"): nothing after that waits for or
+  /// The owner chose to go on without a server ("Continue without an invite", or "Set up without a server"): nothing after that waits for or
   /// connects to one, whether or not an old one is still known.
   public private(set) var choseLocalSetup = false
 
@@ -679,7 +679,8 @@ public struct OnboardingFlow: Equatable, Sendable {
         return .init(id: .claude, label: l, tone: .ok, detail: planLabel.map { OnboardingCopy.rowReadyPlan($0) } ?? OnboardingCopy.rowReady)
       }
     }()
-    let phoneRow = ReadinessRow(id: .phone, label: OnboardingCopy.rowPhone, tone: .idle, detail: OnboardingCopy.rowPhoneNext)
+    let phoneRow = ReadinessRow(
+      id: .phone, label: OnboardingCopy.rowPhone, tone: .idle, detail: choseLocalSetup ? OnboardingCopy.rowPhoneNoServer : OnboardingCopy.rowPhoneNext)
     let folderRow = ReadinessRow(
       id: .folder, label: OnboardingCopy.rowFolder, tone: download == .done ? .ok : .idle, detail: OnboardingCopy.rowFolderAuto)
     return [claudeRow, phoneRow, folderRow]

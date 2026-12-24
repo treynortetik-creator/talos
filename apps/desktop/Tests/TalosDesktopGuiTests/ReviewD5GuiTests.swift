@@ -83,19 +83,3 @@ struct ReviewD5ComposeTests {
   }
 
 }
-
-/// Another process holding the combination, which is what "taken by another app" means. The builder's conflict test holds
-/// it in the same process, the one case Carbon reports with options 0.
-@MainActor
-@Suite("ReviewD5 hotkey conflict", .serialized, .guiExclusive, .enabled(if: guiTestsEnabled))
-struct ReviewD5HotkeyConflictTests {
-  static let helper = """
-    #include <Carbon/Carbon.h>
-    #include <stdio.h>
-    #include <unistd.h>
-    int main(void) { EventHotKeyRef r = 0; EventHotKeyID id = {'TSTK', 1};
-      OSStatus s = RegisterEventHotKey(109, cmdKey|shiftKey|optionKey|controlKey, id, GetApplicationEventTarget(), 1, &r);
-      printf("%d\\n", (int)s); fflush(stdout); sleep(20); return 0; }
-    """
-
-}

@@ -2,11 +2,6 @@ import Foundation
 import Testing
 @testable import TalosDesktopCore
 
-@Suite("AgentsList")
-struct AgentsListTests {
-
-}
-
 @Suite("ProcessInspect")
 struct ProcessInspectTests {
   @Test func parsesProcArgs2() throws {

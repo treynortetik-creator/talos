@@ -165,6 +165,9 @@ export function defineScheduleFramesContract(name: string, harness: ScheduleFram
         10_000,
       )
       expect(parseFrame(st).ok).toBe(true)
+      // the harness's job has a missed run: a problem whose text in the snapshot names the job, or the next checks prove nothing
+      const { issues } = st.health as { issues: Array<{ code: string }> }
+      expect(issues.map((i) => i.code)).toContain('missed_recently')
       const text = JSON.stringify(st)
       expect(text).not.toContain(e.knownScheduleName)
       expect(text).not.toContain(e.knownPrompt)

@@ -406,6 +406,28 @@ describe('after the owner answers one of several waiting cards', () => {
   })
 })
 
+it('after the only card is answered the reply stays in view, also when the owner had scrolled up to read the card', async () => {
+  const { a, box, client, sent } = await withCard()
+  fireEvent.wheel(box, { deltaY: -100 })
+  scrollTop = 500
+  fireEvent.scroll(box)
+  vi.mocked(client.resolveCard).mockImplementation(async () => {})
+  tap('Send A')
+  await vi.waitFor(() => expect(sent()).toEqual([a.id]))
+  await act(async () => {})
+  cardY.delete(a.id)
+  height = 1200
+  scrollTop = 400 // the browser's move, right after the press
+  fireEvent.scroll(box)
+  const resolution = { action: 'primary', at: '2026-10-28T16:00:00.000Z', by: 'x' }
+  act(() => client.store.setState((s) => ({ ...s, cards: [{ ...a, state: 'done', resolution } as CardT] })))
+  height = 1500
+  addMessage(client, 3)
+  act(() => grew())
+  expect(scrollTop).toBe(1100)
+  expect(jump()).toBeNull()
+})
+
 describe('a finger on the thread', () => {
   it('holds the view still until it lifts', async () => {
     const { client, box } = open([])

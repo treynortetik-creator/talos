@@ -63,6 +63,7 @@ while [ $# -gt 0 ]; do # --from, --red-main and --full anywhere among the argume
     GATE_MODE=""
     export GATE_FULL=1 # the pre-push hook takes no flags: it reads this, if it runs the gate itself
     shift
+  elif [ "$1" = --direct ]; then GATE_MODE=--direct; shift # the day's landings (gate.sh --direct)
   elif [ "$1" = --stop-refs ]; then
     [ $# -ge 2 ] && [ -n "$2" ] || { echo "gate-push: REFUSED: --stop-refs needs a comma list of ref names" >&2; exit 1; }
     STOP_REFS="$2"
@@ -388,7 +389,7 @@ gate_and_stamp() { # gate_and_stamp <base> <full|cheap> <sha>: gates the tree of
   fi
   if [ "$mode" = cheap ]; then bash "$GS/gate.sh" --base "$base" --checks-only || refuse "the gate failed (above)"
   else
-    if [ -n "$GATE_MODE" ]; then say "the fast gate where this change allows it (gate.sh --fast says which, and why); --full for the full gate"
+    if [ -n "$GATE_MODE" ]; then say "the ${GATE_MODE#--} gate where this change allows it (gate.sh $GATE_MODE says which, and why); --full for the full gate"
     else say "the full gate (--full)"; fi
     # failures already red on main's tip: what main's CI names failing goes to the gate, which may excuse them (gate-excuse.sh)
     local ex=() why=""
@@ -415,7 +416,7 @@ gate_and_stamp() { # gate_and_stamp <base> <full|cheap> <sha>: gates the tree of
     echo "plan=$(printf '%s' "$plan" | sha256_of)"
     echo "gate=$(gate_sha)"
     echo "hook=$(sha256 scripts/pre-push.sh)"
-    echo "mode=$mode"
+    echo "mode=$mode"; [ "$GATE_MODE" != --direct ] || echo "direct=1" # asked for with --direct (the gate may still have run --fast's plan)
     echo "at=$(date +%s)"
     # what passed only by the excuse, and the main it was red on (the full gate's; a cheap pass after it keeps them)
     [ -z "$EXCUSED" ] || { echo "excused_main=$EXCUSED_MAIN"; printf '%s\n' "$EXCUSED" | sed 's/^/excused=/'; }
@@ -495,7 +496,7 @@ race_mode() {
   n="$(git rev-list --count "$old..$new" 2>/dev/null || echo '?')"
   f="$(swift_touched "$plan" "$theirs")" && { echo "full: $(first_touch "$old" "$new" "$f") changes $f, in a Swift package this change builds"; return; }
   # a change that ran any suite: the new commits may reach it (tests read and import across the tree), so it runs again
-  suites="$(grep -Ev $'^(typecheck|nyx-typecheck|lint|notices|personal|size|retries|timing|pre-land|swift build \\(.*|swift parse \\(.*|\t.*)$' <<<"$plan" | paste -sd, -)"
+  suites="$(grep -Ev $'^(typecheck|nyx-typecheck|lint|notices|personal|size|retries|timing|pre-land|contract|swift build \\(.*|swift parse \\(.*|\t.*)$' <<<"$plan" | paste -sd, -)"
   if [ -n "$suites" ]; then
     echo "full: $n new commit(s), first $(first_touch "$old" "$new"), and this change ran ${suites}"
     return
@@ -639,9 +640,9 @@ pass_readers() {
   done
   # under GATE_TEST_WRAP like every other test step (scripts/gate.sh twrap): only the land broker sets it
   # inside the live-install fence (scripts/live-fence.sh), a no-op without a live Talos on this Mac
-  { if [ -n "${GATE_TEST_WRAP:-}" ]; then read -r -a _w <<<"$GATE_TEST_WRAP"; "${_w[@]}" pnpm exec vitest run "${tests[@]}"; else
+  { if [ -n "${GATE_TEST_WRAP:-}" ]; then read -r -a _w <<<"$GATE_TEST_WRAP"; "${_w[@]}" env CI=true pnpm exec vitest run "${tests[@]}"; else
     { [ ! -f "$GS/live-fence.sh" ] || . "$GS/live-fence.sh"; }
-    if declare -F live_fence_run >/dev/null; then live_fence_run pnpm exec vitest run "${tests[@]}"; else pnpm exec vitest run "${tests[@]}"; fi; fi; } >&2 </dev/null ||
+    if declare -F live_fence_run >/dev/null; then live_fence_run env CI=true pnpm exec vitest run "${tests[@]}"; else env CI=true pnpm exec vitest run "${tests[@]}"; fi; fi; } >&2 </dev/null ||
     { echo "a test that reads files of this change or of the new main commits failed ($(printf '%s, ' "${tests[@]}" | sed 's/, $//'))"; return 1; }
   echo "${#tests[@]} test(s) that read them passed"
 }

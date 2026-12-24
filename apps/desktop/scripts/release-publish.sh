@@ -116,7 +116,11 @@ DMG_BUILT="$(node -e 'const m=JSON.parse(require("fs").readFileSync(process.argv
 # 4. The five local-ci statuses on that private commit, newest first per context.
 ROWS="$(gh api --paginate "repos/$CIREPO/commits/$SRC/statuses?per_page=100" --jq '.[] | [.context, .state, .description] | @tsv' </dev/null 2>/dev/null)" \
   || fail "could not read the CI statuses of ${SRC:0:7} on $CIREPO"
+# shellcheck source=scripts/release-carry.sh
+. "$ROOT/scripts/release-carry.sh"
+CARRIED=" $(carry_jobs "$ROOT" "$SRC" "$CIREPO" check mod image desktop mobile nyx | cut -d' ' -f1 | tr '\n' ' ')" || fail "a job in RELEASE_CUT_CARRY does not hold (above)"
 for job in check mod image desktop mobile; do
+  case "$CARRIED" in *" $job "*) continue ;; esac
   row="$(printf '%s\n' "$ROWS" | awk -F'\t' -v c="local-ci/$job" '$1 == c { print; exit }')"
   [ -n "$row" ] || fail "${SRC:0:7} has no local-ci/$job status (CI must pass all five before a release)"
   state="$(printf '%s' "$row" | cut -f2)" desc="$(printf '%s' "$row" | cut -f3)"
@@ -130,7 +134,7 @@ for job in check mod image desktop mobile; do
 done
 # A plain landing-gate run leaves out the two longest installer tests: check must carry the "(release)" mark of a release=true run, or
 # that night's nightly-ci/check (which runs them) must be green on this commit.
-case "$(printf '%s\n' "$ROWS" | awk -F'\t' '$1 == "local-ci/check" { print $3; exit }')" in
+[[ "$CARRIED" == *" check "* ]] || case "$(printf '%s\n' "$ROWS" | awk -F'\t' '$1 == "local-ci/check" { print $3; exit }')" in
   *" (release)"*) ;;
   *) [ "$(printf '%s\n' "$ROWS" | awk -F'\t' '$1 == "nightly-ci/check" { print $2; exit }')" = success ] \
     || fail "local-ci/check on ${SRC:0:7} is not a release run (no \"(release)\" mark) and nightly-ci/check is not green on it: dispatch the runner with release=true" ;;

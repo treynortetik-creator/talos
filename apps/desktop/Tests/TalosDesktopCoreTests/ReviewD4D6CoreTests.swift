@@ -2,18 +2,6 @@ import Foundation
 import Testing
 @testable import TalosDesktopCore
 
-@Suite("ReviewD4 status")
-struct ReviewD4StatusTests {
-  func icon(_ i: HealthModel.Inputs) -> HealthSummary.Icon { HealthModel.summarize(i).icon }
-  let running = HealthModel.Session.running(activity: "idle")
-
-}
-
-@Suite("ReviewD4 notifications")
-struct ReviewD4NotificationTests {
-
-}
-
 @Suite("ReviewD5 hotkey")
 struct ReviewD5HotkeyTests {
   /// Compose.swift:60 lists "cmd+opt+esc", but the canonical text is "opt+cmd+esc", so the entry can never match.
@@ -27,11 +15,5 @@ struct ReviewD5HotkeyTests {
   func everydayKeysCannotBeBoundSystemWide(_ text: String) {
     #expect(throws: HotkeySpec.ParseError.self) { try HotkeySpec.parse(text) }
   }
-
-}
-
-@Suite("ReviewD6 checklist")
-struct ReviewD6ChecklistTests {
-  func row(_ id: String, _ i: FirstRun.Inputs) -> FirstRun.Row? { FirstRun.rows(i).first { $0.id == id } }
 
 }

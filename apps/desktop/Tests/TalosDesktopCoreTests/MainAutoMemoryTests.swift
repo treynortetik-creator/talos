@@ -63,12 +63,6 @@ struct MainAutoMemoryTests {
   }
 }
 
-@Suite("Auto-continue at the usage limit (config.json)")
-struct AutoContinueAtLimitTests {
-  func on(_ s: String?) -> Bool { AutoContinueAtLimit.on(configJSON: s.map { Data($0.utf8) }) }
-
-}
-
 @Suite("The worker's settings carry Main's auto-memory and the usage-limit switch")
 struct WorkerSpecMemoryTests {
   func inputs() -> WorkerSpec.Inputs {

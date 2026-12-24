@@ -353,10 +353,3 @@ struct ScreenSocketQueueTests {
   }
 
 }
-
-/// The test reader's limit is stretched like every wait in these tests (#1564): on a loaded machine the socket's answer came after
-/// the fixed 10 s, the read gave up, and answersThisUserOnAPrivateSocket failed though the server answered. Here a plain socket that
-/// answers after 1.5 s is read with a 1 s limit: unscaled that reads nothing, scaled (waitScale is 3 or more) it reads the line.
-@Suite("Screen socket test reader")
-struct ScreenRoundTripTests {
-}

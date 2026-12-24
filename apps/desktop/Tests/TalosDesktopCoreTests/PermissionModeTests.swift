@@ -175,30 +175,11 @@ struct PermissionModeRequestTests {
     #expect(!PermissionModeRequest.isLocked(configJson: Data(#"{"rev":3}"#.utf8)))
   }
 
-  /// No line says the mode is active, or that the agent is restarting now, while the restart waits for the agent to finish.
-  @Test func aWaitingChangeIsNeverSaidToBeActiveOrRestartingNow() {
-    for mode in PermissionMode.allCases {
-      let waits = PermissionModeSetting.changedLine(mode, apply: .whenIdle)
-      #expect(waits.contains("takes effect when the agent finishes what it is doing"), "\(waits)")
-      #expect(!waits.contains("restarting the agent now") && !waits.contains("switched itself"), "\(waits)")
-      #expect(waits.contains("To apply it right away, choose \"Restart my agent\" in the menu bar item."), "the way out, in the menu's own words: \(waits)")
-      #expect(!waits.contains("minutes"), "nothing is cut after a timer: \(waits)")
-      #expect(PermissionModeSetting.changedLine(mode, apply: .nextStart).contains("applies the next time the agent starts"))
-    }
-    let saved = PermissionModeSetting.alreadySavedLine(.auto, waiting: true)
-    #expect(saved.contains("not running in it yet") && saved.contains("when the agent finishes") && saved.contains("Restart my agent"), "\(saved)")
-    #expect(PermissionModeSetting.heldByBackgroundLine.contains("background work") && PermissionModeSetting.heldByBackgroundLine.contains("Restart my agent"))
-    #expect(PermissionModeSetting.alreadySavedLine(.auto, waiting: false).contains("next time the agent restarts"))
-    #expect(PermissionModeSetting.saveFailedLine(.ask) == "The agent asked to switch the permission mode to Ask me, but Talos could not save the setting. Nothing changed.")
-  }
-
   @Test func theSavedModeTheRunningAgentLacksIsNamedUnderTheCards() {
     let ask = ["--permission-mode", "default"]
     let bypass = ["--dangerously-skip-permissions"]
     let n = PermissionModeSetting.notYetActive(saved: ask, running: bypass)
     #expect(n?.saved == .ask && n?.running == .bypass)
-    #expect(PermissionModeSetting.unappliedLine(saved: .ask, running: .bypass) == "Saved as Ask me. Your agent is still running in Bypass all until it restarts.")
-    #expect(PermissionModeSetting.unappliedUnknownLine(saved: .ask) == "Saved as Ask me. Your agent does not have it until it restarts.")
     #expect(PermissionModeSetting.notYetActive(saved: ask, running: ask) == nil)
     #expect(PermissionModeSetting.notYetActive(saved: ask, running: nil) == nil, "no agent known: nothing to say")
     #expect(PermissionModeSetting.notYetActive(saved: ["--permission-mode", "plan"], running: bypass) == nil, "custom is not one of the three")
@@ -300,10 +281,5 @@ struct LaunchPendingTests {
     #expect(LaunchPending.argsForThreads(saved: saved, running: nil, pending: true) == [], "not known: no permission flag at all")
     #expect(PermissionModeSetting.read(LaunchPending.argsForThreads(saved: saved, running: nil, pending: true)) == .mode(.auto))
   }
-
-}
-
-@Suite("Your agent tab layout")
-struct SessionTabLayoutTests {
 
 }

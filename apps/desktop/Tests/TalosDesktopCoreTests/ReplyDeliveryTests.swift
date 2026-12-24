@@ -115,57 +115,6 @@ struct ReplyBubbleTargetTests {
 
 }
 
-@Suite("Reply delivery: where the bubble sits")
-struct ReplyBubblePlacementTests {
-  let v = CGRect(x: 0, y: 0, width: 1280, height: 800)
-  let size = CGSize(width: CompanionPlacement.replyBubbleWidth, height: 110)
-
-}
-
-@Suite("Reply delivery: a key window leaves replies to the page's held list")
-struct ReplyKeyWindowModelTests {
-  private func frame(rows: [[String: Any]] = [], reply: (String, Int)? = nil, unread: Int = 0) -> CompanionFeed {
-    let o: [String: Any] = [
-      "type": "companion_state", "link": "online", "mac_online": true, "busy": false, "needs": 0, "working": 0, "queued": 0,
-      "on_call": 0, "unread": unread, "failed": 0, "rows": rows,
-      "last_reply": reply.map { ["thread_id": $0.0, "seq": $0.1] as [String: Any] } ?? NSNull(),
-    ]
-    guard case .companionState(let f)? = WebToNative.decode(o) else { fatalError("the test frame must decode") }
-    return f
-  }
-
-}
-
-@Suite("Reply delivery: the flag the page hears")
-struct ReplyFlagTests {
-
-  private func pet(
-    onScreen: Bool = true, quiet: Bool? = false, mic: Bool = false, feed: Bool = true, state: CompanionState = .idle
-  ) -> CompanionBannerPolicy.Pet {
-    .init(onScreen: onScreen, quiet: quiet, micRunning: mic, feedLive: feed, state: state, replyBanners: false)
-  }
-
-}
-
-@Suite("Reply delivery: the page's viewing and held fields")
-struct ReplyFeedFieldsTests {
-  private func frame(_ over: [String: Any] = [:], drop: [String] = []) -> [String: Any] {
-    var o: [String: Any] = [
-      "type": "companion_state", "link": "online", "mac_online": true, "busy": false, "needs": 0, "working": 0, "queued": 0,
-      "on_call": 0, "unread": 0, "failed": 0, "rows": [], "last_reply": NSNull(),
-    ]
-    for (k, v) in over { o[k] = v }
-    for k in drop { o[k] = nil }
-    return o
-  }
-
-  private func feed(_ o: [String: Any]) -> CompanionFeed? {
-    if case .companionState(let f)? = WebToNative.decode(o) { return f }
-    return nil
-  }
-
-}
-
 @Suite("Reply delivery: words that must stay a push phrase")
 struct ReplyWordsTests {
 

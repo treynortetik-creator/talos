@@ -51,7 +51,8 @@ function select(str: string) {
 }
 
 describe('quote selection (#544)', () => {
-  it('quotes the selected passage, not the start of the message, and keeps the reply target', async () => {
+  it('on a phone quotes the selected passage from the menu, not the start of the message, and keeps the reply target', async () => {
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: /coarse|hover: none/.test(q), media: q }))
     mount()
     select('Epsilon zeta eta theta.')
     fireEvent.pointerDown(screen.getByTestId('msg-actions'), { pointerType: 'mouse' })

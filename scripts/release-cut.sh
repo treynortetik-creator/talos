@@ -38,6 +38,8 @@
 # RELEASE_CUT_DEFER (a file, one whole handoff branch name per line, e.g. handoff/hestia/h-2092; blank lines and # lines are ignored: a
 # listed branch's unlanded commits are not leftovers and each branch is printed once as "release-cut: deferred: <branch> (<n> commits)"; a
 # missing or unreadable file, or a name that is no origin/handoff/* branch refuses; names are exact, never patterns),
+# RELEASE_CUT_CARRY (a file of jobs that count from an older sha after a red run, with the reason; scripts/release-carry.sh: only the
+# other jobs are dispatched, and each carried one is printed and kept in the step 2 marker),
 # RELEASE_CUT_WORK_BASE (the private work folder, default ~/.cache/talos-release, mode 0700), RELEASE_CUT_PUBLIC_REPO / RELEASE_CUT_PUBLIC_URL, RELEASE_CUT_POLL_S,
 # RELEASE_CUT_WAIT_MAX_S, RELEASE_CUT_FIND_TRIES, RELEASE_CUT_RELAY_WAIT_S.
 set -uo pipefail
@@ -273,18 +275,32 @@ pick() { node_json 'const d = JSON.parse(require("fs").readFileSync(0, "utf8"));
 ACTIVE='["queued","in_progress","waiting","pending"].includes(r.status)'
 RELRUN='r.event === "workflow_dispatch" && r.headBranch === "main" && r.displayTitle === "CI runner release"'
 statuses() { gh api --paginate "repos/$CIREPO/commits/$SHA/statuses?per_page=100" --jq '.[] | [.context, .state, .description, .created_at] | @tsv' </dev/null 2>/dev/null; }
-RUNID="" T0=""
+REQ="$(cd "$REL" && bash scripts/ci-local.sh --print-jobs --full "$SHA" 2>/dev/null)" || refuse "ci-local.sh --print-jobs failed: no required job list"
+[ -n "$REQ" ] || refuse "ci-local.sh --print-jobs printed no jobs"
+# nyx follows the tree, not this shell's environment: a tree with apps/nyx needs local-ci/nyx, whoever runs the cut
+if g rev-parse -q --verify "$SHA:apps/nyx" >/dev/null 2>&1; then
+  case " $(echo $REQ) " in *" nyx "*) ;; *) REQ="$REQ"$'\n'nyx ;; esac
+fi
+# the jobs that count from an older sha (RELEASE_CUT_CARRY, scripts/release-carry.sh): checked before anything is dispatched
+. "$REL/scripts/release-carry.sh"
+T0="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+[ ! -f "$SD/step-2.run" ] || T0="$(sed -n 's/^dispatched=//p' "$SD/step-2.run")"
+export RELEASE_CARRY_AT="$T0" # publish-public.sh and release-publish.sh measure a carried pass against the same moment
+CARRY="$(carry_jobs "$REL" "$SHA" "$CIREPO" $REQ 2>"$SCR/carry.err")" || refuse "$(tail -1 "$SCR/carry.err")"
+CARRIED="$(cut -d' ' -f1 <<<"$CARRY")" RUNJOBS=""
+for job in $REQ; do case " $(echo $CARRIED) " in *" $job "*) ;; *) RUNJOBS="${RUNJOBS:+$RUNJOBS,}$job" ;; esac; done
+while read -r job old run why; do [ -z "$job" ] || say "CARRIED OVER: local-ci/$job from ${old:0:7}, run $run: $why"; done <<<"$CARRY"
+RUNID=""
 if [ -f "$SD/step-2.run" ]; then
   # a dispatch was made for this sha before (written the moment gh accepted it): never dispatch again, only look for the run
-  RUNID="$(sed -n 's/^run=//p' "$SD/step-2.run")" T0="$(sed -n 's/^dispatched=//p' "$SD/step-2.run")"
+  RUNID="$(sed -n 's/^run=//p' "$SD/step-2.run")"
   [[ "$T0" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ ]] || refuse "the marker step-2.run holds no dispatch time"
   say "the release run was dispatched before ($T0): not dispatching again"
 else
   ALL="$(runs)" || refuse "could not list the CI runs"
   [ -z "$(pick "/^CI runner nightly/.test(r.displayTitle) && $ACTIVE" <<<"$ALL")" ] || refuse "a nightly run is queued or running: it would take the desktop lane from the release run; wait for it"
   [ -z "$(pick "$RELRUN && $ACTIVE" <<<"$ALL")" ] || refuse "another release run is queued or running; wait for it"
-  T0="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  gh workflow run ci-runner.yml --repo "$CIREPO" --ref main -f "ref=$SHA" -f run_anyway=true -f release=true </dev/null >/dev/null 2>&1 || refuse "could not dispatch the release run"
+  gh workflow run ci-runner.yml --repo "$CIREPO" --ref main -f "ref=$SHA" -f run_anyway=true -f release=true ${CARRIED:+-f "jobs=$RUNJOBS"} </dev/null >/dev/null 2>&1 || refuse "could not dispatch the release run"
   mwrite 2.run "dispatched=$T0" # at once: a refusal below must never lead to a second dispatch of this sha
   say "dispatched the release run for ${SHA:0:7}"
 fi
@@ -321,14 +337,8 @@ while :; do
 done
 read -r _ _ CONC RUNSTART <<<"$ME"
 [ "$CONC" = success ] || refuse "the release run $RUNID ended $CONC. A sha is never rerun (ci-local.sh will not): quarantine the flake, new sha"
-REQ="$(cd "$REL" && bash scripts/ci-local.sh --print-jobs --full "$SHA" 2>/dev/null)" || refuse "ci-local.sh --print-jobs failed: no required job list"
-[ -n "$REQ" ] || refuse "ci-local.sh --print-jobs printed no jobs"
-# nyx follows the tree, not this shell's environment: a tree with apps/nyx needs local-ci/nyx, whoever runs the cut
-if g rev-parse -q --verify "$SHA:apps/nyx" >/dev/null 2>&1; then
-  case " $(echo $REQ) " in *" nyx "*) ;; *) REQ="$REQ"$'\n'nyx ;; esac
-fi
 ROWS="$(statuses)" || refuse "could not read the CI statuses of ${SHA:0:7}"
-for job in $REQ; do
+for job in $(tr ',' ' ' <<<"$RUNJOBS"); do
   row="$(awk -F'\t' -v c="local-ci/$job" '$1 == c { print; exit }' <<<"$ROWS")"
   [ -n "$row" ] || refuse "local-ci/$job has no status on ${SHA:0:7} (required: $(echo $REQ | tr ' ' ,)). Quarantine the flake, new sha"
   state="$(cut -f2 <<<"$row")" desc="$(cut -f3 <<<"$row")" at="$(cut -f4 <<<"$row")"
@@ -350,8 +360,8 @@ while IFS=$'\t' read -r ctx state desc _; do
   if [ "$state" = error ]; then case "$desc" in "not tested: run cancelled before this job reported"*) continue ;; esac; fi
   { [ "$state" = success ] && case "$desc" in "passed on "*) true ;; *) false ;; esac; } || refuse "$ctx on ${SHA:0:7} is $state (\"$desc\"), not a pass: every local-ci/* context of a release sha must pass"
 done <<<"$ROWS"
-mwrite 2
-say "ok: $(echo $REQ | tr ' ' ,) passed on ${SHA:0:7}"
+mwrite 2 ${CARRY:+"carried=$(tr '\n' ';' <<<"$CARRY")"}
+say "ok: $RUNJOBS passed on ${SHA:0:7}${CARRIED:+, carried over: $(echo $CARRIED | tr ' ' ,)}"
 
 # ---- step 3: the public snapshot ----
 STEP=3

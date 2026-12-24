@@ -290,10 +290,6 @@ struct ScreenKeyFocusTests {
   }
 }
 
-@Suite("Screen input: Talos's own hotkeys, shared between threads")
-struct LockedHotkeysTests {
-}
-
 /// R3-3: the front app's menu shortcuts are read 4 menus deep (Edit > Find > Find… is cmd+f), and never from the Services
 /// submenu, whose shortcuts belong to other apps.
 @Suite("Screen input: reading the app's menus")

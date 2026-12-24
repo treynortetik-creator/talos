@@ -152,7 +152,11 @@ export function useComposerDraft(o: {
       if (v !== undefined) {
         // Append keeps a draft the owner typed meanwhile; replace is for "Ask <agent>" and the like.
         if (v.mode === 'mention') setText((cur) => addMention(cur, v.text))
-        else setText((cur) => (v.mode === 'append' && cur.trim() ? `${cur.replace(/\s+$/, '')}\n\n${v.text}` : v.text))
+        else
+          setText((cur) => {
+            const own = cur.trim() && !v.instead?.some((t) => t.trim() === cur.trim())
+            return v.mode === 'append' && own ? `${cur.replace(/\s+$/, '')}\n\n${v.text}` : v.text
+          })
         // After the commit: focusing now fires onFocus -> syncFromDom, which reads the not-yet-updated DOM ('') and wipes the prefill
         setTimeout(() => taRef.current?.focus(), 0)
       }

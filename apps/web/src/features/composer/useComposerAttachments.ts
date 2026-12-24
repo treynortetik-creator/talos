@@ -29,7 +29,7 @@ import {
   useComposerStore,
 } from './composerStore.ts'
 import { dropKept, keepWords } from './fileWords.ts'
-import { COULDNT_SAVE_WORDS, isFileLimitWords, notAddedWords } from './uploadError.ts'
+import { COULDNT_SAVE_WORDS, FOLDER_WORDS, isFilesLine, notAddedWords } from './uploadError.ts'
 import { useNativePick } from './useNativePick.ts'
 
 /** The first text file is message.txt, the next message-2.txt, and so on: the lowest name no chip has. */
@@ -69,6 +69,8 @@ export function useComposerAttachments(o: {
     if (!files) return
     const shrink = photos && !originalPhotos()
     const list = Array.from(files)
+    // The line about an earlier folder is stale once files are added; a folder in this same drop is said right after.
+    if (list.length > 0) setError((e) => (e === FOLDER_WORDS ? null : e))
     // Only what fits is uploaded; the rest is said, in numbers, before anything goes up. The count and the chips are made with
     // no await between them, so another attach can not take the same slots.
     const room = Math.max(0, MAX_MESSAGE_ATTACHMENTS - slotsTaken())
@@ -77,9 +79,9 @@ export function useComposerAttachments(o: {
     if (leftOut > 0) useComposerStore.getState().setNotice(threadId, notAddedWords(leftOut))
     await uploadChips(client, threadId, list.slice(0, room), shrink)
   }
-  // The line about how many files fit is about this thread's files: it does not go along to the next thread.
+  // The line about a folder or how many files fit is about this thread's files: it does not go along to the next thread.
   // biome-ignore lint/correctness/useExhaustiveDependencies: threadId is the trigger; setError is a state setter
-  useEffect(() => () => setError((e) => (e !== null && isFileLimitWords(e) ? null : e)), [threadId])
+  useEffect(() => () => setError((e) => (e !== null && isFilesLine(e) ? null : e)), [threadId])
   const boxValue = () => taRef.current?.value ?? ''
   // A paste over the cap: the text goes up as a .txt attachment, the box keeps it until that has arrived and its words are kept.
   const sendAsFile = async () => {
@@ -127,7 +129,7 @@ export function useComposerAttachments(o: {
    */
   const removeFileChip = (c: Chip) => {
     removeChip(threadId, c.key)
-    setError((e) => (e !== null && isFileLimitWords(e) ? null : e)) // a line about how many files fit is stale once one goes
+    setError((e) => (e !== null && isFilesLine(e) ? null : e)) // a line about how many files fit is stale once one goes
     if (!c.kept || c.fromText === undefined || threadNow.current !== threadId) return
     const words = c.fromText
     const merged = boxValue().trim() ? `${words}\n\n${boxValue()}` : words

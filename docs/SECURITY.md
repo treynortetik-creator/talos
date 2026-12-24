@@ -1042,8 +1042,8 @@ whatever scopes the app has: revoke it in Slack's app settings if it may have le
   included) and deliver it late: up to 12 hours after the phone signed it, on the Mac's clock, and never past the card's own
   deadline. It cannot make, change or double-run one: the tap is signed by the phone, bound to the card's fingerprint,
   and a card is decided only once.
-- **Unsent messages kept on the phone after a session simply expires.** When a session runs out of time (idle for 14
-  days, or past its 30-day limit), the app keeps the messages you had sent but that nothing had
+- **Unsent messages kept on the phone after a session simply expires.** When a session runs out of time (unused for 90
+  days), the app keeps the messages you had sent but that nothing had
   delivered yet, and sends them after you sign in again. They are stored as they are in the app's browser storage on
   that device: the signed message text and any attached files, **not encrypted by Talos**, readable by anything that can read
   that storage (someone with the unlocked phone or its backup). They are removed by a revoke, any sign-out, sign-out
@@ -1103,7 +1103,7 @@ whatever scopes the app has: revoke it in Slack's app settings if it may have le
 ## Relay authentication, as built (`apps/relay/src/auth`)
 
 - **Sessions.** Cookie `__Host-talos_s` (`Secure; HttpOnly; SameSite=Strict; Path=/`), 32 random bytes, only the SHA-256
-  is stored. 30-day sliding expiry with a 14-day idle cap; signing in or registering a passkey replaces the session that
+  is stored. A sign-in ends after 90 days unused, and each use moves that end forward (`SESSION_TTL_DAYS` and `SESSION_IDLE_DAYS`, both 90 by default); signing in or registering a passkey replaces the session that
   came with the request. Revoking a device deletes its sessions.
   Idle expiry does not reach an iPhone grant by itself: the phone learns of it at its next open, and until then the relay
   keeps sealing notification text for it and `POST /api/native/act` (no session needed, it checks the grant) keeps taking

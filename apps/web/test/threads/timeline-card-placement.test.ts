@@ -1,7 +1,7 @@
 // A decided or expired card sits where it happened, not pinned under everything; a card still waiting stays last.
 import type { CardT, MessageT } from '@talos-app/protocol'
 import { describe, expect, it } from 'vitest'
-import { orderTimelineRows, rewoundMessages } from '../../src/features/threads/Timeline.tsx'
+import { orderTimelineRows, rewoundMessages } from '../../src/features/threads/timelineRows.ts'
 
 const at = (min: number) => new Date(Date.UTC(2026, 9, 31, 12, min)).toISOString()
 const msg = (seq: number, min: number): MessageT => ({

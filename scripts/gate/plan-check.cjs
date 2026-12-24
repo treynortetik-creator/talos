@@ -156,7 +156,11 @@ const namers = (f) => {
   const name = f.slice(f.lastIndexOf('/') + 1)
   const a = new RegExp(`(^|[^A-Za-z0-9_.-])${esc(f)}($|[^A-Za-z0-9_-])`, 'm')
   const b = new RegExp(`['"\`/]${esc(name)}['"\`]`)
-  return pool.filter((t) => a.test(text(t)) || b.test(text(t)))
+  // both patterns hold the file name as it is, so a text without it matches neither: a plain search first, far quicker than either
+  return pool.filter((t) => {
+    const s = text(t)
+    return s.includes(name) && ((s.includes(f) && a.test(s)) || b.test(s))
+  })
 }
 const folderListers = (f) => {
   const out = []

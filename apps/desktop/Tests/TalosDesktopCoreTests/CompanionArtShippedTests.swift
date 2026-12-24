@@ -55,11 +55,6 @@ struct CompanionArtShippedTests {
     try FileManager.default.contentsOfDirectory(atPath: root.path + "/" + folder).filter { $0.hasSuffix(".png") }.map { folder + $0 }
   }
 
-  static func manifest(_ folder: String) throws -> [String: Any] {
-    let data = try #require(FileManager.default.contents(atPath: root.path + "/" + folder + "companion.json"))
-    return try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
-  }
-
   @Test func everyPictureInTheArtFoldersIsCopiedIntoTheApp() throws {
     let list = Set(try Self.copyList())
     for folder in Self.folders {

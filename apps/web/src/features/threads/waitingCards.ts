@@ -2,6 +2,7 @@
 import type { CardT } from '@talos-app/protocol'
 import { useMemo } from 'react'
 import { needsOwnerNow } from '../cards/logic.ts'
+import { scrolledSinceClick } from './ownerScroll.ts'
 
 type RowIds = { card?: { id: string }; message?: { card_id?: string | undefined } }
 
@@ -32,12 +33,19 @@ export function answeredCards(before: string, now: string): { gone: string[]; ne
 
 const rowOf = (id: string) => document.getElementById(`card-${id}`)
 
+/** Whether one of these cards was answered on this screen, not on another device. */
+const answeredHere = (gone: string[]): boolean => gone.some((id) => rowOf(id)?.dataset.answering)
+
+/** The last waiting card was answered on this screen, and the owner has not scrolled since the tap. */
+export const answeredLast = (gone: string[], next: string | undefined): boolean =>
+  !next && !scrolledSinceClick() && answeredHere(gone)
+
 /**
  * After an answer given on this screen: scrolls `box` so that the next waiting card is whole in view, or its top when it is taller than
  * the view. Undefined: there is none to show.
  */
 export function showNext(box: HTMLElement, gone: string[], next: string | undefined): 'whole' | 'top' | undefined {
-  const card = next && gone.some((id) => rowOf(id)?.dataset.answering) ? rowOf(next) : null
+  const card = next && answeredHere(gone) ? rowOf(next) : null
   if (!card) return
   const view = box.getBoundingClientRect()
   const r = card.getBoundingClientRect()

@@ -39,7 +39,10 @@ case "$1 $2" in
       -e "s/@AFTER@/$(date -u +%Y-%m-%dT%H:%M:%SZ)/g" "$S/runs.json" ;;
   "run cancel") touch "$S/cancelled" ;;
   "workflow run") touch "$S/dispatched" ;;
-  "api --paginate") echo "$n statuses read" >> "$S/gh.log"; cat "$S/statuses.tsv" ;;
+  "api --paginate")
+    case "$3" in */commits/"$(cat "$S/older" 2>/dev/null)"/*) cat "$S/older.tsv"; exit ;; esac
+    echo "$n statuses read" >> "$S/gh.log"; cat "$S/statuses.tsv" ;;
+  "api repos/"*/actions/runs/4242) cat "$S/older-run" ;;
   "release view") [ -f "$S/release.json" ] && cat "$S/release.json" || exit 1 ;;
   "release edit") sed -i '' 's/"isPrerelease":true/"isPrerelease":false/' "$S/release.json" ;;
   *) echo "gh stub: unexpected $*" >&2; exit 2 ;;
@@ -193,6 +196,8 @@ export interface WorldOpts {
   /** a handoff branch this checkout once fetched (so it has the tracking ref) that origin has since deleted */
   staleHandoff?: boolean
   /** the tree has apps/nyx */
+  /** a commit before the release sha, whose jobs RELEASE_CUT_CARRY may name (its sha is in the state file `older`) */
+  older?: boolean
   nyxTree?: boolean
   /** the required jobs `ci-local.sh --print-jobs` answers */
   jobs?: string[]
@@ -237,7 +242,13 @@ export function makeWorld(opts: WorldOpts = {}) {
   if (opts.privateKitFile) put(join(rel, 'kit/SOURCE'), 'private\n')
   if (opts.nyxTree) put(join(rel, 'apps/nyx/package.json'), '{}\n')
   mkdirSync(join(rel, 'scripts'), { recursive: true })
-  for (const f of ['release-cut.sh', 'leftover-check.sh', 'check-no-personal.sh', 'denylist.generic.txt'])
+  for (const f of [
+    'release-cut.sh',
+    'release-carry.sh',
+    'leftover-check.sh',
+    'check-no-personal.sh',
+    'denylist.generic.txt',
+  ])
     copyFileSync(join(ROOT, 'scripts', f), join(rel, 'scripts', f))
   if (opts.exportFails)
     put(
@@ -257,6 +268,10 @@ export function makeWorld(opts: WorldOpts = {}) {
   put(join(rel, 'apps/desktop/scripts/release-publish.sh'), RELEASE_PUBLISH, 0o755)
   sh(rel, 'git', ['add', '-A'])
   sh(rel, 'git', ['commit', '-qm', 'Version 1.2.3'])
+  if (opts.older) {
+    put(join(state, 'older'), sh(rel, 'git', ['rev-parse', 'HEAD']))
+    sh(rel, 'git', ['commit', '-q', '--allow-empty', '-m', 'A repaired test'])
+  }
   sh(rel, 'git', ['remote', 'add', 'origin', origin])
   sh(rel, 'git', ['push', '-q', 'origin', 'main'])
   if (opts.leftover || opts.extraLeftover) {

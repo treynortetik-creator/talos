@@ -367,8 +367,8 @@ cannot run is not a pass. In order, stopping at the first that fails:
    untracked files included. A file in a Vitest project goes to `vitest related`, which runs the tests that import it. A bridge
    source file runs the bridge test files that import it by name; a changed bridge test file runs itself. A change to
    `packages/protocol` or `packages/testkit` runs the whole bridge suite. A shell or Python script runs the tests that name it, and any file under `kit/`, or a script anywhere, also runs the tests
-   that list its folder: they scan `kit/` or `kit/scripts` with a glob, git ls-tree and the like (kit-tests, kit-pipefail,
-   kit-source). Those are found by grep, so a new folder-scanning test is picked up without a list to keep. A folder counts
+   that list its folder: they scan `kit/` or `kit/scripts` with a glob, git ls-tree and the like (kit-tests).
+   Those are found by grep, so a new folder-scanning test is picked up without a list to keep. A folder counts
    when it is two or more levels deep (the file's own, or one above it); of the top-level folders only `kit`, which its tests
    read whole. Never `apps` or `scripts`, which tests name only to build paths. `--plan` prints on stderr which test was picked
    for which folder.
@@ -989,12 +989,11 @@ It stops at its first red step; the steps after it are NOT RUN lines in its log.
 
 The browser job talks to localhost only. A proxy put in front of it on the CI Mac (web protection software) once failed
 `page.goto` with `ERR_UNEXPECTED_PROXY_AUTH`. Under ci-local (`CI_FLAKE_FILE` set) every Playwright config starts Chromium with
-`--no-proxy-server`; a spec that sets its own `launchOptions` replaces the project's whole, so it must carry the flag too (a test
-checks every one). After the browser download (which may need a proxy), `ci_browser_env` clears `http_proxy`, `https_proxy` and
+`--no-proxy-server`; a spec that sets its own `launchOptions` replaces the project's whole, so it must carry the flag
+too. After the browser download (which may need a proxy), `ci_browser_env` clears `http_proxy`, `https_proxy` and
 `all_proxy` (both cases) and sets `NO_PROXY=localhost,127.0.0.1`: that reaches Node and the tools that read those variables. The
 browsers on macOS read the system proxy settings, not these variables. WebKit takes no Chromium flag, so nothing here covers it:
-a proxy set in System Settings still reaches WebKit. A run by hand changes nothing. Checked in
-`scripts/ci-flake-reporters.test.ts` and `scripts/ci-local-runner*.test.ts`.
+a proxy set in System Settings still reaches WebKit. A run by hand changes nothing.
 
 ## A test that failed once
 

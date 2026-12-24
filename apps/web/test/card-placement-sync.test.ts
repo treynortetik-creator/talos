@@ -4,7 +4,7 @@
 import { type CardT, type MessageT, newId } from '@talos-app/protocol'
 import { buildCard, FakeRelay, mkFrame, waitFor } from '@talos-app/testkit'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { orderTimelineRows } from '../src/features/threads/Timeline.tsx'
+import { orderTimelineRows } from '../src/features/threads/timelineRows.ts'
 import { createSocketClient, type SocketClient } from '../src/lib/socketClient.ts'
 import { createMemoryStorage } from '../src/lib/storage.ts'
 

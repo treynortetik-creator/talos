@@ -75,6 +75,42 @@ public enum MainSdkLive {
     return b
   }
 
+  /// The mode the running SDK Main works in, and whether a card in the chat set it (the bridge switches the running agent, without a
+  /// restart, and `desktop.json` keeps the old one).
+  public struct Mode: Equatable, Sendable {
+    public var mode: PermissionMode
+    public var fromChat: Bool
+    public init(mode: PermissionMode, fromChat: Bool) {
+      self.mode = mode
+      self.fromChat = fromChat
+    }
+  }
+
+  /// Where the bridge remembers the mode a card in the chat set (apps/bridge/src/supervisor/main-permission-state.ts).
+  public static let fromChatFile = "sdk-host-requests/.main-permission-state"
+
+  /// What Claude itself reports (`workers/_main/live.json`), else, before its first turn, the flag its process was started with. nil: no SDK
+  /// Main past its start-up, or a mode that is not one of the three.
+  public static func mode(talosHome: String, args: ((Int32) -> [String]?)? = nil) -> Mode? {
+    let data = FileManager.default.contents(atPath: talosHome + "/" + file)
+    // before `epoch` the file names the bridge that claims the launch, not Main
+    guard let root = object(data), let epoch = root["epoch"] as? String, !epoch.isEmpty, let pid = pid(data),
+      let argv = args.map({ $0(pid) }) ?? ProcessInspect.procArgs(pid)?.argv
+    else { return nil }
+    // the allow flag only makes Bypass possible: the mode flag beside it says what runs
+    let started = PermissionModeSetting.read(argv.dropFirst().filter { $0 != PermissionModeSetting.allowFlag })
+    let record = object(FileManager.default.contents(atPath: talosHome + "/workers/_main/live.json"))
+    let reported = number(record?["child"]) == Double(pid) ? record?["reportedMode"] as? String : nil
+    guard case .mode(let m) = reported.map({ PermissionModeSetting.read([PermissionModeSetting.modeFlag, $0]) }) ?? started else { return nil }
+    // the bridge remembers the card's choice for this conversation, and starts the agent with it again (its flag then says the same)
+    let chat = object(FileManager.default.contents(atPath: talosHome + "/" + fromChatFile))
+    let same = (chat?["mode"] as? String).map { PermissionModeSetting.read([PermissionModeSetting.modeFlag, $0]) == .mode(m) } ?? false
+    guard same, let session = root["session"] as? String else { return Mode(mode: m, fromChat: false) }
+    return Mode(mode: m, fromChat: chat?["session"] as? String == session)
+  }
+
+  private static func object(_ data: Data?) -> [String: Any]? { data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any] }
+
   /// The pid the file names (the SDK Main's child); nil when unreadable.
   public static func pid(_ data: Data?) -> Int32? {
     guard let data, let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let n = number(root["pid"]),

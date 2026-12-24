@@ -74,24 +74,9 @@ struct LaunchEditTests {
 
 // MARK: host and the file's tolerance
 
-@Suite("Host choice and a tolerant file")
-struct HostChoiceTests {
-
-}
-
 // MARK: start_at_login
 
-@Suite("start_at_login is gone, both ways")
-struct StartAtLoginTests {
-
-}
-
 // MARK: threads (U5)
-
-@Suite("Thread picker")
-struct ThreadChoicesTests {
-
-}
 
 // MARK: pre-setup (U8)
 
@@ -225,42 +210,9 @@ struct QuitDriverTests {
 
 // MARK: Permissions row for notifications (M3, S1)
 
-@Suite("Notifications permission row")
-struct NotificationsRowTests {
-  private func row(_ p: NotifyPermission?) -> PermissionsModel.Row {
-    PermissionsModel.rows { $0 == .notifications ? PermissionsModel.state(forNotifications: p) : .granted }
-      .first { $0.kind == .notifications }!
-  }
-
-}
-
 // MARK: first run (U6, U7)
 
-@Suite("First run")
-struct FirstRunHomesTests {
-
-}
-
 // MARK: names and wording (M22 to M30, O6, M25)
-
-@Suite("Names and wording")
-struct WordingTests {
-
-}
-
-@Suite("When a setting applies")
-struct AppliesTests {
-
-}
-
-@Suite("Agent folder check and General")
-struct FolderAndAboutTests {
-
-}
-
-@Suite("Notifications policy after loginExpires")
-struct NoLoginExpiresTests {
-}
 
 // MARK: review of #139
 

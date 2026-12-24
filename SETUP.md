@@ -60,7 +60,7 @@ Install what is missing. `./install.sh --dry-run` (step 3) checks most of these 
 | Needed                   | Version                                                            | Install                                                                                                                                 | Check                 |
 | ------------------------ | ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- | --------------------- |
 | Homebrew                 | any                                                                | [YOU] https://brew.sh (its installer asks for your password)                                                                            | `brew --version`      |
-| Xcode command line tools | any                                                                | [YOU] `xcode-select --install`, then accept the dialog (15 to 40 minutes, looks frozen, do not cancel)                                  | `xcode-select -p`     |
+| Xcode command line tools | Swift 6.2 or newer; on macOS 15, update macOS first                | [YOU] `xcode-select --install`, then accept the dialog (5 to 40 minutes, may look stuck, do not cancel)                                 | `xcode-select -p`     |
 | python3                  | 3.9 or newer (3.10+ only for the optional search and voice extras) | comes with the tools above                                                                                                              | `python3 --version`   |
 | git                      | any                                                                | comes with the tools above                                                                                                              | `git --version`       |
 | Node                     | 24                                                                 | https://nodejs.org or a version manager                                                                                                 | `node -v`             |
@@ -102,9 +102,9 @@ Replace `you` with your GitHub user name. Every later command runs from this fol
 
 ## 3. Install the agent and the Mac app
 
-Only want the Mac app, with no terminal? Download the `.dmg` from the
+Only want the Mac app, with no terminal? You need a paid Claude plan. Download the `.dmg` from the
 [latest release](https://github.com/treynortetik-creator/talos/releases/latest), open it, drag Talos onto Applications and open it
-from there; the app then sets up the agent itself. This guide goes on with the installer.
+from there; the app then sets up the agent itself, on this Mac only until you add a server. This guide goes on with the installer.
 
 This is the root `./install.sh`. It checks prerequisites, installs this clone's dependencies, builds the agent folder
 `~/talos-agent` from the kit, makes the first git commit there, registers the `talos-app` server for it, writes
@@ -167,7 +167,8 @@ at each start, and every later build needs `TALOS_SIGN_ID=-` too. `--no-app` nee
 
 ## 4. [YOU] The relay on Railway
 
-The relay is a small always-on server that connects your phone to your Mac. The click-by-click walkthrough is in
+The relay is a small always-on server that connects your phone to your Mac. Railway's Hobby plan costs $5 a month. The free
+trial ends after 30 days or $5 of use, and then the relay stops. The click-by-click walkthrough is in
 [`docs/SETUP.md`](docs/SETUP.md), "Step 2. Create the relay on Railway"; the variable list is in `.env.example`. In short:
 
 1. [YOU] In Railway: New Project, Deploy from GitHub repo, pick your fork. Then, in the service's Settings, set the Dockerfile

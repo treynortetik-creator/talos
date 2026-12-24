@@ -11,6 +11,24 @@ import type { EmptyKind } from './logic.ts'
 import { Ticks } from './shared.tsx'
 import { refreshSchedules } from './sync.ts'
 
+/** What the empty page offers, and the message a tap writes in the box. Nothing is set up until the owner sends it. */
+const EXAMPLES = [
+  { title: "What's on today", when: 'Every morning at 7', text: "Every morning at 7, tell me what's on today." },
+  {
+    title: 'What got done this week',
+    when: 'Fridays at 4',
+    text: 'Every Friday at 4 in the afternoon, tell me what got done this week.',
+  },
+  {
+    title: 'Remind me to pay rent',
+    when: 'The 1st of each month',
+    text: 'On the 1st of each month, remind me to pay rent.',
+  },
+]
+const SOMETHING_ELSE = 'Set up a scheduled job: '
+/** Tapping one after another leaves only the last in the box. */
+export const EXAMPLE_TEXTS: readonly string[] = [...EXAMPLES.map((x) => x.text), SOMETHING_ELSE]
+
 export function EmptyState({
   kind,
   agent,
@@ -20,7 +38,8 @@ export function EmptyState({
   kind: Exclude<EmptyKind, null>
   agent: string
   snapshot: ScheduleSnapshotT | null
-  onTell: () => void
+  /** Opens the message box with this text in it; the owner sends it. */
+  onTell: (text: string) => void
 }) {
   const client = useTalosClient()
   const host = useHost()
@@ -85,8 +104,28 @@ export function EmptyState({
       )
       break
     case 'no_jobs':
-      title = fill(COPY.empty, { agent })
-      action = <Button onClick={onTell}>Tell {agent}</Button>
+      title = COPY.empty
+      body = (
+        <ul className="m-0 w-full list-none divide-y divide-line overflow-hidden rounded-card border border-line bg-surface p-0 text-left">
+          {EXAMPLES.map((x) => (
+            <li key={x.title}>
+              <button
+                type="button"
+                onClick={() => onTell(x.text)}
+                className="flex min-h-11 w-full flex-col px-4 py-2 text-left transition-colors duration-[var(--dur-1)] ease-talos hover:bg-surface-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+              >
+                <span className="font-medium">{x.title}</span>
+                <span className="text-sm text-text-2">{x.when}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )
+      action = (
+        <Button variant="ghost" onClick={() => onTell(SOMETHING_ELSE)}>
+          Something else
+        </Button>
+      )
       break
     case 'unreadable': {
       mascot = 'worried'

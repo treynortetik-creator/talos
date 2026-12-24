@@ -16,3 +16,9 @@ public enum LocalChatBanner {
 
   public static func press(open: (Ask) -> Void) { open(.joinSheet) }
 }
+
+/// The strip above the same window while Claude is signed out: a message sent now gets no answer, and the button is the way out of that.
+public enum LocalChatSignIn {
+  public static let message = "Claude is signed out, so your agent can't answer."
+  public static let buttonTitle = MacWords.signInToClaude
+}

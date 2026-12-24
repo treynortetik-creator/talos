@@ -476,15 +476,3 @@ struct MainRestartCheckResignTests {
   }
 
 }
-
-@Suite("Keychain key state across signers")
-struct KeychainKeyStateTests {
-  private let key = Data(repeating: 7, count: 32)
-  private func state(_ answers: [String: (Data?, OSStatus)], signer: String? = "sig1", locked: Bool = false) -> KeyState {
-    SignerScopedItem(
-      service: "test.service", account: "acct", signer: signer, reader: { answers[$0.account] ?? (nil, errSecItemNotFound) },
-      locked: { locked }
-    ).state()
-  }
-
-}

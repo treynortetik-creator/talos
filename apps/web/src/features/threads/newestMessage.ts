@@ -1,7 +1,7 @@
 // The newest message of a thread by the order its own view draws, so a list row and the bottom of the thread agree (#1749).
 import type { MessageT } from '@talos-app/protocol'
 import { placeSeqOf } from '../../lib/historyPlace.ts'
-import { orderTimelineRows } from './Timeline.tsx'
+import { orderTimelineRows } from './timelineRows.ts'
 
 export { newestSeq } from './readSeq.ts'
 

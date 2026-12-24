@@ -13,6 +13,7 @@ import {
   ThreadId,
 } from '@talos-app/protocol'
 import { type Clock, realClock } from '../clock.ts'
+import { keepLocalLine, noServer, SIGN_IN_HERE_LINE } from '../local-lines.ts'
 import { postSystemFrame, systemRowFrame } from '../system-post.ts'
 import { processEnv } from './launch-env.ts'
 import { SUPERVISOR_FILES } from './lock.ts'
@@ -23,7 +24,8 @@ import { type LimitKind, usageLimitWords } from './usage-limit.ts'
 /** What Main's supervisor reports, for the owner. */
 export type MainEvent =
   /** `stopped`: the line says Main is stopped and could not start (a refused launch), so it is a could_not_start notice, retried until it goes out. */
-  | { kind: 'sdk_line'; text: string; stopped?: true }
+  /** `signIn`: signing in to Claude is what helps, so the chat on this Mac says so in its own words when no server is joined (local-lines.ts). */
+  | { kind: 'sdk_line'; text: string; stopped?: true; signIn?: true }
   /** `unattended`: Main restarted after a crash and now waits for the owner (nobody may be at this computer). */
   | { kind: 'needs_you'; needs: MainNeedsYou; unattended?: boolean }
   /** Main is running again after a crash; `resumed`: it resumed the conversation (not a new one). */
@@ -264,16 +266,23 @@ export function ownerTeller(o: {
   audit: (e: string, f?: Record<string, string>) => void
   /** Time (default the real clock): the HH:MM in a line, the notice rate limit and the retries. */
   clock?: Clock
-  /** Posts the phone line's frame (default: signed in this process with the bridge key, system-post.ts). */
+  /** Posts the phone line's frame (default: signed in this process with the bridge key, system-post.ts; with no server, kept for the local chat). */
   postFrame?: (frame: ReturnType<typeof systemRowFrame>) => Promise<unknown>
   /** Whether Main runs now (default: the supervisor status file says phase running). */
   mainRunning?: () => boolean
 }): (e: MainEvent) => void {
   const clock = o.clock ?? realClock
+  const env = () => ({ ...processEnv(), TALOS_APP_HOME: o.home })
   const outbox = noticeOutbox<ReturnType<typeof systemRowFrame>>({
     clock,
     // a system row, signed with the bridge key in this process: never through a command an agent could run too
-    post: o.postFrame ?? ((frame) => postSystemFrame({ ...processEnv(), TALOS_APP_HOME: o.home }, frame)),
+    post:
+      o.postFrame ??
+      (async (frame) => {
+        // one or the other, never both: a server joined later shows no line twice
+        if (noServer(env())) keepLocalLine(env(), frame.message)
+        else await postSystemFrame(env(), frame)
+      }),
     mainRunning: o.mainRunning ?? (() => statusSaysRunning(o.home)),
     audit: o.audit,
   })
@@ -292,8 +301,9 @@ export function ownerTeller(o: {
     if (n.phone) {
       const thread = phoneThread(app)
       try {
-        const frame = systemRowFrame(thread, n.phone, nowMs)
-        outbox.send({ bound: STOP_NOTICES.has(n.notice) ? 'stop' : 'info', thread, text: n.phone, frame })
+        const text = e.kind === 'sdk_line' && e.signIn && noServer(env()) ? SIGN_IN_HERE_LINE : n.phone
+        const frame = systemRowFrame(thread, text, nowMs)
+        outbox.send({ bound: STOP_NOTICES.has(n.notice) ? 'stop' : 'info', thread, text, frame })
       } catch (err) {
         o.audit('post', { ok: '0', error: (err as Error).message })
       }

@@ -305,16 +305,6 @@ struct SubThreadFolderMakeTests {
 
 }
 
-@Suite("Sub-threads: workers.json flag")
-struct SubThreadsFlagTests {
-  func file(_ extra: String) -> Data {
-    Data("""
-    {"v":1,"supervisor":{"pid":1,"heartbeat_at":"2026-11-01T00:00:00Z","workers_supported":true,"main_pane_pid":2\(extra)},"threads":{}}
-    """.utf8)
-  }
-
-}
-
 @Suite("Sub-threads: workers.json own-folder flag")
 struct SubThreadsOwnFolderFlagTests {
   func file(_ extra: String) -> Data {

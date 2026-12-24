@@ -83,9 +83,29 @@ public enum OnboardingMarker {
     FileManager.default.createFile(atPath: p, contents: Data())
   }
 
+  /// How much the agent asks, as chosen on Welcome: kept beside the marker from the press of Get started, because `desktop.json` gets it
+  /// only once the folder is ready and a quit before that must not turn "Ask me" back into Auto.
+  public static func permissionModePath(home: String) -> String { AutoSetup.appFolder(home: home) + "/setup-permission-mode" }
+
+  /// The choice of a setup that was cut short; nil when no setup is going on or nothing was chosen. A file that cannot be read or says
+  /// something else counts as the strictest choice, never as Auto.
+  public static func permissionMode(home: String) -> PermissionMode? {
+    let p = permissionModePath(home: home)
+    guard isPending(home: home), FileManager.default.fileExists(atPath: p) else { return nil }
+    return (try? String(contentsOfFile: p, encoding: .utf8)).flatMap(PermissionMode.init(rawValue:)) ?? .ask
+  }
+
+  public static func setPermissionMode(_ mode: PermissionMode, home: String) {
+    let p = permissionModePath(home: home)
+    try? FileManager.default.createDirectory(atPath: (p as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+    try? FileManager.default.removeItem(atPath: p)  // first: a write that fails must not leave an older, looser choice behind
+    try? mode.rawValue.write(toFile: p, atomically: true, encoding: .utf8)
+  }
+
   public static func clear(home: String) {
     try? FileManager.default.removeItem(atPath: path(home: home))
     try? FileManager.default.removeItem(atPath: localOnlyPath(home: home))
+    try? FileManager.default.removeItem(atPath: permissionModePath(home: home))
   }
 }
 

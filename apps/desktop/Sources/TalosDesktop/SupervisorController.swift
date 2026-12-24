@@ -693,9 +693,10 @@ final class SupervisorController: ObservableObject {
   }
 
   /// The helper's `launchctl` goes through the helper host's `run`, which a test replaces (never the real launchctl from a test).
-  private func restartSdk() {
+  /// `asked`: the person already said to restart a busy agent.
+  func restartSdk(asked: Bool = false) {
     guard sdkMainRunningNow else { return notice = SupervisorNotice.sdkRestartNothing }
-    if MainSdkLive.busy(sdkLiveData), !confirmSdkRestart(RestartAgentMenu.busyTitle, RestartAgentMenu.busyWarning) { return }
+    if !asked, MainSdkLive.busy(sdkLiveData), !confirmSdkRestart(RestartAgentMenu.busyTitle, RestartAgentMenu.busyWarning) { return }
     // what an earlier restart said is over: this one speaks for itself
     if notice == SupervisorNotice.sdkRestartFailed || notice == SupervisorNotice.sdkRestartNotBack { notice = "" }
     let run = SuperviseAgentHost.shared.run

@@ -296,13 +296,13 @@ describe('CardView: pending card', () => {
     [
       'offline',
       (e: typeof import('../../src/lib/client.ts')) => new e.NotSentError('internal', "You're offline."),
-      /^You're offline\. Nothing was sent\.$/,
+      /^“Send” didn't get through\. Press it again\.$/,
     ],
     [
       'device not confirmed',
       (e: typeof import('../../src/lib/client.ts')) =>
         new e.NotSentError('device_not_pinned', 'Waiting for your Mac to confirm this device.'),
-      /^Waiting for your Mac to confirm this device\. Nothing was sent\.$/,
+      /^“Send” didn't get through\. Press it again\.$/,
     ],
   ] as const)('an approval with %s says so, and the card stays as it was', async (_name, make, copy) => {
     const card = makeCard()
@@ -321,20 +321,26 @@ describe('CardView: pending card', () => {
 })
 
 describe('CardView: reconnect', () => {
-  it('drops the "nothing was sent" warning once the connection is back, keeping the buttons to try again', async () => {
+  it('says a press did not get through until it is pressed again, and never sends it by itself (#2494)', async () => {
     const card = makeCard()
     const client = setup({ cards: [card] })
-    const errors = await import('../../src/lib/client.ts')
+    const { NotSentError } = await import('../../src/lib/client.ts')
+    const resolve = vi.fn(async () => {
+      if (client.store.getState().connection !== 'online') throw new NotSentError('internal', "You're offline.")
+    })
+    client.resolveCard = resolve
     client.setConnection('offline')
-    client.resolveCard = async () => {
-      throw new errors.NotSentError('internal', "You're offline.")
-    }
-    renderWith(view(card), client)
-    await userEvent.click(armed(screen.getByRole('button', { name: 'Send' })))
-    expect((await screen.findByRole('alert')).textContent).toMatch(/You're offline\. Nothing was sent\./)
+    const { unmount } = renderWith(view(card), client)
+    await userEvent.click(armed(screen.getByRole('button', { name: 'Kill draft' })))
+    expect((await screen.findByRole('alert')).textContent).toBe("You're offline. “Kill draft” didn't get through.")
     act(() => client.setConnection('online'))
+    unmount() // another thread and back
+    renderWith(view(card), client)
+    expect(screen.getByRole('alert').textContent).toBe("“Kill draft” didn't get through. Press it again.")
+    expect(resolve).toHaveBeenCalledTimes(1)
+    await userEvent.click(armed(screen.getByRole('button', { name: 'Kill draft' })))
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
-    expect(screen.getByRole('button', { name: 'Send' })).toBeTruthy()
+    expect(resolve).toHaveBeenCalledTimes(2)
   })
 })
 

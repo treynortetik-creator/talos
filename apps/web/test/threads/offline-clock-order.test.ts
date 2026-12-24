@@ -1,7 +1,7 @@
 // Issue 920: two owner messages queued offline keep the order Send was pressed, even if the clock moved back between.
 import type { MessageT } from '@talos-app/protocol'
 import { describe, expect, it } from 'vitest'
-import { orderTimelineRows } from '../../src/features/threads/Timeline.tsx'
+import { orderTimelineRows } from '../../src/features/threads/timelineRows.ts'
 
 const iso = (h: number, min = 0) => new Date(Date.UTC(2026, 11, 13, h, min)).toISOString()
 const queued = (id: string, h: number, min: number): MessageT => ({

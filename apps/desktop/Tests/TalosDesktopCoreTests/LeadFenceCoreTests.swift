@@ -797,14 +797,3 @@ struct LaunchChangeTests {
 }
 
 // MARK: workers.json
-
-@Suite("Lead fence: workers.json")
-struct LaunchedEntryTests {
-  func entry(_ extra: String) -> WorkersFile.Entry? {
-    let json = """
-      {"v":1,"supervisor":{"pid":1,"heartbeat_at":"2026-11-01T00:00:00.000Z"},"threads":{"trip":{"state":"live","tmux":"t-trip","cwd":"/home/example/trip"\(extra)}}}
-      """
-    return WorkersFile.decode(Data(json.utf8))?.threads["trip"]
-  }
-
-}

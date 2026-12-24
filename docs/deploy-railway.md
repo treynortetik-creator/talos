@@ -98,8 +98,9 @@ Railway side.
   `talos-app init` on the Mac, set `BRIDGE_PUBKEY`, redeploy, run `talos-app enroll`, add the phone.
 - **Update order.** Deploy the relay before updating the Mac. A new Mac behind an old relay refuses the old app's unsigned `media.fetch`, and the old relay turns each refusal into a row in the default thread.
 - **Rollback.** Redeploy the previous build in Railway. The database only gains columns, so older code mostly still runs. One exception: inbox and webhook events are stored sealed from the release that encrypts them (`hooks_events.event_enc`). Rolling back to the release just before that one is safe, because it already reads sealed rows. Rolling back to a build older than that cannot read them: the inbox fails to load and webhook delivery stops until you redeploy a newer build.
-- **Cost.** Roughly $1.50 to $3.25 a month of usage for the relay (memory, a little CPU, up to 5 GB of volume). The Hobby
-  plan's included credit is shared with your other projects, so check the usage page.
+- **Cost.** Railway's Hobby plan costs $5 a month and includes $5 of usage. The relay uses roughly $1.50 to $3.25 of it (memory,
+  a little CPU, up to 5 GB of volume); your other projects share the rest, so check the usage page. The free trial ends after 30
+  days or $5 of use, and then the relay stops. The free plan puts it to sleep, so the phone loses the Mac.
 - **Building the image yourself.** From the repository root: `docker build -f apps/relay/Dockerfile -t talos-relay .`. The
   container runs as a non-root user, listens on `PORT` (default 8080) and expects the volume at `/data`.
 

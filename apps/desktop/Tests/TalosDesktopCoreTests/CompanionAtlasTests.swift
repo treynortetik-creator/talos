@@ -37,12 +37,3 @@ struct CompanionAtlasTests {
   }
 
 }
-
-@Suite("Companion phrases")
-struct CompanionPhraseTests {
-  static let hostile = [
-    "Line\nbreak\r\nand\ttab", "\u{202E}evil\u{202C} name", "a\u{200F}b\u{200B}c", String(repeating: "x", count: 500),
-    "**bold** [link](http://x) `code`", "   ", "", "tab\u{2028}sep\u{2029}x", "\u{0007}bell\u{0000}nul",
-  ]
-
-}

@@ -9,6 +9,7 @@ import { Link } from '../../ui/link.tsx'
 import { FrameOverlay } from '../../ui/SandboxedFrame.tsx'
 import { ScrollRegion } from '../../ui/ScrollRegion.tsx'
 import { PinButton } from '../files/pins.tsx'
+import { FilePasswordPrompt } from './FilePasswordPrompt.tsx'
 import { MediaStatus } from './MediaStatus.tsx'
 import { AUTO_REHYDRATE_MAX_BYTES, fetchTimeoutFor, mediaUrl, pdfViewerUrl, useMediaGate } from './media.ts'
 import { useInView } from './ShareButton.tsx'
@@ -123,6 +124,7 @@ export function PdfPreview({
   const [page, setPage] = useState(1)
   const [zoom, setZoom] = useState(100)
   const [pdf, setPdf] = useState<PDFDocumentProxy | 'failed'>()
+  const [locked, setLocked] = useState<{ wrong: boolean; unlock: (password: string) => void }>()
   const opener = useRef<HTMLButtonElement>(null)
   const pages = useRef<HTMLDivElement>(null)
   const load = standalone || requested || (visible && size <= AUTO_REHYDRATE_MAX_BYTES)
@@ -142,15 +144,28 @@ export function PdfPreview({
       task = undefined
       void loading?.destroy().catch(() => {})
     }
-    const timer = setTimeout(() => {
+    const giveUp = () => {
       setPdf('failed')
       dispose()
-    }, timeoutMs)
+    }
+    let timer = setTimeout(giveUp, timeoutMs)
 
     void import('./pdfDocument.ts')
       .then(async ({ openPdf }) => {
         if (disposed) return
-        task = openPdf(url)
+        task = openPdf(url, (wrong, unlock) => {
+          if (disposed) return
+          clearTimeout(timer) // no time limit while the password is typed
+          setLocked({
+            wrong,
+            unlock: (password) => {
+              setLocked(undefined)
+              if (disposed) return
+              timer = setTimeout(giveUp, timeoutMs)
+              unlock(password)
+            },
+          })
+        })
         const document = await task.promise
         if (!disposed) setPdf(document)
       })
@@ -162,6 +177,7 @@ export function PdfPreview({
     return () => {
       clearTimeout(timer)
       dispose()
+      setLocked(undefined)
     }
   }, [load, timeoutMs, url])
 
@@ -178,6 +194,14 @@ export function PdfPreview({
         full={full}
         fill={fill}
         timeoutMs={timeoutMs}
+      />
+    ) : locked ? (
+      <FilePasswordPrompt
+        incorrect={locked.wrong}
+        onSubmit={(password) => {
+          pages.current?.focus() // the field goes away: the arrow keys turn pages from here
+          locked.unlock(password)
+        }}
       />
     ) : (
       <span role={load ? 'status' : undefined} className={status}>
@@ -268,7 +292,8 @@ export function PdfPreview({
       onKeyDown={expanded ? onPageKey : undefined}
       className="mb-2 w-full max-w-md rounded-card border border-line bg-surface"
     >
-      {!expanded && (
+      {!expanded && locked && preview}
+      {!expanded && !locked && (
         <button
           ref={opener}
           type="button"

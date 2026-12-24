@@ -20,8 +20,8 @@
 #                 only), in each SwiftPM package a changed *.swift file or Package.swift / Package.resolved belongs to, and in
 #                 apps/desktop for a path in scripts/ci-desktop-gate.sh's list, in the fast gate too. Not a Mac, or no swift: REFUSED (land it from a Mac), except --light off a Mac, which skips it
 #   5. suites     the tests the change touches, from the changed paths against the base (see `plan_suites`; more than 500 changed files run the whole suites of the areas they touch, except --light); --full runs every
-#                 Vitest project and the whole bridge suite instead (no browser tests: they are ad-hoc live runs, docs/CI-LOCAL.md)
-# Usage: scripts/gate.sh [--full | --fast | --light] [--base <ref>] [--plan] [--checks-only]
+#                 Vitest project and the whole bridge suite instead (no browser tests: they are ad-hoc live runs, docs/CI-LOCAL.md). All but --checks-only and --light also run the bridge contract suite, whatever changed
+# Usage: scripts/gate.sh [--full | --fast | --direct | --light] [--base <ref>] [--plan] [--checks-only]
 #        scripts/gate.sh --push [--full] [<remote> [<branch>]]   the one way to push: rebase, gate, push, retry a race
 #                 (gate-push.sh); it gates with --fast, or with the full gate when given --full.
 #        scripts/gate.sh --push --approved <full sha> [--full]   push exactly that sha or nothing, never rebased
@@ -39,6 +39,10 @@
 #                 the push. A change on the keep-out list (scripts/gate-fast-keepout.txt) or
 #                 one the import scan cannot follow runs the full gate instead, and says why. A change to only test files
 #                 (*.test.ts, *.test.tsx, *.spec.ts, Swift Tests/) is fast too, wherever they are. Its personal step scans this change only (its files and commit messages, base..HEAD); the full gate, the whole tree
+#   --direct      the day's landings (the owner, 12-23: quick tests on small bundles, full tests overnight): the checks, the Swift build,
+#                 and only the tests that belong to the change: the changed ones, those that import a changed file themselves, and those
+#                 that read it (gate-reads, by name). No whole suite, no contract suite; the night's release run has them. A change to
+#                 the gate itself or the build and test config (scripts/gate-wide-inputs.txt), or to sign-in, keys or permissions (docs/protected-paths.txt), gets --fast's gate instead, and says so
 # It checks the files on disk. Run from the pre-push hook, the hook first makes sure those are the ones being pushed.
 set -uo pipefail
 # GS: where this script and the gate's own machinery live (the folder it was started from), read before the cd below. The tree under
@@ -61,7 +65,7 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_
 
 [ "${1:-}" = --push ] && { shift; exec bash "$GS/gate-push.sh" "$@"; }
 NYX=0
-FULL=0 PLAN=0 CHECKS_ONLY=0 LIGHT=0 BASE="" IN_LOCK=0 COREPACK=0 FAST=0 READERS=0 READ_FILES=()
+FULL=0 PLAN=0 CHECKS_ONLY=0 LIGHT=0 BASE="" IN_LOCK=0 COREPACK=0 FAST=0 DIRECT=0 READERS=0 READ_FILES=()
 ARGS=("$@") # as given: the suites run again under the heavy lock with the same options (see the suites, below)
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -69,6 +73,7 @@ while [ $# -gt 0 ]; do
     --in-heavy-lock) IN_LOCK=1 ;; # internal: this run is the suites only, inside scripts/heavy-lock.sh
     --full) FULL=1 ;;
     --fast) FAST=1 ;;
+    --direct) DIRECT=1 ;;
     --plan) PLAN=1 ;;
     --readers) # the rest are files: print the tests that read them (gate-push.sh's rebase-clean pass), run nothing
       shift
@@ -233,7 +238,7 @@ LISTERS=""
 # that name it, by its path or by its file name in quotes, in the Vitest projects and the bridge. The gate plans them, so a
 # docs-only change that breaks a test pinning that doc is caught at the push. A file no test names plans nothing. A changed test
 # file, and install.sh, are read by name too (a doc test cites the titles of the tests it opens; bc69061a), though they are code.
-READERS_POOL=""
+READERS_POOL="" SCRIPT_TESTS="" BRIDGE_TESTS=""
 # The guards over test files (the ci-requires guard walks apps/bridge/test): they import
 # none of the files they read, so no list of importers finds them. Each says what it reads on a line of its own,
 # `// gate-reads: <pattern>...` (case patterns: * and ? match / too, no [ ]), and a changed or deleted file that matches one
@@ -251,8 +256,11 @@ if [ "$READERS" = 1 ]; then
   reader_pools
   # no test file found at all is a search that failed, never "nobody reads it"
   [ -n "$READERS_POOL" ] || { say "--readers: no test files found: who reads these cannot be told"; exit 2; }
+  scan_readers "${READ_FILES[@]+"${READ_FILES[@]}"}"
+  i=-1
   for f in "${READ_FILES[@]+"${READ_FILES[@]}"}"; do
-    lines_of "$(file_readers "$f"; guards_reading "$f")"
+    i=$((i + 1))
+    lines_of "${R_NAMES[i]-}$(guards_reading "$f")"
     for t in "${_LO_LINES[@]+"${_LO_LINES[@]}"}"; do printf '%s <- %s\n' "$t" "$f"; done
     ! reaches_bridge_suite "$f" || printf 'the whole bridge suite <- %s\n' "$f"
   done
@@ -265,6 +273,16 @@ fi
 # in both; the gate's own tests run every --plan case through both. No node, an empty answer, anything but "ok": refused.
 IFS= read -r -d '' PLAN_CHECK_JS < "$GS/gate/plan-check.cjs" || true
 
+# --direct: planned like the full touched gate, checked by the second count, then cut down (direct_cut, below)
+[ "$FULL$CHECKS_ONLY$LIGHT" = 000 ] || DIRECT=0
+if [ "$DIRECT" = 1 ]; then
+  wide="$(list_at_base scripts/gate-wide-inputs.txt | sed 's/.*/(&)/' | paste -sd'|' -)"
+  prot="$(list_at_base docs/protected-paths.txt | sed 's#/*$##; s/\./\\./g; s#.*#(^&(/|$))#' | paste -sd'|' -)" # sign-in, keys, pairing, permissions
+  [ -n "$wide" ] && [ -n "$prot" ] || refuse "scripts/gate-wide-inputs.txt or docs/protected-paths.txt is missing or empty at the base: what --direct may not judge is not known"
+  hit="$(printf '%s\n' "${CHANGED[@]+"${CHANGED[@]}"}" | LC_ALL=C grep -iE -m1 -e "$wide|$prot|^scripts/(test-groups|live-fence)\.(sh|txt)$")"
+  if [ -n "$hit" ]; then DIRECT=0 FAST=1; say "not the direct gate: $hit is the gate's own, build or test config, or on docs/protected-paths.txt"; fi
+  if [ "${#CHANGED[@]}" -gt "$PLAN_MAX" ]; then DIRECT=0 FAST=1; say "not the direct gate: ${#CHANGED[@]} files changed, more than $PLAN_MAX"; fi
+fi
 # --fast asks; with --full or --checks-only it is not a fast gate (each says what it runs)
 { [ "$FULL" = 1 ] || [ "$CHECKS_ONLY" = 1 ]; } && FAST=0 # (inside the lock, a fast gate stays fast: the suites it chose run there)
 [ "$LIGHT" = 1 ] && [ "$FULL" = 0 ] && [ "$CHECKS_ONLY" = 0 ] && FAST=1 # --light asks for the fast gate's scan of the bridge tests too (below), planned and second-counted with it
@@ -277,8 +295,8 @@ if [ "$FULL" = 1 ]; then
 elif [ "$CHECKS_ONLY" = 1 ]; then
   plan_nyx # all the checks use of a plan: no suite is run, so none is searched for
 elif [ "${#CHANGED[@]}" -gt "$PLAN_MAX" ] && [ "$LIGHT" = 0 ]; then
-  # plan_suites searches every test file once per changed file (35 minutes on about 1,600): a change this large runs the whole suites of
-  # the areas it touches, and only its files outside them are searched. --light keeps its small selection.
+  # a change this large runs the whole suites of the areas it touches, and only its files outside them are searched (the searches, and
+  # the tests they would pick, grow with the change). --light keeps its small selection.
   [ "$FAST" = 0 ] || { FAST=0 FAST_WHY="${#CHANGED[@]} files changed, more than $PLAN_MAX"; }
   UNSEARCHED="is too large to tell which tests it reaches"
   if [ "$GROUPS_OK" = 1 ] && plan_areas; then
@@ -299,6 +317,7 @@ else
   plan_nyx
   plan_check "$ASK_FAST"
   plan_swift # outside the second count: it reads the same CHANGED list and nothing else
+  [ "$DIRECT" = 0 ] || direct_cut
 fi
 if [ "$ASK_FAST" = 1 ] && [ "$LIGHT" = 0 ] && [ "$IN_LOCK" = 0 ]; then
   if [ "$FAST" = 1 ]; then
@@ -363,8 +382,13 @@ if [ "$LIGHT" = 1 ]; then
     [ "$IN_LOCK" = 1 ] || [ "$SWIFT_WHAT_SKIPPED" = 0 ] || say "light gate: Swift skipped, this machine is not a Mac; it is compiled later on a Mac on the sdk tip"
   fi
 fi
+# The bridge contract suite: every gate that runs suites runs it, --fast too, whatever changed (only the release run did, and the
+# 0.1.49 one went red on it). Left out for --checks-only, --light, and a tree whose bridge has no test:contract script (the gate's
+# own tests' made-up repos). Outside the second count: no changed file decides it.
+CONTRACT=0
+if [ "$CHECKS_ONLY$LIGHT$DIRECT" = 000 ] && grep -qs '"test:contract"[[:space:]]*:' apps/bridge/package.json; then CONTRACT=1; fi
 NEED_BUN=0
-{ [ "$BUN_ALL" = 1 ] || [ "${#BUN[@]}" -gt 0 ]; } && NEED_BUN=1
+{ [ "$BUN_ALL" = 1 ] || [ "${#BUN[@]}" -gt 0 ] || [ "$CONTRACT" = 1 ]; } && NEED_BUN=1
 
 # The whole bridge suite on a small machine: about 5 minutes on the fast Macs, 30 or more on 2 cores. Say so, and the way out.
 SMALL=0
@@ -383,6 +407,7 @@ fi
 if [ "$PLAN" = 1 ]; then
   # one step per line; a suite's files follow it, one per line, indented by a tab
   if [ "$ASK_FAST" = 1 ] && [ "$LIGHT" = 0 ]; then if [ "$FAST" = 1 ]; then echo fast; else echo "full-gate: $FAST_WHY"; fi; fi
+  [ "$DIRECT" = 0 ] || echo direct
   echo typecheck
   [ "$NYX" = 0 ] || echo nyx-typecheck
   printf '%s\n' lint notices personal size retries timing
@@ -394,6 +419,7 @@ if [ "$PLAN" = 1 ]; then
   [ "${#SWIFT_PARSE[@]}" = 0 ] || { echo "swift parse (apps/mobile/ios/App)"; printf '\t%s\n' "${SWIFT_PARSE[@]}"; }
   for p in "${SWIFT[@]+"${SWIFT[@]}"}"; do printf 'swift build (%s)\n\tswift build --build-tests\n' "$p"; done
   if [ "$BUN_ALL" = 1 ]; then echo bun-all; elif [ "${#BUN[@]}" -gt 0 ]; then echo bun; printf '\t%s\n' "${BUN[@]}"; fi
+  [ "$CONTRACT" = 0 ] || echo contract
   # why each folder-listing test is there (on stderr: stdout stays the plan)
   [ "${#FOLDER_HITS[@]}" = 0 ] || { echo "folder readers:"; printf '  %s\n' "${FOLDER_HITS[@]}" | LC_ALL=C sort -u; } >&2
   echo "time factor: $TALOS_TEST_TIME_FACTOR (test budgets x$TALOS_TEST_TIME_FACTOR; $TIME_FACTOR_WHY)" >&2
@@ -721,9 +747,9 @@ fi
 # The fast gate takes no lock: it runs a handful of test files beside whatever else runs, a few at a time (GATE_FAST_JOBS).
 if [ "$LIGHT" = 1 ] || [ "$FAST" = 1 ]; then
   : # the suites run straight (a light run never takes the lock, whatever it plans), below
-elif [ "$IN_LOCK" = 0 ] && [ "$VIT_ALL$BUN_ALL${#VIT[@]}${#BUN[@]}${#VPROJ[@]}" != 00000 ] && [ ! -f "$GS/heavy-lock.sh" ]; then
+elif [ "$IN_LOCK" = 0 ] && [ "$CONTRACT$VIT_ALL$BUN_ALL${#VIT[@]}${#BUN[@]}${#VPROJ[@]}" != 000000 ] && [ ! -f "$GS/heavy-lock.sh" ]; then
   say "no heavy-lock.sh here, suites run unlocked" # a copy of the gate alone (its own tests); the checkout always has it
-elif [ "$IN_LOCK" = 0 ] && [ "$VIT_ALL$BUN_ALL${#VIT[@]}${#BUN[@]}${#VPROJ[@]}" != 00000 ]; then
+elif [ "$IN_LOCK" = 0 ] && [ "$CONTRACT$VIT_ALL$BUN_ALL${#VIT[@]}${#BUN[@]}${#VPROJ[@]}" != 000000 ]; then
   TF_PASS=() # the mark, on the inner command only (the factor above)
   [ "$TF_MINE" = 0 ] || TF_PASS=(env TALOS_TIME_FACTOR_SOURCE=gate)
   bash "$GS/heavy-lock.sh" run "gate ($(basename "$PWD"))" -- "${TF_PASS[@]+"${TF_PASS[@]}"}" bash "$GS/gate.sh" --in-heavy-lock "${ARGS[@]+"${ARGS[@]}"}"
@@ -734,19 +760,21 @@ elif [ "$IN_LOCK" = 0 ] && [ "$VIT_ALL$BUN_ALL${#VIT[@]}${#BUN[@]}${#VPROJ[@]}" 
   exit 0
 fi
 
+# CI=true, as CI runs them: under it Vitest refuses an obsolete snapshot (and writes no new one), which it lets pass without
 if [ "$VIT_ALL" = 1 ]; then
-  tstep "tests (every Vitest project)" pnpm exec vitest run
+  tstep "tests (every Vitest project)" env CI=true pnpm exec vitest run
+elif [ "$DIRECT" = 1 ] && [ "${#VIT[@]}" -gt 0 ]; then
+  rstep "tests (${#VIT[@]} Vitest files)" env CI=true pnpm exec vitest run "${VIT[@]}"
 elif [ "${#VIT[@]}" -gt 0 ]; then
   # never excused: vitest related picks a test because it imports a changed file (through any module), so it is this change's
-  # (a known flaky test that fails here is rerun alone, as in any test step)
-  rstep "tests (vitest related)" "${LN[@]+"${LN[@]}"}" pnpm exec vitest related --run "${LW[@]+"${LW[@]}"}" "${VIT[@]}"
+  rstep "tests (vitest related)" "${LN[@]+"${LN[@]}"}" env CI=true pnpm exec vitest related --run "${LW[@]+"${LW[@]}"}" "${VIT[@]}"
 fi
 if [ "$VIT_ALL" = 0 ] && [ "${#VPROJ[@]}" -gt 0 ]; then
   # shellcheck disable=SC2046
   # the scripts project (a change too large to search) goes without its tool and kit tests: those the change reaches are in the step above
-  VSKIP=() why=", for a deleted file"
-  case " ${VPROJ[*]} " in *" scripts "*) why="" VSKIP=(env TALOS_VITEST_SKIP="$(tg_skip tool),$(tg_skip kit)") ;; esac
-  tstep "tests (whole Vitest project$why: ${VPROJ[*]})" "${LN[@]+"${LN[@]}"}" "${VSKIP[@]+"${VSKIP[@]}"}" pnpm exec vitest run "${LW[@]+"${LW[@]}"}" $(printf -- '--project %s ' "${VPROJ[@]}")
+  VSKIP=(env CI=true) why=", for a deleted file"
+  case " ${VPROJ[*]} " in *" scripts "*) why="" VSKIP=(env CI=true TALOS_VITEST_SKIP="$(tg_skip tool),$(tg_skip kit)") ;; esac
+  tstep "tests (whole Vitest project$why: ${VPROJ[*]})" "${LN[@]+"${LN[@]}"}" "${VSKIP[@]}" pnpm exec vitest run "${LW[@]+"${LW[@]}"}" $(printf -- '--project %s ' "${VPROJ[@]}")
 fi
 # the installer's core tests once more with a corepack pnpm first on PATH (scripts/corepack-install-tests.sh), as a Mac set up
 # by SETUP.md has it: a harness fault that only a corepack pnpm shows reached main (KIT-8, 05676ca3)
@@ -762,7 +790,7 @@ if [ "$BUN_ALL" = 1 ]; then
 elif { [ "$FAST" = 1 ] || [ "$LIGHT" = 1 ]; } && [ "${#BUN[@]}" -gt 0 ]; then
   # one process per file, as CI runs them, and fewer at a time than the whole suite takes: no lock keeps CI's runs apart
   # (--light: the same, niced like its Vitest step, and it never takes the lock)
-  FAST_JOBS="${GATE_FAST_JOBS:-2}"
+  FAST_JOBS="${GATE_FAST_JOBS:-$((DIRECT ? 6 : 2))}"
   case "$FAST_JOBS" in '' | *[!0-9]* | 0) FAST_JOBS=2 ;; esac
   FAST_LIST="$(mktemp "${TMPDIR:-/tmp}/gate-fast-XXXXXX")" || refuse "no temp file for the list of bridge test files"
   trap 'rm -f "$FAST_LIST"' EXIT
@@ -773,7 +801,9 @@ elif [ "${#BUN[@]}" -gt 0 ]; then
   # the paths are relative to the repository; bun runs in apps/bridge
   tstep "tests (bridge files)" bash -c 'cd apps/bridge && exec bun test --timeout=$((5000 * TALOS_TEST_TIME_FACTOR)) "${@#apps/bridge/}"' bun-tests "${BUN[@]}"
 fi
+# as the release run runs it (scripts/ci-local/jobs-check.sh, step_contract)
+[ "$CONTRACT" = 0 ] || tstep "tests (the bridge contract suite)" env CI=true pnpm --filter @talos-app/bridge test:contract --retry=0
 [ "$IN_LOCK" = 1 ] && exit 0 # the run outside says passed
 [ "$CHECKS_ONLY" = 0 ] || checks_stamp
-[ "$VIT_ALL$BUN_ALL${#VIT[@]}${#BUN[@]}${#VPROJ[@]}" != 00000 ] || say "no test suite is touched by this change"
+[ "$CONTRACT$VIT_ALL$BUN_ALL${#VIT[@]}${#BUN[@]}${#VPROJ[@]}" != 000000 ] || say "no test suite is touched by this change"
 say "passed"

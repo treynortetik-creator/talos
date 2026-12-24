@@ -19,14 +19,14 @@ const ALL = 'talos-find'
 const ACTIVE = 'talos-find-active'
 
 /** Text in one of these never runs on into the text beside it. A line break is not one: it is white space. */
-const BLOCK_TAGS = new Set(
+export const BLOCK_TAGS = new Set(
   (
     'address article aside blockquote dd details div dl dt figcaption figure footer h1 h2 h3 h4 h5 h6 header hr li main nav ' +
     'ol p pre section summary table tbody td th thead tr ul'
   ).split(' '),
 )
 /** Not the words of a message: controls, times, receipts, a quoted line that only repeats another message. */
-const SKIP = '[data-find-skip], button, input, textarea, select, time, svg, style, .sr-only, [role="toolbar"]'
+export const SKIP = '[data-find-skip], button, input, textarea, select, time, svg, style, .sr-only, [role="toolbar"]'
 
 /** Case and accents fold away, a curly quote is a straight one, white space is a space (`fold` makes a run of it one). */
 const foldChar = (ch: string): string => {

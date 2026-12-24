@@ -1,5 +1,53 @@
 # Changelog
 
+## The Mac app says version 0.1.50
+
+- The entries below, down to version 0.1.49, are new in this version.
+
+## The reply after your answer stays in view
+
+- When you answer a question or an approval and nothing else waits, the thread now goes to its end and stays there while the reply comes in. Before, it could stop above the end and show the down arrow (#2493).
+
+## A press that didn't get through says so
+
+- If you press a button on a card while Talos has no connection, the card now says "“Deny” didn't get through. Press it again." until you press again or the card closes. Before, that note went away as soon as the connection was back, and the card looked as if you had never touched it. The same goes for an answer that left your device and was handed back while the card was on screen. Talos never sends it later by itself (#2494).
+
+## Quote, right at the selected words
+
+- On a computer, select words in a message and a small "Quote" button appears just above them. Click it, or press Tab and Enter, and the words are in the message box as a quote. It goes when you scroll, press Escape or select something else. "Quote selection" is no longer in the "..." menu there. On phones and tablets nothing changes (#2499).
+
+## Three examples on the empty Schedules page
+
+- While you have no schedules, the Schedules page now shows three examples: "What's on today", "What got done this week" and "Remind me to pay rent". Tap one and the message is already written in the message box. Nothing is set up until you send it. "Something else" lets you write your own.
+
+## Setup promises only what it can do
+
+- On a Mac without a Talos server, your agent's first message no longer offers to connect your phone, because a phone needs a server. If you ask about it, the agent tells you what it takes.
+- Setup on the Mac says from the start that you need a paid Claude plan, promises a phone only when there is a server, and gives an honest time for Apple's tools: 5 to 40 minutes. You can go on without an invite, and the page says so.
+- If you choose "Ask me" during setup and quit before it's done, your choice is still there when you open Talos again. Before, it went back to Auto without telling you.
+- Choosing "Ask me" in the Mac's settings now counts at once, also for an agent that's already running. Before, the agent went on in Auto until its next restart.
+- The front page of the project now starts with one download button and says that you need a paid Claude plan. The guides name the real price of a server at Railway, $5 a month, and that the free trial stops it after 30 days.
+
+## A guide for a dead or stolen Mac
+
+- `docs/SETUP.md` now says what to do before and after your Mac dies or is stolen, and which steps nobody has tested yet.
+- `scripts/pack-folders.py` packs your Talos folders into one file on a drive. It finds folders you moved, and Talos can
+  keep running while it copies.
+- `.env.example` said a sign-in lasts 30 days, or 14 unused. It now says 90 for both, as the relay does.
+
+## Signed out of Claude? The chat on your Mac says so
+
+- If you use Talos without a server and Claude is signed out, the chat window now says so and has a button to sign in. Before, your message just sat there without an answer.
+- Without a server, this chat now also shows other notices about your agent, for example when it has reached its usage limit.
+
+## Open a PDF that has a password
+
+- A PDF with a password, like many from a bank or a doctor, now asks for it in the preview. A wrong one says so and lets you try again. The password stays on this device: it is not saved and not sent to your server or your agent (#2495).
+
+## Drop a folder and Talos says why it isn't added
+
+- When you drop a folder on a chat or on a thread in the list, Talos now says that folders can't be added yet, but the files inside can. Files dropped together with a folder are still added. Before, the folder was skipped without a word (#2496).
+
 ## The Mac app says version 0.1.49
 
 - The entries below, down to version 0.1.48, are new in this version.

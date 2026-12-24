@@ -40,7 +40,7 @@ export const COPY = {
   onHold: 'On hold',
   editWhy: 'Edit it at the Mac.',
   title: 'Schedules',
-  empty: 'No scheduled jobs yet. Tell {agent} what to do and when.',
+  empty: 'No schedules yet',
   noScheduler: 'No scheduler on your Mac yet. {agent} uses Chronos to run jobs on a schedule.',
   schedulerNotFinished:
     'The scheduler did not finish installing on your Mac. Choose Report a bug in Talos so it can be fixed.',

@@ -83,6 +83,8 @@ struct TalosApp: App {
             SettingsNavigator.shared.joinRequested = true
             SettingsRouter.open(.advanced) { openWindow(id: $0) }
           }
+          web.signInToClaude = { model.showSignIn(startNow: true) }
+          web.claudeSignedOut = { model.claudeSignInSeenGone }
           web.startLocalTalos = {
             if !model.configured || model.sessionIsUp || model.status.sdkMainUp || !model.start() {
               web.openLocalSettings?()

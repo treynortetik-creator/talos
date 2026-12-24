@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'bun:test'
 import { mkdirSync } from 'node:fs'
 import { fakeClock } from '@talos-app/testkit'
+import { SIGN_IN_HERE_LINE } from '../../src/local-lines.ts'
 import {
   cleanAgentName,
   type Notice,
@@ -99,4 +100,27 @@ describe('a stopped sdk line (#2090)', () => {
     expect(audits.at(-1)).toBe('post {"ok":"1","try":"2"}')
     expect(clock.pending).toBe(0)
   })
+})
+
+it('with no server, a signed-out Claude is told once in the chat on this Mac, without a command', async () => {
+  const { paths } = await import('../../src/config.ts')
+  const { openHistory } = await import('../../src/history-store.ts')
+  const home = (await import('../helpers.ts')).tempHome()
+  mkdirSync(home, { recursive: true })
+  const relay = process.env.TALOS_APP_RELAY_URL
+  delete process.env.TALOS_APP_RELAY_URL
+  try {
+    const tell = ownerTeller({ home, view: VIEW, audit: () => {}, mainRunning: () => false })
+    for (let i = 0; i < 2; i++) {
+      tell({ kind: 'sdk_line', text: 'Sign in using `claude auth login`.', stopped: true, signIn: true })
+      for (let j = 0; j < 20; j++) await Promise.resolve()
+    }
+    const store = openHistory(paths(home).historyDb)
+    const rows = store.page({ thread_id: phoneThread({ defaultThread: null }), limit: 5 }).messages
+    store.close()
+    expect(rows.map((r) => [r.author, r.text])).toEqual([['system', SIGN_IN_HERE_LINE]])
+    expect(SIGN_IN_HERE_LINE).not.toContain('claude auth')
+  } finally {
+    if (relay !== undefined) process.env.TALOS_APP_RELAY_URL = relay
+  }
 })

@@ -68,24 +68,6 @@ struct MenuIntegrityTests {
 
 }
 
-@Suite("The reinstall budget")
-struct MenuRepairBudgetTests {
-  let t0 = Date(timeIntervalSince1970: 5_000_000)
-
-}
-
-@Suite("The shipped reinstall budget is a loop breaker, not a quota")
-struct MenuRepairShippedBudgetTests {
-  let t0 = Date(timeIntervalSince1970: 9_000_000)
-
-}
-
-@Suite("A refused repair waits instead of being dropped")
-struct MenuRepairWaitTests {
-  let t0 = Date(timeIntervalSince1970: 7_000_000)
-
-}
-
 /// A clock and a timer that only move when the test says so.
 @MainActor
 final class FakeMenuWorld {
@@ -164,12 +146,6 @@ struct MenuRepairSchedulerTests {
 
 }
 
-@Suite("The refused-burst back-off")
-struct MenuRepairBackoffTests {
-  let t0 = Date(timeIntervalSince1970: 12_000_000)
-
-}
-
 @MainActor
 @Suite("Slow, spaced stock-menu resets are always repaired (#1745, 0.1.33)")
 struct MenuFieldWindowTests {
@@ -195,36 +171,6 @@ struct MenuFieldWindowTests {
     }
     #expect(missed.isEmpty, "stock menu still up \(missed.count) of \(samples) samples after a repair, first at \(missed.first ?? 0) s")
     #expect(w.intact, "the Talos menu is up at the end")
-  }
-
-}
-
-@Suite("The App scene behind the menu is not rebuilt by every publish")
-struct MenuSceneSourceTests {
-  static func source(_ file: String, _ here: String = #filePath) throws -> String {
-    try String(
-      contentsOf: URL(fileURLWithPath: here).deletingLastPathComponent().deletingLastPathComponent()
-        .deletingLastPathComponent().appendingPathComponent("Sources/TalosDesktop/\(file)"), encoding: .utf8)
-  }
-
-}
-
-@MainActor
-@Suite("LazyOnce makes its value on first use and only once")
-struct LazyOnceTests {
-  final class Thing {}
-
-}
-
-// #1866: which menus count as open, and how a lost end notification stops counting.
-@MainActor
-@Suite("The menu tracking state")
-struct MenuTrackingStateTests {
-  final class Clock { var now = Date(timeIntervalSince1970: 12_000_000) }
-
-  final class Node {
-    let parent: Node?
-    init(_ parent: Node? = nil) { self.parent = parent }
   }
 
 }

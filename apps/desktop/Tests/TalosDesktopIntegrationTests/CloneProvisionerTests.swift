@@ -402,8 +402,8 @@ struct CloneProvisionerTests {
     let steps = StepLog()
     let r = w.provisioner().run { s, st in steps.add(s, st) }
     #expect(r == .ok(clone: w.dest), "\(r)")
-    #expect(steps.states(.developerTools) == [.running, .waiting("One quick Apple install first: click Install when macOS asks (about 5 minutes)"), .done])
-    #expect(AutoSetup.developerToolsPrompt == "One quick Apple install first: click Install when macOS asks (about 5 minutes)")
+    #expect(steps.states(.developerTools) == [.running, .waiting("First, an install from Apple: click Install when macOS asks"), .done])
+    #expect(AutoSetup.developerToolsPrompt == "First, an install from Apple: click Install when macOS asks")
     let o = w.order()
     #expect(o.filter { $0 == "install" }.count == 1, "the install was asked for once: \(o)")
     let present = try #require(o.firstIndex(of: "present"))

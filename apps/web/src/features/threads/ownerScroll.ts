@@ -9,8 +9,12 @@ import { EDITABLE } from '../../lib/keyboardViewport.ts'
 /** A scroll this soon after the owner's input is theirs: a flick or a smooth page scroll runs on. */
 export const OWNER_SCROLL_MS = 1000
 
+const SCROLL_KEYS = new Set(['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown'])
+
 let last = Number.NEGATIVE_INFINITY
 let pressed = false
+/** Whether the owner's own input scrolled since their last click: never set by a move the page made itself. */
+let scrolled = false
 /** The framed page (an app card) under the mouse. */
 let frame: HTMLIFrameElement | null = null
 
@@ -24,6 +28,8 @@ export const clearOwnerScroll = (): void => {
   last = Number.NEGATIVE_INFINITY
   pressed = false
 }
+
+export const scrolledSinceClick = (): boolean => scrolled
 
 /**
  * Whether a move of `scroller` now may be the owner's. A framed page keeps its input to itself, and the browser passes on what the
@@ -45,6 +51,7 @@ const inTextBox = (e: Event): Element | null => (e.target instanceof Element ? e
 export function watchOwnerScroll(scroller: HTMLElement): () => void {
   // Page Up and Home scroll the thread from the message box too (timelineScroll.tsx); any other key there is typing.
   const key = (e: KeyboardEvent) => {
+    if (SCROLL_KEYS.has(e.key)) scrolled = true
     if (!inTextBox(e) || e.key === 'PageUp' || e.key === 'Home') markOwnerScroll()
   }
   // A press on a text box outside the thread only puts the caret there.
@@ -59,6 +66,7 @@ export function watchOwnerScroll(scroller: HTMLElement): () => void {
   const down = (e: PointerEvent) => {
     if (elsewhere(e)) return
     pressed = true
+    if (e.target === scroller) scrolled = true // its scroll bar, which makes no click
     markOwnerScroll()
   }
   const up = () => {
@@ -79,6 +87,15 @@ export function watchOwnerScroll(scroller: HTMLElement): () => void {
   const off = new AbortController()
   const on = { capture: true, passive: true, signal: off.signal }
   document.addEventListener('keydown', key, on)
+  const scrolling = () => {
+    scrolled = true
+  }
+  const clicked = () => {
+    scrolled = false
+  }
+  document.addEventListener('wheel', scrolling, on)
+  document.addEventListener('touchmove', scrolling, on)
+  document.addEventListener('click', clicked, on)
   for (const name of ['wheel', 'touchstart', 'touchmove', 'touchend', 'click'] as const)
     document.addEventListener(name, pointing, on)
   document.addEventListener('pointerdown', down, on)

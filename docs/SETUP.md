@@ -12,22 +12,24 @@ and 5) are clicks in the Talos app. Allow about an hour the first time.
 
 Three pieces work together:
 
-| Piece      | Where it runs                                 | What it does                                                                                                                   |
-| ---------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| The app    | Your phone (or any browser)                   | Where you read replies, send messages and approve things.                                                                      |
-| The relay  | Railway (a hosting service), about $2 a month | A small always-on server that connects your phone to your Mac. It keeps messages for 7 days.                                   |
-| The bridge | Your Mac, next to your Claude Code agent      | Hands your messages to the agent and sends its answers back. It dials out; nothing on your Mac is reachable from the internet. |
+| Piece      | Where it runs                            | What it does                                                                                                                   |
+| ---------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| The app    | Your phone (or any browser)              | Where you read replies, send messages and approve things.                                                                      |
+| The relay  | Railway (a hosting service), $5 a month  | A small always-on server that connects your phone to your Mac. It keeps messages for 7 days.                                   |
+| The bridge | Your Mac, next to your Claude Code agent | Hands your messages to the agent and sends its answers back. It dials out; nothing on your Mac is reachable from the internet. |
 
 Your full history lives on your Mac. The relay only holds what has not been delivered yet.
 
 You will need:
 
+- A paid Claude plan.
 - A Mac with [Claude Code](https://claude.com/claude-code) installed and an agent folder (any folder you run Claude Code
   in works; a [Talos](https://github.com/treynortetik-creator/talos) install works too). Signing in to Claude needs no
   terminal: when Claude is signed out, or its sign-in runs out in the middle of a turn, the app shows a sign-in card with
   Claude's link and a box for the code (docs/bridge.md, "Signing in with no terminal").
 - [Bun](https://bun.sh) 1.4.4 or newer, [Node](https://nodejs.org) 24, and pnpm 10 (`corepack enable` turns it on).
-- A [Railway](https://railway.com) account, and a GitHub copy of this repository for Railway to build from.
+- A [Railway](https://railway.com) account on the Hobby plan ($5 a month), and a GitHub copy of this repository for Railway to
+  build from. The free trial ends after 30 days or $5 of use, and then the relay stops.
 - An iPhone with iOS 18.4 or newer (or an Android phone, or just a desktop browser). On iPhone the app must be added to
   the Home Screen before it can send you notifications.
 
@@ -98,6 +100,7 @@ command on your PATH (it is a small script, not a shell alias, so it works in ev
    After a backup is put back, your phones get every new message once the Mac has reconnected. (If the Mac was off from the
    backup until the restore, a phone that was in use then can miss some.) Messages from between the backup and the restore are
    on your Mac only.
+   To be ready for losing the Mac itself, see [If your Mac dies or is stolen](#if-your-mac-dies-or-is-stolen).
 
 Do not turn on Railway's "sleep when idle" setting. The Mac's connection has to stay up.
 
@@ -553,6 +556,138 @@ From the phone:
   a phone terminal app, with Remote Login on) and run `talos-app rollback`. `rollback` itself starts even when an update left the packages
   half installed, but its settings check needs those packages and then refuses, naming the missing one; add
   `--skip-data-check` to go through (the check is what protects settings the older code does not know).
+
+## If your Mac dies or is stolen
+
+You can carry on with a new Mac, but not from the phone alone. You need the new Mac and your Railway login. Nothing in
+Talos copies your files off the Mac by itself. The weekly snapshot is a git commit on the same Mac, so it is lost with
+it. Without your own copy, your notes, your older messages, your schedules and your settings are gone.
+
+Steps marked **(not tested)** come from reading the code and the other guides.
+
+### Before it happens
+
+1. **Copy your Talos folders to an encrypted drive that you keep apart from the Mac.** Talos can keep running. Open Terminal and
+   run this, with your drive's name:
+
+   ```bash
+   cd "$(cat "$HOME/Library/Application Support/app.talos.desktop/checkout")" && python3 scripts/pack-folders.py "/Volumes/Backup"
+   ```
+
+   The first part goes to the copy of the code that the Mac app uses. If it says `No such file or directory` for `checkout`,
+   go to your own copy of the code and run only the part from `python3`. If it can't open `scripts/pack-folders.py`, update Talos
+   first.
+
+   The script finds your folders, also the ones you moved, prints them and packs them into one file with today's date.
+   **This file has no password. Anyone who opens it can read your messages and use your Mac's key, so keep it only on a drive that
+   asks for a password.** Check:
+   the last lines say `Done:` and name the file, and your agent's folder is in the list. If it also says `NOT packed`, read that
+   list. To add a folder, rename or delete the new file, then run the command again with the folder's path in quotes after the
+   drive.
+
+   If a file can't be read, the script deletes the unfinished copy and names the file. If macOS blocked it, allow Terminal under
+   System Settings, Privacy & Security, Files and Folders. If the Mac or the drive goes off during the copy, a file ending in
+   `.partial` can stay behind. It holds private data: delete it, or run the script again the same day.
+
+   Eject the drive before you unplug it.
+
+   What is in `~/.claude` is not packed unless you name it. `projects` holds your agent's conversations with Claude: without it, the
+   agent starts a new conversation on the new Mac. The others are what you made for Claude yourself. If you already made today's file,
+   rename or delete it first. Name only what you have:
+
+   ```bash
+   python3 scripts/pack-folders.py "/Volumes/Backup" ~/.claude/projects ~/.claude/skills ~/.claude/commands ~/.claude/CLAUDE.md
+   ```
+
+   The agent's own browser is left out, because it locks its files while it runs. On a new Mac, sign in to its sites again.
+2. **Sign in to Railway in your phone's browser** with the Mac switched off. Check: you can open the relay's Variables page.
+3. **Keep these in a password manager on your phone:** `DATA_KEY`, and your Railway, GitHub and Claude logins. Check: none
+   of them needs the Mac for a second step.
+4. **Pair a second device** ([Step 5](#step-5-add-your-phone)). Check: `talos-app devices` lists both.
+5. **Turn on FileVault and Find My.** Check: `fdesetup status` says `FileVault is On.`
+
+### If the Mac was stolen, do this now, from your phone
+
+You don't need a new Mac for this. If the iPhone app is closed, open your relay address in the phone's browser and sign in.
+
+1. **Remove the old Mac's app and browsers** in Talos, under **Settings, Devices**. Remove every device you don't have with
+   you.
+2. **Shut the old Mac out.** On Railway, set `BRIDGE_PUBKEY` to 43 random letters and digits (a password manager can make
+   them), add `BRIDGE_PUBKEY_FORCE=1`, and press **Deploy**. The relay then refuses the old Mac. **(not tested on Railway)**
+3. **Look at Settings, Devices again,** and remove anything new.
+4. **Sign the old Mac out** of Railway, your email, Claude, GitHub and every other service the agent used, from each
+   service's own website. Replace every API key and token that was on it.
+5. **Mark the Mac as lost** in Find My.
+
+### Set up the new Mac
+
+Until this is done, the web app shows about the last 7 days of messages. The iPhone app closes 24 hours after it last
+reached your Mac. The agent, schedules and approvals don't work.
+
+1. **Do steps 1 and 2 of [`SETUP.md`](../SETUP.md):** the tools, your Claude sign-in and your copy of the code. If you have a
+   copy of your folders, your Mac user name must be the same as before, because the copy holds full paths. If it is
+   different, first make a new account with the old name in System Settings, Users & Groups, and do everything there. To see
+   the old name, run `tar -tf` with the name of your file: it is the part after `Users/`. **(not tested)**
+2. **Put your copy back.** No copy? Go to step 3. Do this only on a Mac where you don't use Talos yet: it puts every folder
+   back where it was and replaces files with the same name. If a folder was on another drive, plug that drive in first. Use
+   the name of your newest file. Check: it prints no error.
+
+   ```bash
+   tar -xpf "/Volumes/Backup/talos-2026-01-31.tar" -C /
+   ```
+
+   If the script had said `NOT packed` for a folder, put that folder back too, in the same place, **before you open Talos**. A
+   thread that gets a message while its folder is missing stops, and then only starts again with a new conversation (#2422).
+
+   **Only if the Mac was stolen,** delete its old key, so the new Mac makes its own:
+
+   ```bash
+   rm -f ~/.config/talos/app/bridge.key*
+   ```
+
+3. **Run the installer** in your copy of the code. First make the signature that the Mac app is built with. It asks for your Mac's
+   login password once. Without it, the installer stops at its last step (#2423). **(not tested)**
+
+   ```bash
+   bash apps/desktop/scripts/make-signing-identity.sh
+   ```
+
+   Then the installer itself. It takes about 10 minutes, because it builds the Mac app, and it can look stuck.
+   The extra flags connect your old folder and your schedules to this Mac. They do no harm without a copy. If you put a copy back, first see where your agent's folder is:
+
+   ```bash
+   grep '"agent_dir"' "$HOME/Library/Application Support/Talos/desktop.json"; cat ~/.config/talos/agent-dir
+   ```
+
+   One of the two may say `No such file`. If the folder is not `talos-agent` in your home folder, add `--agent-dir` and its path in
+   quotes to the next command.
+
+   ```bash
+   ./install.sh --yes --repoint --reinstall-chronos --no-relay-wait --relay-url https://<your relay address>
+   ```
+
+   If you had moved the bridge's folder, put `TALOS_APP_HOME="<that folder>"` in front of `./install.sh`.
+
+   It prints a line that starts with `BRIDGE_PUBKEY=`. If it also says a folder is not on your PATH, run the line it gives
+   you and open a new terminal. This also installs the Mac app. Don't open it before step 5, and don't leave it out with
+   `--no-app`: your old settings would then point to a folder that isn't on this Mac (#2423).
+4. **Tell the relay to trust the new Mac.** On Railway, set `BRIDGE_PUBKEY` to the value after the `=`, set
+   `BRIDGE_PUBKEY_FORCE=1`, and press **Deploy**. If `BRIDGE_PUBKEY` already has that value and `BRIDGE_PUBKEY_FORCE` is not
+   there, skip this step and step 7. **(not tested on Railway)**
+5. **Start the agent** ([Step 4](#step-4-start-your-agent-with-the-bridge-on)) and run `talos-app doctor`. Check: it prints
+   no `FAIL` line. If Talos asks **Allow Talos to update itself?**, check that it names your copy of the code and press **Allow
+   updates**. If it asks you to confirm how it starts your agent, do that too. If Talos says the conversation can't be resumed, start a new one.
+6. **Check your devices** with `talos-app devices`. An old copy can list devices you had already removed: remove those with
+   `talos-app devices revoke <id>`. The Talos window on the new Mac has to be connected again too: in the Talos menu bar item,
+   choose **Connect this Mac…**. If your phone is not listed, pair it ([Step 5](#step-5-add-your-phone)). If the iPhone
+   app says "This is not your Mac", remove the server there and pair again, even if the phone is listed. **(not tested)**
+7. **Take `BRIDGE_PUBKEY_FORCE` away** on Railway and press **Deploy** again. **(not tested on Railway)**
+8. **Look at your last messages.** Send again only those marked as not delivered. If you had to pair the phone again, the
+   new Mac refuses what you sent before that.
+9. **Enter again what was in the old Mac's Keychain:** API keys, tool sign-ins and linked agents. Add again any tools you
+   had added to Claude itself, and sign in again to the sites the agent's browser uses. **(not tested)**
+10. **Check your schedules.** `launchctl print gui/$(id -u)/io.github.chronos.tick` should print details, not an error. Then
+    open Schedules and check that your jobs are there. **(not tested)**
 
 ## A sleeping Mac
 

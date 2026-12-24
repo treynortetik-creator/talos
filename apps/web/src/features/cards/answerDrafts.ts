@@ -13,9 +13,11 @@ export type AnswerDraft = {
   readonly text: string
   /** Whether that note's box is open. */
   readonly open: boolean
+  /** The press that did not get through, as `unsentAnswer.ts` names it; null when there is none. */
+  readonly unsent: string | null
 }
 
-const EMPTY: AnswerDraft = { picked: {}, texts: {}, text: '', open: false }
+const EMPTY: AnswerDraft = { picked: {}, texts: {}, text: '', open: false, unsent: null }
 const MAX_DRAFTS = 50
 
 type Kept = { hash: string; draft: AnswerDraft }

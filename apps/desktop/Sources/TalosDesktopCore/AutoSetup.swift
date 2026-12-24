@@ -12,7 +12,7 @@ public enum AutoSetup {
   public static func recordFolders(home: String) -> [String] { [appFolder(home: home), home + "/Library/Application Support/Talos"] }
   /// The agent folder made with no question: outside the protected folders, as the installer's own default.
   /// What the screen says while macOS installs Apple's developer tools (a progress state, `CloneProvisioner.State.waiting`).
-  public static let developerToolsPrompt = "One quick Apple install first: click Install when macOS asks (about 5 minutes)"
+  public static let developerToolsPrompt = "First, an install from Apple: click Install when macOS asks"
   public static let defaultAgentDir = "~/talos-agent"
 
   /// The values a fresh install starts with: the companion and the Dock icon on. Written only when the key is absent and this is a

@@ -184,9 +184,10 @@ extension SupervisorController {
 
   /// The permission mode picker (Mac settings → Session). The flag is replaced in the saved arguments; with `restart` a running agent
   /// is restarted cold in the same step (`Supervisor.changePermissionMode`). The owner has decided about a turn in progress by now
-  /// (`PermissionModeSetting.followUp`). Nothing is saved or restarted for the mode already in force.
+  /// (`PermissionModeSetting.followUp`). Nothing is saved or restarted for the mode already in force. On the SDK no pane
+  /// runs: an agent that is up gets the mode from the helper's restart, once `desktop.json` has it (`asked`: as in `restartSdk`).
   @discardableResult
-  func setPermissionMode(_ mode: PermissionMode, restart: Bool) -> PermissionModeSetting.Outcome {
+  func setPermissionMode(_ mode: PermissionMode, restart: Bool, asked: Bool = false) -> PermissionModeSetting.Outcome {
     guard configured, !refusedForUnreadableConfig() else { return .unchanged }
     let o = PermissionModeSetting.evaluate(mode, against: configNow, addsChannelsFlag: true)
     guard case .updated = o else { return o }
@@ -194,8 +195,48 @@ extension SupervisorController {
     if go { supervisor.startTicking() }
     edit(
       { $0.args = MainChannelFlag.ensured(PermissionModeSetting.applying(mode, to: $0.args)) }, bumpRevision: true,
-      through: { [supervisor] _, done in supervisor.changePermissionMode(mode, restart: go, then: done) })
+      through: { [supervisor] _, done in
+        supervisor.changePermissionMode(mode, restart: go) {
+          done()
+          Task { @MainActor [weak self] in
+            guard let self, self.mainOnSdkNow, self.savedModeIs(mode) else { return }
+            self.forgetModeFromChat()
+            if go, self.sdkMainRunningNow { self.restartSdk(asked: asked) }
+          }
+        }
+      })
     return o
+  }
+
+  /// The mode a card in the chat set, which the bridge keeps through restarts when it is the stricter one: the choice made here replaces it.
+  private func forgetModeFromChat() {
+    try? FileManager.default.removeItem(atPath: workersHome + "/" + MainSdkLive.fromChatFile)
+  }
+
+  /// `desktop.json` itself has `mode`: a write that failed must not cost the choice made in the chat, or restart into the old mode.
+  private func savedModeIs(_ mode: PermissionMode) -> Bool {
+    guard let saved = try? ConfigFile.load(Self.configPath) else { return false }
+    return PermissionModeSetting.read(saved.args) == .mode(mode)
+  }
+
+  /// The saved mode, for an agent that runs in another one. `chosen`: the person chose it just now, which also ends a choice made in the chat.
+  func restartForMode(chosen: Bool, asked: Bool = false) {
+    guard mainOnSdkNow else { return restartToApply() }
+    if chosen {
+      guard case .mode(let mode) = PermissionModeSetting.read(configNow.args), savedModeIs(mode) else { return }
+      forgetModeFromChat()
+    }
+    if prepareToStart(), sdkMainRunningNow { restartSdk(asked: asked) }
+  }
+
+  /// The agent is up, in its pane or on the SDK (where the pane's phase stays idle).
+  var agentIsUp: Bool { mainOnSdkNow ? sdkMainRunningNow : sessionIsUp }
+
+  /// The mode the running agent works in, when it is known.
+  var runningMode: MainSdkLive.Mode? {
+    if mainOnSdkNow { return sdkMainRunningNow ? MainSdkLive.mode(talosHome: workersHome) : nil }
+    guard sessionIsUp, let args = status.runningArgs, case .mode(let m) = PermissionModeSetting.read(args) else { return nil }
+    return .init(mode: m, fromChat: false)
   }
 
   /// "Restart to apply": a cold restart of an agent that is up, decided again on the supervisor's queue (never starts a stopped one).
@@ -208,6 +249,7 @@ extension SupervisorController {
   /// Whether the agent is up and whether it is on a turn: what decides between saving, restarting and asking first.
   var permissionModeFollowUp: PermissionModeSetting.FollowUp {
     PermissionModeSetting.followUp(
-      sessionUp: sessionIsUp, turnRunning: PermissionModeSetting.turnRunning(agentActivity: supervisor.status.agentActivity))
+      sessionUp: agentIsUp,
+      turnRunning: mainOnSdkNow ? MainSdkLive.busy(sdkLiveData) : PermissionModeSetting.turnRunning(agentActivity: supervisor.status.agentActivity))
   }
 }

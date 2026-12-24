@@ -87,9 +87,10 @@ function macUploadFailureNote(e: unknown): string | undefined {
   return undefined
 }
 
-/** Folders have no bytes to send; the browser lists them as empty "files". Keep real files only. */
-export function droppedFiles(dt: DataTransfer): File[] {
-  const out: File[] = []
+/** Folders have no bytes to send; the browser lists them as empty "files". Keep real files only, and say if a folder was there. */
+export function droppedFiles(dt: DataTransfer): { files: File[]; folder: boolean } {
+  const files: File[] = []
+  let folder = false
   const items = Array.from(dt.items ?? [])
   if (items.length > 0 && items.some((i) => i.kind === 'file')) {
     for (const it of items) {
@@ -97,14 +98,20 @@ export function droppedFiles(dt: DataTransfer): File[] {
       const entry = (
         it as DataTransferItem & { webkitGetAsEntry?: () => { isDirectory?: boolean } | null }
       ).webkitGetAsEntry?.()
-      if (entry?.isDirectory) continue
+      if (entry?.isDirectory) {
+        folder = true
+        continue
+      }
       const f = it.getAsFile()
-      if (f) out.push(f)
+      if (f) files.push(f)
     }
-    return out
+    return { files, folder }
   }
-  return Array.from(dt.files ?? [])
+  return { files: Array.from(dt.files ?? []), folder }
 }
+
+/** A dropped folder was left out; files dropped with it are added. */
+export const FOLDER_WORDS = "Folders can't be added yet, but the files inside can."
 
 /** Files past what one message carries were not added (picked, pasted, dropped, or the text file). */
 export const notAddedWords = (left: number): string =>
@@ -117,6 +124,6 @@ export const removeToSendWords = (over: number): string =>
 /** The words of a long message could not be kept aside, so nothing was moved out of the box. */
 export const COULDNT_SAVE_WORDS = "Couldn't save your message. Try again."
 
-/** True for the two lines above: they describe the files in the box, so removing a file takes them away. */
-export const isFileLimitWords = (e: string): boolean =>
-  e.startsWith(`Only ${MAX_MESSAGE_ATTACHMENTS} files fit in one message.`)
+/** True for the lines about a folder or how many files fit: they are about this box's files, so they go when a file is removed. */
+export const isFilesLine = (e: string): boolean =>
+  e === FOLDER_WORDS || e.startsWith(`Only ${MAX_MESSAGE_ATTACHMENTS} files fit in one message.`)

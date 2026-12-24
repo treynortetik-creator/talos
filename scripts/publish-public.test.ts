@@ -1,7 +1,7 @@
 // scripts/publish-public.sh: the fresh public snapshot up to the push and never past it. Each test builds a small source
 // repository holding copies of the scripts (they find each other next to themselves) and a local bare "public" repository,
 // so nothing here touches a real remote. The private list is a rule file in the source's scripts/ folder, never tracked.
-// gate-reads: scripts/publish-public.sh scripts/export-public.sh scripts/check-no-personal.sh scripts/check-token-shapes.sh scripts/denylist.generic.txt scripts/kit-version-check.py kit/scripts/plugin-release.py
+// gate-reads: scripts/publish-public.sh scripts/release-carry.sh scripts/export-public.sh scripts/check-no-personal.sh scripts/check-token-shapes.sh scripts/denylist.generic.txt scripts/kit-version-check.py kit/scripts/plugin-release.py
 import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -14,6 +14,7 @@ import { gateTestEnv } from './gate-test-env'
 const here = dirname(fileURLToPath(import.meta.url))
 const SCRIPTS = [
   'publish-public.sh',
+  'release-carry.sh',
   'export-public.sh',
   'check-no-personal.sh',
   'check-token-shapes.sh',
@@ -152,12 +153,12 @@ describe('publish-public.sh', () => {
     const r = publish(w)
     const out = `${r.stdout}${r.stderr}`
     expect(r.status, out).toBe(0)
-    expect(out).toContain('added 8, changed 1, removed 1')
+    expect(out).toContain('added 9, changed 1, removed 1')
     expect(out).toMatch(/removed:\n {5}old\/gone\.ts/)
     // every new file, under its top-level folder with a count, and all of it before the push commands
-    expect(out).toContain('NEW since the last public snapshot, by top-level folder (8 files):')
+    expect(out).toContain('NEW since the last public snapshot, by top-level folder (9 files):')
     expect(out).toMatch(/ {5}apps\/ {2}1 new\n {7}apps\/web\/new\.ts\n/)
-    expect(out).toMatch(/ {5}scripts\/ {2}6 new\n( {7}scripts\/\S+\n){6}/)
+    expect(out).toMatch(/ {5}scripts\/ {2}7 new\n( {7}scripts\/\S+\n){7}/)
     expect(out).toMatch(/ {5}\(top level\) {2}1 new\n {7}\.gitignore\n/)
     expect(out.indexOf('NEW since')).toBeLessThan(out.indexOf('push origin HEAD'))
     expect(out).not.toMatch(/ {7}README\.md/) // changed, not new
@@ -690,7 +691,7 @@ describe('publish-public.sh', () => {
       },
     })
     expect(ok.status, `${ok.stdout}${ok.stderr}`).toBe(0)
-    expect(ok.stdout).toContain('added 9, changed 0, removed 0')
+    expect(ok.stdout).toContain('added 10, changed 0, removed 0')
     expect(git(join(w2.work, 'public'), 'config', '--local', 'user.name')).toBe('Talos Maintainers')
   })
 

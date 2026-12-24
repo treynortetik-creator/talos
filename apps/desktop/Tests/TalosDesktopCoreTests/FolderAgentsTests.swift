@@ -217,20 +217,3 @@ struct FolderAgentsTests {
   // MARK: markers are part of the launch command
 
 }
-
-/// Adopt saves "automatic" only for Claude Code's own native install file, judged by where the path really is.
-@Suite("Adopt: the native install's versions file")
-struct NativeVersionsPathTests {
-  private func tree() throws -> (root: String, home: String) {
-    let root = try TestTemp.real(NSTemporaryDirectory()) + "/talos-bin-" + UUID().uuidString
-    let home = root + "/real-home"
-    for d in ["/.local/share/claude/versions", "/.local/share/claude/versions-evil", "/bin"] {
-      try FileManager.default.createDirectory(atPath: home + d, withIntermediateDirectories: true)
-    }
-    for f in ["/.local/share/claude/versions/2.1.328", "/.local/share/claude/versions-evil/x", "/bin/claude"] {
-      FileManager.default.createFile(atPath: home + f, contents: Data("#!/bin/sh\n".utf8), attributes: [.posixPermissions: 0o755])
-    }
-    return (root, home)
-  }
-
-}

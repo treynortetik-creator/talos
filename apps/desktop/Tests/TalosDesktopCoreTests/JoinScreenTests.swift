@@ -229,8 +229,3 @@ struct JoinBridgeEnvTests {
   }
 
 }
-
-@Suite("Join a server: words")
-struct JoinWordsTests {
-
-}

@@ -6,7 +6,7 @@
 # counts when ALL of this holds for the suite's process: it exited 0, it printed Swift Testing's closing summary line saying the
 # run passed, and that at least one test in it actually passed. Swift Testing counts a skipped test in its summary ("Test run with
 # 2 tests ... passed"), so the gate is the per-test "✔ Test name passed" lines (not the closing "Test run" line): a suite whose tests were all skipped (its gate was off)
-# fails, except the suites in ENV_GATED, which need an extra env var (a page URL, a shot folder, a recording length) and are listed as skipped. A process that exits 0 without the summary is a failure, never a pass.
+# fails, except the suites in ENV_GATED, which need an extra env var (a recording length) and are listed as skipped. A process that exits 0 without the summary is a failure, never a pass.
 #
 #   gui-tests.sh            run every suite
 #   gui-tests.sh --list     print the suite names and stop
@@ -31,10 +31,10 @@ if [ "${1:-}" = "--list" ]; then suites; exit 0; fi
 names="$(suites)"
 [ -n "$names" ] || { echo "gui-tests: found no suites in Tests/TalosDesktopGuiTests" >&2; exit 2; }
 runner="${TALOS_GUI_TEST_RUNNER:-bash scripts/test.sh}"
-# Suites that skip by design unless their own env var is set (TALOS_SHOT_DIR, TALOS_IDLE_RECORD).
+# Suites that skip by design unless their own env var is set (TALOS_IDLE_RECORD).
 # With the variable set they run and must pass like any other suite.
 # gui-tests-test.sh checks this list against the @Suite attributes in the sources.
-ENV_GATED=" ScreenShotTests CompanionIdleRecordGuiTests "
+ENV_GATED=" CompanionIdleRecordGuiTests "
 # A fresh worktree has no node_modules: install the packages first, as the repo's own jobs do (ci-local.sh), from the repo root.
 # TALOS_GUI_INSTALL swaps the command; the guard test does.
 install="${TALOS_GUI_INSTALL:-env -u GH_TOKEN -u GITHUB_TOKEN pnpm install --frozen-lockfile --prefer-offline}"

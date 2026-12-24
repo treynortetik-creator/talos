@@ -2,7 +2,7 @@
 // the newest owner message can be an old instruction that has nothing to do with the turn that was stopped. Undo is offered
 // only for a message that plainly started this turn.
 import { type AttachmentRefT, type MessageT, RUN_PREFIX } from '@talos-app/protocol'
-import { orderTimelineRows } from './Timeline.tsx'
+import { orderTimelineRows } from './timelineRows.ts'
 
 /** A message older than this at the stop did not start the turn that was stopped. */
 export const UNDO_MAX_AGE_MS = 120_000

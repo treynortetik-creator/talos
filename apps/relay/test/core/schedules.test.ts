@@ -90,8 +90,8 @@ const inFrames = (a: { rec: { frames: Array<{ direction: string; raw: Record<str
 
 defineScheduleFramesContract('real relay + FakeBridge + FakeScheduler', {
   async start() {
-    const w = await world()
-    const { app, bridge } = w
+    const { app, bridge, scheduler } = await world()
+    scheduler.setNow(`${new Date().toISOString().slice(0, 10)}T23:00:00Z`) // today's 07:30 run is past its 180 min: missed
     return {
       knownScheduleId: JOB.id,
       knownScheduleName: JOB.name,

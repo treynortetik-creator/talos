@@ -18,7 +18,8 @@ export function hasUnsentDrafts(s: Pick<ClientState, 'cards' | 'config' | 'clock
     if (!needsOwnerNow(card, relayNow)) return false
     const edit = loadEditDraft(card.id)
     if (edit && editsFromDraft(card, edit)) return true
-    const { picked, texts, text } = loadAnswerDraft(card.id, renderedHash(card))
+    const { picked, texts, text, unsent } = loadAnswerDraft(card.id, renderedHash(card))
+    if (unsent !== null) return true // the line that says so must not go with a reload
     return Object.keys(picked).length > 0 || [text, ...Object.values(texts)].some((t) => t.trim() !== '')
   })
 }

@@ -42,8 +42,3 @@ struct CompanionPlacementTests {
   }
 
 }
-
-@Suite("Mic hold")
-struct MicHoldTests {
-
-}

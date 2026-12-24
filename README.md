@@ -4,7 +4,19 @@
 
 <h1 align="center">Talos</h1>
 
-<p align="center"><b>A personal AI agent you run on top of the Claude Code CLI, with a phone app.</b></p>
+<p align="center"><b>Your own Claude agent, on your Mac and on your phone.</b></p>
+
+<p align="center">
+  <a href="https://github.com/treynortetik-creator/talos/releases/latest"><img src="assets/brand/download-for-mac.svg" alt="Download for Mac" width="240"></a>
+</p>
+
+<p align="center">You need a paid Claude plan and a Mac with macOS 14 or newer.</p>
+
+1. Press the button and take the file that ends in `.dmg`.
+2. Open it, drag Talos onto Applications, and open Talos from there. It walks you through the rest.
+
+Talos then works on your Mac. Using it on your phone also needs a Talos server: if someone who runs one sent you an invite link,
+paste it during setup. To run your own, follow [`SETUP.md`](SETUP.md); it takes about an hour and some technical steps.
 
 <table>
   <tr>
@@ -24,21 +36,6 @@
   inbound webhooks. A thread can optionally get an agent session of its own.
 - **Approval cards for anything with side effects.** Sending, posting, deploying, paying and deleting wait for your tap.
   Memory (a linked wiki, handoff notes) is one feature of the agent, not the point of it.
-
-## What you need
-
-| Needed                                        | Version                                                     | Notes                                                                          |
-| --------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| A **Mac**                                     | macOS 14+                                                   | Talos runs on macOS only.                                                      |
-| Homebrew, Xcode command line tools            | any                                                         | `xcode-select --install`; Homebrew for `tmux` and the optional extras.         |
-| **python3**, **git**                          | 3.9+ (3.10+ for the optional search and voice extras)       | Come with the command line tools.                                              |
-| **Node**, **pnpm**, **Bun**                   | Node 24, pnpm 10.33 (`corepack enable`), Bun 1.4.4 or newer | `./install.sh` checks them and says what is missing.                           |
-| [Claude Code](https://claude.com/claude-code) | 2.1.304+ for the Talos mod                                  | Signed in, with a Claude plan.                                                 |
-| **tmux**                                      | 3.2+                                                        | For the Mac app and thread sessions.                                           |
-| **Railway** and **GitHub** accounts           |                                                             | For the relay, which builds from your fork.                                    |
-| An **iPhone or any browser**                  | iOS 18.4+ for Home Screen notifications                     | The web app is all you need; the iPhone app and Mac menu-bar app are optional. |
-
-The full list, with install and check commands, is in [`SETUP.md`](SETUP.md), step 1.
 
 ## How it is built
 
@@ -74,8 +71,23 @@ The same relay and Mac serve all three; the web app is all you need to start.
 - **Web app**: any browser; on iPhone, add it to the Home Screen. Nothing to build ([`SETUP.md`](SETUP.md), step 7).
 - **iPhone app** (optional): a native shell around the web app that you build and sign yourself, free or with a paid Apple account ([`docs/ios.md`](docs/ios.md)). The web app on the Home Screen is the default phone path.
 - **Mac app**: a menu-bar app that runs and restarts your agent and shows bridge status ([`docs/desktop.md`](docs/desktop.md)).
-  To install just the app, download the `.dmg` from the
-  [latest release](https://github.com/treynortetik-creator/talos/releases/latest), open it and drag Talos onto Applications.
+
+## What you need to build it yourself
+
+If you downloaded the Mac app, skip this: it needs only the Mac and the paid Claude plan, and fetches the rest itself.
+
+| Needed                                        | Version                                                     | Notes                                                                          |
+| --------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| A **Mac**                                     | macOS 14+                                                   | Talos runs on macOS only.                                                      |
+| Homebrew, Xcode command line tools            | any Homebrew; tools with Swift 6.2 or newer                 | `xcode-select --install`; Homebrew for `tmux` and the optional extras.         |
+| **python3**, **git**                          | 3.9+ (3.10+ for the optional search and voice extras)       | Come with the command line tools.                                              |
+| **Node**, **pnpm**, **Bun**                   | Node 24, pnpm 10.33 (`corepack enable`), Bun 1.4.4 or newer | `./install.sh` checks them and says what is missing.                           |
+| [Claude Code](https://claude.com/claude-code) | 2.1.304+ for the Talos mod                                  | Signed in, with a paid Claude plan.                                            |
+| **tmux**                                      | 3.2+                                                        | For the Mac app and thread sessions.                                           |
+| **Railway** and **GitHub** accounts           |                                                             | For the relay, which builds from your fork.                                    |
+| An **iPhone or any browser**                  | iOS 18.4+ for Home Screen notifications                     | The web app is all you need; the iPhone app and Mac menu-bar app are optional. |
+
+The full list, with install and check commands, is in [`SETUP.md`](SETUP.md), step 1.
 
 ## Quick start
 

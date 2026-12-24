@@ -75,8 +75,3 @@ struct BoxAfterSendTests {
     #expect(ComposeRules.boxAfterSend(box: box, sent: sent) == kept)
   }
 }
-
-@Suite("Hotkey config")
-struct HotkeyConfigTests {
-
-}

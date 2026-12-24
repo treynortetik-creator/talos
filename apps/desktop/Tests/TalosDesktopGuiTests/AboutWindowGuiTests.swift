@@ -27,7 +27,6 @@ struct AboutWindowGuiTests {
     h.layoutSubtreeIfNeeded()
     return h
   }
-  func buttons(_ v: NSView) -> [NSButton] { ((v as? NSButton).map { [$0] } ?? []) + v.subviews.flatMap(buttons) }
 
   @Test func theAppHasItsUpdaterBeforeSignInSoCheckForUpdatesCanLook() throws {
     cannotTakeTheKeyboard()
@@ -73,14 +72,6 @@ struct AboutWindowGuiTests {
     #expect(c.failure == nil, "a folder the window never showed is refused")
     c.allowFromWindow(clone: clone)
     #expect(c.failure != nil, "after the settle time the press reaches the real accept path")
-  }
-
-  // MARK: screenshots
-
-  func shotsDir() throws -> String {
-    let d = ProcessInfo.processInfo.environment["TALOS_ALLOW_SHOTS_DIR"] ?? (TestTemp.base + "talos-about-shots-" + UUID().uuidString)
-    try FileManager.default.createDirectory(atPath: d, withIntermediateDirectories: true)
-    return d
   }
 
 }

@@ -48,6 +48,8 @@ final class OnboardingCoordinator: ObservableObject {
   struct Deps {
     var home: String = NSHomeDirectory()
     var choosePermissionMode: (PermissionMode) -> Void = { _ in }
+    /// The choice an earlier run of this setup was given, for Welcome to show; nil: none.
+    var savedPermissionMode: () -> PermissionMode? = { nil }
     var now: () -> Date = Date.init
     /// Fetches Talos, makes the agent's folder (one installer run, the scheduler included). Reports the bar (0...100) and Apple's-tools states as it goes.
     /// `ignoreSpace`: skip the free-space check ("Try anyway"): Apple's own installer then has the final say.
@@ -198,6 +200,7 @@ final class OnboardingCoordinator: ObservableObject {
     localOnlyKept = remembered
     // a remembered "no server" answers the invite question and the server wait for the rest of this setup
     flow = OnboardingFlow(needsInviteChoice: !remembered && (!deps.hasRelay() || deps.freshSetup()), choseLocalSetup: remembered)
+    extras.savedPermissionMode = deps.savedPermissionMode()
     self.deps.pairing.onEvent = { [weak self] e in self?.send(e) }
     self.deps.macPairing.onEvent = { [weak self] e in self?.send(e) }
   }
@@ -264,6 +267,7 @@ final class OnboardingCoordinator: ObservableObject {
       getStarted: { [weak self] mode in
         guard let self, flow.step == .welcome else { return }
         deps.choosePermissionMode(mode)
+        extras.savedPermissionMode = mode
         send(.getStarted)
       },
       tryAgain: { [weak self] in self?.send(.tryAgain) },
@@ -734,7 +738,7 @@ final class OnboardingCoordinator: ObservableObject {
   /// Starts the agent and waits for it, with the server's connection when there is a server. Never in `finish`: by then pairing was offered.
   private func runStart() {
     startTask?.cancel()
-    let needsServer = !flow.choseLocalSetup && (flow.joinedDuringSetup || deps.hasRelay())  // "I don't have an invite" means no server, old or not
+    let needsServer = !flow.choseLocalSetup && (flow.joinedDuringSetup || deps.hasRelay())  // "Continue without an invite" means no server, old or not
     startTask = Task { [weak self] in
       guard let self else { return }
       let why = await self.deps.startTalos(needsServer)

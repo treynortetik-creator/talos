@@ -142,7 +142,12 @@ extension SettingsView {
           SettingsCaption(PermissionModeSetting.customLine, size: 12)
         }
         if let line = unappliedLine {
-          SettingsCaption(line, size: 12).accessibilityIdentifier("permission-unapplied-line")
+          HStack(spacing: 6) {
+            SettingsCaption(line, color: keptFromChat ? SP.muted : SP.orange, size: 12).accessibilityIdentifier("permission-unapplied-line")
+            if !keptFromChat {
+              Button("Restart") { restartForMode(chosen: false) }.buttonStyle(SettingsLinkStyle()).accessibilityIdentifier("permission-restart")
+            }
+          }
         }
         if !modeNote.isEmpty {
           SettingsCaption(modeNote, size: 12).accessibilityIdentifier("permission-mode-note")
@@ -151,11 +156,19 @@ extension SettingsView {
         SettingsCaption(SetupText.launchNeedsSetup, size: 12)
       }
     }
+    // the agent's own file and process say what runs, and nothing announces a change there: looked at while the page is open
+    .task {
+      while !Task.isCancelled {
+        runningMode = model.runningMode
+        if modeNote == PermissionModeSetting.restartingNote, case .mode(let saved) = PermissionModeSetting.read(cfg.args), runningMode?.mode == saved { modeNote = "" }
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+      }
+    }
     .alert(
       PermissionModeSetting.askFirstTitle, isPresented: Binding(get: { pendingMode != nil }, set: { if !$0 { pendingMode = nil } }),
       presenting: pendingMode
     ) { m in
-      Button(MacSettingsText.restartNow) { applyMode(m, restart: true) }
+      Button(MacSettingsText.restartNow) { applyMode(m, restart: true, asked: true) }
       Button("Save, restart later") { applyMode(m, restart: false) }
       Button("Cancel", role: .cancel) {}
     } message: { _ in
@@ -166,11 +179,28 @@ extension SettingsView {
   /// The saved mode the running agent does not have yet: named with the running mode when it is known, else without it (a launch the
   /// app attached to after a relaunch). Nil when the agent is not up or has what is saved.
   private var unappliedLine: String? {
-    guard model.sessionIsUp, case .mode(let saved) = PermissionModeSetting.read(cfg.args) else { return nil }
-    if let n = PermissionModeSetting.notYetActive(saved: cfg.args, running: model.status.runningArgs) {
-      return PermissionModeSetting.unappliedLine(saved: n.saved, running: n.running)
+    guard model.agentIsUp, case .mode(let saved) = PermissionModeSetting.read(cfg.args) else { return nil }
+    if let r = runningMode {
+      if r.mode == saved { return nil }
+      return keptFromChat ? PermissionModeSetting.chosenInChatLine(r.mode) : PermissionModeSetting.unappliedLine(saved: saved, running: r.mode)
     }
-    return model.status.runningArgs == nil && model.status.launchPending ? PermissionModeSetting.unappliedUnknownLine(saved: saved) : nil
+    return !model.mainOnSdkNow && model.status.runningArgs == nil && model.status.launchPending ? PermissionModeSetting.unappliedUnknownLine(saved: saved) : nil
+  }
+
+  /// A card in the chat made the agent ask more than what is saved here: a restart keeps that, so none is offered.
+  private var keptFromChat: Bool {
+    guard let r = runningMode, r.fromChat, case .mode(let saved) = PermissionModeSetting.read(cfg.args) else { return false }
+    return r.mode.freedom < saved.freedom
+  }
+
+  private func restartForMode(chosen: Bool) {
+    switch model.permissionModeFollowUp {
+    case .askFirst: chosenAgain = chosen; confirmRestart = true
+    case .restartNow:
+      model.restartForMode(chosen: chosen)
+      modeNote = PermissionModeSetting.restartingNote
+    case .saveOnly: break
+    }
   }
 
   private func modeCard(_ m: PermissionMode, picked: Bool) -> some View {
@@ -206,17 +236,9 @@ extension SettingsView {
     guard loaded else { return }
     if PermissionModeSetting.evaluate(mode, against: model.configNow) == .unchanged {
       // the saved mode the running agent does not have (known to differ, or not known to match after a relaunch): restart to apply
-      let differs =
-        PermissionModeSetting.notYetActive(saved: model.configNow.args, running: model.status.runningArgs)?.saved == mode
-        || (model.status.runningArgs == nil && model.status.launchPending)
-      guard model.sessionIsUp, differs else { return }
-      switch model.permissionModeFollowUp {
-      case .askFirst: confirmRestart = true
-      case .restartNow:
-        model.restartToApply()
-        modeNote = PermissionModeSetting.restartingNote
-      case .saveOnly: break
-      }
+      let running = model.runningMode?.mode
+      let differs = running.map { $0 != mode } ?? (!model.mainOnSdkNow && model.status.runningArgs == nil && model.status.launchPending)
+      if model.agentIsUp, differs { restartForMode(chosen: true) }
       return
     }
     // a half-typed start-up command would save over the new flag: it is saved or reverted first
@@ -231,14 +253,15 @@ extension SettingsView {
     }
   }
 
-  func applyMode(_ mode: PermissionMode, restart: Bool) {
+  func applyMode(_ mode: PermissionMode, restart: Bool, asked: Bool = false) {
     pendingMode = nil
-    model.setPermissionMode(mode, restart: restart)
+    model.setPermissionMode(mode, restart: restart, asked: asked)
     cfg = model.configNow
+    runningMode = model.runningMode
     modeNote =
       restart
       ? PermissionModeSetting.restartingNote
-      : (model.sessionIsUp ? MacSettingsText.changesApply : PermissionModeSetting.savedNotRunning)
+      : (model.agentIsUp ? (unappliedLine == nil ? MacSettingsText.changesApply : "") : PermissionModeSetting.savedNotRunning)
   }
 
   // MARK: the four rows
@@ -289,7 +312,7 @@ extension SettingsView {
         Button(MacSettingsText.restartNow) {
           if model.sessionIsUp, model.status.launchPending {
             switch model.permissionModeFollowUp {
-            case .askFirst: confirmRestart = true
+            case .askFirst: chosenAgain = false; confirmRestart = true
             default: model.restartToApply()
             }
           } else {
@@ -302,7 +325,7 @@ extension SettingsView {
       }
     }
     .alert(PermissionModeSetting.askFirstTitle, isPresented: $confirmRestart) {
-      Button(MacSettingsText.restartNow) { model.restartToApply() }
+      Button(MacSettingsText.restartNow) { model.restartForMode(chosen: chosenAgain, asked: true) }
       Button("Cancel", role: .cancel) {}
     } message: {
       Text(PermissionModeSetting.askFirstBody)

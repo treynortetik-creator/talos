@@ -153,7 +153,3 @@ struct MainLaunchEnvTests {
   }
 
 }
-
-@Suite("Main running without its bridge: the owner's line")
-struct BridgeNotLiveWordingTests {
-}

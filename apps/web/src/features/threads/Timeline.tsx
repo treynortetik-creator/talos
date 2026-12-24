@@ -42,6 +42,7 @@ import { MessageView, TimelineCard } from './MessageView.tsx'
 import { collapseNoticeBursts } from './noticeBursts.ts'
 import { outlineTurns } from './outlineTurns.ts'
 import { clearOwnerScroll, markOwnerScroll, ownerMayScroll, watchOwnerScroll } from './ownerScroll.ts'
+import { QuoteSelection } from './QuoteSelection.tsx'
 import { useRewind } from './RewindDialog.tsx'
 import { dropLine, keepLine, lineWaits, noteLine } from './readerLine.ts'
 import { TurnOutline } from './TurnOutline.tsx'
@@ -49,11 +50,9 @@ import { isAhead, oldestStoredKey, orderTimelineRows, type Row, rewoundMessages 
 import { useImageViewer } from './useImageViewer.ts'
 import { useReplySound } from './useReplySound.ts'
 import { useAgentName, useThreadName } from './useThreads.ts'
-import { answeredCards, showNext, useWaitingKey } from './waitingCards.ts'
+import { answeredCards, answeredLast, showNext, useWaitingKey } from './waitingCards.ts'
 import { useWaitingEditStore } from './waitingEditStore.ts'
 import { backToPlace, type Places, placesInView } from './windowCut.ts'
-
-export { oldestStoredKey, orderTimelineRows, rewoundMessages }
 
 const EMPTY: MessageT[] = []
 // What a row that shows no card, or no inbox item, is handed: the same empty list every time, so memo() sees no change.
@@ -472,6 +471,13 @@ export function Timeline({
     if (!el || before.threadId !== threadId || (loading.current && anchor.current) || !gone.length) return
     el.scrollTop = lastTop.current
     if (editingInside(el)) return
+    if (!finger.current && answeredLast(gone, next)) {
+      clearOwnerScroll() // the last one: like sending a message, also when they had scrolled up to read the card
+      if (readingPlace.current) readingPlace.current = 'end'
+      pinToBottom(el)
+      untouched.current = true
+      return
+    }
     if (leftEnd.current) el.scrollTop += heldShift(el) ?? 0
     else follow(el)
     const shown = movedOn.current || finger.current ? undefined : showNext(el, gone, next)
@@ -483,7 +489,7 @@ export function Timeline({
     held.current = !atBottom(el) && !leftEnd.current
     setAway(!isNearBottom(el) || held.current)
     sweepPlaces(true)
-  }, [waiting, threadId, scrollRef, follow, noteEnd])
+  }, [waiting, threadId, scrollRef, follow, noteEnd, pinToBottom])
 
   // Keep the bottom in view unless the owner scrolled up. The owner's own new message always goes there (FOLLOW_NEW_TEXT).
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs on every new row
@@ -985,6 +991,7 @@ export function Timeline({
             {lastAgent?.text ? `${agent}: ${lastAgent.text.slice(0, 200)}` : ''}
           </div>
         </ScrollRegion>
+        <QuoteSelection key={`quote-${threadId}`} threadId={threadId} listRef={scrollRef} />
         <JumpCorner show={away && rows.length > 0} fresh={fresh} onJump={jump} />
       </div>
       <ImageViewer att={viewer} onClose={closeViewer} />

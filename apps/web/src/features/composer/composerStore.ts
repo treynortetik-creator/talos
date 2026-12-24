@@ -54,15 +54,18 @@ export type PhonePick = { key: string; what: 'photo' | 'file' }
 /** A lost file can not be retried and never goes out: it must not keep the owner from attaching it again. */
 export const takesSlot = (c: Chip): boolean => !c.lost
 export type SendFailure = { texts: string[]; message: string }
-/** `mention` adds a file's `@path` after the draft on the same line (see files/mention.ts). */
-export type Prefill = { text: string; mode: 'replace' | 'append' | 'mention' }
+/**
+ * `mention` adds a file's `@path` after the draft on the same line (see files/mention.ts). `instead`: a box that holds exactly one of
+ * these texts, offered earlier and not touched since, takes the new text in its place.
+ */
+export type Prefill = { text: string; mode: 'replace' | 'append' | 'mention'; instead?: readonly string[] }
 /** What a message is quoting: its id (sent as `reply_to`) and a short excerpt to show. */
 export type ReplyTarget = { id: string; author: 'owner' | 'agent' | 'other'; excerpt: string }
 
 type State = {
   prefill: Record<string, Prefill | undefined>
   /** `append` adds the text after what is already in the box (Edit on a failed message); the default replaces it. */
-  prefillComposer(threadId: string, text: string, mode?: 'replace' | 'append' | 'mention'): void
+  prefillComposer(threadId: string, text: string, mode?: Prefill['mode'], instead?: readonly string[]): void
   consumePrefill(threadId: string): Prefill | undefined
   /** Files dropped on the chat, waiting for that thread's composer to take them through its attach flow. */
   dropped: Record<string, File[]>
@@ -114,14 +117,14 @@ type State = {
 
 export const useComposerStore = create<State>((set, get) => ({
   prefill: {},
-  prefillComposer(threadId, text, mode = 'replace') {
+  prefillComposer(threadId, text, mode = 'replace', instead) {
     set((s) => {
       // Mentions pile up: each tap on a file adds its @path to what waits, so none is lost before the chat is opened, and a
       // later Ask or append (or a mention after one) keeps the other's words rather than replacing them.
       const waiting = ownValue(s.prefill, threadId)
       // the same file tapped twice is one mention
       if (mode === 'mention' && waiting && ` ${waiting.text} `.includes(` ${text} `)) return s
-      let next: Prefill = { text, mode }
+      let next: Prefill = { text, mode, ...(instead ? { instead } : {}) }
       if (waiting?.mode === 'mention' && mode === 'mention') next = { text: `${waiting.text} ${text}`, mode }
       else if (waiting?.mode === 'mention')
         next = { text: `${text} ${waiting.text}`, mode } // the words, then the files
@@ -261,8 +264,8 @@ export const resetComposer = () => {
   useComposerStore.setState(useComposerStore.getInitialState(), true)
   useWaitingEditStore.setState(useWaitingEditStore.getInitialState(), true)
 }
-export const prefillComposer = (threadId: string, text: string, mode?: 'replace' | 'append' | 'mention') =>
-  useComposerStore.getState().prefillComposer(threadId, text, mode)
+export const prefillComposer = (threadId: string, text: string, mode?: Prefill['mode'], instead?: readonly string[]) =>
+  useComposerStore.getState().prefillComposer(threadId, text, mode, instead)
 
 /** What this page last read from or wrote to a thread's stored draft: another tab's later write differs from it. */
 const seenDraft = new Map<string, string>()

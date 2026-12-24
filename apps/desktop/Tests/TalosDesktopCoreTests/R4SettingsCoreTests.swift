@@ -60,9 +60,3 @@ struct OpenWindowAtLaunchTests {
   }
 
 }
-
-// "Unstick the agent" (2026-11-19): the stuck-Main watchdog presses Esc and sends the message again, unless switched off.
-@Suite("Unstick the agent setting")
-struct UnstickMainSettingTests {
-
-}

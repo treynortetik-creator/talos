@@ -5,7 +5,7 @@ import os
 /// a fresh setup finds a relay at once and then fails at Connect this Mac against a server that no longer knows this Mac.
 ///
 /// `bridge.key` is this Mac's identity: paired phones pin its fingerprint, so moving a WORKING install's key makes every phone refuse the
-/// Mac. These files therefore move only on the owner's own press of "I don't have an invite" on a fresh setup, and only when nothing says
+/// Mac. These files therefore move only on the owner's own press of "Continue without an invite" on a fresh setup, and only when nothing says
 /// they may be in use. Every doubt (an unreadable file, a status file that is missing or odd, a pid that is alive, a file whose age cannot
 /// be told from the setup's start) means: move nothing.
 ///

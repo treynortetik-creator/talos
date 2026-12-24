@@ -58,7 +58,7 @@ public struct CloneProvisioner: Sendable {
     public var installerRunning: @Sendable () -> Bool = { CloneProvisioner.appleInstallerRunning() }
     /// How often the tools are looked for while macOS installs them, and how long to wait (the download is the slow part).
     public var toolsPollInterval: Double = 3
-    public var toolsTimeout: Double = 30 * 60
+    public var toolsTimeout: Double = 60 * 60
     /// Where git is looked for once the tools are there; `git` below overrides it (a test).
     public var findGit: @Sendable () -> String? = { CloneProvisioner.findGit(cltInstalled: true, isExecutable: FileManager.default.isExecutableFile) }
     /// The commit this release was made from on the public repository (the snapshot commit `mac-v<version>` names), stamped into the

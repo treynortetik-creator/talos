@@ -220,7 +220,7 @@ echo a2 > "$G/apps/web/a.txt"; git -C "$G" commit -qam web
 if gate; then bad "gate ran desktop for a web-only change"; else ok "web-only change -> skipped"; fi
 echo c2 > "$G/packages/protocol/src/native.ts"; git -C "$G" commit -qam native
 if gate; then ok "native.ts change -> runs"; else bad "native.ts change did not run desktop"; fi
-# desktop tests read these two bridge files (ClaudeEnvScrubTests, FallbackPreambleTests); other bridge files do not run desktop
+# the two bridge files ci-desktop-gate.sh names (ClaudeEnvScrubTests reads the first); other bridge files do not run desktop
 for f in apps/bridge/src/claude-env.ts apps/bridge/test/fixtures/agent-instructions/worker.txt; do
   git -C "$G" reset -q --hard "$BASE"; echo x >> "$G/$f"; git -C "$G" commit -qam bridge
   if gate; then ok "$f change -> runs"; else bad "$f change did not run desktop"; fi
