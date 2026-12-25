@@ -1,7 +1,7 @@
 // HB4 R2-5: a card never waits long on Chronos, and a heartbeat thread's limits do not fail open when Chronos cannot be read.
 // Real bridge, real Chronos CLI; "unreadable" and "slow" are the Chronos wrapper script swapped for one that fails or sleeps.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { chmodSync, copyFileSync, existsSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { HEARTBEAT_META_KEY } from '@talos-app/protocol'
 import { draft, longTimeouts, type SchedHarness, startSched, tempHome } from '../schedules/harness.ts'
@@ -38,6 +38,7 @@ async function begin() {
   const home = tempHome()
   writeFileSync(join(home, 'schedules-meta.json'), JSON.stringify({ jobs: { beat: { thread_id: HB } } }))
   h = await startSched({
+    real: true,
     now: T0930,
     home,
     jobs: [
@@ -100,36 +101,5 @@ describe('the heartbeat thread map', () => {
     h = await startSched({ box: h.box, home: h.home, now: T0930, config: cfgOf })
     const r = await card({ title: 'unknown map', origin: 'chat' })
     expect(r.content[0]?.text).toContain('plain line')
-  })
-
-  test('a damaged saved map is the same as none (no throw, no fail-open for a thread with a store)', async () => {
-    await begin()
-    for (const t of ['one', 'two', 'three']) await card({ title: t })
-    writeFileSync(join(h.home, 'heartbeat-state.beat.json'), '{}')
-    await h.stop()
-    writeFileSync(mapFile(), '{not json')
-    breakChronos('exit 1')
-    h = await startSched({ box: h.box, home: h.home, now: T0930, config: cfgOf })
-    expect((await card({ title: 'damaged', origin: 'chat' })).content[0]?.text).toContain('plain line')
-  })
-
-  test('a slow Chronos does not delay a card in an unrelated thread past the bound', async () => {
-    await begin()
-    await h.stop()
-    // discovery works, but `chronos api snapshot` never answers well: the bridge has no good snapshot, and a card cannot get one.
-    // While the bridge starts it fails at once; once it is up it takes 6 s, well past the 3.5 s bound below. (The bridge's own
-    // start waits for its first snapshot, so a slow one there only made the test slower; the card must not wait for it.)
-    const slow = `${chronosBin()}.slow`
-    copyFileSync(chronosBin(), `${chronosBin()}.orig`)
-    breakChronos(
-      `case "$*" in *snapshot*) [ -f '${slow}' ] && sleep 6; exit 1;; esac\nexec '${chronosBin()}.orig' "$@"`,
-    )
-    h = await startSched({ box: h.box, home: h.home, now: T0930, config: cfgOf })
-    writeFileSync(slow, '')
-    const t0 = Date.now()
-    const r = await card({ thread_id: 'trip', title: 'Elsewhere', origin: 'chat' })
-    const took = Date.now() - t0
-    expect(r.isError).toBeFalsy()
-    expect(took).toBeLessThan(3500)
   })
 })

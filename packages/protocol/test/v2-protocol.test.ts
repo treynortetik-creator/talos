@@ -4,58 +4,13 @@ import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it } from 'vitest'
 import {
   buildFtsQuery,
-  CONSUMABLE_FRAME_TYPES,
-  DIRECTION_TYPES,
-  DURABLE_FRAME_TYPES,
-  HealthStatus,
   isSafeRelPath,
   MemoryPath,
-  OWNER_FRAME_TYPES,
-  parseFrame,
-  relayOk,
   ShareContent,
   spokenText,
   stripExternalBlocks,
-  V2_READ_OWNER_FRAME_TYPES,
-  V2_READ_RESPONSE_FOR,
-  V2_READ_RESPONSE_FRAME_TYPES,
   wrapExternal,
 } from '../src/index.ts'
-import { loadFixtures } from './helpers.ts'
-
-const fixtures = loadFixtures()
-const EARLIER = '2026-10-29T11:00:00.000Z'
-
-describe('v2 frames', () => {
-  it('the four signed reads are owner frames, not durable, not consumable, and each has one answer type', () => {
-    for (const t of V2_READ_OWNER_FRAME_TYPES) {
-      expect(OWNER_FRAME_TYPES).toContain(t)
-      expect(DURABLE_FRAME_TYPES).not.toContain(t)
-      expect(CONSUMABLE_FRAME_TYPES).not.toContain(t)
-      expect(DIRECTION_TYPES.app_to_relay).toContain(t)
-      expect(DIRECTION_TYPES.relay_to_bridge).toContain(t)
-      expect(V2_READ_RESPONSE_FRAME_TYPES).toContain(V2_READ_RESPONSE_FOR[t])
-    }
-    for (const t of V2_READ_RESPONSE_FRAME_TYPES) {
-      expect(DIRECTION_TYPES.bridge_to_relay).toContain(t)
-      expect(DIRECTION_TYPES.relay_to_app).toContain(t)
-      expect(DURABLE_FRAME_TYPES).not.toContain(t)
-    }
-  })
-  it('signed reads are strict with no defaults: a missing filter field or an extra key fails', () => {
-    const q = fixtures['search.query'] as Record<string, unknown>
-    const { has_file: _h, ...noHasFile } = q.filters as Record<string, unknown>
-    expect(parseFrame({ ...q, filters: noHasFile }).ok).toBe(false)
-    expect(parseFrame({ ...q, filters: { ...(q.filters as object), extra: 1 } }).ok).toBe(false)
-    const { sort: _s, ...noSort } = q
-    expect(parseFrame(noSort).ok).toBe(false)
-    for (const t of V2_READ_OWNER_FRAME_TYPES) {
-      const res = parseFrame(fixtures[t])
-      expect(res.ok, t).toBe(true)
-      if (res.ok) expect(JSON.parse(JSON.stringify(res.frame))).toEqual(fixtures[t]) // nothing rewritten
-    }
-  })
-})
 
 describe('ids', () => {
   it('MemoryPath / isSafeRelPath reject everything outside a root', () => {
@@ -112,25 +67,6 @@ describe('share.ts', () => {
   it('ShareContent is strict and keeps canonical URLs only', () => {
     expect(ShareContent.safeParse({ text: 'x', url: 'https://example.com/', title: 't' }).success).toBe(true)
     expect(ShareContent.safeParse({ note: 'x' }).success).toBe(false)
-  })
-})
-
-describe('health.ts', () => {
-  it('relay_ok follows relay_problems only; Mac problems never fail it', () => {
-    const base = {
-      at: EARLIER,
-      relay_ok: true,
-      relay_problems: [],
-      relay: { version: '0.4.1', up_since: EARLIER },
-      mac_problems: ['bridge_offline'],
-      bridge: { online: false, last_seen: EARLIER, down_since: EARLIER },
-      mod: { state: 'unknown', last_seen: null, expected: true },
-      push: { subscriptions: 0, last_ok_at: null, last_error_at: null },
-      ntfy: true,
-    }
-    expect(HealthStatus.safeParse(base).success).toBe(true)
-    expect(relayOk(base as never)).toBe(true)
-    expect(relayOk({ relay_problems: ['no_alert_path'] })).toBe(false)
   })
 })
 

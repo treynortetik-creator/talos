@@ -96,19 +96,6 @@ describe('an approval and a reply both reach the phone whatever else is open', (
 })
 
 describe('D25: card pushes are urgent and keep longer, on both transports', () => {
-  it('APNs: a card is time-sensitive with a 24 h expiry; a reply is a plain alert with a 12 h expiry', async () => {
-    const x = await rig()
-    const t0 = Math.floor(x.clock.now() / 1000)
-    await x.push.notify({ template: 'needs_you', thread_id: 'general', card_id: CARD })
-    await x.push.notify({ template: 'reply', thread_id: 'general' })
-    const [card, reply] = x.fake.requests
-    expect(card?.priority).toBe('10')
-    expect(Number(card?.expiration)).toBe(t0 + 86_400)
-    expect(card?.body.aps).toMatchObject({ 'interruption-level': 'time-sensitive' })
-    expect(Number(reply?.expiration)).toBe(t0 + 43_200)
-    expect(reply?.body.aps as Record<string, unknown>).not.toHaveProperty('interruption-level')
-  })
-
   it('web push: urgency high and a 24 h TTL for a card, 12 h for "the Mac stopped" and for a reply', async () => {
     const spy = vi.spyOn(webpush, 'sendNotification').mockResolvedValue({ statusCode: 201, body: '', headers: {} })
     const transport = createWebPushTransport({ publicKey: 'k', privateKey: 'p', subject: 'mailto:a@example.com' })

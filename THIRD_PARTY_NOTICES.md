@@ -1,13 +1,8 @@
 # Third-party notices
 
-Reference files vendored under `third_party/` (read-only, not part of the build). The table below gives the upstream and
-licence of each; the sources listed under "Sources no longer vendored" were removed, and their licence texts are kept in
-this file. `third_party/chronos` carries upstream's `LICENSE` (MIT, the same owner as this
-repository). Copied code keeps a header comment naming its source file and licence.
-
-| Path                                                           | Upstream                                                          | Licence                            |
-| -------------------------------------------------------------- | ----------------------------------------------------------------- | ---------------------------------- |
-| `third_party/chronos/` (bin, lib, LICENSE, two test stand-ins) | github.com/treynortetik-creator/chronos tag `v0.5.0` @ `a85c0875` | MIT, same owner as this repository |
+Code from others that Talos ships or once held copies of, with its licences. Copied code keeps a header comment naming its
+source file and licence. Talos's scheduler, `apps/chronos`, has its own [`LICENSE`](apps/chronos/LICENSE) (MIT); where it came
+from is in [`apps/chronos/PROVENANCE.md`](apps/chronos/PROVENANCE.md).
 
 ## Programs bundled inside the prebuilt Mac app
 
@@ -1901,6 +1896,14 @@ Public License instead of this License.
 | yargs               | github.com/yargs/yargs                             | 18.2.1  | MIT; npm dependency of @puppeteer/browsers (its command line, not used by the bridge)                                                                |
 | modern-tar          | github.com/ayuhito/modern-tar                      | 0.8.7   | MIT, Copyright (c) 2025 Ayuhito; npm dependency of @puppeteer/browsers (tar archives, not used for the zip the bridge installs)                      |
 
+## Browser tools (apps/bridge)
+
+| Package         | Upstream                            | Version                 | Licence                                                                                                 |
+| --------------- | ----------------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------- |
+| @playwright/mcp | github.com/microsoft/playwright-mcp | 0.0.88                  | Apache-2.0, Copyright (c) Microsoft Corporation; npm dependency, the agent's browser tools; not bundled |
+| playwright      | github.com/microsoft/playwright     | 1.67.0-alpha-2026-12-17 | Apache-2.0; npm dependency of @playwright/mcp                                                           |
+| playwright-core | github.com/microsoft/playwright     | 1.67.0-alpha-2026-12-17 | Apache-2.0; npm dependency of @playwright/mcp                                                           |
+
 ## Swift dependencies (apps/desktop)
 
 | Package   | Upstream                           | Version | Licence                                                                                       |
@@ -1962,9 +1965,7 @@ Public License instead of this License.
 | `apps/web/src/features/mcp-add/form-logic.ts`                       | github.com/pingdotgg/t3code `apps/web/src/components/settings/mcpServerForm.logic.ts` @ `9abb7287` (the draft and its checks)                                                                                           | MIT, Copyright (c) 2026 T3 Tools Inc.       |
 | `apps/bridge/src/peer/tailscale-serve.ts`                           | github.com/pingdotgg/t3code `packages/tailscale/src/tailscale.ts` @ `a22a4f9b` (status parsing, serve and serve-off arguments, failure table)                                                                           | MIT, Copyright (c) 2026 T3 Tools Inc.       |
 | `apps/bridge/src/sdk-thread/can-use-tool.ts`                        | github.com/pingdotgg/t3code `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts` (`canUseToolEffect`, `withoutClaudeCanUseToolShadowedWarning`) @ `a22a4f9b`                                                  | MIT, Copyright (c) 2026 T3 Tools Inc.       |
-| `apps/bridge/test/sdk-thread/parity/sdk.ts`                         | github.com/pingdotgg/t3code `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts` (one fake query per turn) @ `a22a4f9b`                                                                                  | MIT, Copyright (c) 2026 T3 Tools Inc.       |
 | `apps/bridge/src/sdk-thread/query-policy.ts`                        | github.com/pingdotgg/t3code `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts` (runtime query policy, effective key and replacement error) @ `a22a4f9b`                                                     | MIT, Copyright (c) 2026 T3 Tools Inc.       |
-| `apps/bridge/test/sdk-thread/query-policy.test.ts`                  | github.com/pingdotgg/t3code `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts` (query policy tests) @ `a22a4f9b`                                                                                       | MIT, Copyright (c) 2026 T3 Tools Inc.       |
 | `apps/bridge/src/sdk-thread/resume-at.ts`                           | github.com/pingdotgg/t3code `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts` (resume history) @ `a22a4f9b`                                                                                                | MIT, Copyright (c) 2026 T3 Tools Inc.       |
 | `apps/bridge/test/sdk-thread/resume-at.test.ts`                     | github.com/pingdotgg/t3code `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts` (resume history) @ `a22a4f9b`                                                                                           | MIT, Copyright (c) 2026 T3 Tools Inc.       |
 | `apps/bridge/src/sdk-thread/query-environment.ts`                   | github.com/pingdotgg/t3code `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts` (query setup) @ `a22a4f9b`                                                                                                   | MIT, Copyright (c) 2026 T3 Tools Inc.       |

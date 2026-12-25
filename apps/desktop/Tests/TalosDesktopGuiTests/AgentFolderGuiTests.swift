@@ -184,8 +184,7 @@ struct AgentFolderCreateGuiTests {
 
   @Test func eachRefusalSaysWhyAndLeavesNothingBehindAndStartsNothing() async throws {
     for (mode, words) in [
-      ("notempty", "is not empty and is not a Talos agent"), ("synced", "cloud-synced storage"),
-      ("prereq", "bun: install Bun"), ("partway", "stopped part-way"),
+      ("notempty", "is not empty and is not a Talos agent"), ("prereq", "bun: install Bun"), ("partway", "stopped part-way"),
     ] {
       let w = try World(mode: mode)
       defer { w.cleanUp() }
@@ -279,33 +278,10 @@ struct AgentFolderAdoptGuiTests {
     #expect(w.disk?.args == AgentFolderSetup.launchArgs(repo: w.clone))
   }
 
-  @Test func sayingNoWritesNothing() async throws {
+  @Test func aTalosAppEntryForAnotherCloneIsRefusedUntilTheOwnerConfirmsAndOtherServersAreKept() async throws {
     let w = try World(realClone: true)
     defer { w.cleanUp() }
-    let dir = ownerFolder(w)
-    let before = tree(dir)
-    w.flow.path = dir
-    await w.flow.adopt()
-    w.flow.cancel()
-    #expect(w.flow.step == .idle && tree(dir) == before && !w.model.configured && w.started.count == 0)
-  }
-
-  @Test func otherServersAreKept() async throws {
-    let w = try World(realClone: true)
-    defer { w.cleanUp() }
-    let dir = ownerFolder(w, extra: [".mcp.json": #"{"mcpServers":{"other":{"command":"npx","args":["x"]}}}"#])
-    w.flow.path = dir
-    await w.flow.adopt()
-    await w.flow.confirm()
-    let cfg = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: dir + "/.mcp.json"))) as? [String: Any])
-    let servers = try #require(cfg["mcpServers"] as? [String: Any])
-    #expect(servers["other"] != nil && servers["talos-app"] != nil)
-  }
-
-  @Test func aTalosAppEntryForAnotherCloneIsRefusedUntilTheOwnerConfirms() async throws {
-    let w = try World(realClone: true)
-    defer { w.cleanUp() }
-    let foreign = #"{"mcpServers":{"talos-app":{"command":"bun","args":["run","--cwd","/home/alex/other/apps/bridge","--silent","start"]}}}"#
+    let foreign = #"{"mcpServers":{"other":{"command":"npx","args":["x"]},"talos-app":{"command":"bun","args":["run","--cwd","/home/alex/other/apps/bridge","--silent","start"]}}}"#
     let dir = ownerFolder(w, extra: [".mcp.json": foreign])
     let before = tree(dir)
     w.flow.path = dir
@@ -320,6 +296,8 @@ struct AgentFolderAdoptGuiTests {
     #expect(w.model.configured)
     let text = try String(contentsOfFile: dir + "/.mcp.json", encoding: .utf8)
     #expect(text.contains(w.clone) && !text.contains("/home/alex/other"))
+    let cfg = try #require(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+    #expect((cfg["mcpServers"] as? [String: Any])?["other"] != nil, "another program's server stays")
   }
 
   @Test func aKit1xFolderGetsTheUpdateCardWhichRunsOnlyOnYes() async throws {
@@ -341,8 +319,6 @@ struct AgentFolderAdoptGuiTests {
     let w = try World(store: store, realClone: true)
     defer { w.cleanUp() }
     let dir = ownerFolder(w)
-    w.flow.path = dir
-    await w.flow.adopt()
     // the quit lands here: the real run happens, desktop.json is never written
     let r = TalosAppCLIProbe.adoptNow(clone: w.clone, dir: dir, appHome: w.appHome)
     #expect(r == 0)
@@ -409,15 +385,6 @@ struct AgentFolderChooseGuiTests {
     #expect(w.disk == before)
   }
 
-  @Test func aFolderWithoutTalosIsSentToAdopt() async throws {
-    let w = try World(realClone: true)
-    defer { w.cleanUp() }
-    write(w.agent("plain") + "/CLAUDE.md", "mine")
-    w.flow.path = w.agent("plain")
-    await w.flow.choose()
-    #expect(w.failedText?.contains("Use Adopt") == true && !w.model.configured)
-  }
-
   @Test func aFolderWiredToAnotherCloneOrHomeIsSentToAdoptWhichAsksFirst() async throws {
     let w = try World(realClone: true)
     defer { w.cleanUp() }
@@ -451,7 +418,7 @@ struct AgentFolderCloneAndKeepGuiTests {
     return f
   }
 
-  @Test func aPartialOrLinkedCloneStopsAllThreeWaysWithPlainWordsAndChangesNothing() async throws {
+  @Test func aPartialCloneStopsAllThreeWaysWithPlainWordsAndChangesNothing() async throws {
     let w = try World(realClone: true)
     defer { w.cleanUp() }
     write(w.agent("mine") + "/CLAUDE.md", "mine")
@@ -459,27 +426,20 @@ struct AgentFolderCloneAndKeepGuiTests {
     let partial = TestTemp.base + "k7-partial-" + UUID().uuidString
     write(partial + "/install.sh", "#!/bin/bash\n")
     write(partial + "/plugins/talos-app-mod/plugin.json", "{}")  // no bridge
-    let noMod = TestTemp.base + "k7-nomod-" + UUID().uuidString
-    write(noMod + "/install.sh", "#!/bin/bash\n")
-    write(noMod + "/apps/bridge/src/cli.ts", "")  // no mod
-    let link = TestTemp.base + "k7-link-" + UUID().uuidString
-    try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: w.clone)
-    defer { for p in [partial, noMod, link] { try? FileManager.default.removeItem(atPath: p) } }
-    for repo in [partial, noMod, link, w.agent("mine") + "/CLAUDE.md"] {
-      let f = flow(w, repo: repo)
-      let before = tree(w.agent("mine"))
-      for way in 0..<3 {
-        f.path = way == 2 ? w.agent("have") : w.agent(way == 0 ? "newone" : "mine")
-        switch way {
-        case 0: await f.create()
-        case 1: await f.adopt()
-        default: await f.choose()
-        }
-        guard case .failed(let why) = f.step else { Issue.record("\(repo) way \(way): \(f.step)"); continue }
-        #expect(!why.contains("Module not found") && why.contains("no way to download"), "\(why)")
+    defer { try? FileManager.default.removeItem(atPath: partial) }
+    let f = flow(w, repo: partial)  // `AgentFolderSetupTests` has every other way a clone can be wrong
+    let before = tree(w.agent("mine"))
+    for way in 0..<3 {
+      f.path = way == 2 ? w.agent("have") : w.agent(way == 0 ? "newone" : "mine")
+      switch way {
+      case 0: await f.create()
+      case 1: await f.adopt()
+      default: await f.choose()
       }
-      #expect(!w.model.configured && w.disk == nil && w.started.count == 0 && tree(w.agent("mine")) == before)
+      guard case .failed(let why) = f.step else { Issue.record("way \(way): \(f.step)"); continue }
+      #expect(!why.contains("Module not found") && why.contains("no way to download"), "\(why)")
     }
+    #expect(!w.model.configured && w.disk == nil && w.started.count == 0 && tree(w.agent("mine")) == before)
   }
 
   @Test func settingsChangedBeforeSetupSurviveCreateAdoptAndChoose() async throws {

@@ -5,12 +5,6 @@ import TalosDesktopCore
 /// Independent review of PR #68 (OC3). Tests named FINDING fail until the finding is fixed.
 @Suite("Review OC3 core")
 struct ReviewOC3CoreTests {
-  /// Swift compares `Character`s, so a grapheme whose base is a-z passes the range check. The protocol's regex is ASCII.
-  @Test func FINDING_aThreadIdIsAsciiOnly() {
-    #expect(!WorkerSpec.isThreadId("a\u{200D}b"), "zero-width joiner")
-    #expect(!WorkerSpec.isThreadId("q\u{0323}"), "combining mark with no precomposed form")
-    #expect(!WorkerSpec.isThreadId("trip\u{0301}x"), "combining mark on a letter")
-  }
 
   /// `tmuxName` must always be a name `TmuxCommands.isValidSessionName` accepts (D1-REVIEW finding 2).
   @Test func aValidThreadIdAlwaysMakesAValidSessionName() {
@@ -18,7 +12,8 @@ struct ReviewOC3CoreTests {
       #expect(WorkerSpec.isThreadId(id))
       #expect(TmuxCommands.isValidSessionName(WorkerSpec.tmuxName(id)))
     }
-    for bad in ["", "A", "1a", "a-b", "a.b", "a:b", "a b", "a/b", "../x", "_nochannel", String(repeating: "a", count: 33)] {
+    for bad in ["", "A", "1a", "a-b", "a.b", "a:b", "a b", "a/b", "../x", "_nochannel", String(repeating: "a", count: 33),
+      "a\u{200D}b", "q\u{0323}", "trip\u{0301}x"] {
       #expect(!WorkerSpec.isThreadId(bad), "\(bad)")
     }
   }

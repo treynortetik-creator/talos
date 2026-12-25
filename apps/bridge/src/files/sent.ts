@@ -9,6 +9,7 @@
 // scanned: a page can come back short with a cursor, and the app asks for the next one.
 import type { Database } from 'bun:sqlite'
 import { AttachmentRef, FILES_SENT_PAGE_MAX, type FrameOf, type SentFileT, sentFileType } from '@talos-app/protocol'
+import { chatKeepDays } from '../chat-keep.ts'
 import type { BridgeContext } from '../context.ts'
 import type { HistoryStore } from '../history-store.ts'
 import { ReadError } from '../v2-seams.ts'
@@ -178,6 +179,6 @@ export function filesSentFor(ctx: BridgeContext, store: HistoryStore): FilesSent
     db: store.db,
     threads: () => ctx.config.config.threads.map((t) => t.id),
     removed: (id) => ctx.media.removedInfo(id) !== undefined,
-    historyDays: () => ctx.env.historyDays,
+    historyDays: () => chatKeepDays(ctx),
   })
 }

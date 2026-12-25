@@ -53,9 +53,9 @@ struct DevChannelsReviewTests {
 
   /// Three owner resets in an hour, then one real crash: the cold starts spent nothing of the crash loop's cap, so the fourth reset is
   /// answered, and the crash restarts (and is answered) instead of being stopped as a crash loop.
-  @Test(arguments: bothHosts)
-  func threeColdResetsThenACrashStillRestarts(kind: HostKind) throws {
-    let r = try Rig(kind, scenario: "dev-dialog-crash-fourth.sh", env: ["FAKE_CRASH_START": "4", "FAKE_CRASH_AFTER": "5"], timings: timings())
+  @Test(.enabled(if: Rig.hasTmux))
+  func threeColdResetsThenACrashStillRestarts() throws {
+    let r = try Rig(.tmux, scenario: "dev-dialog-crash-fourth.sh", env: ["FAKE_CRASH_START": "4", "FAKE_CRASH_AFTER": "5"], timings: timings())
     defer { r.teardown() }
     r.start()
     for n in 1...4 {
@@ -75,10 +75,10 @@ struct DevChannelsReviewTests {
   /// The auto-confirm cap counts crash restarts only (the cold start before spent none of it), and reaching it ends the pressing, not
   /// the restarting: with a cap of one, the first restart is answered; after the second crash the agent is restarted again and its
   /// warning waits for the owner. It used to be stopped there as a "crash loop", which also put back the last good setup.
-  @Test(arguments: bothHosts)
-  func pastTheAutoConfirmCapTheRestartWaitsForTheOwnerAndIsNotACrashLoop(kind: HostKind) throws {
+  @Test(.enabled(if: Rig.hasTmux))
+  func pastTheAutoConfirmCapTheRestartWaitsForTheOwnerAndIsNotACrashLoop() throws {
     let r = try Rig(
-      kind, scenario: "crash-after.sh", env: ["FAKE_CRASH_SECONDS": "1", "FAKE_CRASHES": "2"], timings: timings { $0.confirmCap = 1 })
+      .tmux, scenario: "crash-after.sh", env: ["FAKE_CRASH_SECONDS": "1", "FAKE_CRASHES": "2"], timings: timings { $0.confirmCap = 1 })
     defer { r.teardown() }
     r.start()
     #expect(r.wait(60) { r.sup.tickNow(); return r.starts.count >= 2 && answers(r).count == 2 }, "the restart was answered: \(r.phase()), audit: \(r.audit)")
@@ -88,10 +88,11 @@ struct DevChannelsReviewTests {
       r.tickThrough { r.sup.status.needsYou == .restartNotConfirmed(.rateLimited) },
       "its warning waits for the owner: \(String(describing: r.sup.status.needsYou)), audit: \(r.audit)")
     #expect(r.tickThrough { r.sup.mainPopupItem() != nil }, "offered on the popup: \(r.audit)")
-    for _ in 0..<10 {
-      usleep(200_000)
+    for _ in 0..<3 {
+      usleep(150_000)
       r.sup.tickNow()
     }
+    #expect(r.allEvents.filter { if case .autoConfirmed = $0 { return true } else { return false } }.count == 1, "the answered restart's note only")
     #expect(r.phase() == .starting && r.starts.count == 3 && answers(r).count == 2, "held, not pressed: \(r.phase())")
     #expect(!r.audit.contains(" crash_loop") && !r.allEvents.contains(.stoppedRestarting), "not a crash loop: \(r.audit)")
     #expect(!r.audit.contains("restore_start") && !r.posts.contains { $0.hasPrefix("restore-last-good") }, "no restore: \(r.posts)")
@@ -167,7 +168,7 @@ struct DevChannelsReviewTests {
       try FileManager.default.removeItem(atPath: flag)  // the client stops typing
       #expect(r.wait(10) { r.sup.tickNow(); return isRunning(r.phase()) }, "answered by itself: \(r.phase()), audit: \(r.audit)")
       r.sup.drain()
-      usleep(500_000)
+      usleep(300_000)  // timing-ok: a negative window, nothing may come in it
       #expect(r.devChannelPosts.isEmpty, "nobody was paged: \(r.posts)")
       #expect(!r.allEvents.contains { if case .needsYou = $0 { return true } else { return false } }, "\(r.allEvents)")
       #expect(answers(r).count == 2)
@@ -180,7 +181,5 @@ struct DevChannelsReviewTests {
       #expect(r.devChannelPosts.count == 1, "once: \(r.posts)")
     }
   }
-
-  // MARK: the stall exemption ends with the start
 
 }

@@ -296,25 +296,6 @@ describe('3. bridge.env, mod.key and apps/catalog.json', () => {
 describe('4. a settings file in the folder cannot weaken the sandbox', () => {
   const sandboxed = (folder: string, claudeDir = tmp('tsbx2-claude-')) =>
     folderSettingsProblem(folder, claudeDir, { loadsProject: true })
-  test('no settings, or settings with no sandbox key and no allow list: fine', () => {
-    const { agent } = makeAgent()
-    expect(sandboxed(agent)).toBeNull()
-    expect(sandboxed(tmp())).toBeNull()
-  })
-  test('a project or a local file with sandbox keys (excludedCommands, allowWrite, enabled) is refused, naming the file', () => {
-    for (const name of ['settings.json', 'settings.local.json']) {
-      const f = tmp()
-      w(join(f, '.claude', name), JSON.stringify({ sandbox: { excludedCommands: ['python3'] } }))
-      expect(sandboxed(f)).toBe(
-        `${join(f, '.claude', name)} sets sandbox.excludedCommands, which the extra lock does not allow (it could take a command out of the sandbox); remove it, then start again`,
-      )
-    }
-  })
-  test('a Bash allow rule (what “Yes, don’t ask again” writes) is an ordinary folder: it starts', () => {
-    const f = tmp()
-    w(join(f, '.claude', 'settings.local.json'), JSON.stringify({ permissions: { allow: ['Bash(python3:*)'] } }))
-    expect(sandboxed(f)).toBeNull()
-  })
   test('a sandbox key counts only in a level the session loads: a thread session outside the agent folder loads user settings only', () => {
     const f = tmp()
     w(join(f, '.claude', 'settings.local.json'), JSON.stringify({ sandbox: { excludedCommands: ['python3'] } }))

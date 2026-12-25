@@ -5,7 +5,9 @@
 import { lstatSync, rmSync, unlinkSync } from 'node:fs'
 import { ThreadId } from '@talos-app/protocol'
 import { OWNER_AT_PREFIX } from './agent-quiet.ts'
+import { removeFile } from './fsutil.ts'
 import type { HistoryStore } from './history-store.ts'
+import { liveReplyPath } from './sdk-thread/live-reply.ts'
 import { threadLane } from './session-lane.ts'
 import { workerDir } from './worker/files.ts'
 
@@ -31,6 +33,7 @@ export function forgetThreads(
   const left: Array<{ id: string; why: string }> = []
   for (const id of ids) {
     if (!ThreadId.safeParse(id).success) continue // never builds a path from something that is not a thread id
+    removeFile(liveReplyPath(home, id)) // a reply half written when its session died
     try {
       store.deleteThread(id)
     } catch (e) {
@@ -56,7 +59,7 @@ export function forgetThreads(
   return left
 }
 
-/** Every table and key the bridge keeps by thread id. `outside_text_at:<id>` stays on purpose: it is only a timestamp of prompt-injection exposure that the trust quiet window reads (trust.ts quietSince), so erasing it could shorten that window. Not touched: the peer ledger's audit rows and undo points (their own retention). */
+/** Every table and key the bridge keeps by thread id. `outside_text_at:<id>` stays on purpose: it is only a timestamp of prompt-injection exposure that the trust quiet window reads (trust.ts quietSince), so erasing it could shorten that window. Not touched: the peer ledger's audit rows (their own retention). */
 function forgetKeyed(store: Pick<HistoryStore, 'db' | 'kvDelete'>, id: string): void {
   // a store that was never opened on this bridge has no table yet: nothing to forget there
   const run = (sql: string, ...args: string[]) => {

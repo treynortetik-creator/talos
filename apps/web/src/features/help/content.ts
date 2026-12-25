@@ -178,6 +178,7 @@ export const HELP_SECTIONS: Section[] = [
               w('settings', 'My agent & threads', 'Thread agents', 'Allow threads to have their own agent'),
               w('thread', 'Its own agent'),
             ],
+            note: 'Agents keep running until Claude says your plan limit is reached. If you want them to hold back earlier, ask your agent.',
           },
           {
             q: 'Whether replies come with audio',
@@ -196,6 +197,14 @@ export const HELP_SECTIONS: Section[] = [
               w('settings', 'Privacy & sharing', 'Share from other apps', 'Use the iPhone share sheet'),
               w('settings', 'Privacy & sharing', 'Share from other apps', 'Create a share link'),
             ],
+          },
+          {
+            q: 'How long your Mac keeps chats and files',
+            where: [
+              w('settings', 'Privacy & sharing', 'Chats and attachments', 'Keep chats on your Mac'),
+              w('settings', 'Privacy & sharing', 'Chats and attachments', 'Keep message attachments on your Mac'),
+            ],
+            note: 'Both are kept for good unless you choose a time.',
           },
           {
             q: 'Check what is wrong, or send a test alert',
@@ -254,7 +263,7 @@ export const HELP_SECTIONS: Section[] = [
           {
             q: 'Start, stop or restart your agent',
             where: [
-              w('menubar', 'Start my agent'),
+              w('menubar', 'Start Talos'),
               w('mac', 'Your agent', 'Stop your agent'),
               w('menubar', 'Restart my agent'),
             ],
@@ -296,7 +305,7 @@ export const HELP_SECTIONS: Section[] = [
           'To use a folder you already have, choose [[Use a folder I already have…]] in ((Mac Permissions & Startup → Advanced)). Type or browse to the folder, then press Create (a new Talos agent in a new or empty folder), Adopt (a Claude Code folder you already use: a card shows what would change, and only its tool settings, plus the hooks of any tool apps you have, change) or Choose (a Talos agent folder you already have). To use your own start-up command instead, open ((Mac Permissions & Startup → Advanced → Take over or import)), paste the whole command and press Import.',
           'Connect this Mac: [[Connect this Mac…]] in the Window menu, under the Talos icon when it says this Mac isn’t connected, or in ((Mac Permissions & Startup → Phone & Mac)). Talos shows four words in a small Sign this Mac in window: press The words match when they are the same as the Talos window (They don\u2019t match if they differ). The button does all of it for you.',
           'Allow the macOS permissions in ((Mac Permissions & Startup → Privacy & access)).',
-          'Start your agent: ((Menu bar → Start my agent)). The first start of an agent folder shows a confirmation in a Talos popup that you answer yourself.',
+          'Start Talos: ((Menu bar → Start Talos)). The first start of an agent folder shows a confirmation in a Talos popup that you answer yourself.',
           'Connect your phone: on your Mac, in ((Mac Permissions & Startup → Phone & Mac)), press Connect a phone… to get a setup link. For a phone browser, open the link on the phone. For the iPhone app, copy the link and paste it into the app with [[Paste a setup link]] on its sign-in screen: opening the link on the iPhone opens Safari, which sets up a Home Screen copy instead.',
         ],
       },
@@ -327,7 +336,7 @@ export const HELP_SECTIONS: Section[] = [
             id: 'mac-offline',
             q: 'The app says my Mac is offline',
             steps: [
-              'Look at the Talos icon in the Mac menu bar. A head with a slash through it means your agent, Talos on your Mac or the Talos server is down. Choose [[Start my agent]] there if your agent is off.',
+              'Look at the Talos icon in the Mac menu bar. A head with a slash through it means your agent, Talos on your Mac or the Talos server is down. Choose [[Start Talos]] there if your agent is off.',
               'A Mac that has gone to sleep cannot answer. While it is plugged in, [[Keep my Mac awake while it’s plugged in]] in ((Mac Permissions & Startup → General)) stops it sleeping on its own. A closed lid or Sleep from the Apple menu still puts it to sleep.',
               'In ((Mac Permissions & Startup → Advanced)), press [[Show problem report]]: it opens the log file in Finder.',
               '((Settings → Help & updates → Connection details)) on your phone shows what the server can see, even while the Mac is off.',

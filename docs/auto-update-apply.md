@@ -23,6 +23,10 @@ its arguments, what it answers and why each check is there. "Here" and "below" m
   auto-update-apply.sh --restore --checkout DIR --to REF --result FILE
       puts the checkout back on REF (a branch or a commit) and installs its packages: after a prepare when the sessions were no
       longer quiet, or when an earlier run was stopped before it said how it ended.
+      Every way back (this one, and a failed --prepare or --swap) is forced, because a git that was cut off leaves files of both
+      versions: ok, and "restored":true, only when every tracked file is REF's. A changed file that is neither version's is first copied to
+      changed-files-<time> beside FILE; a file git does not know is left where it is. A lock file a stopped git left (index.lock,
+      HEAD.lock) is removed when no git process works in the checkout; otherwise the way back fails and can be run again.
   auto-update-apply.sh --preflight --checkout DIR --result FILE
       runs ONLY the checks below (the plain-clone preflight and the strong clean check): moves nothing, fetches nothing, installs nothing.
       {"v":1,"ok":true,"step":"preflight"}, or ok:false with why "checkout-config" (not a plain clone), "checkout" (no git checkout) or

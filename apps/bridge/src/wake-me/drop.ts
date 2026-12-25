@@ -6,8 +6,8 @@
 import { supervisorFresh, threadSessionMode, type WorkersFileT } from '@talos-app/protocol'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
 import { cleanMeta, type Notification } from '../notify.ts'
+import { noteHandOver, workerFolder } from '../session-activity.ts'
 import { noteOutsideText } from '../trust.ts'
-import { noteHandOver, workerFolder } from '../undo/route-point.ts'
 import { WorkersReader } from '../worker/files.ts'
 import type { RouteRow, WorkerStore } from '../worker/store.ts'
 
@@ -80,11 +80,10 @@ export function recheckWake(r: WakeRouter, row: RouteRow): boolean {
     const wakes = waiting.filter((x) => x.notification.meta.kind === 'wake').map((x) => x.message_id)
     tellWaiting(r, row.thread_id, wakes)
   }
-  // not while a restore runs in the session's folder: a turn never starts in a folder being undone; the next look delivers it
   const folder = workerFolder(r.ctx, file, row.thread_id)
-  if (!r.ctx.undo?.restoring.isActive(folder) && r.decide(row.notification).to === 'worker') {
+  if (r.decide(row.notification).to === 'worker') {
     r.wake(row.thread_id, 'message') // point the session at it again
-    noteHandOver(r.ctx, { worker: folder }) // as route() does: an undo now would restore under a turn about to start
+    noteHandOver(r.ctx, { worker: folder }) // as route() does: its session counts as working until the turn shows
   }
   r.arm({ ...row, deadline_at: r.ctx.clock.now() + WAKE_RECHECK_MS })
   return true

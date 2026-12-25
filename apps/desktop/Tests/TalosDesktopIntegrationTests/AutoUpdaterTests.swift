@@ -9,7 +9,7 @@ import TalosTestSupport
 /// The app's own updater, end to end on temp folders: a file:// feed signed with the committed TEST key, a local bare "public repo" with
 /// the running commit and the release's commit, a clone of it as the bridge checkout, the REAL apply script (stub pnpm, osascript and
 /// open on PATH) and, for the zip checks, the REAL install.sh --check-only. A fake awake clock; nothing reads a real Talos home.
-@Suite("Auto update: the updater", .serialized)
+@Suite("Auto update: the updater")
 struct AutoUpdaterTests {
   static func repo() -> String {
     var url = URL(fileURLWithPath: #filePath)
@@ -56,6 +56,7 @@ struct AutoUpdaterTests {
     let dest: String
     let stub: String
     let stubLog: String
+    private var isTemplate = false
     var a = ""
     var b = ""
     let posts = Box<[String]>([])
@@ -108,10 +109,34 @@ struct AutoUpdaterTests {
       try write(stub + "/pnpm", "#!/bin/bash\necho \"pnpm $*\" >> \"\(stubLog)\"\nexit 0\n", mode: 0o755)
       try write(stub + "/osascript", "#!/bin/bash\necho \"osascript $*\" >> \"$STUBLOG\"\necho false\n", mode: 0o755)
       try write(stub + "/open", "#!/bin/bash\necho \"open $*\" >> \"$STUBLOG\"\n", mode: 0o755)
+      try copyRepo()
+    }
+
+    /// The git world of `makeRepo`, made once per run; every rig gets its own copy, so a case starts no git of its own.
+    private static let template: Result<(path: String, a: String, b: String), Error> = Result { () -> (path: String, a: String, b: String) in
+      let t = try Rig(template: TestTemp.real(TestTemp.base) + "/talos-au-template-\(getpid())")
+      atexit { try? FileManager.default.removeItem(atPath: (try? Rig.template.get().path) ?? "") }
+      return (t.root, t.a, t.b)
+    }
+
+    /// The template itself: only the git world, kept until the run ends.
+    private init(template: String) throws {
+      root = template
+      (feed, home, checkout, dest) = (template + "/feed", template + "/talos-home", template + "/co", template + "/Applications")
+      (stub, stubLog, isTemplate) = (template + "/stub", template + "/stub.log", true)
       try makeRepo()
     }
 
+    private func copyRepo() throws {
+      let t = try Self.template.get()
+      (a, b) = (t.a, t.b)
+      for d in ["tmp", "userhome", "src", "origin.git", "co"] { try FileManager.default.copyItem(atPath: t.path + "/" + d, toPath: root + "/" + d) }
+      let config = checkout + "/.git/config"  // the copy's `origin` is this rig's own
+      try write(config, String(contentsOfFile: config, encoding: .utf8).replacingOccurrences(of: t.path, with: root))
+    }
+
     deinit {
+      if isTemplate { return }
       if let l = linkDir.get() {  // the link first (a link is removed, never followed), then its own folder
         try? FileManager.default.removeItem(atPath: l + "/s")
         try? FileManager.default.removeItem(atPath: l)
@@ -148,8 +173,8 @@ struct AutoUpdaterTests {
       let origin = root + "/origin.git"
       try FileManager.default.createDirectory(atPath: root + "/tmp", withIntermediateDirectories: true)
       try FileManager.default.createDirectory(atPath: root + "/userhome", withIntermediateDirectories: true)
-      git(["init", "-q", "--bare", origin])
-      git(["init", "-q", "-b", "main", src])
+      git(["init", "-q", "--template=", "--bare", origin])
+      git(["init", "-q", "--template=", "-b", "main", src])
       try FileManager.default.createDirectory(atPath: src + "/apps/desktop/scripts", withIntermediateDirectories: true)
       let install = src + "/apps/desktop/scripts/install.sh"
       try write(install, "#!/bin/bash\necho \"install A $*\" >> \"$STUBLOG\"\nexit ${CHECK_RC:-0}\n", mode: 0o755)
@@ -168,7 +193,7 @@ struct AutoUpdaterTests {
       b = git(["-C", src, "rev-parse", "HEAD"])
       git(["-C", src, "push", "-q", origin, "\(a):refs/heads/main", "\(b):refs/tags/v1.5.0"])
       git(["-C", origin, "symbolic-ref", "HEAD", "refs/heads/main"])
-      git(["clone", "-q", origin, checkout])
+      git(["clone", "-q", "--template=", origin, checkout])
     }
 
     /// The feed: the zip (`zipBytes`), and latest.json naming `sha` (default: the zip's own), signed by `key`.
@@ -213,6 +238,7 @@ struct AutoUpdaterTests {
     func toolDirsCopy() -> String {
       let src = AutoUpdaterTests.repo() + "/apps/desktop/scripts/auto-update-apply.sh"
       let dst = root + "/auto-update-apply.sh"
+      if FileManager.default.fileExists(atPath: dst) { return dst }  // one copy, checked once, for every updater of this rig
       guard let text = try? String(contentsOfFile: src, encoding: .utf8) else { return src }
       let line = #"TOOL_DIRS="/usr/bin /bin /usr/sbin /sbin""#
       precondition(text.contains(line), "the apply script's TOOL_DIRS line changed; update toolDirsCopy")
@@ -264,6 +290,7 @@ struct AutoUpdaterTests {
       // Default: an hour, so updateNow()'s real repeating timer never ticks inside a test (see the comment in the bounce test of
       // AutoUpdaterCheckNowTests); a test of the timer itself passes its own quietPoll.
       o.quietPoll = quietPoll ?? 3600
+      o.finalLookEvery = 3600  // a test of the quick looks sets its own
       tweakOptions?(&o)
       let feedURL = URL(fileURLWithPath: feed, isDirectory: true).absoluteString
       var h = AutoUpdater.Hooks(
@@ -842,12 +869,15 @@ struct AutoUpdaterTests {
     try r.publish()
     let u = r.updater(realSwap: true)
     r.driveToSwap(u)
+    let said = #"{"commit":"\#(r.b.prefix(12))","at_ms":\#(Int(Date().timeIntervalSince1970 * 1000)),"reason":"no such column: cut"}"#
+    try r.write(r.home + "/start-failed.json", said)  // what the new app's bridge leaves
     _ = r.runNewApp(healthy: false)
     #expect(!r.audit().contains("auto_update healthy"))
     #expect(r.log().contains("--rollback") && r.head() == r.a)
     let old = r.updater(version: "1.4.0")
     old.tick()
     #expect(r.posts.get().last == AutoUpdate.unhealthyLine("1.5.0", old: "1.4.0"))
+    #expect(r.audit().contains("bridge_start: no such column: cut"), "\(r.audit())")
   }
 
   @Test func theOldAppNeverReportsTheNewVersionHealthy() throws {
@@ -1081,18 +1111,18 @@ struct AutoUpdaterTests {
   @Test func aRunKilledWithoutAResultIsPutBackByTheApp() throws {
     let r = try Rig()
     r.git(["fetch", "-q", "--tags", "origin"], in: r.checkout)
-    r.git(["checkout", "-q", "--detach", r.b], in: r.checkout)
+    r.git(["checkout", "-q", r.b, "--", "."], in: r.checkout)  // git cut off: the release's files, HEAD still on the old commit
     try FileManager.default.createDirectory(atPath: r.home + "/auto-update", withIntermediateDirectories: true)
-    let p = AutoUpdate.Pending(
+    var p = AutoUpdate.Pending(
       version: "1.5.0", old_version: "1.4.0", checkout: r.checkout, old_ref: "main", old_head: r.a, helper_pid: 999_999,
       started_at: ISOTime.string(Date().timeIntervalSince1970))
+    p.commit = r.b
     try JSONEncoder().encode(p).write(to: URL(fileURLWithPath: r.home + "/auto-update/pending.json"))
     let u = r.updater(version: "1.4.0")
     u.tick()
-    #expect(r.branch() == "main" && r.head() == r.a)
+    #expect(r.branch() == "main" && r.head() == r.a && r.git(["status", "--porcelain"], in: r.checkout).isEmpty)
     #expect(r.posts.get() == ["Talos couldn't update to 1.5.0: the update stopped before it finished. It's still on 1.4.0."])
-    u.tick()
-    #expect(r.posts.get().count == 1, "settled once")
+    u.tick(); #expect(r.posts.get().count == 1, "settled once")
   }
 
   @Test func noPinnedKeyInstallsNothing() throws {

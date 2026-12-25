@@ -11,8 +11,8 @@ import { AttachmentRef, Message } from './models.ts'
 export const FILES_SENT_FEATURE = 'files-sent/1'
 /** The most files one page carries. */
 export const FILES_SENT_PAGE_MAX = 50
-/** How far back the list reaches: the Mac's message history (MESSAGE_RETENTION_MS in the bridge's history store). */
-export const FILES_SENT_DAYS = 90
+/** How far back the list reaches until the Mac says: 0 = its whole message history (`chat_keep_days`). */
+export const FILES_SENT_DAYS = 0
 /** The longest name filter: a plain piece of a file name, never a pattern. */
 export const FILES_SENT_NAME_MAX = 100
 

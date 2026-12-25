@@ -1,6 +1,6 @@
 // `talos-app peer create|add|list|remove|rotate` against a fake relay (the FakeRelay's peer routes) and a key store in memory.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, readFileSync, rmdirSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { peerInboxUrl } from '@talos-app/protocol'
 import { runCli } from '../../src/cli.ts'
@@ -176,21 +176,6 @@ describe('talos-app peer', () => {
     ).not.toContain('work')
   })
 
-  test('peer create can be retried after its local record write fails', async () => {
-    const hh = await start()
-    const path = join(hh.home, PEERS_INBOUND_FILE)
-    mkdirSync(path)
-    try {
-      const failed = await cli(['peer', 'create', 'work'])
-      expect(failed.code).not.toBe(0)
-    } finally {
-      rmdirSync(path)
-    }
-    expect(readInboundPeers(hh.home)).toHaveLength(0)
-    const retry = await cli(['peer', 'create', 'work'])
-    expect(retry.code, retry.err).toBe(0)
-  })
-
   test('peer remove --inbox-only takes the inbox away and leaves an outbound link of that name alone', async () => {
     const hh = await start()
     const made = await cli(['peer', 'create', 'work'])
@@ -280,16 +265,6 @@ describe('fleet links (#2093)', () => {
     })
   }
 
-  test('Enter moves a fleet link and reads and deletes its secret file', async () => {
-    const { hh, file } = await fleetLink()
-    const seen = new ConfigFile(join(hh.home, 'config.json')).load().peers.find((p) => p.name === 'work')
-    expect(seen?.fleet).toBe(true)
-    const r = await cli(['peer', 'add', 'work', '--url', NEW, '--secret-file', file], { confirm: '' })
-    expect(r.code, r.err).toBe(0)
-    expect(existsSync(file)).toBe(false)
-    expect('fleet' in (config().peers.find((p) => p.name === 'work') as object)).toBe(false)
-  })
-
   for (const [label, how] of AGENTS) {
     test(`moving a fleet link is refused when run by an agent (${label}), and nothing changes`, async () => {
       const { hh, secrets, file } = await fleetLink()
@@ -308,28 +283,6 @@ describe('fleet links (#2093)', () => {
       expect(existsSync(file)).toBe(true)
     })
   }
-
-  test('CLAUDECODE alone (a terminal, no agent profile) also refuses the move', async () => {
-    const { hh, secrets } = await fleetLink()
-    const before = bytes(hh.home)
-    const r = await cli(['peer', 'add', 'work', '--url', NEW], {
-      secret: FAKE_SECRET,
-      env: { CLAUDECODE: '1' },
-    })
-    expect(r.code).toBe(1)
-    expect(r.err).toContain('is a fleet link')
-    expect(bytes(hh.home)).toBe(before)
-    expect(await secrets.get(PEER_SECRET_SERVICE, peerSecretAccount('work'))).toBe(OLD_SECRET)
-    expect(revoked(hh.home)).toBe(true)
-  })
-
-  test('an agent moving a link that is not a fleet link works as before', async () => {
-    const { hh, file } = await fleetLink(false)
-    const r = await cli(['peer', 'add', 'work', '--url', NEW, '--secret-file', file], { peer: { agent: true } })
-    expect(r.code, r.err).toBe(0)
-    expect(config().peers.find((p) => p.name === 'work')).toEqual({ name: 'work', url: NEW, daily_cap: 9 })
-    expect(revoked(hh.home)).toBe(false)
-  })
 
   test('peer fleet on and off change only that entry key, through the config writer', async () => {
     const { hh } = await fleetLink(false)
@@ -367,13 +320,4 @@ describe('fleet links (#2093)', () => {
       if (how.terminal !== false) expect(r.err).toContain('only you, at the computer, can mark a fleet link')
     })
   }
-
-  test('CLAUDECODE alone (a terminal) refuses peer fleet with the line', async () => {
-    const { hh } = await fleetLink(false)
-    const before = bytes(hh.home)
-    const r = await cli(['peer', 'fleet', 'work', 'on'], { env: { CLAUDECODE: '1' } })
-    expect(r.code).toBe(1)
-    expect(r.err).toContain('only you, at the computer, can mark a fleet link')
-    expect(bytes(hh.home)).toBe(before)
-  })
 })

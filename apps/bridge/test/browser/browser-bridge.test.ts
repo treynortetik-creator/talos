@@ -57,14 +57,16 @@ afterEach(async () => {
   cdp = undefined
 })
 
+let ups = 0
 async function start(up = true, installer?: NonNullable<BrowserWiringOptions['installer']>) {
+  ups = 0
   cdp = new FakeCdp()
   const keeper = new FakeKeeper(cdp.url)
   if (up) keeper.set(true)
   h = await startHarness({
     // a relay that takes the long feature list (the newest feature is last in it)
     relay: { relayFeatures: [WIDE_FEATURES_FEATURE] },
-    bridge: { browser: { keeper, ...(installer ? { installer } : {}) } },
+    bridge: { browser: { keeper, whenUp: () => ups++, ...(installer ? { installer } : {}) } },
   })
   return { x: h, cdp, keeper }
 }
@@ -240,6 +242,7 @@ describe('the browser through the bridge', () => {
     await waitFor(() => keeper.rechecks === 1, t(5000), 'the keeper looked again')
     keeper.notInstalled = false
     keeper.set(true)
+    expect(ups).toBe(1) // once it is up, the agent's tools are entered
     await waitFor(() => c.casting().length === 1, t(5000), 'the screencast: the view opened by itself')
     expect(fromBridge(x, 'browser.closed')).toHaveLength(1)
   })

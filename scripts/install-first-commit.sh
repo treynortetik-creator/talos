@@ -2,6 +2,11 @@
 # It reads install.sh's own variables (DRY, ALREADY, UNFINISHED, KIT, AGENT_DIR), uses its say/did/skip/plan/fail helpers, and sets
 # NO_FIRST_COMMIT=1 when the first commit was tried and failed: Talos works without it, so that never stops the install (#2206).
 
+old_placeholder() {   # stdin is the placeholder CLAUDE.md of an earlier release, byte for byte (the sums are in render-default.py)
+  local s; s="$(shasum -a 256 2>/dev/null || sha256sum 2>/dev/null)" || return 1
+  s="${s%% *}"; [ "${#s}" = 64 ] && grep -q "^OLD_PLACEHOLDER_SHA256 = .*\"$s\"" "$KIT/scripts/render-default.py"
+}
+
 # The installer's own commits must not depend on how the owner set git up for their own work: a global gitignore that lists .claude/ or
 # CLAUDE.md made `git add` fail, and commit signing can need a passphrase nobody can type here. Both are answered for these commands
 # only; the owner's git settings are never changed.
@@ -44,7 +49,7 @@ first_commit_step() {
   RECOMMIT=0
   # Only over the installer's own commit: HEAD is still "day zero", never a commit the owner made.
   if [ "$HAS_COMMIT" = 1 ] && [ "$(git -C "$AGENT_DIR" log -1 --format=%s 2>/dev/null)" = "day zero" ] \
-    && git -C "$AGENT_DIR" show HEAD:CLAUDE.md 2>/dev/null | cmp -s - "$KIT/CLAUDE.md" \
+    && { git -C "$AGENT_DIR" show HEAD:CLAUDE.md 2>/dev/null | cmp -s - "$KIT/CLAUDE.md" || git -C "$AGENT_DIR" show HEAD:CLAUDE.md 2>/dev/null | old_placeholder; } \
     && ! cmp -s "$AGENT_DIR/CLAUDE.md" "$KIT/CLAUDE.md"; then RECOMMIT=1; fi
   # The first commit failed and the weekly snapshot ran before this rerun: it commits only the notes, so CLAUDE.md and .claude still wait. Only
   # while the snapshot made every commit and none ever held CLAUDE.md: an owner who commits here themselves decides what goes in.

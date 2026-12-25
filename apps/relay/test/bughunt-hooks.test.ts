@@ -49,20 +49,20 @@ async function slackConnection(rr: BugRelay): Promise<{ id: string }> {
 }
 
 describe('bughunt: webhook intake', () => {
-  it('BH-H2: Slack past the per-connection limit gets 200-and-drop (spec 5.4), never 429', async () => {
+  it('BH-H2: Slack past the per-connection limit (120 a minute) gets 200-and-drop (spec 5.4), never 429', async () => {
     r = await startBugRelay()
     const conn = await slackConnection(r)
-    let last = 0
-    for (let i = 0; i < 601; i++) {
-      r.skew.ms += 150 // keep the global 600/min bucket topped up; this test is about the per-connection budget
+    const codes = new Set<number>()
+    for (let i = 0; i < 125; i++) {
       const body = slackDm(i)
       const res = await r.hook(`/hook/slack/${conn.id}`, { body, headers: slackHeaders(r.now(), body) })
-      last = res.status
+      codes.add(res.status)
       await res.arrayBuffer()
     }
-    // Spec 5.4: "Over the per-connection limit, providers that disable failing endpoints (Slack, Linear, Zoom) get 200
-    // and the event is dropped and counted in Recent deliveries; others get 429". WP3 P0 lists the rule by name.
-    expect(last, 'the 601st verified Slack delivery inside the hour').toBe(200)
+    // a provider that disables a failing endpoint (Slack, Linear, Zoom) must never see a 429
+    expect([...codes]).toEqual([200])
+    const stored = r.relay.services.db.prepare('select count(*) from hooks_inbound').pluck().get()
+    expect(stored).toBeLessThan(125)
   })
 
   it('BH-H3: a passthrough work event is held while the Mac has not taken it, and gone from the relay (app replay buffer included) after a week', async () => {

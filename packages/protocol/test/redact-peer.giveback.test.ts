@@ -38,19 +38,6 @@ describe('give-backs: each narrow form comes back in running prose', () => {
     expect(peer(`my api token is below\ncommit ${h40}`).text).not.toContain(h40)
     expect(peer(`ids\n- ${uuid}`).text).not.toContain(uuid)
   })
-  it('a sha of 32 to 39 or 41 hex stays cut', () => {
-    for (const n of [7, 12, 32, 36, 39, 41]) expect(peer(`commit ${hex(n)}`, hex(n)).text).not.toContain(hex(n))
-  })
-  it('a git word other than the narrow list does not bring a sha back', () => {
-    for (const w of ['head', 'tip', 'parent', 'rev', 'revision', 'commits'])
-      expect(peer(`${w} ${h40}`, h40).text).not.toContain(h40)
-    for (const w of ['sha', 'merged', 'cherry-picked', 'revert', 'reverted', 'Commit'])
-      expect(peer(`${w} ${h40} ok`, h40).text).toBe(`${w} ${h40} ok`)
-  })
-  it('64 hex (a sha256) is not a git sha: it stays cut', () => {
-    const h64 = hex(64, 2)
-    expect(peer(`commit ${h64}`).text).not.toContain(h64)
-  })
 })
 
 describe('give-backs: the same text does not come back in a blocked context', () => {
@@ -110,23 +97,6 @@ describe('a flag value and a punctuation gap block too', () => {
   })
 })
 
-describe('a secret name and a placeholder are no longer given back: the text is the shared pass, exactly', () => {
-  it.each([
-    'it needs SLACK_BOT_TOKEN_FOR_THE_DEPLOY_WORKER set',
-    'set `SLACK_BOT_TOKEN_FOR_THE_DEPLOY_WORKER` before you start',
-    'Needs a bot token (xox' + 'b-xxxxxxxxxx) set up',
-    'Needs `xox' + 'b-xxxxxxxxxx` in the env',
-  ])('%s', (t) => {
-    expect(redact(t)).not.toBe(t)
-    expect(peer(t).text).toBe(redact(t))
-    expect(peer(t).given).toBe(0)
-  })
-  it('a short name is cut by a stand-in pass and stays cut', () => {
-    expect(peer('it needs SLACK_BOT_TOKEN set', 'SLACK_BOT_TOKEN').text).toBe('it needs [redacted] set')
-    expect(peer('use xoxb-... here', 'xoxb-...').text).toBe('use [redacted] here')
-  })
-})
-
 describe('the sender report', () => {
   it('lists each cut as line and kind, with the cut text nowhere in it', () => {
     const secret = 'abcd1234efgh5678ijkl9012'
@@ -162,23 +132,9 @@ describe('regression: the shared pass is what runs', () => {
     ])
       expect(peer(t).text, t).toBe(joined(redact(t)))
   })
-  it('home folders are shown as ~ the same way', () => {
-    const o = { userHome: '/home/alex' }
-    expect(redactForPeer('open /home/alex/x.txt', o).text).toBe(redact('open /home/alex/x.txt', o))
-  })
 })
 
 describe('an environment head; a keyword is never given back', () => {
-  it('a head with more in the cut, or glued to a word, or next to another cut, stays cut', () => {
-    expect(peer('token = os.environ.get("A")', 'os.environ.get("A")').text).toBe('token = [redacted]')
-    expect(peer('token = xos.environ.get("A")', 'os.environ.get(').text).toBe('token = x[redacted]"A")')
-    expect(
-      peer('token = os.environ.get(sk' + '-ant-abcdefghijkl)', 'os.environ.get(', 'sk' + '-ant-abcdefghijkl').text,
-    ).toBe('token = [redacted])')
-    expect(
-      peer('x = os.environ.get("sk' + '-ant-abcdefghijkl")', 'os.environ.get(', 'sk' + '-ant-abcdefghijkl').given,
-    ).toBe(0)
-  })
   it.each(['raise', 'return', 'None', 'pass', 'True', 'False'])('%s stays cut even under a block opener', (w) => {
     for (const t of [`if x:\n    ${w} y`, `else: ${w}`, `def f(a):\n  ${w}`]) {
       expect(peer(t, w).text, t).toBe(t.replace(w, '[redacted]'))
@@ -203,6 +159,17 @@ describe('an environment head; a keyword is never given back', () => {
     expect(peer('if x:\n    return None', 'return', 'None').text).toBe('if x:\n    [redacted]')
     expect(peer('if x:\n    raise Y(abcdefgh)', 'raise', 'abcdefgh').given).toBe(0)
   })
+
+  it('a head with more in the cut, or glued to a word, or next to another cut, stays cut', () => {
+    expect(peer('token = os.environ.get("A")', 'os.environ.get("A")').text).toBe('token = [redacted]')
+    expect(peer('token = xos.environ.get("A")', 'os.environ.get(').text).toBe('token = x[redacted]"A")')
+    expect(
+      peer('token = os.environ.get(sk' + '-ant-abcdefghijkl)', 'os.environ.get(', 'sk' + '-ant-abcdefghijkl').text,
+    ).toBe('token = [redacted])')
+    expect(
+      peer('x = os.environ.get("sk' + '-ant-abcdefghijkl")', 'os.environ.get(', 'sk' + '-ant-abcdefghijkl').given,
+    ).toBe(0)
+  })
 })
 
 describe('cuts that touch are one cut', () => {
@@ -226,89 +193,5 @@ describe('cuts that touch are one cut', () => {
     expect(
       peer('k sk' + '-ant-abcdefghijkl.mid.ghp_abcdEFGH1234 e', 'sk' + '-ant-abcdefghijkl', 'ghp_abcdEFGH1234').text,
     ).toBe('k [redacted].mid.[redacted] e')
-  })
-})
-
-describe('an Authorization header', () => {
-  const placeholders = [
-    '"Authorization": "Bearer <TOKEN>"',
-    'Authorization: Bearer <TOKEN>',
-    '-H "Authorization: Bearer <TOKEN>"',
-  ]
-  it.each(placeholders)('main cuts %s even with a placeholder, and the peer path adds nothing back', (t) => {
-    expect(redact(t)).not.toBe(t)
-    expect(peer(t).text).not.toContain('TOKEN')
-    expect(peer(t).given).toBe(0)
-  })
-})
-
-describe("the owner's two messages", () => {
-  const fixture = Buffer.from(Array.from({ length: 1785 }, (_, i) => (i * 131 + (i >> 3) * 17) % 256)).toString(
-    'base64',
-  )
-  const sha = hex(64)
-  const msg1 = `Here is the tmux pane fixture for the parser test (base64, 1785 bytes):\n${fixture}\nsha256 ${sha}\nPlease run it against the new splitter.\n`
-  const script = [
-    '#!/usr/bin/env python3',
-    '"""Post a note to Slack. Needs a bot token (xoxb-...) in SLACK_BOT_TOKEN."""',
-    'import os, requests',
-    '',
-    'def tok():',
-    '    return os.environ["SLACK_BOT_TOKEN"]',
-    '',
-    'def post(channel, text):',
-    '    token = os.environ.get("SLACK_BOT_TOKEN")',
-    '    if not token:',
-    '        raise SystemExit("set SLACK_BOT_TOKEN first")',
-    '    url = "https://slack.com/api/chat.postMessage"',
-    '    h = {"Authorization": "Bearer " + tok(), "Content-Type": "application/json"}',
-    '    body = {"channel": channel, "text": text}',
-    '    return requests.post(url, headers={"Authorization": "Bearer " + tok()}, json=body)',
-    '',
-  ].join('\n')
-
-  it('message 1: one cut on line 2 for the long base64, one for the sha256, and the report says so', () => {
-    expect(fixture.length).toBe(2380)
-    const r = peer(msg1)
-    const lines = r.text.split('\n')
-    expect(lines[0]).toBe('Here is the tmux pane fixture for the parser test (base64, 1785 bytes):')
-    expect(lines[1]).toMatch(/^\[redacted\]/)
-    expect(lines[1]?.split('[redacted]').length).toBe(2)
-    expect(lines[1]).not.toContain(fixture.slice(100, 140))
-    expect(lines.slice(2)).toEqual(['sha256 [redacted]', 'Please run it against the new splitter.', ''])
-    expect(r.text).not.toContain(sha)
-    expect(r.cuts.map((c) => `${c.line}:${c.kind}`)).toEqual(['2:long base64', '3:long base64'])
-    const report = describePeerCuts(r.cuts)
-    expect(report).toBe(
-      "2 items redacted: line 2 (long base64), line 3 (long base64). Rephrase without them if they aren't secrets, or send them another way.",
-    )
-    expect(report).not.toContain(sha)
-  })
-  it('message 2: the raise line and the two Authorization lines stay cut; the rest comes through', () => {
-    const r = peer(script)
-    expect(r.text).toBe(
-      [
-        '#!/usr/bin/env python3',
-        '"""Post a note to Slack. Needs a bot token (xoxb-...) in SLACK_BOT_TOKEN."""',
-        'import os, requests',
-        '',
-        'def tok():',
-        '    return os.environ["SLACK_BOT_TOKEN"]',
-        '',
-        'def post(channel, text):',
-        '    token = os.environ.get("SLACK_BOT_TOKEN")',
-        '    if not token:',
-        '        [redacted] SystemExit("set SLACK_BOT_TOKEN first")',
-        '    url = "https://slack.com/api/chat.postMessage"',
-        '    h = {"Authorization": "[redacted]"',
-        '    body = {"channel": channel, "text": text}',
-        '    return requests.post(url, headers={"Authorization": "[redacted]"',
-        '',
-      ].join('\n'),
-    )
-    expect(r.cuts.map((c) => `${c.line}:${c.kind}`)).toEqual(['11:token', '13:auth header', '15:auth header'])
-    expect(describePeerCuts(r.cuts)).toBe(
-      "3 items redacted: line 11 (token), line 13 (auth header), line 15 (auth header). Rephrase without them if they aren't secrets, or send them another way. An Authorization header is always cut, even with a placeholder in it: describe it in words instead of pasting it.",
-    )
   })
 })

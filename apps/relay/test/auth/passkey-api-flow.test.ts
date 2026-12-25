@@ -129,8 +129,15 @@ describe('a second storage jar (a fresh browser profile) with the same passkey',
     h.state.core.setPinned(two.d.id, true)
     const list = (await (await h.app.request('/api/devices', { headers: { Cookie: jar2 } })).json()) as Array<{
       id: string
+      shared_passkey: boolean
+      last_used_at: string | null
     }>
     expect(list.map((x) => x.id).sort()).toEqual([one.d.id, two.d.id].sort())
+    // what the owner looks at before a revoke: is the passkey still used by the other one, and when was each last used
+    expect(list.map((x) => [x.shared_passkey, x.last_used_at !== null])).toEqual([
+      [true, true],
+      [true, true],
+    ])
   })
 })
 
@@ -150,22 +157,6 @@ describe('sign-in rotates the session, and a session idle for more than 90 days 
     expect((await me(h, second)).status).toBe(200)
     h.fake.clock.advance(90 * DAY + 1000)
     expect((await me(h, second)).status).toBe(401)
-  })
-})
-
-describe('no step-up since 2026-11-14', () => {
-  it('the step-up routes are gone, revoking a device takes no token (an old app token is never read), and the last device takes its session with it', async () => {
-    const h = await makeHarness()
-    const cookie = await h.loginPinned()
-    const deviceId = ((await (await me(h, cookie)).json()) as { device_id: string }).device_id
-    for (const path of ['/api/auth/stepup/options', '/api/auth/stepup/verify'])
-      expect((await h.post(path, { purpose: 'device:revoke' }, cookie)).status).toBe(404)
-    expect(
-      (await h.post(`/api/devices/${deviceId}/revoke`, { stepup_token: 'st_from_an_old_app' }, cookie)).status,
-    ).toBe(204)
-    // the only device is gone, so the session went with it
-    expect((await h.post(`/api/devices/${deviceId}/revoke`, {}, cookie)).status).toBe(401)
-    expect((await me(h, cookie)).status).toBe(401)
   })
 })
 

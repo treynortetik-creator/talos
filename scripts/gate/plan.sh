@@ -67,7 +67,8 @@ reaches_bridge_suite() { # 0 when a change to `f` runs the whole bridge suite (t
     apps/bridge/test/*.test.ts) [ -e "$1" ] && return 1 ;;
     apps/bridge/* | packages/protocol/src/* | packages/testkit/src/* | packages/protocol/fixtures/* | \
       packages/protocol/test/support/* | packages/testkit/fixtures/* | apps/desktop/Tests/* | apps/desktop/Resources/* | \
-      apps/desktop/Sources/* | plugins/talos-app-mod/* | third_party/chronos/* | kit/* | examples/* | docs/SETUP.md) ;;
+      apps/desktop/Sources/* | plugins/talos-app-mod/* | apps/chronos/* | kit/* | examples/* | docs/SETUP.md) ;;
+    third_party/chronos/*) ;; # the old copy: for as long as it is in the tree, or a change deletes it
     *) return 1 ;;
   esac
   return 0
@@ -110,6 +111,13 @@ plan_suites() {
     if [ ! -e "$f" ]; then
       case "$f" in apps/web/*) vproj+=(web) ;; apps/relay/*) vproj+=(relay) ;; apps/mobile/*) vproj+=(mobile) ;; esac
     fi
+    # The web and protocol suites run whole for a change to either, or to a source they import: words that a test far from the
+    # changed file pins went red only in the longer gate (12-24). What one guard of theirs merely reads (bridge source) plans
+    # that guard alone (gate-reads, below).
+    case "$f" in
+      apps/web/* | packages/protocol/* | packages/testkit/src/* | packages/testkit/fixtures/* | packages/integrations/src/* | \
+        apps/relay/src/* | apps/relay/test/core/* | examples/*) vproj+=(web protocol) ;;
+    esac
     # words and assets (anything the suites below do not plan), and the two code files a test opens by name: the tests that name
     # it, a deleted or renamed one too. A changed test file is named by a doc test that cites its titles (bc69061a renamed relay
     # tests and no gate ran the doc test); install.sh by the tests that run it (a deleted one is no .sh the loop below finds).
@@ -249,7 +257,7 @@ AREA_ROOT='package.json|pnpm-lock.yaml|pnpm-workspace.yaml|tsconfig*.json|vitest
 in_area() { # is `f` one that its area's whole suite answers for (plan-check.cjs has the same rule)
   local IFS='|' p
   case "$1" in apps/web/* | apps/relay/* | apps/mobile/* | apps/bridge/* | packages/*) return 0 ;; esac
-  case "$1" in kit/* | apps/chronos/* | third_party/chronos/* | apps/desktop/* | docs/*) return 0 ;; esac
+  case "$1" in kit/* | apps/chronos/* | apps/desktop/* | docs/*) return 0 ;; esac
   set -f
   # shellcheck disable=SC2254,SC2086
   for p in $AREA_ROOT; do case "$1" in $p) set +f; return 0 ;; esac; done
@@ -267,7 +275,7 @@ plan_areas() {
       apps/relay/*) areas+=(relay) ;;
       apps/mobile/*) areas+=(mobile) ;;
       apps/bridge/*) bun_all=1 reach=1 ;; # a changed bridge test too: the whole suite, not a list
-      kit/* | apps/chronos/* | third_party/chronos/*)
+      kit/* | apps/chronos/*)
         ! tg_in kit-source "$f" || kit=1
         case "$f" in apps/chronos/*) bun_all=1 ;; esac # the bridge's schedule tests run it
         ;;
@@ -324,8 +332,11 @@ console.log("ok")')" || refuse "the search for the tests that import the changed
   for f in "${_LO_LINES[@]+"${_LO_LINES[@]}"}"; do case "$f" in apps/bridge/*) bun+=("$f") ;; *) vit+=("$f") ;; esac; done
   uniq_into VIT "${vit[@]+"${vit[@]}"}"
   uniq_into BUN "${bun[@]+"${bun[@]}"}"
-  VPROJ=() BUN_ALL=0 COREPACK=0 FAST=1 # FAST: from here on it runs as the fast gate does (this change's lines scanned, no heavy lock)
-  say "direct gate: ${#VIT[@]} Vitest and ${#BUN[@]} bridge test files belong to this change; every suite runs overnight"
+  local whole=() # the one exception to "no whole suite": web and protocol, when the change reaches them (plan_suites)
+  for f in "${VPROJ[@]+"${VPROJ[@]}"}"; do case "$f" in web | protocol) whole+=("$f") ;; esac; done
+  VPROJ=("${whole[@]+"${whole[@]}"}")
+  BUN_ALL=0 COREPACK=0 FAST=1 # FAST: from here on it runs as the fast gate does (this change's lines scanned, no heavy lock)
+  say "direct gate: ${#VIT[@]} Vitest and ${#BUN[@]} bridge test files belong to this change${VPROJ[*]+, and the whole ${VPROJ[*]} suites}; every suite runs overnight"
 }
 plan_corepack() {
   local t

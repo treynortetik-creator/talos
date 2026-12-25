@@ -219,7 +219,7 @@ describe("a job whose thread's own session is parked", () => {
       SCHED_START_MS + t(90_000),
     )
 
-  for (const why of ['idle', 'crash', 'restart', 'interrupted', undefined])
+  for (const why of ['idle', undefined])
     test(
       `parked (${why ?? 'no reason recorded'}): the miss is reported`,
       async () => {

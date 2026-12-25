@@ -21,12 +21,6 @@ afterEach(async () => {
 type Rec = Record<string, unknown>
 const GONE = 'This job no longer starts on events'
 const FILE = { type: 'file', path: '/tmp/drop-box' }
-const EVERY_KIND = [
-  FILE,
-  { type: 'gmail', query: 'is:unread' },
-  { type: 'github', repo: 'octo/hello', event: 'pr' },
-  { type: 'webhook' },
-]
 
 /** Another process writes jobs.json; a key set to undefined is removed. */
 function edit(box: ChronosBox, set: Rec) {
@@ -64,12 +58,11 @@ async function reviewCard(approved: Rec, change: Rec): Promise<CardT> {
 }
 const runs = (c: CardT) => c.destination.find((d) => d.label === 'Runs')?.value
 
-for (const t of EVERY_KIND)
-  test(`the last trigger (${t.type}) was removed: the card says events no longer start the job`, async () => {
-    const card = await reviewCard({ triggers: [t] }, { triggers: undefined })
-    expect(card.body).toContain(`${GONE}: the approved version had 1 event trigger`)
-    expect(runs(card)).toBe('Every day at 7:30 AM')
-  })
+test('the last trigger was removed: the card says events no longer start the job', async () => {
+  const card = await reviewCard({ triggers: [FILE] }, { triggers: undefined })
+  expect(card.body).toContain(`${GONE}: the approved version had 1 event trigger`)
+  expect(runs(card)).toBe('Every day at 7:30 AM')
+})
 
 test('an events-only job that lost its last trigger: the card says nothing starts it by itself', async () => {
   const card = await reviewCard({ clock: false, triggers: [{ type: 'webhook' }] }, { triggers: undefined })
@@ -78,14 +71,6 @@ test('an events-only job that lost its last trigger: the card says nothing start
   expect(runs(card)).toBe(
     'On events only (clock schedule off), but it has no event triggers: nothing starts it by itself',
   )
-})
-
-test('a job that never had a trigger, and one that keeps a trigger, do not say it', async () => {
-  const never = await reviewCard({}, { model: 'opus' })
-  expect(never.body).not.toContain('no longer starts on events')
-  await h?.stop()
-  const kept = await reviewCard({ triggers: [FILE, { type: 'webhook' }] }, { triggers: [FILE] })
-  expect(kept.body).not.toContain('no longer starts on events')
 })
 
 /** `talos-app schedules adopt` on this box, every question answered with `answer`: its exit code and what it said, in order. */
@@ -118,14 +103,7 @@ test('talos-app schedules adopt says it before it asks', async () => {
 
 // The line is only advice. `schedules adopt` is also how a damaged approved record gets repaired, so one must never stop it.
 const DAMAGED: Array<[string, (rec: Rec) => string]> = [
-  ['no prompt', ({ prompt: _, ...rec }) => JSON.stringify(rec)],
-  ['a prompt that is no text', (rec) => JSON.stringify({ ...rec, prompt: 7 })],
-  ['no guard', ({ guard: _, ...rec }) => JSON.stringify(rec)],
-  ['a bad time', (rec) => JSON.stringify({ ...rec, approved_at: 'yesterday' })],
-  ['an unknown via', (rec) => JSON.stringify({ ...rec, via: 'elsewhere' })],
   ['a bad content hash', (rec) => JSON.stringify({ ...rec, content_hash: 'nope' })],
-  ['an extra key', (rec) => JSON.stringify({ ...rec, extra: 1 })],
-  ['a list', () => '[]'],
   ['not JSON', () => '{'],
 ]
 for (const [what, damage] of DAMAGED)

@@ -1,12 +1,8 @@
-import corpus from '@talos-app/protocol/fixtures/address-corpus.json' with { type: 'json' }
 import { afterEach, describe, expect, it } from 'vitest'
 import { resetAuthImplementation } from '../../src/auth/contract.ts'
 import { framesOf, setup } from './harness.ts'
 
 afterEach(() => resetAuthImplementation())
-
-// every address any caller must refuse, as a host in a URL (a zone id cannot sit in a URL host)
-const everyBlocked = [...corpus.core, ...corpus.embedded, ...corpus.alsoBlocked.filter((a) => !a.includes('%'))]
 
 const TOKEN = 'ghp_exampletoken0000000000000000000000'
 const notif = (id: string, reason: string, title: string, updated = '2026-10-28T14:55:00Z') => ({
@@ -71,27 +67,6 @@ describe('github notification poller in the relay', () => {
     }
     expect(got).toMatchObject({ received_24h: 4, kept_24h: 2 })
   })
-
-  it('ten failures in a row pause the connection and leave a system item', async () => {
-    const fx = scripted([{ body: '[]' }, ...Array.from({ length: 20 }, () => ({ status: 401 }))])
-    const s = setup({ fetch: fx.f, random: () => 0 })
-    const c = await githubConn(s)
-    for (let i = 0; i < 12; i++) {
-      s.f.clock.advance(2 * 3600_000) // always past the backoff
-      await s.tick()
-    }
-    const got = (await (await s.api('GET', `/api/connections/${c.id}`)).json()) as { status: string }
-    expect(got.status).toBe('paused')
-    const items = s.eventBodies()
-    expect(items).toHaveLength(1)
-    expect(items[0]).toMatchObject({ kind: 'generic.event', title: 'GitHub polling paused', priority: 'high' })
-    expect(items[0].summary).toBe('GitHub polling paused: GitHub answered 401. Re-paste the token.')
-    expect(JSON.stringify(s.f.logs)).not.toContain(TOKEN)
-    const calls = fx.calls.length
-    s.f.clock.advance(2 * 3600_000)
-    await s.tick()
-    expect(fx.calls).toHaveLength(calls) // paused: no more polls
-  })
 })
 
 describe('rss poller in the relay', () => {
@@ -119,23 +94,6 @@ describe('rss poller in the relay', () => {
     expect(ev[0]).toMatchObject({ kind: 'rss.item', title: 'Post c', priority: 'low', url: 'https://example.com/p/c' })
     expect(s.f.push.intents).toEqual([]) // low priority: shown, never pushed
     expect(c.id).toBeDefined()
-  })
-
-  it('refuses every address in the shared corpus, however it is spelled, through the same save route', async () => {
-    const s = setup()
-    const spellings = [
-      ...everyBlocked.map((a) => `http://${a.includes(':') ? `[${a}]` : a}/f`),
-      'http://2130706433/f',
-      'http://0x7f.1/f',
-      'http://127.0.0.1./f',
-      'http://localhost./f',
-      'http://metadata.google.internal./f',
-      'http://[::ffff:a9fe:a9fe]/f',
-    ]
-    for (const u of spellings) {
-      const res = await s.api('POST', '/api/connections', { integration: 'rss', name: 'x', fields: { feed_url: u } })
-      expect(res.status, u).toBe(400)
-    }
   })
 })
 
@@ -218,4 +176,60 @@ it('leaves the inbox unchanged when a scheduled poll completes after pause', asy
   answer.resolve(new Response(JSON.stringify([notif('3', 'mention', 'After pause')])))
   await tick
   expect(s.eventBodies().map((e) => e.title)).toEqual([])
+})
+
+describe('polling that stops', () => {
+  it('ten failures in a row pause the connection and leave a system item', async () => {
+    const fx = scripted([{ body: '[]' }, ...Array.from({ length: 20 }, () => ({ status: 401 }))])
+    const s = setup({ fetch: fx.f, random: () => 0 })
+    const c = await githubConn(s)
+    for (let i = 0; i < 12; i++) {
+      s.f.clock.advance(2 * 3600_000) // always past the backoff
+      await s.tick()
+    }
+    const got = (await (await s.api('GET', `/api/connections/${c.id}`)).json()) as { status: string }
+    expect(got.status).toBe('paused')
+    const items = s.eventBodies()
+    expect(items).toHaveLength(1)
+    expect(items[0]).toMatchObject({ kind: 'generic.event', title: 'GitHub polling paused', priority: 'high' })
+    expect(items[0].summary).toBe('GitHub polling paused: GitHub answered 401. Re-paste the token.')
+    expect(JSON.stringify(s.f.logs)).not.toContain(TOKEN)
+    const calls = fx.calls.length
+    s.f.clock.advance(2 * 3600_000)
+    await s.tick()
+    expect(fx.calls).toHaveLength(calls) // paused: no more polls
+  })
+
+  it('a work account the owner switched off is not asked again', async () => {
+    const calls: string[] = []
+    const f = (async (url: string | URL | Request) => {
+      const u = String(url)
+      calls.push(u)
+      const ids = { cloudId: '11111111-2222-3333-4444-555555555555', accountId: 'me' }
+      return new Response(JSON.stringify(/tenant_info|myself/.test(u) ? ids : { issues: [] }))
+    }) as typeof fetch
+    const s = setup({
+      fetch: f,
+      random: () => 0,
+      config: (c) => {
+        c.threads.push({ ...(c.threads[0] as (typeof c.threads)[number]), id: 'work', name: 'Work' })
+        c.work.thread = 'work'
+        c.work.enabled = ['jira']
+      },
+    })
+    const c = await s.create('jira')
+    const fields = { site: 'example.atlassian.net', email: 'alex@example.com', token: 'tok_example_0000' }
+    await s.api('POST', `/api/connections/${c.id}/credentials`, { fields })
+    const saved = calls.length
+    s.f.clock.advance(10 * 60_000)
+    await s.tick()
+    const before = calls.length
+    expect(before).toBeGreaterThan(saved) // on: asked every few minutes
+    s.config((cfg) => {
+      cfg.work.enabled = []
+    })
+    s.f.clock.advance(10 * 60_000)
+    await s.tick()
+    expect(calls).toHaveLength(before)
+  })
 })

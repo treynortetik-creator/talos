@@ -6,6 +6,7 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { newUlid, type WakeFileT } from '@talos-app/protocol'
+import { LIMIT_WAKE_NOTE } from '../src/notify.ts'
 import { turnEndedKey } from '../src/router/update-resend.ts'
 import { ownerStopWake } from '../src/sdk-thread/owner-stop.ts'
 import { SessionControls } from '../src/session/controls.ts'
@@ -123,7 +124,7 @@ function setup(sdkState: 'busy' | 'live' | 'none' = 'busy', heartbeat = NOW) {
     return id
   }
   const result = (id: string) => sent.find((f) => f.type === 'session.control.result' && f.control_id === id)
-  return { home, run, result, enqueued, noted, kv, notices }
+  return { home, run, result, enqueued, noted, kv, notices, ctx: ctx as Record<string, unknown> }
 }
 const wakeOf = (home: string, thread: string): WakeFileT | null => takeWake(home, thread)
 
@@ -170,5 +171,15 @@ describe('the owner’s stop on an SDK thread', () => {
     const t = setup('busy', NOW - 10 * 60_000)
     expect(t.result(t.run({}))).toMatchObject({ ok: false, code: 'worker_unavailable' })
     expect(wakeOf(t.home, 'work')).toBeNull()
+  })
+
+  test('a wake waiting for the plan’s limit goes, and a state that cannot be read still gets the normal Stop', () => {
+    const t = setup('live')
+    writeFileSync(join(t.home, 'sdk-workers.json'), '{')
+    const gone: string[] = []
+    const store = { open: () => [{ id: 'w', note: LIMIT_WAKE_NOTE }] }
+    t.ctx.schedules = { ctx: t.ctx, now: () => NOW, wakeMe: { store, drop: (id: string) => gone.push(id) > 0 } }
+    expect(t.result(t.run({}))).toMatchObject({ ok: false, code: 'worker_unavailable' })
+    expect(gone).toEqual(['w'])
   })
 })

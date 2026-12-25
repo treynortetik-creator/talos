@@ -1,16 +1,23 @@
 // Harness for the Schedules bridge tests (docs/SCHEDULES.md S9, WP-S1). The seam under test is the REAL bridge (live,
-// in process, on an injected clock) talking to the REAL Chronos CLI (third_party/chronos) in a temp HOME, with FakeRelay
+// in process, on an injected clock) talking to Chronos, with FakeRelay
 // and FakeApp at the far end and `FakeAgent` standing in for the Claude session. Chronos's own clock follows the
 // bridge's injected clock through `chronosNow`, so a 60 s loop, a midnight and a restart are real Chronos decisions.
 import { setDefaultTimeout } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { setImmediate as yieldToIo } from 'node:timers/promises'
-import { type ChronosDraftT, newUlid } from '@talos-app/protocol'
-import { type FakeClock, fakeClock, t, waitScale } from '@talos-app/testkit'
+import {
+  type ChronosChangeT,
+  type ChronosDraftT,
+  newUlid,
+  type SchedulerAdapter,
+  type ScheduleT,
+} from '@talos-app/protocol'
+import { type FakeClock, FakeScheduler, fakeClock, t, waitScale } from '@talos-app/testkit'
 import type { Notification } from '../../src/notify.ts'
+import { type AdapterMeta, ChronosAdapter, exposedEtag } from '../../src/schedules/chronos-adapter.ts'
 import { advanceSteps, HARNESS_START_MS, type Harness, sleep, startHarness, tempHome, waitFor } from '../helpers.ts'
-import { ChronosBox, MON_0700_EDT } from './chronos-box.ts'
+import { ChronosBox, MON_0700_EDT, TZ } from './chronos-box.ts'
 
 /**
  * Real Chronos processes and minutes of injected time: bun's 5 s per test is too tight. Bun applies the default per test FILE,
@@ -29,6 +36,12 @@ export type Req = { id: string; request_id: string }
 export type SchedHarness = Harness & {
   clock: FakeClock
   box: ChronosBox
+  /** The in-memory Chronos of a start without `real` (a start with it has the box's). */
+  chronos: FakeScheduler
+  /** The jobs as Chronos has them now. */
+  jobs(): ScheduleT[]
+  /** A change made through Chronos behind the bridge's back. */
+  change(c: ChronosChangeT): Promise<void>
   agent: FakeAgent
   /** Advances the injected clock (bridge and Chronos) and lets sockets breathe. */
   /** Moves the fake clock by `ms`. By default it ends with one runner tick at the final time (`catchUp: false` skips it: the capture step pins every step). */
@@ -61,10 +74,81 @@ function freshBox(
   if (!template || !existsSync(template.home)) {
     template = new ChronosBox(now)
     template.configure(settings)
-    for (const j of o.jobs ?? []) template.create(j)
+    // made at midnight, before their times that day: a time that came before the job was made is not caught up
+    const day = new Date(now).toLocaleDateString('en-CA', { timeZone: TZ })
+    for (const j of o.jobs ?? []) template.create(j, `${day}T00:00`)
     templates.set(key, template)
   }
   return box.copyHomeFrom(template)
+}
+
+/**
+ * Chronos in memory: the testkit's FakeScheduler, which passes the real one's contract suite, on the injected clock and with what the
+ * bridge's sidecar knows of a job. The box's `chronos` only answers discovery. A start with `real` runs the real CLI instead.
+ */
+async function inMemory(
+  clock: FakeClock,
+  box: ChronosBox,
+  o: { sessionRunner?: 'talos' | 'hook'; approvalRequired?: boolean; jobs?: ChronosDraftT[]; chronos?: FakeScheduler },
+) {
+  const { sessionRunner = 'talos', approvalRequired = true } = o
+  const chronos = o.chronos ?? new FakeScheduler({ tz: TZ, now: clock.now(), sessionRunner, approvalRequired })
+  for (const j of o.jobs ?? []) await chronos.seed(structuredClone(j))
+  chronos.calls.length = 0
+  const version = {
+    api: 1,
+    chronos: '0.5.0',
+    session_runner: sessionRunner,
+    approval_required: approvalRequired,
+    features: ['times', 'meta', 'memory'],
+  }
+  writeFileSync(box.bin, `#!/bin/sh\necho '${JSON.stringify(version)}'\n`)
+  const wrap = (real: SchedulerAdapter): SchedulerAdapter => {
+    if (!(real instanceof ChronosAdapter)) return real // discovery found none
+    const meta = (real as unknown as { o: { meta?: AdapterMeta } }).o.meta
+    // as the real adapter: the revision a change carries also covers the result thread, which only the sidecar holds
+    const shown = (id: string, etag: string) => exposedEtag(etag, meta?.threadOf(id) ?? null)
+    const raw = (c: ChronosChangeT): ChronosChangeT => {
+      if (c.op !== 'update' && c.op !== 'delete') return c
+      const job = chronos['jobs'].get(c.id)
+      const etag = job && chronos['schedule'](job).etag
+      return { ...c, base_etag: etag && shown(c.id, etag) === c.base_etag ? etag : `sha256:${'0'.repeat(64)}` }
+    }
+    const known = (s: ScheduleT): ScheduleT => ({
+      ...s,
+      etag: shown(s.id, s.etag),
+      thread_id: (meta?.threadOf(s.id) ?? null) as ScheduleT['thread_id'],
+      ...(meta?.memoryOf?.(s.id) ? { memory: true } : {}),
+    })
+    const over = {
+      async snapshot() {
+        const s = await chronos.snapshot()
+        return { ...s, schedules: s.schedules.map(known) }
+      },
+      async detail(id: string, run: string | null) {
+        const d = await chronos.detail(id, run)
+        return d && { ...d, detail: { ...d.detail, schedule: known(d.detail.schedule) } }
+      },
+      async validate(c: ChronosChangeT) {
+        const v = await chronos.validate(raw(c))
+        return v.ok && 'base_etag' in c
+          ? { ...v, normalized: { ...v.normalized, base_etag: c.base_etag } as ChronosChangeT }
+          : v
+      },
+      apply: (c: ChronosChangeT, etag: string | null) => chronos.apply(raw(c), etag),
+    }
+    return new Proxy(chronos, {
+      get(target, key) {
+        const v = Reflect.get(key in over ? over : target, key, target)
+        if (typeof v !== 'function') return v
+        return (...a: unknown[]) => {
+          chronos.setNow(clock.now())
+          return v.apply(target, a)
+        }
+      },
+    })
+  }
+  return { chronos, wrap }
 }
 
 /**
@@ -107,6 +191,10 @@ export async function startSched(
     headless?: boolean
     /** Edits the starting config.json (trust mode, say) before the bridge reads it. */
     config?: NonNullable<Parameters<typeof startHarness>[0]>['config']
+    /** Runs the real Chronos CLI (a process per call, about 50 ms each). The default when `box` is given. */
+    real?: boolean
+    /** The in-memory Chronos of an earlier start, for a bridge that restarts on it. */
+    chronos?: FakeScheduler
     /** Test seam: wraps the scheduler adapter the bridge discovered. */
     wrapAdapter?: NonNullable<import('../../src/bridge-options.ts').BridgeOptions['wrapSchedulerAdapter']>
     /** The heartbeat runner's test seams (wake, work gate, time scale, crash hooks, the `gh` path). */
@@ -127,7 +215,9 @@ export async function startSched(
 ): Promise<SchedHarness> {
   const now = opts.now ?? MON_0700_EDT
   const clock = fakeClock(now)
-  const box = opts.box ?? freshBox(now, opts)
+  const real = opts.real ?? opts.box !== undefined
+  const box = opts.box ?? (real ? freshBox(now, opts) : new ChronosBox(now))
+  const memory = real ? undefined : await inMemory(clock, box, opts)
   const driven = drivenWatch()
   const watchFn =
     opts.scheduleWatchFn ?? (opts.scheduleWatch === 'real' || opts.scheduleWatch === false ? undefined : driven.watchFn)
@@ -153,7 +243,10 @@ export async function startSched(
       instance: opts.instance ?? `bi_${newUlid().slice(-10)}`,
       ...(opts.headless ? { headless: true } : {}),
       ...(opts.heartbeat ? { heartbeat: opts.heartbeat } : {}),
-      ...(opts.wrapAdapter ? { wrapSchedulerAdapter: opts.wrapAdapter } : {}),
+      wrapSchedulerAdapter: (a) => {
+        const b = memory ? memory.wrap(a) : a
+        return opts.wrapAdapter?.(b) ?? b
+      },
       // The product's 5 s per `api version` call, scaled by the machine's time factor: a starved CI box can take longer than 5 s to
       // start the fake Chronos, and an unanswered discovery here means no job ever runs.
       discoveryTimeoutMs: opts.discoveryTimeoutMs ?? DISCOVERY_MS,
@@ -188,10 +281,30 @@ export async function startSched(
     target.expectFrame = ((t: string, p?: unknown, o?: Record<string, unknown>) =>
       raw(t, p, { timeoutMs: 10_000, ...o })) as never
   }
+  // what is queued ends while the socket is up: a frame that still waits for its ack would hold the bridge's own stop for 3 s
+  const stop = h.stop.bind(h)
+  h.stop = async () => {
+    await Promise.race([h.bridge?.ctx.schedules?.idle().catch(() => {}), sleep(t(500))])
+    await stop()
+  }
   const agent = new FakeAgent(h)
   const sh: SchedHarness = Object.assign(h, {
     clock,
     box,
+    chronos: memory?.chronos as FakeScheduler,
+    jobs() {
+      const m = memory?.chronos
+      if (!m) return box.api<{ schedules: ScheduleT[] }>(['snapshot']).schedules
+      m.setNow(clock.now())
+      return [...m['jobs'].values()].map((j) => m['schedule'](j))
+    },
+    async change(c: ChronosChangeT) {
+      if (!memory) return void box.change(c as never)
+      const v = await memory.chronos.validate(c)
+      if (!v.ok) throw new Error(JSON.stringify(v.errors))
+      const a = await memory.chronos.apply(v.normalized, v.expectedEtag)
+      if (!a.ok) throw new Error(a.message)
+    },
     agent,
     async advance(ms: number, o: { catchUp?: boolean } = {}) {
       box.now = new Date(clock.now() + ms).toISOString()
@@ -253,7 +366,7 @@ export async function settleSchedules(h: SchedHarness, ms: number) {
 export async function restartBridge(h: SchedHarness, instance = `bi_${newUlid().slice(-10)}`): Promise<SchedHarness> {
   await h.stop()
   const next = await startSched({
-    box: h.box,
+    ...(h.chronos ? { chronos: h.chronos } : { box: h.box }),
     home: h.home,
     now: new Date(h.clock.now()).toISOString(),
     instance,

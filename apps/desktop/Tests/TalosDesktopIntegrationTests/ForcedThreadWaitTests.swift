@@ -7,7 +7,7 @@ import TalosTestSupport
 
 /// Update now and the thread agents: Main's turn and a busy thread agent are both waited for as long as they run (until the 2 hours every wait has), and
 /// "Update now anyway" is the only way past a thread. The same real rig as ForcedUpdateWaitTests.
-@Suite("Update now: thread agents are waited for like Main", .serialized)
+@Suite("Update now: thread agents are waited for like Main")
 struct ForcedThreadWaitTests {
   typealias Rig = AutoUpdaterTests.Rig
 

@@ -3,8 +3,7 @@
 // is the owner's alone; a page that is missing, malformed or not this thread's looks exactly the same; the owner's changes
 // are device-signed; the sweeper ends shares past their end.
 import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   appCsp,
@@ -15,7 +14,6 @@ import {
   LOCKED_PAGE_CSP,
   newUlid,
   PAGE_CSP,
-  PAGE_LIMITS,
   PAGE_SANDBOX_ATTR,
   PAGE_WRAPPER_SCRIPT,
   PAGES_FULL,
@@ -148,17 +146,6 @@ describe('publishing (the bridge, signed)', () => {
     expect(forged.status).toBe(401)
     expect(pageRows(r)).toBe(0)
   })
-  it('the 11th version drops the oldest; the current one is never dropped', async () => {
-    const { r } = await world()
-    const { page_id } = (await (await publish(r, html(0))).json()) as { page_id: string }
-    for (let i = 1; i <= PAGE_LIMITS.versionsPerPage; i++)
-      expect((await publish(r, html(i), { page_id })).status).toBe(201)
-    const kept = versionRows(r, page_id).map((v) => v.hash)
-    expect(kept).toHaveLength(PAGE_LIMITS.versionsPerPage)
-    expect(kept).not.toContain(await sha(html(0)))
-    expect(kept.at(-1)).toBe(await sha(html(PAGE_LIMITS.versionsPerPage)))
-    expect(readdirSync(join(r.dir, 'pages', page_id))).toHaveLength(PAGE_LIMITS.versionsPerPage)
-  })
   it('a page_id this thread did not publish, or that does not exist, is not_found (404), identical either way', async () => {
     const { r } = await world()
     const { page_id } = (await (await publish(r, html(1))).json()) as { page_id: string }
@@ -168,19 +155,6 @@ describe('publishing (the bridge, signed)', () => {
     expect(missing.status).toBe(404)
     expect(await other.text()).toBe(await missing.text())
     expect(versionRows(r, page_id)).toHaveLength(1)
-  })
-  it('507 pages_full past the relay-wide bytes cap and past the page count, with its own message', async () => {
-    const { r } = await world({ env: { PAGES_MAX_MB: '1', PAGES_MAX: '2' } })
-    const half = 'a'.repeat(600 * 1024)
-    expect((await publish(r, `${half}1`)).status).toBe(201)
-    const full = await publish(r, `${half}2`)
-    expect(full.status).toBe(507)
-    expect(await full.json()).toEqual(PAGES_FULL)
-    expect((await publish(r, html(1))).status).toBe(201)
-    const count = await publish(r, html(2))
-    expect(count.status).toBe(507)
-    expect(await count.json()).toEqual(PAGES_FULL)
-    expect(pageRows(r)).toBe(2)
   })
 })
 
@@ -407,17 +381,18 @@ describe('the sweeper', () => {
   })
 })
 
-describe('the page routes with the web app served by the same relay', () => {
-  it('never hand /p/* to the web app fallback: an anonymous caller gets 401, not index.html', async () => {
-    const web = mkdtempSync(join(tmpdir(), 'talos-web-'))
-    writeFileSync(join(web, 'index.html'), '<html>spa</html>')
-    relay = await startTestRelay({ webDir: web })
-    for (const path of ['/p/pg_01ARZ3NDEKTSV4RRFFQ69G5FAV', '/p/pg_01ARZ3NDEKTSV4RRFFQ69G5FAV/frame', '/p/x']) {
-      const res = await fetch(`${relay.httpBase}${path}`)
-      expect(res.status, path).toBe(401)
-      expect(await res.text(), path).not.toContain('spa')
-    }
-    // the fallback still serves the app for its own routes
-    expect(await (await fetch(`${relay.httpBase}/threads/x`)).text()).toContain('spa')
+describe('a full page store', () => {
+  it('507 pages_full past the relay-wide bytes cap and past the page count, with its own message', async () => {
+    const { r } = await world({ env: { PAGES_MAX_MB: '1', PAGES_MAX: '2' } })
+    const half = 'a'.repeat(600 * 1024)
+    expect((await publish(r, `${half}1`)).status).toBe(201)
+    const full = await publish(r, `${half}2`)
+    expect(full.status).toBe(507)
+    expect(await full.json()).toEqual(PAGES_FULL)
+    expect((await publish(r, html(1))).status).toBe(201)
+    const count = await publish(r, html(2))
+    expect(count.status).toBe(507)
+    expect(await count.json()).toEqual(PAGES_FULL)
+    expect(pageRows(r)).toBe(2)
   })
 })

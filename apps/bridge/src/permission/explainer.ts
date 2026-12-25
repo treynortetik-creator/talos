@@ -26,6 +26,7 @@ import {
 import { z } from 'zod'
 import { launchEnv } from '../claude-env.ts'
 import { resolveClaude } from '../claude-path.ts'
+import { CLAUDE_KEEP_DAYS } from '../supervisor/worker-quiet-settings.ts'
 import { runsProjectTools } from './call-places.ts'
 import {
   CODE,
@@ -42,7 +43,7 @@ import {
 /** Past this the CLI is killed (its whole process group) and the card says EXPLAIN_FAILED_TEXT. */
 export const EXPLAIN_TIMEOUT_MS = 8000
 /** Part of the cache key: change the prompt, bump this, and old answers are not reused. */
-export const EXPLAIN_PROMPT_VERSION = 'v2'
+export const EXPLAIN_PROMPT_VERSION = 'v3'
 /** A call longer than this is not sent to the model (a card that long is deny-only anyway). */
 const INPUT_MAX = 8000
 const DESCRIPTION_MAX = 1000
@@ -62,7 +63,7 @@ Reply with ONE JSON object and nothing else (no markdown, no code fence, no text
 
 tag: the most serious thing the command does. Deleting is more serious than installing, installing more than sending over the internet, sending more than changing files, changing files more than reading.
 sentence: one or two plain sentences, at most 300 characters, saying what the command does in everyday words. The reader is not a developer and never sees the command: write no code, no command names, no options and no file paths; name a file or folder by its own name, and say what is deleted, what is sent and where to. Plain text only: no markdown, no HTML, no backticks, no lists. Never say whether it is safe or okay.
-mismatch: true when claude_description does not cover everything the command does (it leaves out a deletion, a download, something sent over the internet, or another place that is touched). Otherwise false. When true, the sentence itself must say so, like: Claude says this "<its description>", but it also <what it really does>. Check before allowing.
+mismatch: true when claude_description does not cover everything the command does (it leaves out a deletion, a download, something sent over the internet, or another place that is touched), or says it does something else than it does. A description that is only shorter or less exact than the command, while the command does what it says, is not a mismatch. Leaving out that something goes to another disk, a shared or synced folder, or replaces a settings or start-up file is always a mismatch. Otherwise false; when unsure, answer true. When false, the sentence only says what the command does: do not quote or mention claude_description, and do not set the two against each other with "but". When true, the sentence itself must say so, like: Claude says this "<its description>", but it also <what it really does>. Check before allowing.
 If you cannot tell what the command does, say that in the sentence and choose the most serious tag it could plausibly have.`
 
 const POSITIONAL_PROMPT = 'Follow the system prompt for the data on stdin.'
@@ -90,7 +91,7 @@ export function explainArgv(system = EXPLAIN_SYSTEM_PROMPT): string[] {
     '--setting-sources',
     'project',
     '--settings',
-    '{"disableAllHooks":true,"disableClaudeAiConnectors":true}',
+    `{"disableAllHooks":true,"disableClaudeAiConnectors":true,"cleanupPeriodDays":${CLAUDE_KEEP_DAYS}}`,
     '--system-prompt',
     system,
   ]

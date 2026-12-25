@@ -43,17 +43,19 @@ struct TmuxModeSendTests {
     "';kill-server;'", "' ; display-message -p talos-sent ; '", "-X cancel", "#{pane_in_mode}", "a  two  spaces", "trailing backslash\\",
   ]
 
-  @Test(arguments: hostile)
-  func textOfAnyKindReachesThePaneExactlyAndRunsNothing(text: String) throws {
+  @Test func textOfAnyKindReachesThePaneExactlyAndRunsNothing() throws {
     let p = try Pane()
     defer { p.kill() }
-    let sent = Pane.run(p.cmd.sendLiteralUnlessInMode(text))
-    #expect(sent.ok && TmuxCommands.parseModeSend(sent.out) == true, "\(sent.out) \(sent.err)")
-    let enter = Pane.run(p.cmd.sendEnterUnlessInMode())
-    #expect(enter.ok && TmuxCommands.parseModeSend(enter.out) == true, "\(enter.out) \(enter.err)")
-    #expect(p.wait(5) { p.screen.contains(text) }, "the pane got something else:\n\(p.screen)")
-    #expect(p.received == [text], "exactly the text, once: \(p.received)")
-    #expect(Pane.run(p.cmd.hasSession()).ok, "the text ran as a command")
+    for text in Self.hostile {
+      let sent = Pane.run(p.cmd.sendLiteralUnlessInMode(text))
+      #expect(sent.ok && TmuxCommands.parseModeSend(sent.out) == true, "\(text): \(sent.out) \(sent.err)")
+      let enter = Pane.run(p.cmd.sendEnterUnlessInMode())
+      #expect(enter.ok && TmuxCommands.parseModeSend(enter.out) == true, "\(text): \(enter.out) \(enter.err)")
+    }
+    // timing-ok: the pane's own wait, which scales itself
+    #expect(p.wait(5) { p.received.count >= Self.hostile.count }, "the pane got something else:\n\(p.screen)")
+    #expect(p.received == Self.hostile, "exactly the texts, once each: \(p.received)")
+    #expect(Pane.run(p.cmd.hasSession()).ok, "a text ran as a command")
   }
 
   @Test func inCopyModeNothingIsSentTheModeIsNotLeftAndTmuxSaysSo() throws {

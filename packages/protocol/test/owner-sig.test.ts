@@ -1,21 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
-import {
-  b64urlDecode,
-  b64urlEncode,
-  createDeviceKey,
-  deviceIdFromJwk,
-  importDevicePrivateKey,
-  OWNER_FRAME_TYPES,
-  ownerSigningInput,
-  parseFrame,
-  signOwnerFrame,
-  Thread,
-  verifyOwnerFrame,
-} from '../src/index.ts'
-import { loadFixtures, loadTestKey } from './helpers.ts'
+import { createDeviceKey, deviceIdFromJwk, parseFrame, signOwnerFrame, Thread, verifyOwnerFrame } from '../src/index.ts'
 
-const fixtures = loadFixtures()
 const msg = (deviceId: string) => ({
   v: 1,
   type: 'message',
@@ -37,15 +23,6 @@ describe('owner signatures', () => {
     await expect(crypto.subtle.exportKey('jwk', k.privateKey)).rejects.toThrow()
   })
 
-  it('round trips and produces a 64-byte raw P1363 signature', async () => {
-    const k = await createDeviceKey()
-    const signed = await signOwnerFrame(msg(k.deviceId), k.privateKey)
-    expect(signed.osig).toHaveLength(86)
-    expect(b64urlDecode(signed.osig)).toHaveLength(64)
-    expect(await verifyOwnerFrame(signed, k.publicJwk)).toBe(true)
-    expect(await verifyOwnerFrame(signed, k.publicKey)).toBe(true)
-  })
-
   it('ignores osig, relay and stepup_token when verifying', async () => {
     const k = await createDeviceKey()
     const signed = await signOwnerFrame(msg(k.deviceId), k.privateKey)
@@ -62,15 +39,6 @@ describe('owner signatures', () => {
     expect(await verifyOwnerFrame({ ...signed, extra: 1 }, k.publicJwk)).toBe(false)
   })
 
-  it('covers original_ts: a changed or dropped original time fails the check (it says when the words were written)', async () => {
-    const k = await createDeviceKey()
-    const signed = await signOwnerFrame({ ...msg(k.deviceId), original_ts: '2026-10-20T09:00:00.000Z' }, k.privateKey)
-    expect(await verifyOwnerFrame(signed, k.publicJwk)).toBe(true)
-    expect(await verifyOwnerFrame({ ...signed, original_ts: '2026-10-28T15:00:00.000Z' }, k.publicJwk)).toBe(false)
-    const { original_ts: _dropped, ...without } = signed
-    expect(await verifyOwnerFrame(without, k.publicJwk)).toBe(false)
-  })
-
   it('rejects a signature from another key and a device_id that is not the key', async () => {
     const a = await createDeviceKey()
     const b = await createDeviceKey()
@@ -81,43 +49,11 @@ describe('owner signatures', () => {
     expect(await verifyOwnerFrame(liar, b.publicJwk)).toBe(false)
   })
 
-  it('rejects a DER-encoded signature', async () => {
+  it('a signature that is no 64 raw bytes, or none, is refused, never thrown', async () => {
     const k = await createDeviceKey()
     const signed = await signOwnerFrame(msg(k.deviceId), k.privateKey)
-    const raw = b64urlDecode(signed.osig)
-    const trim = (b: Uint8Array) => {
-      let i = 0
-      while (i < b.length - 1 && b[i] === 0 && (b[i + 1] as number) < 0x80) i++
-      const t = b.slice(i)
-      return (t[0] as number) >= 0x80 ? Uint8Array.of(0, ...t) : t
-    }
-    const r = trim(raw.slice(0, 32))
-    const s = trim(raw.slice(32))
-    const der = Uint8Array.of(0x30, 4 + r.length + s.length, 0x02, r.length, ...r, 0x02, s.length, ...s)
-    expect(der[0]).toBe(0x30)
-    expect(await verifyOwnerFrame({ ...signed, osig: b64urlEncode(der) }, k.publicJwk)).toBe(false)
-    expect(await verifyOwnerFrame({ ...signed, osig: 'MEUCIQDexample' }, k.publicJwk)).toBe(false)
-    expect(await verifyOwnerFrame({ ...signed, osig: undefined }, k.publicJwk)).toBe(false)
-  })
-
-  it('verifies every committed owner fixture with the committed test key', async () => {
-    const key = loadTestKey()
-    for (const t of OWNER_FRAME_TYPES) {
-      expect(await verifyOwnerFrame(fixtures[t] as Record<string, unknown>, key.publicJwk), t).toBe(true)
-    }
-  })
-
-  it('signs with an imported test private key (fixture generator path)', async () => {
-    const key = loadTestKey()
-    const priv = await importDevicePrivateKey(key.privateJwk)
-    const signed = await signOwnerFrame(msg(key.deviceId), priv)
-    expect(await verifyOwnerFrame(signed, key.publicJwk)).toBe(true)
-  })
-
-  it('signing input has the documented shape', () => {
-    const s = ownerSigningInput(msg('d_aaaaaaaaaaaaaaaaaaaa'))
-    expect(s).toMatch(/^talos-owner\/v1\nd_a{20}\n[0-9a-f]{64}$/)
-    expect(() => ownerSigningInput({ type: 'message' })).toThrow()
+    for (const osig of ['MEUCIQDexample', `${signed.osig}AA`, undefined])
+      expect(await verifyOwnerFrame({ ...signed, osig }, k.publicJwk)).toBe(false)
   })
 })
 

@@ -9,6 +9,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { t as scaled } from '../packages/testkit/src/time-factor.ts'
+import { spawnAsync } from './run-async.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = join(here, '..')
@@ -86,91 +87,85 @@ function setup() {
     const tree = ok(clone, ['mktree'], entries.length ? `${entries.join('\n')}\n` : '')
     return ok(clone, ['commit-tree', tree, '-m', message, ...parents.flatMap((p) => ['-p', p])])
   }
-  const push = (...specs: string[]) => {
+  const push = async (...specs: string[]) => {
     rmSync(calls, { force: true })
-    const r = run(clone, ['push', '--force', '-q', 'origin', ...specs])
+    const r = await spawnAsync('git', ['push', '--force', '-q', 'origin', ...specs], {
+      cwd: clone,
+      env: { ...env, CALLS: calls },
+    })
     return { code: r.status, err: r.stderr, gateCalled: existsSync(calls) }
   }
   const refs = () => ok(origin, ['for-each-ref', '--format=%(refname)', 'refs/fleet/'])
-  /** A helper script of the repo (scripts/fleet-stop.sh), run in the clone, hook and all. */
-  const helper = (script: string, ...args: string[]) => {
-    rmSync(calls, { force: true })
-    const r = spawnSync('bash', [join(clone, 'scripts', script), ...args], {
-      cwd: clone,
-      env: { ...env, CALLS: calls },
-      encoding: 'utf8',
-    })
-    return { code: r.status, out: r.stdout, err: r.stderr, gateCalled: existsSync(calls) }
-  }
-  return { T, clone, origin, ok, run, mk, push, refs, helper }
+  return { T, clone, origin, ok, mk, push, refs }
 }
 
-describe('pre-push hook: refs/fleet/*', () => {
-  it('accepts a good headline and a good roster, and never starts the gate', () => {
+describe.concurrent('pre-push hook: refs/fleet/*', () => {
+  it('accepts a good headline and a good roster, and never starts the gate', async () => {
     const r = setup()
-    const a = r.push(`${r.mk({ headline: 'building the thing\n' })}:refs/fleet/work`)
+    const a = await r.push(`${r.mk({ headline: 'building the thing\n' })}:refs/fleet/work`)
     expect(a.code, a.err).toBe(0)
     expect(a.gateCalled).toBe(false)
-    const b = r.push(`${r.mk({ roster: 'work w1\nhome\natlas\n' })}:refs/fleet/_roster`)
+    const b = await r.push(`${r.mk({ roster: 'work w1\nhome\natlas\n' })}:refs/fleet/_roster`)
     expect(b.code, b.err).toBe(0)
     expect(b.gateCalled).toBe(false)
     expect(r.refs().split('\n').sort()).toEqual(['refs/fleet/_roster', 'refs/fleet/work'])
   })
 
-  it.each([
-    ['an extra file in the tree', (r: ReturnType<typeof setup>) => r.mk({ headline: 'a\n', other: 'b\n' })],
-    ['a subfolder holding the headline', (r: ReturnType<typeof setup>) => r.mk({ dir: { headline: 'a\n' } })],
-    ['a file with the wrong name', (r: ReturnType<typeof setup>) => r.mk({ roster: 'a\n' })],
-    [
-      'a commit with a parent',
-      (r: ReturnType<typeof setup>) => r.mk({ headline: 'a\n' }, [r.ok(r.clone, ['rev-parse', 'HEAD'])]),
-    ],
-    ['161 characters', (r: ReturnType<typeof setup>) => r.mk({ headline: `${'a'.repeat(161)}\n` })],
-    ['two lines in a headline', (r: ReturnType<typeof setup>) => r.mk({ headline: 'one\ntwo\n' })],
-    ['an empty headline', (r: ReturnType<typeof setup>) => r.mk({ headline: '' })],
-    ['a control character', (r: ReturnType<typeof setup>) => r.mk({ headline: 'bell\u0007\n' })],
-    ['a non-ASCII character', (r: ReturnType<typeof setup>) => r.mk({ headline: 'café\n' })],
-  ])('refuses %s, and the gate is not the answer', (_n, build) => {
+  it('refuses anything but one parentless commit with one good headline, and the gate is not the answer', async () => {
     const r = setup()
-    const p = r.push(`${build(r)}:refs/fleet/work`)
-    expect(p.code).not.toBe(0)
-    expect(p.err).toContain('pre-push: REFUSED')
-    expect(p.gateCalled).toBe(false)
+    const head = r.ok(r.clone, ['rev-parse', 'HEAD'])
+    const cases: Record<string, string> = {
+      'an extra file in the tree': r.mk({ headline: 'a\n', other: 'b\n' }),
+      'a subfolder holding the headline': r.mk({ dir: { headline: 'a\n' } }),
+      'a file with the wrong name': r.mk({ roster: 'a\n' }),
+      'a commit with a parent': r.mk({ headline: 'a\n' }, [head]),
+      '161 characters': r.mk({ headline: `${'a'.repeat(161)}\n` }),
+      'two lines in a headline': r.mk({ headline: 'one\ntwo\n' }),
+      'an empty headline': r.mk({ headline: '' }),
+      'a control character': r.mk({ headline: 'bell\u0007\n' }),
+      'a non-ASCII character': r.mk({ headline: 'café\n' }),
+    }
+    for (const [what, commit] of Object.entries(cases)) {
+      const p = await r.push(`${commit}:refs/fleet/work`)
+      expect(p.code, what).not.toBe(0)
+      expect(p.err, what).toContain('pre-push: REFUSED')
+      expect(p.gateCalled, what).toBe(false)
+    }
     expect(r.refs()).toBe('')
   })
 
-  it('refuses a second ref in the same push: fleet + branch, fleet + fleet, fleet + delete', () => {
+  it('refuses a second ref in the same push: fleet + branch, fleet + fleet, fleet + delete', async () => {
     const r = setup()
     const good = r.mk({ headline: 'a\n' })
-    const fb = r.push(`${good}:refs/fleet/work`, 'HEAD:refs/heads/feat')
+    const fb = await r.push(`${good}:refs/fleet/work`, 'HEAD:refs/heads/feat')
     expect(fb.code).not.toBe(0)
     expect(fb.err).toContain('pre-push: REFUSED')
-    const ff = r.push(`${good}:refs/fleet/work`, `${good}:refs/fleet/home`)
+    const ff = await r.push(`${good}:refs/fleet/work`, `${good}:refs/fleet/home`)
     expect(ff.code).not.toBe(0)
     expect(r.refs()).toBe('')
     expect(r.ok(r.origin, ['for-each-ref', '--format=%(refname)', 'refs/heads/']).split('\n')).toEqual([
       'refs/heads/main',
     ])
-    expect(r.push(`${good}:refs/fleet/work`).code).toBe(0)
-    expect(r.push(':refs/fleet/work', `${good}:refs/fleet/home`).code).not.toBe(0)
+    expect((await r.push(`${good}:refs/fleet/work`)).code).toBe(0)
+    expect((await r.push(':refs/fleet/work', `${good}:refs/fleet/home`)).code).not.toBe(0)
     expect(r.refs()).toBe('refs/fleet/work')
   })
 
-  it('refuses a line that the personal-data check refuses (the private list included)', () => {
+  it('refuses a line that the personal-data check refuses (the private list included)', async () => {
     const r = setup()
     writeFileSync(join(r.clone, 'scripts/personal-denylist.txt'), '.*\t-\tzq-private-hit-for-the-test\n')
-    const p = r.push(`${r.mk({ headline: 'about zq-private-hit-for-the-test\n' })}:refs/fleet/work`)
+    const p = await r.push(`${r.mk({ headline: 'about zq-private-hit-for-the-test\n' })}:refs/fleet/work`)
     expect(p.code).not.toBe(0)
     expect(p.err).toContain('personal-data check failed')
     expect(p.gateCalled).toBe(false)
-    const mail = r.push(`${r.mk({ headline: `${['jo.smith', '@', 'gmail.com'].join('')}\n` })}:refs/fleet/work`)
+    const mail = await r.push(`${r.mk({ headline: `${['jo.smith', '@', 'gmail.com'].join('')}\n` })}:refs/fleet/work`)
     expect(mail.code).not.toBe(0)
     expect(r.refs()).toBe('')
   })
 
-  it('a non-fleet push still goes to the gate', () => {
+  it('a non-fleet push still goes to the gate', async () => {
     const r = setup()
-    const p = r.push('HEAD:refs/heads/feat')
+    const p = await r.push('HEAD:refs/heads/feat')
     expect(p.gateCalled).toBe(true)
     expect(p.code).not.toBe(0)
   })
@@ -180,39 +175,39 @@ type R = ReturnType<typeof setup>
 /** A stop commit as the hook wants it: parentless, ONE file `reason`, the subject equal to the reason. */
 const stopCommit = (r: R, reason: string) => r.mk({ reason: `${reason}\n` }, [], reason)
 
-describe('pre-push hook: refs/fleet/stop/<name|all>', () => {
-  it('refuses a non-commit (a blob, a tree, an annotated tag) at a stop ref', () => {
+describe.concurrent('pre-push hook: refs/fleet/stop/<name|all>', () => {
+  it('refuses a non-commit (a blob, a tree, an annotated tag) at a stop ref', async () => {
     const r = setup()
     const blob = r.ok(r.clone, ['hash-object', '-w', '--stdin'], 'stop\n')
-    expect(r.push(`${blob}:refs/fleet/stop/all`).code).not.toBe(0)
-    expect(r.push(`${r.ok(r.clone, ['rev-parse', 'HEAD^{tree}'])}:refs/fleet/stop/all`).code).not.toBe(0)
+    expect((await r.push(`${blob}:refs/fleet/stop/all`)).code).not.toBe(0)
+    expect((await r.push(`${r.ok(r.clone, ['rev-parse', 'HEAD^{tree}'])}:refs/fleet/stop/all`)).code).not.toBe(0)
     const c = stopCommit(r, 'x')
     const tag = r.ok(r.clone, ['mktag'], `object ${c}\ntype commit\ntag t\ntagger a <a@example.com> 1 +0000\n\nx\n`)
-    expect(r.push(`${tag}:refs/fleet/stop/all`).code).not.toBe(0)
+    expect((await r.push(`${tag}:refs/fleet/stop/all`)).code).not.toBe(0)
     expect(r.refs()).toBe('')
   })
 
-  it('refuses a reason the personal-data check refuses, in the file and in the message; and any second ref in the push', () => {
+  it('refuses a reason the personal-data check refuses, in the file and in the message; and any second ref in the push', async () => {
     const r = setup()
     writeFileSync(join(r.clone, 'scripts/personal-denylist.txt'), '.*\t-\tzq-private-hit-for-the-test\n')
     const hit = 'about zq-private-hit-for-the-test'
-    const p = r.push(`${stopCommit(r, hit)}:refs/fleet/stop/all`)
+    const p = await r.push(`${stopCommit(r, hit)}:refs/fleet/stop/all`)
     expect(p.code).not.toBe(0)
     expect(p.err).toContain('personal-data check failed')
     // the message alone (a body is refused anyway; the scan is the second line of defence)
-    expect(r.push(`${r.mk({ reason: 'fine\n' }, [], `fine\n\n${hit}`)}:refs/fleet/stop/all`).code).not.toBe(0)
+    expect((await r.push(`${r.mk({ reason: 'fine\n' }, [], `fine\n\n${hit}`)}:refs/fleet/stop/all`)).code).not.toBe(0)
     const good = stopCommit(r, 'ok')
-    expect(r.push(`${good}:refs/fleet/stop/all`, 'HEAD:refs/heads/feat').code).not.toBe(0)
-    expect(r.push(`${good}:refs/fleet/stop/all`, `${good}:refs/fleet/stop/x`).code).not.toBe(0)
+    expect((await r.push(`${good}:refs/fleet/stop/all`, 'HEAD:refs/heads/feat')).code).not.toBe(0)
+    expect((await r.push(`${good}:refs/fleet/stop/all`, `${good}:refs/fleet/stop/x`)).code).not.toBe(0)
     expect(r.refs()).toBe('')
-    expect(r.push(`${good}:refs/fleet/stop/all`).code).toBe(0)
-    expect(r.push(':refs/fleet/stop/all', `${good}:refs/fleet/stop/x`).code).not.toBe(0)
+    expect((await r.push(`${good}:refs/fleet/stop/all`)).code).toBe(0)
+    expect((await r.push(':refs/fleet/stop/all', `${good}:refs/fleet/stop/x`)).code).not.toBe(0)
     expect(r.refs()).toBe('refs/fleet/stop/all')
   })
 })
 
-describe('the shared name rule and the refs the hook does NOT let through', () => {
-  it('refuses refs/fleet/approve/<name>: an approval cannot be made trustworthy by a client-side hook', () => {
+describe.concurrent('the shared name rule and the refs the hook does NOT let through', () => {
+  it('refuses refs/fleet/approve/<name>: an approval cannot be made trustworthy by a client-side hook', async () => {
     const r = setup()
     const tip = r.ok(r.clone, ['rev-parse', 'HEAD'])
     for (const spec of [
@@ -220,7 +215,7 @@ describe('the shared name rule and the refs the hook does NOT let through', () =
       `${stopCommit(r, 'x')}:refs/fleet/approve/gi`,
       ':refs/fleet/approve/gi',
     ]) {
-      const p = r.push(spec)
+      const p = await r.push(spec)
       expect(p.code, spec).not.toBe(0)
       expect(p.err).toContain('pre-push: REFUSED')
     }
@@ -228,7 +223,7 @@ describe('the shared name rule and the refs the hook does NOT let through', () =
   })
 })
 
-describe('pre-push hook: refs/checks-ok/*', () => {
+describe.concurrent('pre-push hook: refs/checks-ok/*', () => {
   const GATE = '0123456789abcdef'
   /** The stamp tag of `tip`, made by the real helper in the clone (it is kept at refs/checks-ok/<tip>); returns the tag's id. */
   const stamp = (r: ReturnType<typeof setup>, tip: string, version = GATE) => {
@@ -242,19 +237,19 @@ describe('pre-push hook: refs/checks-ok/*', () => {
   }
   const mainTip = (r: ReturnType<typeof setup>) => r.ok(r.clone, ['rev-parse', 'HEAD'])
 
-  it('refuses a stamp for a commit that is neither in the same push as a branch nor on main: a tag would carry it unscanned', () => {
+  it('refuses a stamp for a commit that is neither in the same push as a branch nor on main: a tag would carry it unscanned', async () => {
     const r = setup()
     const base = mainTip(r)
     const tree = r.ok(r.clone, ['rev-parse', 'HEAD^{tree}'])
     const loose = r.ok(r.clone, ['commit-tree', tree, '-p', base, '-m', 'unscanned'])
     stamp(r, loose)
-    const p = r.push(`refs/checks-ok/${loose}:refs/checks-ok/${loose}`)
+    const p = await r.push(`refs/checks-ok/${loose}:refs/checks-ok/${loose}`)
     expect(p.code).not.toBe(0)
     expect(p.err).toContain('pre-push: REFUSED: refs/checks-ok/<sha> holds only a checks-only stamp')
     expect(r.ok(r.origin, ['for-each-ref', 'refs/checks-ok/'])).toBe('')
   })
 
-  it("refuses a ref under refs/checks-ok/ that is not a stamp tag of its own name: a commit, another commit's stamp, a tag with extra words", () => {
+  it("refuses a ref under refs/checks-ok/ that is not a stamp tag of its own name: a commit, another commit's stamp, a tag with extra words", async () => {
     const r = setup()
     const tip = mainTip(r)
     const tree = r.ok(r.clone, ['rev-parse', 'HEAD^{tree}'])
@@ -271,7 +266,7 @@ describe('pre-push hook: refs/checks-ok/*', () => {
       ['a tag with extra words', extra, tip],
       ['a name that is not a sha', good, 'latest'],
     ] as const) {
-      const p = r.push(`${sha}:refs/checks-ok/${name}`)
+      const p = await r.push(`${sha}:refs/checks-ok/${name}`)
       expect(p.code, what).not.toBe(0)
       expect(p.err, what).toContain('pre-push: REFUSED: refs/checks-ok/<sha>')
     }
@@ -283,7 +278,7 @@ describe('pre-push hook: refs/checks-ok/*', () => {
     return r.ok(r.clone, ['commit-tree', tree, '-p', mainTip(r), '-m', `${msg}\n\nVerified: none - fixture`])
   }
 
-  it('refuses the after-the-branch stamp when the push url is not the fetch url: the branch is on the fetch repo only', () => {
+  it('refuses the after-the-branch stamp when the push url is not the fetch url: the branch is on the fetch repo only', async () => {
     const r = setup()
     const tip = sideCommit(r, 'side3')
     expect(r.ok(r.clone, ['push', '-q', '--no-verify', 'origin', `${tip}:refs/heads/ready/m/side3`])).toBe('')
@@ -291,13 +286,13 @@ describe('pre-push hook: refs/checks-ok/*', () => {
     r.ok(dirname(r.origin), ['init', '-q', '--bare', '-b', 'main', other])
     r.ok(r.clone, ['remote', 'set-url', '--push', 'origin', other])
     stamp(r, tip)
-    const p = r.push(`refs/checks-ok/${tip}:refs/checks-ok/${tip}`)
+    const p = await r.push(`refs/checks-ok/${tip}:refs/checks-ok/${tip}`)
     expect(p.code).not.toBe(0)
     expect(p.err).toContain('pre-push: REFUSED: refs/checks-ok/<sha>')
     expect(r.ok(other, ['for-each-ref', 'refs/checks-ok/'])).toBe('')
   })
 
-  it('still refuses the after-the-branch stamp when a pushInsteadOf rewrite points at another repository', () => {
+  it('still refuses the after-the-branch stamp when a pushInsteadOf rewrite points at another repository', async () => {
     const r = setup()
     const tip = sideCommit(r, 'side5')
     expect(r.ok(r.clone, ['push', '-q', '--no-verify', 'origin', `${tip}:refs/heads/ready/m/side5`])).toBe('')
@@ -306,13 +301,13 @@ describe('pre-push hook: refs/checks-ok/*', () => {
     r.ok(r.clone, ['config', `url.${r.T}/other.pushInsteadOf`, `${r.T}/origin`])
     expect(r.ok(r.clone, ['remote', 'get-url', '--push', 'origin'])).toBe(other)
     stamp(r, tip)
-    const p = r.push(`refs/checks-ok/${tip}:refs/checks-ok/${tip}`)
+    const p = await r.push(`refs/checks-ok/${tip}:refs/checks-ok/${tip}`)
     expect(p.code).not.toBe(0)
     expect(p.err).toContain('pre-push: REFUSED: refs/checks-ok/<sha>')
     expect(r.ok(other, ['for-each-ref', 'refs/checks-ok/'])).toBe('')
   })
 
-  it('refuses a nested tag, and a tag on a blob or a tree, even under the right name', () => {
+  it('refuses a nested tag, and a tag on a blob or a tree, even under the right name', async () => {
     const r = setup()
     const tip = mainTip(r)
     const good = stamp(r, tip)
@@ -330,7 +325,7 @@ describe('pre-push hook: refs/checks-ok/*', () => {
       ['a tag on a tree', tagOf(tree, 'tree'), tree],
     ]
     for (const [what, sha, name] of cases) {
-      const p = r.push(`${sha}:refs/checks-ok/${name}`)
+      const p = await r.push(`${sha}:refs/checks-ok/${name}`)
       expect(p.code, what).not.toBe(0)
       expect(p.err, what).toContain('pre-push: REFUSED: refs/checks-ok/<sha>')
     }

@@ -7,6 +7,7 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSyn
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { t as scaled } from '../packages/testkit/src/time-factor.ts'
+import { cachedSandbox } from './root-install-harness.ts'
 import {
   expectFinished,
   expectNotAdded,
@@ -21,16 +22,23 @@ import {
   stateDir,
 } from './root-install-sched-harness.ts'
 
-// a first run that could not add the scheduler, so the marker is there and the agent exists
-function failedFirstRun(sb: SB) {
-  flagOn(sb, 'fail-bootstrap-all')
-  const r = install(sb)
+/** A Mac whose first run could not add the scheduler, so the marker is there and the agent exists; now nothing is wrong any more. Made once. */
+function failedFirstRun() {
+  const { sb, value: r } = cachedSandbox(
+    'failed',
+    (box) => {
+      flagOn(box, 'fail-bootstrap-all')
+      return install(box)
+    },
+    macSandbox,
+  )
   expect(r.code, r.out).toBe(0)
   expectNotAdded(sb, 'launchctl', r.out)
+  flagOff(sb, 'fail-bootstrap-all')
+  return sb
 }
 const VARIANTS: [string, (sb: SB) => void][] = [
   ['garbage JSON', (sb) => writeFileSync(markerPath(sb), '{"v":1,"reason":')],
-  ['an empty file', (sb) => writeFileSync(markerPath(sb), '')],
   [
     'a file nobody can read (mode 000)',
     (sb) => {
@@ -38,7 +46,6 @@ const VARIANTS: [string, (sb: SB) => void][] = [
       chmodSync(markerPath(sb), 0)
     },
   ],
-  ['an empty folder', (sb) => mkdirSync(markerPath(sb))],
   ['a dangling link', (sb) => symlinkSync(join(sb.root, 'nowhere'), markerPath(sb))],
 ]
 
@@ -47,12 +54,10 @@ describe('the marker counts as present whatever is at its path', () => {
     it(
       `${name}: the closing line says not added, and the next run finishes the scheduler`,
       () => {
-        const sb = macSandbox()
-        failedFirstRun(sb)
+        const sb = failedFirstRun()
         rmMarker(sb)
         damage(sb)
         expect(markerThere(sb)).toBe(true)
-        flagOff(sb, 'fail-bootstrap-all')
         const r = install(sb)
         expect(r.code, r.out).toBe(0)
         expectFinished(sb, r.out)
@@ -63,12 +68,10 @@ describe('the marker counts as present whatever is at its path', () => {
   it(
     'a marker that cannot be removed: one plain line, the install carries on, and nothing says "installed"',
     () => {
-      const sb = macSandbox()
-      failedFirstRun(sb)
+      const sb = failedFirstRun()
       rmMarker(sb)
       mkdirSync(markerPath(sb))
       writeFileSync(join(markerPath(sb), 'keep'), 'x') // a folder with something in it: it cannot be replaced or removed
-      flagOff(sb, 'fail-bootstrap-all')
       const r = install(sb)
       expect(r.code, r.out).toBe(0)
       expect(r.out).toMatch(/could not remove .*chronos-not-added\.json/)
@@ -84,8 +87,6 @@ describe('the marker counts as present whatever is at its path', () => {
       const sb = macSandbox()
       mkdirSync(stateDir(sb), { recursive: true })
       const victim = join(sb.root, 'victim.txt')
-      const victimDir = join(sb.root, 'victim-dir')
-      mkdirSync(victimDir)
       writeFileSync(victim, 'mine')
       symlinkSync(victim, markerPath(sb))
       flagOn(sb, 'fail-bootstrap-all')

@@ -88,24 +88,20 @@ function scan(root: string, ...args: string[]) {
 const sha = (s: string) => createHash('sha256').update(s).digest('hex')
 
 describe('check-token-shapes.sh, full scan', () => {
-  for (const [name, token] of Object.entries(shapes)) {
-    it(`refuses a ${name} shape and prints file:line only`, () => {
-      const root = repo({ 'a.txt': 'fine\n', 'src/b.ts': `const x = 1\nconst v = '${token}'\n` })
-      const r = scan(root)
-      expect(r.code).toBe(1)
-      expect(r.out.trim()).toBe('src/b.ts:2')
-      expect(r.out + r.err).not.toContain(token)
-    })
-  }
-
-  it('lists every hit, one per line, and reaches an untracked-looking nested path', () => {
+  it('refuses every provider token shape, one per line and in a nested path, and prints file:line only', () => {
+    const all = Object.entries(shapes)
     const root = repo({
-      'a.ts': `x\n${shapes.gitlab}\n`,
-      'deep/er/b.md': `${shapes.npm}\n\n${shapes.google}\n`,
+      'a.txt': 'fine\n',
+      'src/b.ts': `const x = 1\n${all.map(([, token]) => `const v = '${token}'\n`).join('')}`,
+      'deep/er/c.md': `x\n${shapes.gitlab}\n`,
     })
     const r = scan(root)
     expect(r.code).toBe(1)
-    expect(r.out.trim().split('\n').sort()).toEqual(['a.ts:2', 'deep/er/b.md:1', 'deep/er/b.md:3'])
+    const hits = new Set(r.out.trim().split('\n'))
+    expect(all.filter((_, i) => !hits.has(`src/b.ts:${i + 2}`)).map(([name]) => name)).toEqual([])
+    expect(hits.size).toBe(all.length + 1)
+    expect(hits).toContain('deep/er/c.md:2')
+    for (const [, token] of all) expect(r.out + r.err).not.toContain(token)
   })
 })
 
@@ -157,6 +153,7 @@ describe('check-token-shapes.sh allow list', () => {
   })
 })
 
+// (every tracked file is scanned by the full gate, scripts/release-cut.sh and scripts/publish-public.sh themselves)
 describe('the repository itself', () => {
   it('keeps the allow list free of entries', () => {
     const entries = readFileSync(allowFile, 'utf8')
@@ -164,13 +161,6 @@ describe('the repository itself', () => {
       .filter((l) => l.trim() !== '' && !l.startsWith('#'))
     expect(entries).toEqual([])
   })
-
-  it('holds no provider token shape in any tracked file', () => {
-    const r = spawnSync('bash', [script], { cwd: join(here, '..'), env: gitEnv, encoding: 'utf8' })
-    expect({ code: r.status, hits: r.stdout }).toEqual({ code: 0, hits: '' })
-    // The whole-repo scan is CPU-bound in the regex (about 88 CPU-seconds on a Mac, 8.6 s on 18 cores, about 25 s on four),
-    // timing-ok: the default 30 s would measure the machine, not the scanner; 120 s leaves room for a 4-core Mac under load
-  }, 120_000)
 })
 
 // Stand-ins for a system tool, put first on PATH. Each runs the real tool unless its trigger is met.
@@ -228,12 +218,8 @@ describe('check-token-shapes.sh, review fixes', () => {
     expect(scanWith(quiet, root).code).toBe(2)
   })
 
-  it('a clean tree passes and a hit is reported through git grep', () => {
-    const clean = repo({ 'a.ts': 'const x = 1\n', 'b.ts': 'const y = 2\n' })
-    expect(scan(clean)).toEqual({ code: 0, out: '', err: '' })
-    const hit = repo({ 'a.ts': 'const x = 1\n', 'b.ts': `${shapes.npm}\n` })
-    const r = scan(hit)
-    expect({ code: r.code, out: r.out.trim() }).toEqual({ code: 1, out: 'b.ts:1' })
+  it('a clean tree passes without a word', () => {
+    expect(scan(repo({ 'a.ts': 'const x = 1\n' }))).toEqual({ code: 0, out: '', err: '' })
   })
 
   it('a colon or a quote in a path prints only path:line, never the token', () => {
@@ -282,17 +268,16 @@ describe('check-token-shapes.sh, review fixes', () => {
     expect({ code: r.code, out: r.out.trim() }).toEqual({ code: 1, out: 'dir/my file.txt:1' })
   })
 
-  for (const esc of ['\\n', '\\t', '\\r']) {
-    for (const name of ['openai', 'aws akia']) {
-      it(`catches a ${name} shape right after a written ${esc} (full and --base)`, () => {
-        const tok = shapes[name] as string
-        const root = repo({ 'a.ts': 'x\n' })
-        const base = git(root, 'rev-parse', 'HEAD')
-        put(root, { 'a.ts': `x\nconst s = "a${esc}${tok}"\n` })
-        git(root, 'add', '-A')
-        expect(scan(root)).toMatchObject({ code: 1, out: 'a.ts:2\n' })
-        expect(scan(root, '--base', base)).toMatchObject({ code: 1, out: 'a.ts:2\n' })
-      })
-    }
-  }
+  it('catches a shape right after a written \\n, \\t or \\r (full and --base)', () => {
+    const lines = ['\\n', '\\t', '\\r'].flatMap((esc) =>
+      ['openai', 'aws akia'].map((name) => `const s = "a${esc}${shapes[name]}"`),
+    )
+    const root = repo({ 'a.ts': 'x\n' })
+    const base = git(root, 'rev-parse', 'HEAD')
+    put(root, { 'a.ts': `x\n${lines.join('\n')}\n` })
+    git(root, 'add', '-A')
+    const every = lines.map((_, i) => `a.ts:${i + 2}\n`).join('')
+    expect(scan(root)).toMatchObject({ code: 1, out: every })
+    expect(scan(root, '--base', base)).toMatchObject({ code: 1, out: every })
+  })
 })

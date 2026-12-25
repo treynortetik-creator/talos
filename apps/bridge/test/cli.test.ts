@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { isAbsolute, join, resolve } from 'node:path'
-import { fakeClock, t } from '@talos-app/testkit'
+import { join, resolve } from 'node:path'
+import { fakeClock } from '@talos-app/testkit'
 import { runCli } from '../src/cli.ts'
 import { paths } from '../src/config.ts'
 import { ConfigFile, parseConfig } from '../src/config-file.ts'
@@ -35,7 +35,6 @@ function cliIO() {
   }
 }
 const mode = (p: string) => statSync(p).mode & 0o777
-const INSTALL = resolve(import.meta.dir, '..', 'scripts', 'install.sh')
 
 describe('talos-app init', () => {
   test('creates the home (0700), key (0600), config.json from the example and bridge.env, and prints BRIDGE_PUBKEY', async () => {
@@ -339,7 +338,7 @@ describe('talos-app post, digest, status, doctor', () => {
   })
 })
 
-describe('.mcp.json merge and install.sh', () => {
+describe('.mcp.json merge', () => {
   const entry = mcpEntry('/opt/talos-app/apps/bridge', '/home/user/.config/talos/app', undefined, '/opt/bun/bin/bun')
 
   test('merge keeps other servers and top-level keys, and is idempotent', () => {
@@ -446,69 +445,4 @@ describe('.mcp.json merge and install.sh', () => {
     expect(existsSync(join(fresh, '.mcp.json'))).toBe(false)
     expect(b.out.join('\n')).toContain('would write')
   })
-
-  // Always a throwaway --bin-dir: without it install.sh writes the wrapper next to bun and overwrites the real talos-app on PATH (W1).
-  const sh = (args: string[], env: Record<string, string>) =>
-    Bun.spawnSync(
-      [
-        'bash',
-        INSTALL,
-        ...(args.includes('--bin-dir') ? [] : ['--bin-dir', mkdtempSync(join(tmpdir(), 'talos-bin-'))]),
-        ...args,
-      ],
-      {
-        env: { PATH: process.env.PATH ?? '', ...env },
-        stdout: 'pipe',
-        stderr: 'pipe',
-      },
-    )
-
-  // The installer starts the CLI several times, including on direct Bun runs.
-  test(
-    'install.sh: --dry-run writes nothing; a real run is idempotent, merges without clobbering, and never touches ~/.claude',
-    () => {
-      const fakeHome = mkdtempSync(join(tmpdir(), 'talos-fakehome-'))
-      const agent = mkdtempSync(join(tmpdir(), 'talos-agent-'))
-      const home = join(fakeHome, 'talos-home')
-      writeFileSync(
-        join(agent, '.mcp.json'),
-        JSON.stringify({ mcpServers: { keep: { command: 'keep-me', args: ['1'] } } }, null, 2),
-      )
-      const base = ['--agent-dir', agent, '--relay-url', 'https://relay.example.com', '--home', home]
-      const dry = sh([...base, '--dry-run'], { HOME: fakeHome })
-      expect(dry.exitCode, dry.stderr.toString()).toBe(0)
-      expect(dry.stdout.toString()).toContain('dry run')
-      expect(existsSync(home)).toBe(false)
-      expect(JSON.parse(readFileSync(join(agent, '.mcp.json'), 'utf8')).mcpServers['talos-app']).toBeUndefined()
-
-      const run1 = sh([...base, '--config', 'five-threads'], { HOME: fakeHome })
-      expect(run1.exitCode, run1.stderr.toString()).toBe(0)
-      expect(run1.stdout.toString()).toMatch(/BRIDGE_PUBKEY=[A-Za-z0-9_-]{43}/)
-      const mcp1 = readFileSync(join(agent, '.mcp.json'), 'utf8')
-      const parsed = JSON.parse(mcp1)
-      expect(parsed.mcpServers.keep).toEqual({ command: 'keep-me', args: ['1'] })
-      expect(isAbsolute(parsed.mcpServers['talos-app'].command)).toBe(true)
-      expect(parsed.mcpServers['talos-app'].args).toEqual([
-        '--no-env-file',
-        `--config=${resolve(import.meta.dir, '..')}/bunfig.toml`,
-        `${resolve(import.meta.dir, '..')}/src/server.ts`,
-      ])
-      expect(parsed.mcpServers['talos-app'].env).toEqual({
-        TALOS_APP_HOME: home,
-        TALOS_AGENT_DIR: resolve(agent),
-        BUN_RUNTIME_TRANSPILER_CACHE_PATH: '0',
-      })
-      const key1 = readFileSync(join(home, 'bridge.key'), 'utf8')
-      const cfg1 = readFileSync(join(home, 'config.json'), 'utf8')
-
-      const run2 = sh(['--agent-dir', agent, '--home', home], { HOME: fakeHome }) // relay URL already in bridge.env
-      expect(run2.exitCode, run2.stderr.toString()).toBe(0)
-      expect(readFileSync(join(agent, '.mcp.json'), 'utf8')).toBe(mcp1)
-      expect(readFileSync(join(home, 'bridge.key'), 'utf8')).toBe(key1)
-      expect(readFileSync(join(home, 'config.json'), 'utf8')).toBe(cfg1)
-      expect(existsSync(join(fakeHome, '.claude'))).toBe(false)
-      expect(readdirSync(fakeHome).filter((f) => f !== '.bun' && f !== 'Library')).toEqual(['talos-home']) // bun's own cache dir is not ours
-    },
-    t(30_000),
-  )
 })

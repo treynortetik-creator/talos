@@ -142,9 +142,8 @@ describe('files.sent', () => {
       { id: 'child', archived: false, parent_id: 'general' },
     ]
     const ctx = {
-      config: { config: { threads } },
+      config: { config: { threads, chat_keep_days: 90 } },
       media: { removedInfo: () => undefined },
-      env: { historyDays: 90 },
     } as unknown as Parameters<typeof filesSentFor>[0]
     const svc = filesSentFor(ctx, store)
     for (const [i, t] of ['general', 'old', 'child', 'deleted'].entries())

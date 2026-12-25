@@ -38,7 +38,7 @@ struct PaneGenericCardTests {
     #expect(o.subject == "Export conversation", "\(String(describing: o.subject))")
     #expect(r.wait(3) { WorkersFile.decode((try? Data(contentsOf: URL(fileURLWithPath: r.talosHome + "/workers.json"))) ?? Data())?.threads["trip"]?.dialog == o }, "it is in the file the bridge reads")
     // timing-ok: a negative window of several ticks
-    usleep(1_500_000)
+    usleep(800_000)
     #expect(r.mgr.popupOffers().isEmpty, "only the owner's signed tap answers it")
     let box = ResultBox()
     r.mgr.popupAnswer(thread: "trip", dialogId: o.id, action: .choose(0, label: "Copy to clipboard")) { box.value = $0 }
@@ -74,7 +74,9 @@ struct PaneGenericCardTests {
     #expect(r.wait(20) { r.offer.map { $0.id != o.id } ?? false }, "no new offer after the refused tap: \(String(describing: r.offer))")
     let n = try #require(r.offer)
     #expect(n.id != o.id)
-    try r.writeAnswer(n, owner: owner, choice: 1, control: "ctl_2")
+    // a marked card's signature covers its risk and its warning; the Mac checks the same dialog under them and presses as for any other
+    let marked = ProofEdit(risk: "high", warning: "This can change what you spend. This can delete or lose work.")
+    try r.writeAnswer(n, owner: owner, choice: 1, control: "ctl_2", edit: marked)
     #expect(r.wait(20) { r.resultControl() == "ctl_2" })
     #expect(r.result?["outcome"] as? String == "pressed" && r.result?["label"] as? String == "Save to file", "\(String(describing: r.result))")
     #expect(r.wait(10) { keys.answers == ["DIGIT:2"] }, "\(keys.keys)")
@@ -83,18 +85,6 @@ struct PaneGenericCardTests {
     #expect(r.wait(20) { r.resultControl() == "ctl_3" })
     #expect(r.result?["outcome"] as? String == "nothing_pressed", "\(String(describing: r.result))")
     #expect(keys.answers == ["DIGIT:2"], "\(keys.keys)")
-  }
-
-  /// A marked card's signature covers its risk and its warning; the Mac checks the same dialog under them and presses as for any other.
-  @Test func aSignedTapOnAHighRiskCardWithItsWarningPressesThatRowsDigit() throws {
-    let (r, keys, _, owner) = try make()
-    defer { r.teardown(); keys.remove() }
-    let o = try offered(r)
-    let marked = ProofEdit(risk: "high", warning: "This can change what you spend. This can delete or lose work.")
-    try r.writeAnswer(o, owner: owner, choice: 1, control: "ctl_high", edit: marked)
-    #expect(r.wait(20) { r.resultControl() == "ctl_high" })
-    #expect(r.result?["outcome"] as? String == "pressed" && r.result?["label"] as? String == "Save to file", "\(String(describing: r.result))")
-    #expect(r.wait(10) { keys.answers == ["DIGIT:2"] }, "\(keys.keys)")
   }
 
   /// The tap arrives while its card still stands and another screen is already up: the fresh read before the key is what refuses it. The new
@@ -148,7 +138,7 @@ struct PaneGenericCardTests {
     r.mgr.startTicking()
     try r.wake("trip")
     #expect(r.wait(20) { !log.all.isEmpty }, "no line: \(r.mgr.needsYou())")
-    #expect(log.all.first?.text == "This thread's session is waiting on a prompt; Talos could not put it on a card, so nothing was pressed and it still waits for your answer.", "\(log.all)")
+    #expect(log.all.first?.text.contains("could not put it on a card") == true, "\(log.all)")
     #expect(keys.keys.isEmpty)
   }
 
@@ -165,7 +155,7 @@ struct PaneGenericCardTests {
     try r.wake("trip")
     #expect(r.wait(25) { !log.all.isEmpty }, "no line: \(r.why("trip")) \(r.mgr.needsYou())")
     // timing-ok: a negative window of several settle times with the menu up
-    usleep(3_000_000)
+    usleep(1_500_000)
     #expect(r.offer == nil && keys.keys.isEmpty, "\(String(describing: r.offer))")
     r.clearFault("list-clients")
     #expect(r.wait(20) { r.offer?.kind == .genericSelect }, "control: the card comes once the clients read: \(r.why("trip"))")
@@ -173,15 +163,11 @@ struct PaneGenericCardTests {
 
   // MARK: Main
 
-  private func mainMenu(_ kind: HostKind = .tmux, flag: TypingHost.Flag? = nil) throws -> (Rig, KeyLog) {
+  private func mainMenu(_ kind: HostKind) throws -> (Rig, KeyLog) {
     let keys = KeyLog()
     var t = Rig.defaultTimings()
     t.promptSettle = 0.6
     let r = try Rig(kind, scenario: "pane-select.sh", env: ["FAKE_DLG_KEYLOG": keys.path, "FAKE_PANE": "generic"], timings: t)
-    if let flag {
-      r.wrapHost = { TypingHost($0, flag) }
-      _ = r.makeSupervisor()
-    }
     return (r, keys)
   }
 
@@ -196,7 +182,6 @@ struct PaneGenericCardTests {
     #expect(r.sup.status.paneDialog == nil && keys.keys.isEmpty, "\(String(describing: r.sup.status.paneDialog)) \(keys.keys)")
     #expect(!r.audit.contains("main_pane_offered"), "\(r.audit)")
   }
-
 
   @Test func onMainItIsAnOfferForThePhoneOnlyAndASignedTapPressesItsDigit() throws {
     let keys = KeyLog()

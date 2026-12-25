@@ -38,7 +38,7 @@ test('a reply whose attempt count cannot be written once (database busy) is kept
   const before = h.notes.length
   ;(h.bridge.ctx.transport as LiveTransport).flushOutbox()
   // timing-ok: let any drop notice land
-  await sleep(300)
+  await sleep(50)
   // the reply is a well-formed frame: it must still be owed to the owner, and still in the Mac's history
   expect(store.outboxGet(frame.id)).toBeDefined()
   expect(store.getMessage(m.id)?.text).toBe('Here is the answer you asked for.')

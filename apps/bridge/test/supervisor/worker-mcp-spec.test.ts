@@ -4,7 +4,7 @@ import { afterAll, describe, expect, it } from 'bun:test'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { checkProjectMcpApproval, withProjectMcpApproval } from '../../src/supervisor/worker-mcp-spec.ts'
+import { checkProjectMcpApproval } from '../../src/supervisor/worker-mcp-spec.ts'
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'talos-unit-')))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
@@ -29,7 +29,6 @@ const no = (_code: unknown, detail: string): never => {
 }
 
 describe('the approval check', () => {
-  const approved = withProjectMcpApproval({})
   it('is never another server', () => {
     expect(() => checkProjectMcpApproval({ enabledMcpjsonServers: ['talos-app', 'x'] }, true, true, no)).toThrow(
       Refused,

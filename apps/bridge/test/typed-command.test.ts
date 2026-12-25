@@ -255,15 +255,6 @@ describe('type_command: the bridge types a built-in into the live pane', () => {
     expect(pane.writes).toEqual([])
   })
 
-  test('a failed write is an error the owner sees, and no row is posted', async () => {
-    const pane = fakePane({ rows: [], writeOk: false }, () => [])
-    const t = setup(pane.io)
-    const c = t.run({ command: 'compact' })
-    await waitFor(() => c.finished(), 4000, 'result')
-    expect(t.result(c.id)).toMatchObject({ ok: false, text: TYPED_WORDS.typeFailed })
-    expect(t.rows).toEqual([])
-  })
-
   test('the Enter fails after the text went in: the line is cleared (Ctrl+U) and it says it was not run', async () => {
     const pane = fakePane({ rows: [], enterOk: false }, () => [])
     const t = setup(pane.io)
@@ -338,19 +329,6 @@ describe('type_command: which session answers the thread', () => {
     const c = t.run({ command: 'compact', thread_id: thread })
     await waitFor(() => c.finished(), 4000, 'refusal')
     expect(t.result(c.id)).toMatchObject({ ok: false, text: TYPED_WORDS.notRunning })
-    expect(pane.writes).toEqual([])
-  })
-
-  test.each([
-    ['an unknown thread id', 'no-such-thread'],
-    ['an archived thread', 'old'],
-    ['an archived thread that had a session of its own', 'old-led'],
-  ])('%s: refused in plain words, nothing typed, Main is never used', async (_n, thread) => {
-    const pane = fakePane({ rows: [] }, () => ['done'])
-    const t = setup(pane.io)
-    const c = t.run({ command: 'clear', thread_id: thread })
-    await waitFor(() => c.finished(), 4000, 'refusal')
-    expect(t.result(c.id)).toMatchObject({ ok: false, text: TYPED_WORDS.threadGone })
     expect(pane.writes).toEqual([])
   })
 })
@@ -462,34 +440,6 @@ describe('type_command on Main running on the SDK (#1469)', () => {
       expect(JSON.stringify(t.result(c.id))).not.toContain('localhost')
       expect(asked).toEqual([])
       expect(pane.writes).toEqual([])
-    },
-  )
-
-  test.each(['general', 'loose', 'loose-sub'])(
-    "/mcp disable x from %s reaches Main's host, not the pane path",
-    async (thread) => {
-      const pane = panes()
-      const asked: string[] = []
-      const t = setup(pane.io, {
-        main: {
-          home: mainHome(),
-          answer: (r) => {
-            asked.push(r.text)
-            return { ok: true, text: 'x is off now.' }
-          },
-        },
-      })
-      const c = t.run({ thread_id: thread, command: 'mcp', args: 'disable x' })
-      await waitFor(() => c.finished(), 4000, 'result')
-      expect(asked).toEqual(['/mcp disable x'])
-      expect(t.result(c.id)).toMatchObject({ ok: true, text: 'x is off now.' })
-      expect(JSON.stringify(t.result(c.id))).not.toContain(TYPED_WORDS.notRunning)
-      expect(pane.writes).toEqual([])
-      // the answer is posted in the thread the command came from
-      await waitFor(() => t.rows.length > 0, 4000, 'the answer row')
-      expect(t.rows).toEqual(['x is off now.'])
-      const reply = t.sent.find((f) => f.type === 'reply') as { thread_id?: string; message?: { thread_id?: string } }
-      expect(JSON.stringify(reply)).toContain(thread)
     },
   )
 

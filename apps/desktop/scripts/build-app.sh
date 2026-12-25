@@ -157,6 +157,11 @@ else
     sips -z $s $s "$SRC" --out "$SET/icon_${s}x${s}.png" >/dev/null
     sips -z $((s*2)) $((s*2)) "$SRC" --out "$SET/icon_${s}x${s}@2x.png" >/dev/null
   done
+  # 16 and 32 px have their own drawing with fewer lines (assets/brand/make-icons.sh)
+  if [ -f Resources/talos-icon-mac-16.png ] && [ -f Resources/talos-icon-mac-32.png ]; then
+    for s in 16 32; do cp "Resources/talos-icon-mac-$s.png" "$SET/icon_${s}x${s}.png"; done
+    s=16; cp Resources/talos-icon-mac-32.png "$SET/icon_${s}x${s}@2x.png"
+  fi
   iconutil -c icns "$SET" -o "$APP/Contents/Resources/Talos.icns"
   rm -rf "$(dirname "$SET")"
 fi

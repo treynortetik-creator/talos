@@ -49,12 +49,6 @@ describe('the relay feed poll uses the connect-time address check', () => {
     await new Promise((r) => server.close(r))
   })
 
-  it('control: the local server answers a plain request, so a refusal below is the guard and not a dead server', async () => {
-    expect((await fetch(`http://127.0.0.1:${port}/control`)).status).toBe(200)
-    expect(hits).toEqual(['/control'])
-    hits.length = 0
-  })
-
   it('a feed name that resolves to a private address is refused at connect time and the server sees nothing', async () => {
     const s = setup() // no fetch given: the production wiring
     const c = await s.create('rss', { fields: { feed_url: `http://${REBOUND_HOST}:${port}/feed.xml` } })

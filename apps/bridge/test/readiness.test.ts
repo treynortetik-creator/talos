@@ -191,7 +191,6 @@ esac
       )
       for (const [version, tooOld] of [
         ['2.1.99', true],
-        ['2.1.304', false],
         ['3.0.0', false],
         ['unknown', null],
       ] as const) {

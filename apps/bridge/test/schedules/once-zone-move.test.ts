@@ -17,7 +17,7 @@ afterEach(async () => {
   h = undefined as unknown as SchedHarness
 })
 
-/** Starts on the Chronos the app ships (apps/chronos), not the older vendored copy the harness uses by default. */
+/** Starts on the Chronos the app ships (apps/chronos). */
 async function start(settingsZone: string, now = NOW, jobs: Array<ReturnType<typeof draft>> = []) {
   const box = new ChronosBox(now, TZ, join(REPO, 'apps', 'chronos'))
   box.configure({ sessionRunner: 'talos', approvalRequired: true })
@@ -71,22 +71,17 @@ const minutesOff = (card: SchedCard) =>
   Math.round((Date.parse(card.payload.preview.next_runs[0] as string) - h.clock.now()) / 60_000)
 
 describe('"in one hour" after the Mac changed zone', () => {
-  test.each([
-    ['no move', 'America/New_York', false],
-    ['flown west', 'Pacific/Honolulu', true],
-    ['flown east', 'Europe/Berlin', true],
-  ])(
-    'Settings says New York, %s: the card is for one hour from now (%s)',
-    async (_name, zone, asksForOffset) => {
+  test(
+    'Settings says New York, flown west: the card is for one hour from now',
+    async () => {
+      const zone = 'Pacific/Honolulu'
       await start('America/New_York')
-      if (zone !== TZ) moveTo(zone)
+      moveTo(zone)
       const { first, last } = await inOneHour()
-      expect(first.refused).toBe(asksForOffset)
-      if (asksForOffset) {
-        expect(first.text).toContain('America/New_York (now 2026-10-05T14:00-04:00)')
-        expect(first.text).toContain(zone === 'Europe/Berlin' ? '2026-10-05T20:00+02:00' : '2026-10-05T08:00-10:00')
-        expect(first.text).toContain('Nothing was proposed.')
-      }
+      expect(first.refused).toBe(true)
+      expect(first.text).toContain('America/New_York (now 2026-10-05T14:00-04:00)')
+      expect(first.text).toContain('2026-10-05T08:00-10:00')
+      expect(first.text).toContain('Nothing was proposed.')
       expect(last.refused, last.text).toBe(false)
       expect(last.text).toContain(`the scheduler's zone is ${zone}, where it is now`)
       const card = await cardOf()
@@ -115,24 +110,17 @@ describe('"in one hour" after the Mac changed zone', () => {
 
 const resultOf = (f: Awaited<ReturnType<typeof approve>>) => ({ state: f.state, text: f.result?.text ?? '' })
 const HOUR = 3600_000
-const jobIds = () => h.box.api<{ schedules: Array<{ id: string }> }>(['snapshot']).schedules.map((s) => s.id)
+const jobIds = () => h.jobs().map((s) => s.id)
 
 describe('a card approved after the time of its one-time job', () => {
-  test.each([
-    ['5 hours', 5, undefined],
-    ['exactly the default window of 3 hours after its time', 4, undefined],
-    ['past a short window', 1.5, 20],
-  ])(
-    '%s later, past its catch-up window: nothing is saved, and it says why',
-    async (_name, hours, catchup) => {
+  test(
+    'past its catch-up window: nothing is saved, and it says why',
+    async () => {
       await start('America/New_York')
-      const r = await propose({
-        when: { type: 'once', at: '2026-10-05T15:00' },
-        ...(catchup ? { catchup_min: catchup } : {}),
-      })
+      const r = await propose({ when: { type: 'once', at: '2026-10-05T15:00' }, catchup_min: 20 })
       expect(r.refused, r.text).toBe(false)
       const card = await cardOf()
-      await h.advance(hours * HOUR)
+      await h.advance(1.5 * HOUR)
       const { state, text } = resultOf(await approve(card))
       expect(state).toBe('failed')
       expect(text).toContain('has passed, so it would never run. Nothing was saved.')

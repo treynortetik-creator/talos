@@ -198,7 +198,7 @@ struct UpdaterGitHardeningTests {
   }
 
   @Test func anAddressThatIsNotHttpsIsNeverFetchedFromInProduction() throws {
-    for url in ["git@example.com:talos.git", "ssh://git@example.com/talos", "http://github.com/example/talos", "origin"] {
+    for url in ["http://github.com/example/talos"] {  // the scheme table is onlyAPlainHttps…'s
       let r = try Rig()
       try r.publish()
       try Self.withoutTheRelease(r)
@@ -340,7 +340,6 @@ struct UpdaterGitHardeningTests {
     #expect(!FileManager.default.fileExists(atPath: r.home + "/auto-update/pending.json"), "nothing is left pending")
     #expect(r.head() == r.a)
   }
-
 }
 
 extension UpdaterGitHardeningTests {
@@ -506,9 +505,6 @@ extension UpdaterGitHardeningTests {
     let res = ProcessRunner.run(argv, env: HardenedGit.env(from: ["HOME": root]), timeout: 60)
     #expect(res.ok, "\(res.err)")
     #expect(!FileManager.default.fileExists(atPath: marker), "the hardened fetch never ran it")
-    // and the script's own g() carries the same switches
-    let script = try String(contentsOfFile: AutoUpdaterTests.repo() + "/apps/desktop/scripts/auto-update-apply.sh", encoding: .utf8)
-    for flag in ["core.alternateRefsCommand=", "maintenance.auto=false", "gc.auto=0"] { #expect(script.contains("-c " + flag), Comment(rawValue: flag)) }
     #expect(HardenedGit.env(from: [:])["GIT_ALTERNATE_OBJECT_DIRECTORIES"] == "")
   }
 

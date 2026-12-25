@@ -42,6 +42,7 @@ import { createThreadNamer } from './thread-namer.ts'
 import { listedTools } from './tools/common.ts'
 import { toolTableProblems } from './tools/index.ts'
 import { LiveTransport } from './transport.ts'
+import { removeUndoCopies } from './undo-copies.ts'
 import { createSpendMeterFromEnv } from './usage/spend-wiring.ts'
 import { BRIDGE_COMMIT, BRIDGE_VERSION, CHANNEL_CAPABILITY, MCP_SERVER_NAME, REPO_DIR } from './version.ts'
 
@@ -115,6 +116,7 @@ async function main() {
       onHealthyStart: () => {
         const r = recordHealthyStart({ file: p.goodStarts, repoDir: REPO_DIR, started: BRIDGE_COMMIT })
         if (!r.ok) log.info('this start was not recorded for rollback', { why: r.why })
+        void removeUndoCopies(p.home, log) // in the background; it never throws
         // the agent's Claude Code setup as it is on a start that went well, for `talos-app restore-last-good`. The agent folder
         // comes from TALOS_AGENT_DIR (install-mcp writes it into the .mcp.json entry); the working folder here is the bridge's
         // own. Deferred so it can never hold up the start; a failure only logs.
@@ -131,7 +133,6 @@ async function main() {
       },
     })
   } catch (e) {
-    log.error('bridge failed to start', { error: (e as Error).message })
     process.stderr.write(`talos-app bridge: ${(e as Error).message}\n`)
     if (instance) removePidFileIfOurs(p, instance)
     process.exit(1)

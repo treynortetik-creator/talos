@@ -1,6 +1,6 @@
-// The browser panel on a REAL Chrome for Testing (headed, window off screen), in a throw-away profile on a port of its own: it launches, its pictures
-// arrive, the owner's clicks and keys land where they were aimed, a tab the agent opens is followed, a second keeper takes it over
-// instead of launching twice, and a login cookie is still there after a stop and a new start. Never the owner's profile or port.
+// The browser panel on a REAL Chrome for Testing, in a throw-away profile on a port of its own: a page is told nothing headless, a
+// second keeper takes the browser over instead of launching twice, a login cookie is still there after a stop and a new start, and the
+// owner's signed click and keys land where they were aimed (tabs and aim: view.test.ts, input.test.ts). Never the owner's profile or port.
 // Skipped, with the reason, where Chrome for Testing is not installed. TALOS_TEST_CHROME names another binary.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
@@ -11,7 +11,6 @@ import {
   BROWSER_VIEW_FEATURE,
   type BrowserEventT,
   b64urlDecode,
-  type Frame,
   newUlid,
   WIDE_FEATURES_FEATURE,
 } from '@talos-app/protocol'
@@ -19,7 +18,7 @@ import { mkFrame, t, waitFor } from '@talos-app/testkit'
 import { type Cdp, connectCdp } from '../../src/browser/cdp.ts'
 import { ChromeKeeper } from '../../src/browser/chrome.ts'
 import { findChromeForTesting } from '../../src/browser/find-chrome.ts'
-import { BrowserService, jpegSize } from '../../src/browser/view.ts'
+import { jpegSize } from '../../src/browser/view.ts'
 import { realClock } from '../../src/clock.ts'
 import { bridgeFeatures } from '../../src/handshake.ts'
 import { createLogger } from '../../src/log.ts'
@@ -33,10 +32,7 @@ if (!have) console.log('chrome-real: skipped, Chrome for Testing is not installe
 
 type Raw = Record<string, unknown>
 const PAGE = `<!doctype html><title>start</title><body style="margin:0;background:#fff">
-<button id=b style="position:absolute;left:100px;top:100px;width:200px;height:100px"
- onclick="document.title='clicked';document.body.style.background='#c00'">go</button>
-<input id=i style="position:absolute;left:100px;top:300px;width:400px;height:40px">
-<form onsubmit="document.title='sent:'+i.value;return false"><input id=f style="position:absolute;left:100px;top:400px"></form>`
+<input id=i style="position:absolute;left:100px;top:300px;width:400px;height:40px">`
 const DATA_URL = `data:text/html,${encodeURIComponent(PAGE)}`
 
 const freePort = () =>
@@ -55,14 +51,7 @@ describe.skipIf(!have)('a real Chrome for Testing', () => {
   const keepers: ChromeKeeper[] = []
   const pids: number[] = []
   let port = 0
-  const sent: Raw[] = []
   let keeper: ChromeKeeper
-  let service: BrowserService
-  let agent: Cdp
-  let page = ''
-  const viewId = `bv_${newUlid()}`
-  let n = 0
-  let acked = 0
 
   const until = (cond: () => boolean, what: string) => waitFor(cond, t(20_000), what)
   const makeKeeper = () => {
@@ -70,58 +59,15 @@ describe.skipIf(!have)('a real Chrome for Testing', () => {
     keepers.push(k)
     return k
   }
-  const frames = () => sent.filter((f) => f.type === 'browser.frame')
-  /** Acks what has arrived, as the page does for every picture it draws. */
-  const draw = () => {
-    const last = frames().at(-1)?.seq as number | undefined
-    if (!last || last <= acked) return
-    acked = last
-    service.ack(viewId, last)
-  }
-  const input = (ev: BrowserEventT) => service.input({ view_id: viewId, n: ++n, ev }, 'd_aaaaaaaaaaaaaaaaaaaa')
-  /** Reads the page the way the agent's own client would. */
-  const evaluate = async (expression: string): Promise<unknown> =>
-    (await agent.send<{ result: { value: unknown } }>('Runtime.evaluate', { expression, returnByValue: true }, page))
-      .result.value
-  const untilPage = async (expression: string, want: unknown) => {
-    let got: unknown
-    const end = Date.now() + t(20_000)
-    while (Date.now() < end) {
-      // a read that lands as the page navigates is refused (its context is gone): read again
-      got = await evaluate(expression).catch(() => undefined)
-      if (got === want) return
-      draw()
-      await new Promise((r) => setTimeout(r, 50))
-    }
-    expect(got).toBe(want)
-  }
-  /** A page position in CSS pixels as pixels of the latest picture. */
-  const inFrame = async (x: number, y: number) => {
-    const f = frames().at(-1) as Raw
-    const [cw, ch] = (await evaluate('[innerWidth, innerHeight]')) as [number, number]
-    return { x: Math.round((x * (f.w as number)) / cw), y: Math.round((y * (f.h as number)) / ch) }
-  }
 
   beforeAll(async () => {
     port = await freePort()
     keeper = makeKeeper()
     keeper.start()
     await until(() => keeper.reachable, `Chrome to start (${keeper.reason})`)
-    service = new BrowserService({
-      clock: realClock,
-      log,
-      send: (f: Frame) => {
-        sent.push(f as unknown as Raw)
-        return true
-      },
-      chrome: keeper,
-      connect: (url) => connectCdp(url),
-    })
   })
 
   afterAll(async () => {
-    agent?.close()
-    await service?.dispose()
     for (const k of keepers) await k.close()
     for (const pid of pids) {
       try {
@@ -187,50 +133,6 @@ describe.skipIf(!have)('a real Chrome for Testing', () => {
     }
   })
 
-  test('a click and typing land where they were aimed, on a page the agent opened', async () => {
-    agent = await connectCdp(keeper.wsUrl as string)
-    const { targetId } = await agent.send<{ targetId: string }>('Target.createTarget', { url: DATA_URL })
-    page = (await agent.send<{ sessionId: string }>('Target.attachToTarget', { targetId, flatten: true })).sessionId
-    await untilPage('document.readyState + document.title', 'completestart')
-    await until(() => frames().some((f) => f.tab_id === targetId), 'a picture of the new tab')
-    draw()
-    const before = frames().length
-    input({ type: 'click', ...(await inFrame(200, 150)), button: 'left', count: 1 })
-    await untilPage('document.title', 'clicked')
-    await until(() => frames().length > before, 'a picture after the click')
-    input({ type: 'click', ...(await inFrame(150, 320)), button: 'left', count: 1 })
-    await untilPage('document.activeElement.id', 'i')
-    input({ type: 'text', s: 'hello owner' })
-    await untilPage('i.value', 'hello owner')
-    for (const down of [true, false]) input({ type: 'key', key: 'Backspace', code: 'Backspace', mods: [], down })
-    await untilPage('i.value', 'hello owne')
-    input({ type: 'key', key: 'a', code: 'KeyA', mods: ['meta'], down: true })
-    input({ type: 'key', key: 'a', code: 'KeyA', mods: ['meta'], down: false })
-    input({ type: 'text', s: 'replaced' })
-    await untilPage('i.value', 'replaced')
-    await evaluate('f.focus()')
-    input({ type: 'text', s: 'form' })
-    for (const down of [true, false]) input({ type: 'key', key: 'Enter', code: 'Enter', mods: [], down })
-    await untilPage('document.title', 'sent:replaced')
-    expect(sent.filter((f) => f.type === 'browser.closed')).toEqual([])
-  })
-
-  test('the address bar, back, and a new tab work', async () => {
-    input({ type: 'nav', url: 'about:blank' })
-    await untilPage('location.href', 'about:blank')
-    input({ type: 'back' })
-    await untilPage('location.protocol', 'data:')
-    const tabs = () => (sent.filter((f) => f.type === 'browser.tabs').at(-1)?.tabs ?? []) as Raw[]
-    const count = tabs().length
-    input({ type: 'tab', op: 'new' })
-    await until(() => tabs().length === count + 1, 'a new tab listed')
-    const fresh = tabs().find((x) => x.active)?.tab_id as string
-    await until(() => {
-      draw()
-      return frames().at(-1)?.tab_id === fresh
-    }, 'its picture')
-  })
-
   test('a second keeper takes the running browser over, and a login survives a stop and a start', async () => {
     const second = makeKeeper()
     second.start()
@@ -245,12 +147,12 @@ describe.skipIf(!have)('a real Chrome for Testing', () => {
     next.start()
     await until(() => next.reachable, `taken over after a stop (${next.reason})`)
     expect(next.pid).toBeUndefined()
+    const agent = await connectCdp(next.wsUrl as string)
     await next.stop()
     await agent.send('Storage.setCookies', {
       cookies: [{ name: 'login', value: 'yes', domain: 'example.com', path: '/', expires: Date.now() / 1000 + 86_400 }],
     })
     agent.close()
-    await service.dispose()
     await makeKeeper().close()
     await until(() => !existsSync(join(dir, 'profile', 'SingletonLock')), 'Chrome to end')
     const third = makeKeeper()

@@ -2,7 +2,7 @@
 // scenario file uses (the old workers.test.ts's setup() (split into the scenario files here), kept in shape so a scenario moves over by changing its import). A scenario
 // drives it the way a host does: `tick(s)` moves the fake clock s seconds and lets the heartbeat pass that follows end, and the
 // owner's asks go through `submit`. `m` is a thin face over submit and the testing peeks (state, entry, start, park, stop, restart).
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -19,7 +19,6 @@ import { LoginEnvCache } from '../../src/supervisor/login-env.ts'
 import { workersJsonPath, writeReady } from '../../src/worker/files.ts'
 import { createWorkerLifecycle, type WorkerIntent } from '../../src/worker-lifecycle/index.ts'
 import { engineOf, inspect, noticesSettled, passDone, stateOf } from '../../src/worker-lifecycle/testing.ts'
-import { TraceRecorder } from './trace.ts'
 
 export const TRIP = FAKE_THREAD
 
@@ -73,7 +72,6 @@ export function setup(o: SetupOptions = {}) {
   const home = o.home ?? mkdtempSync(join(tmpdir(), 'talos-workers-'))
   homes.push(home)
   const clock = fakeClock('2026-11-10T12:00:00.000Z')
-  const rec = new TraceRecorder(home)
   let monoS = () => 0
   let envOff = false
   const env = new LoginEnvCache(
@@ -104,7 +102,6 @@ export function setup(o: SetupOptions = {}) {
     ...(o.transcript ? { transcript: o.transcript } : {}),
     ...(o.liveSessionId ? { liveSessionId: o.liveSessionId } : {}),
     ...(o.sdk ? { sdk: o.sdk } : {}),
-    trace: (e) => rec.add(e),
   })
   monoS = fake.port.platform.monoS
   const lifecycle = createWorkerLifecycle(fake.port, fake.clock, o.eventBuffer ? { eventBuffer: o.eventBuffer } : {})
@@ -139,12 +136,6 @@ export function setup(o: SetupOptions = {}) {
     await passDone(lifecycle)
     await new Promise((r) => setTimeout(r, 0)) // the login env read answers
     await noticesSettled(lifecycle)
-    // a file the supervisor cannot read (registry-read.test.ts) is one the trace cannot read either: no change to record
-    let text: string | null = null
-    try {
-      if (existsSync(workersJsonPath(home))) text = readFileSync(workersJsonPath(home), 'utf8')
-    } catch {}
-    rec.tick(text)
   }
   return {
     m,

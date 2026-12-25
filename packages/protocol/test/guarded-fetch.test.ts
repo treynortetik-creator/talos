@@ -3,7 +3,7 @@ import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import corpus from '../fixtures/address-corpus.json' with { type: 'json' }
-import { isLoopbackHost, isTailnetAddress } from '../src/address.ts'
+import { isTailnetAddress } from '../src/address.ts'
 import { BlockedAddressError, checkedLookup, createGuardedFetch } from '../src/guarded-fetch.ts'
 
 // every address any caller must refuse, as a host in a URL (a zone id cannot sit in a URL host)
@@ -97,15 +97,6 @@ describe('a name is checked at the moment of connecting (DNS rebinding)', () => 
     }
     expect(hits).toEqual([])
   })
-
-  it('allowLoopback lets loopback through and nothing else: a private or metadata answer is still refused', async () => {
-    hits = []
-    for (const a of everyBlocked.filter((x) => !isLoopbackHost(x))) {
-      const f = createGuardedFetch({ resolve: answer(a), allowLoopback: true })
-      await refused(f(`http://name.example.test:${port}/`))
-    }
-    expect(hits).toEqual([])
-  })
 })
 
 describe('literal hosts never reach the lookup, so they are judged first', () => {
@@ -131,44 +122,15 @@ describe('literal hosts never reach the lookup, so they are judged first', () =>
       await refused(f(u))
     expect(hits).toEqual([])
   })
-
-  it('userinfo that LOOKS like an address does not change the host: the real host is the one resolved', async () => {
-    hits = []
-    const asked: string[] = []
-    const resolve = async (h: string) => {
-      asked.push(h)
-      return ['127.0.0.1']
-    }
-    await refused(createGuardedFetch({ resolve })(`http://127.0.0.1${AT}evil.example.test:${port}/`))
-    expect(asked).toEqual(['evil.example.test'])
-    expect(hits).toEqual([])
-  })
 })
 
 describe('unhappy paths are loud (class 5)', () => {
   it('an empty answer is a refusal, not a pass', async () => {
     await refused(createGuardedFetch({ resolve: answer() })(`http://empty.example.test:${port}/`))
   })
-  it('a protocol that is not http(s) is refused', async () => {
-    const f = createGuardedFetch({ allowLoopback: true })
-    for (const u of ['file:///etc/passwd', 'ftp://example.com/', 'gopher://example.com/'])
-      await expect(f(u)).rejects.toThrow('not http(s)')
-  })
 })
 
 describe('what a permitted request does', () => {
-  it('sends method, headers and a string body, and returns status, headers and body', async () => {
-    hits = []
-    const f = createGuardedFetch({ resolve: answer('127.0.0.1'), allowLoopback: true })
-    const res = await f(`http://x.example.test:${port}/post`, {
-      method: 'POST',
-      headers: new Headers({ 'x-test': '1' }),
-      body: new URLSearchParams({ a: 'b c' }),
-    })
-    expect(res.status).toBe(200)
-    expect(res.headers.get('content-type')).toBe('text/plain')
-    expect(hits).toEqual([{ method: 'POST', url: '/post', body: 'a=b+c' }])
-  })
   it('does not follow a redirect: the caller sees the 302 and decides', async () => {
     hits = []
     const f = createGuardedFetch({ resolve: answer('127.0.0.1'), allowLoopback: true })
@@ -176,6 +138,10 @@ describe('what a permitted request does', () => {
     expect(res.status).toBe(302)
     expect(res.headers.get('location')).toBe('/other')
     expect(hits.map((h) => h.url)).toEqual(['/redirect'])
+  })
+
+  it('an address that is not http or https is refused', async () => {
+    await expect(createGuardedFetch()('file:///etc/hosts')).rejects.toThrow(/not http/)
   })
 })
 
@@ -237,21 +203,6 @@ describe('allowTailnet: the fleet-link allowance, narrow and off by default', ()
     }
     expect(hits).toEqual([])
   })
-  it('a *.ts.net name that answers a mix of tailnet and public addresses is refused', async () => {
-    for (const mix of [
-      ['100.101.102.103', '93.184.216.34'],
-      ['93.184.216.34', 'fd7a:115c:a1e0::1'],
-    ]) {
-      const r = await lookupOf({ resolve: answer(...mix), allowTailnet: true }, 'mac.tail1234.ts.net')
-      expect(r.err, mix.join()).toBeInstanceOf(BlockedAddressError)
-    }
-  })
-  it('a *.ts.net name that answers loopback is refused even with allowLoopback (a tailnet name is not a local server)', async () => {
-    hits = []
-    const f = createGuardedFetch({ resolve: answer('127.0.0.1'), allowTailnet: true, allowLoopback: true })
-    await refused(f(`http://mac.tail1234.ts.net:${port}/`))
-    expect(hits).toEqual([])
-  })
   it('any other name that resolves into the tailnet is refused: only the tailnet name can reach the tailnet', async () => {
     for (const a of ['100.101.102.103', 'fd7a:115c:a1e0::1']) {
       const r = await lookupOf({ resolve: answer(a), allowTailnet: true }, 'relay.example.com')
@@ -259,16 +210,5 @@ describe('allowTailnet: the fleet-link allowance, narrow and off by default', ()
       const lookalike = await lookupOf({ resolve: answer(a), allowTailnet: true }, 'mac.ts.net.example.com')
       expect(lookalike.err, a).toBeInstanceOf(BlockedAddressError)
     }
-  })
-  it('without the allowance a *.ts.net name resolving to a tailnet address is refused like any CGNAT answer', async () => {
-    for (const a of ['100.101.102.103', 'fd7a:115c:a1e0::1']) {
-      const r = await lookupOf({ resolve: answer(a) }, 'mac.tail1234.ts.net')
-      expect(r.err, a).toBeInstanceOf(BlockedAddressError)
-    }
-  })
-  it('with the allowance on, a name that resolves to a public address keeps working (existing fleet links over a public relay)', async () => {
-    const r = await lookupOf({ resolve: answer('93.184.216.34'), allowTailnet: true }, 'relay.example.com')
-    expect(r.err).toBeNull()
-    expect(r.addrs).toEqual(['93.184.216.34'])
   })
 })

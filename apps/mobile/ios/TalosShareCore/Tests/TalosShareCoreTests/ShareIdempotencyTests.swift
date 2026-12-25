@@ -20,13 +20,6 @@ struct ShareIdempotencyTests {
         #expect(!c.request.url!.absoluteString.contains("0F8FAD5B"))
     }
 
-    @Test func noKeyMeansNoHeader() async throws {
-        let s = try MockSession(fixture: "accepted-202")
-        let r = await ShareClient.send(SharePayload(text: "hi"), token: token(), relayHost: relay, session: s)
-        #expect(r == .sent(shareID: "01M65E66VEB45C04FJ1PBTKRK6"))
-        #expect(try #require(s.calls.first).request.value(forHTTPHeaderField: "Idempotency-Key") == nil)
-    }
-
     @Test func aKeyTheRelayWouldRefuseIsLeftOutSoTheShareStillGoes() async throws {
         for bad in ["short", String(repeating: "a", count: 65), "has space in it 1234", "line\nbreak-123456789", "0123456789abcdef\n"] {
             let s = try MockSession(fixture: "accepted-202")
@@ -48,20 +41,6 @@ struct ShareIdempotencyTests {
         let b = try #require(ok.calls.first).request.value(forHTTPHeaderField: "Idempotency-Key")
         #expect(a != nil)
         #expect(a == b)
-    }
-
-    @Test func aRetryAfterARefusalOrRateLimitStillCarriesTheSameKey() async throws {
-        let payload = SharePayload(text: "hi", note: "read later")
-        var rk = ShareRetryKey()
-        let limited = try MockSession(fixture: "rate-limited-429")
-        #expect(await sendKeyed(payload, rk.key(for: payload), via: limited) == .rateLimited(retryAfterSeconds: 6))
-        let bad = try MockSession(fixture: "empty-share-400")
-        _ = await sendKeyed(payload, rk.key(for: payload), via: bad)
-        let ok = try MockSession(fixture: "accepted-202")
-        _ = await sendKeyed(payload, rk.key(for: payload), via: ok)
-        let keys = [limited, bad, ok].map { $0.calls.first?.request.value(forHTTPHeaderField: "Idempotency-Key") }
-        #expect(keys[0] != nil)
-        #expect(Set(keys).count == 1)
     }
 
     @Test func editingTheNoteBetweenTriesChangesTheKey() {

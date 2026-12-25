@@ -21,6 +21,7 @@ final class RelayProfileTrustTests: XCTestCase {
         let backing = InMemoryKeychain()
         try backing.write(Data(old.utf8))
         XCTAssertNil(try RelayStore(backing: backing).active()?.lastVerifiedAt)
+        XCTAssertEqual(try RelayStore(backing: backing).active()?.attestFailed, false)
     }
 
     func testUpdateChangesOnlyTheProfileWithThatKeyId() throws {
@@ -92,10 +93,5 @@ final class RelayProfileTrustTests: XCTestCase {
         XCTAssertEqual(try store.active()?.attestFailed, true)
         XCTAssertTrue(try store.update(keyId: a.keyId) { $0.attestFailed = false })
         XCTAssertEqual(try store.active()?.attestFailed, false)
-        // a blob from before this field has no key for it
-        let old = #"{"relays":[{"id":"r_abcdefghijklmnopqrst","origin":"https:\/\/relay.example.test","kind":"self","label":"x","bridge_fp":"\#(fp)","device_id":"","data_store_id":"00000000-0000-0000-0000-000000000001","added_at":"1970-01-01T00:16:40Z"}],"active":"r_abcdefghijklmnopqrst"}"#
-        let backing = InMemoryKeychain()
-        try backing.write(Data(old.utf8))
-        XCTAssertEqual(try RelayStore(backing: backing).active()?.attestFailed, false)
     }
 }

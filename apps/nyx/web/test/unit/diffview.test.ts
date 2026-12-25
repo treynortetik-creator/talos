@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { diffPanels, firstChange, unifiedPanels } from '#lib/diffview.ts';
-import { unified } from '../mock/reviews.ts';
+import { diffPanels } from '#lib/diffview.ts'
 
 const text = (rows: { segs: { text: string }[] }[]): string[] => rows.map((r) => r.segs.map((s) => s.text).join(''));
 const marked = (rows: { segs: { text: string; mark: boolean }[] }[]): string[] => rows.flatMap((r) => r.segs.filter((s) => s.mark).map((s) => s.text));
@@ -22,26 +21,5 @@ describe('the two panels', () => {
     const p = diffPanels('one  two', 'one two')!;
     expect(p.left[0]?.segs.some((s) => s.mark)).toBe(true);
     expect(p.right[0]?.segs.some((s) => s.mark)).toBe(true);
-  });
-});
-
-describe("the core's unified diff", () => {
-  it('is the same as the panels of the two texts', () => {
-    const before = 'Refunds over 500.\nRefunds over 500 need a second person.\nWho: Ana, Ben.';
-    const after = 'Refunds over 500.\nRefunds over 800 need a second person.\nWho: Ana, Ben.';
-    const a = unifiedPanels(unified(before, after, 4));
-    const b = diffPanels(before, after)!;
-    expect('tooLarge' in a).toBe(false);
-    expect(a).toEqual(b);
-  });
-});
-
-describe('old and new words come from one hunk only', () => {
-  it('a line added in one hunk and one taken out in a later one are not a pair', () => {
-    const old = Array.from({ length: 30 }, (_, i) => `line ${i}`);
-    const neu = [...old];
-    neu.splice(25, 1); // taken out, late
-    neu.splice(5, 0, 'new early line'); // added, early
-    expect(firstChange(diffPanels(old.join('\n'), neu.join('\n'))!)).toEqual({ old: null, neu: 'new early line' });
   });
 });

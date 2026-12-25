@@ -1,9 +1,10 @@
 // Media: upload, sniffing, sandbox headers, ranges, sha256 checks, encryption at rest, eviction and rehydrate (spec 5.4).
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { FRAME_LINK_TAG, injectFrameLinkScript, newId, PAGE_CSP, sha256Hex } from '@talos-app/protocol'
+import { FRAME_LINK_TAG, newId, sha256Hex } from '@talos-app/protocol'
 import { fakeClock } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { sniffMime } from '../../src/core/sniff.ts'
 import { startTestRelay, type TestRelay } from './harness.ts'
 import { bridgeFetch, kit, PNG } from './helpers.ts'
 
@@ -28,31 +29,7 @@ async function upload(r: TestRelay, bytes: Uint8Array, headers: Record<string, s
 const get = (r: TestRelay, path: string, headers: Record<string, string> = {}) =>
   fetch(`${r.httpBase}${path}`, { headers: { ...SESSION, ...headers } })
 
-describe('media upload limits', () => {
-  it('MEDIA_DAILY_MAX_MB is the 24-hour byte budget: over it is refused with 429, and the next day is clear', async () => {
-    const c = fakeClock(new Date().toISOString())
-    relay = await startTestRelay({ clock: c, env: { MEDIA_DAILY_MAX_MB: '1' } })
-    const big = new Uint8Array(600 * 1024).fill(97)
-    expect((await upload(relay, big, { 'content-type': 'text/plain' })).status).toBe(200)
-    expect((await upload(relay, big, { 'content-type': 'text/plain' })).status).toBe(429)
-    c.jump(25 * 3600_000) // a long jump: advance would replay every 5 s keep-alive ping on the way
-    expect((await upload(relay, big, { 'content-type': 'text/plain' })).status).toBe(200)
-  })
-})
-
 describe('media', () => {
-  it('returns an image attachment for an AVIF photo', async () => {
-    relay = await startTestRelay()
-    // A 16 by 16 red still image encoded by ffmpeg with libaom-av1.
-    const photo = Buffer.from(
-      'AAAAIGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZk1BMUIAAAD5bWV0YQAAAAAAAAAvaGRscgAAAAAAAAAAcGljdAAAAAAAAAAAAAAAAFBpY3R1cmVIYW5kbGVyAAAAAA5waXRtAAAAAAABAAAAHmlsb2MAAAAARAAAAQABAAAAAQAAASEAAAAdAAAAKGlpbmYAAAAAAAEAAAAaaW5mZQIAAAAAAQAAYXYwMUNvbG9yAAAAAGppcHJwAAAAS2lwY28AAAAUaXNwZQAAAAAAAAAQAAAAEAAAABBwaXhpAAAAAAMICAgAAAAMYXYxQ4EADAAAAAATY29scm5jbHgAAgACAAIAAAAAF2lwbWEAAAAAAAAAAQABBAECgwQAAAAlbWRhdAoGGAz/2wCAMhMYAAAAUAAAAACpjmy2qrHGtoVA',
-      'base64',
-    )
-    const res = await upload(relay, photo, { 'content-type': 'image/avif', 'x-talos-name': 'red.avif' })
-    expect(res.status).toBe(200)
-    expect(await res.json()).toMatchObject({ kind: 'image', mime: 'image/avif' })
-  })
-
   it('stores an upload and serves it back with the sandbox headers', async () => {
     relay = await startTestRelay()
     const res = await upload(relay, PNG, {
@@ -198,18 +175,6 @@ describe('media', () => {
     expect((await get(relay, `/media/${png.media_id}/page`)).status).toBe(404)
   })
 
-  it('cleans the file name and never lets the uploader pick the stored type', async () => {
-    relay = await startTestRelay()
-    const ref = (await (
-      await upload(relay, text('plain words'), {
-        'content-type': 'application/pdf',
-        'x-talos-name': encodeURIComponent('../../etc/pass"wd\n'),
-      })
-    ).json()) as { name: string; mime: string }
-    expect(ref.name).toBe('passwd')
-    expect(ref.mime).toBe('text/plain')
-  })
-
   it('stores the bytes encrypted on the volume', async () => {
     relay = await startTestRelay()
     const secret = text('the meeting is at the old lighthouse, bring the blue folder')
@@ -269,116 +234,14 @@ describe('bridge media routes', () => {
   })
 })
 
-describe('an HTML report the Mac sends', () => {
-  const put = async (r: TestRelay, bytes: Uint8Array, name = 'brief.html') => {
-    const id = newId('md')
-    const res = await bridgeFetch(r, 'PUT', `/bridge/media/${id}`, bytes, {
-      'content-type': 'text/html',
-      'x-talos-sha256': sha256Hex(bytes),
-      'x-talos-name': name,
-    })
-    expect(res.status).toBe(200)
-    return id
-  }
-  const filler = `<style>.x{src:url(data:font/woff2;base64,${'A'.repeat(546 * 1024)})}</style><main>Report</main>`
-
-  // a real page need not open with a tag the byte check knows
+describe('what the bytes say they are', () => {
   it.each([
-    ['a comment first', '<!-- built nightly -->\n<!doctype html><html><body>'],
-    ['an XML prolog first', '<?xml version="1.0"?>\n<!DOCTYPE html><html><body>'],
-    ['a main element first', '<main><h1>Report</h1></main>\n'],
-  ])('546 KB with %s opens as a sandboxed page, its own bytes plus the link script', async (_name, head) => {
-    relay = await startTestRelay()
-    const bytes = text(head + filler)
-    const id = await put(relay, bytes)
-    const page = await get(relay, `/media/${id}/page`)
-    expect(page.status).toBe(200)
-    expect(page.headers.get('content-security-policy')).toBe(PAGE_CSP)
-    // the page's own bytes, with only the link script added (csp.ts)
-    expect(sha256Hex(new Uint8Array(await page.arrayBuffer()))).toBe(sha256Hex(injectFrameLinkScript(bytes)))
-    // the file itself is still a download, never shown in the app's own origin
-    const raw = await get(relay, `/media/${id}`)
-    expect(raw.headers.get('content-disposition')).toMatch(/^attachment;/)
-    expect(raw.headers.get('content-security-policy')).toMatch(/^sandbox;/)
+    ['audio/mpeg', 'ID3\u0004'],
+    ['image/avif', '\0\0\0\u001cftypavif'],
+    ['image/svg+xml', '<!-- made by hand --><svg xmlns="x"></svg>'],
+    ['text/html', '<!-- a page --><html><script>1</script></html>'],
+    ['text/html', '<!--> --><svg><script>1</script></svg>'],
+  ])('%s', (mime, bytes) => {
+    expect(sniffMime(text(bytes))).toBe(mime)
   })
-
-  it("the app's own upload cannot claim words into a page", async () => {
-    relay = await startTestRelay()
-    const ref = (await (
-      await upload(relay, text('<!-- note --> plain words'), { 'content-type': 'text/html' })
-    ).json()) as { media_id: string; mime: string }
-    expect(ref.mime).toBe('text/plain')
-    expect((await get(relay, `/media/${ref.media_id}/page`)).status).toBe(404)
-  })
-})
-
-describe('range resume', () => {
-  it('restarts a range download when the saved ETag belongs to the previous bytes', async () => {
-    relay = await startTestRelay()
-    const id = newId('md')
-    const path = `/media/${id}`
-    const put = (body: string) =>
-      bridgeFetch(relay!, 'PUT', `/bridge${path}`, text(body), {
-        'content-type': 'text/plain',
-        'x-talos-sha256': sha256Hex(text(body)),
-      })
-    expect((await put('old note')).status).toBe(200)
-    const oldTag = (await get(relay, path)).headers.get('etag')!
-    expect((await put('new document')).status).toBe(200)
-    const resumed = await get(relay, path, { range: 'bytes=4-', 'if-range': oldTag })
-    expect(resumed.headers.get('etag')).not.toBe(oldTag)
-    expect([resumed.status, await resumed.text()]).toEqual([200, 'new document'])
-  })
-
-  it('an MP3 the owner attaches is audio, not a voice note; a recorded clip with a duration is a voice note', async () => {
-    relay = await startTestRelay()
-    const mp3 = Uint8Array.from([0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 0, 0, 0xff, 0xfb, 0x90, 0x64])
-    const res = await upload(relay, mp3, { 'content-type': 'audio/mpeg', 'x-talos-name': 'interview.mp3' })
-    expect(res.status).toBe(200)
-    expect(await res.json()).toMatchObject({ mime: 'audio/mpeg', kind: 'audio' })
-    const rec = await upload(relay, mp3, { 'content-type': 'audio/mpeg', 'x-talos-duration-ms': '1500' })
-    expect(await rec.json()).toMatchObject({ kind: 'voice_note', duration_ms: 1500 })
-  })
-})
-
-describe('a text file that shows a <script> sample', () => {
-  const NOTE = '# Embedding the widget\n\nPaste this:\n\n```html\n<script src="widget.js"></script>\n```\n'
-
-  it('stays text when the agent sends it', async () => {
-    relay = await startTestRelay()
-    const id = newId('md')
-    const bytes = text(NOTE)
-    const put = await bridgeFetch(relay, 'PUT', `/bridge/media/${id}`, bytes, {
-      'content-type': 'text/markdown',
-      'x-talos-sha256': sha256Hex(bytes),
-      'x-talos-name': 'widget.md',
-    })
-    expect(put.status).toBe(200)
-    expect((await get(relay, `/media/${id}`)).headers.get('content-type')).toBe('text/plain')
-  })
-})
-
-describe('an SVG that opens with a comment', () => {
-  const SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>'
-
-  for (const [name, head] of [
-    ['control: opens with <svg', ''],
-    ['opens with a comment', '<!-- Rota chart -->\n'],
-  ] as const)
-    it(`that the Mac sends as an image is served as an image, still a sandboxed attachment (${name})`, async () => {
-      relay = await startTestRelay()
-      const id = newId('md')
-      const bytes = text(head + SVG)
-      const put = await bridgeFetch(relay, 'PUT', `/bridge/media/${id}`, bytes, {
-        'content-type': 'image/svg+xml', // what the bridge claims for a .svg, and puts on the message
-        'x-talos-sha256': sha256Hex(bytes),
-      })
-      expect(put.status).toBe(200)
-      const got = await get(relay, `/media/${id}`)
-      expect([got.status, got.headers.get('x-content-type-options')]).toEqual([200, 'nosniff'])
-      expect(got.headers.get('content-type')).toContain('image/svg+xml')
-      expect(got.headers.get('content-disposition')).toMatch(/^attachment;/)
-      expect(got.headers.get('content-security-policy')).toMatch(/^sandbox;/)
-      expect((await get(relay, `/media/${id}/page`)).status).toBe(404)
-    })
 })

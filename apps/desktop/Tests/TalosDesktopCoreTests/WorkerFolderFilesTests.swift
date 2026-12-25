@@ -86,6 +86,7 @@ final class WorkerFolderFilesTests {
       ("agents/a.md", "---\n  name: a\n  hooks: {}\n---\n", "subagent"),
       ("agents/a.md", "---\n{name: a, permissionMode: bypassPermissions}\n---\n", "subagent"),
       ("agents/a.md", "---\n{name: a,\n  mcpServers: {x: {}}}\n---\n", "subagent"),
+      ("agents/nested/evil.md", "---\r\nname: evil\r\n\"hooks\": {}\r\n---\r\nbody\n", "subagent"),
     ]
     for (rel, text, kind) in shapes {
       let file = folder + "/.claude/" + rel
@@ -98,6 +99,8 @@ final class WorkerFolderFilesTests {
     try put("---\nname: ok\ndescription: plain\n---\n", folder + "/.claude/skills/deploy/SKILL.md")
     try put("---\nhooks: {}\n---\nA reference page the skill reads.\n", folder + "/.claude/skills/deploy/reference.md")
     #expect(check(folder, agent: true).refusal == nil, "control: a plain skill, and a skill's other files are not loaded as skills")
+    try put("---\nname: ok\n---\nhooks: none here\n", folder + "/.claude/agents/body.md")
+    #expect(check(folder, agent: true).refusal == nil, "a key named in the body is not frontmatter")
     try put("---\nname: a\nhooks: x\n", folder + "/.claude/agents/open.md")
     #expect(check(folder, agent: true).refusal?.contains("cannot be read for certain (its frontmatter has no closing ---)") == true, "\(String(describing: check(folder, agent: true).refusal))")
     unlink(folder + "/.claude/agents/open.md")
@@ -228,16 +231,9 @@ extension WorkerSpecTests {
     var a3 = a2
     a3.args = a2.args.filter { $0 != "--setting-sources" && $0 != "user,local" }
     #expect(throws: WorkerSpec.BuildError.settingSourcesWiderThanMain) { try a3.validate() }
-    // main's launch: the app adds only the guards' --settings, and no source of the app names the flag but the worker's spec
+    // main's launch: the app adds only the guards' --settings, and no --setting-sources
     let mainArgs = GuardsSettings.applying(to: ["--channels", "plugin:talos-app@x"], talosHome: "/home/example/.talos", fileExists: { _ in true }).args
     #expect(!mainArgs.contains { $0.hasPrefix("--setting-sources") })
-    let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources").standardized
-    let files = FileManager.default.enumerator(atPath: sources.path)?.compactMap { $0 as? String }.filter { $0.hasSuffix(".swift") } ?? []
-    #expect(files.count > 50)
-    let naming = files.filter { f in
-      ((try? String(contentsOfFile: sources.path + "/" + f, encoding: .utf8)) ?? "").contains("userSourcesOnly")
-    }
-    #expect(naming == ["TalosDesktopCore/WorkerSpec.swift"], "\(naming)")
   }
 
   /// R1-5: the claude process never gets what makes its shells run something first; desktop.json cannot set it either.

@@ -117,6 +117,12 @@ public enum SuperviseAgent {
     return [menuLine(s), shown(why)]
   }
 
+  /// The agent card's technical lines (the helper's state, where Main runs): only while something is wrong with the helper.
+  public static func cardLines(_ s: State, problem: String, runtime: MainRuntime?) -> [String] {
+    if case .running = s, !offersReplace(problem: problem) { return [] }
+    return menuLines(s, problem: problem) + (runtime.map { [MainRuntimeChoice.menuLine($0, advanced: false)] } ?? [])
+  }
+
   /// What `problemLine` says for a first line that has engineer words in it.
   public static let genericProblemLine = "It could not be set up; the details are in the log."
 

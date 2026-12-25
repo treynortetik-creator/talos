@@ -39,7 +39,7 @@ export const SENT_TEXT = {
   pagesFailed: "Couldn't load your pages. Files are listed.",
   updateMac: 'Update Talos on your Mac to see sent files.',
   offline: "Your Mac is offline, so the files sent in Talos can't be listed.",
-  removed: 'Greyed files were removed from your Mac (Settings, Message attachments) and can no longer be opened.',
+  removed: 'Greyed files were removed from your Mac (Settings, Chats and attachments) and can no longer be opened.',
   gone: 'On your Mac: tap to get it',
   fetching: 'Getting it from your Mac…',
   removedForever: 'Removed from your Mac. It can no longer be opened.',

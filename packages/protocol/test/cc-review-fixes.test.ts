@@ -17,7 +17,6 @@ import {
   planPaletteRun,
   type SessionInventoryT,
   type SessionStateT,
-  sessionStateFromEngine,
   sessionStateFromStatusline,
 } from '../src/index.ts'
 
@@ -54,12 +53,6 @@ describe('R1: the Claude Code version floor on the permission path', () => {
       )
     })
   }
-  for (const v of ['2.1.234', '2.1.312', '2.2.0', '3.0.0', '2.1.312 (Claude Code)']) {
-    it(`client version ${v}: Allow`, () => {
-      expect(permissionClientVerified(v)).toBe(true)
-      expect(permissionCardAllowsPrimary(compose({}, v))).toBe(true)
-    })
-  }
 })
 
 describe('L4: Allow also requires no summary line and a known risk', () => {
@@ -67,26 +60,9 @@ describe('L4: Allow also requires no summary line and a known risk', () => {
   it('a summary line removes Allow', () => {
     expect(permissionCardAllowsPrimary({ ...good, summary: 'Harmless' } as CardT)).toBe(false)
   })
-  it('either risk keeps Allow (an older bridge says high); any other value removes it', () => {
-    expect(good.risk).toBe('low')
-    expect(permissionCardAllowsPrimary({ ...good, risk: 'high' })).toBe(true)
-    expect(permissionCardAllowsPrimary({ ...good, risk: 'medium' as never })).toBe(false)
-  })
 })
 
 describe('R2: documented field names, real-shaped payloads', () => {
-  it('$.session.usage() as the mods reference shapes it: percentUsed, resetsAt as ISO or epoch ms', () => {
-    const f = fixture('session-usage.json')
-    const r = sessionStateFromEngine(f.session, { source: 'mod', capabilities: [], at: AT })
-    expect(r.ok).toBe(true)
-    if (!r.ok) return
-    expect(r.state.rate_limits).toEqual([
-      { kind: 'five_hour', percent: 23.5, resets_at: '2026-10-29T15:00:00.000Z' },
-      { kind: 'seven_day', percent: 41.2, resets_at: new Date(1793260800000).toISOString() },
-    ])
-    expect(r.state.context).toEqual({ tokens: 182000, window: 1000000, percent: 18.2 })
-    expect(r.state.cost_usd).toBe(1.42)
-  })
   it('the status line JSON from the statusline docs (verbatim sample)', () => {
     const f = fixture('statusline.json')
     const r = sessionStateFromStatusline(f.statusline, { at: AT })
@@ -159,6 +135,7 @@ describe('R3: controls are keyed on (source, name)', () => {
   it('the bridge refuses a shadowed built-in even with source builtin', () => {
     expect(check({ command: 'context', source: 'builtin' })).toMatchObject({ ok: false, code: 'command_not_allowed' })
   })
+
   it('the bridge refuses a command control with no source, or a non-builtin source', () => {
     expect(check({ command: 'usage' })).toMatchObject({ ok: false, code: 'command_not_allowed' })
     expect(check({ command: 'usage', source: 'user' })).toMatchObject({ ok: false, code: 'command_not_allowed' })

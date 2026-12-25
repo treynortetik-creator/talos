@@ -54,7 +54,12 @@ def generate(out_dir):
 
     def create(jid, golden=None, **kw):
         v = run("validate-" + golden if golden else "_v", ["validate"], draft(jid, **kw), save=bool(golden))
-        return run("apply-" + golden if golden else "_a", ["apply"], {"change": v["normalized"], "expected_etag": v["expected_etag"]}, save=bool(golden))
+        out = run("apply-" + golden if golden else "_a", ["apply"], {"change": v["normalized"], "expected_etag": v["expected_etag"]}, save=bool(golden))
+        # as if it was made this morning: a job made after its time first runs the next day
+        jobs = json.load(open(jobs_file))
+        next(j for j in jobs if j["id"] == jid)["created"] = NOW[:10] + "T00:00:00"
+        json.dump(jobs, open(jobs_file, "w"), indent=2)
+        return out
 
     def snapshot_job(jid, now=NOW):
         return next(s for s in run("_s", ["snapshot"], now=now, save=False)["schedules"] if s["id"] == jid)

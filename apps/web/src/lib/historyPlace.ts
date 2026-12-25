@@ -8,6 +8,13 @@ export type PlacedMessage = MessageT & { placeSeq?: number }
 
 export const placeSeqOf = (m: MessageT): number | undefined => m.seq ?? (m as PlacedMessage).placeSeq
 
+/** The row in its place but without its number, which would read as "loaded from here on". */
+export const placeOnly = (m: MessageT): MessageT => {
+  const { seq: _seq, ...rest } = m
+  const placeSeq = placeSeqOf(m)
+  return placeSeq === undefined ? m : ({ ...rest, placeSeq } as PlacedMessage)
+}
+
 /** Timeline order: by place, a numbered row before the rows placed after it, rows with no place (unsent) last. */
 export const byPlace = (a: MessageT, b: MessageT): number =>
   (placeSeqOf(a) ?? Number.MAX_SAFE_INTEGER) - (placeSeqOf(b) ?? Number.MAX_SAFE_INTEGER) ||

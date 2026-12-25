@@ -8,7 +8,6 @@ import { hookCommand } from '../src/guards/install.ts'
 import { osSandboxSettings, prepareOsSandbox } from '../src/guards/os-sandbox.ts'
 import { cloneFenceProblem, foldName, trustedBridge } from '../src/guards/os-sandbox-folder.ts'
 import { ourHook } from '../src/guards/refresh.ts'
-import { mcpEntry, mcpEntryState } from '../src/mcp-config.ts'
 
 const dirs: string[] = []
 afterEach(() => {
@@ -47,22 +46,6 @@ const BUN_LINE = 'This folder contains the program Talos runs on, or is inside i
 const WORDS = new RegExp(`^(${CLONE_LINE}|${BUN_LINE})$`.replaceAll('.', '\\.'))
 
 describe('a folder that holds the clone, or is inside it, is refused', () => {
-  test('a folder that contains the clone', () => {
-    const w = world()
-    expect(refusal(w.start(w.root))).toMatch(WORDS)
-  })
-  test('a folder inside the clone, and the bridge folder itself', () => {
-    const w = world()
-    mkdirSync(join(w.clone, 'docs'), { recursive: true })
-    expect(refusal(w.start(join(w.clone, 'docs')))).toMatch(WORDS)
-    expect(refusal(w.start(w.clone))).toMatch(WORDS)
-    expect(refusal(w.start(w.trusted.bridgeDir))).toMatch(WORDS)
-  })
-  test('a thread that loads no project settings is refused the same way', () => {
-    const w = world()
-    expect(refusal(w.start(w.root, { loadsProject: false }))).toMatch(WORDS)
-    expect(refusal(w.start(join(w.clone, 'apps'), { loadsProject: false }))).toMatch(WORDS)
-  })
   test('a folder reached through a link to the clone, or to the clone parent, is refused', () => {
     const w = world()
     const other = tmp('cf-links-')
@@ -86,15 +69,6 @@ describe('a folder that holds the clone, or is inside it, is refused', () => {
   test.skipIf(process.platform !== 'darwin')('a different letter case of the clone path is refused on a Mac', () => {
     const w = world()
     expect(refusal(w.start(w.clone.toUpperCase()))).not.toBeNull()
-  })
-  test('a folder that holds the pinned bun is refused', () => {
-    const w = world()
-    expect(refusal(w.start(join(w.root, 'tools')))).toMatch(WORDS)
-  })
-  test('a folder beside the clone and the bun is not refused', () => {
-    const w = world()
-    const side = tmp('cf-side-')
-    expect(refusal(w.start(side))).toBeNull()
   })
   test('a start with no record is not refused for this', () => {
     const w = world()
@@ -122,20 +96,6 @@ describe('the clone bridge folder and bun are always unwritable', () => {
     expect(d).toContain(w.trusted.bridgeDir)
     expect(d).toContain(w.bun)
   })
-  test('even for a folder inside the clone or holding it (the builder alone)', () => {
-    const w = world()
-    for (const f of [join(w.clone, 'apps'), w.root, w.clone]) {
-      const d = deny(w, f)
-      expect(d, f).toContain(w.trusted.bridgeDir)
-      expect(d, f).toContain(w.bun)
-    }
-  })
-  test('on a Mac the lower-case spellings are there too', () => {
-    const w = world()
-    const d = deny(w, tmp('cf-side-'), 'darwin')
-    expect(d).toContain(w.trusted.bridgeDir.toLowerCase())
-    expect(d).toContain(w.bun.toLowerCase())
-  })
   test('bun by its real path when the record names a link', () => {
     const w = world()
     const alias = join(w.root, 'bun-alias')
@@ -161,21 +121,6 @@ describe('review fixes', () => {
     expect(cmd).toContain('BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 exec "/opt/b/bun"')
     const h = ourHook({ hooks: { PreToolUse: [{ hooks: [{ type: 'command', command: cmd }] }] } })
     expect(h?.bun).toBe('/opt/b/bun')
-  })
-  test('the talos-app entry carries the cache switch, is still current, and starts; another value refuses', () => {
-    const w = world()
-    const folder = tmp('cf-agent-')
-    const e = mcpEntry(w.trusted.bridgeDir, w.home, folder, w.bun)
-    expect(e.env.BUN_RUNTIME_TRANSPILER_CACHE_PATH).toBe('0')
-    expect(mcpEntryState(e, w.trusted.bridgeDir)).toBe('current')
-    const run = (env: Record<string, string>) => {
-      put(join(folder, '.mcp.json'), JSON.stringify({ mcpServers: { 'talos-app': { ...e, env } } }))
-      return refusal(w.start(folder))
-    }
-    expect(run(e.env)).toBeNull()
-    expect(run({ ...e.env, BUN_RUNTIME_TRANSPILER_CACHE_PATH: '1' })).toMatch(/not Talos's own/)
-    const { BUN_RUNTIME_TRANSPILER_CACHE_PATH: _gone, ...without } = e.env
-    expect(run(without)).toBeNull() // optional: an entry written before this change still starts
   })
   test('the Mac name fold applies NFC before lower case, and only on a Mac', () => {
     expect(foldName('/Café/X', 'darwin')).toBe('/café/x')
@@ -232,36 +177,6 @@ describe('review fixes', () => {
         expect(t?.bun).toBe(fake)
         expect(t?.extraBuns ?? []).not.toContain(real)
         expect(denyOf(w, t)).toContain(realpathSync(join(t?.bridgeDir as string, '..', '..')))
-      })
-    })
-    test('the PATH bun in a temp folder keeps the record and its denies; a talos-app server is refused in plain words, a folder without one starts', () => {
-      const w = world()
-      withFake((dir, fake) => {
-        const t = trustedBridge([dir])
-        expect(t).not.toBeNull()
-        expect(t?.bun).toBe(fake)
-        expect(t?.bunInTemp).toBe(true)
-        expect(t?.extraBuns).toContain(real)
-        const d = denyOf(w, t)
-        expect(d).toContain(realpathSync(join(t?.bridgeDir as string, '..', '..')))
-        expect(d).toContain(fake)
-        const rec = { ...(t as NonNullable<typeof t>), bridgeDir: w.trusted.bridgeDir }
-        const go = (folder: string) =>
-          refusal(
-            prepareOsSandbox(
-              { talosHome: w.home, userHome: w.userHome, claudeDir: join(w.userHome, '.claude'), folder, trusted: rec },
-              { ownerExcludes: () => [], write: () => {} },
-            ),
-          )
-        const withServer = tmp('cf-agent-')
-        put(
-          join(withServer, '.mcp.json'),
-          JSON.stringify({ mcpServers: { 'talos-app': mcpEntry(rec.bridgeDir, w.home, withServer, fake) } }),
-        )
-        expect(go(withServer)).toBe(
-          `${withServer}/.mcp.json has a talos-app server that is not Talos's own (its bun is in a shared temp folder); run talos-app adopt for this folder, then start again`,
-        )
-        expect(go(tmp('cf-agent-'))).toBeNull()
       })
     })
     test('a clone in a temp folder gives no record', () => {

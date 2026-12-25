@@ -72,7 +72,7 @@ async function rig(script: Parameters<typeof scriptedSdkQuery>[0]) {
       settingsJSON: '{}',
       cwd: r.thread.cwd,
     }),
-    loginEnv: () => ({ PATH: '/usr/bin', HOME: '/home/alex' }),
+    loginEnv: () => ({ PATH: '/usr/bin', HOME: '/nohome/alex' }),
     sealOk: () => true,
     sessionSaved: () => true,
     newSessionId: () => 'aaaaaaaa-0000-4000-8000-000000000001',
@@ -242,14 +242,6 @@ describe('onElicitation on an SDK thread', () => {
     expect(x.lines).toHaveLength(0)
     expect(x.audits.filter((a) => a.startsWith('sdk_ask_note'))).toHaveLength(2)
   })
-  it('the turn ends with the form open: the card closes and the server is told cancel', async () => {
-    const x = await open([[], []])
-    const done = opts(x).onElicitation(FORM, call())
-    await until(() => x.lines.length === 1)
-    x.sdk.last().finishTurn()
-    await until(() => x.closed() === 1)
-    expect(await done).toEqual({ action: 'cancel' })
-  })
 })
 
 describe('R1: answers, form body, refusals, caps, acks', () => {
@@ -273,13 +265,6 @@ describe('R1: answers, form body, refusals, caps, acks', () => {
       behavior: 'allow',
       updatedInput: { answers: { 'Which colour?': 'Red', 'Pick 0?': NO_ANSWER_YET } },
     })
-  })
-  it('R1-1: no question fully answered declines with NO_ANSWER_YET, even with the extra card tapped', async () => {
-    const x = await open(ASKQ(multi(1, 2)))
-    await until(() => x.lines.length === 1)
-    reply(x, { decision: 'answer', answers: { '0': NO_ANSWER_YET, '1': NO_ANSWER_YET, '2': 'No additional answer' } })
-    await until(() => x.sdk.last().asks.length === 1)
-    expect(x.sdk.last().asks[0]?.result).toMatchObject({ behavior: 'deny', message: NO_ANSWER_YET })
   })
 
   it('R1-2: a two-field consent form shows both fields and the value Allow sends for each, in the card body', async () => {

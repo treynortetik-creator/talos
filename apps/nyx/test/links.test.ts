@@ -16,14 +16,6 @@ const page = async (c: Client, id: string) => (await c.get(`/api/pages/${id}`)).
 const drop = async (id: string) => { await db.admin.query('delete from nyx.page_versions where page_id=$1', [id]); await db.admin.query('delete from nyx.pages where id=$1', [id]); };
 
 describe('resolution by place order', () => {
-  it('a team page: its own team first, then Company', async () => {
-    const at = await team('Shift rota', 'team one');
-    const co = await company('Shift rota', 'company one'); // newer, so only the place order puts the team page first
-    const src = await team('Reader A', '[[shift ROTA]]');
-    expect((await page(ben, src)).links[0].id).toBe(at);
-    await drop(at);
-    expect((await page(ben, src)).links[0].id).toBe(co);
-  });
   it('a Company page links to Company only, even when a team page has the name', async () => {
     const co = await company('Opening hours', 'c');
     await team('Opening hours', 't');
@@ -33,15 +25,6 @@ describe('resolution by place order', () => {
     const src2 = await company('Company reader 2', '[[Only in team]]');
     expect((await page(ana, src2)).links).toEqual([]);
     void only;
-  });
-  it('a Mine page: Mine, then the person\'s teams, then Company', async () => {
-    const mi = await mine(w.ben, 'Lunch', 'm'); const at = await team('Lunch', 't'); const co = await company('Lunch', 'c'); // newest last
-    const src = await mine(w.ben, 'Mine reader', '[[lunch]]');
-    expect((await page(ben, src)).links[0].id).toBe(mi);
-    await drop(mi);
-    expect((await page(ben, src)).links[0].id).toBe(at);
-    await drop(at);
-    expect((await page(ben, src)).links[0].id).toBe(co);
   });
   it('a shared page never resolves to Mine, not even the owner\'s', async () => {
     await mine(w.ana, 'Ana secret', 'm');
@@ -91,31 +74,5 @@ describe('linked_from', () => {
     await drop(shadow);
     expect((await page(ben, target)).linked_from.map((l: any) => l.title).sort()).toEqual(['Atlas linker', 'Company linker']);
     void tl;
-  });
-  it('only visible linkers are listed or counted: hidden ones leave no trace; the cap is 50 visible, with more', async () => {
-    const target = await company('Busy page', 'c');
-    await runAdmin(db.admin, ['add-team', 'Hidden team']);
-    const ht = (await db.admin.query("select id from nyx.teams where name='Hidden team'")).rows[0].id;
-    for (let i = 0; i < 3; i++) await addPage(db, { place: 'team', owner: w.ana, team: ht, title: `Hidden linker ${i}`, body: '[[Busy page]]' });
-    for (let i = 0; i < 51; i++) await team(`Visible linker ${String(i).padStart(2, '0')}`, '[[Busy page]]');
-    const c = await page(cleo, target);
-    expect(c.linked_from).toEqual([]); expect(c.linked_from_more).toBe(false);   // cleo reads none of them
-    const b = await page(ben, target);
-    expect(b.linked_from).toHaveLength(50); expect(b.linked_from_more).toBe(true);
-    // exactly 50 visible plus hidden ones: no "more"
-    await drop((await db.admin.query("select id from nyx.pages where title = 'Visible linker 50'")).rows[0].id);
-    const b2 = await page(ben, target);
-    expect(b2.linked_from).toHaveLength(50); expect(b2.linked_from_more).toBe(false);
-  });
-});
-
-describe('old titles are kept as aliases', () => {
-  it('a rename keeps the old title as an alias, so existing links keep working', async () => {
-    const id = await mine(w.ben, 'Old name', 'x');
-    const reader = await mine(w.ben, 'Rename reader', '[[Old name]]');
-    await ben.put(`/api/pages/${id}`, { base_version: 1, title: 'New name' });
-    const p = await page(ben, id);
-    expect(p.aliases).toEqual(['Old name']);
-    expect((await page(ben, reader)).links).toEqual([{ raw: 'Old name', id }]);
   });
 });

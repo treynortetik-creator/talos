@@ -24,7 +24,6 @@ import { ThreadPluginList } from './plugin-name.ts'
 import { ShareContent } from './share.ts'
 import { ReplyTo } from './slack-reply.ts'
 import { ThreadRuntime, ThreadSessionMode, ThreadSessionOpts } from './thread-sessions.ts'
-import { UndoMark } from './undo.ts'
 
 /** Thread colour palette keys the app ships (docs/THREADS.md). The schema accepts any short key; see `Thread.color`. */
 export const THREAD_COLORS = [
@@ -255,8 +254,6 @@ export const Message = z
      * it is never proof that the owner said it, so every check on the owner's words skips it.
      */
     imported: z.literal(true).optional().catch(undefined),
-    /** An owner message's undo point (undo.ts), from a bridge that can undo: the "Undo to here" action reads it. */
-    undo: UndoMark,
     /** Buttons this row offers (system rows the live bridge writes): see MessageAction. An older reader ignores the field; an unreadable value reads as absent. */
     actions: z.array(MessageAction).max(3).optional().catch(undefined),
     /** Short answers an agent text message offers when it ends in a question (message-choices.ts). Any other row, or an unreadable value, reads as absent. */
@@ -459,7 +456,7 @@ export const CARD_KIND_TABLE = {
     highRiskUnderTrust: false,
     bridgeHandled: true,
   },
-  // "undo to here": put a folder back the way an owner message's undo point saw it (apps/bridge/src/undo); relay feature undo/1
+  // Retired: Undo was removed. The kind stays so a card still in somebody's history draws; nothing makes one any more.
   undo: {
     minter: 'bridge',
     label: 'Undo',

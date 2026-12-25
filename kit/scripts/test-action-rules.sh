@@ -7,7 +7,7 @@ KIT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$KIT/scripts/_test-env.sh"
 SB="$(mktemp -d)" || exit 2
 case "$SB" in /*/*) ;; *) echo "suspicious temp dir '$SB'" >&2; exit 2 ;; esac
-trap 'rm -rf "$SB"' EXIT
+trap '[ -n "${NOYAML_PID:-}" ] && kill "$NOYAML_PID" 2>/dev/null; rm -rf "$SB"' EXIT
 export HOME="$SB/home"; mkdir -p "$HOME"
 talos_test_sandbox "$SB"
 export XDG_STATE_HOME="$SB/state" XDG_CONFIG_HOME="$SB/cfg"
@@ -17,6 +17,8 @@ if [ "${TALOS_TEST_NOYAML:-0}" = 1 ]; then mkdir -p "$SB/noyaml"; printf 'raise 
 A="$SB/agent"; mkdir -p "$A/hooks"; cp "$KIT"/hooks/*.py "$KIT"/hooks/action-rules.yaml "$A/hooks/"
 PASS=0; FAIL=0
 ok(){ PASS=$((PASS+1)); }
+# the pass with PyYAML hidden runs beside this one, in a sandbox of its own
+if [ "${TALOS_TEST_NOYAML:-0}" != 1 ]; then TALOS_TEST_NOYAML=1 bash "${BASH_SOURCE[0]}" > "$SB/noyaml.log" 2>&1 & NOYAML_PID=$!; fi
 no(){ FAIL=$((FAIL+1)); printf '  FAIL %s\n' "$1"; [ -n "${2:-}" ] && printf '       %s\n' "$2"; }
 
 # the hook and approve with the password database answering this sandbox's HOME as the account home (hermetic: the real account may
@@ -33,17 +35,16 @@ acct(){ python3 "$SB/acct.py" "${ACCT:-$HOME}" "$@"; }
 # run <tool> <cwd> <command-or-path>  -> verdict word: allow | deny | ask
 run() {
   local out
-  out="$(python3 -c 'import json,sys
-t=sys.argv[1]; v=sys.argv[3]
-ti={"command":v} if t=="Bash" else {"file_path":v,"content":"x"}
-print(json.dumps({"tool_name":t,"cwd":sys.argv[2],"tool_input":ti}))' "$1" "$2" "$3" | ( cd "$A" && acct check 2>"$SB/err" ))"
+  local v="${3//\\/\\\\}"; v="${v//\"/\\\"}"; v="${v//$'\n'/\\n}"; v="${v//$'\t'/\\t}"      # a JSON string
+  [ "$1" = Bash ] && v="\"command\":\"$v\"" || v="\"file_path\":\"$v\",\"content\":\"x\""
+  out="$(printf '{"tool_name":"%s","cwd":"%s","tool_input":{%s}}' "$1" "$2" "$v" | ( cd "$A" && acct check 2>"$SB/err" ))"
   case "$out" in *'"deny"'*) echo deny ;; *'"ask"'*) echo ask ;; *) echo allow ;; esac
 }
 expect(){ local want="$1" label="$2" got="$3"; [ "$got" = "$want" ] && ok || no "$label (want $want, got $got)"; }
 K1=pk; K1="${K1}ill"; K2=kill; K2="${K2}all"
 
 echo "action-rules: Talos app tools are the kit's own channel"
-for t in reply schedule_propose schedule_run_start schedule_run_done schedules_list; do
+for t in reply schedule_propose schedule_run_start schedule_run_done schedule_run_now schedule_rerun schedules_list; do
   expect allow "talos-app $t"                 "$(run mcp__talos-app__$t /tmp x)"
   expect allow "talos-app $t (CHRONOS_RUN=1)" "$(CHRONOS_RUN=1 run mcp__talos-app__$t /tmp x)"
 done
@@ -800,8 +801,8 @@ PY
 
 if [ "${TALOS_TEST_NOYAML:-0}" != 1 ]; then
   echo "action-rules: again with PyYAML hidden (the built-in reader)"
-  out2="$(TALOS_TEST_NOYAML=1 bash "${BASH_SOURCE[0]}" 2>&1)"; rc2=$?
-  printf '%s\n' "$out2" | grep -E '^  FAIL' | head -20
+  wait "$NOYAML_PID"; rc2=$?
+  grep -A1 '^  FAIL' "$SB/noyaml.log" | head -40
   [ "$rc2" -eq 0 ] && PASS=$((PASS+1)) || no "the built-in YAML reader pass failed"
 fi
 echo "  action-rules: PASS $PASS FAIL $FAIL"

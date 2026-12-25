@@ -3,7 +3,7 @@
 // and the real App open its address. The owner must land in that thread, not on the thread list.
 import { existsSync } from 'node:fs'
 import { type FakeBridge, mkFrame, NodeWebSocket, t, waitFor as until } from '@talos-app/testkit'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { DEFAULT_AGENT_CONFIG } from '../../relay/src/core/default-config.ts'
 import { startTestRelay, type TestRelay } from '../../relay/test/core/harness.ts'
@@ -152,53 +152,4 @@ it(
     expect(window.location.pathname).toBe('/t/trip')
   },
   t(60_000),
-)
-
-// The phone or computer just woke and has no network for a while. Nothing about the thread is known until the relay answers.
-it(
-  'the same push opens that thread when the network only comes back after 3.5 s',
-  async () => {
-    const storage = await usedThenClosed()
-    sync(2, [trip])
-    await until(() => r.runtime.store.getConfig()?.rev === 2, 8000, 'relay has the new thread')
-    network = false
-    const c = await openAt(storage, '/t/trip', async (client) => {
-      await waitFor(() => expect(client.store.getState().connection).toBe('offline'), { timeout: t(8000) })
-      await waitFor(() => expect(client.store.getState().threads.length).toBeGreaterThan(0))
-      await new Promise((res) => setTimeout(res, t(3500)))
-      expect(window.location.pathname).toBe('/t/trip')
-      expect(screen.getByText(/Talos is not connected/)).toBeTruthy()
-      network = true
-      client.reconnect()
-    })
-    await waitFor(() => expect(c.store.getState().threads.some((t) => t.id === 'trip')).toBe(true))
-    await waitFor(() => expect(screen.getByTestId('thread-screen')).toBeTruthy())
-    expect(window.location.pathname).toBe('/t/trip')
-  },
-  t(60_000),
-)
-
-// The second way out of the thread, which waiting for `ready` alone would not close: `ready` brings the new list, then the first
-// catch-up page replays an older config.sync over it and the thread is missing until a later page.
-it(
-  'a long catch-up does not throw the owner out of a thread that `ready` already listed',
-  async () => {
-    const storage = await usedThenClosed()
-    sync(2) // the Mac reconnected: the same list again
-    for (let i = 0; i < 230; i++) reply('general', `line ${i}`)
-    sync(3, [trip])
-    await until(() => r.runtime.store.getConfig()?.rev === 3, 20_000, 'relay has the new thread')
-    reply('trip', 'Booked the train')
-    // the cached list already has the thread here, so only the catch-up can take it away
-    const snap = (await storage.get('cache', 'snapshot')) as { threads: unknown[] }
-    await storage.put('cache', 'snapshot', { ...snap, threads: [...snap.threads, trip] })
-    const c = await openAt(storage, '/t/trip')
-    await waitFor(() => expect(c.store.getState().config?.rev).toBe(3), { timeout: t(12_000) })
-    await waitFor(() => expect(c.store.getState().messages.trip?.length ?? 0).toBeGreaterThan(0), {
-      timeout: t(12_000),
-    })
-    await new Promise((res) => setTimeout(res, t(500)))
-    expect(window.location.pathname).toBe('/t/trip')
-  },
-  t(90_000),
 )

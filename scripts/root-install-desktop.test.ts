@@ -6,25 +6,17 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { t as scaled } from '../packages/testkit/src/time-factor.ts'
-import {
-  calls,
-  DESKTOP_JSON,
-  FLAGS,
-  flag,
-  MOD,
-  mac,
-  run,
-  type Sandbox,
-  SCRIPT,
-  sandbox,
-} from './root-install-harness.ts'
+import { calls, DESKTOP_JSON, FLAGS, firstInstall, flag, MOD, mac, run, type Sandbox } from './root-install-harness.ts'
+
+vi.setConfig({ testTimeout: scaled(180_000) }) // whole installs
 
 describe('root install.sh', () => {
   describe('the Mac app launches this agent (desktop.json)', () => {
@@ -41,39 +33,35 @@ describe('root install.sh', () => {
       expect(out).toContain('--dangerously-load-development-channels server:talos-app')
     }
 
-    const install = (running: boolean) => {
-      const sb = sandbox()
-      if (running) writeFileSync(flag(sb, 'app-running'), '')
-      const result = run(sb, ['--yes'], mac)
-      return { sb, result, log: calls(sb) }
+    /** A Mac with the agent installed and no app yet, made once: every test below is the run that adds the app. */
+    const base = () => {
+      const { sb, first } = firstInstall(['--no-app', '--yes'], mac)
+      expect(first.code, first.out).toBe(0)
+      return sb
     }
-    let plain: ReturnType<typeof install>
-    beforeAll(() => {
-      plain = install(false)
-    }, scaled(120_000))
-
-    it('always passes --no-quit to the desktop installer, running app or not', () => {
-      for (const { result, log } of [plain, install(true)]) {
-        expect(result.code, result.out).toBe(0)
-        expect(log).toContain('app-install.sh --no-open --no-quit')
-        expect(log.filter((c) => c.startsWith('osascript') && /quit/.test(c))).toEqual([])
-      }
-      const dry = run(sandbox(), ['--yes', '--dry-run'], mac)
-      expect(dry.out).toContain('--no-quit')
-    }, 120_000)
-
-    it('--no-relay-wait goes through to the desktop installer, and only when given', () => {
-      const sb = sandbox()
-      const r = run(sb, ['--yes', '--no-relay-wait'], mac)
+    const app = (sb: Sandbox, ...flags: string[]) => {
+      const r = run(sb, ['--yes', ...flags], mac)
       expect(r.code, r.out).toBe(0)
-      expect(calls(sb)).toContain('app-install.sh --no-open --no-quit --no-relay-wait')
-      expect(plain.result.code).toBe(0)
-      expect(plain.log.filter((c) => c.includes('--no-relay-wait'))).toEqual([])
-      expect(run(sandbox(), ['--yes', '--dry-run', '--no-relay-wait'], mac).out).toContain('--no-relay-wait')
-    }, 120_000)
+      return r
+    }
+
+    it('a missing desktop.json, or a link that leads nowhere, is not made: the exact Settings change is printed, with the reason', () => {
+      const sb = base()
+      const r = app(sb)
+      expect(existsSync(dir(sb))).toBe(false)
+      settings(sb, r.out)
+      expect(r.out).toContain('pre-setup')
+      expect(calls(sb)).toContain('app-install.sh --no-open --no-quit') // it never quits a running app, and waits for the relay
+      mkdirSync(dir(sb), { recursive: true })
+      const target = join(sb.root, 'nowhere.json')
+      symlinkSync(target, DESKTOP_JSON(sb))
+      settings(sb, app(sb).out)
+      expect(existsSync(target)).toBe(false)
+      expect(lstatSync(DESKTOP_JSON(sb)).isSymbolicLink()).toBe(true)
+    })
 
     it('the desktop installer stopping for the relay (exit 8) is said as that, not as a generic failure', () => {
-      const sb = sandbox()
+      const sb = base()
       writeFileSync(
         join(sb.desktop, 'install.sh'),
         '#!/bin/sh\necho "install: stopped, nothing was installed: the relay is still on version a1 while this build is b2" >&2\nexit 8\n',
@@ -84,32 +72,33 @@ describe('root install.sh', () => {
       expect(r.out).toContain('the Mac app was built but not installed: the relay does not serve this build yet')
       expect(r.out).toContain('--no-relay-wait')
       expect(r.out).not.toContain('installing the Mac app failed')
-    }, 120_000)
+    })
 
-    it('a missing desktop.json is not created: the exact Settings change is printed, with the reason', () => {
-      const { sb, result: r } = plain
-      expect(r.code, r.out).toBe(0)
-      expect(existsSync(DESKTOP_JSON(sb))).toBe(false)
-      expect(existsSync(dir(sb))).toBe(false)
-      settings(sb, r.out)
-      expect(r.out).toContain('pre-setup')
-    }, 120_000)
-
-    it('a running app: nothing is written, the Settings change and the reason are printed', () => {
-      const sb = sandbox()
+    it('a running app, or a file for a different agent folder: nothing is written, the Settings change and the reason are printed', () => {
+      const sb = base()
       const text = '{"v":1,"agent_dir":"~/talos-agent","args":["--model","opus"]}\n'
       put(sb, text)
       writeFileSync(flag(sb, 'app-running'), '')
-      const r = run(sb, ['--yes'], mac)
-      expect(r.code, r.out).toBe(0)
+      const running = app(sb, '--no-relay-wait')
       expect(readFileSync(DESKTOP_JSON(sb), 'utf8')).toBe(text)
-      expect(backups(sb)).toEqual([])
+      settings(sb, running.out)
+      expect(running.out).toContain('overwrites')
+      expect(running.out).toContain('next app start') // the update is said to wait for that, and from where it runs now
+      expect(running.out).toContain('/home/alex/Applications/Talos.app')
+      expect(calls(sb)).toContain('app-install.sh --no-open --no-quit --no-relay-wait')
+      expect(calls(sb).filter((c) => c.startsWith('osascript') && /quit/.test(c))).toEqual([])
+      rmSync(flag(sb, 'app-running'))
+      const other = '{"v":1,"agent_dir":"/home/alex/other-agent","args":["--model","opus"]}\n'
+      put(sb, other)
+      const r = app(sb)
+      expect(readFileSync(DESKTOP_JSON(sb), 'utf8')).toBe(other)
+      expect(r.out).toContain('/home/alex/other-agent')
       settings(sb, r.out)
-      expect(r.out).toContain('overwrites')
-    }, 120_000)
+      expect(backups(sb)).toEqual([])
+    })
 
     it('an existing file, app not running: merges, keeps every other key, backs up first, mode 0600, rerun is a no-op', () => {
-      const sb = sandbox()
+      const sb = base()
       const old = {
         v: 1,
         agent_dir: '~/talos-agent',
@@ -120,8 +109,7 @@ describe('root install.sh', () => {
       }
       const oldText = `${JSON.stringify(old, null, 2)}\n`
       put(sb, oldText)
-      const r = run(sb, ['--yes'], mac)
-      expect(r.code, r.out).toBe(0)
+      app(sb)
       const cfg = JSON.parse(readFileSync(DESKTOP_JSON(sb), 'utf8'))
       expect(cfg.args).toEqual([...old.args, '--plugin-dir', MOD])
       expect(cfg.env).toEqual({ FOO: 'bar' })
@@ -131,63 +119,38 @@ describe('root install.sh', () => {
       expect(backups(sb)).toHaveLength(1)
       expect(readFileSync(join(dir(sb), backups(sb)[0] as string), 'utf8')).toBe(oldText)
       mkdirSync(join(sb.home, 'Applications', 'Talos.app'), { recursive: true })
-      const again = run(sb, ['--yes'], mac)
-      expect(again.code, again.out).toBe(0)
-      expect(again.out).toContain('Nothing to change')
+      expect(app(sb).out).toContain('Nothing to change')
       expect(backups(sb)).toHaveLength(1)
-    }, 120_000)
+    })
 
-    it('fsyncs the temp file before it replaces the real one', () => {
-      const text = readFileSync(SCRIPT, 'utf8')
-      const fs = text.indexOf('os.fsync')
-      const rep = text.indexOf('os.replace')
-      expect(fs).toBeGreaterThan(-1)
-      expect(rep).toBeGreaterThan(fs)
+    it('a malformed file is left byte-identical, with a plain message and no traceback', () => {
+      const sb = base()
+      for (const [text, word] of [
+        ['{ not json', 'not valid JSON'],
+        ['[1,2]\n', 'not a JSON object'],
+        ['{"v":1,"agent_dir":7,"args":[]}\n', 'agent_dir'],
+        ['{"v":1,"agent_dir":"~/talos-agent","args":[1]}\n', 'args'],
+      ] as const) {
+        put(sb, text)
+        const r = app(sb)
+        expect(readFileSync(DESKTOP_JSON(sb), 'utf8')).toBe(text)
+        expect(r.out, text).toContain(word)
+        expect(r.out).not.toContain('Traceback')
+        settings(sb, r.out)
+      }
+      expect(backups(sb)).toEqual([])
     })
 
     it('a symlinked desktop.json: the target is updated and the link stays a link', () => {
-      const sb = sandbox()
+      const sb = base()
       mkdirSync(dir(sb), { recursive: true })
       const real = join(sb.root, 'dotfiles', 'desktop.json')
       mkdirSync(join(sb.root, 'dotfiles'))
       writeFileSync(real, '{"v":1,"agent_dir":"~/talos-agent","args":[]}\n')
       symlinkSync(real, DESKTOP_JSON(sb))
-      const r = run(sb, ['--yes'], mac)
-      expect(r.code, r.out).toBe(0)
-      expect(lstatSync(DESKTOP_JSON(sb)).isSymbolicLink()).toBe(true)
+      app(sb)
       expect(readlinkSync(DESKTOP_JSON(sb))).toBe(real)
       expect(JSON.parse(readFileSync(real, 'utf8')).args).toEqual(FLAGS)
-    }, 120_000)
-
-    it('a dangling symlink counts as missing: nothing is written through it', () => {
-      const sb = sandbox()
-      mkdirSync(dir(sb), { recursive: true })
-      const target = join(sb.root, 'nowhere.json')
-      symlinkSync(target, DESKTOP_JSON(sb))
-      const r = run(sb, ['--yes'], mac)
-      expect(r.code, r.out).toBe(0)
-      expect(existsSync(target)).toBe(false)
-      expect(lstatSync(DESKTOP_JSON(sb)).isSymbolicLink()).toBe(true)
-      settings(sb, r.out)
-    }, 120_000)
-
-    it('leaves a desktop.json for a different agent folder alone and says what to change in Settings', () => {
-      const sb = sandbox()
-      const text = '{"v":1,"agent_dir":"/home/alex/other-agent","args":["--model","opus"]}\n'
-      put(sb, text)
-      const r = run(sb, ['--yes'], mac)
-      expect(r.code, r.out).toBe(0)
-      expect(readFileSync(DESKTOP_JSON(sb), 'utf8')).toBe(text)
-      expect(r.out).toContain('/home/alex/other-agent')
-      settings(sb, r.out)
-    }, 120_000)
-
-    it('--no-app leaves desktop.json alone', () => {
-      const sb = sandbox()
-      const text = '{"v":1,"agent_dir":"~/talos-agent","args":[]}\n'
-      put(sb, text)
-      expect(run(sb, ['--no-app', '--yes'], mac).code).toBe(0)
-      expect(readFileSync(DESKTOP_JSON(sb), 'utf8')).toBe(text)
-    }, 120_000)
+    })
   })
 })

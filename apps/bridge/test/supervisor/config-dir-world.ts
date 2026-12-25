@@ -25,7 +25,7 @@ afterEach(() => {
 })
 
 export const ID = '11111111-2222-3333-4444-555555555555'
-export const X = '/home/alex/Dante/.claude'
+export const X = '/nohome/alex/Dante/.claude'
 export const flush = () => new Promise<void>((resolve) => setImmediate(resolve))
 
 export function world(

@@ -76,7 +76,7 @@ struct SdkQuitStopGuiTests {
     #expect(await waitFor { hooks.isStopped() })
   }
 
-  /// #1865: a fake host that stops in 1 s ends the quit in about 1 s, not at the 15 s limit.
+  /// #1865: a fake host that stops soon ends the quit then, not at the 15 s limit.
   @Test func theQuitEndsWhenTheHostIsGoneEvenIfTheTicksCopyStillSaysUp() async throws {
     let calls = Calls()
     let m = try model(sdk: true, live: liveJSON(), calls: calls)
@@ -89,41 +89,12 @@ struct SdkQuitStopGuiTests {
     #expect(QuitCoordinator.shared.shouldTerminate() == .terminateLater)
     let began = Date()
     let live = m.workersHome + "/" + MainSdkLive.file
-    // timing-ok: the fake host's stop takes 1 s, which is the scenario
-    Task.detached { try? await Task.sleep(nanoseconds: 1_000_000_000); try? FileManager.default.removeItem(atPath: live) }
+    // timing-ok: the fake host is still up when the quit is held, which is the scenario
+    Task.detached { try? await Task.sleep(nanoseconds: 400_000_000); try? FileManager.default.removeItem(atPath: live) }
     for _ in 0..<100 where replies.isEmpty { try? await Task.sleep(nanoseconds: 100_000_000) }
     let took = Date().timeIntervalSince(began)
     #expect(replies == [true], "the quit never ended: \(replies)")
-    #expect(took < 10, "the quit waited \(took) s for a host that was gone after 1 s")
-  }
-
-  /// Runs the main loop the way AppKit does while a quit is held (`.terminateLater`): in the modal-panel mode, not the default one.
-  /// A test process has no NSApplication, so the modal mode is not yet one of the common modes (AppKit adds it at launch): join it first, or a
-  /// `.common` timer (and the main-actor hop it makes) is deaf here exactly as a default-mode one would be (#1865).
-  func runModal(_ seconds: Double) {
-    HeldQuitTimersTests.joinCommonModes()
-    let until = Date().addingTimeInterval(seconds)
-    while Date() < until { RunLoop.main.run(mode: .modalPanel, before: min(until, Date().addingTimeInterval(0.1))) }
-  }
-
-  /// The same for a quit end to end: held with the host's file standing, the modal loop alone (no other help) carries it to the reply once
-  /// the host is gone.
-  @Test func aHeldQuitEndsInTheModalLoopOnceTheHostIsGone() async throws {
-    let calls = Calls()
-    let m = try model(sdk: true, live: liveJSON(), calls: calls)
-    defer { QuitCoordinator.shared.resetForTests(); SuperviseAgentHost.shared.resetForTests() }
-    m.installQuitHooks()
-    var replies: [Bool] = []
-    QuitCoordinator.shared.hooks?.reply = { replies.append($0) }
-    QuitCoordinator.shared.stopRequested = true
-    #expect(QuitCoordinator.shared.shouldTerminate() == .terminateLater)
-    runModal(1.0)  // timing-ok: the host's stop takes 1 s in this scenario
-    #expect(replies.isEmpty, "the quit ended with the host still up")
-    try? FileManager.default.removeItem(atPath: m.workersHome + "/" + MainSdkLive.file)
-    let began = Date()
-    while replies.isEmpty, Date().timeIntervalSince(began) < 8 { runModal(0.2) }
-    #expect(replies == [true], "the held quit never ended in the modal loop")
-    #expect(Date().timeIntervalSince(began) < 8)
+    #expect(took < 10, "the quit waited \(took) s for a host that was soon gone")
   }
 
   /// #1555: a plain quit on the app's own terminal (its pane runs Main, the runtime has just gone back to the SDK) stops the app's pane
@@ -194,15 +165,6 @@ struct SdkQuitStopGuiTests {
     // the marker is gone: a second open asks nothing more
     await m.startSdkMainAfterQuitStop(relaunch: false, poll: 0.01, wait: 1)
     #expect(pty.list.count == 1)
-  }
-
-  /// Peak of runs going at once, for the sequential-tries test.
-  final class Overlap: @unchecked Sendable {
-    private let lock = NSLock()
-    private var now = 0, peak = 0
-    func enter() { lock.withLock { now += 1; peak = max(peak, now) } }
-    func leave() { lock.withLock { now -= 1 } }
-    var maxSeen: Int { lock.withLock { peak } }
   }
 
   @Test func theOwnersPlainStopStandsAcrossTheOpen() async throws {

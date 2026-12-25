@@ -42,11 +42,10 @@ import { onPluginAddRequest, resendPluginAdd } from './plugins/request.ts'
 import { onThreadSessionControl } from './router/controls.ts'
 import { isStopping } from './stopping.ts'
 import { LiveTransport } from './transport.ts'
-import { onUndoRequest, resendUndoRequest } from './undo/request.ts'
 
 const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/
 // Which frame types are consumable, owner-signed, read-only and so on is the protocol's FRAME_TABLE (frame-table.ts).
-// "Consumed" for a session or thread control, an agent recover, an undo and a plugin add is "its result was recorded"
+// "Consumed" for a session or thread control, an agent recover and a plugin add is "its result was recorded"
 // (docs/CLAUDE-CODE.md C2.5, docs/OPTION-C.md); session.spawn is not handled yet and is not in the set.
 const CONSUMABLE = FRAME_SETS.consumable
 const SCHEDULE_OWNER = FRAME_SETS.scheduleOwner
@@ -64,8 +63,6 @@ const OTHER_DURABLE = FRAME_SETS.deliveredOnly
  * "sent"), or answered a card tap or a notification tap with "done". Their refusal is only final once the relay has it.
  */
 const REFUSAL_MUST_ARRIVE = FRAME_SETS.mustHearNo
-/** "Undo to here" is asked for and answered at once (the relay holds it 5 minutes): a request held longer is refused. */
-const UNDO_REQUEST_MAX_AGE_MS = 10 * 60_000
 
 export const BACKLOG_AFTER_MS = 15 * 60_000
 /** Most frame types from a newer peer that one process announces; a peer can invent names without limit. */
@@ -154,7 +151,7 @@ export class Inbound {
     }
     return true
   }
-  /** Per-session lanes for frames that must wait behind an owner message's undo point (inbound-lanes.ts). */
+  /** Per-session lanes for frames that must wait behind an owner message still being handed over (inbound-lanes.ts). */
   readonly lanes = new KeyedChain()
   private collecting: false | 'empty' | 'replay' = false
   private collected: Item[] = []
@@ -302,7 +299,8 @@ export class Inbound {
       this.noteNewer(raw, newer)
     }
     if (SCHEDULE_OWNER.has(frame.type)) return this.onScheduleFrame({ raw, frame, receivedAt: ctx.clock.now() })
-    if (V2_READ.has(frame.type)) return this.onReadFrame({ raw, frame, receivedAt: ctx.clock.now() })
+    if (V2_READ.has(frame.type) || frame.type === 'thread.warm')
+      return this.onReadFrame({ raw, frame, receivedAt: ctx.clock.now() })
     if (frame.type === 'history.request') return this.onHistoryFrame({ raw, frame, receivedAt: ctx.clock.now() })
     if (frame.type === 'media.fetch') return this.onMediaFetchFrame({ raw, frame, receivedAt: ctx.clock.now() })
     if (frame.type === 'app.request') return this.onAppFrame({ raw, frame, receivedAt: ctx.clock.now() })
@@ -358,7 +356,6 @@ export class Inbound {
         if (frame.type === 'session.control' || frame.type === 'thread.session.control')
           ctx.session.resend(frame.control_id) // the stored result, not a second run
         if (frame.type === 'agent.recover') resendAgentRecover(ctx, frame.control_id)
-        if (frame.type === 'undo.request') resendUndoRequest(ctx, frame.control_id)
         if (frame.type === 'plugin.add.request') resendPluginAdd(ctx, frame.control_id)
         // not sent: no ack, so the relay replays it again
         if (
@@ -477,7 +474,7 @@ export class Inbound {
     // The relay's order is the order the agent is told in. Stale owner messages are folded into one backlog note, but only a run
     // of them that sit next to each other: a card decision or any other frame between two of them ends the run, so the note
     // never carries a message past a decision the owner made before it. A run waits on its sessions' lanes like any message, and
-    // the queue waits for it: up to the 5 s undo hold per backlog part, plus lane work still running from before. A replay with
+    // the queue waits for it: for lane work still running from before and for each backlog part. A replay with
     // a backlog only comes on a reconnect.
     let run: Item[] = []
     // Frames inside a run that do not split it (an integration event, a share, a second copy of a message): told after the run, in order
@@ -513,7 +510,7 @@ export class Inbound {
   /**
    * Whether this frame ends a run of backlog messages: the ones the agent must hear in the order the owner acted in. That is an
    * owner decision or control (FRAME_TABLE `signed: 'owner'` among the consumables: card.resolve, session.control,
-   * thread.session.control, agent.recover, undo.request, plugin.add.request, and a message that is not a second copy), a
+   * thread.session.control, agent.recover, plugin.add.request, and a message that is not a second copy), a
    * notification tap (native.act) and a settings or device frame (config.patch, device.*). Integration frames (hook.event,
    * hook.digest, share.item, problem.item, peer.message) and a second copy of a message (it only finds the first one
    * seen) do not.
@@ -533,46 +530,24 @@ export class Inbound {
     // the lane plan reads the card ledger: a row it cannot read is this frame's failure, not the rest of the replay's
     let plan: ReturnType<typeof lanePlan> | undefined
     let planned = false
-    // a second undo while one restores is answered ahead of the lane (below). The lookup can fail (a busy database): then it
-    // is no refusal, and the request goes the ordinary way
-    let refuse = false
     await this.guard(it, async () => {
       plan = lanePlan(this.ctx, it)
       planned = true
-      if (plan && plan !== 'barrier' && it.frame.type === 'undo.request') {
-        try {
-          refuse = this.ctx.undoCards?.undoRunningFor(it.frame.message_id) === true
-        } catch (e) {
-          this.ctx.log.warn('undo running check failed', { error: (e as Error).message })
-        }
-      }
     }, [it])
     if (!planned) return
     const acts = ownerActs(it)
     const lanes = plan && plan !== 'barrier' ? plan.keys : undefined // a barrier acts on every lane
     const job = async () => {
-      // looked at here, in its own turn on the lane: a message ahead of it on the lane may only now have begun to wait. A request that
-      // is only refused, ahead of its lane, acts on nothing
-      if (acts && plan && !it.refuseOnly) await this.releaseHeld(it, lanes)
+      // looked at here, in its own turn on the lane: a message ahead of it on the lane may only now have begun to wait
+      if (acts && plan) await this.releaseHeld(it, lanes)
       await this.guard(it, () => this.processOne(it), [it])
     }
     if (plan === 'barrier') {
       await this.lanes.idle()
       await job()
-    } else if (plan && refuse) {
-      // a second tap while a restore runs: it would sit on the thread's lane until that restore ended, and then ask for another.
-      // Answered now instead, but only a refusal is answered here: if the restore ended while the owner check ran, the handler
-      // hands the frame back and it takes its place on the lane, behind what is queued there
-      it.refuseOnly = true
-      await job()
-      if (it.requeued) {
-        it.refuseOnly = false
-        it.requeued = false
-        void this.lanes.run(plan.keys, job)
-      }
     } else if (plan) {
       const keys = plan.anyBusy ? [...new Set([...plan.keys, ...this.lanes.busyKeys()])] : plan.keys
-      // messages that wait are handed over on the lane, so their undo points do not hold up the other sessions
+      // messages that wait are handed over on the lane, so they do not hold up the other sessions
       const behind = keys.some((k) => this.lanes.busy(k)) || (acts && this.heldFor(it, lanes).length > 0)
       if (plan.always || behind) void this.lanes.run(keys, job)
       else await job()
@@ -767,10 +742,9 @@ export class Inbound {
       case 'session.control':
       case 'thread.session.control':
       case 'agent.recover':
-      case 'undo.request':
       case 'plugin.add.request':
       case 'config.patch': {
-        const verify = () => this.verifyOwner(it, f.type === 'undo.request' ? UNDO_REQUEST_MAX_AGE_MS : MAX_AGE_MS)
+        const verify = () => this.verifyOwner(it, MAX_AGE_MS)
         let owner = it.owner ?? (await verify())
         // the device may have been paired or revoked since that verdict: judged again, by the same whole check
         while (!owner.ok && owner.reason === 'device_not_pinned' && this.pairingChanged(owner.deviceId))
@@ -780,19 +754,6 @@ export class Inbound {
         if (f.type === 'message') it.owner = owner
         if (f.type === 'thread.session.control') return onThreadSessionControl(this.ctx, f, () => this.done(it))
         if (f.type === 'agent.recover') return onAgentRecover(this.ctx, f, it.raw, it.receivedAt, () => this.done(it))
-        if (f.type === 'undo.request')
-          return onUndoRequest(
-            this.ctx,
-            f,
-            () => this.done(it),
-            it.refuseOnly
-              ? {
-                  requeue: () => {
-                    it.requeued = true
-                  },
-                }
-              : undefined,
-          )
         if (f.type === 'plugin.add.request') return onPluginAddRequest(this.ctx, f, () => this.done(it))
         if (f.type === 'message') return this.onMessage(it, f)
         if (f.type === 'card.resolve') return this.onCardResolve(it, f)

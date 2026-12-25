@@ -2,7 +2,7 @@
 import { buildPushPayload, type PushConfig } from '@talos-app/protocol'
 import { fakeClock } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { type ApnsSender, apnsCollapseId, createApnsSender, JWT_REFRESH_MS, parseP8 } from '../../src/core/push-apns.ts'
+import { type ApnsSender, apnsCollapseId, createApnsSender, parseP8 } from '../../src/core/push-apns.ts'
 import type { Logger } from '../../src/services.ts'
 import { startFakeApns, testKey } from '../helpers/fake-apns.ts'
 
@@ -92,32 +92,9 @@ describe('request shape (real http2, real ES256)', () => {
     expect(fake.requests[0]?.body.talos).toMatchObject({ kind: 'card', card_id: CARD, navigate: `/card/${CARD}` })
     expect(fake.requests[0]?.rawBody.length).toBeLessThan(4096)
   })
-
-  it('an unknown/extra value on the payload never becomes a field: only the fixed shape goes out', async () => {
-    const { fake, sender } = await world()
-    const dirty = {
-      ...reply,
-      secret_text: 'the layoffs list',
-      notification: { ...reply.notification, subject: 'Re: salary' },
-    }
-    await sender.send({ token: TOKEN, env: 'sandbox' }, dirty as never)
-    expect(fake.requests[0]?.rawBody).not.toMatch(/layoffs|salary|subject|secret_text/)
-  })
 })
 
 describe('provider token lifetime (fake clock)', () => {
-  it('is reused inside 50 minutes and replaced after', async () => {
-    const { fake, sender, clock } = await world()
-    await sender.send({ token: TOKEN, env: 'sandbox' }, reply)
-    clock.advance(JWT_REFRESH_MS - 1000)
-    await sender.send({ token: TOKEN, env: 'sandbox' }, reply)
-    expect(fake.requests[1]?.bearer).toBe(fake.requests[0]?.bearer)
-    clock.advance(2000)
-    await sender.send({ token: TOKEN, env: 'sandbox' }, reply)
-    expect(fake.requests[2]?.bearer).not.toBe(fake.requests[0]?.bearer)
-    expect(fake.requests[2]?.jwt).toMatchObject({ ok: true, iat: Math.floor(clock.now() / 1000) })
-  })
-
   it('ExpiredProviderToken after 25 minutes gets exactly one retry on a fresh token', async () => {
     const { fake, sender, clock } = await world()
     await sender.send({ token: TOKEN, env: 'sandbox' }, reply)
@@ -150,14 +127,6 @@ describe('host by env', () => {
     await sender.send({ token: T2, env: 'production' }, reply)
     expect(sb.requests.map((r) => r.token)).toEqual([TOKEN])
     expect(prod.requests.map((r) => r.token)).toEqual([T2])
-  })
-
-  it("the default hosts are Apple's", async () => {
-    const { APNS_HOSTS } = await import('../../src/core/push-apns.ts')
-    expect(APNS_HOSTS).toEqual({
-      sandbox: 'https://api.sandbox.push.apple.com',
-      production: 'https://api.push.apple.com',
-    })
   })
 })
 

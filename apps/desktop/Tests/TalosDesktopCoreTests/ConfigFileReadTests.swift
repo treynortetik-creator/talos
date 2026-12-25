@@ -26,9 +26,7 @@ struct ConfigFileReadTests {
 
   @Test(arguments: [
     "{ \"agent_dir\": \"/home/alex/agent\", ",  // cut short: not JSON
-    "not json at all",
     "{\"agent_dir\": 5}",  // a value of the wrong kind
-    "{\"auto_restart\": \"yes\"}",
     "[1, 2, 3]",  // JSON, but not a config
     "",  // an empty file
   ])

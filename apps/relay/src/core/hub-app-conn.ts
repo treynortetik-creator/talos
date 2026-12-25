@@ -14,6 +14,7 @@ import {
   REPLY_PARTIAL_FEATURE,
   SECRET_CARD_FEATURE,
   SESSION_THREAD_COMMANDS_FEATURE,
+  THREAD_SLEEP_FEATURE,
   WIDE_FEATURES_FEATURE,
   WS_CLOSE,
 } from '@talos-app/protocol'
@@ -97,6 +98,7 @@ export const appConnFrames = {
       helloSeq: 0,
       wideFeatures: false,
       quietLines: false,
+      threadSleep: false,
       cardCode: false,
       threadCommands: false,
       replyPartial: false,
@@ -238,6 +240,7 @@ export const appConnFrames = {
     a.limited = !sessionPinned(a.session)
     a.wideFeatures = frame.client.features?.includes(WIDE_FEATURES_FEATURE) === true
     a.quietLines = frame.client.features?.includes(QUIET_LINES_FEATURE) === true
+    a.threadSleep = frame.client.features?.includes(THREAD_SLEEP_FEATURE) === true
     a.cardCode = frame.client.features?.includes(CARD_CODE_FEATURE) === true
     a.threadCommands = frame.client.features?.includes(SESSION_THREAD_COMMANDS_FEATURE) === true
     a.replyPartial = frame.client.features?.includes(REPLY_PARTIAL_FEATURE) === true

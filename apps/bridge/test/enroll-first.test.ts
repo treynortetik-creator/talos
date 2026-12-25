@@ -75,7 +75,7 @@ const greetings = () =>
 
 describe('the greeting after a pin', () => {
   test('the first device on a fresh agent is greeted, and only that one', async () => {
-    h = await startHarness({ pinApp: false, bridge: { undo: { agentDir: freshInstall() } } })
+    h = await startHarness({ pinApp: false, bridge: { agentDir: freshInstall() } })
     const one = await pinOne()
     expect(one.ok).toBe(true)
     expect(one.first).toBeUndefined() // an older app would start the interview on it
@@ -92,7 +92,7 @@ describe('the greeting after a pin', () => {
       const app = join(process.env.HOME, 'Library/Application Support/app.talos.desktop')
       mkdirSync(app, { recursive: true })
       writeFileSync(join(app, 'setup-in-progress'), '')
-      h = await startHarness({ pinApp: false, bridge: { undo: { agentDir: freshInstall() } } })
+      h = await startHarness({ pinApp: false, bridge: { agentDir: freshInstall() } })
       expect((await pinOne('this Mac')).ok).toBe(true)
       expect(greetings()).toBe(0)
       writeFileSync(join(app, 'setup-dismissed'), '')
@@ -110,13 +110,13 @@ describe('the greeting after a pin', () => {
     const dir = agentFolder({
       'CLAUDE.md': '# My agent\n\nYou are Ada, my research partner.\n', // tuned, and no onboarding.json (an older kit)
     })
-    h = await startHarness({ pinApp: false, bridge: { undo: { agentDir: dir } } })
+    h = await startHarness({ pinApp: false, bridge: { agentDir: dir } })
     expect((await pinOne()).ok).toBe(true)
     expect(greetings()).toBe(0)
   })
 
   test("after a revoke-all on the owner's agent: the revoked devices still count, no second greeting", async () => {
-    h = await startHarness({ pinApp: false, bridge: { undo: { agentDir: freshInstall() } } })
+    h = await startHarness({ pinApp: false, bridge: { agentDir: freshInstall() } })
     const one = await pinOne()
     h.bridge.ctx.devices.revoke(one.device_id, new Date().toISOString())
     expect(h.bridge.ctx.devices.list().every((d) => d.revoked_at)).toBe(true)

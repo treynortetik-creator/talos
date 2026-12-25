@@ -1,4 +1,4 @@
-// A real Chronos install in a temp HOME (third_party/chronos at v0.5.0), reachable through a wrapper script the bridge
+// A real Chronos install in a temp HOME (apps/chronos, the one that ships), reachable through a wrapper script the bridge
 // can use as TALOS_APP_CHRONOS_BIN. No bridge imports here: the vitest contract suites (Node) use it too.
 import { spawnSync } from 'node:child_process'
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -9,14 +9,14 @@ import type { ChronosDraftT } from '@talos-app/protocol'
 import { testTempDir } from '../temp-dirs.ts'
 
 /**
- * One bytecode cache for every box in this run, outside the vendored copy. PYTHONDONTWRITEBYTECODE recompiled Chronos on
+ * One bytecode cache for every box in this run, outside the Chronos folder. PYTHONDONTWRITEBYTECODE recompiled Chronos on
  * every call (~155 ms against ~43 ms), and a schedules test makes dozens of them. tmpdir() is per user on a Mac; on a CI box
  * there is one account.
  */
 const PYCACHE = join(tmpdir(), `talos-chronos-pycache-${process.getuid?.() ?? 'u'}`)
 
 export const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..')
-export const CHRONOS_SRC = join(REPO, 'third_party', 'chronos')
+export const CHRONOS_SRC = join(REPO, 'apps', 'chronos')
 export const TZ = 'America/New_York'
 
 /** 2026-10-05 is a Monday; 11:00Z = 07:00 EDT. */
@@ -64,7 +64,7 @@ export class ChronosBox {
     return join(this.home, '.config', 'chronos', 'config.json')
   }
 
-  /** `src` is a Chronos checkout; the vendored tag unless a test brings a newer one (times-real.test.ts). */
+  /** `src` is a Chronos checkout; the shipped one unless a test brings its own. */
   constructor(
     now: string,
     readonly tz = TZ,

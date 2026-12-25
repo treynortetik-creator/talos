@@ -2,23 +2,17 @@
 import { describe, expect, it } from 'vitest'
 import defaultConfig from '../../../examples/config.default.json' with { type: 'json' }
 import {
-  AGENT_RULES,
-  AGENT_SETTING_PATHS,
   AgentConfig,
   ALWAYS_ALLOW_2_FEATURE,
   ALWAYS_ALLOW_FEATURE,
-  ALWAYS_KINDS,
+  AlwaysAllowList,
   alwaysKindOffered,
   CLI_FIELD_KEY,
-  CONFIG_TRUST_KEYS,
   cardOffersAlways,
   configChangesOfferAlways,
-  isAlwaysKind,
   isConfigNeverPass,
   isConfigTrustPath,
   SEND_KINDS,
-  THREAD_FIELD_RULES,
-  THREAD_FIELDS,
 } from '../src/index.ts'
 
 const card = (over: Record<string, unknown> = {}) => ({ kind: 'generic', risk: 'low', fields: [], ...over })
@@ -28,24 +22,12 @@ const cfg = (...changes: Array<[string, unknown, unknown]>) =>
     payload: { v: 1, base_rev: 1, reason: 'why', changes: changes.map(([path, o, n]) => ({ path, old: o, new: n })) },
   })
 
-describe('the grantable kinds', () => {
-  it('are the send kinds, generic, schedule, undo and config, and never a question or a permission card', () => {
-    expect([...ALWAYS_KINDS]).toEqual([...SEND_KINDS, 'generic', 'schedule', 'undo', 'config'])
-    for (const k of ['decision', 'dialog', 'permission', 'app_action', 'nonsense']) expect(isAlwaysKind(k)).toBe(false)
-  })
+it('a grant left from the removed Undo is dropped and the other grants stay', () => {
+  const kept = { kind: 'email', destination: null }
+  expect(AlwaysAllowList.parse([{ kind: 'undo', destination: null }, kept])).toEqual([kept])
 })
 
 describe('CONFIG_TRUST_KEYS', () => {
-  it('names exactly the settings that widen what Talos does without asking', () => {
-    expect([...CONFIG_TRUST_KEYS]).toEqual([
-      'always_allow',
-      'always_allow_tools',
-      'settings_lock',
-      'dev.thread_fence',
-      'slack_auto_reply',
-      'threads',
-    ])
-  })
   it.each([
     ['always_allow', true],
     ['settings_lock', true],
@@ -62,9 +44,7 @@ describe('CONFIG_TRUST_KEYS', () => {
 })
 
 describe('which cards offer Always allow', () => {
-  it.each([...SEND_KINDS, 'generic', 'undo'])('a %s card does', (kind) =>
-    expect(cardOffersAlways(card({ kind }))).toBe(true),
-  )
+  it.each([...SEND_KINDS, 'generic'])('a %s card does', (kind) => expect(cardOffersAlways(card({ kind }))).toBe(true))
   it.each(['decision', 'dialog', 'permission', 'app_action'])('a %s card does not', (kind) =>
     expect(cardOffersAlways(card({ kind }))).toBe(false),
   )
@@ -74,12 +54,6 @@ describe('which cards offer Always allow', () => {
   it.each(['permission_mode', 'update_resend', 'screen_allow', 'peer_address'])('a %s card does not', (k) =>
     expect(cardOffersAlways(card({ kind: 'config', payload: { [k]: { x: 1 } } }))).toBe(false),
   )
-  it('a rule-ask card does only with a send kind', () => {
-    expect(cardOffersAlways(card({ kind: 'deploy', payload: { action_rule: { rule: 'r', kind: 'deploy' } } }))).toBe(
-      true,
-    )
-    expect(cardOffersAlways(card({ payload: { action_rule: { rule: 'r', kind: null } } }))).toBe(false)
-  })
   it('an ordinary settings card does', () => {
     expect(cardOffersAlways(cfg(['agent.name', 'Talos', 'Hal']))).toBe(true)
     expect(cardOffersAlways(cfg(['dev.note_lookup', true, false]))).toBe(true) // off only
@@ -103,22 +77,6 @@ describe('which cards offer Always allow', () => {
 
 describe('rows that can be made high by their value (alsoHigh)', () => {
   const config = AgentConfig.parse(defaultConfig)
-  // every row with an alsoHigh, on both sides: the app (no config) refuses any change to it; the bridge judges the value
-  const rows = [
-    ...AGENT_SETTING_PATHS.filter((p) => AGENT_RULES[p].alsoHigh).map((p) => ({
-      path: p,
-      also: AGENT_RULES[p].alsoHigh,
-    })),
-    ...THREAD_FIELDS.filter((f) => THREAD_FIELD_RULES[f].alsoHigh).map((f) => ({
-      path: `threads.trip.${f}`,
-      also: THREAD_FIELD_RULES[f].alsoHigh,
-    })),
-  ]
-  it.each(rows.map((r) => [r.path, r] as const))('%s: the app refuses any change', (path) => {
-    for (const v of [null, 'off', { start: '22:00', end: '07:00' }, 'all'])
-      expect(cardOffersAlways(cfg([path, 'x', v]))).toBe(false)
-    expect(configChangesOfferAlways([{ path, old: null, new: null }])).toBe(false)
-  })
   it('quiet_window: the bridge refuses a set, and a set is not a turn off', () => {
     const set = [{ path: 'quiet_window', old: null, new: { start: '22:00', end: '07:00' } }]
     expect(configChangesOfferAlways(set, config)).toBe(false)
@@ -164,7 +122,7 @@ describe('always-allow/2 (version skew)', () => {
       expect(alwaysKindOffered(v1, k)).toBe(true)
       expect(alwaysKindOffered([], k)).toBe(false)
     }
-    for (const k of ['generic', 'schedule', 'undo', 'config']) {
+    for (const k of ['generic', 'schedule', 'config']) {
       expect(alwaysKindOffered(v1, k)).toBe(false)
       expect(alwaysKindOffered(v2, k)).toBe(true)
     }

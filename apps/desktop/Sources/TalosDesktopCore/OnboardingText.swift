@@ -46,7 +46,7 @@ public enum OnboardingText {
     "Claude Code is signed out, so a session is waiting. Sign in below: open the link, then paste the code it gives you."
 
   // First start
-  public static let firstStartTitle = "Start your agent"
+  public static let firstStartTitle = "Start Talos"
   public static let firstStartIdle = "Not started. Finish the steps above, then choose \(MacWords.startMyAgent) in the menu bar item."
   public static let firstStartWarning = "Claude is asking about the development channel. Answer in the Talos popup."
   public static let firstStartWaiting = "Waiting for the Talos bridge to come up\u{2026}"

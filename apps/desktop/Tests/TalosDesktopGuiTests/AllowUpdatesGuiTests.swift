@@ -175,18 +175,6 @@ struct AllowUpdatesGuiTests {
     #expect(c.pending == nil && !c.visible)
   }
 
-  // MARK: the update proceeds
-
-  @Test func afterAcceptanceTheUpdaterHasAClone() throws {
-    let w = try World()
-    defer { w.remove() }
-    let keychain = MemoryCloneAcceptance()
-    #expect(AgentFolderSetup.updaterCheckout(stamped: nil, record: w.rec, accepted: keychain.accepted(), unsafe: []) == nil)
-    #expect(keychain.accept(w.clone))
-    #expect(AgentFolderSetup.updaterCheckout(stamped: nil, record: w.rec, accepted: keychain.accepted(), unsafe: []) == w.clone)
-    #expect(unaccepted(w, keychain) == nil, "nothing is asked any more")
-  }
-
   // MARK: a visible prompt never changes its clone
 
   @Test func aSwapWhileShownDismissesTheOldPanelRefusesItsClickAndTheNewPanelIgnoresAnImmediateClick() throws {
@@ -247,7 +235,6 @@ struct AllowUpdatesGuiTests {
     #expect(AllowUpdatesLook.make(record: rec, read: .accepted(w.clone), unsafe: []) == .nothing)
     #expect(AllowUpdatesLook.make(record: rec, read: .unreadable(-25308), unsafe: []) == .keychainUnreadable(-25308), "not asked")
     #expect(AllowUpdatesLook.make(record: nil, read: .unreadable(-25308), unsafe: []) == .nothing)
-    #expect(AllowUpdatesCopy.keychainUnreadable(-25308).contains("-25308") && AllowUpdatesCopy.keychainUnreadable(-25308).contains("Keychain"))
   }
 
   // MARK: the update window's button settles too

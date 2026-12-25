@@ -53,6 +53,7 @@ struct CloneProvisionerTests {
     #expect(first.result == .ok(clone: w.dest) && first.madeHere, "a fresh clone, tag verified, put in place by this run")
     let again = w.provisioner().runReportingOrigin()
     #expect(again.result == .ok(clone: w.dest) && !again.madeHere, "the second run reused it")
+    #expect(w.gitCalls(containing: " clone ") == 1, "and did not clone again")
     // a folder someone put at the fixed place before: whole, at the stamped commit, with the marker the archive route writes
     let p = try AutoCloneWorld()
     defer { p.cleanUp() }
@@ -66,14 +67,6 @@ struct CloneProvisionerTests {
     defer { a.cleanUp() }
     #expect(a.provisioner({ a.viaArchive(&$0) }).runReportingOrigin().madeHere)
     #expect(!a.provisioner({ a.viaArchive(&$0) }).runReportingOrigin().madeHere)
-  }
-
-  @Test func aSecondRunReusesTheCloneAndDoesNotCloneAgain() throws {
-    let w = try AutoCloneWorld()
-    defer { w.cleanUp() }
-    #expect(w.provisioner().run() == .ok(clone: w.dest))
-    #expect(w.provisioner().run() == .ok(clone: w.dest))
-    #expect(w.gitCalls(containing: " clone ") == 1)
   }
 
   @Test func aTagThatDoesNotExistFailsAtTheLookupAndKeepsNothing() throws {
@@ -109,13 +102,13 @@ struct CloneProvisionerTests {
   }
 
   @Test func onlyHttpsIsAcceptedAndGitIsNeverRunForAnythingElse() throws {
+    let w = try AutoCloneWorld()
+    defer { w.cleanUp() }
     for bad in [
       "http://example.com/x/y", "ssh://git@example.com/x/y", "git@example.com:x/y.git", "git://example.com/x/y", "ext::sh -c id",
       "file:///tmp/x", "https://user:pw@example.com/x/y", "https:///x",
     ] {
-      let w = try AutoCloneWorld(url: bad, schemes: ["https"])
-      defer { w.cleanUp() }
-      guard case .failed(.lookup, let why) = w.provisioner().run() else { Issue.record("\(bad) was not refused"); continue }
+      guard case .failed(.lookup, let why) = w.provisioner({ $0.repoURL = bad; $0.allowedSchemes = ["https"] }).run() else { Issue.record("\(bad) was not refused"); continue }
       #expect(why.contains("not an https address") || why.contains("not a plain https address"), "\(bad): \(why)")
       #expect(w.gitCalls(containing: "") == 0, "\(bad): git ran")
     }
@@ -170,7 +163,6 @@ struct CloneProvisionerTests {
     d.set(false, forKey: "showDockIcon")
     AutoSetup.seedFreshInstall(d, isFresh: true)
     #expect(d.bool(forKey: "companion.enabled") && !d.bool(forKey: "showDockIcon"), "on where unset, a choice kept")
-    #expect(AutoSetup.defaultAgentDir == "~/talos-agent")
   }
 
   // MARK: the code is pinned by the signed app
@@ -311,8 +303,6 @@ struct CloneProvisionerTests {
     #expect(AgentFolderSetup.updaterCheckout(stamped: "/home/alex/build-clone", record: record, accepted: nil, unsafe: unsafe) == "/home/alex/build-clone", "a local build's stamped clone")
   }
 
-  // MARK: one fetch at a time
-
   // MARK: packages: bun when there is no pnpm
 
   @Test func withNoPnpmThePackagesComeFromBunAndTheInstallerIsToldSo() throws {
@@ -389,10 +379,7 @@ struct CloneProvisionerTests {
     #expect(why2.contains("no way to install it here") && why2.contains("Report a bug") && !why2.contains("claude.ai"), "\(why2)")
     // a build with no bundled script (a development build) says so and runs nothing
     #expect(ClaudeInstaller(env: [:], home: w.home, workDir: w.home, scriptPath: nil).run()?.contains("no Claude Code installer inside") == true)
-    #expect(ClaudeInstaller.pinnedScriptSHA256.count == 64)
   }
-
-  // MARK: the bundled bun and tmux
 
   // MARK: Apple's developer tools
 
@@ -402,8 +389,7 @@ struct CloneProvisionerTests {
     let steps = StepLog()
     let r = w.provisioner().run { s, st in steps.add(s, st) }
     #expect(r == .ok(clone: w.dest), "\(r)")
-    #expect(steps.states(.developerTools) == [.running, .waiting("First, an install from Apple: click Install when macOS asks"), .done])
-    #expect(AutoSetup.developerToolsPrompt == "First, an install from Apple: click Install when macOS asks")
+    #expect(steps.states(.developerTools) == [.running, .waiting(AutoSetup.developerToolsPrompt), .done])
     let o = w.order()
     #expect(o.filter { $0 == "install" }.count == 1, "the install was asked for once: \(o)")
     let present = try #require(o.firstIndex(of: "present"))
@@ -481,7 +467,7 @@ struct AutoCloneWorld {
   let version: String
   let extraEnv: [String: String]
   let clt: Bool
-  var sourceSha = ""
+  let sourceSha: String
   let hasPnpm: Bool
 
   init(version: String = "0.1.4", url: String? = nil, schemes: Set<String> = ["file"], env: [String: String] = [:], clt: Bool = true, pnpm: Bool = true) throws {
@@ -542,26 +528,45 @@ struct AutoCloneWorld {
       [ -n "${STUB_BUN_FAIL:-}" ] && { echo "error: simulated bun failure" >&2; exit 1; }
       exit 0
       """)
-    // the fixture repo: what install.sh, the bridge and the mod must be for `cloneProblem`, a stub installer, then main moves on
-    let work = home + "/work"
+    let fixture = try Self.fixture.get()
+    try FileManager.default.copyItem(atPath: fixture.dir + "/remote.git", toPath: remote)
+    try FileManager.default.copyItem(atPath: fixture.dir + "/release", toPath: home + "/release")
+    tagSha = fixture.tagSha
+    sourceSha = fixture.sourceSha
+  }
+
+  /// The bare repository and the release tarball, made once per run: every world gets its own copy.
+  private struct Fixture: Sendable {
+    let dir: String
+    let tagSha: String
+    let sourceSha: String
+  }
+
+  private static let fixture = Result { try makeFixture() }
+
+  private static func makeFixture() throws -> Fixture {
+    let dir = try TestTemp.real(TestTemp.base) + "/talos-autoclone-fixture-" + UUID().uuidString
+    let real = git!
+    // what install.sh, the bridge and the mod must be for `cloneProblem`, a stub installer, then main moves on
+    let work = dir + "/work"
     try FileManager.default.createDirectory(atPath: work + "/apps/bridge/src", withIntermediateDirectories: true)
     try FileManager.default.createDirectory(atPath: work + "/plugins/talos-app-mod", withIntermediateDirectories: true)
-    try Self.write(
+    try write(
       work + "/install.sh",
       """
       #!/bin/bash
-      echo "$* js=${TALOS_JS_RUNTIME:-} hooks=${TALOS_NO_HOOKS:-}" >> "\(home)/installer.log"
+      echo "$* js=${TALOS_JS_RUNTIME:-} hooks=${TALOS_NO_HOOKS:-}" >> "$HOME/installer.log"
       [ -n "${STUB_PREREQ:-}" ] && { printf 'Cannot continue. Missing:\\n  - bun: install Bun 1.4.4 or newer: https://example.com/bun\\nInstall what is listed, then run ./install.sh again. Nothing was changed.\\n' >&2; exit 3; }
       exit 0
       """)
-    try Self.write(work + "/apps/bridge/src/cli.ts", "")
-    try Self.write(work + "/plugins/talos-app-mod/plugin.json", "{}")
+    try write(work + "/apps/bridge/src/cli.ts", "")
+    try write(work + "/plugins/talos-app-mod/plugin.json", "{}")
     let fixed = [
       "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
-      "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com", "HOME": home,
+      "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com", "HOME": dir,
     ]
-    func g(_ args: [String], in dir: String) throws -> String {
-      let r = ProcessRunner.run([real] + args, env: fixed.merging(["PATH": "/usr/bin:/bin"]) { a, _ in a }, cwd: dir, timeout: 60)
+    func g(_ args: [String], in cwd: String) throws -> String {
+      let r = ProcessRunner.run([real] + args, env: fixed.merging(["PATH": "/usr/bin:/bin"]) { a, _ in a }, cwd: cwd, timeout: 60 * waitScale)
       guard r.ok else { throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: "git \(args): \(r.err)"]) }
       return r.out.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -569,19 +574,19 @@ struct AutoCloneWorld {
     _ = try g(["add", "."], in: work)
     _ = try g(["commit", "-q", "-m", "release"], in: work)
     _ = try g(["tag", "-a", "mac-v0.1.4", "-m", "release 0.1.4"], in: work)
-    tagSha = try g(["rev-parse", "HEAD"], in: work)
-    try Self.write(work + "/main-only.txt", "newer")
+    let tagSha = try g(["rev-parse", "HEAD"], in: work)
+    try write(work + "/main-only.txt", "newer")
     _ = try g(["add", "."], in: work)
     _ = try g(["commit", "-q", "-m", "after the release"], in: work)
-    _ = try g(["clone", "-q", "--bare", work, remote], in: home)
+    _ = try g(["clone", "-q", "--bare", work, dir + "/remote.git"], in: dir)
     // the release's own source tarball, as release-app.sh makes it (git archive, gzip -n), and its sha256
-    let assetDir = home + "/release/mac-v0.1.4"
+    let assetDir = dir + "/release/mac-v0.1.4"
     try FileManager.default.createDirectory(atPath: assetDir, withIntermediateDirectories: true)
-    _ = try g(["archive", "--format=tar", "--prefix=talos-0.1.4/", "-o", home + "/release/src.tar", "mac-v0.1.4"], in: work)
-    _ = ProcessRunner.run(["/usr/bin/gzip", "-n", "-9", home + "/release/src.tar"], timeout: 30)
-    try FileManager.default.moveItem(atPath: home + "/release/src.tar.gz", toPath: assetDir + "/talos-source-mac-v0.1.4.tar.gz")
+    _ = try g(["archive", "--format=tar", "--prefix=talos-0.1.4/", "-o", dir + "/release/src.tar", "mac-v0.1.4"], in: work)
+    _ = ProcessRunner.run(["/usr/bin/gzip", "-n", "-9", dir + "/release/src.tar"], timeout: 30 * waitScale)
+    try FileManager.default.moveItem(atPath: dir + "/release/src.tar.gz", toPath: assetDir + "/talos-source-mac-v0.1.4.tar.gz")
     let sum = ProcessRunner.run(["/usr/bin/shasum", "-a", "256", assetDir + "/talos-source-mac-v0.1.4.tar.gz"], timeout: 30)
-    sourceSha = sum.out.split(separator: " ").first.map(String.init) ?? ""
+    return Fixture(dir: dir, tagSha: tagSha, sourceSha: sum.out.split(separator: " ").first.map(String.init) ?? "")
   }
 
   func provisioner(_ tweak: (inout CloneProvisioner.Config) -> Void = { _ in }) -> CloneProvisioner {

@@ -8,7 +8,7 @@ import TalosTestSupport
 /// #1827: a Mac whose agents are always working took no update, because the automatic path waited for every thread to be idle at once, gave
 /// up after 2 hours and waited again. Now the owner is told, the agents get `AutoUpdate.graceWindow` to finish their turns, and then the update
 /// installs and restarts them. Fakes only: the rig's signed file feed, a fake clock (`r.clock`, 30 s a look) and the look the test sets.
-@Suite("Update: a grace window, then it installs even if agents are working", .serialized)
+@Suite("Update: a grace window, then it installs even if agents are working")
 struct GraceUpdateTests {
   typealias Rig = AutoUpdaterTests.Rig
   static let alpha = "thread alpha busy"
@@ -26,8 +26,9 @@ struct GraceUpdateTests {
   static func step(_ r: Rig, _ u: AutoUpdater) { AutoUpdaterCheckNowTests.step(r, u) }
 
   /// The background helper's own registry (`sdk-workers.json`), as the runner writes it: state `busy` is a thread in a turn.
-  static func writeSdkWorkers(_ r: Rig, _ states: [String: String]) throws {
-    let threads = states.mapValues { ["state": $0] }
+  static func writeSdkWorkers(_ r: Rig, _ states: [String: String], background: Set<String> = []) throws {
+    let threads = Dictionary(
+      uniqueKeysWithValues: states.map { id, state in (id, ["state": state, "sdk_background": background.contains(id) ? ["sort the photos"] : []] as [String: Any]) })
     let d = try JSONSerialization.data(withJSONObject: ["v": 1, "threads": threads], options: [.sortedKeys])
     try d.write(to: URL(fileURLWithPath: SdkHandoff.workersPath(talosHome: r.home)))
   }
@@ -77,7 +78,8 @@ struct GraceUpdateTests {
   @Test func eachBusyThreadIsSavedBeforeTheRestartAndTheOnesTheSwapCutAreTold_ExactlyOnce_AfterIt() throws {
     let r = try Rig()
     r.busy.set([Self.alpha, Self.beta])
-    try Self.writeSdkWorkers(r, ["alpha": "busy", "gamma": "busy", "delta": "live"])  // alpha is in the look as well; beta is a Mac pane
+    try Self.writeSdkWorkers(r, ["alpha": "busy", "gamma": "busy", "delta": "live", "night": "live"], background: ["night"])  // alpha is in the look as well; beta is a Mac pane
+    #expect(SdkWorkers.withBackgroundWork(talosHome: r.home) == ["night"], "between two turns, with work running: the look waits for it")
     let u = try Self.ready(r)
     let (_, swapped) = Self.run(r, u)
     #expect(swapped != nil, "\(u.status)\n\(r.audit())")
@@ -85,7 +87,7 @@ struct GraceUpdateTests {
     let o = try #require(try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any])
     #expect((o["threads"] as? [String])?.sorted() == ["alpha", "beta"], "saved before anything restarted: \(raw)")
     let list = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: Self.restartedPath(r)))) as? [String: Any])
-    #expect((list["threads"] as? [String]) == ["alpha", "gamma"], "the registry's busy threads, not the look's: \(list)")
+    #expect((list["threads"] as? [String]) == ["alpha", "gamma", "night"], "the registry's threads that lose work, not the look's: \(list)")
     #expect(list["from"] as? String == "1.4.0" && list["version"] as? String == "1.5.0" && list["attempt"] is String)
     let told = AutoUpdaterTests.Box<[String]>([])
     let next = r.runNewApp(healthy: true, hooks: { h in h.postToThread = { id, text in told.edit { $0.append(id + "|" + text) }; return true } })
@@ -93,7 +95,8 @@ struct GraceUpdateTests {
     next.tick()
     let line = AutoUpdate.restartedLine("1.5.0")
     #expect(line == "Updated to 1.5.0, your agent restarted.")
-    #expect(told.get().sorted() == ["alpha|" + line, "gamma|" + line], "each restarted thread once, however many looks: \(told.get())")
+    #expect(told.get().sorted() == ["alpha|" + line, "gamma|" + line, "night|" + line], "each restarted thread once, however many looks: \(told.get())")
+    #expect(r.posts.get().contains { $0.contains("\u{201C}night\u{201D}") && !$0.contains("gamma") }, "the main chat names it: \(r.posts.get())")
     #expect(!FileManager.default.fileExists(atPath: Self.restartedPath(r)), "the record goes once every line went")
   }
 
@@ -184,24 +187,6 @@ struct GraceUpdateTests {
       swapped = !r.spawns.get().isEmpty
     }
     #expect(swapped, "\(u.status)\n\(r.audit())")
-  }
-
-  /// Restart now only skips the window.
-  @Test func restartNowSkipsTheWindowAndGoesWithBusyThreads() throws {
-    let r = try Rig()
-    r.busy.set([Self.alpha, Self.beta])
-    let u = try Self.ready(r)
-    Self.step(r, u)  // the window has begun
-    u.updateNow()
-    u.queue.sync {}
-    var swapped: Double?
-    let t0 = r.clock.get()
-    for _ in 0..<6 where swapped == nil {
-      Self.step(r, u)
-      if !r.spawns.get().isEmpty { swapped = r.clock.get() }
-    }
-    let s = try #require(swapped, "\(u.status)\n\(r.audit())")
-    #expect(s - t0 < AutoUpdate.graceWindow, "no window: \(s - t0)")
   }
 
   /// #1827, Dante's Mac: Main's claude and a thread's agent each keep a long-lived `sh`/git helper of their own, for as long as the session

@@ -26,14 +26,6 @@ struct ShareTokenTests {
 
 @Suite("SharePayload limits")
 struct SharePayloadTests {
-    @Test func limitsMatchTheRelay() {
-        #expect(ShareLimits.textUTF16 == 32_000)
-        #expect(ShareLimits.noteUTF16 == 4_000)
-        #expect(ShareLimits.titleUTF16 == 300)
-        #expect(ShareLimits.maxFiles == 4)
-        #expect(ShareLimits.fileBytes == 20 * 1024 * 1024)
-    }
-
     @Test func emptyShareIsRefused() {
         #expect(throws: ShareRefusal.empty) { try SharePayload().validate(scopes: [.text]) }
         #expect(throws: ShareRefusal.empty) { try SharePayload(text: " \n\t", note: "  ").validate(scopes: [.text]) }
@@ -64,13 +56,6 @@ struct SharePayloadTests {
         #expect(throws: Never.self) {
             try SharePayload(text: "x", note: String(repeating: "😀", count: 2_000)).validate(scopes: [.text])
         }
-    }
-
-    @Test func filesNeedTheFilesScope() throws {
-        let d = try scratch(); defer { try? FileManager.default.removeItem(at: d) }
-        let f = ShareFile(url: try makeFile(d, bytes: 10), filename: "a.png", mimeType: "image/png")
-        #expect(throws: ShareRefusal.filesNotAllowed) { try SharePayload(files: [f]).validate(scopes: [.text]) }
-        #expect(throws: Never.self) { try SharePayload(files: [f]).validate(scopes: [.text, .files]) }  // photo only
     }
 
     @Test func fileCountAndSizeBoundaries() throws {

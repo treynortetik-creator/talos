@@ -74,8 +74,14 @@ public enum AutoUpdate {
   // MARK: the owner's one line
 
   /// The main chat's one line after an update. `restarted`: the update restarted Main, so a task it was in the middle of was stopped (#2071).
-  public static func updatedLine(_ version: String, restarted: Bool) -> String {
-    restarted ? restartedLine(version) : "Talos updated to \(oneLine(version))."
+  /// `stoppedWork`: the names of the threads whose background work the helper's restart ended; the helper wakes each and tells it what is gone.
+  public static func updatedLine(_ version: String, restarted: Bool, stoppedWork: [String] = []) -> String {
+    let line = restarted ? restartedLine(version) : "Talos updated to \(oneLine(version))."
+    guard !stoppedWork.isEmpty else { return line }
+    let shown = stoppedWork.prefix(5).map { "\u{201C}\(oneLine($0))\u{201D}" }.joined(separator: ", ")
+    let more = stoppedWork.count > 5 ? " and \(stoppedWork.count - 5) more" : ""
+    let who = stoppedWork.count == 1 ? "that thread" : "those threads"
+    return line + " This stopped background work in \(shown)\(more). Talos tells \(who) what was stopped, so it can be started again."
   }
 
   /// How the apply script's warnings about agent folders begin (`folders_warn` in auto-update-apply.sh). The script puts a warning about the kit
@@ -436,6 +442,23 @@ public enum AutoUpdate {
     // the new version running with its swap gone and no result (the swap was killed): it counts once it reports healthy itself
     if isNew { return healthy ? .updated : .waiting }
     return .failed(.stopped, restoreCheckout: true)
+  }
+
+  /// Why the new app's bridge said its start failed (`start-failed.json` in the Talos home, bridge `start-failure.ts`), for this very
+  /// update only: the release's commit, written after the swap began. supervisor.log is read by agents and the file is anyone's on
+  /// this Mac to write, so a reason with any other character than those of a plain sentence (a path, say) is only a fixed word.
+  public static func startFailure(_ data: Data?, pending: Pending) -> String? {
+    struct Note: Decodable {
+      let commit: String
+      let at_ms: Double
+      let reason: String
+    }
+    guard let data, data.count < 4096, let n = try? JSONDecoder().decode(Note.self, from: data), n.commit.count >= 7,
+      let c = pending.commit?.lowercased(), c.hasPrefix(n.commit.lowercased()), let began = ISOTime.parse(pending.started_at),
+      n.at_ms / 1000 >= began
+    else { return nil }
+    let plain = !n.reason.isEmpty && n.reason.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) || " _-.,:;()='\u{2026}".contains($0) }
+    return plain ? String(n.reason.prefix(160)) : "bridge_start_failed"
   }
 
   /// The new app's own report that it came up healthy, named for its version (the swap waits for it; no other version's counts).

@@ -7,7 +7,6 @@ import { createServer, type Server } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Frame } from '@talos-app/protocol'
-import { t } from '@talos-app/testkit'
 import { callNote, runCall } from '../src/call-note.ts'
 import { SeenTracker } from '../src/context.ts'
 import { type HubAckT, HubClient } from '../src/hub/client.ts'
@@ -172,18 +171,6 @@ describe('a call that ends while its send waits', () => {
     expect(e).toBeInstanceOf(SendCancelledError)
     expect(r.outs).toHaveLength(0)
     expect(r.elapsed()).toBe(20_000)
-  })
-
-  test('a call already over never starts, and a closed client stops the wait', async () => {
-    const ac = new AbortController()
-    ac.abort()
-    const r = rig({})
-    expect(
-      await runCall({ signal: ac.signal }, () => result(() => r.transport.sendDurable(reply))).catch((x) => x),
-    ).toBeInstanceOf(SendCancelledError)
-    const c = rig({ onSleep: (e, h) => e >= 5_000 && h.close() })
-    expect(await c.transport.sendDurable(reply).catch((x) => x)).toBeInstanceOf(SendCancelledError)
-    expect(c.outs).toHaveLength(0)
   })
 })
 

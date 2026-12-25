@@ -18,7 +18,7 @@ test('a start that cannot read the folders removes the previous start’s settin
   const bad = join(home, 'bad')
   mkdirSync(good)
   mkdirSync(bad)
-  symlinkSync('/home/alex/elsewhere', join(bad, '.git')) // a .git that is a link: the folders cannot be read
+  symlinkSync('/nohome/alex/elsewhere', join(bad, '.git')) // a .git that is a link: the folders cannot be read
   const audit: string[] = []
   const asks = new MainAsks(
     {},

@@ -10,6 +10,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
+import { runAsync } from './run-async.ts'
 
 const root = join(import.meta.dirname, '..')
 const read = (p: string) => readFileSync(join(root, p), 'utf8')
@@ -69,40 +70,28 @@ describe('every ./install.sh in SETUP.md runs: --dry-run exits 0 under a tempora
     expect(lines.some((l) => l.includes('--with-parakeet'))).toBe(true)
   })
 
-  for (const line of lines) {
-    it(line, () => {
-      const args = line.split(/\s+/).slice(1)
-      const r = spawnSync('bash', [join(root, 'install.sh'), ...args, '--dry-run'], {
-        encoding: 'utf8',
-        cwd: root,
-        env: {
-          PATH: `${bin}:${process.env.PATH}`,
-          HOME: home,
-          // SETUP.md is written for an Apple Silicon Mac: the MLX voice options refuse any other CPU
-          TALOS_INSTALL_OS: 'Darwin',
-          TALOS_INSTALL_MEMSEARCH_DEFAULT: 'off', // a new agent's search downloads a venv and a model: not in tests
-          TALOS_FORCE_ARCH: 'arm64',
-          GIT_CONFIG_GLOBAL: '/dev/null',
-        },
-      })
-      expect(r.status, `${r.stdout}${r.stderr}`).toBe(0)
-      expect(r.stderr).not.toContain('unknown option')
-    })
-  }
-
-  it('the --relay-url example in step 3 is accepted by the installer', () => {
-    const r = spawnSync(
-      'bash',
-      [join(root, 'install.sh'), '--relay-url', 'https://relay.example.com', '--no-app', '--dry-run'],
-      {
-        encoding: 'utf8',
-        cwd: root,
-        env: { PATH: `${bin}:${process.env.PATH}`, HOME: home, GIT_CONFIG_GLOBAL: '/dev/null' },
+  // The runs change nothing (--dry-run), so they go side by side.
+  const dryRun = (args: string[]) =>
+    runAsync(['bash', join(root, 'install.sh'), ...args, '--dry-run'], {
+      cwd: root,
+      env: {
+        PATH: `${bin}:${process.env.PATH}`,
+        HOME: home,
+        // SETUP.md is written for an Apple Silicon Mac: the MLX voice options refuse any other CPU
+        TALOS_INSTALL_OS: 'Darwin',
+        TALOS_INSTALL_MEMSEARCH_DEFAULT: 'off', // a new agent's search downloads a venv and a model: not in tests
+        TALOS_FORCE_ARCH: 'arm64',
+        GIT_CONFIG_GLOBAL: '/dev/null',
       },
-    )
-    expect(r.status, `${r.stdout}${r.stderr}`).toBe(0)
-    expect(r.stdout).toContain('--relay-url https://relay.example.com')
-    expect(setup).toContain('--relay-url https://relay.example.com')
+    })
+
+  it('each one is accepted, and so is the --relay-url example of step 3', async () => {
+    const relay = '--relay-url https://relay.example.com'
+    expect(setup).toContain(relay)
+    const runs = [...lines.map((l) => l.split(/\s+/).slice(1)), [...relay.split(' '), '--no-app']]
+    const results = await Promise.all(runs.map(dryRun))
+    expect(results.map((r, i) => (r.code === 0 ? '' : `${runs[i]?.join(' ')}\n${r.all}`)).filter(Boolean)).toEqual([])
+    expect(results.at(-1)?.out).toContain(relay)
   })
 })
 

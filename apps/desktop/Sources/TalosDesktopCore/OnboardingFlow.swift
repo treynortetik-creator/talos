@@ -1,7 +1,7 @@
 import Foundation
 
 /// The new first-run screens as a state machine: Welcome, Getting Talos ready (with its Apple-tools and offline variants), Sign in,
-/// Starting Talos, this Mac's own chat window, Use Talos on your phone, Scan and check the words, then the app's own hello. Pure: it holds no process and no window. Every event
+/// Starting Talos, this Mac's own chat window, Use Talos on your phone, Scan and check the words, Keep this Mac awake, then the app's own hello. Pure: it holds no process and no window. Every event
 /// is a fact the app learned or a button the owner pressed; `apply` answers with the things the app must now do (`Effect`), so a test
 /// can say "this press starts that and nothing else". The real work (fetching Talos, Claude's sign-in, the phone pairing) is the
 /// existing machinery, driven by `OnboardingCoordinator`.
@@ -12,7 +12,7 @@ import Foundation
 /// Skips, all decided here: Apple's tools present means the Apple step never shows; Claude already signed in skips the sign-in step;
 /// a chat window that is already signed in skips this Mac's step; "Just this Mac for now" skips the phone's pairing step. An Mac that is already set up never starts this (`isNeeded`).
 public struct OnboardingFlow: Equatable, Sendable {
-  public enum Step: String, Codable, Equatable, Sendable { case welcome, ready, appleTools, readiness, thisMac, phone, pair, join, hello }
+  public enum Step: String, Codable, Equatable, Sendable { case welcome, ready, appleTools, readiness, thisMac, phone, pair, join, awake, hello }
 
   public enum Download: Equatable, Sendable {
     case running(pct: Int)
@@ -139,6 +139,8 @@ public struct OnboardingFlow: Equatable, Sendable {
     case pairWords([String])
     case wordsMatch
     case wordsDontMatch
+    /// The answer to "Keep this Mac awake?": it goes into Settings' own switch, and setup ends.
+    case keepAwake(Bool)
     case pairConnected
     /// The phone was paired before and signed in again with this code: connected, with no words to answer.
     case pairSignedInAgain
@@ -176,6 +178,8 @@ public struct OnboardingFlow: Equatable, Sendable {
     case confirmWords
     /// The owner's no: the code is cancelled and nothing is connected.
     case declineWords
+    /// Turn Settings' keep-awake switch on or off.
+    case keepAwake(Bool)
     /// Setup is over: the Talos window opens on the agent's first hello.
     case finish
   }
@@ -210,6 +214,8 @@ public struct OnboardingFlow: Equatable, Sendable {
   /// A phone link can be made on this Mac (nothing is asked of the owner for it). A fresh Mac has none: "Yes, on my phone too" then goes
   /// straight on, and the agent leads the phone setup after its hello.
   public private(set) var phoneLinkAvailable = false
+  /// The phone step's third card, "Join a server": only while there is none.
+  public var offersJoinChoice: Bool { !phoneLinkAvailable }
 
   public private(set) var needsInviteChoice: Bool
   public private(set) var joinedDuringSetup = false
@@ -228,19 +234,26 @@ public struct OnboardingFlow: Equatable, Sendable {
   public static func resumed(_ saved: SetupResume, configured: Bool, choseLocalSetup: Bool) -> (flow: OnboardingFlow, effects: [Effect]) {
     var f = OnboardingFlow(needsInviteChoice: saved.inviteChoice, choseLocalSetup: choseLocalSetup)
     f.joinedDuringSetup = saved.joined
+    f.phoneConnected = saved.phoneConnected == true
     switch saved.step {
     case .welcome, .hello:
       return (f, [])
     case .ready, .appleTools:
       f.step = .ready
       return (f, [.startDownload])
-    case .readiness, .thisMac, .phone, .pair, .join:
+    case .readiness, .thisMac, .phone, .pair, .join, .awake:
       // the folder is gone: the download's screen is the earliest true one
       guard configured else {
         f.step = .ready
         return (f, [.startDownload])
       }
       f.download = .done
+      // only the question was left: it is asked again, and Talos is started behind it (the answer waits for that start)
+      if saved.step == .awake {
+        f.step = .awake
+        f.start = .starting
+        return (f, [.startAgent])
+      }
       if saved.step == .join, !saved.joined {
         f.step = .join
         return (f, [])
@@ -263,6 +276,7 @@ public struct OnboardingFlow: Equatable, Sendable {
     case .ready: if case .running = download { return true }
     case .appleTools: if case .installing = tools { return true }
     case .readiness: return claude == .installing || start == .starting
+    case .awake: return start == .starting
     default: break
     }
     return false
@@ -278,7 +292,7 @@ public struct OnboardingFlow: Equatable, Sendable {
     case .ready, .appleTools: return 1
     case .readiness: return 2
     case .join: return needsInviteChoice ? 2 : 3
-    case .thisMac, .phone, .pair: return 3
+    case .thisMac, .phone, .pair, .awake: return 3
     }
   }
 
@@ -294,7 +308,7 @@ public struct OnboardingFlow: Equatable, Sendable {
   public var isActive: Bool {
     switch step {
     case .welcome, .hello: return false
-    case .appleTools, .readiness, .thisMac, .phone, .pair, .join: return true
+    case .appleTools, .readiness, .thisMac, .phone, .pair, .join, .awake: return true
     case .ready:
       switch download {
       case .running, .offline: return true
@@ -463,10 +477,14 @@ public struct OnboardingFlow: Equatable, Sendable {
         download = .done
         return was == .waiting ? [.cancelSignIn] : []
       case .phone:
-        step = .readiness
-        start = .idle
-        claude = .checking
-        return [.checkReadiness]
+        return backToStart()
+      case .awake:
+        if start == .starting { return [] }
+        // without a server there was no phone step: back to Start
+        if choseLocalSetup { return backToStart() }
+        step = .phone
+        pair = .starting
+        return []
       case .pair:
         step = .phone
         pair = .starting
@@ -482,12 +500,15 @@ public struct OnboardingFlow: Equatable, Sendable {
       return []
 
     case .agentUp(let hasServer, let pinned):
+      // the start behind the question after a restart: it can be answered now
+      if step == .awake, start == .starting {
+        start = .idle
+        phoneLinkAvailable = hasServer
+        return []
+      }
       guard step == .readiness, start == .starting else { return [] }
       phoneLinkAvailable = hasServer
-      if choseLocalSetup, !hasServer {
-        step = .hello
-        return [.finish]
-      }
+      if choseLocalSetup, !hasServer { return askAwake() }
       if hasServer, !pinned {
         step = .thisMac
         if macPressed {
@@ -502,16 +523,20 @@ public struct OnboardingFlow: Equatable, Sendable {
       return []
 
     case .agentFailed(let message):
-      guard step == .readiness, start == .starting else { return [] }
+      guard step == .readiness || step == .awake, start == .starting else { return [] }
+      let asking = step == .awake
+      step = .readiness
       start = .failed(message)
-      return []
+      return asking ? [.checkReadiness] : []
 
     case .agentNeedsSignIn:
-      guard step == .readiness, start == .starting else { return [] }
+      guard step == .readiness || step == .awake, start == .starting else { return [] }
+      let asking = step == .awake
+      step = .readiness
       start = .idle
       signIn = .idle
       claude = .signIn
-      return []
+      return asking ? [.checkReadiness] : []
 
     case .startAgainPressed:
       guard step == .readiness, case .failed = start else { return [] }
@@ -555,15 +580,13 @@ public struct OnboardingFlow: Equatable, Sendable {
     case .setUpWithoutServer:
       guard offersSetUpWithoutServer else { return [] }
       choseLocalSetup = true
-      step = .hello
-      return [.finish]
+      return askAwake()
 
     case .choosePhone:
       guard step == .phone else { return [] }
       guard phoneLinkAvailable else {
         // no link to make: nothing is connected here, the agent offers it next (the hello says so)
-        step = .hello
-        return [.finish]
+        return askAwake()
       }
       step = .pair
       pair = .starting
@@ -571,8 +594,7 @@ public struct OnboardingFlow: Equatable, Sendable {
 
     case .chooseThisMacOnly:
       guard step == .phone else { return [] }
-      step = .hello
-      return [.finish]
+      return askAwake()
 
     case .chooseJoin:
       guard step == .phone else { return [] }
@@ -632,8 +654,7 @@ public struct OnboardingFlow: Equatable, Sendable {
     case .pairConnected:
       guard step == .pair, pair == .connecting else { return [] }
       phoneConnected = true
-      step = .hello
-      return [.finish]
+      return askAwake()
 
     case .pairSignedInAgain:
       guard step == .pair else { return [] }
@@ -642,13 +663,17 @@ public struct OnboardingFlow: Equatable, Sendable {
       default: return []
       }
       phoneConnected = true
-      step = .hello
-      return [.finish]
+      return askAwake()
 
     case .pairFailed(let message):
       guard step == .pair else { return [] }
       pair = .failed(message)
       return []
+
+    case .keepAwake(let on):
+      guard step == .awake, start != .starting else { return [] }
+      step = .hello
+      return [.keepAwake(on), .finish]
     }
   }
 
@@ -689,6 +714,24 @@ public struct OnboardingFlow: Equatable, Sendable {
     case .running(let p), .offline(let p), .failed(let p, _): return p
     case .done: return 100
     }
+  }
+
+  /// Whether a press on one of the question's cards counts. `mouseClicks` is nil for the keyboard and VoiceOver. The second click of a
+  /// double click began on the screen before (the cards lie where the phone cards were).
+  public static func answersQuestion(mouseClicks: Int?) -> Bool { (mouseClicks ?? 1) <= 1 }
+
+  /// The last screen, on every way through setup.
+  private mutating func askAwake() -> [Effect] {
+    step = .awake
+    start = .idle  // whatever start led here is over
+    return []
+  }
+
+  private mutating func backToStart() -> [Effect] {
+    step = .readiness
+    start = .idle
+    claude = .checking
+    return [.checkReadiness]
   }
 
   /// Joined: the agent restarts onto the new server and the readiness screen goes on from Starting.

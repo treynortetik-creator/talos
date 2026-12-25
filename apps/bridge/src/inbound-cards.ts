@@ -36,6 +36,7 @@ import { isPluginAddCard } from './plugins/agent-plugins.ts'
 import { isSessionErrorCard } from './router/session-error-cards.ts'
 import { isThreadOfferCard } from './router/thread-offers.ts'
 import { isUpdateResendCard } from './router/update-resend.ts'
+import { isRunNowCard, isRunNowRow } from './schedules/run-card.ts'
 import { isScreenAllowCard } from './screen-consent.ts'
 import { isSlackSendCard } from './slack-reply-card.ts'
 
@@ -45,6 +46,24 @@ import { isSlackSendCard } from './slack-reply-card.ts'
  */
 const secretTapRefused = (ctx: BridgeContext, f: Of<'card.resolve'>): boolean =>
   ctx.ledger.get(f.card_id)?.binding.kind === 'secret' && (f.action !== 'kill' || f.always === true)
+
+/** "Run <job> now?" (schedules/run-card.ts): the BRIDGE starts it, only on the owner's signed tap. Not awaited: a start can take
+ * the scheduler's whole time limit; a stop in between is ended in words by recoverRunCards. */
+function runNowDecided(
+  this: Inbound,
+  it: Item,
+  row: LedgerRow,
+  f: Of<'card.resolve'>,
+  res: ResolutionRecord,
+  nowMs: number,
+) {
+  this.fire(cardUpdateFrame(nowMs, { card_id: f.card_id, state: 'resolved', resolution: res }))
+  void (this.ctx.schedules?.onRunCardResolved(row, f.action, it.frame.type) ?? Promise.resolve()).catch((e) =>
+    this.ctx.log.warn('run now card not applied', { card: f.card_id, error: (e as Error).message }),
+  )
+  this.closeDecided(f.card_id, nowMs, res)
+  return this.done(it)
+}
 
 export const cardsFrames = {
   /**
@@ -95,7 +114,7 @@ export const cardsFrames = {
     const owner = { v: 1 as const, id: f.id, ts: f.ts, device_id: f.device_id, osig: check.grant.osig, relay: f.relay }
     it.owner = { ok: true, deviceId: f.device_id }
     if (act.a === 'reply') {
-      // it waits for its undo point on its session's lane, not on the serial queue (inbound-lanes.ts)
+      // handed over on its session's lane, not on the serial queue (inbound-lanes.ts)
       return this.queueOnLane(it, act.thread_id, () =>
         this.onMessage(it, {
           ...owner,
@@ -126,6 +145,8 @@ export const cardsFrames = {
       return deny('open_in_app', 'This card is answered in the app, not from a notification.', 'peer_address_card')
     if (row && isPermissionModeCard(row.binding))
       return deny('open_in_app', 'This card is approved in the app, not from a notification.', 'permission_mode_card')
+    if (row && isRunNowCard(row.binding))
+      return deny('open_in_app', 'This card is answered in the app, not from a notification.', 'run_now_card')
     // a card with talos-app commands on it is approved in the app: only his signed card.resolve there runs them (card-cli.ts)
     if (row && hasCliField(row.binding))
       return deny('open_in_app', 'This card is approved in the app, not from a notification.', 'cli_card')
@@ -324,6 +345,7 @@ export const cardsFrames = {
     // shown, here, only on his signed card.resolve; Kill and Ask for changes go to the agent as for any card.
     if (f.action === 'primary' && row.actor === 'agent' && hasCliField(row.binding))
       return this.applyCliCard(it, row, out.resolution, nowMs)
+    if (isRunNowRow(row)) return runNowDecided.call(this, it, row, f, out.resolution, nowMs)
     let payloadPath: string | undefined
     if (f.action === 'primary') {
       payloadPath = join(ctx.paths.approved, `${f.card_id}.json`)
@@ -435,12 +457,13 @@ export const cardsFrames = {
       this.closeDecided(f.card_id, nowMs, out.resolution)
       return this.done(it)
     } else if (row.binding.kind === 'undo' && row.actor === 'bridge') {
-      // An undo card: the BRIDGE restores what the owner approved (undo/card.ts). Awaited, so whatever this session is sent
-      // next finds the files already back.
+      // Undo was removed. A card an older version left open still closes, and a tap on it is told that nothing changed.
       this.fire(cardUpdateFrame(nowMs, { card_id: f.card_id, state: 'resolved', resolution: out.resolution }))
-      await (ctx.undoCards?.onResolved(row, f.action, out.approved, f.card_id) ?? Promise.resolve()).catch((e) =>
-        ctx.log.warn('undo card apply failed', { card: f.card_id, error: (e as Error).message }),
-      )
+      if (f.action === 'primary' && ctx.ledger.finish(f.card_id, false)) {
+        const result = { ok: false, text: 'Undo was removed from Talos. Nothing was changed.' }
+        const at = new Date(nowMs).toISOString()
+        this.fire(cardUpdateFrame(nowMs, { card_id: f.card_id, state: 'failed', result: { ...result, at } }))
+      }
       this.closeDecided(f.card_id, nowMs, out.resolution)
       return this.done(it)
     } else if (row.actor === 'bridge') {

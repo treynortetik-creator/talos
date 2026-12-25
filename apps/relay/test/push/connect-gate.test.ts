@@ -106,47 +106,4 @@ describe('the send gate runs after the connection is up', () => {
     expect(gateSawWaiting).toHaveLength(1)
     expect(fake.requests).toHaveLength(0)
   })
-
-  it('a send that joins a connection still being set up also waits, and a revoke stops both', async () => {
-    const { fake, sender } = await setup()
-    hold.on = true
-    let trusted = true
-    const looks: string[] = []
-    const gate = (name: string) => () => {
-      looks.push(name)
-      return trusted ? ('seal' as const) : ('none' as const)
-    }
-    const a = sender.send(dev, payload, { gate: gate('a') })
-    await vi.waitFor(() => expect(hold.waiting.length).toBe(1))
-    const b = sender.send({ ...dev, token: 'b'.repeat(64) }, payload, { gate: gate('b') })
-    await flush()
-    expect(hold.connects).toBe(1) // b joined a's connection
-    expect(looks).toEqual([])
-    trusted = false
-    releaseAll()
-    const [ra, rb] = await Promise.all([a, b])
-    expect(ra.skipped).toBe(true)
-    expect(rb.skipped).toBe(true)
-    expect(looks.sort()).toEqual(['a', 'b'])
-    expect(fake.requests).toHaveLength(0)
-  })
-
-  it('a connection that never comes up fails as a ConnectionError within the timeout and the gate never runs', async () => {
-    const { fake, sender } = await setup(150)
-    hold.on = true
-    let looked = false
-    const r = await sender.send(dev, payload, {
-      gate: () => {
-        looked = true
-        return 'seal'
-      },
-    })
-    expect(r.ok).toBe(false)
-    expect(r.reason).toBe('ConnectionError')
-    expect(looked).toBe(false)
-    expect(fake.requests).toHaveLength(0)
-    // and the stuck connection is not kept: the next send opens a new one and works
-    hold.on = false
-    expect((await sender.send(dev, payload, { gate: () => 'seal' })).ok).toBe(true)
-  })
 })

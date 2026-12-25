@@ -6,7 +6,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { type CardT, type PermissionExplainT, permissionCardAllowsPrimary } from '@talos-app/protocol'
+import type { CardT, PermissionExplainT } from '@talos-app/protocol'
 import { permissionFixture } from '@talos-app/testkit'
 import { createLogger } from '../src/log.ts'
 import { createExplainer, type Explainer, type ExplainOutcome } from '../src/permission/explainer.ts'
@@ -106,21 +106,6 @@ describe('the channel relay path', () => {
       mismatch: true,
       sentence: 'Claude says it tidies up, but it deletes your Downloads. Check before allowing.',
     })
-  })
-
-  test('the explanation is not part of what the owner approves: Allow still works, the hash is the one the card shipped with', async () => {
-    const x = await start(fakeCli({ tag: 'Reads files', mismatch: false, sentence: 'Lists the files.' }))
-    const fx = permissionFixture('plain_bash').params
-    await x.bridge.ctx.permission.onRequest(fx)
-    const card = await created(x, fx.request_id)
-    expect(permissionCardAllowsPrimary(card)).toBe(true)
-    await nextExplain(x, card.id)
-    let verdict: unknown
-    x.bridge.setPermissionSender(async (v) => {
-      verdict = v
-    })
-    await x.app.resolveCard(card, 'primary', card.payload_hash, { stepup_token: x.relay.mintStepup(`card:${card.id}`) })
-    await eventually(() => expect(verdict).toEqual({ request_id: fx.request_id, behavior: 'allow' }))
   })
 
   test('an explainer that throws never breaks the card', async () => {

@@ -6,6 +6,7 @@ a retry that shows the earlier report, and same-minute attempts that share a log
 """
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -128,8 +129,8 @@ class TimeoutKillsGrandchildren(unittest.TestCase):
         claim = os.path.join(e.cfg["state_dir"], "claim-cmd-" + D)
         self.assertTrue(e.wait_for(lambda: os.path.exists(failed) and not os.path.isdir(claim), 40), "the run never timed out and released its claim")
         self.assertTrue(os.path.exists(pidf), "the grandchild never started")
-        time.sleep(1)
-        return alive(int(slurp(pidf)))
+        gp = int(slurp(pidf))
+        return not e.wait_for(lambda: not alive(gp), 5)
 
     def test_a_grandchild_that_ignores_term_does_not_outlive_a_timed_out_run(self):
         self.assertFalse(self.grandchild_survives_after_timeout(
@@ -165,7 +166,7 @@ class TwoFinishesOfOneRun(unittest.TestCase):
 
     def test_two_finishes_at_once_leave_one_result_and_one_marker(self):
         real = RL.append_row
-        slow = lambda cfg, row: (time.sleep(0.5), real(cfg, row))[1]         # widens the window between "is it open" and "write the result"
+        slow = lambda cfg, row: (time.sleep(0.2), real(cfg, row))[1]         # widens the window between "is it open" and "write the result"
         out = {}
 
         def fin(name, status):
@@ -174,7 +175,7 @@ class TwoFinishesOfOneRun(unittest.TestCase):
         with mock.patch.object(RL, "append_row", slow):
             ts = [threading.Thread(target=fin, args=("agent", "ok")), threading.Thread(target=fin, args=("bridge", "timed_out"))]
             ts[0].start()
-            time.sleep(0.1)
+            time.sleep(0.05)
             ts[1].start()
             for t in ts:
                 t.join(30)
@@ -401,26 +402,21 @@ class HeldJobFileBacklog(unittest.TestCase):
         except OSError:
             return []
 
-    def test_25_files_while_held_run_the_newest_20_once_each_and_the_notice_says_25(self):
+    def test_25_files_while_held_offer_the_newest_20_once_each_and_the_notice_says_25(self):
         self.arm(event_rate_per_hour=20)
         self.hold()
         self.drop(25)
-        self.e.run(["/bin/bash", TICK])                                    # held: nothing runs, nothing is said
-        self.assertEqual((self.ran(), self.runs_text(), self.notices()), ([], "", []))
+
+        def check():                                                       # what the tick asks, without starting 20 runs; it claims each event
+            lines = [l.split("|") for l in self.e.run([sys.executable, CLI, "triggers"]).stdout.splitlines()]
+            events = [l for l in lines if l[0] != "NOTICE"]
+            for l in events:
+                self.assertEqual(self.e.run([sys.executable, CLI, "claim-event", l[0], l[1]]).stdout.strip(), "CLAIMED")
+            return sorted(re.search(r"^name: (.*)$", slurp(l[2]), re.M).group(1) for l in events), [l[2] for l in lines if l[0] == "NOTICE"]
+        self.assertEqual(check(), ([], []))                                # held: nothing runs, nothing is said
         W.approve_on_disk(self.e.cfg, "fwatch", "test")
-        self.e.run(["/bin/bash", TICK])
-        self.settle(20)
-        self.assertTrue(self.e.wait_for(lambda: self.notices() == [NOTICE_25], 20), self.notices())
-        text = self.runs_text()
-        self.assertEqual(text.count("ARGS:"), 20)
-        for i in range(6, 26):
-            self.assertEqual(text.count("name: f%02d.txt" % i), 1, i)      # the newest 20, each once
-        for i in range(1, 6):
-            self.assertNotIn("f%02d.txt" % i, text)                        # the 5 oldest were skipped
-        self.e.run(["/bin/bash", TICK])
-        self.e.run(["/bin/bash", TICK])
-        time.sleep(1.5)
-        self.assertEqual((len(self.ran()), self.runs_text().count("ARGS:"), self.notices()), (20, 20, [NOTICE_25]))     # skipped is skipped, said once
+        self.assertEqual(check(), (["f%02d.txt" % i for i in range(6, 26)], [NOTICE_25]))      # the 5 oldest are skipped
+        self.assertEqual(check(), ([], []))                                # skipped is skipped, said once
 
     def test_the_rate_cap_still_applies_to_the_newest_20(self):
         self.arm()                                                         # event_rate_per_hour is 6
@@ -431,7 +427,7 @@ class HeldJobFileBacklog(unittest.TestCase):
         self.e.run(["/bin/bash", TICK])
         self.settle(6)
         self.e.run(["/bin/bash", TICK])
-        time.sleep(1.5)
+        self.e.idle()
         text = self.runs_text()
         self.assertEqual(text.count("ARGS:"), 6)
         for i in range(20, 26):
@@ -447,7 +443,7 @@ class HeldJobFileBacklog(unittest.TestCase):
         self.e.run(["/bin/bash", TICK])
         self.settle(3)
         self.e.run(["/bin/bash", TICK])
-        time.sleep(1.5)
+        self.e.idle()
         self.assertEqual((len(self.ran()), self.runs_text().count("ARGS:")), (3, 3))
         self.assertEqual(self.notices(), [])
 

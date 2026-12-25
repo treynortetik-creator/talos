@@ -5,7 +5,7 @@ description: File a meeting transcript, recap, document or email thread into the
 
 # Transcript (and document) ingest
 
-The intake rule in `CLAUDE.md` ([R-08]) says anything that arrives becomes memory the same turn. This is the
+Talos's memory rules (`.claude/rules/talos-memory.md`, or an older agent's own `CLAUDE.md`) say to file what arrives right away. This is the
 procedure, and its distinctive step is the last one: **report the delta**, meaning what the material added, changed
 or contradicted relative to the wiki, because that is what the person actually wants to know.
 

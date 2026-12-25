@@ -49,7 +49,7 @@ struct MainRuntimeSupervisorTests {
   }
 
   /// Ticks for a moment, the clock past a re-read of the config each time.
-  private func settle(_ r: Rig, _ n: Int = 6) {
+  private func settle(_ r: Rig, _ n: Int = 3) {
     for _ in 0..<n {
       r.clock.advance(6)
       r.sup.tickNow()
@@ -63,7 +63,7 @@ struct MainRuntimeSupervisorTests {
   // MARK: sdk: no pane
 
   /// The helper (the bridge's supervisor) restarts SDK Main and reads agent-request.json for it; the app's supervisor cannot restart it, so it leaves the file (#1415).
-  @Test func onTheSdkTheAppLeavesTheRestartRequestToTheHelper() throws {
+  @Test func onTheSdkNoPaneIsLaunchedAndTheRestartRequestIsLeftToTheHelper() throws {
     let r = try rig("sdk")
     defer { r.teardown() }
     r.start()
@@ -74,13 +74,6 @@ struct MainRuntimeSupervisorTests {
     settle(r)
     #expect(FileManager.default.fileExists(atPath: path), "the request was taken: \(r.audit)")
     #expect(!r.audit.contains("agent_request"), "nothing was decided about it: \(r.audit)")
-  }
-
-  @Test func onTheSdkNoPaneIsLaunchedByAnyWayOfStarting() throws {
-    let r = try rig("sdk")
-    defer { r.teardown() }
-    r.start()  // sup.start(): a cold start
-    #expect(r.wait(10) { r.sup.tickNow(); return r.sup.status.mainRuntime == .sdk && r.phase() == .idle }, "\(r.phase()), audit: \(r.audit)")
     r.sup.attachOrStart(allowColdStart: true)
     r.sup.restartCold()
     r.sup.start()
@@ -92,19 +85,13 @@ struct MainRuntimeSupervisorTests {
     #expect(!r.audit.contains(" start kind="), "nothing was started: \(r.audit)")
   }
 
-  @Test func theTerminalIsStartedAsAlways() throws {
-    let r = try rig("cli")
-    defer { r.teardown() }
-    runningFirstStart(r)
-    #expect(r.sup.status.mainRuntime == .cli && r.sup.status.mainRuntimeChange == nil)
-  }
-
   // MARK: cli to sdk: at idle, quietly
 
   @Test func aSwitchToTheSdkWaitsForTheTurnThenStopsThePaneQuietly() throws {
     let r = try rig("cli")
     defer { r.teardown() }
     runningFirstStart(r)
+    #expect(r.sup.status.mainRuntime == .cli && r.sup.status.mainRuntimeChange == nil)
     let pid = try #require(r.sup.status.childPid)
     try setActivity(r, "busy")
     try setRuntime(r, "sdk")

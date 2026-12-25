@@ -41,7 +41,7 @@ export const schedulesList: ToolRecord = {
   told: [],
   // read when asked, so the computer in force says it (Fable)
   get description() {
-    return `List the scheduled jobs on ${say({ mac: 'this Mac', linux: 'this computer' })} as a plain-text table (id, name, when, next run, today, last result, runner, permissions, state), then any scheduler health issues. Pass \`id\` for one job in full: its prompt, standing rules and last 10 runs. Read-only. In a thread session: only that thread's jobs.`
+    return `List the scheduled jobs on ${say({ mac: 'this Mac', linux: 'this computer' })} as a plain-text table (id, name, when, next run, today, last result, runner, permissions, state), then any scheduler health issues. Pass \`id\` for one job in full: its prompt, standing rules and last 10 runs. Main: \`schedule_run_now\` runs one. Read-only. In a thread session: only that thread's jobs.`
   },
   inputSchema: {
     type: 'object',
@@ -229,6 +229,27 @@ export const scheduleRerun: ToolRecord = {
   async handler(ctx, args) {
     try {
       const r = await service(ctx).toolRerun(needStr(args, 'job_id', 64))
+      return r.ok ? ok(r.text) : fail(r.text)
+    } catch (e) {
+      return fail((e as Error).message)
+    }
+  },
+}
+
+export const scheduleRunNow: ToolRecord = {
+  name: 'schedule_run_now',
+  group: 'schedule',
+  headless: false,
+  // as `schedule_rerun`: starting a job outside its times is Main's, and no scheduled headless job gets it
+  ...NOT_FOR_WORKERS,
+  instructions: null,
+  told: [],
+  liveOnly: true,
+  description: "Runs a job now, after the owner's tap.",
+  inputSchema: { type: 'object', properties: { job_id: { type: 'string' } }, required: ['job_id'] },
+  async handler(ctx, args) {
+    try {
+      const r = await service(ctx).askRunNow(needStr(args, 'job_id', 64))
       return r.ok ? ok(r.text) : fail(r.text)
     } catch (e) {
       return fail((e as Error).message)

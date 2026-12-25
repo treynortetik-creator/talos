@@ -7,7 +7,7 @@ export function ThreadFooter({ threadId }: { threadId: string }) {
   return (
     <>
       <LiveReplyRow threadId={threadId} />
-      <WorkingLine threadId={threadId} />
+      <WorkingLine key={threadId} threadId={threadId} />
     </>
   )
 }

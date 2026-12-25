@@ -106,6 +106,5 @@ struct ComputerUseDialogTests {
 
   // MARK: the lines when it is left for the owner (R1-1): Esc, never "answer"
 
-  static let neverSaid = ["answer", "approve", "accept", "confirm", "grant", "allow"]
 
 }

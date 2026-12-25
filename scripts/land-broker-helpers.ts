@@ -1,5 +1,6 @@
-// Shared by land-broker.main.test.ts, land-broker.edges.test.ts: the helpers and fixtures of what was land-broker.test.ts, split by describe block so the parts run side by side.
-import { spawn, spawnSync } from 'node:child_process'
+// The land broker's sandbox (land-broker.test.ts): a bare origin, the broker's checkout, the machine that pushes finished branches, and a stand-in
+// gate. The base repository is made once and cloned for each test.
+import { spawnSync } from 'node:child_process'
 import {
   chmodSync,
   cpSync,
@@ -13,10 +14,11 @@ import {
 } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterAll, expect, vi } from 'vitest'
+import { afterAll, vi } from 'vitest'
 import { t as scaled } from '../packages/testkit/src/time-factor.ts'
 import { gateTestEnv } from './gate-test-env'
 import { RULES } from './personal-watch-fixture'
+import { spawnAsync } from './run-async.ts'
 import { spaceFreeTmp } from './space-free-tmp.ts'
 
 export const here = dirname(fileURLToPath(import.meta.url))
@@ -29,14 +31,7 @@ afterAll(() => {
 
 /** The stand-in gate: --push is the real gate-push.sh; everything else is written down, then does what the test's files say. */
 export const STUB_GATE = `#!/bin/bash
-if [ "$1" = --push ]; then
-  shift
-  bash "$(dirname "$0")/gate-push.sh" "$@"
-  rc=$?
-  # a TERM that reaches the broker right after the push (the test asks for it): the window between the push and the result
-  [ -f "$STUB_CTL/term-after-push" ] && kill -TERM "$(cat "$STUB_CTL/broker.pid")"
-  exit $rc
-fi
+if [ "$1" = --push ]; then shift; exec bash "$(dirname "$0")/gate-push.sh" "$@"; fi
 case " $* " in
   *" --plan "*) if [ -f "$STUB_CTL/plan" ]; then cat "$STUB_CTL/plan"; else echo typecheck; fi; exit 0 ;;
   *" --readers "*) exit 0 ;;
@@ -243,8 +238,9 @@ export function fixture(extraEnv: Record<string, string> = {}) {
   const otherPushesToMain = (file: string) =>
     `cd '${other}' && git pull -q && mkdir -p '${dirname(file)}' && echo moved > '${file}' && git add -A && git commit -qm 'other work' && git push -q origin HEAD:main`
 
-  const run = (args: string[] = ['run', '--once'], e: Record<string, string> = {}) => {
-    const r = spawnSync('bash', [BROKER, ...args], { cwd: T, env: { ...env, ...e }, encoding: 'utf8' })
+  /** One pass of the broker, `run --once`. */
+  const run = async (e: Record<string, string> = {}) => {
+    const r = await spawnAsync('bash', [BROKER, 'run', '--once'], { cwd: T, env: { ...env, ...e } })
     return { code: r.status, out: r.stdout, err: r.stderr }
   }
   const mainSha = () => ok(origin, 'rev-parse', 'main')
@@ -306,34 +302,6 @@ export function fixture(extraEnv: Record<string, string> = {}) {
     lines,
     commitAt,
   }
-}
-
-/** The broker, started and left running, so a test can signal it: the child is its own process group; its pid goes where the stand-in gate reads it. */
-export function startBroker(f: ReturnType<typeof fixture>, extra: Record<string, string> = {}) {
-  const child = spawn('bash', [BROKER, 'run', '--once'], {
-    cwd: f.T,
-    env: { ...f.env, ...extra },
-    stdio: 'ignore',
-    detached: true,
-  })
-  writeFileSync(join(f.ctl, 'broker.pid'), String(child.pid))
-  const closed = new Promise<number | null>((res) => child.on('close', res))
-  return { child, closed }
-}
-export async function waitForFile(file: string) {
-  for (let i = 0; i < 400 && !existsSync(file); i++) await new Promise((r) => setTimeout(r, scaled(100)))
-  expect(existsSync(file), `${file} never appeared`).toBe(true)
-}
-/** A change to a helper on origin's main (the broker runs its helpers from main, pinned): put before the first ready() so approvals are read after it. */
-export function changeHelperOnMain(f: ReturnType<typeof fixture>, helper: string, prepend: string) {
-  f.ok(f.other, 'pull', '-q')
-  const file = join(f.other, 'scripts', helper)
-  const lines = readFileSync(file, 'utf8').split('\n')
-  lines.splice(1, 0, prepend)
-  writeFileSync(file, lines.join('\n'))
-  f.ok(f.other, 'add', '-A')
-  f.ok(f.other, 'commit', '-qm', `slow ${helper}`)
-  f.ok(f.other, 'push', '-q', 'origin', 'HEAD:main')
 }
 
 // A shell line that makes a marker file. The path is decoded when the line runs, so no absolute path is in the ref's text: the personal

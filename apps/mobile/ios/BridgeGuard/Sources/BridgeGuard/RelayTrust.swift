@@ -65,6 +65,7 @@ public final class RelayTrust: @unchecked Sendable {
     private var phase: Phase
     private var lastVerified: Date?
     private var didSettle: Bool
+    private var early = false
     private let windowApplies: Bool
 
     /// `.pass` as the starting state is for a page that is not a paired relay (a development build's compiled-in address) and for
@@ -105,11 +106,22 @@ public final class RelayTrust: @unchecked Sendable {
         return didSettle
     }
 
-    /// The web view may load a relay page: the first check has answered and the state still shows pages.
+    /// The web view may load a relay page: the first check has answered (or `allowEarlyLoad` was given) and the state still shows pages.
     public var allowsPageLoad: Bool {
         lock.lock()
         defer { lock.unlock() }
-        return didSettle && effective().loadsPage
+        return (didSettle || early) && effective().loadsPage
+    }
+
+    /// The page may load beside the first check, read-only: the state stays `.unverified(.checking)`, so native features wait for the
+    /// pass. For a Mac whose last check passed within the 24 hours only (`RelayProfile.allowsQuickAct`); it ends with the first answer.
+    /// False when it does not apply. A server that says nothing gets the same page today, so this shows it nothing new.
+    public func allowEarlyLoad() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !didSettle, case .unverified(_, .checking) = effective() else { return false }
+        early = true
+        return true
     }
 
     /// A verified attest: the state is `.pass` and the 24 hours count from now. A failed relay stays failed.
@@ -141,6 +153,7 @@ public final class RelayTrust: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         didSettle = true
+        early = false
     }
 
     /// Seconds from `now` until the 24 hours from `lastVerified` run out, or nil when they already have (or there is no time): the

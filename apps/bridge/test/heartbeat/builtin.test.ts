@@ -392,7 +392,7 @@ describe('schedule-failures', () => {
       },
     ])
     expect((await k.run(sf)).result.outcome).toBe('silent')
-    clock.advance(3600_000)
+    clock.jump(3600_000)
     runs.push([
       'r_new',
       { id: 'digest', ds: '2026-10-05', status: 'timed_out', started_at: ago(0), trigger: 'clock', at: NOW + 1000 },

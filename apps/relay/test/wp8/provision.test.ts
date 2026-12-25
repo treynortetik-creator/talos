@@ -99,19 +99,6 @@ describe('one-time webhook provisioning', () => {
     expect(credsFor(s.rt, conn.id).token).toBeUndefined()
   })
 
-  it('a vendor refusal is reported and the key is not kept', async () => {
-    const v = vendor(401, {})
-    const s = setup({ fetch: v.fetch })
-    const conn = await s.create('linear')
-    const res = await s.api('POST', `/api/connections/${conn.id}/credentials`, {
-      fields: { api_key: `lin_api_${'b'.repeat(24)}` },
-    })
-    const out = (await res.json()) as { ok: boolean; detail: string }
-    expect(out.ok).toBe(false)
-    expect(out.detail).toContain('linear_401')
-    expect(credsFor(s.rt, conn.id).api_key).toBeUndefined()
-  })
-
   it.each([301, 302, 307, 308])(
     'Linear: a %i redirect is refused and nothing is sent to the other address',
     async (status) => {

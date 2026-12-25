@@ -44,7 +44,7 @@
 # ---------------------------------------------------------------------------
 # CLAUDE.md ships as a placeholder, is rendered from templates/CLAUDE.md.tmpl at
 # install, and is then edited by hand for as long as the agent lives — persona,
-# NEVER_DO list, promoted rules. It is simultaneously a kit file and the single
+# what they told it, their own rules. It is simultaneously a kit file and the single
 # most personal artefact in the folder, and it sits on the root allowlist in
 # the root, so the placeholder IS in the kit and a naive copy overwrites a
 # month of tuning with the placeholder (<!-- talos:placeholder -->).
@@ -201,6 +201,8 @@ wiki/
 !.claude/agents/qa-gate.md
 # The floor rules are Talos-owned: they are replaced on upgrade. Owners put their own rules in CLAUDE.md or another file under .claude/rules/.
 !.claude/rules/talos-defaults.md
+# The memory rules too; upgrade.sh leaves them out where CLAUDE.md already holds them.
+!.claude/rules/talos-memory.md
 # Skills and agents the kit ships under the reserved `talos-` prefix are CODE: they track the scripts they
 # describe. Do not name your own skill talos-<anything>; that prefix belongs to the kit and is replaced.
 !.claude/skills/talos-*/

@@ -126,18 +126,6 @@ describe('talos-app update', () => {
     ).toBe(true)
   })
 
-  test('rerunning after an install that failed does not skip the install', async () => {
-    const w = world()
-    w.push('two')
-    const failing = harness(w.install, 1)
-    expect(await failing.run()).toBe(1)
-    const again = harness(w.install, 0) // the pull already happened: the commit does not move on this run
-    expect(await again.run()).toBe(0)
-    expect(
-      again.calls.some((c) => c.join(' ') === 'pnpm install --frozen-lockfile --config.package-import-method=copy'),
-    ).toBe(true)
-  })
-
   test('refuses a dirty tree with a plain message and pulls nothing', async () => {
     const w = world()
     w.push('two')
@@ -190,14 +178,24 @@ describe('talos-app update', () => {
     }
     const marked = (w: ReturnType<typeof world>) => readFileSync(join(w.install, '.git', 'talos-live'), 'utf8').trim()
 
-    test('moves to origin/main, moves the marker, and the guard does not put it back', async () => {
+    test('moves to origin/main whatever refspec the clone has, replaces the marker (never writes through a link), and the guard does not put it back', async () => {
       const w = world()
       live(w)
       const old = w.sha()
+      const was = marked(w)
+      const outside = join(w.root, 'outside')
+      writeFileSync(outside, `${was}\n`)
+      rmSync(markerFile(w))
+      symlinkSync(outside, markerFile(w))
       w.push('two')
+      const tip = sh(w.origin, 'rev-parse', 'main')
+      sh(w.seed, 'commit', '-q', '--allow-empty', '-m', 'other')
+      sh(w.seed, 'push', '-q', w.origin, 'HEAD:refs/heads/other')
+      sh(w.install, 'config', 'remote.origin.fetch', '+refs/heads/other:refs/remotes/origin/main')
       const h = harness(w.install)
       expect(await h.run()).toBe(0)
-      const tip = sh(w.origin, 'rev-parse', 'main')
+      expect(lstatSync(markerFile(w)).isSymbolicLink()).toBe(false)
+      expect(readFileSync(outside, 'utf8')).toBe(`${was}\n`)
       expect(sh(w.install, 'rev-parse', 'HEAD')).toBe(tip)
       expect(marked(w)).toBe(tip)
       expect(h.out[0]).toBe(`updated: ${old} -> ${w.sha()}`)
@@ -207,60 +205,32 @@ describe('talos-app update', () => {
       expect(h.calls.some((c) => c[0] === 'pnpm')).toBe(true)
     })
 
-    test('already on the tip: says so and leaves the marker', async () => {
-      const w = world()
-      live(w)
-      const h = harness(w.install)
-      expect(await h.run()).toBe(0)
-      expect(h.out[0]).toContain('already up to date')
-      expect(marked(w)).toBe(sh(w.install, 'rev-parse', 'HEAD'))
-    })
-
-    test('a dirty live clone is refused in plain words and nothing moves', async () => {
-      const w = world()
-      live(w)
-      w.push('two')
-      writeFileSync(join(w.install, 'apps', 'bridge', 'package.json'), '{"name":"changed"}')
-      const before = w.sha()
-      const h = harness(w.install)
-      expect(await h.run()).toBe(1)
-      expect(h.err.join('\n')).toContain('changes that are not committed')
-      expect(w.sha()).toBe(before)
-    })
-
-    test('a live clone with commits of its own (not an ancestor of origin/main) is refused and nothing moves', async () => {
-      const w = world()
-      live(w)
-      writeFileSync(join(w.install, 'mine'), 'mine')
-      sh(w.install, 'add', '.')
-      sh(w.install, 'commit', '-q', '--no-verify', '-m', 'mine')
-      writeFileSync(join(w.install, '.git', 'talos-live'), `${sh(w.install, 'rev-parse', 'HEAD')}\n`)
-      w.push('two')
-      const before = sh(w.install, 'rev-parse', 'HEAD')
-      const h = harness(w.install)
-      expect(await h.run()).toBe(1)
-      expect(h.err.join('\n')).toContain('commits that are not on')
-      expect(sh(w.install, 'rev-parse', 'HEAD')).toBe(before)
-      expect(marked(w)).toBe(before)
-    })
-
     const head = (w: ReturnType<typeof world>) => sh(w.install, 'rev-parse', 'HEAD')
     const markerFile = (w: ReturnType<typeof world>) => join(w.install, '.git', 'talos-live')
     const pnpmRan = (h: { calls: string[][] }) => h.calls.some((c) => c[0] === 'pnpm')
-    const isDetached = (w: ReturnType<typeof world>) =>
-      Bun.spawnSync(['git', 'symbolic-ref', '-q', 'HEAD'], { cwd: w.install }).exitCode !== 0
-    /** No hooks: moves HEAD the way a hand `git reset` would, without the guard putting it back. */
-    const quietCheckout = (w: ReturnType<typeof world>, sha: string) =>
-      sh(w.install, '-c', 'core.hooksPath=/dev/null', 'checkout', '-q', '--detach', sha)
 
-    test('the checkout is detached, never `-B main`: the local main stays, HEAD has no branch', async () => {
+    test('HEAD moved while it ran, then commits of its own: both refused, HEAD and marker stay, nothing is installed', async () => {
       const w = world()
       live(w)
-      const oldMain = sh(w.install, 'rev-parse', 'main')
+      const old = marked(w)
       w.push('two')
-      expect(await harness(w.install).run()).toBe(0)
-      expect(isDetached(w)).toBe(true)
-      expect(sh(w.install, 'rev-parse', 'main')).toBe(oldMain)
+      const two = sh(w.origin, 'rev-parse', 'main')
+      w.push('three')
+      const moved = harness(w.install, 0, { code: 0, out: '' }, tempHome(), {
+        after: (c) => {
+          if (c.includes('fetch')) sh(w.install, '-c', 'core.hooksPath=/dev/null', 'checkout', '-q', '--detach', two)
+        },
+      })
+      expect(await moved.run()).toBe(1)
+      expect(moved.err.join('\n')).toContain('moved to another commit')
+      expect([head(w), marked(w), pnpmRan(moved)]).toEqual([two, old, false])
+      sh(w.install, 'commit', '-q', '--allow-empty', '-m', 'mine')
+      const mine = head(w)
+      writeFileSync(markerFile(w), `${mine}\n`)
+      const own = harness(w.install)
+      expect(await own.run()).toBe(1)
+      expect(own.err.join('\n')).toContain('commits that are not on')
+      expect([head(w), marked(w), pnpmRan(own)]).toEqual([mine, mine, false])
     })
 
     test('a fetch that fails is an error, not "already up to date", and nothing moves', async () => {
@@ -275,20 +245,6 @@ describe('talos-app update', () => {
       expect(head(w)).toBe(before)
       expect(marked(w)).toBe(before)
       expect(pnpmRan(h)).toBe(false)
-    })
-
-    test("the clone's own refspec cannot choose the branch: a crafted one still deploys main", async () => {
-      const w = world()
-      live(w)
-      w.push('two')
-      const mainTip = sh(w.origin, 'rev-parse', 'main')
-      writeFileSync(join(w.seed, 'other'), 'other')
-      sh(w.seed, 'add', '.')
-      sh(w.seed, 'commit', '-q', '-m', 'other')
-      sh(w.seed, 'push', '-q', w.origin, 'HEAD:refs/heads/other')
-      sh(w.install, 'config', 'remote.origin.fetch', '+refs/heads/other:refs/remotes/origin/main')
-      expect(await harness(w.install).run()).toBe(0)
-      expect(head(w)).toBe(mainTip)
     })
 
     test('a file of the owner that git ignores, where the new version has a tracked one, is named and refused', async () => {
@@ -374,20 +330,6 @@ describe('talos-app update', () => {
       takeUpdateLock(gitDir)() // and the next one takes it
     })
 
-    test('the marker is replaced through a temp file, never written through a link at its name', async () => {
-      const w = world()
-      live(w)
-      const outside = join(w.root, 'outside')
-      writeFileSync(outside, 'keep\n')
-      rmSync(markerFile(w))
-      symlinkSync(outside, markerFile(w))
-      w.push('two')
-      expect(await harness(w.install).run()).toBe(0)
-      expect(lstatSync(markerFile(w)).isSymbolicLink()).toBe(false)
-      expect(marked(w)).toBe(head(w))
-      expect(readFileSync(outside, 'utf8')).toBe('keep\n')
-    })
-
     /** Makes the marker write fail the way a real one can: something that is not a file sits at its name. */
     function failingMarker(w: ReturnType<typeof world>) {
       const old = marked(w)
@@ -444,25 +386,6 @@ describe('talos-app update', () => {
       expect(again.out[0]).toContain('already up to date')
     })
 
-    test('HEAD moved after it was read: refused before the checkout, and the moved HEAD is left alone', async () => {
-      const w = world()
-      live(w)
-      const old = head(w)
-      w.push('two')
-      const two = sh(w.origin, 'rev-parse', 'main')
-      w.push('three')
-      const h = harness(w.install, 0, { code: 0, out: '' }, tempHome(), {
-        after: (c) => {
-          if (c.includes('fetch')) quietCheckout(w, two)
-        },
-      })
-      expect(await h.run()).toBe(1)
-      expect(h.err.join('\n')).toContain('moved to another commit')
-      expect(head(w)).toBe(two)
-      expect(marked(w)).toBe(old)
-      expect(pnpmRan(h)).toBe(false)
-    })
-
     test('two updates at once: a living holder of the lock is refused and nothing moves', async () => {
       const w = world()
       live(w)
@@ -477,31 +400,6 @@ describe('talos-app update', () => {
       expect(head(w)).toBe(before)
       expect(existsSync(lock)).toBe(true) // not ours to remove
     })
-
-    test('the lock of a holder that is gone is taken over, and every run (failed or not) releases it', async () => {
-      const w = world()
-      live(w)
-      w.push('two')
-      const lock = join(w.install, '.git', 'talos-update.lock')
-      mkdirSync(lock)
-      writeFileSync(join(lock, 'pid'), `${Bun.spawnSync(['true']).pid}\n`)
-      const failed = harness(w.install, 1)
-      expect(await failed.run()).toBe(1)
-      expect(existsSync(lock)).toBe(false)
-      expect(await harness(w.install).run()).toBe(0)
-      expect(existsSync(lock)).toBe(false)
-    })
-  })
-
-  test('a failed install is reported with the new version and the fix, not as success', async () => {
-    const w = world()
-    w.push('two')
-    const h = harness(w.install, 1)
-    expect(await h.run()).toBe(1)
-    const e = h.err.join('\n')
-    expect(e).toContain(`now at ${w.sha()}`)
-    expect(e).toContain('pnpm install --frozen-lockfile --config.package-import-method=copy failed')
-    expect(h.out.join('\n')).not.toContain('updated:')
   })
 
   test('the pulled code checks the Bun that runs it: an older one is refused with its new version and how to upgrade', async () => {

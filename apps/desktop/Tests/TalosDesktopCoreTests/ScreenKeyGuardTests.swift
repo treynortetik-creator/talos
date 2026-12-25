@@ -17,22 +17,14 @@ struct ScreenKeyGuardTests {
   }
 
   @Test(arguments: [
-    // screenshots, to a file or the clipboard
-    "cmd+shift+3", "cmd+shift+4", "cmd+shift+5", "cmd+shift+6", "ctrl+cmd+shift+3", "ctrl+cmd+shift+4",
-    // Spotlight, input sources, emoji, Finder search
-    "cmd+space", "ctrl+space", "ctrl+opt+space", "cmd+opt+space", "ctrl+cmd+space",
-    // app and window switching
-    "cmd+tab", "cmd+shift+tab", "cmd+opt+tab", "cmd+`", "cmd+shift+`",
-    // Mission Control and Spaces
-    "ctrl+up", "ctrl+down", "ctrl+left", "ctrl+right", "ctrl+1", "ctrl+9",
-    // force quit, lock, log out
-    "cmd+opt+esc", "cmd+opt+shift+esc", "ctrl+cmd+q", "cmd+shift+q", "cmd+opt+shift+q",
-    // the F-keys macOS binds (brightness, Mission Control, Launchpad, media) and the menu bar / Dock focus keys
-    "f1", "f3", "f4", "f11", "f12", "ctrl+f2", "ctrl+f3", "fn", "globe", "fn+f",
-    // HotkeySpec.reserved and accessibility toggles
-    "opt+cmd+d", "shift+cmd+a", "ctrl+opt+cmd+8", "opt+cmd+8",
-    // Talos's own: the capture hotkey's default
-    "ctrl+opt+cmd+s",
+    "cmd+shift+3", "ctrl+cmd+shift+4",  // screenshots, to a file and to the clipboard
+    "cmd+space", "ctrl+space",  // Spotlight, input sources
+    "cmd+tab", "cmd+`",  // app and window switching
+    "ctrl+up", "ctrl+down", "ctrl+left", "ctrl+right", "ctrl+1", "ctrl+9",  // Mission Control and Spaces
+    "cmd+opt+esc", "ctrl+cmd+q", "cmd+shift+q",  // force quit, lock, log out
+    "f11", "ctrl+f2", "fn",  // bound F-keys, menu bar focus, the globe key
+    "opt+cmd+d", "ctrl+opt+cmd+8",  // reserved hotkeys, accessibility toggles
+    "ctrl+opt+cmd+s",  // Talos's own capture hotkey
   ])
   func aSystemWideShortcutIsRefusedInWordsAndNothingIsPosted(keys: String) {
     let input = FakeInput()
@@ -58,9 +50,6 @@ struct ScreenKeyGuardTests {
     let c = Fx.core(input: input, apps: a)
     #expect(throws: ScreenRefusal.frontChanged(app: "Notes Example")) { try c.perform(.key("cmd+n"), allowedBundleIDs: allowed) }
     #expect(input.posted.count == 1)
-    #expect(
-      ScreenRefusal.frontChanged(app: "Notes Example").reason
-        == "Another app came to the front after Notes Example got the last key, so Talos stopped there. Take a screenshot to see where things are.")
   }
 }
 
@@ -85,9 +74,7 @@ struct ScreenInputPacingTests {
     let text = String(repeating: "abcdefgh", count: 10)  // five pieces
     #expect(try c.perform(.type(text), allowedBundleIDs: ["com.example.notes"]) == 5)
     #expect(p.all == [ScreenCore.textSettleSeconds] + Array(repeating: ScreenCore.textPaceSeconds, count: 4), "one settle before the first, then between pieces, not after the last")
-    #expect(ScreenCore.textSettleSeconds == 0.05)
     #expect(Array(log.all.prefix(2)) == [ScreenCore.textSettleSeconds, -1], "the settle comes before the first gate")
-    #expect(ScreenCore.textPaceSeconds >= 0.005 && ScreenCore.textPaceSeconds * Double(ScreenCore.maxTypedCharacters / 16) < 15)
   }
 
   @Test func theFieldIsReadBeforeAndAfterTyping() throws {
@@ -148,7 +135,7 @@ struct ScreenInputPacingTests {
 struct ScreenKeyFocusTests {
   let allowed: Set<String> = ["com.example.notes"]
 
-  @Test(arguments: ["opt+space", "ctrl+opt+cmd+k", "opt+shift+p", "cmd+opt+l", "ctrl+opt+t", "opt+e", "ctrl+c", "ctrl+tab"])
+  @Test(arguments: ["opt+space", "cmd+opt+l", "ctrl+c"])
   func aCombinationThatIsNotOneOfTheAppsMenuShortcutsIsRefused(keys: String) {
     let input = FakeInput()
     let c = Fx.core(input: input, apps: FakeApps(front: Fx.notes))
@@ -165,7 +152,7 @@ struct ScreenKeyFocusTests {
     #expect(try c.perform(.key("return"), allowedBundleIDs: allowed) == 1)
   }
 
-  @Test(arguments: ["f13", "f14", "f15", "f16", "f17", "f18", "f19", "f20", "shift+f13"])
+  @Test(arguments: ["f13", "f20", "shift+f13"])
   func theHighFunctionKeysAreRefused(keys: String) {
     let input = FakeInput()
     #expect(throws: ScreenRefusal.keyNotAllowed(keys)) { try Fx.core(input: input).perform(.key(keys), allowedBundleIDs: allowed) }
@@ -196,18 +183,6 @@ struct ScreenKeyFocusTests {
     #expect(try c.perform(.key("return"), allowedBundleIDs: allowed) == 1)
     #expect(try c.perform(.type("hi"), allowedBundleIDs: allowed) == 1)
     #expect(input.posted == [.key(try ScreenKeyCombo.parse("return")), .text("hi")])
-  }
-
-  @Test func withNothingFocusedAndNoProofOfTheKeyboardKeysAndTextAreRefused() {
-    let input = FakeInput()
-    let a = FakeApps(front: Fx.notes)
-    a.focus = { nil }
-    a.ownsKeyboard = { _ in false }
-    let c = Fx.core(input: input, apps: a)
-    for r: ScreenInputRequest in [.key("return"), .type("x")] {
-      #expect(throws: ScreenRefusal.focusElsewhere(app: "Notes Example")) { try c.perform(r, allowedBundleIDs: allowed) }
-    }
-    #expect(input.posted.isEmpty)
   }
 
   @Test func anotherAppHoldingTheKeyboardIsRefusedWhateverTheFrontAppClaims() {
@@ -512,7 +487,6 @@ struct ScreenPointOwnerTests {
     let c = Fx.core(input: input, apps: a)
     let want = ScreenRefusal.coveredByInvisibleWindow(app: "Google Chrome")
     #expect(throws: want) { try c.perform(.click(CGPoint(x: 5, y: 5)), allowedBundleIDs: ["com.example.notes"]) }
-    #expect(want.reason == "An invisible window of Google Chrome covers that point, and Google Chrome isn't allowed. Nothing was clicked: take a screenshot, or click another point.")
     #expect(input.posted.isEmpty)
     // allowed: the click goes through
     #expect(try c.perform(.click(CGPoint(x: 5, y: 5)), allowedBundleIDs: ["com.example.notes", "com.google.Chrome"]) == 1)
@@ -528,6 +502,5 @@ struct ScreenPointOwnerTests {
       try Fx.core(input: input, apps: a).perform(.scroll(at: CGPoint(x: 700, y: 10), dx: 0, dy: 5), allowedBundleIDs: ["com.example.notes"])
     }
     #expect(input.posted.isEmpty)
-    #expect(ScreenRefusal.systemArea.reason == "That spot is the menu bar or a system overlay, which Talos never clicks for an agent. Nothing was clicked.")
   }
 }

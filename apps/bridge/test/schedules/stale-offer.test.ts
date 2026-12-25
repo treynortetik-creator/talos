@@ -13,9 +13,8 @@ afterEach(async () => {
 const REOFFERED = 'SKIP: its instructions changed since this was offered; a new run was offered with the approved text'
 const REPLACED = 'SKIP: this run was replaced by a new one when its instructions changed'
 
-const setPrompt = (prompt: string) => {
-  const det = h.box.api<{ schedule: { etag: string } }>(['detail', 'daily-digest'])
-  h.box.change({ op: 'update', id: 'daily-digest', base_etag: det.schedule.etag, set: { prompt } })
+const setPrompt = async (prompt: string) => {
+  await h.change({ op: 'update', id: 'daily-digest', base_etag: h.jobs()[0]?.etag as string, set: { prompt } })
 }
 const runIds = () => h.notesOf('schedule_run').map((x) => x.meta.run_id as string)
 
@@ -25,7 +24,7 @@ async function staleRunNow(opts: Parameters<typeof startSched>[0] = {}) {
   const f = await h.app.runScheduleNow('daily-digest', { again: true })
   await h.app.expectFrame('ack', (a) => a.ref === f.id, { direction: 'in' })
   const r1 = (await nextRun(h)).meta.run_id as string
-  setPrompt('New text.\n')
+  await setPrompt('New text.\n')
   await h.advance(2_100, { catchUp: false })
   return r1
 }
@@ -47,7 +46,7 @@ test('a replaced id stays refused when the old instructions come back and after 
   const r1 = await staleRunNow()
   expect(await h.agent.start(r1)).toBe(REOFFERED)
   const r2 = runIds()[1] as string
-  setPrompt(before) // r1's content hash matches again: it must still not run beside r2
+  await setPrompt(before) // r1's content hash matches again: it must still not run beside r2
   h = await restartBridge(h)
   expect(await h.agent.start(r1)).toBe(REPLACED)
   expect(r2).not.toBe(r1)

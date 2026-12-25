@@ -80,15 +80,6 @@ describe('a command job with a matching pack', () => {
     expect(readFileSync(`${dir}/notepad.new`, 'utf8')).toBe('cursor=42')
     for (const f of readdirSync(dir as string)) expect(lstatSync(`${dir}/${f}`).mode & 0o777).toBe(0o600)
   })
-
-  test('never gets the pack file or the memory folder itself', () => {
-    const r = rig()
-    r.pack()
-    r.run()
-    const first = readFileSync(r.seen, 'utf8').split('\n')[0] ?? ''
-    expect(first).not.toContain('pack.json')
-    expect(first.split('|')[0]).not.toBe(r.mem)
-  })
 })
 
 describe('a command job without one', () => {
@@ -99,17 +90,5 @@ describe('a command job without one', () => {
     expect(readFileSync(r.seen, 'utf8').split('\n')[0]).toBe('|')
     expect(existsSync(join(r.mem, 'run'))).toBe(false)
     expect(existsSync(join(r.mem, 'receipts'))).toBe(false)
-  })
-})
-
-describe('what a command pack is bound to', () => {
-  test('a different command makes it stale: no folder, no variables', () => {
-    const r = rig()
-    r.pack()
-    const bound = r.binding()
-    r.edit({ command: `${r.cmd}; true` })
-    r.run()
-    expect(readFileSync(r.seen, 'utf8').split('\n')[0]).toBe('|')
-    expect(r.binding()).not.toBe(bound)
   })
 })

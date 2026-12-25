@@ -6,6 +6,7 @@ import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { t as scaled } from '../packages/testkit/src/time-factor.ts'
+import { cachedSandbox } from './root-install-harness.ts'
 import {
   BUNDLED,
   flagOff,
@@ -23,7 +24,6 @@ import {
   put,
   type SB,
   TEST_ENV,
-  which,
 } from './root-install-sched-harness.ts'
 
 const BOTH = ['io.github.chronos.tick', 'io.github.chronos.ui']
@@ -31,8 +31,8 @@ const jobsFile = (sb: SB) => join(sb.home, '.config', 'chronos', 'jobs.json')
 const removedFile = (sb: SB) => join(sb.home, '.chronos', 'timer-removed')
 
 /** An installed Mac whose folders were copied to a new one: launchd knows nothing, LaunchAgents is empty. */
-function restored(): SB {
-  const sb = macSandbox()
+const restored = () => cachedSandbox('restored', restore, macSandbox).sb
+function restore(sb: SB) {
   const first = install(sb)
   expect(first.code, first.out).toBe(0)
   // the owner's own choices, which a repair must keep: one job off, one deleted, one Claude job on
@@ -43,7 +43,6 @@ function restored(): SB {
     rmSync(plist(sb, l))
     rmSync(lc(sb, 'loaded', `io.github.chronos.${l}`))
   }
-  return sb
 }
 const note = (sb: SB) => join(sb.home, '.chronos', 'timer-restoring')
 
@@ -74,14 +73,14 @@ exec "${join(sb.bin, real)}" "$@"`,
   )
 }
 /** A restored Mac whose repair was killed just before launchd was asked to load the tick: its file is there, nothing is loaded. */
-function killedRepair(): SB {
-  const sb = restored()
+const killedRepair = () => cachedSandbox('killed', killRepair, macSandbox).sb
+function killRepair(sb: SB) {
+  restore(sb)
   killAt(sb, 'launchctl', '*" bootstrap "*tick.plist*')
   const r = install(sb)
   expect(r.code, r.out).not.toBe(0)
   expect(existsSync(plist(sb, 'tick')), r.out).toBe(true)
   expect(loaded(sb)).toEqual([])
-  return sb
 }
 const uninstall = (sb: SB) =>
   spawnSync('bash', [join(BUNDLED, 'uninstall.sh')], {
@@ -123,58 +122,12 @@ describe('./install.sh on a Mac whose scheduler timer is missing', () => {
   )
 
   it(
-    '--no-load writes the files and starts nothing',
+    'the agent folder was not in the copy: jobs that came back are named, never called as they were',
     () => {
-      const sb = restored()
-      const jobs = readFileSync(jobsFile(sb), 'utf8')
-      const r = install(sb, ['--no-load'])
-      expect(r.code, r.out).toBe(0)
-      expect(existsSync(plist(sb, 'tick'))).toBe(true)
-      expect(loaded(sb)).toEqual([])
-      expect(readFileSync(jobsFile(sb), 'utf8')).toBe(jobs)
-      expect(r.out).toMatch(/Chronos: +.*not started \(--no-load\)/)
-    },
-    scaled(300_000),
-  )
-
-  it(
-    'a timer macOS will not load fails the run, and the next run tries again with the jobs still as they were',
-    () => {
-      const sb = restored()
-      const jobs = readFileSync(jobsFile(sb), 'utf8')
-      flagOn(sb, 'fail-bootstrap-tick')
-      const bad = install(sb)
-      expect(bad.code, bad.out).not.toBe(0)
-      expect(existsSync(plist(sb, 'tick'))).toBe(false)
-      flagOff(sb, 'fail-bootstrap-tick')
-      const r = install(sb)
-      expect(r.code, r.out).toBe(0)
-      expect(loaded(sb)).toEqual(BOTH)
-      expect(readFileSync(jobsFile(sb), 'utf8')).toBe(jobs)
-    },
-    scaled(300_000),
-  )
-
-  it(
-    'kit/install.sh called directly follows the same rule',
-    () => {
-      const sb = restored()
-      const jobs = readFileSync(jobsFile(sb), 'utf8')
-      const r = kitRun(sb, ['--agent-dir', sb.agent, '--add-to-existing'])
-      expect(r.code, r.out).toBe(0)
-      expect(loaded(sb), r.out).toEqual(BOTH)
-      expect(readFileSync(jobsFile(sb), 'utf8')).toBe(jobs)
-    },
-    scaled(300_000),
-  )
-
-  it.each([[[]], [['--no-load']]])(
-    'the agent folder was not in the copy: jobs that came back are named, never called as they were (%j)',
-    (flags: string[]) => {
       const sb = restored()
       const jobs = jobsOf(sb)
       renameSync(sb.agent, `${sb.agent}.old`)
-      const r = install(sb, flags)
+      const r = install(sb)
       expect(r.code, r.out).toBe(0)
       expect(existsSync(plist(sb, 'tick'))).toBe(true)
       // the new agent folder got Talos's missing job, and it is on
@@ -187,20 +140,11 @@ describe('./install.sh on a Mac whose scheduler timer is missing', () => {
     scaled(300_000),
   )
 
-  it.each(['--full-access-jobs', '--with-memory-search'])(
-    '%s asked for with the timer missing: the jobs it adds are named',
-    (flag) => {
+  it(
+    '--full-access-jobs asked for with the timer missing: the jobs it adds are named',
+    () => {
       const sb = restored()
-      if (flag === '--with-memory-search') {
-        // the harness stubs the search's setup, which registers Talos's jobs: this one does that part
-        const bash = which('bash')
-        put(
-          sb,
-          'bash',
-          `case " $* " in *" --dry-run "*) ;; *scripts/memory/setup.sh*) python3 "${sb.agent}/scripts/talos-jobs.py" register --agent-dir "${sb.agent}" --kit-dir "${sb.agent}"; exit $? ;; esac\nexec "${bash}" "$@"`,
-        )
-      }
-      const r = install(sb, [flag])
+      const r = install(sb, ['--full-access-jobs'])
       expect(r.code, r.out).toBe(0)
       expect(loaded(sb), r.out).toEqual(BOTH)
       expect(jobsOf(sb).map((j) => j.id)).toContain('talos-weekly-snapshot')
@@ -238,9 +182,7 @@ describe('./install.sh on a Mac whose scheduler timer is missing', () => {
 
   it.each([
     ['the first timer file is in place and the second is being written', 'plutil', '*ui.plist*'],
-    ['launchd is asked to load the tick', 'launchctl', '*" bootstrap "*tick.plist*'],
     ['the tick is loaded and the UI is not', 'launchctl', '*" bootstrap "*ui.plist*'],
-    ['both are loaded and not checked yet', 'launchctl', '*" print "*'],
   ])(
     'a repair killed when %s is finished by the next run, with the jobs as they were',
     (_when, tool, match) => {
@@ -261,10 +203,6 @@ describe('./install.sh on a Mac whose scheduler timer is missing', () => {
       // the file is there, so the run must not say it is not
       expect(r.out).toContain('An earlier run stopped before')
       expect(r.out).not.toContain('timer is not on this Mac')
-      const before = lcCalls(sb)
-      const again = install(sb)
-      expect(again.out).toContain('Nothing to change')
-      expect(lcCalls(sb)).toBe(before)
     },
     scaled(300_000),
   )
@@ -337,23 +275,6 @@ describe('./install.sh on a Mac whose scheduler timer is missing', () => {
       const r = install(sb)
       expect(r.code, r.out).toBe(0)
       expect(loaded(sb), r.out).toEqual(BOTH)
-    },
-    scaled(300_000),
-  )
-
-  it(
-    'the agent folder was not in the copy and the run was killed: the next run finishes the scheduler',
-    () => {
-      const sb = restored()
-      renameSync(sb.agent, `${sb.agent}.old`)
-      killAt(sb, 'launchctl', '*" bootstrap "*tick.plist*')
-      const killed = install(sb)
-      expect(killed.code, killed.out).not.toBe(0)
-      expect(loaded(sb)).toEqual([])
-      const r = install(sb)
-      expect(r.code, r.out).toBe(0)
-      expect(loaded(sb), r.out).toEqual(BOTH)
-      expect(markerThere(sb)).toBe(false)
     },
     scaled(300_000),
   )

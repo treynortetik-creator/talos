@@ -56,6 +56,7 @@ export function workersStatus(d: Deps, file: WorkersFileT | null, g: GovernorRea
     governor: g.resets_at ? { state: g.state, resets_at: g.resets_at } : { state: g.state },
     at: new Date(now).toISOString(),
     rewind: true, // controls.ts rewindChat
+    warm: true, // warm.ts
     ...(ctx.secretCards ? { save_key: true as const } : {}), // secrets/service.ts prepareNew
     ...(ctx.folderDrop?.available ? { folder_drop: true as const } : {}), // files/folder-drop.ts
     ...(appFeatures ? { app_features: appFeatures } : {}),

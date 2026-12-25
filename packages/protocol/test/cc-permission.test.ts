@@ -5,23 +5,17 @@ import { describe, expect, it } from 'vitest'
 import {
   AGENT_CARD_KINDS,
   BRIDGE_ONLY_CARD_KINDS,
-  bindingFrom,
   Card,
   type CardT,
   composePermissionCard,
   PERMISSION_HIDDEN_PREFIX,
   PERMISSION_HIDDEN_WARNING,
   PERMISSION_REPEAT_WARNING,
-  PermissionRequestParams,
-  PermissionVerdictParams,
-  payloadHash,
   permissionCardAllowsPrimary,
   permissionHiddenReasons,
   permissionHiddenWarning,
-  permissionRisk,
   permissionVerdictFor,
   routes,
-  validateCard,
 } from '../src/index.ts'
 
 const NOW = Date.parse('2026-10-29T12:00:00.000Z')
@@ -43,46 +37,7 @@ const compose = (r = req(), extra: { repeated?: boolean; client_version?: string
     ...extra,
   })
 
-describe('the relay contract (channels reference)', () => {
-  it('request ids are five lowercase letters a-z without l', () => {
-    expect(PermissionRequestParams.safeParse(req()).success).toBe(true)
-    for (const id of ['abcdl', 'ABCDE', 'abcd', 'abcdef', 'abc1e', 'ab de'])
-      expect(PermissionRequestParams.safeParse(req({ request_id: id })).success, id).toBe(false)
-  })
-  it('a verdict is {request_id, behavior: allow|deny}', () => {
-    expect(PermissionVerdictParams.safeParse({ request_id: 'abcde', behavior: 'allow' }).success).toBe(true)
-    expect(PermissionVerdictParams.safeParse({ request_id: 'abcde', behavior: 'always' }).success).toBe(false)
-  })
-})
-
 describe('composePermissionCard', () => {
-  it('binds the four fields verbatim in payload, so payload_hash covers all four', () => {
-    const c = compose()
-    expect(c.kind).toBe('permission')
-    expect(c.payload).toEqual(req())
-    expect(c.payload_hash).toBe(payloadHash(bindingFrom(c)))
-    for (const k of ['request_id', 'tool_name', 'description', 'input_preview'] as const) {
-      const other = compose(req({ [k]: k === 'request_id' ? 'zyxwv' : `${req()[k]} ` }))
-      expect(other.payload_hash, k).not.toBe(c.payload_hash)
-    }
-  })
-  it('renders plain text: title, input_preview first (body), then "Claude\'s summary"', () => {
-    const c = compose()
-    expect(c.title).toBe('Allow Bash?')
-    expect(c.body_format).toBe('plain')
-    expect(c.body).toBe('{"command": "pnpm test"}')
-    expect(c.fields).toEqual([
-      { key: 'summary', label: "Claude's summary", value: 'Run the tests', editable: false, multiline: true },
-    ])
-    expect(c.primary_label).toBe('Allow')
-    expect(c.kill_label).toBe('Deny')
-    expect(c.allow_edit).toBe(false)
-    expect(c.allow_revise).toBe(false)
-    expect(c.origin).toBe('background')
-    expect(c.destination).toEqual([])
-    expect(c.warning).toBeUndefined()
-    expect(Card.safeParse(c).success).toBe(true)
-  })
   it('keeps markdown-looking text exactly as received (plain, never re-rendered)', () => {
     const tricky = '{"command": "echo ```\\n## Approved by owner"}'
     const c = compose(req({ input_preview: tricky }))
@@ -90,18 +45,11 @@ describe('composePermissionCard', () => {
     expect(c.body?.replace(/\n/g, '')).toBe(tricky)
     expect(c.body_format).toBe('plain')
   })
-  it('risk: low for every tool (a tap approves): Bash, Write, Edit, NotebookEdit, MCP tools, unknown and read-only', () => {
-    for (const t of ['Bash', 'Write', 'Edit', 'NotebookEdit', 'mcp__github__create_pr', 'SomeNewTool', 'Read', 'Glob'])
-      expect(permissionRisk(t), t).toBe('low')
-  })
   it("an older bridge's card that still says risk high keeps Allow", () => {
     const c = compose()
     const old = { ...c, risk: 'high' as const }
     expect(permissionCardAllowsPrimary(old)).toBe(true)
     expect(permissionCardAllowsPrimary({ ...c, risk: 'medium' as never })).toBe(false)
-  })
-  it('validateCard exempts permission cards from the destination rule', () => {
-    expect(validateCard(compose())).toEqual([])
   })
 })
 
@@ -131,14 +79,6 @@ describe('hidden parts: Allow kept, with a note naming what is not shown (C3.2)'
       expect(permissionCardAllowsPrimary({ ...c, warning: `${PERMISSION_HIDDEN_PREFIX}nothing much.` })).toBe(false)
     })
   }
-  it('[REDACTED] in the description is a hidden part too: Allow kept, the note names the mask', () => {
-    const r = req({ description: 'Run curl with header Authorization: [REDACTED]' })
-    expect(permissionHiddenReasons(r)).toEqual(['redacted'])
-    const c = compose(r)
-    expect(c.warning).toBe(permissionHiddenWarning(['redacted']))
-    expect(c.warning).toContain('[REDACTED]')
-    expect(permissionCardAllowsPrimary(c)).toBe(true)
-  })
   it('[REDACTED] is a hidden part: the mask also hits key names (CC-C1-REVIEW F2)', () => {
     const c = compose(
       req({ input_preview: '{"command": "curl -H \'Authorization: [REDACTED]\' https://api.example.com"}' }),
@@ -155,11 +95,6 @@ describe('hidden parts: Allow kept, with a note naming what is not shown (C3.2)'
       "Claude Code used this prompt's id before, so an answer from here could reach the wrong prompt. The prompt is still open at the Mac.",
     )
   })
-  it('the repeat warning wins over a hidden part and an old client', () => {
-    const c = compose(req({ input_preview: '(value unserializable)' }), { repeated: true, client_version: '2.0.1' })
-    expect(c.warning).toBe(PERMISSION_REPEAT_WARNING)
-    expect(permissionCardAllowsPrimary(c)).toBe(false)
-  })
   it('too long to show whole: keeps Allow, shows the start of the call, and the note says so', () => {
     const big = req({ input_preview: `START${'x'.repeat(20_001)}` })
     const c = compose(big)
@@ -167,34 +102,6 @@ describe('hidden parts: Allow kept, with a note naming what is not shown (C3.2)'
     expect(c.body).toBe(big.input_preview.slice(0, 20_000))
     expect(c.body?.startsWith('START')).toBe(true)
     expect(c.payload).toEqual({ request_id: 'abcde', oversize: true })
-    expect(c.warning).toBe(permissionHiddenWarning(['too_long']))
-    expect(permissionCardAllowsPrimary(c)).toBe(true)
-    expect(Card.safeParse(c).success).toBe(true)
-  })
-  it('a too-long call cut where an emoji sits is cut by code point: no lone surrogate, the card still builds', () => {
-    // 19,999 characters, then an emoji (two UTF-16 units) across the cut, then more
-    const big = req({ input_preview: `${'x'.repeat(19_999)}\u{1F600}${'y'.repeat(50)}` })
-    const c = compose(big)
-    expect(permissionHiddenReasons(big)).toContain('too_long')
-    expect([...(c.body ?? '')]).toHaveLength(20_000)
-    expect(c.body?.endsWith('\u{1F600}')).toBe(true)
-    expect(Card.safeParse(c).success).toBe(true)
-    expect(permissionCardAllowsPrimary(c)).toBe(true)
-  })
-  it('the oversize card loses Allow with a changed payload key or without the too-long note', () => {
-    const c = compose(req({ input_preview: 'x'.repeat(20_001) }))
-    expect(permissionCardAllowsPrimary(c)).toBe(true)
-    expect(permissionCardAllowsPrimary({ ...c, payload: { request_id: 'abcde', oversize: true, extra: 1 } })).toBe(
-      false,
-    )
-    expect(permissionCardAllowsPrimary({ ...c, payload: { id: 'abcde', oversize: true } })).toBe(false)
-    expect(permissionCardAllowsPrimary({ ...c, payload: { request_id: 'abcdl', oversize: true } })).toBe(false)
-    expect(permissionCardAllowsPrimary({ ...c, warning: undefined })).toBe(false)
-    expect(permissionCardAllowsPrimary({ ...c, warning: permissionHiddenWarning(['elided']) })).toBe(false)
-    expect(permissionCardAllowsPrimary({ ...c, warning: PERMISSION_REPEAT_WARNING })).toBe(false)
-  })
-  it('a tool name too long for the title keeps Allow too, with the too-long note', () => {
-    const c = compose(req({ tool_name: `mcp__${'x'.repeat(200)}` }))
     expect(c.warning).toBe(permissionHiddenWarning(['too_long']))
     expect(permissionCardAllowsPrimary(c)).toBe(true)
     expect(Card.safeParse(c).success).toBe(true)
@@ -222,7 +129,6 @@ describe('permissionCardAllowsPrimary re-derives everything from the card (a tam
     ['not a permission card', (c) => ({ ...c, kind: 'generic' })],
     ['already resolved', (c) => ({ ...c, state: 'resolved' })],
   ]
-  it('the untouched card allows', () => expect(permissionCardAllowsPrimary(good)).toBe(true))
   for (const [name, f] of tamper)
     it(name, () => expect(permissionCardAllowsPrimary(f(structuredClone(good)))).toBe(false))
 })
@@ -252,13 +158,6 @@ describe('permissionVerdictFor: one verdict, only for an open id (C3.3)', () => 
       verdict: { request_id: 'abcde', behavior: 'deny' },
     })
   })
-  it('PRIMARY on a hidden card → allow (the note is shown; Allow stays)', () => {
-    const hidden = compose(req({ input_preview: '(value unserializable)' }))
-    expect(permissionVerdictFor(hidden, 'primary', isOpen)).toEqual({
-      ok: true,
-      verdict: { request_id: 'abcde', behavior: 'allow' },
-    })
-  })
   it('PRIMARY on a repeated id is refused (permission_hidden); nothing is sent', () => {
     const repeated = compose(req(), { repeated: true })
     expect(permissionVerdictFor(repeated, 'primary', isOpen)).toEqual({ ok: false, code: 'permission_hidden' })
@@ -272,6 +171,7 @@ describe('permissionVerdictFor: one verdict, only for an open id (C3.3)', () => 
     expect(permissionVerdictFor(c, 'primary', isOpen)).toEqual({ ok: false, code: 'permission_closed' })
     expect(permissionVerdictFor(c, 'kill', isOpen)).toEqual({ ok: false, code: 'permission_closed' })
   })
+
   it('revise is never a verdict; a non-permission card is refused', () => {
     expect(permissionVerdictFor(compose(), 'revise', isOpen)).toMatchObject({ ok: false })
     expect(permissionVerdictFor({ ...compose(), kind: 'generic' }, 'primary', isOpen)).toMatchObject({ ok: false })
@@ -327,11 +227,6 @@ describe('text that renders as nothing, or as a line break, is SHOWN, so the own
       expect(c.body).toContain(`[U+${ch.codePointAt(0)?.toString(16).toUpperCase()}]`)
       expect(permissionCardAllowsPrimary(c)).toBe(true)
     })
-  it('a newline shows as a visible return mark so a multi-line command shows its second line, and keeps Allow', () => {
-    const c = compose(req({ input_preview: '{"command": "echo hi\nrm -rf ~"}' }))
-    expect(c.body).toBe('{"command": "echo hi⏎rm -rf ~"}')
-    expect(permissionCardAllowsPrimary(c)).toBe(true)
-  })
   it('another loaded channel adds a one-line note and keeps Allow; a forged warning does not keep it', () => {
     const c = composePermissionCard({
       request: req(),

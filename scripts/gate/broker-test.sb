@@ -23,7 +23,8 @@
 ;; THE HOLES THAT REMAIN (named so nobody thinks they are closed):
 ;;   - a file the list below does not name is readable if its path is known (another dotfile, a browser profile, a project outside
 ;;     the home). The throwaway HOME means a test that looks in ~ finds nothing, but an absolute path still works.
-;;   - writes anywhere the user can write, outside the denied paths (a test can change the checkout it runs in, and the caches).
+;;   - writes anywhere the user can write, outside the denied paths (a test can change the checkout it runs in, and the caches; it
+;;     could also fill a folder inside its own run folder and rename a parent of the gate's records onto it).
 ;;   - the machine itself can still be reached on localhost: another local service that trusts local callers is in reach.
 ;;   - processes the test starts inherit this profile; a launchd job or an app started through a service that is not a child (an
 ;;     `open`, a launchctl bootstrap) runs outside it. The agent directories and shell start-up files are denied for writing below,
@@ -102,6 +103,12 @@
 (deny file-write* (literal (string-append (param "REAL_HOME") "/.bashrc")))
 (deny file-write* (literal (string-append (param "REAL_HOME") "/.bash_profile")))
 (deny file-write* (literal (string-append (param "REAL_HOME") "/.profile")))
+
+;; what a later gate believes: its records of green steps (it skips tests on them) and the folder its lanes report in. A test may
+;; still make its own inside its run folder (talos-vitest-run-*): the gate's own tests do
+(deny file-write* (regex #"/gate-results(/|$)"))
+(deny file-write* (regex #"/talos-gate-lanes-"))
+(allow file-write* (regex #"^/.*/talos-vitest-run-[^/]*/.*(/gate-results(/|$)|/talos-gate-lanes-)"))
 
 ;; the keychain and the credential daemons
 (deny mach-lookup

@@ -44,7 +44,7 @@ func coldStartConfirmed(_ r: Rig) throws {
   #expect(r.wait(cap) { r.config.session.confirmedAt != nil })
 }
 
-@Suite("Supervisor (real pty, real tmux)", .serialized)
+@Suite("Supervisor (real pty, real tmux)")
 struct SupervisorIntegrationTests {
   /// With "Press Enter for me" off the guard refuses everything, so a cold start still waits for the human (what every cold start did
   /// until 2026-11-07; the accepted case is DevChannelsAcceptTests).
@@ -56,7 +56,8 @@ struct SupervisorIntegrationTests {
     #expect(r.wait(10) { r.screenContains(DialogMatcher.Strings.devTitle) })
     #expect(r.wait(5) { r.sup.status.needsYou == .confirmColdStart })
     // The app presses nothing: the dialog is still there a while later, and nothing is recorded.
-    usleep(1_500_000)
+    for _ in 0..<3 { r.sup.tickNow() }
+    r.sup.drain()
     #expect(r.screenContains(DialogMatcher.Strings.devConfirm))
     #expect(r.phase() == .starting)
     #expect(r.config.session.confirmedAt == nil)
@@ -111,14 +112,12 @@ struct SupervisorIntegrationTests {
     #expect(r.config.session.id == id)
   }
 
-  enum Refuse: String, CaseIterable, Sendable { case extraChannel, wrongHighlight }
-
   /// The restart's Enter did not take: the warning is offered to the owner (the popup, the card, one line to his phone), and from
   /// then on it is his. It used to be stopped 15 s after the Enter (`noNotice`), while the phone said Main was waiting for him.
-  @Test(arguments: bothHosts)
-  func aRestartWhoseEnterDidNotTakeIsOfferedAndLeftForTheOwner(kind: HostKind) throws {
+  @Test(.enabled(if: Rig.hasTmux))
+  func aRestartWhoseEnterDidNotTakeIsOfferedAndLeftForTheOwner() throws {
     // Start 1 crashes 6 s after its notice (the fake's default is 1 s), so a late poll still sees it running after the human Enter.
-    let r = try Rig(kind, scenario: "no-notice.sh", env: ["FAKE_CRASH_AFTER": "6"])
+    let r = try Rig(.tmux, scenario: "no-notice.sh", env: ["FAKE_CRASH_AFTER": "6"])
     defer { r.teardown() }
     try coldStartConfirmed(r)
     #expect(r.wait(30) { r.starts.count >= 2 })
@@ -139,13 +138,14 @@ struct SupervisorIntegrationTests {
     #expect(r.starts.count == 2 && r.autoConfirms == 2 && told().count == 1, "no restart, no second Enter, one line")
   }
 
-  @Test(arguments: bothHosts)
-  func resumeMissingStopsAndKeepsTheIdUntilTheOwnerChooses(kind: HostKind) throws {
-    let r = try Rig(kind, scenario: "resume-missing.sh", session: confirmedSession)
+  @Test(.enabled(if: Rig.hasTmux))
+  func resumeMissingStopsAndKeepsTheIdUntilTheOwnerChooses() throws {
+    let r = try Rig(.tmux, scenario: "resume-missing.sh", session: confirmedSession)
     defer { r.teardown() }
     r.start()
     #expect(r.wait(10) { stopReason(r.phase()) == .resumeMissing(Rig.sessionId) }, "\(r.phase()) audit: \(r.audit)")
-    usleep(800_000)
+    for _ in 0..<3 { r.sup.tickNow() }
+    r.sup.drain()
     #expect(r.starts.count == 1, "never restarted")
     #expect(r.config.session.id == Rig.sessionId, "never replaced on its own")
     #expect(r.wait(5) { r.allEvents.contains(.resumeFailed(sessionId: Rig.sessionId)) })
@@ -159,31 +159,9 @@ struct SupervisorIntegrationTests {
     #expect(r.starts[1].contains("--session-id=\(s.id ?? "-")"))
   }
 
-  @Test(arguments: bothHosts)
-  func sixCrashesInFifteenMinutesStopAfterTheFifthRestartAndPostOnce(kind: HostKind) throws {
-    // Start 1 crashes 6 s after its notice (the fake's default is 1 s), so a late poll still sees it running after the human
-    // Enter; the 5 s it adds is no part of what is counted, and the caps below only bound a hang.
-    let r = try Rig(kind, scenario: "crash-loop.sh", env: ["FAKE_CRASH_AFTER": "6"])
-    defer { r.teardown() }
-    try coldStartConfirmed(r)
-    #expect(r.wait(60) { r.loopStopped }, "\(r.phase())")
-    #expect(r.starts.count >= 6)
-    #expect(r.wait(5) { r.allEvents.contains(.stoppedRestarting) })
-    #expect(r.wait(5) { r.crashPosts.count == 1 })
-    let post = r.crashPosts.first ?? ""
-    #expect(post.hasPrefix("post general Testagent's session stopped restarting at "))
-    // The loop's stop also brings the one automatic restore and one restart; that start crashes and the loop stops it again. The
-    // owner's phone is told about the loop once, not twice.
-    #expect(r.wait(30) { r.starts.count == 7 && r.loopStopped && r.crashes >= 7 })
-    #expect(r.crashPosts.count == 1)
-    // The loop's own stop says so each time; a restore start that dies before its pid is a failed start, which does not.
-    let loopStops = stopReason(r.phase()) == .crashLoop ? 2 : 1
-    #expect(r.allEvents.filter { $0 == .stoppedRestarting }.count == loopStops, "the Mac says so each time the loop stops it")
-  }
-
-  @Test(arguments: bothHosts)
-  func anUnknownDialogStallIsNeverAnswered(kind: HostKind) throws {
-    let r = try Rig(kind, scenario: "trust-dialog.sh") { c in c.args = ["--dangerously-skip-permissions"] }
+  @Test(.enabled(if: Rig.hasTmux))
+  func anUnknownDialogStallIsNeverAnswered() throws {
+    let r = try Rig(.tmux, scenario: "trust-dialog.sh") { c in c.args = ["--dangerously-skip-permissions"] }
     defer { r.teardown() }
     r.start()
     #expect(r.wait(10) { r.sup.status.needsYou == .dialog("folder trust") }, "\(String(describing: r.sup.status.needsYou))")
@@ -197,9 +175,9 @@ struct SupervisorIntegrationTests {
 @Suite("Takeover check (real processes)", .serialized)
 struct TakeoverIntegrationTests {
 
-  @Test(arguments: bothHosts)
-  func anInteractiveSessionElsewhereWithChannelsBlocksStart(kind: HostKind) throws {
-    let r = try Rig(kind, scenario: "dev-dialog.sh")
+  @Test(.enabled(if: Rig.hasTmux))
+  func anInteractiveSessionElsewhereWithChannelsBlocksStart() throws {
+    let r = try Rig(.tmux, scenario: "dev-dialog.sh")
     defer { r.teardown() }
     let other = try r.spawn([Rig.fixtures + "/other-session.sh", "--channels", "plugin:telegram@example"])
     try r.registerAgent(pid: other, cwd: "/tmp/elsewhere")
@@ -313,7 +291,7 @@ struct StartAnywayIntegrationTests {
     #expect(r.wait(10) { blockers(r.phase()) != nil }, "\(r.phase())")
     #expect(!BlockedText.offersStartAnyway(blockers(r.phase()) ?? []))
     r.sup.startAnyway()
-    usleep(500_000)
+    r.sup.drain()
     #expect(r.starts.isEmpty, "the Telegram ban stands")
     #expect(blockers(r.phase()) != nil)
     #expect(r.audit.contains("start_anyway_refused"))

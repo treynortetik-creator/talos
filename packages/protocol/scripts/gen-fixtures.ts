@@ -588,14 +588,6 @@ unsigned['agent.recover.result'] = {
   text: RECOVER_SENT_TEXT,
   at: TS,
 }
-// "Undo to here": the owner asks for the undo card of one message; the bridge answers with the card's id, or why not
-signedSrc['undo.request'] = {
-  ...env('undo.request', 190),
-  control_id: ulid(191),
-  thread_id: 'general',
-  message_id: msgId(192),
-  ...owner,
-}
 signedSrc['plugin.add.request'] = {
   ...env('plugin.add.request', 210),
   control_id: ulid(211),
@@ -608,13 +600,6 @@ unsigned['plugin.add.result'] = {
   control_id: ulid(211),
   ok: true,
   text: 'Asked the owner to add notes@market. Nothing was installed yet.',
-  at: TS,
-}
-unsigned['undo.request.result'] = {
-  ...env('undo.request.result', 193),
-  control_id: ulid(191),
-  ok: false,
-  text: 'Nothing to undo: the files already match.',
   at: TS,
 }
 unsigned['quiet.lines'] = {

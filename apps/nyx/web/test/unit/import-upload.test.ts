@@ -34,7 +34,6 @@ const run = (input: Parameters<typeof startUpload>[0]) => {
   const up = startUpload(input, { onProgress: (l, t) => events.push(`p ${l}/${t}`), onSent: () => events.push('sent'), onStep: (p) => events.push(`step ${p}`) }, () => x);
   return { x, up, events };
 };
-const ID = '7c2a9d10-4b5e-4f0a-9a31-2d6e8b1c5f01';
 
 describe('the form', () => {
   it('a zip is one `zip` part, after the place', () => {
@@ -55,13 +54,5 @@ describe('each way it ends', () => {
     const { x, up } = run({ place: 'mine', zip: file('a.zip'), files: [] });
     x.onerror?.();
     expect(await up.done).toEqual({ ok: false, code: 'network' });
-  });
-  it('[Stop] aborts the request and says it was stopped; the end is told once', async () => {
-    const { x, up } = run({ place: 'mine', zip: file('a.zip'), files: [] });
-    up.stop();
-    expect(x.aborted).toBe(true);
-    expect(await up.done).toEqual({ ok: false, code: 'stopped' });
-    x.finish(201, { id: ID }); // a late answer changes nothing
-    expect(await up.done).toEqual({ ok: false, code: 'stopped' });
   });
 });

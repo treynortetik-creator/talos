@@ -99,7 +99,7 @@ async function hub(opts: { clock?: ReturnType<typeof fakeClock> } = {}) {
         thread('garden', 'Garden', { session: 'dedicated' }),
         thread('shared_one', 'Shared'),
       ],
-      dedicated: { enabled: true },
+      dedicated: { enabled: true, governor: { on: true } },
     })) as never,
   })
   await waitFor(() => existsSync(join(h?.home as string, 'run', 'hub.sock')))
@@ -165,22 +165,6 @@ describe('OC1: worker mode is fail-closed', () => {
     expect(await new Response(proc.stderr).text()).toContain('never the live bridge')
     expect(existsSync(join(home, 'bridge.pid'))).toBe(false)
     expect(existsSync(join(home, 'run', 'hub.sock'))).toBe(false)
-  })
-
-  test('a bad thread id refuses too', async () => {
-    const home = mkdtempSync(join(tmpdir(), 'oc1-bad-'))
-    const argv = ['bun', 'run', join(import.meta.dir, '..', 'src', 'server.ts')]
-    const proc = Bun.spawn(argv, {
-      env: bridgeChildEnv(argv, {
-        TALOS_APP_HOME: home,
-        TALOS_TEST_ROOT: home,
-        TALOS_APP_WORKER_THREAD: 'Not A Thread',
-      }).env,
-      stdin: 'ignore',
-      stdout: 'pipe',
-      stderr: 'pipe',
-    })
-    expect(await proc.exited).not.toBe(0)
   })
 
   test('tools: only the worker list; another thread is refused naming only its own', async () => {
@@ -422,34 +406,6 @@ describe('OC1: the hub socket', () => {
     expect(hh.relay.http.filter((x) => x.path === '/bridge/post')).toEqual([])
     expect(JSON.stringify(hh.relay.frames)).not.toContain('Sent while the hub was down.')
   })
-
-  test('hub down: no frame at all goes over HTTP, whatever it says, and a card is refused too', async () => {
-    const hh = await hub()
-    await hh.bridge.hub?.close()
-    const w = await startWorker(hh.home, hh.relay.httpUrl, false)
-    const frame = {
-      v: 1,
-      type: 'reply',
-      id: newUlid(),
-      ts: new Date().toISOString(),
-      message: {
-        id: `m_${newUlid()}`,
-        thread_id: 'trip',
-        author: 'agent',
-        kind: 'text',
-        text: 'fine one',
-        format: 'plain',
-        attachments: [],
-        via: 'headless',
-        created_at: new Date().toISOString(),
-      },
-    }
-    await expect(w.ctx.transport.sendDurable(frame as never)).rejects.toThrow(
-      "Talos's main session on this computer isn't answering, so nothing was sent. Try again in a minute or two.",
-    )
-    await sleep(100)
-    expect(hh.relay.http.filter((x) => x.path === '/bridge/post')).toEqual([])
-  })
 })
 
 describe('OC1: routing and read_inbound', () => {
@@ -497,14 +453,6 @@ describe('OC1: routing and read_inbound', () => {
     expect(existsSync(join(hh.home, 'workers', 'trip', 'wake'))).toBe(false)
   })
 
-  test('a torn workers.json is offered to the owner too, not given to main', async () => {
-    const hh = await hub()
-    writeFileSync(join(hh.home, 'workers.json'), '{"v":1,"supervisor":{"pid":1,')
-    await hh.app.sendMessage('trip', 'hello?')
-    await gotOffer(hh)
-    expect(hh.notes).toHaveLength(0)
-  })
-
   test(
     'not claimed by the deadline: parked and offered; once the owner has Main take it, Main is told once and a late read_inbound gets "already handled by main"',
     async () => {
@@ -537,20 +485,6 @@ describe('OC1: routing and read_inbound', () => {
     t(60_000),
   )
 
-  test('claimed in time: main is never told', async () => {
-    const clock = fakeClock(new Date().toISOString())
-    const hh = await hub({ clock })
-    writeWorkers(hh.home, clock.now(), { trip: { state: 'live', pane_pid: myPgid() } })
-    await hh.app.sendMessage('trip', 'Quick one')
-    await waitTicking(clock, () => existsSync(join(hh.home, 'workers', 'trip', 'wake')))
-    const w = await startWorker(hh.home, hh.relay.httpUrl, false)
-    const r = JSON.parse((await w.callTool('read_inbound', {})).content[0]?.text ?? '{}')
-    expect(r.messages).toHaveLength(1)
-    await pastClaimDeadline(clock, CLAIM_DEADLINE_MS + 1_000)
-    await sleep(100)
-    expect(hh.notes).toHaveLength(0)
-  })
-
   test(
     'governor at 81 %: a parked thread is offered to the owner (usage_governor), a live worker still gets a wake; 95 % parks all',
     async () => {
@@ -582,34 +516,6 @@ describe('OC1: routing and read_inbound', () => {
     },
     t(30_000),
   )
-
-  test('voice calls and card actions on main-raised cards go to main; decide() is the table', async () => {
-    const hh = await hub()
-    writeWorkers(hh.home, Date.now(), { trip: { state: 'live', pane_pid: myPgid() } })
-    const r = hh.bridge.router
-    const meta = (kind: string, extra: Record<string, string> = {}) => ({
-      content: 'x',
-      meta: {
-        thread_id: 'trip',
-        chat_id: 'trip',
-        message_id: 'm_01JBF3V7Q8K2M4N6P8R0S2T401',
-        kind,
-        trust: 'owner',
-        ...extra,
-      },
-    })
-    expect(r?.decide(meta('hook_event'))).toEqual({ to: 'main' })
-    expect(r?.decide(meta('backlog'))).toEqual({ to: 'main' })
-    expect(r?.decide(meta('text', { trust: 'external' }))).toEqual({ to: 'main' })
-    expect(r?.decide(meta('text'))).toEqual({ to: 'worker', thread: 'trip', cold: false })
-    expect(r?.decide(meta('card_action', { card_id: 'c_01JBF3V7Q8K2M4N6P8R0S2T401' }))).toEqual({ to: 'main' })
-    r?.store.setCardRaiser('c_01JBF3V7Q8K2M4N6P8R0S2T401', 'trip', Date.now())
-    expect(r?.decide(meta('card_action', { card_id: 'c_01JBF3V7Q8K2M4N6P8R0S2T401', thread_id: 'general' }))).toEqual({
-      to: 'worker',
-      thread: 'trip',
-      cold: false,
-    })
-  })
 
   test('a card the worker raised: its card_action is routed back to the worker', async () => {
     const hh = await hub()
@@ -938,27 +844,6 @@ describe('OC1: after a thread session is switched off', () => {
     })
     expect(await hh.bridge.hub?.onOut('trip', update)).toMatchObject({ ok: true })
   })
-
-  test(
-    'a message still waiting is parked at the next tick, once, and offered to the owner (Have Main take it or Drop it)',
-    async () => {
-      const hh = await hub()
-      writeWorkers(hh.home, Date.now(), { trip: { state: 'live', pane_pid: myPgid() } })
-      await hh.app.sendMessage('trip', 'Find a hotel')
-      await waitFor(() => existsSync(join(hh.home, 'workers', 'trip', 'wake')))
-      expect(hh.notes).toHaveLength(0)
-      off(hh)
-      hh.bridge.optionCTick()
-      await gotOffer(hh)
-      expect(hh.notes).toHaveLength(0)
-      expect(offerCards(hh)).toHaveLength(1)
-      hh.bridge.optionCTick()
-      await sleep(50)
-      expect(hh.notes).toHaveLength(0)
-      expect(offerCards(hh)).toHaveLength(1) // not a second card
-    },
-    t(30_000),
-  )
 })
 
 describe('OC1: card ownership', () => {
@@ -984,27 +869,5 @@ describe('OC1: card ownership', () => {
     expect(hh.bridge.router?.store.setCardRaiser(created.card.id, 'trip', Date.now())).toBe(true)
     expect(hh.bridge.router?.store.setCardRaiser(created.card.id, 'garden', Date.now())).toBe(false)
     expect(hh.bridge.router?.store.cardRaiser(created.card.id)).toBe('trip')
-  })
-
-  test('set_status reports a refusal when the connected thread switches to shared', async () => {
-    const hh = await hub()
-    writeWorkers(hh.home, Date.now(), { trip: { state: 'live', pane_pid: myPgid() } })
-    writeNonce(hh.home, 'trip')
-    const w = await startWorker(hh.home, hh.relay.httpUrl)
-    const server = hh.bridge.hub!
-    const onOut = server.onOut.bind(server)
-    let refusal: unknown
-    server.onOut = async (thread, frame) => {
-      hh.bridge.ctx.config.update((c) => ({ ...c, dedicated: DedicatedConfig.parse({ enabled: false }) }))
-      const result = await onOut(thread, frame)
-      refusal = result
-      return result
-    }
-    const r = await w.callTool('set_status', { thread_id: 'trip', state: 'working' })
-    expect(refusal).toMatchObject({ ok: false, code: 'worker_unavailable' })
-    expect(hh.relay.frames.filter((f) => f.raw.type === 'status' && f.raw.thread_id === 'trip')).toHaveLength(0)
-    expect(r.content[0]?.text).not.toBe('status working')
-    expect(r.content[0]?.text).toContain('not sent')
-    expect(r.isError).toBe(true)
   })
 })

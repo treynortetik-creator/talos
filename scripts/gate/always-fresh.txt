@@ -1,0 +1,17 @@
+# Tests that are never carried over from an earlier pass of the same tree (scripts/gate/carry.sh): approvals and permissions,
+# sign-in and pairing, privacy, install and update. Matched generously: when unsure, a test runs fresh.
+#   name <regex>   the test file's path inside its package (test/...), any case
+#   text <regex>   the test file's own words, any case
+# No spaces in a regex. A test that names a file of docs/protected-paths.txt is fresh too, and so is any test file outside test/.
+# approvals and permissions
+name permi|approv|allow|deny|consent|card|dialog|choice|answer|question|ask|guard|fence|lock|hold|gate|sandbox|trust|tripwire|policy|rule|hook|risk
+name step-?up|owner|inbound|typing|term/|protected|mode|stop|sdk-thread|mcp|slack|hub|test/supervisor/|test/apps/
+# sign-in and pairing
+name sign|auth|log-?in|enroll|pair|invite|join|key|device|handshake|attest|challenge|proof|connect|account|cred|fingerprint|peer|fleet|relay|socket
+# privacy
+name privacy|private|redact|secret|sensitive|scrub|content|taint|secur|home|safe|real-file|path|hardlink|untrusted|forge|csp|leak|share|history|replay|log
+# install and update
+name install|updat|upgrade|rollback|release|version|clone|superseded|restart|migrat|column|legacy|no-clt|bun-floor|launch|kit|mac-app|adopt|repair|setup|first|doctor|welcome|onboard|health|readiness
+# reviews and bug hunts often pin one of the above under another name
+name hunt|review|fix
+text approv|permission|consent|enroll|pairing|sign(ed|ature|-?in|OwnerFrame)|redact|privacy|secret|step-?up|DeviceKey|install|updater|self-update

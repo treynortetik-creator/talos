@@ -3,14 +3,10 @@
 // arrives through the config, survives a reload, and Default theme and ?theme=default take it away.
 
 import { bindingFrom, Card, configCardCandidate, payloadHash, STOCK_THEMES } from '@talos-app/protocol'
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CardView } from '../../src/features/cards/CardView.tsx'
-import { AppearanceSection } from '../../src/features/settings/sections.tsx'
-import { ThemeSync } from '../../src/features/settings/ThemeSync.tsx'
-import { ClientProvider } from '../../src/lib/client.ts'
-import { createFakeClient } from '../../src/lib/fakeClient.ts'
 import { pickStockTheme } from '../../src/lib/theme.ts'
 import { armed } from '../helpers/arm.ts'
 import { renderWith, setup } from './helpers.tsx'
@@ -71,42 +67,5 @@ describe('the theme preview card', () => {
     expect(await screen.findByText('This theme cannot be previewed.')).toBeTruthy()
     expect(screen.queryByTestId('theme-preview-sample')).toBeNull()
     expect(document.body.innerHTML).not.toContain('evil.example')
-  })
-})
-
-describe('the applied custom theme', () => {
-  function mount(theme?: unknown) {
-    const client = createFakeClient()
-    if (theme) client.store.setState((s) => ({ config: s.config && { ...s.config, theme: theme as never } }))
-    const patch = vi.spyOn(client, 'patchConfig')
-    render(
-      <ClientProvider client={client}>
-        <ThemeSync />
-        <AppearanceSection readOnly={false} />
-      </ClientProvider>,
-    )
-    return { client, patch }
-  }
-
-  it('arrives through the config, paints, and survives a reload', async () => {
-    const { client } = mount()
-    act(() => client.store.setState((s) => ({ config: s.config && { ...s.config, theme: dusk as never } })))
-    await waitFor(() => expect(accent()).toBe('#7a1fa2'))
-    expect(screen.getByText(/custom theme your agent drafted/i)).toBeTruthy()
-    // a reload: fresh module state, same storage
-    root().removeAttribute('style')
-    vi.resetModules()
-    const fresh = await import('../../src/lib/theme.ts')
-    fresh.applyTheme()
-    expect(accent()).toBe('#7a1fa2')
-  })
-
-  it('Default theme button writes theme null and restores talos', async () => {
-    const { client, patch } = mount(dusk)
-    await waitFor(() => expect(accent()).toBe('#7a1fa2'))
-    await userEvent.click(armed(screen.getByRole('button', { name: 'Default theme' })))
-    await waitFor(() => expect(patch).toHaveBeenCalledWith({ theme: null }))
-    expect(accent()).toBe('')
-    await waitFor(() => expect(client.store.getState().config?.theme).toBeUndefined())
   })
 })

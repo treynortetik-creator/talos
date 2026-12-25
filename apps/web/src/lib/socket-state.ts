@@ -1,6 +1,6 @@
 // Shared state helpers for the socket client: the persisted render cache (snapshot and its debounced save), and the small store writers every other part uses.
 
-import { type AgentConfigT, type CardT, type MessageT, newId, ownValue } from '@talos-app/protocol'
+import { type AgentConfigT, type CardT, type MessageT, newId, ownValue, ThreadUse } from '@talos-app/protocol'
 import { cardSeqOf, cardsToSave, withCardSeq } from './cardCache.ts'
 import { type ClientState, TalosClientError } from './client.ts'
 import { byPlace, placeSeqOf } from './historyPlace.ts'
@@ -54,6 +54,8 @@ export function pickSnapshot(snap: Partial<ClientState>): Partial<ClientState> {
       string,
       number
     >
+  const use = ThreadUse.safeParse(snap.threadUse)
+  if (use.success) out.threadUse = use.data
   if (snap.missedBefore === null || Number.isFinite(snap.missedBefore))
     out.missedBefore = snap.missedBefore as number | null
   if (isPlainObject(snap.statuses)) out.statuses = snap.statuses
@@ -92,6 +94,7 @@ export function createSocketState(c: SocketCtx) {
     s.unread,
     s.readUpto,
     s.lastUsed,
+    s.threadUse,
     s.missedBefore,
     s.statuses,
     s.appStates,
@@ -118,6 +121,7 @@ export function createSocketState(c: SocketCtx) {
       unread: s.unread,
       readUpto: s.readUpto,
       lastUsed: s.lastUsed,
+      threadUse: s.threadUse,
       missedBefore: s.missedBefore,
       statuses: s.statuses,
       appStates: s.appStates,
@@ -183,8 +187,6 @@ export function createSocketState(c: SocketCtx) {
           ...(list[i] as MessageT),
           ...m,
           ...(m.receipt ? {} : list[i]?.receipt ? { receipt: list[i]?.receipt } : {}),
-          // the undo point comes on a receipt or a history row: a copy without one (or with one unreadable) keeps it
-          ...(m.undo ? {} : list[i]?.undo ? { undo: list[i]?.undo } : {}),
         }
       } else {
         next = [...list, m]

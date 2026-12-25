@@ -46,9 +46,4 @@ struct InputBoxAttributesTests {
     #expect(InputBoxAttributes.draftPresent(escapedRows: normal) == true)
   }
 
-  // SYNTHETIC rows from here: the state is tracked across the whole row, code by code, left to right.
-  private let rule = String(repeating: "\u{2500}", count: 40)
-  private func box(_ input: String) -> [String] { ["output", rule, input, rule, "  ? for shortcuts"] }
-  private let esc = "\u{1B}["
-
 }

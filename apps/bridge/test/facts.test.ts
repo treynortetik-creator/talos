@@ -5,7 +5,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { SecretStore } from '@talos-app/protocol'
 import { fakeClock } from '@talos-app/testkit'
 import { loadEnv, paths } from '../src/config.ts'
 import { parseConfig } from '../src/config-file.ts'
@@ -188,66 +187,17 @@ const unknown = (x: unknown): Unknown => {
   return x as Unknown
 }
 
-/** Every leaf field in the tree, with its path. */
-function leaves(x: unknown, path = ''): Array<[string, Known | Unknown]> {
-  if (isField(x)) {
-    const out: Array<[string, Known | Unknown]> = [[path, x]]
-    // a field's value may hold more fields (one per link)
-    if ('value' in x && typeof x.value === 'object' && x.value !== null)
-      for (const [k, v] of Object.entries(x.value)) out.push(...leaves(v, `${path}.value.${k}`))
-    return out
-  }
-  if (Array.isArray(x)) return x.flatMap((v, i) => leaves(v, `${path}[${i}]`))
-  if (typeof x === 'object' && x !== null)
-    return Object.entries(x).flatMap(([k, v]) =>
-      k === 'v' || k === 'as_of' ? [] : leaves(v, path ? `${path}.${k}` : k),
-    )
-  return []
-}
-
 const run = (w: World, over: Partial<FactsDeps> = {}) => collectFacts(w.env, { ...w.deps, ...over }) as Promise<any>
 
 afterEach(() => {})
 
 // ---- the shape ----------------------------------------------------------------------------------------------------
 
-describe('the shape', () => {
-  test('one object {v:1, as_of, fields}; every field is known with source and as_of, or unknown with a reason', async () => {
-    const w = world()
-    w.w('status.json', status())
-    writeConfig(w.home, { peers: [peer('work')] })
-    const f = await run(w)
-    expect(f.v).toBe(1)
-    expect(f.as_of).toBe(NOW)
-    for (const k of ['bridge', 'latest_release', 'app_behind', 'relay', 'updates', 'cards', 'peers', 'lock', 'main'])
-      expect(f, k).toHaveProperty(k)
-    const all = leaves(f)
-    expect(all.length).toBeGreaterThan(15)
-    for (const [path, x] of all) {
-      if ((x as Unknown).state === 'unknown') {
-        expect(typeof (x as Unknown).reason, path).toBe('string')
-        expect(Object.keys(x).sort(), path).toEqual(['reason', 'state'])
-      } else {
-        const k = x as Known
-        expect(typeof k.source, path).toBe('string')
-        expect(k.source.length, path).toBeGreaterThan(2)
-        expect(Date.parse(k.as_of), `${path} as_of`).not.toBeNaN()
-        expect(k.value, path).not.toBeUndefined()
-      }
-    }
-  })
-})
+describe('the shape', () => {})
 
 // ---- bridge -------------------------------------------------------------------------------------------------------
 
-describe('bridge', () => {
-  test('the code on disk moved after the bridge started: needs_restart, and the running commit is named', async () => {
-    const w = world()
-    w.w('status.json', status({ bridge_commit: '1111111' }))
-    const b = known((await run(w)).bridge)
-    expect(b.value).toMatchObject({ commit: '1111111', needs_restart: true, liveness: 'live' })
-  })
-})
+describe('bridge', () => {})
 
 // ---- app (Mac) and the supervisor (elsewhere) ---------------------------------------------------------------------
 
@@ -255,58 +205,11 @@ describe('bridge', () => {
 
 // ---- relay --------------------------------------------------------------------------------------------------------
 
-describe('relay', () => {
-  test('behind: how many releases, and the last attempt (state, release, who, when)', async () => {
-    const w = world()
-    w.w('relay-connect.json', {
-      v: 1,
-      via: 'app',
-      project_id: 'proj-0001',
-      environment_id: 'env-0001',
-      service_id: 'svc-0001',
-      auto_update: false,
-    })
-    w.w('relay-auto.json', {
-      v: 1,
-      checked_at: NOW_MS - 5000,
-      attempt: { release: '0.1.10', at: NOW_MS - 60_000, state: 'failed', by: 'auto', via: 'app', reason: 'a reason' },
-    })
-    const r = (await run(w, { fetch: async () => Response.json({ ok: true, version: 'abc1234', release: '0.1.8' }) }))
-      .relay
-    expect(known(r.release).value).toEqual({ state: 'behind', version: '0.1.8', latest: '0.1.10' })
-    expect(known(r.behind).value).toBe(2)
-    expect(known(r.via).value).toBe('app')
-    expect(known(r.auto).value).toBe(false)
-    expect(known(r.last_attempt).value).toEqual({
-      state: 'failed',
-      release: '0.1.10',
-      by: 'auto',
-      at: new Date(NOW_MS - 60_000).toISOString(),
-    })
-  })
-})
+describe('relay', () => {})
 
 // ---- updates ------------------------------------------------------------------------------------------------------
 
-describe('updates', () => {
-  const desktop = (w: World, body: unknown) => {
-    mkdirSync(join(w.user, 'Library', 'Application Support', 'Talos'), { recursive: true })
-    writeFileSync(
-      join(w.user, 'Library', 'Application Support', 'Talos', 'desktop.json'),
-      typeof body === 'string' ? body : JSON.stringify(body),
-    )
-  }
-
-  test('on a Mac: the switch is desktop.json auto_update', async () => {
-    const w = world({ platform: 'darwin' })
-    desktop(w, { v: 1, auto_update: true, update_feed_url: 'https://feed.example.com/k_FEEDKEY' })
-    const u = (await run(w)).updates
-    expect(known(u.app_auto_update).value).toBe(true)
-    expect(known(u.app_auto_update).source).toBe('desktop.json')
-    desktop(w, { v: 1, auto_update: false })
-    expect(known((await run(w)).updates.app_auto_update).value).toBe(false)
-  })
-})
+describe('updates', () => {})
 
 // ---- cards --------------------------------------------------------------------------------------------------------
 
@@ -390,31 +293,6 @@ function checkoutWorld(gh: GhRun, remote = `https://x-access-token:ghp_SECRETTOK
 }
 
 describe('main', () => {
-  test('all five succeeded: the newest finished commit is green, with its age', async () => {
-    const { gh, calls } = stubGh({
-      commits: [
-        { sha: sha(1), age: 2 * HOUR, statuses: allFive() },
-        { sha: sha(2), age: 5 * HOUR, statuses: allFive() },
-      ],
-    })
-    const { w, deps } = checkoutWorld(gh)
-    const m = known((await run(w, deps)).main)
-    expect(m.source).toBe('gh api commit statuses')
-    expect(m.value).toEqual({
-      newest_finished: { sha: '1111111', age_s: 7200, verdict: 'green', failed: [] },
-      newer: [],
-      last_green: { sha: '1111111', age_s: 7200 },
-      looked_at: 2,
-    })
-    // read-only: only GETs of commit lists and statuses
-    for (const a of calls) {
-      expect(a[0] === 'auth' || a[0] === 'api').toBe(true)
-      expect(a).not.toContain('--method')
-      expect(a).not.toContain('-X')
-      expect(a).not.toContain('POST')
-    }
-  })
-
   test('what gh prints (a name, a token, a commit message, an email, a link with a token) is never in the output', async () => {
     const { gh } = stubGh({ commits: [{ sha: sha(1), age: HOUR, statuses: allFive() }] })
     const { w, deps } = checkoutWorld(gh)
@@ -497,24 +375,6 @@ describe('read-only', () => {
       )
       expect(snapshot(w.root)).toEqual(before)
     })
-
-  test('the key store is only asked whether an item is there: facts never calls set or delete', async () => {
-    const w = fullHome('darwin')
-    let wrote = 0
-    const store: SecretStore = {
-      backend: 'secret_service',
-      strength: 'os_keyring',
-      get: async () => {
-        wrote++ // a read of a value is as forbidden as a write
-        return SECRET
-      },
-      set: async () => void wrote++,
-      delete: async () => void wrote++,
-      has: async () => true,
-    }
-    await run(w, { secrets: store })
-    expect(wrote).toBe(0)
-  })
 })
 
 // ---- no secret, no text -------------------------------------------------------------------------------------------

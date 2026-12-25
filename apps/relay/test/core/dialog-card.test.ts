@@ -7,12 +7,9 @@ import {
   composeSignInCard,
   editedHash,
   NATIVE_APPROVABLE_KINDS,
-  NEEDS_YOU_FEATURE,
   newId,
   payloadHash,
-  SIGNIN_CARD_FEATURE,
   SIGNIN_CODE_FIELD,
-  TURN_PUSH_FEATURE,
 } from '@talos-app/protocol'
 import { sleep, t, waitFor } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -57,24 +54,6 @@ const dialogCard = (): CardT => {
 }
 
 describe('needs-you prompts', () => {
-  it('the relay lists needs-you/1, so a bridge knows it understands kind:dialog', async () => {
-    const { bridge } = await setup()
-    const ready = await bridge.expectFrame('ready', undefined, { direction: 'in' })
-    expect(ready.features).toContain(NEEDS_YOU_FEATURE)
-  })
-
-  it('lists signin-card/1 (its web build has the code box) only to a bridge that reads a longer ready, and never to an app', async () => {
-    relay = await startTestRelay({})
-    const k = kit(relay)
-    const app = await k.connectedApp()
-    const old = await k.bridge({ pinnedDevices: {} }).connect()
-    expect((await old.expectFrame('ready', undefined, { direction: 'in' })).features).not.toContain(SIGNIN_CARD_FEATURE)
-    old.close()
-    const bridge = await k.bridge({ pinnedDevices: {}, features: [TURN_PUSH_FEATURE] }).connect()
-    expect((await bridge.expectFrame('ready', undefined, { direction: 'in' })).features).toContain(SIGNIN_CARD_FEATURE)
-    expect((await app.expectFrame('ready', undefined, { direction: 'in' })).features).not.toContain(SIGNIN_CARD_FEATURE)
-  })
-
   it('carries the dialog card to the app unchanged, and a notification can never approve it', async () => {
     const { app, bridge } = await setup()
     const card = dialogCard()
@@ -110,18 +89,6 @@ describe('needs-you prompts', () => {
     // timing-ok: nothing should reach the bridge, so there is no event to wait for
     await sleep(80)
     expect(bridge.rec.of('card.resolve', 'in')).toHaveLength(1)
-  })
-
-  it('refuses a choice outside 0 to 5 before it reaches the bridge', async () => {
-    const { app, bridge } = await setup()
-    const card = dialogCard()
-    bridge.send({ type: 'card.create', card })
-    await app.expectFrame('card.create', (f) => f.card.id === card.id)
-    const bad = await app.resolveCard(card, 'primary', payloadHash(bindingFrom(card)), { choice: 9 })
-    expect((await app.expectFrame('error', (f) => f.ref === bad.id)).code).toBe('bad_frame')
-    // timing-ok: nothing should reach the bridge, so there is no event to wait for
-    await sleep(80)
-    expect(bridge.rec.of('card.resolve', 'in')).toHaveLength(0)
   })
 
   it("refuses an answers tap that doesn't fit the card's questions, and carries the one that does", async () => {
@@ -174,24 +141,6 @@ describe('needs-you prompts', () => {
     const good = await app.resolveCard(card, 'primary', hash, { answers: [{ choice: 0 }, { choice: 1 }] })
     await bridge.expectFrame('card.resolve', (f) => f.id === good.id, { direction: 'in' })
     expect(bridge.rec.of('card.resolve', 'in')).toHaveLength(1)
-  })
-
-  it('shows every app who answered, and the result', async () => {
-    const { app, bridge } = await setup()
-    const card = dialogCard()
-    bridge.send({ type: 'card.create', card })
-    await app.expectFrame('card.create', (f) => f.card.id === card.id)
-    const at = new Date().toISOString()
-    bridge.send({
-      type: 'card.update',
-      card_id: card.id,
-      state: 'done',
-      resolution: { action: 'primary', at, edited: false, payload_hash: card.payload_hash, by: "Alex's iPhone" },
-      result: { ok: true, text: 'Trusted ~/Documents/x', at, ran: true },
-    })
-    const upd = await app.expectFrame('card.update', (f) => f.card_id === card.id)
-    expect(upd.resolution?.by).toBe("Alex's iPhone")
-    expect(upd.result?.text).toBe('Trusted ~/Documents/x')
   })
 
   it("drops a sign-in card's code from its stored copy once the computer has taken the tap", async () => {

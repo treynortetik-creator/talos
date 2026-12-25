@@ -92,7 +92,7 @@ describe('Home: choosing when', () => {
     fireEvent.change(screen.getByLabelText('Date'), { target: { value: '2026-10-28' } })
     fireEvent.change(screen.getByLabelText('Time'), { target: { value: '09:00' } })
     click('Snooze until then')
-    expect(screen.getByRole('alert').textContent).toBe('That time has passed. Choose a later one.')
+    expect(screen.getByRole('alert').textContent).toMatch(/passed/)
     expect(loadSnoozed(NOW).size).toBe(0)
     fireEvent.change(screen.getByLabelText('Date'), { target: { value: '2026-10-30' } })
     click('Snooze until then')

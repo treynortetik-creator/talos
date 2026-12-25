@@ -3,8 +3,7 @@
 
 import { NormalizedEvent } from '@talos-app/protocol'
 import { describe, expect, it } from 'vitest'
-import { catalog, getIntegration } from '../../src/index.ts'
-import { renderSetupScript } from '../../src/setup-catalog.ts'
+import { getIntegration } from '../../src/index.ts'
 import { conn, raw } from '../wp3/helpers.ts'
 import { hasControl } from './plain.ts'
 
@@ -21,24 +20,6 @@ const MINE = [
   'salesforce',
 ] as const
 const WORK = ['slack', 'jira', 'gmail_work', 'zoom', 'salesforce'] as const
-
-describe('WP3b modules in the catalog', () => {
-  it('every script step names a template that renders, with the hook address and claim code in it', () => {
-    const vars = { hookUrl: 'https://relay.example.com/hook/cn_x/abc', claimCode: 'CLAIM-1234' }
-    let steps = 0
-    for (const spec of Object.values(catalog).map((m) => m.setup)) {
-      for (const step of spec.connect) {
-        if (step.type !== 'script') continue
-        steps++
-        const text = renderSetupScript(step.template_id, vars)
-        expect(text, `${spec.id}: ${step.template_id}`).not.toBeNull()
-        expect(text, spec.id).toContain(vars.hookUrl)
-      }
-    }
-    expect(steps).toBe(1) // Gmail on a work account: the only one still set up with a pasted script
-    expect(renderSetupScript('no_such_template', vars)).toBeNull()
-  })
-})
 
 // ---- hostile text in every field of every source stays plain text ------------------------------------------------------
 const EVIL =

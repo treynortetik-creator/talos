@@ -63,7 +63,8 @@ sys.path.insert(0, HERE)
 from _update_app import app_merge, chronos_refresh, git  # noqa: E402
 from _update_fetch import fetch_bytes  # noqa: E402
 from _update_notes import relay_note, release_notes  # noqa: E402
-from _update_files import earlier_backups, own_backups, restore_agent_files, sync_agent_files  # noqa: E402
+from _update_files import (MEMORY_RULES, earlier_backups, memory_rules_left, memory_rules_missing,  # noqa: E402
+                           own_backups, restore_agent_files, stock, sync_agent_files)
 from _update_folders import follow_all, last_good_folders, last_good_version  # noqa: E402
 from _update_trust import cmd_trust_key, combined_allowed  # noqa: E402
 from _update_common import (FAILED, HALF, NAMESPACE, OK, PLUGIN_DIR, PR, PRINCIPAL, USAGE, Interrupted, Stop, Stops,  # noqa: E402
@@ -355,6 +356,9 @@ def do_rollback(vendor, agent, target, lock_fd, journal=None, restart=True, fail
             left.append("Talos files you had edited: %s. Your versions are next to them as <file>.bak-update-%s; copy back what you want" % (
                 "you went back to another release than the one this update started from" if record is not None
                 else "an older updater started this update and kept no list of them", journal["to"]))
+    line = memory_rules_left(agent, cur_rel, tgt_rel)
+    if line and not any(x.startswith(MEMORY_RULES + ":") for x in left):
+        left.append(line)
     tm = load_script(os.path.join(HERE, "talos-migrate.py"), "talos_migrate_marker")
     tm.write_marker(agent, version=target, migration=(journal or {}).get("from_migration", tm.read_marker(agent).get("migration", "")))
     chk = os.path.join(tgt_rel, "scripts", "release-check.py")
@@ -537,7 +541,9 @@ def agent_lag(agent, cur, cur_rel):
         return "its .talos-version says release %s" % mv
     tm = load_script(os.path.join(cur_rel, "scripts", "talos-migrate.py"), "talos_migrate_lag")
     pending = [i for i, _ in tm.migrations(cur_rel) if i > m.get("migration", "")]
-    return "migrations not yet applied to it: %s" % ", ".join(pending) if pending else ""
+    if pending:
+        return "migrations not yet applied to it: %s" % ", ".join(pending)
+    return "it has no %s yet" % MEMORY_RULES if memory_rules_missing(agent, cur_rel) else ""
 
 
 def reconcile_run(agent, old_rel, new_rel, fd, tag):
@@ -889,7 +895,7 @@ def cmd_restore(a):
         atomic_write(dst, data, mode if mode is not None else (os.stat(dst).st_mode & 0o777 if os.path.exists(dst) else 0o644))
 
     cur_rel = rel_dir(vendor, current_version(vendor))
-    src_in_release = os.path.join(cur_rel, "agent-files", *rel.split("/"))
+    src_in_release = stock(cur_rel, rel)
     if os.path.isfile(src_in_release):
         keep_current()
         replace(open(src_in_release, "rb").read())

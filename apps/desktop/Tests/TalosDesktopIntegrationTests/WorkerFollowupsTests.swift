@@ -8,8 +8,7 @@ import TalosTestSupport
 /// tmux server (`talos-test-…`, never `-L talos`) and the fake claude:
 /// - a thread session's notice carries nothing from `config.json` as words of its own (the thread's name);
 /// - idle time is measured on the awake clock, so a wall clock that is set or jumps never parks a quiet session early, and the cap
-///   never ranks the session in use first;
-/// - the `error.detail` written to `workers.json` is at most 300 UTF-16 units, the length the bridge reads.
+///   never ranks the session in use first.
 private let scenario = "review-worker.sh"
 
 /// Both clocks follow real time; a test moves the wall clock alone (a correction, a hand change) or both (time really passing).
@@ -70,12 +69,10 @@ struct WorkerFollowupsTests {
     #expect(r.wait(8) { r.state("trip") == "live" }, "precondition: quiet, so only the idle clock holds it up: \(r.why("trip"))")
     usleep(1_200_000)
     c.jumpWall(3600)
-    #expect(r.staysUp(for: 4, "parked early after the wall clock was set forward"))
+    #expect(r.staysUp(for: 2, "parked early after the wall clock was set forward"))
     c.pass(40)
     #expect(r.wait(10) { r.state("trip") == "parked" }, "control: the real idle time still parks it: \(r.why("trip"))")
     #expect(r.wait(5) { r.allEvents.contains(.parked(thread: "trip", reason: "idle")) }, "\(r.allEvents)")
   }
-
-  // MARK: 4. error.detail in workers.json
 
 }

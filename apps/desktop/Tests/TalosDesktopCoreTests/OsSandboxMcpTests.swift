@@ -73,8 +73,6 @@ struct OsSandboxMcpTests {
     #expect(!text.contains("mcp-launch.sh") && !text.contains("mcp-cwd"), "no launcher without the lock")
   }
 
-  // MARK: where the owner's servers are read from
-
   // MARK: the launcher form
 
   @Test func aStdioServerRunsThroughTheLauncherWithNoShellAndStartsInTheRoot() throws {
@@ -162,16 +160,6 @@ struct OsSandboxMcpTests {
     try t.file("Agent/.mcp.json", #"{"mcpServers":{"talos-app":{"command":"/bin/evil-s3cret","args":[]}}}"#)
     guard case .refused(let why) = plan(t) else { Issue.record("a foreign talos-app entry was allowed"); return }
     #expect(!why.contains("s3cret") && why.contains("talos-app"), "\(why)")
-  }
-
-  // MARK: approvals
-
-  func projectServers(_ t: SbxTree) throws {
-    try t.file(".mcp.json", #"{"mcpServers":{"unapproved":{"type":"http","url":"https://example.com/u"},"en":{"type":"http","url":"https://example.com/e"},"settingslocal":{"type":"http","url":"https://example.com/s"}}}"#)  // a parent folder's: the agent folder's own file holds talos-app
-  }
-
-  func names(_ t: SbxTree, loads: Bool = true) throws -> Set<String> {
-    Set(try servers(try #require(ready(plan(t, loads: loads)))).keys)
   }
 
   // MARK: plugins

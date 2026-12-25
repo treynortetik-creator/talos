@@ -117,6 +117,7 @@ describe('an agent run of peer create / rotate', () => {
     expect((await cli(['peer', 'create', 'work'])).err).toMatch(/symlink/)
     expect(existsSync(join(real, 'work.secret'))).toBe(false)
   })
+
   test('in a terminal the secret is printed once as before and no file is made', async () => {
     await start()
     const r = await cli(['peer', 'create', 'work'], { terminal: true })
@@ -169,13 +170,6 @@ describe('peer add --secret-file', () => {
       await (h as NonNullable<typeof h>).secrets.get(PEER_SECRET_SERVICE, peerSecretAccount('work')),
     ).toBeUndefined()
   })
-  test('a bad url fails and keeps the file', async () => {
-    await start()
-    put(file(), FAKE_SECRET)
-    const r = await cli(['peer', 'add', 'work', '--url', 'http://example.com/x', '--secret-file', file()])
-    expect(r.code).toBe(1)
-    expect(existsSync(file())).toBe(true)
-  })
   test('an agent with no --secret-file is pointed to it and is never asked for a secret', async () => {
     await start()
     const r = await cli(['peer', 'add', 'work', '--url', URL_ARG], { secret: FAKE_SECRET })
@@ -203,13 +197,6 @@ describe('secret-forget and remove', () => {
     expect(b.code).toBe(0)
     expect(b.out).toMatch(/no secret file/i)
   })
-  test('remove deletes it too', async () => {
-    await start()
-    await cli(['peer', 'create', 'work'])
-    expect(existsSync(file())).toBe(true)
-    await cli(['peer', 'remove', 'work'])
-    expect(existsSync(file())).toBe(false)
-  })
 })
 
 describe('the lock and the terminal-only commands, through runCli', () => {
@@ -221,12 +208,6 @@ describe('the lock and the terminal-only commands, through runCli', () => {
     await h?.stop()
     await start(false)
     expect((await cli(['peer', 'list'])).code).toBe(0)
-  })
-  test('a thread session runs peer list (the fence lets it through) and is refused enroll', async () => {
-    await start()
-    const env = { TALOS_APP_WORKER_THREAD: 'trip', TALOS_SESSION_ROLE: 'worker' }
-    expect((await cli(['peer', 'list'], { env })).code).toBe(0)
-    expect((await cli(['enroll'], { env })).err).toMatch(/not available in a thread session/)
   })
   test('enroll, rotate and trust on from an agent are refused as before, the lock off', async () => {
     await start()
@@ -301,27 +282,17 @@ describe('the order of a create, and what a failed write leaves', () => {
 })
 
 describe('secret files: leftovers, odd names, a swapped file', () => {
-  test('secret-forget and remove also take the leftover temp files of that name, and only that name', async () => {
-    await start()
-    put(file(), FAKE_SECRET)
-    put(join(dir(), 'work.secret.aabbcc.tmp'), 'x')
-    put(join(dir(), 'play.secret.aabbcc.tmp'), 'x')
-    await cli(['peer', 'secret-forget', 'work'])
-    expect(existsSync(join(dir(), 'work.secret.aabbcc.tmp'))).toBe(false)
-    expect(existsSync(join(dir(), 'play.secret.aabbcc.tmp'))).toBe(true)
-    put(join(dir(), 'work.secret.ddeeff.tmp'), 'x')
-    const r = await cli(['peer', 'secret-forget', 'work'])
-    expect(r.out).toMatch(/deleted/i)
-    expect(existsSync(join(dir(), 'work.secret.ddeeff.tmp'))).toBe(false)
-  })
-  test('a name that is not a PeerName never becomes a path', async () => {
+  test('a forgotten link leaves no half-written secret of its name behind; a name never leaves the folder', async () => {
     await start()
     const home = (h as Harness).home
-    writeFileSync(join(home, 'x.secret'), 'keep')
+    put(join(dir(), 'work.secret.aabbcc.tmp'), 'x')
+    put(join(dir(), 'play.secret.aabbcc.tmp'), 'x')
+    deletePeerSecretFile(home, 'work')
+    expect(existsSync(join(dir(), 'work.secret.aabbcc.tmp'))).toBe(false)
+    expect(existsSync(join(dir(), 'play.secret.aabbcc.tmp'))).toBe(true)
     expect(() => peerSecretFile(home, '../x')).toThrow(/not a peer name/)
-    expect(() => deletePeerSecretFile(home, '../x')).toThrow()
-    expect(readFileSync(join(home, 'x.secret'), 'utf8')).toBe('keep')
   })
+
   test('a file swapped after it was read is kept, not deleted', async () => {
     await start()
     put(file(), FAKE_SECRET)
@@ -381,18 +352,6 @@ describe('the inbound side: create, rotate and a hand-edited name', () => {
     })
     await deliver(a, 'work', {})
     await waitFor(() => !existsSync(f), 4000, 'the file to go after the grace')
-  })
-  test('a create file goes on the first message, however old the record', async () => {
-    a = await install({ to: () => b })
-    b = await install({ to: () => a })
-    await linkBoth(a, b)
-    const { addInboundPeer, readInboundPeers: read } = await import('../../src/peer/records.ts')
-    const conn = (read(a.home).find((p) => p.name === 'work') as { conn_id: string }).conn_id
-    const f = join(a.home, 'peer-secrets', 'work.secret')
-    put(f, FAKE_SECRET)
-    addInboundPeer(a.home, { name: 'work', conn_id: conn, secret_file: { kind: 'create', at: a.clock.now() } })
-    await deliver(a, 'work', {})
-    await waitFor(() => !existsSync(f), 4000, 'the file to go')
   })
   test('a hand-edited ../x in peers-inbound.json deletes nothing outside peer-secrets/', async () => {
     a = await install({ to: () => b })

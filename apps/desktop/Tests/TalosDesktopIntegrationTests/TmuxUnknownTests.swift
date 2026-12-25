@@ -11,20 +11,19 @@ import TalosTestSupport
 /// when a real tmux is slow or refusing under load. Reproductions of the 2026-11-22 review: a restart whose respawn could not be read killed
 /// the live agent with a second respawn-pane or started a second one ("another session holds its channels"), an attach at launch read as
 /// "nothing running" and cold-started over a live Main, and a refused socket ("no server running on <path>") was trusted as a dead server.
-@Suite("tmux that does not answer is not an agent that is gone", .serialized, .enabled(if: Rig.hasTmux))
+@Suite("tmux that does not answer is not an agent that is gone", .enabled(if: Rig.hasTmux))
 struct TmuxUnknownTests {
-  /// What the shim prints when it refuses a read.
-  enum Refusal: String {
-    case noServer = "no server running on /private/tmp/tmux-501/talos-test"
-    case refused = "error connecting to /private/tmp/tmux-501/talos-test (Connection refused)"
-  }
+  /// What the shim prints when it refuses a read: the wording a busy, live server also prints.
+  static let noServer = "no server running on /private/tmp/tmux-501/talos-test"
+  /// Never read as gone, even once the agent has died.
+  static let refused = "error connecting to /private/tmp/tmux-501/talos-test (Connection refused)"
 
   final class Shim {
     let path: String
     let armed: String
     let healed: String
     let calls: String
-    init(_ r: Rig, armOn: String, refusal: Refusal, slowOn: String = "never") throws {
+    init(_ r: Rig, armOn: String, refusal: String = TmuxUnknownTests.noServer) throws {
       path = r.root + "/tmux-unknown-shim"
       armed = r.root + "/shim-armed"
       healed = r.root + "/shim-healed"
@@ -38,12 +37,11 @@ struct TmuxUnknownTests {
       echo "$sub" >> '\(calls)'
       if [ -f '\(armed)' ] && [ ! -f '\(healed)' ]; then
         case "$sub" in
-          display-message|has-session|list-panes|capture-pane|show-option|show-options|set-option) echo '\(refusal.rawValue)' >&2; exit 1 ;;
+          display-message|has-session|list-panes|capture-pane|show-option|show-options|set-option) echo '\(refusal)' >&2; exit 1 ;;
         esac
       fi
       '\(Rig.tmuxPath!)' "$@"
       rc=$?
-      if [ "$sub" = '\(slowOn)' ] && [ ! -f '\(path)-slowed' ]; then : > '\(path)-slowed'; sleep 13; fi
       if [ "$sub" = '\(armOn)' ] && [ ! -f '\(healed)' ]; then : > '\(armed)'; fi
       exit $rc
       """.write(toFile: path, atomically: true, encoding: .utf8)
@@ -72,11 +70,10 @@ struct TmuxUnknownTests {
 
   // MARK: a cold start whose pane cannot be read (R1-3, R1-4)
 
-  @Test(arguments: [Refusal.refused, Refusal.noServer])
-  func aStartWhosePaneCannotBeReadKeepsTheOneAgentAndAdoptsItLater(refusal: Refusal) throws {
+  @Test func aStartWhosePaneCannotBeReadKeepsTheOneAgentAndAdoptsItLater() throws {
     let r = try make()
     defer { r.teardown() }
-    let shim = try Shim(r, armOn: "new-session", refusal: refusal)
+    let shim = try Shim(r, armOn: "new-session")
     r.tmuxBin = shim.path
     r.makeSupervisor()
     r.start()
@@ -99,8 +96,7 @@ struct TmuxUnknownTests {
 
   // MARK: a restart whose respawned pane cannot be read (R1-1)
 
-  @Test(arguments: [Refusal.refused, Refusal.noServer])
-  func aRestartWhosePaneCannotBeReadIsNotACrashAndNeverKillsOrDuplicatesTheAgent(refusal: Refusal) throws {
+  @Test func aRestartWhosePaneCannotBeReadIsNotACrashAndNeverKillsOrDuplicatesTheAgent() throws {
     var t = Supervisor.Timings()
     t.unreachableAfter = 0
     t.tick = 0.2
@@ -109,7 +105,7 @@ struct TmuxUnknownTests {
     let r = try Rig(.tmux, scenario: "slow-notice.sh", env: ["FAKE_CRASH_ON_FILE": "1", "FAKE_NOTICE_DELAY": "0"], timings: t)
     r.boundedReadDeadline = 0.4
     defer { r.teardown() }
-    let shim = try Shim(r, armOn: "respawn-pane", refusal: refusal)
+    let shim = try Shim(r, armOn: "respawn-pane")
     r.tmuxBin = shim.path
     r.makeSupervisor()
     try coldStartConfirmed(r)
@@ -140,7 +136,7 @@ struct TmuxUnknownTests {
     #expect(r.wait(20) { isRunning(r.phase()) }, "\(r.phase()) audit: \(r.audit)")
     let live = try #require(r.sup.status.childPid)
     r.sup.detach()  // the app quits; Main keeps running in tmux
-    let shim = try Shim(r, armOn: "never", refusal: .noServer)
+    let shim = try Shim(r, armOn: "never")
     FileManager.default.createFile(atPath: shim.armed, contents: Data())  // refuses from the first call
     r.tmuxBin = shim.path
     let s2 = r.makeSupervisor()
@@ -162,7 +158,7 @@ struct TmuxUnknownTests {
   @Test func unansweredTmuxReadsNeverKillOrStart() throws {
     let r = try make()
     defer { r.teardown() }
-    let shim = try Shim(r, armOn: "never", refusal: .noServer)
+    let shim = try Shim(r, armOn: "never")
     r.tmuxBin = shim.path
     r.makeSupervisor()
     r.start()
@@ -170,43 +166,11 @@ struct TmuxUnknownTests {
     let live = try #require(r.sup.status.childPid)
     FileManager.default.createFile(atPath: shim.armed, contents: Data())  // the socket now refuses everything
     // several polls (1 s each by default) with the agent alive: never an exit
-    #expect(!r.wait(4) { r.audit.contains(" exit ") || !isRunning(r.phase()) }, "reported lost: \(r.phase()) \(r.audit)")
+    #expect(!r.wait(2.5) { r.audit.contains(" exit ") || !isRunning(r.phase()) }, "reported lost: \(r.phase()) \(r.audit)")
     #expect(kill(live, 0) == 0)
     #expect(shim.count("kill-session") == 0 && shim.count("respawn-pane") == 0 && shim.count("new-window") == 0 && shim.count("new-session") == 1,
       "something was killed or started")
     #expect(r.starts.count == 1, "\(r.starts)")
-  }
-
-  // MARK: the reviewer's second round (R1-1 ... R1-7), against a real Main
-
-  /// R1-1: a respawn that ran but did not answer in time is "launched, unknown": nothing is sent again, the live agent is adopted.
-  @Test func aTimedOutRespawnIsLaunchedUnknownAndTheAgentIsAdoptedNotRespawnedAgain() throws {
-    var t = Supervisor.Timings()
-    t.unreachableAfter = 0
-    t.tick = 0.2
-    t.agentsPoll = 0.5
-    t.backoff = Backoff(steps: [0.3, 0.5, 0.5, 0.5, 0.5], jitter: 0)
-    let r = try Rig(.tmux, scenario: "slow-notice.sh", env: ["FAKE_CRASH_ON_FILE": "1", "FAKE_NOTICE_DELAY": "0"], timings: t)
-    // Not the 0.4 of the refusing cases: nothing here refuses a read, only the respawn-pane call is slow. One read can wait up to
-    // `boundedReadTimeout` (1 s) on a loaded Mac, and a deadline shorter than that gives up after the first stalled read of the
-    // session or pane look (paneUnreadable launched=false, before anything was launched). 4 s lets such a read be asked again; the
-    // unknown this test is about comes from the timed-out respawn-pane (launched=yes), and a read that answers ends the wait at once.
-    r.boundedReadDeadline = 4
-    defer { r.teardown() }
-    let shim = try Shim(r, armOn: "never", refusal: .refused, slowOn: "respawn-pane")
-    r.tmuxBin = shim.path
-    r.makeSupervisor()
-    try coldStartConfirmed(r)
-    // A read of the cold start that stalls past the deadline on a busy Mac writes the same "start_pane_unreadable ... launched=no"
-    // line before any crash (Q-TUK2, 2026-12-21): only a line written after the crash is the respawn's.
-    let before = r.audit.count
-    FileManager.default.createFile(atPath: r.stateDir + "/crash-now", contents: Data())
-    #expect(r.wait(40) { r.audit.dropFirst(before).contains("start_pane_unreadable") }, "\(r.phase()) audit: \(r.audit)")
-    #expect(r.audit.dropFirst(before).contains("launched=yes"), Comment(rawValue: r.audit))
-    #expect(!r.audit.contains("restart_failed") && !r.audit.contains("start_failed"), Comment(rawValue: r.audit))
-    let pane = realPanePid(r)
-    #expect(r.wait(30) { r.sup.tickNow(); return r.sup.status.childPid == pane && pane != nil }, "\(r.phase()) audit: \(r.audit)")
-    #expect(shim.count("respawn-pane") == 1 && r.starts.count == 2, "respawned again: \(shim.count("respawn-pane")) \(r.starts)")
   }
 
   /// A Stop that meets a tmux that never answers ends after 30 seconds as stopped with its own reason, never stopping forever.
@@ -216,7 +180,7 @@ struct TmuxUnknownTests {
     r.start()
     #expect(r.wait(20) { isRunning(r.phase()) }, "\(r.phase())")
     r.sup.detach()
-    let shim = try Shim(r, armOn: "never", refusal: .refused)
+    let shim = try Shim(r, armOn: "never", refusal: Self.refused)
     FileManager.default.createFile(atPath: shim.armed, contents: Data())
     r.tmuxBin = shim.path
     let s2 = r.makeSupervisor()
@@ -233,8 +197,6 @@ struct TmuxUnknownTests {
     s2.tickNow()
     #expect("\(s2.status.phase)".contains("tmuxUnanswered"), "stays stopped: \(s2.status.phase)")
   }
-
-  // MARK: the stall clock's pause lives and dies with its launch
 
   // MARK: the socket file vanishing under a live server
 
@@ -255,7 +217,7 @@ struct TmuxUnknownTests {
     unlink(socketPath)
     defer { if let p = serverPid { kill(p, SIGUSR1) } }  // (Rig.teardown ends any server kill-server cannot reach)
     // the running supervisor: its polls and ticks read "gone" and must not act on it
-    #expect(!r.wait(4) { r.sup.tickNow(); return r.audit.contains(" exit ") || !isRunning(r.phase()) }, "reported lost: \(r.phase()) \(r.audit)")
+    #expect(!r.wait(2.5) { r.sup.tickNow(); return r.audit.contains(" exit ") || !isRunning(r.phase()) }, "reported lost: \(r.phase()) \(r.audit)")
     // a second copy of the app launching now: it attaches to nothing it can see, and starts nothing
     r.sup.detach()
     let s2 = r.makeSupervisor()

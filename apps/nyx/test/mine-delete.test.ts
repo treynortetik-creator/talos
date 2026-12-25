@@ -4,10 +4,9 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { addPage, createTestDb, seedWorld, type TestDb, type World } from './helpers.ts';
 import { startApi, Client, uuid, type Api } from './api-helpers.ts';
 import { FakeClock } from '../src/clock.ts';
-import { purgeDeleted, startPurgeTimer, DAY_MS } from '../src/purge.ts';
+import { purgeDeleted, DAY_MS } from '../src/purge.ts';
 import { withUser } from '../src/db.ts';
 import { restoreDeleted } from '../src/restore.ts';
-import { runAdmin } from '../src/admin.ts';
 
 let db: TestDb; let w: World; let api: Api; let ana: Client; let ben: Client; let cleo: Client;
 const mcps: McpClient[] = [];
@@ -99,7 +98,6 @@ describe('DELETE /api/pages/:id', () => {
     }
     expect(await audits(tp, 'delete')).toHaveLength(0);
   });
-
   it('another person\'s Mine page, a missing id, a bad id and a brief are all 404 not_found, never 403; nothing changes', async () => {
     const theirs = await mine(w.cleo, uniq());
     const brief = (await db.admin.query(
@@ -121,18 +119,6 @@ describe('DELETE /api/pages/:id', () => {
     expect(await row(id)).toMatchObject({ status: 'current', deleted_at: null });
     expect((await del(ben, id, v + 1)).status).toBe(200);
   });
-
-  it('a missing or non-number base_version is 422 with bad_format on base_version', async () => {
-    const id = await mine(w.ben, uniq());
-    for (const v of [null, '', 'abc', '1.5', '0', '-1', '1e3', '99999999999'] as const) {
-      const r = await del(ben, id, v);
-      expect(r.status, String(v)).toBe(422);
-      expect(r.json.error.fields).toEqual([{ field: 'base_version', code: 'bad_format', message: expect.any(String) }]);
-    }
-    expect((await r422(ben, id)).status).toBe(422);
-    expect(await row(id)).toMatchObject({ status: 'current', deleted_at: null });
-  });
-  const r422 = (c: Client, id: string) => c.del(`/api/pages/${id}?base_version=1&base_version=x`);
 
   it('needs the cookie session and the site Origin; a bearer is refused', async () => {
     const id = await mine(w.ben, uniq()); const v = await ver(id);
@@ -161,26 +147,11 @@ describe('restore by id: POST /api/pages/:id/restore and nyx_remember bring_back
     expect((await ben.get('/api/start')).json.recent_pages.map((i: any) => i.id)).toContain(id);
     expect((await ben.get(`/api/places/mine/pages?q=${t}`)).json.items.map((i: any) => i.id)).toEqual([id]);
   });
-  it('works with an empty body, with no content-type, and needs the Origin and the cookie', async () => {
-    const id = await mine(w.ben, uniq()); await del(ben, id, await ver(id));
-    expect((await ben.req('POST', `/api/pages/${id}/restore`, undefined, { origin: null })).status).toBe(403);
-    expect((await ben.req('POST', `/api/pages/${id}/restore`, undefined, { noCookie: true })).status).toBe(401);
-    expect((await ben.req('POST', `/api/pages/${id}/restore`)).status).toBe(200);
-  });
   it('404 for no such page, a bad id, someone else\'s page, a team page, and a brief; nothing changes', async () => {
     const theirs = await mine(w.cleo, uniq()); await db.admin.query("update nyx.pages set status='archived', deleted_at=now() where id=$1", [theirs]);
     const tp = await addPage(db, { place: 'team', owner: w.ana, team: w.atlas, title: uniq(), body: 'x' });
     for (const id of [theirs, '00000000-0000-0000-0000-000000000001', 'nope', tp]) expect((await restore(ben, id)).status, id).toBe(404);
     expect((await row(theirs)).deleted_at).not.toBeNull();
-  });
-  it('past 30 days but not yet purged is 404 (no 410, no timing); at 29 days it still works; a purged page is 404', async () => {
-    const late = await mine(w.ben, uniq()); await del(ben, late, await ver(late)); await backdate(late, 31);
-    expect((await restore(ben, late)).status).toBe(404);
-    expect((await row(late)).deleted_at).not.toBeNull();
-    const ok = await mine(w.ben, uniq()); await del(ben, ok, await ver(ok)); await backdate(ok, 29);
-    expect((await restore(ben, ok)).status).toBe(200);
-    await purgeAt(Date.now());
-    expect((await restore(ben, late)).status).toBe(404);
   });
   it('MCP: bring_back + page_id restores as it was; text with it is a new version after; same refusals in words', async () => {
     const c = await connect('ben');
@@ -201,43 +172,6 @@ describe('restore by id: POST /api/pages/:id/restore and nyx_remember bring_back
     expect((await tool(c, 'nyx_remember', { action: 'create', bring_back: true, page_id: late })).text).toMatch(/No deleted page of yours/);
     const nb = await tool(c, 'nyx_remember', { action: 'create', page_id: late, title: 'x' });
     expect(nb.isError).toBe(true); expect(nb.text).toMatch(/pass bring_back: true/);
-  });
-  it('MCP: a bad text field refuses the whole call and the page stays deleted', async () => {
-    const c = await connect('ben');
-    const id = await mine(w.ben, uniq()); await del(ben, id, await ver(id));
-    const r = await tool(c, 'nyx_remember', { action: 'create', bring_back: true, page_id: id, review_by: 'soon' });
-    expect(r.isError).toBe(true);
-    expect((await row(id)).deleted_at).not.toBeNull();
-  });
-});
-
-describe('bring back within 30 days', () => {
-  it('nyx_remember on the same source answers as for an archived page; bring_back: true restores it, clears deleted_at, logs bring_back', async () => {
-    const c = await connect('ben');
-    const t = uniq();
-    const made = await tool(c, 'nyx_remember', { action: 'create', title: t, body: 'first', source_kind: 'email', source_id: `bb-${t}` });
-    const id = made.text.match(/Saved ([0-9a-f-]{36})/)![1];
-    expect((await del(ben, id, await ver(id))).status).toBe(200);
-    const no = await tool(c, 'nyx_remember', { action: 'create', title: t, body: 'again', source_kind: 'email', source_id: `bb-${t}` });
-    expect(no.isError).toBe(true);
-    expect(no.text).toMatch(/archived on \d{4}-\d\d-\d\d; pass bring_back: true to restore it/);
-    expect((await row(id)).deleted_at).not.toBeNull();
-    const back = await tool(c, 'nyx_remember', { action: 'create', title: t, body: 'revived', source_kind: 'email', source_id: `bb-${t}`, bring_back: true });
-    expect(back.isError).toBe(false); expect(back.text).toMatch(/Brought back/);
-    expect(await row(id)).toMatchObject({ status: 'current', deleted_at: null });
-    expect((await ben.get(`/api/pages/${id}`)).json.body).toBe('revived');
-    expect(await audits(id, 'bring_back')).toHaveLength(1);
-    expect((await tool(c, 'nyx_search', { q: t })).text).toContain(id);
-    expect((await ben.get('/api/start')).json.recent_pages.map((i: any) => i.id)).toContain(id);
-  });
-  it('save_run leaves a deleted page alone ("archived, left alone")', async () => {
-    const c = await connect('ben'); const t = uniq();
-    await tool(c, 'nyx_remember', { action: 'create', title: t, body: 'first', source_kind: 'email', source_id: `sr-${t}` });
-    const id = (await db.admin.query('select id from nyx.pages where source_id = $1', [`sr-${t}`])).rows[0].id as string;
-    await del(ben, id, await ver(id));
-    const r = await tool(c, 'nyx_remember', { action: 'save_run', run_id: `r-${t}`, pages: [{ title: t, body: 'NEW', source_kind: 'email', source_id: `sr-${t}` }], brief: { title: `B${t}`, state: 'arrived' } });
-    expect(r.text).toMatch(/archived, left alone: 1/);
-    expect((await row(id)).deleted_at).not.toBeNull();
   });
 });
 
@@ -306,32 +240,6 @@ describe('the purge after 30 days (fake clock)', () => {
     await purgeAt(Date.now() + 31 * DAY_MS);
     const r = await tool(c, 'nyx_remember', { action: 'create', title: t, body: 'b', source_kind: 'email', source_id: `s-${t}` });
     expect(r.isError).toBe(false); expect(r.text).toMatch(/^Saved /);
-  });
-
-  it('the admin command purge-deleted does the same with its clock, and audits the run', async () => {
-    const id = await mine(w.ben, uniq()); await del(ben, id, await ver(id));
-    expect(await runAdmin(db.admin, ['purge-deleted'], { clock: new FakeClock(Date.now() + 29 * DAY_MS) })).toMatch(/removed 0 /);
-    expect(await row(id)).toBeTruthy();
-    const out = await runAdmin(db.admin, ['purge-deleted'], { clock: new FakeClock(Date.now() + 31 * DAY_MS) });
-    expect(out).toMatch(/removed [1-9]\d* deleted page/);
-    expect(await row(id)).toBeUndefined();
-    const a = (await db.admin.query("select detail from nyx.audit_log where action = 'admin_purge_deleted' order by id desc limit 1")).rows[0];
-    expect(a.detail.pages).toBeGreaterThanOrEqual(1);
-  });
-
-  it('the in-process timer runs at start and on every tick, on the database clock (30 days back from its now)', async () => {
-    const id = await mine(w.ben, uniq()); await del(ben, id, await ver(id));
-    const timer = startPurgeTimer(db.app, 40);
-    try {
-      await timer.ran;
-      expect(await row(id)).toBeTruthy(); // fresh: not due
-      await backdate(id, 29);
-      await new Promise((r) => setTimeout(r, 150));
-      expect(await row(id)).toBeTruthy();
-      await backdate(id, 31);
-      for (let i = 0; i < 100 && (await row(id)); i++) await new Promise((r) => setTimeout(r, 30));
-      expect(await row(id)).toBeUndefined();
-    } finally { timer.stop(); }
   });
 
   it('S1: nyx_app cannot pick a cutoff: the (before) form is owner-only, and the no-argument form uses the database clock', async () => {

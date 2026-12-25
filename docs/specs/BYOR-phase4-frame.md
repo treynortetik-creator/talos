@@ -96,7 +96,7 @@ the verdict come out (`.pass`, or `.repin` after a walk) and anything get saved.
 running out is `unverified`. A 200 whose body is over 8 KB is a `fail` (step 1 of this order), not `unverified`; the same size on any other status is only an unreachable relay (4b review round 1). Accepting a re-pin saves the new fp and then runs a FRESH attest: the answer the key change came with is never stamped as a pass. More than 8 chain entries, a key not exactly 32 bytes, a repeated fp, or non-canonical text is `fail`.
 At pairing only `.pass` against the QR's `fp` is accepted; a `.repin` there is a `fail`.
 
-**When ("reconnect", defined natively).** At pairing, before the code leaves the phone; at launch before the first load; on foreground
+**When ("reconnect", defined natively).** At pairing, before the code leaves the phone; at launch before the first load, or beside it (section 7); on foreground
 (`didBecomeActive`, `TalosBridgeViewController.swift:286-296`); on a network change (`NWPathMonitor`, :306-312); and on a timer while in front
 (assumption: 10 minutes). The page's `recheck()` only adds a check: one attest in flight at a time, a minimum gap of 30 s between attests
 (assumption), and a call inside the gap or while one runs does no network call. A page cannot make the Mac sign in a loop, skip a check or set a result.
@@ -159,6 +159,10 @@ fps are 43-char base64url text), signed by the OLD key. Entry: `{relay_id, old_p
 - **`SECURITY.md` change (not made here):** "If something is taken over", the part on your Mac's key, gains the phone-side pin check and the rotation certificate;
   the "Bridge safety" row at line 60 and the text at 683-684 gain the attest route (public, rate limited, signs only tagged bytes) and say that
   rotation is signed by both keys at the relay and by the old key for phones.
+- **Early load at launch (2026-12-24).** The page may load beside the first attest when the last one passed under 24 hours ago, the
+  saved check did not fail and no scanned code waits (`RelayTrust.allowEarlyLoad`). The state stays `unverified(checking)`: read-only, nothing native. What
+  a page asks by itself while it starts is held (`BridgeGuard.startCalls`) and delivered on a pass only. No answer after 1.5 s shows the banner. A `fail`
+  clears the page under the red screen. A server that says nothing gets the same page for 24 hours anyway, so the wait protected nothing.
 - **Quick actions after a relay switch (4a.2).** The notification keys (seal and action keys) live in the shared Keychain group and survive a relay
   switch; only the grant is cleared (`RelayRuntime.clearRelayBoundNativeState`). So a push sealed by the OLD relay still opens on the phone. Quick-act
   (`TalosQuickAct`) must therefore refuse when the relay that sent the push is not the active one: it compares the relay that sent the push with

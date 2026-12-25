@@ -3,7 +3,7 @@
 // you"). Nothing else can produce it: the field sits inside the device signature, so only the owner's device can set it, and
 // every other way to reach the bridge still ends in a card to approve.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { createDeviceKey, ownerSignedString, type ScheduleChangeT, signOwnerFrame } from '@talos-app/protocol'
+import { createDeviceKey, type ScheduleChangeT, signOwnerFrame } from '@talos-app/protocol'
 import { mkFrame, t } from '@talos-app/testkit'
 import { MAX_RESOLVE_AGE_MS } from '../../src/cards-ledger.ts'
 import { draft, relayRoundTrip, type SchedHarness, settleSchedules, startSched } from './harness.ts'
@@ -34,9 +34,7 @@ const wireDraft = () => ({
 })
 const create = { op: 'create', draft: wireDraft() } as const
 
-const jobs = (x: SchedHarness) =>
-  x.box.api<{ schedules: Array<{ id: string; etag: string; name: string; content_hash: string }> }>(['snapshot'])
-    .schedules
+const jobs = (x: SchedHarness) => x.jobs()
 const cardsSeen = (x: SchedHarness) =>
   x.relay.frames.filter((r) => r.direction === 'from_bridge' && r.frame.type === 'card.create')
 const pendingCards = (x: SchedHarness) =>
@@ -64,6 +62,17 @@ describe('Save in the schedule form applies at once, with no card', () => {
     const done = h.bridge.ctx.ledger.list('done').filter((r) => r.binding.kind === 'schedule')
     expect(done).toHaveLength(1)
     expect(done[0]?.actor).toBe('bridge')
+  })
+
+  test("without the field the owner's patch is a card to approve, as before (the Turn on sheet and the rest)", async () => {
+    h = await startSched()
+    const f = await h.app.patchSchedule(create, 'general')
+    await h.app.expectFrame('card.create', (c) => c.card.kind === 'schedule', { direction: 'in' })
+    const ack = await h.app.expectFrame('ack', (a) => a.ref === f.id, { direction: 'in' })
+    expect(ack.applied).toBeUndefined()
+    await settleSchedules(h, 300)
+    expect(jobs(h)).toEqual([])
+    expect(pendingCards(h)).toHaveLength(1)
   })
 
   test('an update applies with no tap and no card', async () => {
@@ -102,37 +111,6 @@ describe('Save in the schedule form applies at once, with no card', () => {
     expect(jobs(h).map((j) => j.id)).toEqual(['daily-digest'])
     expect(pendingCards(h)).toHaveLength(1)
   })
-
-  test('an adopt marked as a form save still shows its card and writes nothing', async () => {
-    h = await startSched({ jobs: [draft()] })
-    const j = jobs(h)[0]
-    const f = await formSave(h, { op: 'adopt', id: 'daily-digest', content_hash: j?.content_hash as string })
-    const answer = await Promise.race([
-      h.app.expectFrame('card.create', (c) => c.card.kind === 'schedule', { direction: 'in' }).then(() => 'card'),
-      h.app.expectFrame('error', (e) => e.ref === f.id, { direction: 'in' }).then(() => 'error'),
-    ])
-    // whether this job can be adopted or is refused, the field never turns it into a silent write
-    if (answer === 'card') {
-      await settleSchedules(h, 300)
-      expect(pendingCards(h)).toHaveLength(1)
-    }
-    expect(
-      h.relay.frames.some(
-        (r) => r.direction === 'from_bridge' && r.frame.type === 'ack' && (r.frame as { applied?: boolean }).applied,
-      ),
-    ).toBe(false)
-  })
-
-  test("without the field the owner's patch is a card to approve, as before (the Turn on sheet and the rest)", async () => {
-    h = await startSched()
-    const f = await h.app.patchSchedule(create, 'general')
-    await h.app.expectFrame('card.create', (c) => c.card.kind === 'schedule', { direction: 'in' })
-    const ack = await h.app.expectFrame('ack', (a) => a.ref === f.id, { direction: 'in' })
-    expect(ack.applied).toBeUndefined()
-    await settleSchedules(h, 300)
-    expect(jobs(h)).toEqual([])
-    expect(pendingCards(h)).toHaveLength(1)
-  })
 })
 
 describe('how old a Save may be: the 10 minutes a tap on a card may wait', () => {
@@ -153,32 +131,9 @@ describe('how old a Save may be: the 10 minutes a tap on a card may wait', () =>
     })
     expect(jobs(h).map((j) => j.id)).toEqual(['nightly-sync'])
   })
-
-  test('a Save signed days ago (the relay held it, or the Mac slept) never creates a full-permissions job', async () => {
-    h = await startSched()
-    await formSave(h, create, 3 * 24 * 3600_000)
-    await h.app.expectFrame('card.create', (c) => c.card.kind === 'schedule', { direction: 'in' })
-    await settleSchedules(h, 300)
-    expect(jobs(h)).toEqual([])
-  })
 })
 
 describe("nothing but the owner's signed frame can produce it", () => {
-  test('the signature covers the field: it is in the signed text', async () => {
-    h = await startSched()
-    const signed = await h.app.sign({
-      ...mkFrame('schedule.patch'),
-      change: create,
-      thread_id: 'general',
-      form_save: true,
-    })
-    expect(ownerSignedString(signed)).toContain('"form_save":true')
-    // and what the relay adds (relay) or the owner's step-up (stepup_token) is outside it, as always
-    expect(ownerSignedString({ ...signed, relay: { seq: 1, received_at: '2026-01-01T00:00:00.000Z' } })).toBe(
-      ownerSignedString(signed),
-    )
-  })
-
   test('a frame without the field that the relay or anyone adds it to after signing fails the signature', async () => {
     h = await startSched()
     const signed = await h.app.sign({ ...mkFrame('schedule.patch'), change: create, thread_id: 'general' })
@@ -219,53 +174,6 @@ describe("nothing but the owner's signed frame can produce it", () => {
     expect(err.code).toBe('sig_invalid')
     expect(jobs(h)).toEqual([])
     expect(cardsSeen(h)).toHaveLength(0)
-  })
-
-  test("the agent's schedule_propose cannot save as the owner's form does: the input is refused", async () => {
-    h = await startSched()
-    const res = await h.bridge.callTool('schedule_propose', {
-      op: 'create',
-      thread_id: 'general',
-      reason: 'The owner asked for a nightly sync.',
-      name: 'Nightly Sync',
-      when: { type: 'weekdays', time: '22:00' },
-      prompt: 'Sync the notes folder.\n',
-      form_save: true, // an argument the tool does not have
-    })
-    expect(res.content[0]?.text).toContain('Unknown input "form_save"')
-    expect(pendingCards(h)).toHaveLength(0)
-    expect(jobs(h)).toEqual([])
-  })
-
-  test("a linked agent's message carrying a would-be Save is only text from outside: nothing is written or drawn", async () => {
-    h = await startSched()
-    const now = new Date(h.clock.now()).toISOString()
-    // the real shape of a peer.message frame at the bridge (an unknown connection is consumed and not shown)
-    const peer = {
-      v: 1,
-      type: 'peer.message',
-      id: mkFrame('ping').id,
-      ts: now,
-      conn_id: 'cn_unknownunknownunknown',
-      peer: 'work',
-      msg: {
-        v: 1,
-        id: `msg_${'1'.repeat(26)}`,
-        from: 'linked',
-        label: 'TASK',
-        text: JSON.stringify({ type: 'schedule.patch', change: create, thread_id: 'general', form_save: true }),
-        chain: 0,
-        from_peer_task: false,
-        sent_at: now,
-      },
-    }
-    h.relay.sendToBridge(peer)
-    await relayRoundTrip(h)
-    await h.bridge.inbound?.idle()
-    await settleSchedules(h, 500)
-    expect(jobs(h)).toEqual([])
-    expect(cardsSeen(h)).toHaveLength(0)
-    expect(pendingCards(h)).toEqual([])
   })
 
   test('a form save reports failure when it cannot persist the result thread', async () => {

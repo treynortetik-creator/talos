@@ -4,91 +4,25 @@
 // mac-list: it drives the installers as a Mac (TALOS_INSTALL_OS=Darwin), so CI's Macs run it too.
 // gate-reads: install.sh kit/* scripts/install-*.sh scripts/check-no-personal.sh scripts/export-public.sh
 import { spawnSync } from 'node:child_process'
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { afterAll, describe, expect, it } from 'vitest'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { describe, expect, it } from 'vitest'
 import { fakeTool } from './fake-tool'
-import { recordPnpmInstall } from './root-install-harness.ts'
+import { mac, REPO, SCRIPT as ROOT_INSTALL, type Sandbox, sandbox, which } from './root-install-harness.ts'
 
-const REPO = resolve(__dirname, '..')
-const ROOT_INSTALL = join(REPO, 'install.sh')
 const KIT = join(REPO, 'kit')
 const STUB_CHRONOS = join(KIT, 'scripts', 'fixtures', 'fake-chronos')
-const made: string[] = []
-afterAll(() => {
-  for (const d of made) {
-    spawnSync('chmod', ['-R', 'u+w', d]) // a plugin release is read-only
-    rmSync(d, { recursive: true, force: true })
-  }
-})
+// a new agent's search downloads a venv and a model: not in tests
+const KIT_ENV = { TALOS_INSTALL_MEMSEARCH_DEFAULT: 'off', TALOS_FORCE_ARCH: 'arm64' }
 
-const REAL_TOOLS = [
-  'bash', 'env', 'git', 'python3', 'node', 'pnpm', 'bun', 'sh', 'awk', 'sed', 'grep', 'ls', 'tar', 'mkdir', 'cp', 'chmod',
-  'cat', 'printf', 'dirname', 'basename', 'tr', 'date', 'mktemp', 'rm', 'head', 'tail', 'uname', 'id', 'find', 'cut',
-  'sort', 'wc', 'readlink', 'sleep', 'mv', 'touch', 'diff', 'xargs', 'tee', 'expr', 'test', 'true', 'false', 'ln', 'stat',
-  'uniq', 'seq', 'realpath', 'hostname', 'od', 'sha256sum', 'shasum', 'perl', 'rmdir', 'cksum', 'cmp', 'xcode-select',
-] // biome-ignore format: one tool list
-
-function which(name: string): string | undefined {
-  const r = spawnSync('sh', ['-c', `command -v ${name}`], { encoding: 'utf8' })
-  const p = r.stdout.trim()
-  return r.status === 0 && p.startsWith('/') ? p : undefined
-}
-
-type Sandbox = { root: string; home: string; bin: string; log: string; agent: string }
-
-function sandbox(): Sandbox {
-  const root = mkdtempSync(join(tmpdir(), 'talos-bughunt-install-'))
-  made.push(root)
-  const home = join(root, 'home')
-  const bin = join(root, 'bin')
-  const log = join(root, 'calls.log')
-  for (const d of [home, bin]) mkdirSync(d)
-  writeFileSync(log, '')
-  for (const t of REAL_TOOLS) {
-    const p = which(t)
-    if (p) symlinkSync(p, join(bin, t))
-  }
-  // the root installer's pre-flight asks claude its version (not recorded: it reads)
-  stub(
-    bin,
-    'claude',
-    `case "$1" in --version) echo "2.1.330 (Claude Code)"; exit 0 ;; esac\necho "claude $*" >> "${log}"`,
-  )
-  recordPnpmInstall(bin, log) // never a real install into the shared checkout (root-install-harness.ts says why)
-  return { root, home, bin, log, agent: join(home, 'talos-agent') }
-}
-
-function stub(dir: string, name: string, body: string) {
-  fakeTool(dir, name, `#!/bin/sh\n${body}\n`)
-}
-
-function sh(sb: Sandbox, argv: string[], opts: { cwd?: string; input?: string; env?: Record<string, string> } = {}) {
+function sh(sb: Sandbox, argv: string[], opts: { cwd?: string; env?: Record<string, string> } = {}) {
   const r = spawnSync(argv[0] as string, argv.slice(1), {
     encoding: 'utf8',
     cwd: opts.cwd ?? REPO,
-    input: opts.input ?? '',
-    env: {
-      PATH: sb.bin,
-      HOME: sb.home,
-      GIT_CONFIG_GLOBAL: '/dev/null',
-      TALOS_INSTALL_OS: 'Darwin',
-      TALOS_INSTALL_MEMSEARCH_DEFAULT: 'off', // a new agent's search downloads a venv and a model: not in tests
-      TALOS_FORCE_ARCH: 'arm64',
-      ...opts.env,
-    },
+    input: '',
+    env: { PATH: sb.bin, HOME: sb.home, GIT_CONFIG_GLOBAL: '/dev/null', ...mac, ...KIT_ENV, ...opts.env },
   })
-  return { code: r.status, out: `${r.stdout}${r.stderr}`, stdout: r.stdout, stderr: r.stderr }
+  return { code: r.status, out: `${r.stdout}${r.stderr}`, stdout: r.stdout }
 }
 const rootInstall = (sb: Sandbox, args: string[], opts: { cwd?: string } = {}) =>
   sh(sb, ['bash', ROOT_INSTALL, ...args], opts)
@@ -103,16 +37,22 @@ describe('uninstall and the privacy gate: the 2026-11-10 bug hunt (P-C2)', () =>
     // gone, so "no" (or no terminal) leaves half an uninstall and the line "aborted before touching Chronos".
     it('F7: declining the --purge-chronos question leaves everything as it was', () => {
       const sb = sandbox()
-      const inst = rootInstall(sb, ['--no-app', '--yes', '--with-chronos', '--chronos-path', STUB_CHRONOS, '--no-load'])
-      expect(inst.code, inst.out).toBe(0)
-      const jobs = join(sb.home, '.config', 'chronos', 'jobs.json')
-      const before = readFileSync(jobs, 'utf8')
-      expect(before).toContain('talos-morning-brief')
+      // what an install with Chronos leaves outside the agent folder
+      const before: Record<string, string> = {
+        '.config/chronos/config.json': '{"jobs_file":"~/.config/chronos/jobs.json"}\n',
+        '.config/chronos/jobs.json': '[{"id":"talos-morning-brief","enabled":true}]\n',
+        '.config/talos/agent-dir': `${sb.agent}\n`,
+        '.config/talos/chronos-dir': `${STUB_CHRONOS}\n`,
+        '.chronos/state/ran-talos-morning-brief-2026-11-10': '',
+      }
+      for (const [f, text] of Object.entries(before)) {
+        mkdirSync(dirname(join(sb.home, f)), { recursive: true })
+        writeFileSync(join(sb.home, f), text)
+      }
       const r = uninstall(sb, ['--purge-chronos']) // stdin is empty: the question gets no "purge"
       expect(r.code).toBe(1)
       expect(r.out).toContain('aborted')
-      expect(readFileSync(jobs, 'utf8') === before, 'jobs.json was changed before the question was asked').toBe(true)
-      expect(existsSync(join(sb.home, '.config', 'talos', 'agent-dir'))).toBe(true)
+      for (const [f, text] of Object.entries(before)) expect(readFileSync(join(sb.home, f), 'utf8'), f).toBe(text)
     })
 
     // FINDING 8 (kit/uninstall.sh:110-116). The names are read NUL-separated "so an odd file name cannot split", then joined
@@ -170,14 +110,22 @@ describe('uninstall and the privacy gate: the 2026-11-10 bug hunt (P-C2)', () =>
   it('F10b: with BSD xargs exit codes a clean scan is ok, and a file grep cannot read still fails it closed', () => {
     const sb = sandbox()
     const realX = which('xargs') as string
-    stub(sb.bin, 'xargs', `"${realX}" "$@"; rc=$?; [ $rc -ge 1 ] && [ $rc -le 125 ] && exit 1; exit $rc`)
+    const scripts = join(sb.root, 'scripts') // the scan beside a public list of one rule: the committed 15 cost most of a run
+    mkdirSync(scripts)
+    copyFileSync(join(REPO, 'scripts', 'check-no-personal.sh'), join(scripts, 'check-no-personal.sh'))
+    writeFileSync(join(scripts, 'denylist.generic.txt'), '.\t-\tzq-nothing-holds-this\n')
+    fakeTool(
+      sb.bin,
+      'xargs',
+      `#!/bin/sh\n"${realX}" "$@"; rc=$?; [ $rc -ge 1 ] && [ $rc -le 125 ] && exit 1; exit $rc\n`,
+    )
     const scan = join(sb.root, 'scan')
     mkdirSync(scan)
     writeFileSync(join(scan, 'a.txt'), 'nothing personal here\n')
     const rules = join(sb.root, 'rules.txt')
     writeFileSync(rules, '.*\t-\tcall me on 555\n')
     const run = () =>
-      sh(sb, ['bash', join(REPO, 'scripts', 'check-no-personal.sh'), scan], {
+      sh(sb, ['bash', join(scripts, 'check-no-personal.sh'), scan], {
         cwd: scan,
         env: { CHECK_NO_GIT: '1', CHECK_EXTRA_RULES: rules },
       })

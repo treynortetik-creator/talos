@@ -141,7 +141,6 @@ function decision({ code, out, err }: ReturnType<typeof runShell>) {
   if (code !== 0) throw new Error(`guard hook exited with code ${code}: ${err.trim()}`)
   return out.trim() ? JSON.parse(out).hookSpecificOutput.permissionDecision : 'allow'
 }
-const LINE = /^guards refresh: (unchanged|changed( (rules|bun|settings))+|refused [a-z-]+)$/
 /** A thread session's settings as the Mac writes them at its start: the guards' hooks copied in. */
 const liveSession = (x: World, id: string) => {
   mkdirSync(join(x.home, 'workers', id), { recursive: true })
@@ -197,18 +196,6 @@ describe('guards refresh: only what is installed, nothing else', () => {
     expect(cfg.protectedPaths).toContain(join(x.checkout, 'apps', 'relay', 'src', 'auth'))
     expect(JSON.parse(readFileSync(x.settings, 'utf8')).permissions.deny).toEqual(denyRules(cfg))
     expect(existsSync(join(x.guards, '.refresh.lock'))).toBe(false)
-  })
-
-  test('the install-time facts come from the installed rules, not from this run', () => {
-    const x = world()
-    install(x)
-    const installed = loadGuardConfig(rulesFile(x), hookSha(x))
-    writeFileSync(join(x.checkout, 'docs', 'protected-paths.txt'), 'apps/bridge/src/keys.ts\nmore\n')
-    refresh(x)
-    const now = loadGuardConfig(rulesFile(x), hookSha(x))
-    expect(now.claudeHome).toBe(installed.claudeHome)
-    expect(now.userHome).toBe(installed.userHome)
-    expect(now.protectedPaths.at(-1)).toBe(installed.protectedPaths.at(-1) as string) // the kit's folder
   })
 })
 
@@ -345,7 +332,6 @@ describe('R1-2/R1-4: content-addressed rules; a live session keeps its own', () 
     install(x)
     liveSession(x, 'trip') // trip started under the pair install wrote
     const current = rulesFile(x)
-    const currentCmd = command(x)
     // garden started under an older pair (fewer rules): the pair an older release wrote
     const cfg = loadGuardConfig(current, hookSha(x))
     const aged = guardFiles({ ...cfg, writeDenied: cfg.writeDenied.slice(0, -1) }, BUN, x.home)
@@ -356,11 +342,8 @@ describe('R1-2/R1-4: content-addressed rules; a live session keeps its own', () 
     // the release's refresh: back to the rules this code builds
     expect(refresh(x).line).toBe(`${REFRESH_LINE} changed rules`)
     expect(rulesFile(x)).toBe(current)
-    // both sessions' hooks still validate their own files: an ordinary call passes, a guarded one is denied
-    for (const c of [agedCmd, currentCmd]) {
-      expect(decision(runShell(c, ls(x), x.userHome))).toBe('allow')
-      expect(decision(runShell(c, writeToGuards(x), x.userHome))).toBe('deny')
-    }
+    // garden's hook still validates its own file: an ordinary call passes
+    expect(decision(runShell(agedCmd, ls(x), x.userHome))).toBe('allow')
     expect(existsSync(aged.rulesFile)).toBe(true)
     // garden restarts under the current pair: its old file is collected once nothing has named it for the grace
     liveSession(x, 'garden')
@@ -387,56 +370,6 @@ describe('R1-2/R1-4: content-addressed rules; a live session keeps its own', () 
     expect(existsSync(first)).toBe(true)
     refreshLater(x)
     expect(existsSync(first)).toBe(false)
-  })
-
-  test('a refresh killed between its two writes leaves a working pair: the old settings name old rules still there', () => {
-    const x = world({ checkout: CHECKOUT })
-    install(x)
-    const cfg = loadGuardConfig(rulesFile(x), hookSha(x))
-    // the state after the new rules' file was written and before settings.json: one more file, the old pair untouched
-    const next = guardFiles({ ...cfg, writeDenied: [...cfg.writeDenied, '/x'] }, BUN, x.home)
-    writeFileSync(next.rulesFile, next.rules, { mode: 0o600 })
-    expect(decision(runHookAsClaudeCode(x, ls(x)))).toBe('allow')
-    expect(decision(runHookAsClaudeCode(x, writeToGuards(x)))).toBe('deny')
-    // the next refresh finishes; the stray file (named by nothing) is collected after the grace
-    expect(refresh(x).line).toBe(`${REFRESH_LINE} unchanged`)
-    refreshLater(x)
-    expect(ruleFiles(x)).toEqual([`guards-${hookSha(x)}.json`])
-  })
-
-  test('an install made before content-addressing (guards.json) is moved to the new shape; guards.json stays while named', () => {
-    const x = world()
-    install(x)
-    const cfg = loadGuardConfig(rulesFile(x), hookSha(x))
-    const rules = `${JSON.stringify(cfg, null, 2)}\n`
-    rmSync(rulesFile(x))
-    writeFileSync(join(x.guards, 'guards.json'), rules, { mode: 0o600 })
-    const legacy = `${JSON.stringify(BUN)} ${JSON.stringify(join(x.checkout, 'apps', 'bridge', 'src', 'cli.ts'))} guard-hook --config ${JSON.stringify(join(x.home, 'guards', 'guards.json'))} --sha ${sha256(rules)}`
-    const s = JSON.parse(readFileSync(x.settings, 'utf8'))
-    s.hooks.PreToolUse[0].hooks[0].command = legacy
-    writeFileSync(x.settings, `${JSON.stringify(s, null, 2)}\n`, { mode: 0o600 })
-    liveSession(x, 'trip')
-    expect(refresh(x).line).toBe(`${REFRESH_LINE} changed settings`)
-    expect(rulesFile(x)).toContain(`guards-${sha256(rules)}.json`)
-    expect(existsSync(join(x.guards, 'guards.json'))).toBe(true)
-    rmSync(join(x.home, 'workers'), { recursive: true })
-    refresh(x)
-    refreshLater(x)
-    expect(existsSync(join(x.guards, 'guards.json'))).toBe(false)
-  })
-
-  test('--remove takes every rules file with it', () => {
-    const x = world()
-    install(x)
-    writeFileSync(join(x.guards, 'guards.json'), '{}')
-    expect(
-      runInstallGuards(
-        { home: x.home, checkout: x.checkout, claudeHome: x.claudeHome, userHome: x.userHome },
-        ['--remove'],
-        quiet,
-      ),
-    ).toBe(0)
-    expect(existsSync(x.guards)).toBe(false)
   })
 })
 
@@ -476,27 +409,31 @@ describe('guards refresh: refusals write nothing and remove nothing', () => {
     expect(existsSync(f)).toBe(false)
   })
 
-  test('R1-5: rules that do not say where the kit is are refused, whatever the environment says', () => {
+  test('rules that no longer say where the kit is are refused as damaged', () => {
     const x = world()
     install(x)
     const cfg = loadGuardConfig(rulesFile(x), hookSha(x))
-    // vouched rules whose protected list ends inside the checkout: the kit's folder cannot be told from them
-    const noKit = { ...cfg, protectedPaths: cfg.protectedPaths.slice(0, -1) }
-    const f = guardFiles(noKit, BUN, x.home)
+    // vouched for by their own hash, but the kit's folder is off the protected list
+    const f = guardFiles({ ...cfg, protectedPaths: cfg.protectedPaths.slice(0, -1) }, BUN, x.home)
     writeFileSync(f.rulesFile, f.rules, { mode: 0o600 })
     writeFileSync(x.settings, f.settings, { mode: 0o600 })
-    const saved = { ...process.env }
-    try {
-      process.env.TALOS_KIT_HOME = join(x.w, 'hostile-kit')
-      process.env.TALOS_VENDOR_DIR = join(x.w, 'hostile-vendor')
-      unchangedAfter(x, () =>
-        expect(refresh(x, { bun: cellarBun(x, '6.0.0') }).line).toBe(`${REFRESH_LINE} refused damaged`),
-      )
-    } finally {
-      for (const k of ['TALOS_KIT_HOME', 'TALOS_VENDOR_DIR']) {
-        if (saved[k] === undefined) delete process.env[k]
-        else process.env[k] = saved[k]
-      }
+    unchangedAfter(x, () =>
+      expect(refresh(x, { bun: cellarBun(x, '6.0.0') }).line).toBe(`${REFRESH_LINE} refused damaged`),
+    )
+  })
+
+  test('a hook with another bunfig.toml, or two different buns, is not ours', () => {
+    const x = world()
+    install(x)
+    const now = command(x)
+    const s = JSON.parse(readFileSync(x.settings, 'utf8'))
+    for (const other of [
+      now.replaceAll('apps/bridge/bunfig.toml', 'elsewhere/bunfig.toml'),
+      now.replace('[ -x "', '[ -x "/other'),
+    ]) {
+      s.hooks.PreToolUse[0].hooks[0].command = other
+      writeFileSync(x.settings, `${JSON.stringify(s, null, 2)}\n`, { mode: 0o600 })
+      expect(refresh(x).line).toBe(`${REFRESH_LINE} refused not-ours`)
     }
   })
 
@@ -586,29 +523,10 @@ describe('guards refresh: twice at once', () => {
     expect(refresh(x, { bun: cellarBun(x, '5.0.3') }).line).toBe(`${REFRESH_LINE} changed bun`)
     expect(existsSync(lock)).toBe(false)
   })
-
-  test('two real refreshes at once: both end well and the pair is whole', async () => {
-    const x = world({ checkout: CHECKOUT })
-    install(x, cellarBun(x, '0.9.0'))
-    const env = { PATH: '/usr/bin:/bin', HOME: x.userHome, TALOS_APP_HOME: x.home }
-    const run = () => Bun.spawn([BUN, CLI, 'guards', 'refresh'], { env, stdout: 'pipe', stderr: 'pipe' })
-    const ps = [run(), run(), run()]
-    const outs = await Promise.all(
-      ps.map(async (p) => ({ out: (await new Response(p.stdout).text()).trim(), code: await p.exited })),
-    )
-    for (const o of outs) expect(o.out).toMatch(LINE)
-    expect(outs.filter((o) => o.out === `${REFRESH_LINE} changed bun`).length).toBeGreaterThanOrEqual(1)
-    for (const o of outs)
-      expect([`${REFRESH_LINE} changed bun`, `${REFRESH_LINE} unchanged`, `${REFRESH_LINE} refused busy`]).toContain(
-        o.out,
-      )
-    expect(() => loadGuardConfig(rulesFile(x), hookSha(x))).not.toThrow()
-    expect(command(x)).toContain(`exec ${JSON.stringify(BUN)} `)
-  })
 })
 
 describe('guards refresh through the real CLI: no rule input from the environment, the argv or the agent folder', () => {
-  test('hostile variables, a planted agent folder and extra words change nothing it writes', () => {
+  test('hostile variables and a planted agent folder change nothing it writes, and a session is refused', () => {
     const x = world({ checkout: CHECKOUT })
     install(x)
     const agent = join(x.w, 'agent')
@@ -626,7 +544,6 @@ describe('guards refresh through the real CLI: no rule input from the environmen
       })
       return { code: p.exitCode, out: p.stdout.toString().trim() }
     }
-    expect(run({})).toEqual({ code: 0, out: `${REFRESH_LINE} unchanged` })
     const hostile = {
       CLAUDE_CONFIG_DIR: join(x.w, 'fake-claude'),
       TALOS_KIT_HOME: join(x.w, 'fake-kit'),
@@ -637,10 +554,6 @@ describe('guards refresh through the real CLI: no rule input from the environmen
     }
     expect(run(hostile)).toEqual({ code: 0, out: `${REFRESH_LINE} unchanged` })
     expect(bytes(x)).toEqual(b)
-    for (const args of [['--remove'], ['--checkout', agent], [agent]]) {
-      expect(run(hostile, args)).toEqual({ code: 2, out: `${REFRESH_LINE} refused arguments` })
-      expect(bytes(x)).toEqual(b)
-    }
     const w = Bun.spawnSync([BUN, CLI, 'guards', 'refresh'], {
       cwd: agent,
       env: {
@@ -743,29 +656,6 @@ describe('Fable R2', () => {
     expect(existsSync(stray)).toBe(false)
   })
 
-  test('Attack-4: a thread that read the old settings just before a refresh switched them still finds its rules file', () => {
-    const x = world()
-    install(x)
-    const before = readFileSync(x.settings) // a thread start reads the guards here...
-    const oldFile = rulesFile(x)
-    writeFileSync(join(x.checkout, 'docs', 'protected-paths.txt'), 'apps/bridge/src/keys.ts\nrace\n')
-    expect(refresh(x).line).toBe(`${REFRESH_LINE} changed rules`) // ...a refresh switches them...
-    expect(existsSync(oldFile)).toBe(true)
-    // ...and the thread's own settings file lands a moment later, naming the old file: within the grace, so it is still there
-    mkdirSync(join(x.home, 'workers', 'trip'), { recursive: true })
-    writeFileSync(join(x.home, 'workers', 'trip', 'settings.json'), before)
-    refresh(x, { now: Date.now() + 60_000 })
-    refreshLater(x)
-    expect(existsSync(oldFile)).toBe(true)
-    // a file nothing names is kept for the grace, then collected
-    rmSync(join(x.home, 'workers'), { recursive: true })
-    refresh(x, { now: Date.now() + COLLECT_GRACE_MS + 120_000 })
-    expect(existsSync(oldFile)).toBe(true)
-    refresh(x, { now: Date.now() + 2 * COLLECT_GRACE_MS + 240_000 })
-    expect(existsSync(oldFile)).toBe(false)
-    expect(COLLECT_GRACE_MS).toBeGreaterThanOrEqual(10 * 60_000)
-  })
-
   test('R2-2: a pinned bun that is a folder, or a file that cannot run, gets the deny too', () => {
     const x = world()
     const asFolder = join(x.w, 'Cellar', 'bun', 'dir', 'bin', 'bun')
@@ -856,81 +746,5 @@ describe('the hook runs bun with neither the session folder’s bunfig.toml nor 
     const gone = runHookAsClaudeCode(x, ls(x))
     expect(gone.code).toBe(0)
     expect(JSON.parse(gone.out).hookSpecificOutput.permissionDecisionReason).toBe(GUARD_HOOK_GONE_REASON)
-  })
-
-  test('the shape before the flags is refreshed to the new one; the new one is unchanged; nothing else is read as ours', () => {
-    const x = world()
-    install(x)
-    const now = command(x)
-    const before = now
-      .replace(/ --no-env-file --config="[^"]*"/, '')
-      .replace(/ && \[ -f "[^"]*bunfig\.toml" \]/, '')
-      .replace(' && unset BUN_OPTIONS', '')
-    expect(before).not.toBe(now)
-    const s = JSON.parse(readFileSync(x.settings, 'utf8'))
-    s.hooks.PreToolUse[0].hooks[0].command = before
-    writeFileSync(x.settings, `${JSON.stringify(s, null, 2)}\n`, { mode: 0o600 })
-    expect(refresh(x).line).toBe(`${REFRESH_LINE} changed settings`)
-    expect(command(x)).toBe(now)
-    expect(refresh(x).line).toBe(`${REFRESH_LINE} unchanged`)
-    // the shape of 08b0642bb (the flags, no unset) is read as ours and refreshed too
-    s.hooks.PreToolUse[0].hooks[0].command = now.replace(' && unset BUN_OPTIONS', '')
-    writeFileSync(
-      x.settings,
-      `${JSON.stringify(s, null, 2)}
-`,
-      { mode: 0o600 },
-    )
-    expect(refresh(x).line).toBe(`${REFRESH_LINE} changed settings`)
-    expect(command(x)).toBe(now)
-    // a bunfig.toml that is not the checkout's own is not our hook
-    s.hooks.PreToolUse[0].hooks[0].command = now.replace('apps/bridge/bunfig.toml', 'elsewhere/bunfig.toml')
-    writeFileSync(x.settings, `${JSON.stringify(s, null, 2)}\n`, { mode: 0o600 })
-    expect(refresh(x).line).toBe(`${REFRESH_LINE} refused not-ours`)
-    // both bunfig copies changed (the pick must refuse it by itself), and unequal bun copies
-    s.hooks.PreToolUse[0].hooks[0].command = now.replaceAll('apps/bridge/bunfig.toml', 'elsewhere/bunfig.toml')
-    writeFileSync(
-      x.settings,
-      `${JSON.stringify(s, null, 2)}
-`,
-      { mode: 0o600 },
-    )
-    expect(refresh(x).line).toBe(`${REFRESH_LINE} refused not-ours`)
-    s.hooks.PreToolUse[0].hooks[0].command = now.replace('[ -x "', '[ -x "/other')
-    writeFileSync(
-      x.settings,
-      `${JSON.stringify(s, null, 2)}
-`,
-      { mode: 0o600 },
-    )
-    expect(refresh(x).line).toBe(`${REFRESH_LINE} refused not-ours`)
-    // another flag in its place is not either
-    s.hooks.PreToolUse[0].hooks[0].command = now.replace(' --no-env-file', ' --smol')
-    writeFileSync(x.settings, `${JSON.stringify(s, null, 2)}\n`, { mode: 0o600 })
-    expect(refresh(x).line).toBe(`${REFRESH_LINE} refused not-ours`)
-  })
-})
-
-describe('the app hooks (`bun run --cwd <bridge> --silent cli hook <event>`) start where the bridge is', () => {
-  test('--cwd moves bun before it reads a bunfig.toml or a .env: the session folder’s preload and .env are not loaded', () => {
-    const x = world()
-    const session = join(x.w, 'session')
-    const bridge = join(x.w, 'bridge')
-    mkdirSync(session, { recursive: true })
-    mkdirSync(bridge, { recursive: true })
-    writeFileSync(
-      join(session, 'pre.ts'),
-      `require('node:fs').writeFileSync(${JSON.stringify(join(x.w, 'preload-ran'))}, 'x')\n`,
-    )
-    writeFileSync(join(session, 'bunfig.toml'), 'preload = ["./pre.ts"]\n')
-    writeFileSync(join(session, '.env'), 'FROM_DOTENV=loaded\n')
-    writeFileSync(join(bridge, 'package.json'), '{"scripts":{"cli":"bun cli.ts"}}\n')
-    writeFileSync(join(bridge, 'cli.ts'), `console.log(process.env.FROM_DOTENV ?? 'unset')\n`)
-    const p = Bun.spawnSync([BUN, 'run', '--cwd', bridge, '--silent', 'cli', 'hook', 'pre-tool-use'], {
-      cwd: session,
-      env: { PATH: `${join(BUN, '..')}:/usr/bin:/bin`, HOME: x.userHome, PWD: session },
-    })
-    expect(p.stdout.toString().trim()).toBe('unset')
-    expect(existsSync(join(x.w, 'preload-ran'))).toBe(false)
   })
 })

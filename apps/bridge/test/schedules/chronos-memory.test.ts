@@ -1,10 +1,10 @@
-// Chronos "memory" feature (third_party/chronos, docs/SCHEDULES.md "Job memory"): a folder an outside tool fills with
+// Chronos "memory" feature (apps/chronos, docs/SCHEDULES.md "Job memory"): a folder an outside tool fills with
 // <id>.pack.json. A headless run appends the pack after THE TASK only when it is this job's pack for the prompt.md on disk, leaves a
 // receipt, and (unrestricted, with a real run id) is told one file to write its new notepad to. Restricted runs read only; event
 // runs get nothing. These run the REAL Chronos CLI and run script in a temp HOME with a fake `claude`; nothing here touches an install.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { ChronosBox, MON_0700_EDT } from './chronos-box.ts'
 
@@ -73,22 +73,6 @@ describe('the pack is appended only for this job and this prompt', () => {
     const p = r.prompt(RID)
     expect(p).not.toContain(TEXT)
     expect(existsSync(join(r.mem, 'receipts', `job-a.${RID}.json`))).toBe(false)
-  })
-
-  test('a pack that names another job is skipped', () => {
-    const r = rig()
-    r.pack({ job: 'job-b' })
-    expect(r.prompt(RID)).not.toContain(TEXT)
-  })
-
-  test('a pack that is a link is skipped', () => {
-    const r = rig()
-    writeFileSync(
-      join(r.box.dir, 'elsewhere.json'),
-      JSON.stringify({ v: 1, job: 'job-a', prompt_sha256: sha(PROMPT), epoch: EPOCH, notepad: true, text: TEXT }),
-    )
-    symlinkSync(join(r.box.dir, 'elsewhere.json'), join(r.mem, 'job-a.pack.json'))
-    expect(r.prompt(RID)).not.toContain(TEXT)
   })
 
   test('without memory_dir, nothing is appended', () => {

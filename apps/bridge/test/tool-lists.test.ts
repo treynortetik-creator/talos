@@ -27,11 +27,13 @@ describe('which tools a headless process may run', () => {
       'set_status',
       'list_threads',
       'read_thread',
+      'search_messages',
       'inbox_raw',
       'schedules_list',
       'settings_read',
       'publish_page',
       'library_pinned',
+      'talos_help',
     ])
   })
 })
@@ -66,6 +68,7 @@ describe('which tools are locked to a worker thread', () => {
       'set_status',
       'create_thread',
       'read_thread',
+      'search_messages',
       'schedule_propose',
       'job_steps',
       'config_propose',

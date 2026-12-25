@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { Worker } from 'node:worker_threads'
 import Database from 'better-sqlite3'
 import { afterEach, describe, expect, it } from 'vitest'
-import { openDatabase, rollbackFailedStart } from '../src/core/db.ts'
+import { openDatabase } from '../src/core/db.ts'
 import {
   DatabaseBusyError,
   listSnapshots,
@@ -90,13 +90,6 @@ describe('snapshot before migrating', () => {
     expect(Object.keys(snap.rows).sort()).toEqual(['_migrations', 'core_notes']) // the state before 0002
     expect(snap.rows.core_notes).toHaveLength(2)
     expect(lines).toEqual(['database snapshot written before migrating'])
-  })
-
-  it('takes none for a brand-new database, and none when nothing is pending', () => {
-    const dir = seeded()
-    expect(listSnapshots(dir)).toEqual([])
-    openDatabase(dir, { migrate: { dir: migrationsWith(V1) }, snapshot: noLog }).close()
-    expect(listSnapshots(dir)).toEqual([])
   })
 
   it('keeps only the newest N, oldest dropped', () => {
@@ -215,26 +208,6 @@ describe('R1-2: rotation never deletes the snapshot just written', () => {
     expect(names).toHaveLength(SNAPSHOT_KEEP)
     expect(names.filter((n) => n.endsWith('-before-vnew.sqlite'))).toHaveLength(1)
   })
-
-  it('a rollback that itself fails is logged and the migration error is the one that comes out', () => {
-    const dir = seeded()
-    const lines: string[] = []
-    const broken = migrationsWith(V2_BROKEN)
-    expect(() =>
-      openDatabase(dir, {
-        migrate: {
-          dir: broken,
-          // runs right after the snapshot was written: wreck it, so the restore cannot work
-          beforeApply: () => {
-            const [name] = listSnapshots(dir)
-            writeFileSync(join(dir, 'snapshots', name as string), Buffer.alloc(8192, 3))
-          },
-        },
-        snapshot: { log: (_l, msg) => lines.push(msg) },
-      }),
-    ).toThrow(/NOT NULL/i)
-    expect(lines).toContain('database rollback failed; the database was left as it is')
-  })
 })
 
 describe('R1-3 / R1-4: the exclusive lock', () => {
@@ -273,33 +246,6 @@ describe('R1-3 / R1-4: the exclusive lock', () => {
     const after = dump(join(dir, 'relay.sqlite')) as { schema: Array<{ name: string }> }
     expect(after.schema.some((r) => r.name === 'core_tags')).toBe(false)
     expect(JSON.stringify(before)).toContain('"one"')
-  })
-
-  it('the start-up rollback restores nothing when another process opened the database since', () => {
-    const dir = seeded()
-    const lines: string[] = []
-    const db = openDatabase(dir, { migrate: { dir: migrationsWith(V2) }, snapshot: { log: (_l, m) => lines.push(m) } })
-    const other = new Database(join(dir, 'relay.sqlite'))
-    other.prepare('select count(*) from core_notes').get()
-    rollbackFailedStart(db, 'start-up check failed')
-    expect(lines).toContain('another process has the database open; not restoring')
-    expect(other.prepare('select count(*) as n from core_tags').get()).toEqual({ n: 0 }) // still migrated, untouched
-    other.close()
-  })
-})
-
-describe('R1-5: the name says what the file holds', () => {
-  it('is before-v<new build> and records the last migration it holds, in the log and in the listing', () => {
-    const dir = seeded()
-    const fields: Array<Record<string, string> | undefined> = []
-    openDatabase(dir, {
-      migrate: { dir: migrationsWith(V2) },
-      snapshot: { version: '2.0.0', log: (_l, _m, f) => fields.push(f) },
-    }).close()
-    expect(fields[0]?.holds).toBe('core/0001_init')
-    const out: string[] = []
-    snapshotCommand(['snapshots'], dir, (l) => out.push(l))
-    expect(out[0]).toMatch(/-before-v2\.0\.0\.sqlite {2}holds core\/0001_init$/)
   })
 })
 

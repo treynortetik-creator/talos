@@ -90,21 +90,13 @@ struct SdkSetupControllerGuiTests {
     try w.finishSetup()
     try w.hostClaimsTheLaunch()
     let gone = Task {
-      try await Task.sleep(nanoseconds: 500_000_000)
+      try await Task.sleep(nanoseconds: 300_000_000)  // timing-ok: the scene: the start fails a moment after the launch was claimed
       try? FileManager.default.removeItem(atPath: w.model.workersHome + "/run/main-sdk-live")  // the start failed: the bridge removes the file
     }
-    let why = await OnboardingLive.startTalos(model: w.model, needsServer: false, bound: 2, interval: 0.1)
+    let why = await OnboardingLive.startTalos(model: w.model, needsServer: false, bound: 1, interval: 0.1)
     gone.cancel()
     #expect(why != nil, "a failed start is not a started Talos")
     #expect(!w.model.supervisor.status.sdkMainUp)
-  }
-
-  @Test func aNewInstallOnTheSdkWhoseHostNeverComesUpGetsAReasonNotAHang() async throws {
-    let w = try World()
-    defer { w.close() }
-    try w.finishSetup()
-    let why = await OnboardingLive.startTalos(model: w.model, needsServer: false, bound: 2, interval: 0.1)
-    #expect(why == OnboardingCopy.startSlow, "said at the bound, in the owner's words: \(why ?? "nil")")
   }
 
   // MARK: fix 2: the welcome message
@@ -129,7 +121,4 @@ struct SdkSetupControllerGuiTests {
     for _ in 0..<50 where HelloDelivery.read(home: w.scratchHome) != nil { try await Task.sleep(nanoseconds: 100_000_000) }
     #expect(HelloDelivery.read(home: w.scratchHome) == nil, "the timer ended its work")
   }
-
-  // MARK: fix 3: tmux is not a prerequisite
-
 }

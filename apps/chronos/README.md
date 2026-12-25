@@ -303,7 +303,7 @@ plain `time` keeps the date as its key, exactly as before.
   so a client can tell whether this install understands them.
 
 A job is **due** when it is enabled, scheduled today, past its `time` (plus `grace_min` when it is `in_session`), inside `catchup_min`, not
-paused, has a `prompt.md` (a command job needs none), and has no `ran-`, `claim-` or `failed-` marker for the day. Event runs use their own `claim-<id>-<date>-<hash>` and
+paused, has a `prompt.md` (a command job needs none), and has no `ran-`, `claim-` or `failed-` marker for the day. A repeating job's time that came before the job was made is never due. Event runs use their own `claim-<id>-<date>-<hash>` and
 `ran-<id>-<date>-<hash>` markers and never touch the clock run's. A failed day is
 not retried automatically; press Run now (or delete `failed-<id>-<date>`).
 
@@ -451,7 +451,7 @@ not a lock. Set `"restricted": true` on a job and its scheduled runs are launche
   on top of `--allowedTools`, so a `Bash(curl:*)` or whole-MCP-server allow you once clicked "always allow" on would
   otherwise still apply. What is passed back through `--settings` is exactly: the agent folder's `hooks` (the safety guards),
   its `autoMemoryEnabled`, `permissions.deny` merged from the user, project and local files (a deny can only narrow), and the
-  user's own `apiKeyHelper` (needed to start at all when auth is a key helper). No allow rule, no `env`, no plugin or MCP
+  user's own `apiKeyHelper` (needed to start at all when auth is a key helper), plus `cleanupPeriodDays` (below). No allow rule, no `env`, no plugin or MCP
   setting. **Hooks are code, and a hook can answer "allow"**, so the files that define them are write-protected in these runs:
   `--disallowedTools` denies `Edit` (which covers Write) on the workspace's `.claude/`, `.git/`, `.mcp.json` and every folder a
   hook command runs a script from (found by reading `$CLAUDE_PROJECT_DIR/<path>` out of the hook commands, e.g. Talos's
@@ -692,6 +692,8 @@ world, so both are locked down.
 **Every headless run**
 - The `telegram` and `imessage` channel plugins are disabled in the child through `--settings` (the 409
   story above).
+- `cleanupPeriodDays` is 36500 in the same settings. Claude Code deletes conversations older than that (30 days by default) whenever any
+  session starts, so without it a nightly job would delete the ones your agent still needs.
 - The prompt tells the child it is a one-shot print-mode run, so background tasks die with it: it must do
   everything in the foreground.
 - Atomic `mkdir` claims, a watchdog, and a stale-claim sweep make "exactly once" survive crashes.

@@ -17,6 +17,7 @@ import { buildSdkThreadOptions, type LaunchPlan, SdkOptionsRefused } from './opt
 import type { SdkThreadPort } from './port.ts'
 import { conversationOf, type Rec } from './rec.ts'
 import { isoOf, startedEntry, withSessionId } from './runner-util.ts'
+import { noteSettingsPlace } from './sleep-compact.ts'
 
 const wanted = (thread: WorkerThread) => wantedLaunch(thread, () => folderOf(thread, undefined))
 
@@ -49,7 +50,7 @@ export function prepareSession(
   rec.movedFrom = moved || thread.cwd !== rec.entry.cwd || rec.folderUnknown ? conversationOf(rec) : null
   const sessionId = saved ?? p.newSessionId()
   const resume = saved !== null && p.sessionSaved(thread.cwd, saved, env)
-  // Claude Code deletes old transcripts (30 days by default): the start below is then a blank one under the same id
+  // Claude Code deletes old transcripts (CLAUDE_KEEP_DAYS in a session Talos starts, 30 days in any other): the start below is then a blank one under the same id
   const gone = saved !== null && !resume && hadTurn(rec.entry)
   // kept before the start time moves, so a start that fails does not lose it
   if (gone || resume) rec.entry = { ...rec.entry, turn_session: sessionId }
@@ -73,6 +74,7 @@ export function checkedSessionOptions(plan: LaunchPlan, thread: WorkerThread, re
   rec.launchChange = NO_CHANGE_PENDING
   rec.parkAfterTurn = null
   const options = buildSdkThreadOptions(plan, { audit: p.audit.bind(p), ...p.options, fleetLead: !!thread.fleetLead })
+  noteSettingsPlace(rec, options, plan)
   // a key, provider or endpoint setting in any settings source the child loads bills per token: refused (the owner's file stays as is)
   const billing = loadedBillingSettings({
     env: options.env ?? {},
@@ -84,7 +86,7 @@ export function checkedSessionOptions(plan: LaunchPlan, thread: WorkerThread, re
   })
   if (billing.length > 0) {
     p.audit('sdk_billing_refused', { thread: rec.id, vars: billing.join(',') })
-    void p.post(rec.id, billingSettingLine(billing)).catch(() => undefined)
+    if (!rec.warm) void p.post(rec.id, billingSettingLine(billing)).catch(() => undefined)
     throw new SdkOptionsRefused(`a key or provider setting is loaded (${billing.join(', ')})`)
   }
   return options

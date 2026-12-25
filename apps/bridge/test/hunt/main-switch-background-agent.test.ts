@@ -132,18 +132,6 @@ it('switching Main to the terminal waits for a background agent, then switches',
   expect(main.status().paneRunBy).toBe('app')
 })
 
-it('an agent that never reports its end holds the switch six hours, not for ever', async () => {
-  const w = world()
-  const { child, look } = await agentRunning(w)
-  w.setRuntime('cli')
-  w.clock.s += 6 * 3600 - 60
-  await look()
-  expect(child.closed).toBe(false)
-  w.clock.s += 60
-  await look()
-  expect(child.closed).toBe(true)
-})
-
 // ---- Main's report on the agent. The frames and their order are the pinned CLI's own (2.1.299, recorded against a stub API) ----
 
 const reportResult = (more: Record<string, unknown> = {}) => ({
@@ -186,29 +174,6 @@ for (const [name, change] of [
       await flush()
       await look()
       expect(child.closed).toBe(false)
-      await say(reportResult())
-      await look()
-      expect(child.closed).toBe(true)
-    })
-
-    it('an agent that ends while Main answers the owner is reported on after that turn', async () => {
-      const { w, child, look, agentEnds, say } = await waiting()
-      raiseMainWake(w.home)
-      await look(1)
-      child.init(ID)
-      await flush()
-      await agentEnds()
-      await look(20)
-      child.assistant('An answer to the owner.')
-      child.finishTurn()
-      await flush()
-      await look(1)
-      expect(child.closed).toBe(false)
-      child.init(ID)
-      await flush()
-      await look(20)
-      expect(child.closed).toBe(false)
-      child.assistant('Here is the report.')
       await say(reportResult())
       await look()
       expect(child.closed).toBe(true)

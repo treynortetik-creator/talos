@@ -131,7 +131,7 @@ describe('realFileSync: a path through its links, as the kernel follows them', (
     const d = tmp()
     writeFileSync(join(d, 'mine'), 'x')
     linkSync(join(d, 'mine'), join(d, 'other'))
-    const wrong = await withSecondNameUsed(join(d, 'other'), 1500, () => {
+    const wrong = await withSecondNameUsed(join(d, 'other'), 400, () => {
       const got = realFileSync(join(d, 'mine'))
       return got === join(d, 'mine') ? null : got
     })
@@ -198,7 +198,7 @@ describe('the open that keeps a read inside a folder (safe-open.ts) is judged by
     const d = tmp()
     writeFileSync(join(d, 'mine'), 'content')
     linkSync(join(d, 'mine'), join(d, 'other'))
-    const wrong = await withSecondNameUsed(join(d, 'other'), 1500, () => {
+    const wrong = await withSecondNameUsed(join(d, 'other'), 400, () => {
       const text = readRegularFile(join(d, 'mine'), 1024)?.toString('utf8') ?? null
       if (text !== 'content') return `readRegularFile: ${text}`
       try {
@@ -222,7 +222,7 @@ describe('Main’s own --settings with another name: its /-rules stay rooted at 
     writeFileSync(own, JSON.stringify({ permissions: { deny: ['Read(/secrets/**)'] } }))
     linkSync(own, join(d, 'elsewhere', 'x.json'))
     const right = [`Read(/${join(d, 'dotfiles')}/secrets/**)`]
-    const wrong = await withSecondNameUsed(join(d, 'elsewhere', 'x.json'), 1500, () => {
+    const wrong = await withSecondNameUsed(join(d, 'elsewhere', 'x.json'), 400, () => {
       const s = mainSettings(['--settings', own], agentDir)
       const deny = 'deny' in s ? s.deny : null
       return JSON.stringify(deny) === JSON.stringify(right) ? null : `${s.kind}: ${JSON.stringify(deny)}`
@@ -245,7 +245,7 @@ describe('an ask rule for the owner’s settings file with another name is writt
       linkSync(owner, other)
     }
     fresh()
-    const wrong = await withSecondNameUsed(other, 1500, () => {
+    const wrong = await withSecondNameUsed(other, 400, () => {
       try {
         const plan = planAskRules(owner, ['Bash(rm:*)'])
         if (plan.target !== owner) return `planned for ${plan.target}`

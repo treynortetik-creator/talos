@@ -1,6 +1,6 @@
 {
   "api": 1,
-  "chronos": "0.5.0",
+  "chronos": "0.5.1",
   "as_of": "2026-10-05T09:50:00-04:00",
   "tz": "America/New_York",
   "session_runner": "talos",
@@ -11,6 +11,7 @@
   "jobs_file": "$HOME/.config/chronos/jobs.json",
   "state_dir": "$HOME/.chronos/state",
   "registry_synced_folder": false,
+  "misses": [],
   "schedules": [
     {
       "id": "daily-digest",

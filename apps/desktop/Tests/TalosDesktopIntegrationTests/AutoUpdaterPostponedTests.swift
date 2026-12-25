@@ -7,7 +7,7 @@ import TalosTestSupport
 
 /// #1873: an attempt that was put back (the app's own gate said no after the prepare) left the window on "Getting ready for Talos X" with a
 /// spinner while nothing ran, and a busy window takes no new check. The status must say what is true. Fakes only (the rig's signed feed).
-@Suite("Update: a postponed attempt says so, never a stale spinner", .serialized)
+@Suite("Update: a postponed attempt says so, never a stale spinner")
 struct AutoUpdaterPostponedTests {
   typealias Rig = AutoUpdaterTests.Rig
 

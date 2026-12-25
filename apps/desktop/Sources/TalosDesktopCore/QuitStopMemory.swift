@@ -1,7 +1,7 @@
 import Foundation
 
 /// #1655: "Quit Talos (stops your agent)" on the SDK runtime sends the background helper the owner's Stop, and the helper keeps its stop marker
-/// (`supervisor-stopped`) until a start. Opening Talos again did not lift it, so the agent stayed stopped even with "Start my agent when
+/// (`supervisor-stopped`) until a start. Opening Talos again did not lift it, so the agent stayed stopped even with "Start Talos when
 /// Talos opens" on, while the same quit on the app's own pane starts a new agent at the next open. The quit's Stop is sent with `--quit`, which
 /// has the helper write `stopped-by: owner-quit` into the marker (a guarded file no agent may touch). The next open lifts a marker that says so.
 public enum QuitStopMemory {

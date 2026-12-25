@@ -43,7 +43,7 @@ async function hub(relayFeatures: string[]) {
     config: ((c: Record<string, unknown> & { threads: unknown[] }) => ({
       ...c,
       threads: [...c.threads, thread('trip', { session: 'dedicated' }), thread('garden', { session: 'dedicated' })],
-      dedicated: { enabled: true },
+      dedicated: { enabled: true, governor: { on: true } },
     })) as never,
   })
   await waitFor(() => existsSync(join(h?.home as string, 'run', 'hub.sock')))

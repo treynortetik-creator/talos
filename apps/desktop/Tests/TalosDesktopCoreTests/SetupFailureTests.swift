@@ -10,15 +10,6 @@ struct SetupFailureTests {
   static let line10 =
     "Your agent folder /h/agent-a is from an older Talos and has to be updated to start. Nothing was changed. To update it, run: ./install.sh --agent-dir /h/agent-a --apply --yes"
 
-  static var every: [SetupFailure] {
-    let u = FolderUpdate(dir: "/h/agent-a", staleHooks: [StaleHook(file: "/h/agent-a/.claude/settings.json", event: "PreToolUse", command: "/old/x.sh")], dropsPairing: true)
-    return [
-      .network(), .download(log: "x"), .versionCheck(log: "x"), .needsChoice(log: "x"), .folderNeedsUpdate(u, log: "x"),
-      .folderRefused(dir: "/h/agent-a", log: "x"), .updateFailed(dir: "/h/agent-a", why: "It took too long.", log: "x"),
-      .other(log: "x"),
-    ]
-  }
-
   @Test func buttonsFitEachProblem() {
     #expect(SetupFailure.folderRefused(dir: "/h/a", log: "").primary == nil)
     #expect(SetupFailure.folderRefused(dir: "/h/a", log: "").offersAnotherFolder)
@@ -43,7 +34,7 @@ struct SetupFailureTests {
     #expect(SetupFailure.fromInstaller(status: 10, stderr: Self.line10, timedOut: false, dir: "/h/agent-a", updating: true).kind == .folderNeedsUpdate)
   }
 
-  /// The installer's real exit-1 lines (install.sh in this tree; `theInstallerLinesAreTheScriptsOwn` pins them).
+  /// The installer's real exit-1 lines (install.sh in this tree).
   static let refusedLine = "FAILED at \"2/7 Agent folder\": /h/a exists, is not empty and is not a Talos agent. Nothing was touched. To keep it and start a fresh agent here, run: ./install.sh --move-existing-aside (quit the Talos app and stop agent sessions first). Or pick a new folder with --agent-dir. If it is a partial copy from an earlier run of this script, move it aside (for example: mv /h/a /h/a.partial) and run ./install.sh again."
   static let exit1Lines = [
     "FAILED at \"3/7\": pnpm install failed in /r. Nothing in /h/a was changed.",

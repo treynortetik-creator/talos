@@ -6,10 +6,12 @@ import { Database } from 'bun:sqlite'
 import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { VOICE_FOLLOW_UP_FAILED_TEXT } from '@talos-app/protocol'
+import { REPLY_PARTIAL_FEATURE, VOICE_FOLLOW_UP_FAILED_TEXT } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import type { BridgeContext } from '../src/context.ts'
+import { replyFrame } from '../src/frames-out.ts'
 import { pgidOf } from '../src/hub/server.ts'
+import { liveReplyPath } from '../src/sdk-thread/live-reply.ts'
 import { callTool } from '../src/tools/index.ts'
 import { readInbound } from '../src/tools/read-inbound.ts'
 import { type Harness, startHarness, waitFor } from './helpers.ts'
@@ -228,21 +230,23 @@ describe("the hub: where a lead's frames may land", () => {
     expect(await hh.bridge.hub?.onOut('visas', status('packing'))).toMatchObject({ ok: false, code: 'not_owner' })
   })
 
-  test('a sub-thread that gets a lead of its own is no longer the parent lead to post in', async () => {
+  test("a thread's live text stops at its reply: nothing of it goes out after", async () => {
     const hh = await hub()
-    hh.bridge.ctx.config.update((c) => ({
-      ...c,
-      threads: c.threads.map((t) =>
-        t.id === 'packing'
-          ? {
-              ...t,
-              session: 'dedicated' as const,
-              session_opts: { cwd: '/home/alex/trip/packing', model: 'inherit', idle_park_min: 30 },
-            }
-          : t,
-      ),
-    }))
-    expect(await hh.bridge.hub?.onOut('trip', status('packing'))).toMatchObject({ ok: false, code: 'not_owner' })
+    const sent: string[] = []
+    hh.bridge.ctx.transport.sendEphemeral = (f) => f.type !== 'reply.partial' || sent.push(f.text) > 0
+    hh.bridge.ctx.session.setRelayFeatures([REPLY_PARTIAL_FEATURE])
+    const live = (text: string, done = false) => {
+      const file = { key: 'toolu_1', thread: 'trip', text, started_at: Date.now() - 100, done }
+      writeFileSync(liveReplyPath(hh.home, 'trip'), JSON.stringify(file))
+      hh.bridge.ctx.session.pollMain()
+    }
+    live('Half')
+    const r = { id: 'm_01JBF3V7Q8K2M4N6P8R0S2T4C1', thread_id: 'trip', author: 'agent', kind: 'text', via: 'headless' }
+    const body = { text: 'Half a plan.', format: 'markdown', attachments: [], created_at: new Date().toISOString() }
+    const frame = replyFrame(Date.now(), { ...r, ...body } as never)
+    expect(await hh.bridge.hub?.onOut('trip', frame as never)).toMatchObject({ ok: true })
+    live('Half a plan.', true) // done: written at once, so only the reply can hold it back
+    expect(sent).toEqual(['Half'])
   })
 })
 

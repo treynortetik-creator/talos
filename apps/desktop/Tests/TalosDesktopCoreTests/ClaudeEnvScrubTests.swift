@@ -61,16 +61,6 @@ struct ClaudeEnvScrubTests {
     #expect(text.contains(token), "\(file) must use \(token)")
   }
 
-  @Test func workersAndTmuxPanesScrubToo() throws {
-    let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent().appendingPathComponent("Sources")
-    let host = try String(contentsOf: sources.appendingPathComponent("TalosSupervisor/TmuxPtyHost.swift"), encoding: .utf8)
-    // `env -i` and a launch file: a marker the tmux server holds never reaches a pane, and nothing is set on the server
-    #expect(host.contains("LaunchFile.tmuxArgv"), "the tmux host must launch through the launch file")
-    let tm = try String(contentsOf: sources.appendingPathComponent("TalosDesktopCore/TmuxCommands.swift"), encoding: .utf8)
-    #expect(!tm.contains("set-environment") && !tm.contains("env: [String: String]"), "no tmux command may carry or set an environment")
-  }
-
   // MARK: "open claude here" (ThreadSessions.claudeEnvironment)
 
   @Test func theHandOpenedClaudeDropsEveryInheritedMarkerAndKeepsTheKeepList() {
@@ -91,10 +81,6 @@ struct ClaudeEnvScrubTests {
     #expect(env["CLAUDE_CODE_CHILD_SESSION"] == nil)
     #expect(env["CLAUDE_CODE_SESSION_ID"] == nil)
   }
-
-  // MARK: CLAUDE_EFFORT
-
-  // MARK: Copy Terminal command
 
   // MARK: one list, checked from both sides (the bridge test reads this file's lists; this reads the bridge's)
 

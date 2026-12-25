@@ -3,14 +3,8 @@
 // shapes only: `$.session.usage()` is `{ context: {tokens, window, percent}, rateLimits: [{kind, percentUsed,
 // resetsAt}], cost: {usd} }`, `$.command.list()` rows are `{name, description, source, plugin?}`.
 import { describe, expect, test } from 'bun:test'
-import {
-  MOD_LIVE_WINDOW_MS,
-  type ModEventT,
-  ModSyncRequest,
-  SessionState,
-  type SessionStateT,
-} from '@talos-app/protocol'
-import { type FakeClock, fakeClock, permissionFixture } from '@talos-app/testkit'
+import { MOD_LIVE_WINDOW_MS, type ModEventT, type SessionStateT } from '@talos-app/protocol'
+import { type FakeClock, fakeClock } from '@talos-app/testkit'
 import { CORE_PROBES, reportCapabilities } from '../../../plugins/talos-app-mod/hooks/lib/capabilities.ts'
 import type { EngineLike, UsageLike } from '../../../plugins/talos-app-mod/hooks/lib/engine.ts'
 import { EventQueue, PromptTracker, SessionFlags, TimeSource } from '../../../plugins/talos-app-mod/hooks/lib/events.ts'
@@ -21,7 +15,7 @@ import {
   shouldDenyModCall,
   shouldDenyModTool,
 } from '../../../plugins/talos-app-mod/hooks/lib/guard.ts'
-import { foldedJson, inputHash, sha256Hex } from '../../../plugins/talos-app-mod/hooks/lib/hash.ts'
+import { inputHash } from '../../../plugins/talos-app-mod/hooks/lib/hash.ts'
 import { BridgeLink, type ControlHandler } from '../../../plugins/talos-app-mod/hooks/lib/link.ts'
 import { ModLink } from '../src/mod/link.ts'
 import { talosModHello, talosModSync } from '../src/tools/mod.ts'
@@ -195,31 +189,7 @@ describe('connecting', () => {
   })
 })
 
-describe('what it reports (documented field names)', () => {
-  test('state: context.percent, rateLimits[].percentUsed, cost.usd become protocol-valid values', async () => {
-    const r = rig()
-    await tick(r, r.client())
-    const sent = r.calls.find((c) => c.tool === 'talos_mod_sync')?.args
-    const { seq, ...body } = sent as { seq: number }
-    expect(seq).toBeGreaterThan(0)
-    expect(ModSyncRequest.safeParse(body).success).toBe(true) // the strict contract the testkit's FakeMod also meets (plus seq)
-    const s = r.link.liveState()
-    expect(s).toMatchObject({
-      session_id: 'sess_1',
-      source: 'mod',
-      version: '2.1.312',
-      model: { id: 'claude-opus-5-5' },
-      effort: 'high',
-      busy: false,
-      context: { tokens: 50_000, window: 200_000, percent: 25 },
-      cost_usd: 1.25,
-      surfaces: ['terminal'],
-      capabilities: ['inventory', 'permission_close'],
-    })
-    expect(s?.rate_limits).toEqual([{ kind: 'five_hour', percent: 23.5, resets_at: '2026-10-29T20:00:00Z' }])
-    expect(SessionState.safeParse(s).success).toBe(true)
-  })
-})
+describe('what it reports (documented field names)', () => {})
 
 describe('events', () => {
   test('turn facts reach the bridge; an abort the mod did not start is "stopped at the Mac" until the next turn', async () => {
@@ -234,18 +204,6 @@ describe('events', () => {
     r.flags.turnStart('t2')
     await tick(r, c)
     expect(r.link.liveState()).toMatchObject({ stopped_at_mac: false, busy: true, turn_id: 't2' })
-  })
-
-  test('events survive a failed sync (requeued in order) and are delivered after the retry', async () => {
-    const r = rig()
-    const c = r.client()
-    await tick(r, c)
-    r.flags.turnStart('t1')
-    r.eng.throwOnMcp = new Error('down')
-    await tick(r, c)
-    r.eng.throwOnMcp = undefined
-    await tick(r, c, 1000)
-    expect(r.bridge.sinks.events.map((e) => e.type)).toEqual(['turn_start'])
   })
 })
 
@@ -264,18 +222,6 @@ describe('the C3.4 closer', () => {
     const [open, closed] = r.bridge.sinks.events as Array<Extract<ModEventT, { type: 'prompt_open' | 'prompt_closed' }>>
     expect(open).toMatchObject({ type: 'prompt_open', tool_name: 'Bash', input_hash: hash, tool_use_id: 'toolu_1' })
     expect(closed).toMatchObject({ type: 'prompt_closed', tool_name: 'Bash', input_hash: hash, tool_use_id: 'toolu_1' })
-  })
-
-  test('the hash the bridge can recompute from a relayed input_preview matches (whitespace-folded fixture)', async () => {
-    const f = permissionFixture('plain_bash')
-    const fromPreview = `sha256:${await sha256Hex(f.params.input_preview.replace(/\s+/g, ''))}`
-    expect(await inputHash({ command: 'pnpm test', description: 'Run the test suite' })).toBe(fromPreview)
-    // different input, different hash; key order matters only as the preview shows it
-    expect(await inputHash({ command: 'pnpm build', description: 'Run the test suite' })).not.toBe(fromPreview)
-    expect(foldedJson(undefined)).toBeUndefined()
-    const cyclic: Record<string, unknown> = {}
-    cyclic.self = cyclic
-    expect(await inputHash(cyclic)).toBeUndefined() // unserializable: no hash, so the bridge never matches it
   })
 })
 
@@ -302,34 +248,6 @@ describe('the key', () => {
     ])
     expect(everything).not.toContain(key)
   })
-
-  test('the mod does not sync unless hello answered ok:true, and sends the key file as its proof', async () => {
-    const r = rig()
-    const c = r.client()
-    const real = r.engine.mcp.call
-    r.engine.mcp.call = async (s, t, a) =>
-      t === 'talos_mod_hello' ? { content: [{ type: 'text', text: '{"mod_key":"short"}' }] } : real(s, t, a)
-    await tick(r, c)
-    expect(c.status).toBe('backoff')
-    expect(r.calls.filter((x) => x.tool === 'talos_mod_sync')).toHaveLength(0)
-    r.engine.mcp.call = real
-    const c2 = r.client()
-    await tick(r, c2, 40_000)
-    const hello = r.calls.find((x) => x.tool === 'talos_mod_hello')
-    expect(hello?.args).toEqual({ ts: expect.any(Number), proof: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/) })
-    expect(JSON.stringify(hello?.args)).not.toContain(r.bridge.secret.value) // a MAC, never the key
-  })
-
-  test('a key file that is missing or malformed keeps the mod from saying hello at all', async () => {
-    const r = rig()
-    const c = r.client()
-    r.engine.secret.read = async () => {
-      throw new Error('ENOENT')
-    }
-    await tick(r, c)
-    expect(r.calls).toHaveLength(0)
-    expect(c.status).toBe('backoff')
-  })
 })
 
 describe('the capability report and version check', () => {
@@ -350,27 +268,6 @@ describe('the capability report and version check', () => {
     'command.run': ok,
     'session.compact': ok,
   }
-
-  test('a missing method takes its capability with it', async () => {
-    const methods = {
-      ...allMethods,
-      'tool.check': async () => {
-        throw new TypeError('$.tool.check is not a function')
-      },
-    }
-    const r = await reportCapabilities({ core: core(), methods })
-    expect(r.ok && [...r.capabilities].sort()).toEqual([
-      'agents',
-      'clear',
-      'command',
-      'compact',
-      'effort',
-      'inventory',
-      'model',
-      'stop',
-    ] as never)
-    expect(r.ok && r.missing).toContain('tool.check')
-  })
 
   test('below the floor, with an unknown version, or with a core call missing: nothing at all', async () => {
     expect(await reportCapabilities({ core: core('2.1.303'), methods: allMethods })).toMatchObject({

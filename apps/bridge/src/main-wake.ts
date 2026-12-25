@@ -160,7 +160,7 @@ export const MAIN_SWITCH_REFRESH_MS = 30_000
 /** The app's hold: it rewrites the file every 30 s while its agent lock is held, so on a Mac a hold the lock stands behind counts up to this. */
 export const APP_HOLD_LOCKED_MAX_AGE_MS = 15 * 60_000
 
-function pidAlive(pid: number) {
+export function pidAlive(pid: number) {
   try {
     process.kill(pid, 0)
     return true

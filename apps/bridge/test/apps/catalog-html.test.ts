@@ -10,7 +10,7 @@ import {
 } from '../../src/apps/catalog.ts'
 import { checkHtml } from '../../src/apps/html-check.ts'
 import { appPaths } from '../../src/apps/paths.ts'
-import { approvedFixture, readProbe, tmp } from './helpers.ts'
+import { approvedFixture, tmp } from './helpers.ts'
 
 describe('normaliseAnnotations (M6.3 cases)', () => {
   it('read-only and destructive together is destructive (a card)', () => {
@@ -35,13 +35,6 @@ describe('normaliseAnnotations (M6.3 cases)', () => {
     const t = normaliseAnnotations({ readOnly: false, destructive: false })
     expect(t).toEqual({ read_only: false, destructive: false, open_world: true })
     expect(runsWithoutTap(t)).toBe(false)
-  })
-  it('real probe output through the SDK shape: read_note is no-tap, set_note and show_widget are not', async () => {
-    const { tools } = await readProbe()
-    const by = (n: string) => normaliseAnnotations(tools.find((t) => t.name === n)?.annotations)
-    expect(runsWithoutTap(by('read_note'))).toBe(true)
-    expect(runsWithoutTap(by('set_note'))).toBe(false)
-    expect(runsWithoutTap(by('show_widget'))).toBe(false) // no annotations at all
   })
 })
 

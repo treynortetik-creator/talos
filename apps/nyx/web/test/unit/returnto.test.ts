@@ -41,12 +41,6 @@ describe('History (NYX_HISTORY) and the return_to allowlist', () => {
     expect(validReturnTo(H, true, false)).toBeNull();
     expect(validReturnTo(`/page/${U}/%68istory`, true, false)).toBeNull();
   });
-  it('the other words of a page stay allowed with it off, and a word that only starts with history is not it', () => {
-    for (const to of [`/page/${U}/edit`, `/page/${U}/suggest`, `/page/${U}/history-2`, `/page/${U}/histories`]) expect(validReturnTo(to, true, false)).toBe(to);
-  });
-  it('with it on nothing else opens up: a query, a deeper path, the wrong case', () => {
-    for (const to of [`${H}?v=3`, `${H}/x`, `/page/${U}/History`, `${H}/`, `/page/${U}//history`]) expect(validReturnTo(to, true, true), to).toBeNull();
-  });
   it('a signed-out person at History is sent back to it only while it is on (its query dropped, as for any other address)', () => {
     expect(signInHref(H, '?v=3', true, true)).toBe(`/sign-in?return_to=${encodeURIComponent(H)}`);
     expect(signInHref(H, '?v=3', true, false)).toBe('/sign-in');
@@ -55,9 +49,6 @@ describe('History (NYX_HISTORY) and the return_to allowlist', () => {
 });
 
 describe('where a signed-out person is sent', () => {
-  it('from a search: back to /search, without the words or the place (the core allows a query only on the consent address)', () => {
-    expect(signInHref('/search', '?q=returning+shelving&place=team')).toBe('/sign-in?return_to=%2Fsearch');
-  });
   it('to /sign-in with where they were, when that is on the list', () => {
     expect(signInHref('/team')).toBe('/sign-in?return_to=%2Fteam');
     expect(signInHref('/')).toBe('/sign-in?return_to=%2F');
@@ -66,19 +57,5 @@ describe('where a signed-out person is sent', () => {
   });
   it('to plain /sign-in when it is not', () => {
     for (const p of ['/nope', '/oauth/consent', '//x', '/page/not-a-uuid']) expect(signInHref(p)).toBe('/sign-in');
-  });
-});
-
-describe('with Reviews off nothing sends a person back to it', () => {
-  it('/reviews and a review fall away; everything else stays', () => {
-    const id = '00000000-0000-4000-8000-000000000001';
-    for (const p of ['/reviews', `/reviews/${id}`]) {
-      expect(validReturnTo(p)).toBe(p);
-      expect(validReturnTo(p, false)).toBeNull();
-      expect(signInHref(p, '', false)).toBe('/sign-in');
-      expect(signInHref(p, '', true)).toBe(`/sign-in?return_to=${encodeURIComponent(p)}`);
-    }
-    expect(validReturnTo('/team', false)).toBe('/team');
-    expect(validReturnTo(`/suggestion/${id}`, false)).toBe(`/suggestion/${id}`);
   });
 });

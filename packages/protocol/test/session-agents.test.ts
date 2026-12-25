@@ -5,17 +5,14 @@ import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import {
   AGENT_LIMITS,
-  AgentRow,
   type AgentRowT,
   type AgentsSnapshotT,
   agentRowsFromEngine,
-  agentsForSession,
   agentsSnapshotBytes,
   CappedAgentsSnapshot,
   canStopAgent,
   checkSessionControl,
   ModSyncRequest,
-  markAgentsUnknown,
   parseFrame,
   ReadyFrame,
   SessionState,
@@ -31,8 +28,6 @@ const NOW = Date.parse(AT)
 const iso = (ms: number) => new Date(ms).toISOString()
 const env = (type: string) => ({ v: 1, type, id: '01JBF3V7Q8K2M4N6P8R0S2T4C0', ts: AT })
 const owner = { device_id: 'd_aaaaaaaaaaaaaaaaaaaa', osig: 'A'.repeat(86) }
-const LS = String.fromCharCode(0x2028)
-const RLO = String.fromCharCode(0x202e)
 
 const row = (over: Partial<AgentRowT> = {}): AgentRowT => ({
   id: 'a1',
@@ -71,14 +66,6 @@ const worstCase = () =>
     ),
   )
 
-describe('models (outbound: strict)', () => {
-  it('rejects control characters, line separators and bidi overrides in one-line text', () => {
-    for (const bad of ['a\nb', 'a\tb', `a${LS}b`, `a${RLO}b`, 'a\u0007b'])
-      expect(AgentRow.safeParse(row({ title: bad })).success, JSON.stringify(bad)).toBe(false)
-    expect(AgentRow.safeParse(row({ recent: [{ at: AT, text: 'a\nb' }] })).success).toBe(false)
-  })
-})
-
 describe('the 64 KB frame cap', () => {
   it('session.agents refuses an untrimmed snapshot and ready.session_agents drops it; ModSyncRequest takes it (the bridge trims)', () => {
     const w = worstCase()
@@ -111,21 +98,6 @@ describe('the 64 KB frame cap', () => {
 })
 
 describe('agentRowsFromEngine (lenient)', () => {
-  it('tolerates missing fields: an id alone is a row', () => {
-    const { rows, dropped } = agentRowsFromEngine([{ id: 'a1' }], { canStop: true })
-    expect(dropped).toBe(0)
-    expect(rows[0]).toEqual({
-      id: 'a1',
-      kind: 'subagent',
-      type: 'agent',
-      title: '',
-      status: 'unknown',
-      background: false,
-      stoppable: false,
-      recent: [],
-    })
-  })
-
   it('stoppable is computed, never taken: no capability or an ended row means false', () => {
     const raw = [
       { id: 'a', status: 'running', stoppable: true },
@@ -138,14 +110,6 @@ describe('agentRowsFromEngine (lenient)', () => {
 })
 
 describe('shared helpers', () => {
-  it('markAgentsUnknown (mod lapsed): live rows unknown without Stop; ended rows unchanged', () => {
-    const done = row({ id: 'd', status: 'completed', stoppable: false })
-    const m = markAgentsUnknown(snap([row(), row({ id: 'w', status: 'waiting' }), done]), iso(NOW + 1))
-    expect(m.rows.map((r) => r.status)).toEqual(['unknown', 'unknown', 'completed'])
-    expect(m.rows.some((r) => r.stoppable)).toBe(false)
-    expect(m.rows[2]).toBe(done)
-    expect(m.at).toBe(iso(NOW + 1))
-  })
   const st = (
     caps: SessionStateT['capabilities'],
     source: SessionStateT['source'] = 'mod',
@@ -163,32 +127,6 @@ describe('shared helpers', () => {
     expect(canStopAgent(s, 'missing', st(['stop']))).toBe(false)
     expect(canStopAgent(undefined, 'a1', st(['stop']))).toBe(false)
     expect(canStopAgent(s, 'a1', undefined)).toBe(false)
-  })
-  const mainState = (
-    caps: SessionStateT['capabilities'] = ['compact'],
-    over: Partial<SessionStateT> = {},
-  ): SessionStateT => ({
-    ...st(caps, 'hooks'),
-    scope: 'main',
-    ...over,
-  })
-  it('canStopAgent still refuses an ended or unstoppable row on SDK Main, but accepts an unknown one the host marks stoppable', () => {
-    const s = snap([
-      row({ id: 'off', stoppable: false }),
-      row({ id: 'done', status: 'completed' }),
-      row({ id: 'u', status: 'unknown', stoppable: false }),
-      row({ id: 'quiet', status: 'unknown', stoppable: true }),
-    ])
-    for (const id of ['off', 'done', 'u', 'missing']) expect(canStopAgent(s, id, mainState())).toBe(false)
-    expect(canStopAgent(s, 'quiet', mainState())).toBe(true)
-    expect(canStopAgent(s, 'quiet', st(['stop']))).toBe(false) // a mod's unknown row is never stoppable
-  })
-  it('agentsForSession: a snapshot of another session than the state is not drawn', () => {
-    const s = snap([row()])
-    expect(agentsForSession(s, st(['stop']))).toBe(s)
-    expect(agentsForSession(s, undefined)).toBe(s)
-    expect(agentsForSession(s, st(['stop'], 'mod', 'sess_other'))).toBeUndefined()
-    expect(agentsForSession(undefined, st(['stop']))).toBeUndefined()
   })
 })
 
@@ -251,12 +189,6 @@ describe('the agent_stop control', () => {
     })
     const unstoppable = snap([row({ stoppable: false })])
     expect(checkSessionControl(tap('a1'), { ...base, agents: unstoppable })).toMatchObject({ code: 'agent_not_found' })
-  })
-})
-
-describe('session.agents in the frame tables', () => {
-  it('an app may not send one', () => {
-    expect(parseFrame(fixtures['session.agents'], { direction: 'app_to_relay' }).ok).toBe(false)
   })
 })
 

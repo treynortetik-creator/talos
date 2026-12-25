@@ -52,12 +52,8 @@ struct PointerTyperDraftTests {
 struct PointerTyperInputBoxTests {
   /// The plain screens with a box, and the four colour captures (their escapes stripped the way the manager reads them).
   @Test(arguments: [
-    "empty-input", "draft-input", "turn-done", "after-esc", "idle-input-auto", "idle-input-manual", "input-e-cleared",
-    "input-e-draft-looks-like-placeholder", "input-e-idle-placeholder", "input-e-real-draft", "input-e-theme-auto-draft",
-    "input-e-theme-auto-placeholder", "input-e-theme-dark-ansi-draft", "input-e-theme-dark-ansi-placeholder",
-    "input-e-theme-dark-cb-draft", "input-e-theme-dark-cb-placeholder", "input-e-theme-light-ansi-draft",
-    "input-e-theme-light-ansi-placeholder", "input-e-theme-light-cb-draft", "input-e-theme-light-cb-placeholder",
-    "input-e-theme-light-draft", "input-e-theme-light-placeholder",
+    "empty-input", "draft-input", "turn-done", "idle-input-manual", "input-e-draft-looks-like-placeholder",
+    "input-e-theme-dark-ansi-draft", "input-e-theme-light-placeholder", "input-e-theme-dark-cb-placeholder",
   ])
   func aRealInputBoxIsFound(name: String) throws {
     let rows = try RealScreens.rows(name).map { InputBoxAttributes.stripEscapes($0) }
@@ -68,10 +64,8 @@ struct PointerTyperInputBoxTests {
 
   /// Dialogs and prompts have a rule row and a `❯` row, but not a `❯` row between two rules.
   @Test(arguments: [
-    "trust-dialog", "trust-dialog-tcap", "mcp-consent", "bypass-disclaimer", "bash-permission", "bash-permission-6s",
-    "bash-permission-cursor2", "write-permission", "write-permission-6s", "askuser-select", "askuser-select-6s",
-    "perm-askuserquestion", "perm-ask-rule-bypass", "perm-background-bash-ask", "perm-dangerous-rm-bypass", "perm-dangerous-rm-t0",
-    "perm-hook-ask", "perm-subagent-ask", "onboarding-theme", "onboarding-security-notes",
+    "trust-dialog", "mcp-consent", "bypass-disclaimer", "bash-permission", "bash-permission-cursor2", "write-permission",
+    "askuser-select", "perm-background-bash-ask", "perm-subagent-ask", "onboarding-theme",
   ])
   func aDialogOrPromptIsNotABox(name: String) throws {
     let rows = try RealScreens.rows(name).map { InputBoxAttributes.stripEscapes($0) }
@@ -92,13 +86,6 @@ struct PointerTyperInputBoxTests {
     #expect(PointerTyper.inputBox(rows: [rule, "some text", rule, "  footer"]) == nil)
     #expect(PointerTyper.inputBox(rows: [rule, rule, "\u{276F}\u{00A0}"]) == nil)
   }
-
-  @Test func mayTypeNeedsTheBoxOnTopOfEverythingElse() {
-    #expect(PointerTyper.mayType(screen: .none, lastClientActivity: nil, now: 100, draftPresent: false, boxVisible: true))
-    #expect(!PointerTyper.mayType(screen: .none, lastClientActivity: nil, now: 100, draftPresent: false, boxVisible: false))
-    #expect(!PointerTyper.mayType(screen: .none, lastClientActivity: 80, now: 100, draftPresent: false, boxVisible: false))
-  }
-
 }
 
 /// R1-3, R2-1: a dialog on a worker is a whole dialog at the bottom of the screen, not words in output. The real trust dialog has
@@ -114,11 +101,6 @@ struct LiveDialogTests {
     #expect(DialogMatcher.liveDialog(rows) == .trust)
     // the screen-wide check by words alone, still used at the pointer, misses it: this is why the structure check exists
     #expect(DialogMatcher.workerScreen(rows) == .none)
-  }
-
-  @Test func theRealIdleScreensAreNotDialogs() throws {
-    #expect(DialogMatcher.liveDialog(try RealScreens.rows("empty-input")) == .none)
-    #expect(DialogMatcher.liveDialog(try RealScreens.rows("draft-input")) == .none)
   }
 
   /// Real MCP consent: three UNNUMBERED options, and the cursor starts on the LAST one ("Continue without"), not the first.

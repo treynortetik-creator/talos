@@ -151,13 +151,12 @@ struct OwnerPressGuiTests {
 
   // R1-2
   @Test func aStartThatHangsIsATimeoutNotAMissingProgram() {
-    let r = SuperviseAgentHost.ptyRun(["/bin/sleep", "60"], [:], 1)
+    let r = SuperviseAgentHost.ptyRun(["/bin/sleep", "60"], [:], 0.5)
     #expect(r.timedOut, "a hung start is not 'talos-app could not run'")
     #expect(r.status != 127)
     let out = SuperviseAgentRunner.run(
-      arguments: ["60"], command: ["/bin/sleep"], env: [:], home: "/home/alex/.config/talos/app", timeout: 1, via: SuperviseAgentHost.ptyRun)
-    #expect(out.timedOut || out.note == "timed out", "the note is the one the plain runner gives: \(out)")
-    #expect(out.note == "timed out")
+      arguments: [], command: ["/x"], env: [:], home: "/home/alex/.config/talos/app", via: { _, _, _ in r })
+    #expect(out.note == "timed out", "the note is the one the plain runner gives: \(out)")
   }
 
   // R1-3
@@ -168,7 +167,8 @@ struct OwnerPressGuiTests {
     let started = Date()
     // the shell waits on a long sleep it started (a hung bun or node under a wrapper); the sleep inherits the terminal and ignores
     // the plain stop, so only a kill of the whole group ends it
-    let r = pty("(trap '' TERM HUP; exec sleep 300) & echo $! > '\(pidFile)'; wait", timeout: 2)
+    // timing-ok: the 1 s limit is the behaviour under test: it must end the whole group
+    let r = pty("(trap '' TERM HUP; exec sleep 300) & echo $! > '\(pidFile)'; wait", timeout: 1)
     var grandchild: Int32 = 0
     defer { if grandchild > 0 { kill(grandchild, SIGKILL) } }  // never leave it, whatever the result
     let text = try #require(try? String(contentsOfFile: pidFile, encoding: .utf8), "the script never ran")

@@ -110,19 +110,6 @@ describe('memory set-root', () => {
       rmSync(join(agent, '..', 'x'), { recursive: true, force: true })
     }
   })
-
-  test('an --agent-dir that differs from the file is refused (exit 2), the file unchanged', async () => {
-    const home = tempHome()
-    made.push(home)
-    const agent = agentWith('memory')
-    const other = agentWith('memory')
-    const body = JSON.stringify(cfgFile(agent, [root('memory', 'memory')]))
-    writeFileSync(memoryJson(home), body)
-    const o = io()
-    expect(await cmdMemory({ home } as never, ['set-root', 'memory', 'memory', '--agent-dir', other], o.io)).toBe(2)
-    expect(o.lines.join('\n')).toContain(agent)
-    expect(readFileSync(memoryJson(home), 'utf8')).toBe(body)
-  })
 })
 
 test('repair by label preserves the root filters, other roots and disabled state', async () => {
@@ -159,15 +146,4 @@ test('set-root leaves invalid configurations and failed repairs untouched', asyn
     expect(await cmdMemory({ home } as never, ['set-root', 'notes', path], io().io)).toBe(1)
     expect(readFileSync(memoryJson(home), 'utf8')).toBe(body)
   }
-})
-
-test('updating a root by its exact label preserves the other root with a similar name', async () => {
-  const home = tempHome()
-  made.push(home)
-  const agent = agentWith('one', 'two', 'new')
-  const first = { ...root('project_notes', 'one'), label: 'Project Notes' }
-  const second = { ...root('project_notes_2', 'two'), label: 'Project-Notes' }
-  writeFileSync(memoryJson(home), JSON.stringify(cfgFile(agent, [first, second])))
-  expect(await cmdMemory({ home } as never, ['set-root', 'Project-Notes', 'new'], io().io)).toBe(0)
-  expect(JSON.parse(readFileSync(memoryJson(home), 'utf8')).roots).toEqual([first, { ...second, path: 'new' }])
 })

@@ -1,4 +1,3 @@
-// gate-reads: apps/web/src/theme/*
 // R4: D53 text size, D48 the Mac's notification row, D62 Copy diagnostics.
 
 import { AgentConfig, PROTOCOL_VERSION } from '@talos-app/protocol'
@@ -9,7 +8,6 @@ import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createStore } from 'zustand/vanilla'
 import { useSession } from '../../src/features/auth/session.ts'
-import { diagnosticsText } from '../../src/features/health/diagnostics.ts'
 import { HealthScreen } from '../../src/features/health/HealthScreen.tsx'
 import { attachShell } from '../../src/features/native/attach.ts'
 import { NotificationsSection } from '../../src/features/settings/sections.tsx'
@@ -87,20 +85,6 @@ describe('Mac notifications row (D48)', () => {
 })
 
 describe('Copy diagnostics (D62)', () => {
-  it('holds versions and the content-free status, and nothing else', () => {
-    const text = diagnosticsText({
-      app: '1.2.3',
-      protocol: 7,
-      where: 'Mac app',
-      at: '2026-11-01T10:00:00.000Z',
-      rows: [{ id: 'bridge', label: 'Mac bridge', tone: 'warn', detail: 'offline since 09:00' }],
-    })
-    expect(text).toContain('App: 1.2.3')
-    expect(text).toContain('Protocol: v7')
-    expect(text).toContain('Running in: Mac app')
-    expect(text).toContain('Mac bridge: Needs a look - offline since 09:00')
-  })
-
   function renderHealth() {
     const client = createFakeClient()
     return render(

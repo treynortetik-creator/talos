@@ -38,3 +38,10 @@ describe('Sidecar with the liveness gate closed', () => {
     expect(sc.wasNotified('fail|daily-digest')).toBe(true)
   })
 })
+
+test('a new job under an id an earlier job had starts with none of its memory', () => {
+  const sc = new Sidecar(mkdtempSync(join(tmpdir(), 'sidecar-new-')), () => true)
+  sc.createJob('nightly-sync', null, true)
+  sc.createJob('nightly-sync', 'trip', false)
+  expect(sc.memoryEpoch('nightly-sync')).toBeUndefined()
+})

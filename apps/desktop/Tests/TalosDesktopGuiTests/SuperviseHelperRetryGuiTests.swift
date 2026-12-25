@@ -229,6 +229,4 @@ struct SuperviseHelperRetryGuiTests {
     #expect(again.ownerStarts == 0 && again.plainStarts == 1)
   }
 
-  // MARK: #1393 R2-1: the carried press is for this start's own begin and nothing else
-
 }

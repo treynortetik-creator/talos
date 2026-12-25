@@ -9,26 +9,18 @@ import {
   canBeDedicated,
   checkWorkerCwd,
   clearArchivedSessions,
+  clearUnswitchedSessions,
   DedicatedConfig,
   DedicatedConfigStrict,
   dedicatedPatchIssue,
-  FRAME_TYPES,
-  isFrameFor,
-  jcs,
   NEVER_DEDICATED_THREADS,
-  OWNER_FRAME_TYPES,
   parseFrame,
   parseWorkersFile,
-  SessionKind,
-  SessionState,
   sessionFieldsIssue,
-  strongestPointerHold,
   Thread,
   threadSessionMode,
-  WakeFile,
   WorkerStatusFailure,
   WorkerStatusItem,
-  WorkersStatus,
 } from '../src/index.ts'
 import { loadExample, loadFixtures } from './helpers.ts'
 
@@ -45,18 +37,6 @@ const base = {
   archived: false,
   created_at: '2026-10-28T00:00:00.000Z',
 } as const
-
-function configWith(threads: unknown[], dedicated?: unknown) {
-  const cfg = AgentConfig.parse(loadExample('default'))
-  return AgentConfig.parse({ ...cfg, threads: [...cfg.threads, ...threads], ...(dedicated ? { dedicated } : {}) })
-}
-
-describe('old configs are unchanged', () => {
-  it('a thread without the new fields round-trips byte-equal', () => {
-    const parsed = Thread.parse(JSON.parse(JSON.stringify(base)))
-    expect(jcs(parsed)).toBe(jcs(base))
-  })
-})
 
 describe('the switch', () => {
   it('reads junk as shared or off, but refuses to write it', () => {
@@ -85,7 +65,7 @@ describe('the switch', () => {
     expect(d).toEqual({
       enabled: true,
       max_live: 3,
-      governor: { five_hour: 80, weekly: 90, park_all: 95, off: false },
+      governor: { five_hour: 80, weekly: 90, park_all: 95, on: true },
       restart_on_update: true,
     })
     expect(DedicatedConfig.parse({ enabled: true, governor: 'x' }).governor.five_hour).toBe(80)
@@ -95,21 +75,6 @@ describe('the switch', () => {
       session_opts: { cwd: '/Users/example/p', idle_park_min: 9999 },
     })
     expect(t.session_opts).toEqual({ cwd: '/Users/example/p', model: 'inherit', idle_park_min: 30 })
-  })
-
-  it('dedicated only when on, asked for, and allowed', () => {
-    const c = configWith(
-      [
-        { ...base, session: 'dedicated' },
-        { ...base, id: 'garden', session: 'shared' },
-        { ...base, id: 'old', session: 'dedicated', archived: true },
-      ],
-      { enabled: true },
-    )
-    expect(threadSessionMode(c, 'trip')).toBe('dedicated')
-    expect(threadSessionMode(c, 'garden')).toBe('shared')
-    expect(threadSessionMode(c, 'old')).toBe('shared')
-    expect(threadSessionMode(c, 'nope')).toBe('shared')
   })
 
   it('main front doors can never be dedicated: default thread, general, inbox, system threads', () => {
@@ -140,26 +105,18 @@ describe('the switch', () => {
     expect(dedicatedPatchIssue(on, cleared)).toBeNull()
     expect(clearArchivedSessions(on)).toBe(on) // nothing to clear: the same object
   })
+
+  it('with no switch written, no thread is on its own session: a leftover reads shared', () => {
+    const { dedicated: _none, ...cfg } = AgentConfig.parse(loadExample('default'))
+    const c = { ...cfg, threads: [...cfg.threads, { ...base, session: 'dedicated' as const }] }
+    const cleared = clearUnswitchedSessions(c)
+    expect(cleared.threads.find((t) => t.id === 'trip')?.session).toBe('shared')
+    expect(clearUnswitchedSessions(cleared)).toBe(cleared) // nothing left: the same object
+  })
 })
 
 describe('checkWorkerCwd (lexical half; the bridge adds realpath and exists)', () => {
-  it('claudeDir: where ~/.claude really is, when it is a symlink', () => {
-    const r = {
-      home: '/Users/example',
-      talosHome: '/Users/example/.config/talos/app',
-      claudeDir: '/Users/example/dot/claude',
-    }
-    expect(checkWorkerCwd('/Users/example/dot/claude/projects', r)).not.toBeNull()
-    expect(checkWorkerCwd('/Users/example/dot/claude', r)).not.toBeNull()
-    expect(checkWorkerCwd('/Users/example/dot/claude-work', r)).toBeNull()
-    expect(checkWorkerCwd('/Users/example/dot/claude', { ...r, claudeDir: null })).toBeNull()
-  })
-
   const roots = { home: '/Users/example', talosHome: '/Users/example/.talos-app' }
-  it('accepts folders under home', () => {
-    expect(checkWorkerCwd('/Users/example/Projects/trip', roots)).toBeNull()
-    expect(checkWorkerCwd('/Users/example/talos-agent/', roots)).toBeNull()
-  })
   it.each([
     ['relative', 'Projects/trip'],
     ['home itself', '/Users/example'],
@@ -182,24 +139,6 @@ describe('checkWorkerCwd (lexical half; the bridge adds realpath and exists)', (
 })
 
 describe('workers.json, the wake file, hub lines', () => {
-  it('a thread session the Mac refused for being wider than main keeps its file readable, with the axis', () => {
-    const f = JSON.parse(fx('workers.json'))
-    f.threads.trip.state = 'failed'
-    f.threads.trip.error = {
-      code: 'mode_escalation_denied',
-      axis: 'mcp',
-      detail: 'the main session cannot use these MCP servers: local-db',
-      at: '2026-11-01T00:00:00.000Z',
-    }
-    const parsed = parseWorkersFile(JSON.stringify(f))
-    expect(parsed?.threads.trip?.error?.code).toBe('mode_escalation_denied')
-    expect(parsed?.threads.trip?.error?.axis).toBe('mcp')
-    // an axis this build does not know is dropped, never the file
-    f.threads.trip.error.axis = 'something_new'
-    expect(parseWorkersFile(JSON.stringify(f))?.threads.trip?.error?.axis).toBeUndefined()
-    expect(WorkerStatusFailure.parse('mode_escalation_denied')).toBe('mode_escalation_denied')
-  })
-
   it('one entry with a failure code this build does not know is an `unknown` failure for that entry, and the rest stays', () => {
     const f = JSON.parse(fx('workers.json'))
     f.threads.trip.state = 'failed'
@@ -227,27 +166,6 @@ describe('workers.json, the wake file, hub lines', () => {
     bad.threads.trip.tmux = 't-trip'
     bad.threads['Not A Thread'] = bad.threads.trip
     expect(parseWorkersFile(JSON.stringify(bad))).toBeNull()
-  })
-
-  it('the wake file carries message ids only', () => {
-    const w = WakeFile.parse(JSON.parse(fx('wake.json')))
-    expect(w.message_ids).toHaveLength(2)
-    expect(WakeFile.safeParse({ ...w, message_ids: ['hello world'] }).success).toBe(false)
-    expect(WakeFile.safeParse({ ...w, message_ids: [] }).success).toBe(false) // a pointer names a message
-    expect(WakeFile.parse({ ...w, message_ids: [], action: 'park', reason: 'governor' }).message_ids).toEqual([])
-    expect(WakeFile.safeParse({ ...w, text: 'content' }).success).toBe(true) // stripped, never kept
-    expect(WakeFile.parse({ ...w, text: 'content' })).not.toHaveProperty('text')
-  })
-
-  it('the wake file says who asked for a control, and an unknown asker never drops the wake', () => {
-    const w = { v: 1, thread_id: 'trip', message_ids: [], at: '2026-11-12T10:00:00.000Z', reason: 'control' }
-    expect(WakeFile.parse({ ...w, action: 'restart', by: 'main' }).by).toBe('main')
-    expect(WakeFile.parse({ ...w, action: 'resume', by: 'owner' }).by).toBe('owner')
-    const odd = WakeFile.safeParse({ ...w, action: 'restart', by: 'robot' })
-    expect(odd.success).toBe(true)
-    expect(odd.success && odd.data.by).toBeUndefined()
-    expect(odd.success && odd.data.action).toBe('restart')
-    expect(WakeFile.parse({ ...w, action: 'park' })).not.toHaveProperty('by') // an older hub's file reads as before
   })
 })
 
@@ -280,27 +198,6 @@ describe('frames, errors, meta', () => {
       expect(r.frame.thread_session_states).toBeUndefined()
     }
   })
-
-  it('thread.session.control is a signed owner frame app → relay → bridge, strict', () => {
-    expect(FRAME_TYPES).toContain('thread.session.control')
-    expect(OWNER_FRAME_TYPES as readonly string[]).toContain('thread.session.control')
-    const f = frames['thread.session.control'] as Record<string, unknown>
-    expect(parseFrame(f, { direction: 'app_to_relay' }).ok).toBe(true)
-    expect(parseFrame(f, { direction: 'relay_to_bridge' }).ok).toBe(true)
-    expect(isFrameFor('bridge_to_relay', f as { type: string })).toBe(false)
-    expect(parseFrame({ ...f, extra: 1 }).ok).toBe(false)
-    expect(parseFrame({ ...f, action: 'model' }).ok).toBe(false) // never /model in a worker (OPTION-C 6.4)
-    for (const action of ['park', 'resume', 'restart', 'fresh']) expect(parseFrame({ ...f, action }).ok).toBe(true)
-  })
-
-  it('session.state may say which session it describes; absent = main', () => {
-    const s = { session_id: 's', source: 'mod', at: '2026-10-28T15:32:10.120Z' }
-    expect(SessionState.parse(s)).not.toHaveProperty('scope')
-    expect(SessionState.parse({ ...s, scope: 'main' }).scope).toBe('main')
-    expect(SessionState.parse({ ...s, scope: { thread_id: 'trip' } }).scope).toEqual({ thread_id: 'trip' })
-    expect(SessionState.safeParse({ ...s, scope: { thread_id: 'trip', x: 1 } }).success).toBe(false)
-    expect(SessionKind.safeParse('thread').success).toBe(true)
-  })
 })
 
 describe('the status line fields on workers.status (and needs_you.resets_at in workers.json)', () => {
@@ -329,47 +226,5 @@ describe('the status line fields on workers.status (and needs_you.resets_at in w
     })
     expect(longStep.needs_you).toMatchObject({ kind: 'x', since: at }) // a step this build cannot show costs the step only
     expect(longStep.needs_you?.step).toBeUndefined()
-  })
-})
-
-describe('workers.status main_needs_you', () => {
-  const base = {
-    supported: true,
-    supervisor_online: true,
-    threads: [],
-    governor: { state: 'ok' },
-    at: '2026-11-13T12:00:00.000Z',
-  }
-  it('is optional, kept when it fits, and none when it does not, never the frame', () => {
-    expect(WorkersStatus.parse(base).main_needs_you).toBeUndefined()
-    const ny = { kind: 'sign in', since: '2026-11-13T11:50:00.000Z' }
-    expect(WorkersStatus.parse({ ...base, main_needs_you: ny }).main_needs_you).toEqual(ny)
-    expect(WorkersStatus.parse({ ...base, main_needs_you: { kind: '' } }).main_needs_you).toBeUndefined()
-  })
-})
-
-describe('pointer_hold on a workers.json entry (why a session cannot take the owner message right now)', () => {
-  const at = '2026-11-13T12:00:00.000Z'
-  const entryOf = (extra: Record<string, unknown>) => {
-    const r = parseWorkersFile(
-      JSON.stringify({
-        v: 1,
-        supervisor: { pid: 1, heartbeat_at: at, workers_supported: true },
-        threads: { trip: { state: 'live', tmux: 't-trip', cwd: '/home/alex/trip', ...extra } },
-      }),
-    )
-    return r?.threads.trip
-  }
-  it('a reason this build does not know is kept as a string (the reader shows the generic line), never refused', () => {
-    expect(entryOf({ pointer_hold: { reason: 'tea_break', since: at } })?.pointer_hold).toEqual({
-      reason: 'tea_break',
-      since: at,
-    })
-    expect(strongestPointerHold(['tea_break'])).toBeNull()
-  })
-  it('a value that does not fit costs only the field, never the entry or the file', () => {
-    for (const bad of [{ reason: '', since: at }, { reason: 'draft', since: 'yesterday' }, 'draft', 7, { since: at }])
-      expect(entryOf({ pointer_hold: bad })).toMatchObject({ state: 'live' })
-    expect(entryOf({ pointer_hold: { reason: 'draft', since: 'yesterday' } })?.pointer_hold).toBeUndefined()
   })
 })

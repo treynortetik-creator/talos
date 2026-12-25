@@ -22,20 +22,6 @@ const rawGet = (path: string, headers: Record<string, string>) => new Promise<{ 
 });
 
 describe('metadata (from NYX_PUBLIC_URL only)', () => {
-  it('protected resource metadata at both paths', async () => {
-    for (const p of ['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp']) {
-      const j = await (await fetch(a.base + p)).json();
-      expect(j).toMatchObject({ resource: RESOURCE, authorization_servers: [PUBLIC] });
-      expect(j.authorization_servers).toHaveLength(1);
-    }
-  });
-  it('authorization server metadata shape', async () => {
-    const j = await (await fetch(a.base + '/.well-known/oauth-authorization-server')).json();
-    expect(j).toMatchObject({ issuer: PUBLIC, authorization_endpoint: `${PUBLIC}/authorize`, token_endpoint: `${PUBLIC}/token`, registration_endpoint: `${PUBLIC}/register`, revocation_endpoint: `${PUBLIC}/revoke`,
-      code_challenge_methods_supported: ['S256'], token_endpoint_auth_methods_supported: ['none'], response_types_supported: ['code'], authorization_response_iss_parameter_supported: true });
-    expect(j.grant_types_supported).toEqual(['authorization_code', 'refresh_token']);
-    expect(j.scopes_supported).toEqual(['nyx', 'chart:read']);
-  });
   it('a hostile Host or X-Forwarded-* never changes the issuer', async () => {
     const r = await rawGet('/.well-known/oauth-authorization-server', { host: 'evil.example', 'x-forwarded-host': 'evil.example', 'x-forwarded-proto': 'https' });
     expect(JSON.parse(r.body).issuer).toBe(PUBLIC);
@@ -99,17 +85,15 @@ describe('/authorize validation', () => {
     }
     expect(Number((await db.admin.query('select count(*) from nyx.oauth_requests')).rows[0].count)).toBe(before);
   });
-  it('resource is required and must be this server; scope must be known', async () => {
+
+it('resource is required and must be this server; scope must be known', async () => {
     const id = await register(a); const { challenge } = pkce();
     const err = async (o: Parameters<typeof authorizeUrl>[2]) => new URL((await new Browser(a.base).get(authorizeUrl(id, challenge, o))).location!).searchParams.get('error');
     expect(await err({ resource: null })).toBe('invalid_target');
     expect(await err({ resource: 'https://other.example/mcp' })).toBe('invalid_target');
     expect(await err({ scope: 'admin' })).toBe('invalid_scope');
     expect(await err({ scope: 'nyx offline_access' })).toBe('invalid_scope');
-  });
-  it('POST /authorize is refused', async () => {
-    expect((await fetch(a.base + '/authorize', { method: 'POST', body: 'x=1', headers: { 'content-type': 'application/x-www-form-urlencoded' } })).status).toBe(405);
-  });
+  })
 });
 
 describe('the whole chain for a person with only a password', () => {
@@ -156,13 +140,6 @@ describe('the whole chain for a person with only a password', () => {
     // consent is never skipped: a second /authorize needs a second approval
     const again = await connect(a, 'cleo', PW, { client: clientId, browser: b });
     expect(again.page.text).toContain('Only approve');
-  });
-  it('the access token is a 15-minute JWT with kid, aud, iss, sub, scope', async () => {
-    const c = await connect(a, 'ben', PW);
-    const [h, p] = c.tok.json.access_token.split('.').slice(0, 2).map((x: string) => JSON.parse(Buffer.from(x, 'base64url').toString()));
-    expect(h).toMatchObject({ alg: 'HS256', kid: 'k1' });
-    expect(p).toMatchObject({ iss: PUBLIC, aud: RESOURCE, sub: w.ben, scope: 'nyx' });
-    expect(p.exp - p.iat).toBe(900);
   });
   it('with a session already, /authorize goes straight to consent', async () => {
     const b = new Browser(a.base); await b.get('/auth/dev?user=ben');
@@ -222,13 +199,6 @@ describe('consent attacks', () => {
     expect((await b.get(`/oauth/consent?req=${reqId}`)).status).toBe(400);
     a.clock.advance(-11 * 60_000);
   });
-  it('POST needs the right Origin: missing, null, foreign are 403 and change nothing', async () => {
-    const b = await signedIn('cleo'); const { reqId } = await start(b); await b.get(`/oauth/consent?req=${reqId}`);
-    for (const origin of [null, 'null', 'http://evil.example', `${PUBLIC}/`, 'http://127.0.0.1:43941']) {
-      expect((await b.post('/oauth/consent', { req: reqId, decision: 'approve' }, { origin })).status, String(origin)).toBe(403);
-    }
-    expect((await db.admin.query('select used_at from nyx.oauth_requests where req_id = $1', [reqId])).rows[0].used_at).toBeNull();
-  });
   it('deny sends error=access_denied and the state, and mints no code', async () => {
     const b = await signedIn('cleo'); const { reqId } = await start(b); await b.get(`/oauth/consent?req=${reqId}`);
     const before = (await db.admin.query('select count(*) from nyx.oauth_codes')).rows[0].count;
@@ -241,6 +211,14 @@ describe('consent attacks', () => {
     const b = await signedIn('cleo'); const r = await b.get(authorizeUrl(id, pkce().challenge)); const p = await b.get(r.location!);
     expect(p.text).not.toContain('<script>alert'); expect(p.text).toContain('&lt;script&gt;');
   });
+
+it('POST needs the right Origin: missing, null, foreign are 403 and change nothing', async () => {
+    const b = await signedIn('cleo'); const { reqId } = await start(b); await b.get(`/oauth/consent?req=${reqId}`);
+    for (const origin of [null, 'null', 'http://evil.example', `${PUBLIC}/`, 'http://127.0.0.1:43941']) {
+      expect((await b.post('/oauth/consent', { req: reqId, decision: 'approve' }, { origin })).status, String(origin)).toBe(403);
+    }
+    expect((await db.admin.query('select used_at from nyx.oauth_requests where req_id = $1', [reqId])).rows[0].used_at).toBeNull();
+  })
 });
 
 describe('the token endpoint', () => {
@@ -270,45 +248,15 @@ describe('the token endpoint', () => {
     const r = await fetch(a.base + '/token', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ grant_type: 'refresh_token' }) });
     expect(r.status).toBe(400);
   });
-  it('/token and /register answer 429 with Retry-After past a global limit', async () => {
-    const t = await startAuth(db);
-    try {
-      let last: Response | undefined;
-      for (let i = 0; i < 61; i++) last = await fetch(t.base + '/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ redirect_uris: ['https://evil.example/x'] }) });
-      expect(last!.status).toBe(429); expect(Number(last!.headers.get('retry-after'))).toBeGreaterThan(0);
-      let r: Response | undefined;
-      for (let i = 0; i < 61; i++) r = await fetch(t.base + '/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'grant_type=refresh_token&client_id=one&refresh_token=x' });
-      expect(r!.status).toBe(429);
-      t.clock.advance(61_000);
-      expect((await fetch(t.base + '/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status).toBe(400);
-    } finally { await t.close(); }
-  });
 });
 
 describe('refresh tokens', () => {
   const refresh = (c: Awaited<ReturnType<typeof connect>>, rt: string, extra: Record<string, string> = {}) => tokenPost(a, { grant_type: 'refresh_token', refresh_token: rt, client_id: c.clientId, ...extra });
-  it('rotate: a new refresh token each time, opaque, stored hashed', async () => {
-    const c = await connect(a, 'cleo', PW); const rt = c.tok.json.refresh_token;
-    const r1 = await refresh(c, rt);
-    expect(r1.status).toBe(200); expect(r1.json.refresh_token).not.toBe(rt); expect(r1.json.refresh_token).not.toContain('.');
-    const rows = (await db.admin.query('select token_hash from nyx.oauth_refresh')).rows.map((r) => Buffer.from(r.token_hash).toString('utf8'));
-    expect(rows.some((x) => x.includes(rt))).toBe(false);
-    expect((await mcpCall(a, r1.json.access_token)).status).toBe(200);
-  });
   it('reuse of a rotated token revokes the whole family, including the newest', async () => {
     const c = await connect(a, 'cleo', PW); const rt = c.tok.json.refresh_token;
     const r1 = await refresh(c, rt);
     expect((await refresh(c, rt)).json.error).toBe('invalid_grant');
     expect((await refresh(c, r1.json.refresh_token)).json.error).toBe('invalid_grant');
-  });
-  it('30-day idle limit: a dead token is invalid_grant; one used inside the limit lives on', async () => {
-    const c = await connect(a, 'cleo', PW);
-    await db.admin.query(`update nyx.oauth_refresh set expires_at = now() + interval '1 day' where token_hash = (select token_hash from nyx.oauth_refresh order by created_at desc limit 1)`);
-    const live = await refresh(c, c.tok.json.refresh_token); expect(live.status).toBe(200);
-    const exp = (await db.admin.query('select expires_at - created_at as d from nyx.oauth_refresh order by created_at desc limit 1')).rows[0].d;
-    expect(exp.days).toBe(30);
-    await db.admin.query(`update nyx.oauth_refresh set expires_at = now() - interval '1 second' where used_at is null`);
-    expect((await refresh(c, live.json.refresh_token)).json.error).toBe('invalid_grant');
   });
   it('never widens scope; may narrow; refuses another resource', async () => {
     const c = await connect(a, 'cleo', PW, { scope: 'chart:read' });

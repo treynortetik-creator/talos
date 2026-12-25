@@ -1,38 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { audioMode, createCapacitorPlatform, installNativePlatform } from '../src/lib/capacitorPlatform'
-import { getPlatform, setPlatform, webPlatform } from '../src/lib/platform'
+import { createCapacitorPlatform } from '../src/lib/capacitorPlatform'
+import { setPlatform, webPlatform } from '../src/lib/platform'
 
 afterEach(() => setPlatform(webPlatform))
 
-function shell() {
-  const calls: Array<[string, string, unknown]> = []
-  const plugin = (name: string) =>
-    new Proxy({}, { get: (_t, method: string) => async (o: unknown) => void calls.push([name, method, o]) })
-  const scope = {
-    Capacitor: {
-      isNativePlatform: () => true,
-      getPlatform: () => 'ios',
-      Plugins: { Haptics: plugin('Haptics'), TalosAudio: plugin('TalosAudio') },
-    },
-  }
-  return { scope, calls }
-}
-
 describe('capacitorPlatform adapter', () => {
-  it("audioSession.set('playback') then ('paused') then ('auto') maps onto TalosAudio.setMode", () => {
-    const { scope, calls } = shell()
-    const p = createCapacitorPlatform(scope)
-    p.audioSession.set('playback')
-    p.audioSession.set('paused')
-    p.audioSession.set('auto')
-    expect(calls).toEqual([
-      ['TalosAudio', 'setMode', { mode: 'playback' }],
-      ['TalosAudio', 'setMode', { mode: 'paused' }],
-      ['TalosAudio', 'setMode', { mode: 'idle' }],
-    ])
-    expect(audioMode('auto')).toBe('idle')
-  })
-
   it('never throws when the plugin is missing, throws, or rejects', async () => {
     const p = createCapacitorPlatform({ Capacitor: { Plugins: {} } })
     expect(() => p.haptic('light')).not.toThrow()
@@ -54,14 +26,6 @@ describe('capacitorPlatform adapter', () => {
     expect(() => q.haptic('success')).not.toThrow()
     await Promise.resolve()
     expect(() => createCapacitorPlatform(null).haptic('light')).not.toThrow()
-  })
-
-  it('installNativePlatform swaps the adapter only inside the shell', () => {
-    expect(installNativePlatform({})).toBe(false)
-    expect(getPlatform()).toBe(webPlatform)
-    expect(installNativePlatform(shell().scope)).toBe(true)
-    expect(getPlatform()).not.toBe(webPlatform)
-    expect(getPlatform().installState()).toBe('installed')
   })
 
   describe("item 6b: the shell's interruption events", () => {

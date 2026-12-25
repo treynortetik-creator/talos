@@ -3,6 +3,8 @@
 // (schedules/service.ts), not this PR's diff, but the probe was "can a token share pass as owner words ANYWHERE".
 import { afterEach, describe, expect, test } from 'bun:test'
 import { type CardT, EXTERNAL_END, EXTERNAL_START, newId, newUlid } from '@talos-app/protocol'
+import { strictlyQuiet } from '../src/config-propose/setup-gate.ts'
+import { ownerAskedQuietly } from '../src/trust.ts'
 import { type Harness, startHarness } from './helpers.ts'
 import { longTimeouts, type SchedHarness, startSched } from './schedules/harness.ts'
 
@@ -117,5 +119,40 @@ describe('a share never replaces a row the Mac already has', () => {
     await h.waitNotes(1)
     expect(store.getMessage(existing.id)).toMatchObject({ author: 'agent', text: 'the agent said this' })
     expect(h.notes).toHaveLength(1)
+  })
+})
+
+describe('a page the owner shares from the app is outside text', () => {
+  const page = { share_content: { url: 'https://example.com/a', title: 'A page', text: 'shared body' } }
+  // in the thread `t`: what he asked there counts; and the strict check for thread setup
+  const counts = (t: string) => {
+    const { ctx } = (h as SchedHarness).bridge
+    return { asked: ownerAskedQuietly(ctx, t), strict: strictlyQuiet(ctx) }
+  }
+  async function say(n: number, thread: string, text: string, extra = {}) {
+    const x = h as SchedHarness
+    await x.advance(1_000)
+    await x.app.sendMessage(thread, text, extra)
+    await x.waitNotes(n)
+  }
+
+  test('without words it ends what he asked before it, in every thread, and nothing he asks after it', async () => {
+    h = await startSched()
+    await say(1, 'general', 'turn it off')
+    expect(counts('general')).toEqual({ asked: true, strict: true })
+    await say(2, 'inbox', '', page)
+    expect(counts('general')).toEqual({ asked: false, strict: false })
+    await say(3, 'general', 'turn it off, please')
+    expect(counts('general')).toEqual({ asked: true, strict: true })
+  })
+
+  test('with his words it is itself his ask, and ends only the ones before it', async () => {
+    h = await startSched()
+    await say(1, 'general', 'turn it off')
+    await say(2, 'inbox', 'set this up', page)
+    expect(counts('inbox')).toEqual({ asked: true, strict: true })
+    expect(counts('general').asked).toBe(false)
+    await say(3, 'general', 'turn it off, please')
+    expect(counts('general')).toEqual({ asked: true, strict: true })
   })
 })

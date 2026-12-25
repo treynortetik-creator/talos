@@ -25,7 +25,6 @@ struct OsSandboxFenceTests {
     let r = record("/x/Clone", bun: "/x/Bun/bin/bun")
     #expect(OsSandboxFolder.cloneFenceProblem("/", r) == clone)
     #expect(OsSandboxFolder.fenceUnder("/x", "/") && OsSandboxFolder.fenceUnder("/", "/"))
-    #expect(!"/x".hasPrefix("//"), "the plain prefix test that missed the root")
   }
 
   @Test func caseAndUnicodeFormAreIgnoredOnTheMac() {
@@ -95,16 +94,6 @@ struct OsSandboxFenceTests {
     i.folder = t.root + "/Clone"
     guard case .refused(let why) = OsSandbox.prepare(i, dry: true, kitDir: t.kit) else { Issue.record("started"); return }
     #expect(why.contains("is not the kit's own") && why != clone, Comment(rawValue: why))
-  }
-
-  // MARK: the talos-app entry's env key and a bun in a temp folder
-
-  func entry(_ t: SbxTree, cache: String?) throws {
-    var env = "\"TALOS_APP_HOME\":\"\(t.home)\",\"TALOS_AGENT_DIR\":\"\(t.agent)\""
-    if let c = cache { env += ",\"BUN_RUNTIME_TRANSPILER_CACHE_PATH\":\"\(c)\"" }
-    try t.file(
-      "Agent/.mcp.json",
-      "{\"mcpServers\":{\"talos-app\":{\"command\":\"\(t.root)/Bun/bin/bun\",\"args\":[\"--no-env-file\",\"--config=\(t.root)/Clone/apps/bridge/bunfig.toml\",\"\(t.root)/Clone/apps/bridge/src/server.ts\"],\"env\":{\(env)}}}}")
   }
 
   @Test func theGuardHookPinsAreReadThroughTheCacheSwitchPrefix() {

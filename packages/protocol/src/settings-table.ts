@@ -31,11 +31,13 @@ import {
 } from './config.ts'
 import { OS_SANDBOX_TITLE, osSandboxHelpLines } from './dev.ts'
 import { IsoTs, ThreadId } from './ids.ts'
+import { type AgentRule, SETTING_RISKS, type SettingRisk } from './settings-agent-rule.ts'
 import { THREAD_FIELD_RULES, THREAD_FIELDS, THREAD_SETTING_EVENT_FIELDS } from './settings-thread-fields.ts'
 import { themeProblems, validateTheme } from './theme.ts'
-import { threadSessionsAllowed } from './thread-sessions.ts'
+import { dedicatedSettings, threadSessionsAllowed } from './thread-sessions.ts'
 import { NewThread, Plain } from './thread-setup-fields.ts'
 
+export { type AgentRule, type AlsoHigh, SETTING_RISKS, type SettingRisk } from './settings-agent-rule.ts'
 // The per-thread rows moved to their own file to keep this one under the size limit; every name is still exported from here.
 export * from './settings-thread-fields.ts'
 
@@ -64,6 +66,8 @@ type FileField = 'version' | 'rev'
 export type SettingPath =
   | Exclude<keyof AgentConfigT, Section | FileField>
   | { [S in Section]: `${S}.${keyof AgentConfigT[S] & string}` }[Section]
+  // the one setting inside `dedicated` with a row of its own, beside the master switch
+  | 'dedicated.governor'
 
 type ValueAt<P extends string> = P extends `${infer S}.${infer K}`
   ? S extends keyof AgentConfigT
@@ -86,43 +90,6 @@ type PathRules<P extends string> = string extends P
   : P extends Dotted
     ? { readonly phoneOffOnly?: undefined }
     : { readonly phoneOffOnly?: string }
-
-/** What the agent needs to propose a setting: its name on a card, the words it is told, and the values it may send. */
-export type AgentRule = {
-  /** The setting's name on a card: "Agent name: Talos -> Atlas". */
-  readonly label: string
-  /** The setting in the sentence that tells the agent which settings it may change ("agent name, the owner's name and ..."). */
-  readonly phrase: string
-  /** The value it takes, in the tool's argument text ("agent.name (1-32 chars)"). */
-  readonly hint: string
-  /** The value rules: what a proposal, and the card at apply time, may carry. */
-  readonly value: z.ZodType<unknown>
-  /** What a file without the setting reads as when the owner is shown the old value (`theme` absent is `talos`). */
-  readonly whenAbsent?: unknown
-  /** One value as a card line reads it; without this, `String(value)`. */
-  readonly show?: (v: unknown) => string
-  /** Where the value lives when it is not the leaf at the row's path (`dedicated` is the master switch inside an object). */
-  readonly read?: (config: AgentConfigT) => unknown
-  /** The merge patch for one new value when it is not `{ path: value }` (`dedicated` writes only `enabled`). */
-  readonly patch?: (value: unknown) => Record<string, unknown>
-  /** What the value rules cannot see: a refusal in words from the config as it is now, or null. Runs at propose and again at apply. */
-  readonly check?: (value: unknown, config: AgentConfigT) => string | null
-  /** Only on a low row: a value, or the config it lands on, that makes this change high. */
-  readonly alsoHigh?: AlsoHigh
-}
-
-/** How much a change matters (see the header). */
-export const SETTING_RISKS = ['low', 'high', 'mac'] as const
-export type SettingRisk = (typeof SETTING_RISKS)[number]
-
-/**
- * A value, or the config it lands on, that makes a `low` row high: a change for which `when` is true is a card even in trust
- * mode. `phrase` is how the agent is told ("setting quiet hours").
- */
-export type AlsoHigh = {
-  readonly phrase: string
-  readonly when: (value: unknown, config: AgentConfigT) => boolean
-}
 
 type AgentSide =
   | { readonly agent: true; readonly agentRule: AgentRule; readonly risk: 'low' | 'high' }
@@ -486,6 +453,8 @@ export const SETTINGS_TABLE = defineSettingsTable({
     },
     default: null,
   },
+  // How long chat messages stay on this computer: only the owner may have chats deleted.
+  chat_keep_days: { phone: 'leaf', agent: false, risk: 'low', refusedByName: true, default: null },
   // "Lock Talos settings": the agent may turn it ON when asked (true is the only value it may propose); only the owner turns it
   // off, from the app or at the computer. On, the agent changes nothing itself (config-propose/service.ts).
   // "Always allow" (always-allow.ts): the owner's, from a card's third button or Settings (a signed tap). Through the agent, ADDING
@@ -582,9 +551,9 @@ export const SETTINGS_TABLE = defineSettingsTable({
     },
     default: undefined,
   },
-  // Claude Code's own wait-then-continue at a usage limit (config.ts auto_continue_at_limit). Claude Code only ever waits for the
-  // reset there, never usage credits, an upgrade or a plan change, so this is an ordinary setting: the agent changes it when asked.
-  // Takes effect at each thread session's next start.
+  // Wait for the reset, then go on (config.ts auto_continue_at_limit): Claude Code's own wait in a terminal, a wake Talos sets on
+  // the SDK (wake-me/limit-reset.ts). Neither ever buys usage credits, an upgrade or a plan change, so this is an ordinary
+  // setting: the agent changes it when asked.
   auto_continue_at_limit: {
     phone: 'leaf',
     agent: true,
@@ -592,7 +561,7 @@ export const SETTINGS_TABLE = defineSettingsTable({
     agentRule: {
       label: 'Continue at the usage limit',
       phrase: 'continuing at the usage limit',
-      hint: 'true (on: when a thread session hits a usage limit, Claude Code waits for the reset and goes on by itself, from its next start) or false (off: it stops at the limit)',
+      hint: 'true (on: thread sessions go on by themselves after a usage limit resets, and so does the main agent when it runs without a terminal; only for a reset within a day) or false (off: they stop at the limit)',
       value: z.boolean(),
       show: onOff,
     },
@@ -626,6 +595,23 @@ export const SETTINGS_TABLE = defineSettingsTable({
       // as the owner sees it (on until written off): the agent and Settings agree
       read: (c) => threadSessionsAllowed(c),
       patch: (v) => ({ dedicated: { enabled: v } }),
+    },
+    default: undefined,
+  },
+  // The brake near the plan limit, off unless switched on. It has no row in Settings (the owner, 12/24): asking the agent is the
+  // way. Only `governor.on` is written, so changed numbers stay.
+  'dedicated.governor': {
+    phone: 'leaf',
+    agent: true,
+    risk: 'low',
+    agentRule: {
+      label: 'Hold back near the plan limit',
+      phrase: 'holding back near the plan limit',
+      hint: 'true (on: when the plan limit is close, sleeping thread agents stay asleep, and closer still all of them are put to sleep) or false (off: they run until Claude says the limit is reached)',
+      value: z.boolean(),
+      show: onOff,
+      read: (c) => dedicatedSettings(c).governor.on,
+      patch: (v) => ({ dedicated: { governor: { on: v } } }),
     },
     default: undefined,
   },

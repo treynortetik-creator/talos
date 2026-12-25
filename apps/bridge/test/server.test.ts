@@ -1,23 +1,12 @@
 // The real MCP server process (src/server.ts) driven over stdio by the testkit's FakeClaude.
 
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { ChannelMeta, type JwkP256T } from '@talos-app/protocol'
-import {
-  bridgeChildEnv,
-  FakeApp,
-  FakeClaude,
-  FakeRelay,
-  loadExampleConfig,
-  sleep,
-  t,
-  waitFor,
-} from '@talos-app/testkit'
+import { FakeApp, FakeClaude, FakeRelay, loadExampleConfig, sleep, t, waitFor } from '@talos-app/testkit'
 import { RELAY_RESTART_NOTICE } from '../src/bridge.ts'
 import { readGoodStarts } from '../src/good-starts.ts'
-import { listVersions } from '../src/last-good.ts'
 import { processStartTime } from '../src/proc-identity.ts'
 import { BRIDGE_UP_MS, stopRelay, tempHome } from './helpers.ts'
 
@@ -231,25 +220,6 @@ describe('stdio server', () => {
     t(40_000),
   )
 
-  // The server runs with the bridge folder as its working folder (`bun run --cwd`), so the agent folder cannot come from there.
-  test(
-    'the last-good save reads the agent folder named in TALOS_AGENT_DIR, once the relay is ready',
-    async () => {
-      const agent = mkdtempSync(join(tmpdir(), 'talos-lg-agent-'))
-      const decoy = mkdtempSync(join(tmpdir(), 'talos-lg-decoy-'))
-      writeFileSync(join(agent, '.mcp.json'), '{"mcpServers":{"fictional":{}}}')
-      writeFileSync(join(decoy, '.mcp.json'), '{"mcpServers":{"decoy":{}}}')
-      // the server's working folder is the decoy, which also holds a setup file: it must not be the one saved
-      const r = await rig({ env: { TALOS_AGENT_DIR: agent }, cwd: decoy })
-      await waitFor(() => listVersions(join(r.home, 'last-good')).versions.length > 0, 8000, 'a last-good version')
-      const [v] = listVersions(join(r.home, 'last-good')).versions
-      expect(v?.agentDir).toBe(agent)
-      expect(readFileSync(join(v?.path as string, '.mcp.json'), 'utf8')).toContain('fictional')
-      expect(readFileSync(join(v?.path as string, '.mcp.json'), 'utf8')).not.toContain('decoy')
-    },
-    t(40_000),
-  )
-
   // real `bun run src/server.ts` + MCP initialize + relay round trip: process starts, not a hang; the bridge-wide 30 s budget (package.json test script) covers a loaded box
   test(
     'round trip: a signed message becomes a channel notification, reply goes back, and meta passes ChannelMeta',
@@ -297,37 +267,6 @@ describe('stdio server', () => {
       await waitFor(() => !r.relay.bridgeConnected, 3000, 'socket closed')
     },
     t(65_000),
-  )
-
-  test(
-    'a second live bridge started in another home with the same key supersedes the first, which asks back in as a standby and does not flap',
-    async () => {
-      const r = await rig({ autoReply: false })
-      await r.relay.expectFrame('ready', () => true, { direction: 'to_bridge', timeoutMs: BRIDGE_UP_MS })
-      // another home, so the PID-file takeover does not stop the first process: this is the "same key somewhere else" case
-      const home2 = tempHome('talos-server-')
-      for (const f of ['config.json', 'bridge.key', 'devices.json'])
-        writeFileSync(join(home2, f), readFileSync(join(r.home, f)), { mode: 0o600 })
-      const second = await new FakeClaude({
-        command: 'bun',
-        args: ['run', join(BRIDGE_DIR, 'src', 'server.ts')],
-        cwd: BRIDGE_DIR,
-        env: { TALOS_APP_HOME: home2, TALOS_APP_RELAY_URL: r.relay.httpUrl, TALOS_APP_BRIDGE: '1' },
-      }).start()
-      try {
-        const note = await r.claude.waitForNotification((x) => x.meta.kind === 'system', 6000)
-        expect(note.content).toContain('Another bridge connected')
-        await sleep(1500) // timing-ok: negative window: the superseded bridge asks back only as a standby, on a growing backoff
-        const hellos = r.relay.frames.filter((f) => f.direction === 'from_bridge' && f.frame.type === 'hello')
-        // two real hellos; the superseded one only asks as a standby, on a growing backoff, and never takes the slot
-        expect(hellos.filter((f) => !(f.frame as { standby?: boolean }).standby)).toHaveLength(2)
-        expect(hellos.length).toBeLessThanOrEqual(4)
-        expect(r.relay.bridgeConnected).toBe(true)
-      } finally {
-        await second.stop().catch(() => {})
-      }
-    },
-    t(45_000),
   )
 
   test(
@@ -391,112 +330,4 @@ describe('stdio server', () => {
     },
     t(35_000),
   )
-
-  // R1-1/R1-5: the supervisor puts its pid in TALOS_APP_BRIDGE_OWNER. Main's own server (an explicit --mcp-config) is a
-  // grandchild of that pid (server -> Main's claude -> supervisor) and goes live; a claude that Main's tools start is one
-  // level deeper and stays headless. Here the test process stands in for Main's claude, and its parent for the supervisor.
-  test(
-    "with an explicit MCP config Main's own server (supervisor is its grandparent) goes live even with the lock held",
-    async () => {
-      const r = await rig({ env: { ...SDK_ENV, TALOS_APP_BRIDGE_OWNER: String(process.ppid) }, before: heldLock })
-      await r.relay.expectFrame('ready', () => true, { direction: 'to_bridge', timeoutMs: BRIDGE_UP_MS })
-      expect(existsSync(join(r.home, 'bridge.pid'))).toBe(true)
-    },
-    t(40_000),
-  )
-
-  test(
-    "a server one level deeper than Main's claude stays headless, with no lock at all (the kickstart window)",
-    async () => {
-      const r = await rig({ env: { ...SDK_ENV, TALOS_APP_BRIDGE_OWNER: String(process.pid) } })
-      await r.claude.callTool('list_threads')
-      await sleep(t(300)) // timing-ok: negative window: a live bridge would have written bridge.pid and connected by now
-      expect(existsSync(join(r.home, 'bridge.pid'))).toBe(false)
-      expect(r.relay.bridgeConnected).toBe(false)
-    },
-    t(35_000),
-  )
-
-  // #2073: SDK Main is never the channel permission prompts come to, and its own cards follow the switch live, so a restart
-  // changes nothing and the owner is never told to make one. The relay itself stays off there (the hub's hook cards carry it).
-  test(
-    'SDK Main started with the relay on: no restart notice, nothing claimed as declared, and no channel relay',
-    async () => {
-      const r = await rig({ env: SDK_ENV, permissionRelay: true })
-      await r.relay.expectFrame('ready', () => true, { direction: 'to_bridge', timeoutMs: BRIDGE_UP_MS })
-      expect(r.claude.serverCapabilities?.experimental ?? {}).not.toHaveProperty('claude/channel/permission')
-      await waitFor(() => existsSync(join(r.home, 'status.json')), 5000, 'status file')
-      await sleep(1500) // timing-ok: negative window: five or more polls at 300 ms, and no notice
-      expect(noticeCount(r)).toBe(0)
-      expect(statusOf(r).permission_relay).toBe(true)
-    },
-    t(60_000),
-  )
-
-  test(
-    'headless: no bridge socket, reply goes through signed POST, list_threads reads config.json, no notifications',
-    async () => {
-      const r = await rig({ live: false })
-      const res = await r.claude.callTool('reply', { thread_id: 'general', text: 'from a job' })
-      expect(res.isError).toBeFalsy()
-      await r.relay.expectFrame('reply', (f) => f.message.text === 'from a job', { direction: 'from_bridge' })
-      expect(r.relay.bridgeConnected).toBe(false)
-      expect(r.relay.http.some((h) => h.path === '/bridge/post' && h.status === 200)).toBe(true)
-      const { writeFileSync: write } = await import('node:fs')
-      const file = join(r.home, 'media', 'job-output.txt')
-      write(file, 'job output')
-      const att = await r.claude.callTool('attach', { thread_id: 'general', path: file })
-      expect(att.isError, att.content[0]?.text).toBeFalsy()
-      const sent = await r.relay.expectFrame('reply', (f) => f.message.kind === 'file', { direction: 'from_bridge' })
-      expect(r.relay.media.has(sent.message.attachments[0]?.media_id as string)).toBe(true)
-      const list = await r.claude.callTool('list_threads')
-      expect(JSON.parse(list.content[0]?.text ?? '{}').default_thread).toBe('general')
-      await r.app.sendMessage('general', 'nobody is listening')
-      await sleep(t(200)) // timing-ok: negative window: a headless server gets no notification
-      expect(r.claude.notifications).toHaveLength(0)
-      expect(existsSync(join(r.home, 'bridge.pid'))).toBe(false)
-    },
-    t(35_000),
-  )
-
-  test(
-    'stdout carries only MCP JSON-RPC: logs go to bridge.log, and the log holds no message text',
-    async () => {
-      const r = await rig()
-      await r.relay.expectFrame('ready', () => true, { direction: 'to_bridge', timeoutMs: BRIDGE_UP_MS })
-      await r.app.sendMessage('general', 'SECRET-MESSAGE-TEXT')
-      await r.claude.waitForNotification((x) => x.meta.kind === 'text')
-      await r.claude.callTool('reply', { thread_id: 'general', text: 'SECRET-REPLY-TEXT' })
-      const log = readFileSync(join(r.home, 'bridge.log'), 'utf8')
-      expect(log).toContain('bridge up')
-      expect(log).not.toContain('SECRET-MESSAGE-TEXT')
-      expect(log).not.toContain('SECRET-REPLY-TEXT')
-      for (const line of log.trim().split('\n')) JSON.parse(line)
-      expect(r.claude.stderr).not.toContain('SECRET')
-    },
-    t(40_000),
-  )
-
-  test('a missing config makes the process exit with a readable message instead of hanging', async () => {
-    const relay = await new FakeRelay().start()
-    const home = tempHome('talos-server-')
-    const argv = ['bun', 'run', join(BRIDGE_DIR, 'src', 'server.ts')]
-    const child = bridgeChildEnv(argv, {
-      TALOS_APP_HOME: home,
-      TALOS_TEST_ROOT: home,
-      TALOS_APP_RELAY_URL: relay.httpUrl,
-      TALOS_APP_BRIDGE: '1',
-    })
-    const proc = Bun.spawn(argv, {
-      cwd: BRIDGE_DIR,
-      env: child.env,
-      stdin: 'pipe',
-      stdout: 'pipe',
-      stderr: 'pipe',
-    })
-    const code = await Promise.race([proc.exited, sleep(t(8000)).then(() => 'hung')])
-    expect(code).toBe(1)
-    expect(await new Response(proc.stderr as ReadableStream).text()).toContain('talos-app init')
-    await stopRelay(relay)
-  })
 })

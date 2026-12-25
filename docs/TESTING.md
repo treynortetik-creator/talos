@@ -37,7 +37,7 @@ as they are; in doubt, keep them. Never change app code to delete a test, and ne
 
 If the same code sometimes passes and sometimes fails because the test is
 unreliable, set that test aside as soon as you spot it. Skip just that case
-and record its name, the failure, and who will fix it in [FOLLOWUPS.md](FOLLOWUPS.md).
+and record its name, the failure, and who will fix it in an issue.
 If the app itself sometimes loses a message, treat that as a product bug.
 
 Fix what makes the result vary. For example, wait for the message to arrive

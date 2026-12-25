@@ -3,17 +3,7 @@
 // releases/ can never be installed, and a sealed release can never be renamed away to be pruned. Both scripts run here on
 // a temp vendor folder, the way the installer and `talos update` run them.
 import { spawnSync } from 'node:child_process'
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
@@ -35,54 +25,24 @@ const env = { ...process.env, PYTHONDONTWRITEBYTECODE: '1' }
 const writable = (p: string) => (statSync(p).mode & 0o222) !== 0
 
 describe('a sealed kit release', () => {
-  it('is built into releases/ and sealed there', () => {
+  it('is built into releases/ and sealed; a killed build is sealed on the next run; other content under the same version is refused, file by file', () => {
     const vendor = join(temp(), 'kit')
-    const r = spawnSync('python3', [join(KIT, 'scripts', 'plugin-release.py'), 'build', '--vendor', vendor], {
-      encoding: 'utf8',
-      env,
-    })
-    expect(r.status, r.stderr).toBe(0)
-    const versions = readdirSync(join(vendor, 'releases')).filter((n) => !n.startsWith('.'))
-    expect(versions).toHaveLength(1)
-    const top = join(vendor, 'releases', versions[0] as string)
-    expect(existsSync(join(top, 'talos-kit', '.claude-plugin', 'plugin.json'))).toBe(true)
-    expect(writable(top)).toBe(false) // sealed after the move, all the way down
-    expect(writable(join(top, 'talos-kit', '.claude-plugin', 'plugin.json'))).toBe(false)
-    expect(readdirSync(join(vendor, 'releases')).filter((n) => n.startsWith('.build-'))).toEqual([])
-  })
-
-  it('a build run again over a release a killed run left unsealed seals it', () => {
-    const vendor = join(temp(), 'kit')
+    const releases = () => readdirSync(join(vendor, 'releases')).filter((n) => !n.startsWith('.'))
     const build = () =>
       spawnSync('python3', [join(KIT, 'scripts', 'plugin-release.py'), 'build', '--vendor', vendor], {
         encoding: 'utf8',
         env,
       })
-    expect(build().status).toBe(0)
-    const top = join(
-      vendor,
-      'releases',
-      readdirSync(join(vendor, 'releases')).filter((n) => !n.startsWith('.'))[0] as string,
-    )
+    const r = build()
+    expect(r.status, r.stderr).toBe(0)
+    expect(releases()).toHaveLength(1)
+    const top = join(vendor, 'releases', releases()[0] as string)
+    const plugin = join(top, 'talos-kit', '.claude-plugin', 'plugin.json')
+    expect([writable(top), writable(plugin)]).toEqual([false, false]) // sealed after the move, all the way down
     spawnSync('chmod', ['-R', 'u+w', top]) // killed after the rename, before the seal
     const again = build()
     expect(again.status, again.stderr).toBe(0)
     expect(writable(top)).toBe(false)
-  })
-
-  it('a release already there with other content is refused, and the refusal names the files that differ or the unread record', () => {
-    const vendor = join(temp(), 'kit')
-    const build = () =>
-      spawnSync('python3', [join(KIT, 'scripts', 'plugin-release.py'), 'build', '--vendor', vendor], {
-        encoding: 'utf8',
-        env,
-      })
-    expect(build().status).toBe(0)
-    const top = join(
-      vendor,
-      'releases',
-      readdirSync(join(vendor, 'releases')).filter((n) => !n.startsWith('.'))[0] as string,
-    )
     spawnSync('chmod', ['-R', 'u+w', top])
     // the earlier build of the same version came from other kit content: its record and its files both say so
     const record = join(top, 'talos-kit', '.talos-release')

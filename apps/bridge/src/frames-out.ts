@@ -133,13 +133,11 @@ export const receiptFrame = (
   now: number,
   messageId: string,
   state: 'waiting' | 'delivered' | 'seen',
-  undo?: { state: 'ready' | 'not_saved' | 'too_large' },
 ): Of<'receipt'> => ({
   ...env(now),
   type: 'receipt',
   message_id: messageId,
   state,
-  ...(undo ? { undo } : {}),
 })
 
 export const statusFrame = (

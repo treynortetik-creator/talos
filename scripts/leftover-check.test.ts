@@ -54,9 +54,9 @@ function setup() {
       encoding: 'utf8',
       env: env(extra),
     })
-    return { status: r.status, out: r.stdout, err: r.stderr }
+    return { status: r.status, out: r.stdout }
   }
-  return { dir, origin, clone, other, git, commitOn, run }
+  return { clone, other, commitOn, run }
 }
 
 describe('leftover-check.sh <sha>', () => {

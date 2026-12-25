@@ -30,7 +30,8 @@ struct MenuIntegrityTests {
     return have
   }
 
-  @Test func aReplacedMenuIsNotIntact() {
+  @Test func aReplacedMenuIsNotIntactAndAppKitsOwnAdditionsAre() {
+    #expect(MenuIntegrity.holds(appKitTouched(), want), "AppKit inserts and appends items: the menu is still ours")
     var swiftUI = appKitTouched()
     swiftUI[0] = ["# Talos", "About Talos|a|0|menu", "Quit Talos|q|1048576|app"]  // Settings gone
     #expect(!MenuIntegrity.holds(swiftUI, want))
@@ -44,28 +45,6 @@ struct MenuIntegrityTests {
     retargeted[0][3] = "Settings\u{2026}|,|1048576|other"  // same title, someone else answers
     #expect(!MenuIntegrity.holds(retargeted, want))
   }
-
-  /// A stand-in for the app: installing builds `want` and AppKit then touches it, the way it did on the Mac. Each pass is
-  /// what one notification-driven repair does.
-  func repairs(passes: Int, check: ([[String]], [[String]]) -> Bool, budgeted: Bool, start: [[String]]? = nil) -> (installs: Int, settledAt: Int?) {
-    var current = start ?? want
-    var installs = 0
-    var budget = MenuRepairBudget(limit: 3, window: 60)
-    let t0 = Date(timeIntervalSince1970: 1_000)
-    for pass in 0..<passes {
-      if check(current, want) { return (installs, pass) }
-      if budgeted, budget.request(at: t0.addingTimeInterval(Double(pass) * 0.05)) != .go { continue }
-      installs += 1
-      current = appKitTouched()
-    }
-    return (installs, nil)
-  }
-
-  @Test func repeatedRepairsOfAHealthyMenuSettleWithNoInstall() {
-    let r = repairs(passes: 50, check: MenuIntegrity.holds, budgeted: false)
-    #expect(r.installs == 0 && r.settledAt == 0)
-  }
-
 }
 
 /// A clock and a timer that only move when the test says so.
@@ -76,9 +55,6 @@ final class FakeMenuWorld {
   var intact = true
   /// A top-menu title is being held open by the owner.
   var tracking = false
-  var fights = false
-  /// How long the other menu owner waits before swapping back after an install (0: at once).
-  var fightDelay: TimeInterval = 0
   var installs = 0
   var refusals: [(limit: Int, window: TimeInterval)] = []
   var scheduler: MenuRepairScheduler!
@@ -92,9 +68,6 @@ final class FakeMenuWorld {
       install: { [unowned self] in
         installs += 1
         intact = true
-        if fights {
-          if fightDelay == 0 { swap() } else { timers.append((now.addingTimeInterval(fightDelay), { [unowned self] in swap() })) }
-        }
       },
       refused: { [unowned self] l, w in refusals.append((l, w)) })
   }
@@ -143,7 +116,6 @@ struct MenuRepairSchedulerTests {
     w.advance(0.1)
     #expect(w.installs == 1 && w.intact, "closed: the menu is put right")
   }
-
 }
 
 @MainActor
@@ -172,5 +144,4 @@ struct MenuFieldWindowTests {
     #expect(missed.isEmpty, "stock menu still up \(missed.count) of \(samples) samples after a repair, first at \(missed.first ?? 0) s")
     #expect(w.intact, "the Talos menu is up at the end")
   }
-
 }

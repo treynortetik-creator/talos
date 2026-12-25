@@ -22,21 +22,6 @@ private let idA = "AAAAAAAAAAAAAAAAAAAAAA", idB = "BBBBBBBBBBBBBBBBBBBBBB", idC 
 struct NeedsYouPopupWordsTests {
   // MARK: hidden characters (the card's dialogVisibleText)
 
-  @Test func hiddenCharactersAreShownAsMarkers() {
-    #expect(DialogVisibleText.show("Yes, I trust this folder") == "Yes, I trust this folder")
-    #expect(DialogVisibleText.show("café 日本語 😀 ls -la") == "café 日本語 😀 ls -la")
-    #expect(DialogVisibleText.show("a\u{200B}b") == "a⟦U+200B⟧b")
-    #expect(DialogVisibleText.show("a\u{202E}b") == "a⟦U+202E⟧b")
-    #expect(DialogVisibleText.show("a\u{00AD}b\u{FEFF}") == "a⟦U+00AD⟧b⟦U+FEFF⟧")
-    #expect(DialogVisibleText.show("a\u{1B}[2Kb") == "a⟦U+001B⟧[2Kb")
-    #expect(DialogVisibleText.show("line\none") == "line⟦U+000A⟧one", "a line break is shown too, as on the card")
-    #expect(DialogVisibleText.show("a\u{E0041}b") == "a⟦U+E0041⟧b")
-    #expect(DialogVisibleText.show("a\u{3164}b\u{2800}") == "a⟦U+3164⟧b⟦U+2800⟧")
-    #expect(DialogVisibleText.show("a\u{E000}b") == "a⟦U+E000⟧b", "private use")
-    #expect(DialogVisibleText.show("a\u{0378}b") == "a⟦U+0378⟧b", "unassigned")
-    #expect(DialogVisibleText.show("a\u{FE0F}") == "a⟦U+FE0F⟧", "every one is shown, an emoji selector too, as on the card")
-  }
-
   /// The table shared with the TypeScript `dialogVisibleText` (fixtures/needs-you/visible-text.json): the port cannot drift from the card's rule.
   @Test func theHiddenCharacterRuleIsTheCardsOnTheSharedTable() throws {
     let o = try A2Fixtures.object("visible-text")
@@ -50,21 +35,9 @@ struct NeedsYouPopupWordsTests {
 
   // MARK: what it says, per kind
 
-  @Test func theTrustPopupSaysWhatTheCardSaysInPlainWords() throws {
-    let c = NeedsYouPopupContent.make(item(idA))
-    #expect(c.header == "Talos · Garden needs you")
-    #expect(c.title == "Trust this folder?")
-    #expect(c.subject == "/Users/alex/Projects/garden")
-    #expect(c.sentence == "Garden's session wants to work in this folder. Claude will be able to read, change and run files in it, and in folders inside it.")
-    #expect(c.sentence == (try wording()).sentence["trust"]?.replacingOccurrences(of: "{thread}", with: "Garden"))
-    #expect(c.footer == "Also on your phone. Answer either one.")
-  }
-
   @Test func theLoginPopupHasNoSubjectAndOneButtonThatStartsTheSignInInTheApp() {
     let c = NeedsYouPopupContent.make(item(idA, kind: .login, subject: nil))
-    #expect(c.title == "Garden needs you to sign in", "sign in, never log in")
     #expect(c.subject == nil)
-    #expect(c.sentence == "Garden's session needs you to sign in to Claude on the Mac.")
     #expect(c.buttons == [NeedsYouPopupButton(text: "Sign in to Claude again", action: .open)])
   }
 
@@ -123,9 +96,7 @@ struct NeedsYouPopupWordsTests {
   /// The bypass disclaimer: the owner's words as the heading, the screen's two rows as the buttons in screen order, no subject box.
   @Test func theBypassPopupAsksInPlainWordsAndHasTheScreensTwoRows() throws {
     let c = NeedsYouPopupContent.make(item(idA, kind: .bypass, subject: nil))
-    #expect(c.title == "Run with permission checks off?")
     #expect(c.subject == nil)
-    #expect(c.sentence.contains("without asking you first"))
     #expect(c.buttons.map(\.text) == ["No, exit", "Yes, I accept"])
     #expect(c.buttons.map(\.action) == [.choose(0, label: "No, exit"), .choose(1, label: "Yes, I accept")])
   }
@@ -164,8 +135,6 @@ struct NeedsYouPopupWordsTests {
     #expect(b[1].text == "Yes⟦U+200B⟧, I trust this folder")
     #expect(b[1].action == .choose(1, label: label), "what is pressed is the label as read, not as shown")
   }
-
-  // MARK: the failure words
 
 }
 

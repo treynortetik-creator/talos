@@ -98,40 +98,13 @@ exit 0`,
   }
   const called = () => (existsSync(calls) ? readFileSync(calls, 'utf8') : '')
   const rows = (lines: string[]) => writeFileSync(join(T, 'rows'), `${lines.join('\n')}\n`)
-  // the repository's runners as `gh api ... --jq` prints them: status, TAB, labels; every machine online unless a test says otherwise
-  const runners = (lines: string[]) => writeFileSync(join(T, 'runners'), `${lines.join('\n')}\n`)
-  const runnersFail = () => writeFileSync(join(T, 'runners-fail'), '')
-  const runnersSlow = () => writeFileSync(join(T, 'runners-slow'), '')
-  const authCalls = () => (existsSync(join(T, 'gh-auth-calls')) ? readFileSync(join(T, 'gh-auth-calls'), 'utf8') : '')
-  const runnerCalls = () =>
-    existsSync(join(T, 'gh-runners-calls')) ? readFileSync(join(T, 'gh-runners-calls'), 'utf8') : ''
-  const jobs = (lines: string[]) => writeFileSync(join(T, 'jobs'), `${lines.join('\n')}\n`)
-  const jobsFail = () => writeFileSync(join(T, 'jobs-fail'), '')
-  const jobsFailOnce = () => writeFileSync(join(T, 'jobs-fail-once'), '') // the next read of the job list fails, the ones after it do not
-  const workflowCalls = () =>
-    existsSync(join(T, 'gh-workflow-calls')) ? readFileSync(join(T, 'gh-workflow-calls'), 'utf8') : ''
-  const workflowFails = () => writeFileSync(join(T, 'workflow-fail'), '')
-  const ghPosts = () => (existsSync(join(T, 'gh-posts')) ? readFileSync(join(T, 'gh-posts'), 'utf8') : '')
   mkdirSync(join(T, 'home'))
   return {
     T,
-    clone,
     real,
     run,
     called,
     rows,
-    runners,
-    runnersFail,
-    runnersSlow,
-    authCalls,
-    runnerCalls,
-    jobs,
-    jobsFail,
-    jobsFailOnce,
-    workflowCalls,
-    workflowFails,
-    ghPosts,
-    local: join(clone, 'scripts/ci-local.sh'),
   }
 }
 const push = (sha: string) => ({ GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/heads/main', GITHUB_SHA: sha })
@@ -156,10 +129,6 @@ describe('ci-runner.sh plan: one commit, and which machine runs what', () => {
     expect(o.remote_parts).toBe('bridge-shard-1:delphi vitest:delphi bridge-shard-2:cyclops')
   })
 })
-
-// Titan's runner hung 4 h 23 m in a fetch that waited on a credential prompt. A fake git that, for a fetch or ls-remote, asks
-// (a terminal prompt or stdin) or never answers; everything else is the real git.
-const realGit = spawnSync('bash', ['-c', 'unset -f git; command -v git'], { encoding: 'utf8' }).stdout.trim()
 
 describe('ci-runner.sh run: the planned commit is the one tested, and nothing is guessed', () => {
   it('a dispatch tests the planned commit, not the branch name, which may have moved since plan', () => {

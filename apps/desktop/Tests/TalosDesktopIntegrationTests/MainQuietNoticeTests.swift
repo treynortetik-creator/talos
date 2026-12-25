@@ -21,14 +21,14 @@ struct MainQuietNoticeTests {
 
   private func why(_ r: Rig, _ keys: KeyLog) -> Comment { Comment(rawValue: "keys \(keys.keys); audit: \(r.audit)") }
 
-  @Test(arguments: [("renderer", "DIGIT:2"), ("renderer346", "DIGIT:2"), ("compact", "DIGIT:2")])
+  @Test(arguments: [("renderer346", "DIGIT:2"), ("compact", "DIGIT:2")])  // "renderer": QuietNoticeAnswerTests
   func theNoChangeRowIsPressedOnceAndNeverTheOtherOne(pane: String, key: String) throws {
     let (r, keys) = try make(pane)
     defer { r.teardown(); keys.remove() }
     r.start()
     #expect(r.wait(25) { keys.keys.contains(key) }, why(r, keys))
     // timing-ok: a negative window of several ticks
-    usleep(2_000_000)
+    usleep(1_200_000)
     #expect(keys.keys.filter { $0.hasPrefix("DIGIT") } == [key], why(r, keys))
     #expect(r.sup.status.paneDialog == nil, why(r, keys))
   }
@@ -40,7 +40,7 @@ struct MainQuietNoticeTests {
     r.start()
     #expect(r.wait(25) { r.sup.status.paneDialog != nil }, why(r, keys))
     // timing-ok: a negative window of several ticks
-    usleep(2_000_000)
+    usleep(1_200_000)
     #expect(keys.keys.isEmpty, why(r, keys))
     #expect(r.sup.status.paneDialog?.options == ["Apply", "Keep 1M", "Keep 400k"])
   }

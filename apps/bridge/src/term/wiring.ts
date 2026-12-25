@@ -240,23 +240,29 @@ export function createTermService(
           ? shellOpener({ sockPath: () => shellSockPath(home), clock: ctx.clock, log: ctx.log })
           : undefined))
   const shellOpened = o.shellOpened === undefined ? (deviceId: string) => noteShellOpened(ctx, deviceId) : o.shellOpened
-  return new TermService({
-    clock: ctx.clock,
-    log: ctx.log,
-    send: (frame) => ctx.transport.sendEphemeral(frame),
-    openSource,
-    audit: new TermAudit(ctx.store.db),
-    mainSdk: ctx.env.mainSdk === true,
-    sessionOf: (t) => sessionOfTarget(ctx, t),
-    ...(o.flip === null ? {} : { flip: o.flip ?? terminalFlip(ctx, home) }),
-    typeViewOpening: () => ctx.dialogs?.publishTabsWanted(), // the Mac stops pressing arrows there
-    deviceOk: (id) => ctx.devices.pinnedKey(id) !== undefined,
-    ...(openShell ? { openShell } : {}),
-    ...(openShell && shellOpened ? { shellOpened } : {}),
-    ...(writeKeys ? { writeKeys } : {}),
-    ...(noteTyping ? { noteTyping } : {}),
-    ...(clearTyping ? { clearTyping } : {}),
-    ...(o.idleS !== undefined ? { idleS: o.idleS } : {}),
-    ...(o.maxS !== undefined ? { maxS: o.maxS } : {}),
-  })
+  // an optional view: a record that cannot be read (the service closes what a stop left open) switches it off, not the bridge
+  try {
+    return new TermService({
+      clock: ctx.clock,
+      log: ctx.log,
+      send: (frame) => ctx.transport.sendEphemeral(frame),
+      openSource,
+      audit: new TermAudit(ctx.store.db),
+      mainSdk: ctx.env.mainSdk === true,
+      sessionOf: (t) => sessionOfTarget(ctx, t),
+      ...(o.flip === null ? {} : { flip: o.flip ?? terminalFlip(ctx, home) }),
+      typeViewOpening: () => ctx.dialogs?.publishTabsWanted(), // the Mac stops pressing arrows there
+      deviceOk: (id) => ctx.devices.pinnedKey(id) !== undefined,
+      ...(openShell ? { openShell } : {}),
+      ...(openShell && shellOpened ? { shellOpened } : {}),
+      ...(writeKeys ? { writeKeys } : {}),
+      ...(noteTyping ? { noteTyping } : {}),
+      ...(clearTyping ? { clearTyping } : {}),
+      ...(o.idleS !== undefined ? { idleS: o.idleS } : {}),
+      ...(o.maxS !== undefined ? { maxS: o.maxS } : {}),
+    })
+  } catch (e) {
+    ctx.log.warn('the remote terminal is off', { reason: (e as Error).message })
+    return undefined
+  }
 }

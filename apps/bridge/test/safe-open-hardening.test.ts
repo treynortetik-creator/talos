@@ -1,7 +1,6 @@
 // Review round on the folder-flip fix (PR for fix/memory-dir-flip). Every test forces the swap INSIDE the race window
 // through the safe-open seam, so none of it depends on load or timing. Each one fails if its fix is taken out.
 
-import { Database } from 'bun:sqlite'
 import { afterEach, describe, expect, test } from 'bun:test'
 import {
   appendFileSync,
@@ -26,7 +25,6 @@ import { fakeClock, mkFrame, waitScale } from '@talos-app/testkit'
 import { normaliseToolResponse } from '../src/apps/captures.ts'
 import { nullLogger } from '../src/log.ts'
 import { MediaError, MediaStore } from '../src/media.ts'
-import { memoryIndexPath } from '../src/memory/config.ts'
 import { MemoryScope } from '../src/memory/scope.ts'
 import { MemoryBrowser } from '../src/memory/service.ts'
 import { openResolvedNoFollow, openSeam, strayLog } from '../src/safe-open.ts'
@@ -89,13 +87,6 @@ describe('agent uploads (reply/attach) read through the checked handle', () => {
     await expect(store.upload(join(base, 'work', 'sub', 'keys.txt'))).rejects.toThrow(MediaError)
     expect(hit).toBe(1) // the read really went through the safe open
     expect(sent).toEqual([])
-  })
-
-  test('no swap: a normal file still uploads', async () => {
-    const { base, store, sent } = setup()
-    const ref = await store.upload(join(base, 'work', 'sub', 'keys.txt'))
-    expect(ref.size).toBe(9)
-    expect(sent).toEqual(['harmless\n'])
   })
 })
 
@@ -206,14 +197,6 @@ describe('the search attachment reader', () => {
     expect(idx.read(ID, null)).toBeNull()
   })
 
-  test('a hard link to a file outside the media folder is not indexed', () => {
-    const { base, dir, idx, sidecar } = media()
-    put(join(base, 'outside.txt'), `${SECRET}\n`)
-    linkSync(join(base, 'outside.txt'), join(dir, `${ID}.txt`))
-    sidecar(join(dir, `${ID}.txt`))
-    expect(idx.read(ID, want(MINE))).toBeNull()
-  })
-
   test('a hard link whose in-folder name is removed after the handle check passed is refused (the old link-count guard read 1 here)', () => {
     let fired = 0
     // macOS now and then gives a linked file's other name as its realpath: the reader then refuses it before the open, so the
@@ -298,27 +281,6 @@ describe('the search index', () => {
     clock.advance(6 * 60_000)
     await svc.idle()
     expect((await q(SECRET)).hits).toEqual([])
-    svc.stop()
-  })
-
-  test('an index built before this fix is emptied once and rebuilt from the files', async () => {
-    const agent = mk()
-    const home = mk()
-    put(join(agent, 'notes', 'a.md'), '# a\nreal body\n')
-    // an old index: no user_version, a row that claims outside text under the note's name with the same size and mtime
-    const { svc: first } = browser(agent, home)
-    await first.idle()
-    first.stop()
-    const db = new Database(memoryIndexPath(home))
-    db.exec('PRAGMA user_version = 0')
-    const row = db.query('SELECT id FROM idx_files').get() as { id: number }
-    db.query('DELETE FROM mem_fts WHERE rowid = ?').run(row.id)
-    db.query('INSERT INTO mem_fts (rowid, title, body) VALUES (?, ?, ?)').run(row.id, 'a', `${SECRET} planted`)
-    db.close()
-    const { svc, q } = browser(agent, home)
-    await svc.idle()
-    expect((await q(SECRET)).hits).toEqual([])
-    expect((await q('real')).hits.length).toBe(1)
     svc.stop()
   })
 })

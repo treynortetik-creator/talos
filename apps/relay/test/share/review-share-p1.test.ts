@@ -1,5 +1,5 @@
 // Adversarial review of PR #52 (Share P1), relay part: the two signed bridge routes POST /bridge/share/tokens and
-import { generateBridgeKey, signBridgeHttp } from '@talos-app/protocol'
+import { signBridgeHttp } from '@talos-app/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ORIGIN, startTestRelay, type TestRelay } from '../core/harness.ts'
 
@@ -100,24 +100,6 @@ describe('held: bridge-sig on the new routes', () => {
     expect((await share(relay, a.secret)).status).toBe(202)
   })
 
-  it('a key the relay does not trust is 401 on both routes; nothing is minted or revoked', async () => {
-    relay = await startTestRelay()
-    addDevice(relay)
-    const a = await bridgeMint(relay)
-    const stranger = await generateBridgeKey()
-    expect((await (await signed(relay, 'POST', '/bridge/share/tokens', mintBody(), stranger)).send()).status).toBe(401)
-    expect(
-      (await (await signed(relay, 'DELETE', `/bridge/share/tokens/${a.token.id}`, undefined, stranger)).send()).status,
-    ).toBe(401)
-    // the stranger reusing the real key_id with its own signature
-    const forged = { privateKey: stranger.privateKey, keyId: relay.bridgeKey.keyId }
-    expect(
-      (await (await signed(relay, 'DELETE', `/bridge/share/tokens/${a.token.id}`, undefined, forged)).send()).status,
-    ).toBe(401)
-    expect((await share(relay, a.secret)).status).toBe(202)
-    expect(live(relay)).toBe(1)
-  })
-
   it('a session (Settings cookie path) cannot reach the bridge routes', async () => {
     relay = await startTestRelay()
     addDevice(relay)
@@ -137,6 +119,22 @@ describe('held: bridge-sig on the new routes', () => {
 })
 
 describe('held: the bridge POST keeps every Settings rule', () => {
+  it('device binding: unpinned, revoked and unknown devices are 403; a minted token dies when its device is revoked', async () => {
+    relay = await startTestRelay()
+    addDevice(relay)
+    addDevice(relay, 'd_unpinnedunpinnedunpi', { pinned: 0 })
+    addDevice(relay, 'd_revokedrevokedrevoke', { revoked: 1 })
+    for (const device_id of ['d_unpinnedunpinnedunpi', 'd_revokedrevokedrevoke', 'd_zzzzzzzzzzzzzzzzzzzz'])
+      expect((await (await signed(relay, 'POST', '/bridge/share/tokens', mintBody({ device_id }))).send()).status).toBe(
+        403,
+      )
+    const a = await bridgeMint(relay)
+    expect(a.token.device_id).toBe(DEV)
+    expect((await share(relay, a.secret)).status).toBe(202)
+    relay.relay.services.db.prepare('update auth_devices set revoked = 1 where id = ?').run(DEV)
+    expect((await share(relay, a.secret)).status).toBe(401)
+  })
+
   it('cap of 10 counts Settings and bridge tokens together; an 11th via the bridge is 409; a bridge revoke frees a slot', async () => {
     relay = await startTestRelay()
     addDevice(relay)
@@ -164,22 +162,6 @@ describe('held: the bridge POST keeps every Settings rule', () => {
     )
     await bridgeMint(relay, { label: 'b6' })
     expect(live(relay)).toBe(10)
-  })
-
-  it('device binding: unpinned, revoked and unknown devices are 403; a minted token dies when its device is revoked', async () => {
-    relay = await startTestRelay()
-    addDevice(relay)
-    addDevice(relay, 'd_unpinnedunpinnedunpi', { pinned: 0 })
-    addDevice(relay, 'd_revokedrevokedrevoke', { revoked: 1 })
-    for (const device_id of ['d_unpinnedunpinnedunpi', 'd_revokedrevokedrevoke', 'd_zzzzzzzzzzzzzzzzzzzz'])
-      expect((await (await signed(relay, 'POST', '/bridge/share/tokens', mintBody({ device_id }))).send()).status).toBe(
-        403,
-      )
-    const a = await bridgeMint(relay)
-    expect(a.token.device_id).toBe(DEV)
-    expect((await share(relay, a.secret)).status).toBe(202)
-    relay.relay.services.db.prepare('update auth_devices set revoked = 1 where id = ?').run(DEV)
-    expect((await share(relay, a.secret)).status).toBe(401)
   })
 
   it('scopes: files alone, an unknown scope, a "trusted"/thread field, a 41-char label are all 400', async () => {

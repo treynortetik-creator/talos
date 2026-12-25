@@ -1,8 +1,9 @@
 // Main's SDK host limits and its end-reason type, kept beside main-sdk.ts (moved out to hold that file under the size cap).
 import type { MainStopReason } from '@talos-app/protocol'
-import { MAIN_ERROR_LINE, type UsageLimitHit } from '../router/stop-reason-words.ts'
+import { MAIN_ERROR_LINE, type UsageLimitHit, wakesFor } from '../router/stop-reason-words.ts'
 import type { SdkMessage } from '../sdk-thread/port.ts'
 import { retrySignal } from '../sdk-thread/request-watch.ts'
+import { keepMainReset } from '../wake-me/limit-reset.ts'
 import type { MainStateExtras } from './main-state.ts'
 
 /** How often the cut-turn marker is written again while a turn streams (well inside the five-minute continuation window). */ export const MARKER_REFRESH_MS = 60_000
@@ -33,10 +34,24 @@ const answersMain = (m: SdkMessage): boolean =>
 export class MainOwnWaits {
   private limit: { resets_at?: string } | undefined
   private signIn = false
+  private home: string | undefined // where the reset is kept for the bridge's wake (wake-me/limit-reset.ts)
+  private kept = false
 
+  /** A new child: nothing waits any more; a reset written down before stays until a turn runs again. */
+  begin(home: string): void {
+    this.home = home
+    this.kept = true
+    this.clear()
+  }
   /** Every message of the child, before `ended` for a result. */
   message(msg: SdkMessage): boolean {
     if (signInRefused(msg)) return this.setSignIn(true)
+    const stopped =
+      msg.type === 'result' && String((msg as { terminal_reason?: string }).terminal_reason).startsWith('aborted_')
+    if (this.kept && this.home && (stopped || answersMain(msg))) {
+      this.kept = false
+      keepMainReset(this.home, undefined)
+    }
     return answersMain(msg) && this.clear()
   }
   /** The turn's result: `line` is what the owner is told (mainResultLine), from the same `limit`. */
@@ -45,6 +60,8 @@ export class MainOwnWaits {
     const at = new Date((limit.hit?.resetsAt ?? Number.NaN) * 1000)
     const before = this.limit
     this.limit = Number.isFinite(at.getTime()) ? { resets_at: at.toISOString() } : {}
+    if (this.home) keepMainReset(this.home, wakesFor(at.getTime(), limit.nowMs) ? this.limit.resets_at : undefined)
+    this.kept = true
     return this.setSignIn(false) || !before || before.resets_at !== this.limit.resets_at
   }
   passed(nowMs: number): boolean {

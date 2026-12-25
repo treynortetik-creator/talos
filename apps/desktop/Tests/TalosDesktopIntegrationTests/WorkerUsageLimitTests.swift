@@ -51,7 +51,7 @@ struct WorkerUsageLimitTests {
     r.mgr.popupAnswer(thread: "trip", dialogId: "d_forged", action: .choose(2, label: "Switch to usage credits")) { clicked.set($0) }
     #expect(r.wait(5) { clicked.get() != nil })
     #expect(clicked.get() == .nothing(.notOffered))
-    Thread.sleep(forTimeInterval: 4)
+    Thread.sleep(forTimeInterval: 2)  // timing-ok: a negative window, nothing may come in it
     #expect(onScreen().isEmpty, "no Enter, no digit, no arrow, no Escape, no pointer text: \(keys.keys)")
     #expect(r.typedLines.isEmpty)
     #expect(kind() == "usage limit", "still waiting on the owner")
@@ -70,7 +70,7 @@ struct WorkerUsageLimitTests {
     FileManager.default.createFile(atPath: trigger, contents: Data())
     #expect(r.wait(15) { kind() == "usage limit" }, "\(String(describing: r.rawEntry()))")
     #expect(r.wait(5) { auditLines(audit).contains { $0.contains("usage_limit_seen thread=trip model=\"Fable\" line=held_hourly") } })
-    Thread.sleep(forTimeInterval: 3)
+    Thread.sleep(forTimeInterval: 2)  // timing-ok: a negative window, nothing may come in it
     #expect(log.all.count == 1, "one line an hour: \(log.all)")
     #expect(keys.keys.dropFirst(before).filter { !$0.hasPrefix("PRE:") }.isEmpty, "\(keys.keys)")
   }

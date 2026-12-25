@@ -8,7 +8,6 @@
   "files": {
     "includes": [
       "**",
-      "!third_party",
       "!kit",
       "!apps/chronos",
       "!apps/nyx",

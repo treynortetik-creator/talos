@@ -16,9 +16,8 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { runCli } from '../src/cli.ts'
 import { ACCOUNT_HOME_TEST, COMMANDS, runTalos } from '../src/talos.ts'
-import { type Harness, startHarness, writeKit } from './helpers.ts'
+import { type Harness, startHarness } from './helpers.ts'
 import { readyClaude } from './ready-claude.ts'
 
 let h: Harness | undefined
@@ -318,44 +317,6 @@ describe('talos update, rollback and restore', () => {
     expect(existsSync(marker)).toBe(false)
   })
 
-  test('with a terminal the kit verbs go to the kit updater, with every argument; update app and rollback app go to the app', async () => {
-    const marker = join(mkdtempSync(join(tmpdir(), 'talos-marker-')), 'ran')
-    const vendor = fakeKit(marker)
-    const env = { TALOS_KIT_HOME: vendor }
-    for (const argv of [
-      ['update', '--dry-run'],
-      ['rollback', '1.2.0'],
-      ['restore', 'memory/a b.md'],
-    ]) {
-      const { io } = cliIO()
-      let handed = false
-      const run = async () => {
-        handed = true
-        return 0
-      }
-      expect(await runTalos(argv, io, env, { run }), argv.join(' ')).toBe(0)
-      expect(readFileSync(marker, 'utf8').trim()).toBe(argv.join(' '))
-      expect(handed, 'the app handler was not used').toBe(false)
-      writeFileSync(marker, '')
-    }
-    const seen: string[][] = []
-    const run = async (a: string[]) => {
-      seen.push(a)
-      return 0
-    }
-    for (const argv of [
-      ['update', 'app', '--x'],
-      ['rollback', 'app', '--dry-run'],
-    ]) {
-      expect(await runTalos(argv, cliIO().io, env, { run })).toBe(0)
-    }
-    expect(seen).toEqual([
-      ['update', '--x'],
-      ['rollback', '--dry-run'],
-    ])
-    expect(readFileSync(marker, 'utf8')).toBe('') // the kit updater was not started for either
-  })
-
   test('the real front door as a program, in a terminal: dry run, update, restore, rollback against a real signed release', () => {
     const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'talos-k8b-')))
     madeDirs.push(tmp)
@@ -482,34 +443,6 @@ describe('talos update, rollback and restore', () => {
 })
 
 describe('talos doctor and status', () => {
-  test('doctor --json returns the same checks as talos-app doctor, as rows', async () => {
-    h = await startHarness({ startBridge: false })
-    const agent = writeKit(mkdtempSync(join(tmpdir(), 'talos-agent-')))
-    await runCli(['install-mcp', '--agent-dir', agent], cliIO().io, envOf(h))
-    const { claudeDir, deps } = hermetic()
-    const text = cliIO()
-    expect(await runCli(['doctor', '--agent-dir', agent, '--claude-dir', claudeDir], text.io, envOf(h), deps)).toBe(0)
-    const json = cliIO()
-    expect(
-      await runTalos(['doctor', '--json', '--agent-dir', agent, '--claude-dir', claudeDir], json.io, envOf(h), deps),
-    ).toBe(0)
-    const parsed = JSON.parse(json.out.join('\n')) as {
-      ok: boolean
-      rows: { level: string; name: string; detail: string }[]
-    }
-    expect(parsed.ok).toBe(true)
-    const rendered = parsed.rows.map((r) => `${r.level.padEnd(4)}  ${r.name}: ${r.detail}`)
-    // The text form is exactly these rows followed by the BRIDGE_PUBKEY help lines.
-    expect(text.out.slice(0, rendered.length)).toEqual(rendered)
-    expect(parsed.rows.some((r) => r.name === 'relay /healthz' && r.level === 'ok')).toBe(true)
-    // Neither the machine's process list nor its own ~/.claude is read: the row sees the empty ones it was given.
-    expect(parsed.rows.find((r) => r.name === 'other relaying channels')).toEqual({
-      level: 'ok',
-      name: 'other relaying channels',
-      detail: 'none found',
-    })
-  })
-
   test('doctor --json exits 1 and marks ok false when a check fails', async () => {
     h = await startHarness({ startBridge: false })
     const empty = mkdtempSync(join(tmpdir(), 'talos-agent-'))

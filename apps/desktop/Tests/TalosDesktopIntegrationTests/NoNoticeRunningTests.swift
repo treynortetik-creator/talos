@@ -29,11 +29,11 @@ extension Rig {
 struct NoNoticeRunningTests {
   // MARK: the three ways the Enter is sent
 
-  @Test(arguments: bothHosts)
-  func autoConfirmThenTheResumedConversationIsRunning(kind: HostKind) throws {
+  @Test(.enabled(if: Rig.hasTmux))
+  func autoConfirmThenTheResumedConversationIsRunning() throws {
     let keys = KeyLog()
     defer { keys.remove() }
-    let r = try Rig(kind, scenario: "dev-dialog-keys.sh", env: keyedEnv(keys))
+    let r = try Rig(.tmux, scenario: "dev-dialog-keys.sh", env: keyedEnv(keys))
     defer { r.teardown() }
     r.start()
     #expect(r.wait(30) { r.sup.tickNow(); return r.autoConfirms == 1 }, "audit: \(r.audit)")
@@ -51,11 +51,11 @@ struct NoNoticeRunningTests {
   /// The Mac's own Enter did nothing and the warning is still up: it is offered to the owner, and while that offer stands nothing
   /// stops Main, however long past the notice wait (the popup and the phone both say it is waiting for him). The stop that stays is
   /// for the warning still on screen after HIS key: then nobody is left to answer it.
-  @Test(arguments: bothHosts)
-  func anOfferedWarningIsNeverStoppedUntilTheOwnersOwnKeyAlsoFails(kind: HostKind) throws {
+  @Test(.enabled(if: Rig.hasTmux))
+  func anOfferedWarningIsNeverStoppedUntilTheOwnersOwnKeyAlsoFails() throws {
     let keys = KeyLog()
     defer { keys.remove() }
-    let r = try Rig(kind, scenario: "dev-dialog-keys.sh", env: keyedEnv(keys, resumed: false, sticky: true))
+    let r = try Rig(.tmux, scenario: "dev-dialog-keys.sh", env: keyedEnv(keys, resumed: false, sticky: true))
     defer { r.teardown() }
     r.start()
     #expect(r.wait(30) { r.sup.tickNow(); return r.autoConfirms == 1 }, "audit: \(r.audit)")
@@ -78,9 +78,9 @@ struct NoNoticeRunningTests {
   }
 
   /// ... and when his click does take, Main is running: the offer was worth keeping.
-  @Test(arguments: bothHosts)
-  func theOwnersClickOnAnOfferKeptPastTheNoticeWaitStartsMain(kind: HostKind) throws {
-    let r = try Rig(kind, scenario: "dev-dialog-twice.sh")
+  @Test(.enabled(if: Rig.hasTmux))
+  func theOwnersClickOnAnOfferKeptPastTheNoticeWaitStartsMain() throws {
+    let r = try Rig(.tmux, scenario: "dev-dialog-twice.sh")
     defer { r.teardown() }
     r.start()
     #expect(r.wait(30) { r.sup.tickNow(); return r.autoConfirms == 1 }, "audit: \(r.audit)")
@@ -93,5 +93,4 @@ struct NoNoticeRunningTests {
     #expect(r.wait(30) { r.sup.tickNow(); return isRunning(r.phase()) }, "\(r.phase()), audit: \(r.audit)")
     #expect(r.starts.count == 1 && r.autoConfirms == 1 && r.sup.status.needsYou == nil)
   }
-
 }

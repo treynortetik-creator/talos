@@ -1,7 +1,7 @@
 // scripts/verified-trailer.sh on its own, in a temp repo: what counts as a trailer, the three modes, and that observe never fails
 // whatever git does. (pre-push.test.ts drives it through the real hook and a real push.)
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -50,12 +50,9 @@ function repo() {
       input: input ?? `${git('rev-parse', 'HEAD')} ${base}\n`,
       encoding: 'utf8',
     })
-    const log = existsSync(env.TALOS_VERIFIED_LOG as string)
-      ? readFileSync(env.TALOS_VERIFIED_LOG as string, 'utf8')
-      : ''
-    return { code: r.status, err: r.stderr, log }
+    return { code: r.status, err: r.stderr }
   }
-  return { T, env, base, commit, run, git }
+  return { T, env, commit, run }
 }
 
 describe('verified-trailer.sh', () => {

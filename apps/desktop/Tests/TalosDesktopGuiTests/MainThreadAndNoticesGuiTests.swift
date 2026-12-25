@@ -84,8 +84,6 @@ struct MainThreadAndNoticesGuiTests {
     return Date().timeIntervalSince(t)
   }
 
-  // MARK: Find a running session
-
   // MARK: settings changes
 
   @Test func aSettingChangedBeforeSetupIsHeldAtOnceAndReachesTheImport() async throws {
@@ -187,9 +185,6 @@ struct MainThreadAndNoticesGuiTests {
     w.model.handleWorker(.started(thread: "t_sales", resume: true))
     #expect(w.model.threadNotice.isEmpty)
   }
-
-  // MARK: the Talos home
-
 }
 
 extension MainThreadAndNoticesGuiTests {

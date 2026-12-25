@@ -167,10 +167,6 @@ struct CompanionReplyBubbleGuiTests {
     #expect(t.flags.last == false)
   }
 
-  // MARK: the flag that makes the page's jump banner stand down
-
-  // MARK: hover follows the pointer
-
   // MARK: the page's banner, end to end through the app's own notify route
 
   private func notify(_ t: LiveFixture, body: String = "New reply in Daily plan", navigate: String = "/t/general") {

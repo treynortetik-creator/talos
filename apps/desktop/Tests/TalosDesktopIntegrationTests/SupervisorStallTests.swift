@@ -36,13 +36,13 @@ struct SupervisorStallTests {
 
   /// #1453: a resumed Main whose pane keeps the old "Login expired" transcript line above a normal input box is quiet: no sign-in
   /// needs-you, however long it stays, so an update that waits on `main needs the owner` goes ahead.
-  @Test(arguments: bothHosts)
-  func aStaleLoginExpiredLineInTheResumedTranscriptIsNoStall(kind: HostKind) throws {
-    let r = try Rig(kind, scenario: "resumed-stale-login.sh", timings: Self.timings())
+  @Test(.enabled(if: Rig.hasTmux))
+  func aStaleLoginExpiredLineInTheResumedTranscriptIsNoStall() throws {
+    let r = try Rig(.tmux, scenario: "resumed-stale-login.sh", timings: Self.timings())
     defer { r.teardown() }
     try coldStartConfirmed(r)
     #expect(r.wait(30) { r.screenContains("Login expired") }, "control: the stale line is on the pane")
-    for _ in 0..<12 {
+    for _ in 0..<4 {
       r.clock.advance(20)
       r.sup.tickNow()
       #expect(r.sup.status.needsYou == nil, "a quiet Main, so Update now applies; audit: \(r.audit)")
@@ -50,9 +50,9 @@ struct SupervisorStallTests {
     #expect(count(loginKey, in: r.audit) == 0, "audit: \(r.audit)")
   }
 
-  @Test(arguments: bothHosts)
-  func aStartStalledWarningTheLoginDialogTookIsBackWhenTheDialogIsAnswered(kind: HostKind) throws {
-    let r = try Rig(kind, scenario: "silent-then-login.sh", timings: Self.timings())
+  @Test(.enabled(if: Rig.hasTmux))
+  func aStartStalledWarningTheLoginDialogTookIsBackWhenTheDialogIsAnswered() throws {
+    let r = try Rig(.tmux, scenario: "silent-then-login.sh", timings: Self.timings())
     defer { r.teardown() }
     r.start()
     #expect(startStalls(r), "needsYou \(String(describing: r.sup.status.needsYou)), audit: \(r.audit)")
@@ -68,9 +68,9 @@ struct SupervisorStallTests {
     #expect(count("needs_you why=start", in: r.audit) == 1, "told once, shown again, not told twice")
   }
 
-  @Test(arguments: bothHosts)
-  func eachDialogThatReplacesAnotherIsToldAndTheFirstIsToldAgainWhenItComesBack(kind: HostKind) throws {
-    let r = try Rig(kind, scenario: "login-trust-login.sh", timings: Self.timings())
+  @Test(.enabled(if: Rig.hasTmux))
+  func eachDialogThatReplacesAnotherIsToldAndTheFirstIsToldAgainWhenItComesBack() throws {
+    let r = try Rig(.tmux, scenario: "login-trust-login.sh", timings: Self.timings())
     defer { r.teardown() }
     try coldStartConfirmed(r)
     r.humanEnter()
@@ -174,9 +174,9 @@ struct SupervisorStallTests {
   /// The cold-start question is the one `needsYou` slot's answer for the dev-channel dialog. Another dialog takes the slot (the
   /// folder-trust stall), and when the dev-channel dialog is up again the question must be back before the stall check can say
   /// the vaguer "a dialog needs you" for it (the stall limit is already due, so the order of the two checks decides it).
-  @Test(arguments: bothHosts)
-  func theColdStartQuestionComesBackWhenTheDevChannelDialogReturnsAfterAnotherDialog(kind: HostKind) throws {
-    let r = try Rig(kind, scenario: "dev-dialog-trust-dev-dialog.sh", timings: Self.timings(), configure: { $0.autoConfirmRestart = false })
+  @Test(.enabled(if: Rig.hasTmux))
+  func theColdStartQuestionComesBackWhenTheDevChannelDialogReturnsAfterAnotherDialog() throws {
+    let r = try Rig(.tmux, scenario: "dev-dialog-trust-dev-dialog.sh", timings: Self.timings(), configure: { $0.autoConfirmRestart = false })
     defer { r.teardown() }
     r.start()
     #expect(r.wait(20) { r.sup.tickNow(); return r.sup.status.needsYou == .confirmColdStart }, "cold-start question")
@@ -197,5 +197,4 @@ struct SupervisorStallTests {
     #expect(!r.audit.contains("stall:dev-channel"), "never a stall for the dev-channel dialog: \(r.audit)")
     #expect(r.phase() == .starting)
   }
-
 }

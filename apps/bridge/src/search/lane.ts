@@ -1,5 +1,4 @@
-// Not wired: no agent tool searches history today, so a lead's search is not held to its own thread by anything running.
-// This is the filter for a future search tool made on a worker's behalf: wrap its SearchService with it.
+// A thread session's search (tools/search-messages.ts) is held to its own thread by wrapping the SearchService with this.
 import type { SearchService } from '../v2-seams.ts'
 
 export function laneSearch(svc: SearchService, thread: string): SearchService {

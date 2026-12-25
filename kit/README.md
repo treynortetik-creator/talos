@@ -36,8 +36,7 @@ It interviews you and builds its own config.
 - Scheduling is done by Chronos, which lives in this repository (`apps/chronos`; nothing is cloned or fetched). The root
   `./install.sh` sets it up on every install (Mac and Linux), and the kit's own `kit/install.sh` does too.
   A Chronos you made yourself is never taken over without `--reinstall-chronos`. `--no-chronos` is a switch for the tests.
-- The config is a **hot file**: one-line triggers keyed `[R-nn]`, a ledger for the stories, a length lint, and
-  hooks that enforce what prose could not.
+- `CLAUDE.md` is yours. Talos's rules are two short files in `.claude/rules/`, and hooks enforce what prose could not.
 - MIT licensed. Read [the Security model](#security-model) before you connect it to anything.
 
 ## Quick start
@@ -144,7 +143,7 @@ search). Everything in the folder:
 | [`MORNING-BRIEF.md`](MORNING-BRIEF.md) | optional weekday brief (a Chronos job) that also keeps the wiki fed |
 | `hooks/session-start.py` | **the continuity layer, the most important file here** |
 | `hooks/pre-tool-guard.py` | refuses five shell moves that are never right here (any command that names a `.env` file, recursive deletes, sweeping git adds, force pushes, curl-into-shell), and any write into the Mac app's own folders |
-| `hooks/claim-gate.py`, `append-only-guard.py`, `timeline-guard.py`, `agent-log.py`, `channel-debt.py`, `hands-free.py`, `check-vault.py`, `statusline.py` | the enforcement layer: an evidence reminder for unsupported-looking claims, protect logs from truncation, record sub-agent runs, make "reply on the channel" a mechanism, a status line (see [Hooks](#hooks-and-what-they-enforce)) |
+| `hooks/append-only-guard.py`, `timeline-guard.py`, `agent-log.py`, `channel-debt.py`, `hands-free.py`, `check-vault.py`, `statusline.py` | the enforcement layer: protect logs from truncation, record sub-agent runs, make "reply on the channel" a mechanism, a status line (see [Hooks](#hooks-and-what-they-enforce)) |
 | `hooks/action-rules.py`, `hooks/action-rules.yaml` | a "never / ask first / allow" table read before commands, file writes and connector calls (not before reading or web pages); starter rules for deploys, publishing, force-pushes and sending as you |
 | `hooks/memory-reflex.py`, `scripts/wiki-gazetteer.py` | names in your message are looked up in your own wiki and the matching notes are pointed at before the agent answers |
 | `hooks/compaction-guard.py`, `hooks/bsd-sed-guard.py` | carry recent corrections across a compaction; stop the GNU `sed -i` that breaks on a Mac |
@@ -153,7 +152,7 @@ search). Everything in the folder:
 | [`setup/chatgpt-helper.md`](setup/chatgpt-helper.md) | **optional**: use your own ChatGPT plan through the Codex CLI as an extra agent, for images and second opinions; cost, limits and what not to send |
 | [`setup/dream-cycle.md`](setup/dream-cycle.md), [`setup/quiet-checkins.md`](setup/quiet-checkins.md) | the nightly consolidation job and the silent-unless-it-matters check-ins (both off until you enable them) |
 | `.claude/skills/talos-hands-free/`, `.claude/skills/talos-go-public/`, `scripts/go-public.sh` | audio replies with the full text while you cannot look; the gate before a repository goes public |
-| `templates/rules-ledger.md.tmpl`, `scripts/claude-md-lint.sh` | the reasons behind each config rule, and the ceiling that keeps the config short |
+| `templates/rules-ledger.md.tmpl`, `scripts/claude-md-lint.sh` | the reasons behind keyed `[R-nn]` rules, and a length check for `CLAUDE.md` |
 | `install.sh`, `uninstall.sh` | install the kit and Chronos; remove the jobs and Talos's own settings (Chronos, the program files and the search models stay unless you ask, see [`UNINSTALL.md`](UNINSTALL.md)) |
 | `jobs/`, `notify/` | ten Chronos job definitions (three Claude jobs with a restricted tool list, prompt and locked guard each; seven plain commands, which use none of your Claude plan) and Talos app / macOS delivery wrappers |
 | `templates/` | config and memory scaffolding, filled in during setup |
@@ -196,16 +195,14 @@ adds three things, so the CLI behaves like a personal agent:
 
 Loops 1 and 4 are what make it feel alive. Loop 5 is the one everybody skips and shouldn't.
 
-## The config is a hot file
+## The config is yours
 
-`CLAUDE.md` is the one file read at every session start, so it is written as **triggers**, not prose: each rule is
-one line that says when it fires (*"Before any date reference: run `date`. [R-05]"*) and carries a key. The story
-behind a rule lives in `memory/rules-ledger.md` under the same key. `bash scripts/claude-md-lint.sh` is the
-ceiling the agent cannot talk its way past: it fails when the file passes 3,000 words, when a red-marked rule has
-no key, or when a key has no ledger entry, and it lists expired rows of the Observations table. Corrections stay in
-`.learnings/` at strikes 1 and 2; at strike 3, with your yes, a rule becomes a trigger line plus a ledger entry plus
-a graduation-log row. (The design follows what a long-running reference agent learned the hard way: every rule it
-wrote as a paragraph recurred, and only trigger-, number- and script-shaped rules held.)
+`CLAUDE.md` is the owner's own: who the agent is, who they are and how they like answers. Talos puts no rules of its own
+there. Its rules are two short files that updates replace, `.claude/rules/talos-defaults.md` and
+`.claude/rules/talos-memory.md` (an agent whose `CLAUDE.md` still has the older memory rules does not get the second).
+`bash scripts/claude-md-lint.sh` fails when `CLAUDE.md` passes 3,000 words, when a red-marked rule has no `[R-nn]` key, or
+when a key has no entry in `memory/rules-ledger.md`, and it lists expired rows of an Observations table. Corrections stay in
+`.learnings/`; after the third time, the agent suggests a rule.
 
 ## Memory search (on by default for a new agent)
 
@@ -242,7 +239,7 @@ headless job (it sets `CHRONOS_RUN=1`; `TALOS_UNATTENDED=1` marks one by hand) a
 missing blocks the action and says why, and an `ask` becomes a deny because nobody is there to answer. The reminder
 hooks stay fail-open in both modes. The enforcement hooks keep their state outside the agent folder; the
 continuity hook keeps its reminder stamps in `memory/.last-*`. Every enforcement
-hook (`claim-gate`, `append-only-guard`, `timeline-guard`, `agent-log`, `channel-debt`, `hands-free`, `check-vault`,
+hook (`append-only-guard`, `timeline-guard`, `agent-log`, `channel-debt`, `hands-free`, `check-vault`,
 `action-rules`, `memory-reflex`, `compaction-guard`, `bsd-sed-guard`) also has a kill
 switch (`TALOS_<HOOK>_OFF=1`, a `<hook>.off` file in `~/.local/state/talos/<folder>-<hash>/`, or the Chronos Control
 Room); the continuity hook, the pre-tool guard and the status line are turned off by removing their entry from
@@ -254,7 +251,6 @@ Room); the continuity hook, the pre-tool guard and the status line are turned of
 | `pre-tool-guard.py` | PreToolUse (Bash, file writes) | refuses five dangerous shell moves, `pip` into Talos's own Python, and any write into the Mac app's own folders |
 | `append-only-guard.py` | PreToolUse (Write) | asks before a whole-file write shrinks a daily log, `wiki/_changelog.md`, `memory/decisions-ledger.md` or `memory/agent-log.md` below 90% (files of 500 bytes or more) |
 | `timeline-guard.py` | PreToolUse (Write, Edit, MultiEdit) | refuses a write that puts a malformed entry below a wiki note's `<!-- TIMELINE:APPEND-ONLY -->` separator (a wrapped entry, a Related or open-question bullet, prose, a bad author or confidence, an out-of-order date), quoting the line and the one-line format; judges only the new lines, uses the lint's own rules |
-| `claim-gate.py` | Stop, UserPromptSubmit | an **evidence-hygiene reminder, not a truth checker**: it notices an absolute-sounding claim ("there is no X", "it is broken") that names nothing a reader could check, and reminds the agent on the *next* turn to prove it or soften it. It never looks at whether the claim is true, and a claim that cites a path passes whether or not the path is real (a Stop hook cannot unsay what is on screen, so it never blocks) |
 | `agent-log.py` | SubagentStop | writes `memory/agent-log.md`, listing an artifact only if the file exists |
 | `mod-fallback.py` | Stop, PreModelSwitch | only with the Talos app: hands the Talos mod what Claude Code may not (a Team or Enterprise organization's security plugin passes the mod's own Stop and PreModelSwitch hooks by). Stop: the turn's background tasks, for the app's agents panel. PreModelSwitch: allows the app's own `/model` once, on the mod's one-shot ticket; any other switch gets no decision |
 | `channel-debt.py` | SessionStart, UserPromptSubmit, PostToolUse, Stop | if you use the Talos app or iMessage: a reply owed on the channel blocks the turn from ending once, then lets it go |
@@ -276,7 +272,7 @@ symlink to one of them and a `.claude-plugin/marketplace.json` whose one plugin 
 `.claude/settings.json` names that folder as a local marketplace (`extraKnownMarketplaces`) and enables `talos@talos-local`, so a bare
 `claude` in the folder loads the plugin's skills and agents. The hooks, the guards above all, are NOT registered by the plugin: they stay in
 `.claude/settings.json`, where an update can replace, add or remove entries (yours and ones you edited are kept), and reach the code through the `hooks/` link. Claude Code loads such a plugin in place, so swapping `current` moves every agent at the next
-session start. What cannot move stays a copied file: `CLAUDE.md`, `permissions` and `statusLine` in settings, `.claude/rules/talos-defaults.md`,
+session start. What cannot move stays a copied file: `CLAUDE.md`, `permissions` and `statusLine` in settings, `.claude/rules/talos-defaults.md` and `talos-memory.md`,
 `memory/`, `wiki/`, `.learnings/`. In the agent folder `hooks/` and `scripts/` are links into `current/talos-kit/` (so every path
 in your `CLAUDE.md` still works); your own hooks go in `custom/hooks/`.
 
@@ -314,7 +310,7 @@ accident or carelessly. Someone who does it on purpose can switch the warning of
 - `talos update --dry-run` shows the new version, its release notes, the pending migrations and the hook changes, and changes nothing.
   `talos update` does it: it fetches `latest.json` and the signed bundle from the update source (`--source`, `TALOS_UPDATE_SOURCE`, or
   `update_source` in the installed release's `release.json`), checks the signature, unpacks it next to the others, self-tests it, swaps
-  `current`, copies the Talos files that live inside your folder (`.claude/rules/talos-defaults.md`, `wiki/README.md`,
+  `current`, copies the Talos files that live inside your folder (`.claude/rules/talos-defaults.md`, `talos-memory.md` unless your `CLAUDE.md` has the older memory rules, `wiki/README.md`,
   `wiki/_privacy-and-sharing.md`, `wiki/examples/`; one you had edited is kept as `<file>.bak-update-<version>`), makes the hook list in
   `.claude/settings.json` match the new release (entries you added or edited are kept and reported), runs the pending migrations, checks
   that the agent folder loads the new release, and asks the Mac app to restart the agent. If the check fails, or anything fails after the swap,
@@ -742,7 +738,7 @@ those in `~/.config/chronos/config.json` if you want. Pause everything instantly
 The notes are files on your machine: yours, greppable, deletable. The agent reading them is Claude, so whatever
 it reads is processed by Anthropic's API under whatever agreement you or your organisation has with them.
 Talos does not change that and does not make a regulated workflow compliant. The setup interview makes the
-agent write your own never-do list and guardrails; a strong instruction is not a technical block, and the block
+agent write down what you tell it not to do; a strong instruction is not a technical block, and the block
 is you not pasting the data in.
 
 ### Known limitations
@@ -786,7 +782,7 @@ bash scripts/self-test.sh        # the whole suite: about 65 checks, 6-8 minutes
 bash scripts/test-jobs.sh        # job templates, the restricted tool lists, register/enable/access/allow/harden, the snapshot script, against a fake Chronos config
 bash scripts/test-install.sh     # install.sh / uninstall.sh in a fake HOME, with a launchctl tripwire
 bash scripts/test-pre-tool-guard.sh
-bash scripts/test-hooks.sh       # claim gate, append-only guard, agent log, statusline, channel debt, check-vault, hands-free, timeline guard, symlink containment, fail-open vs fail-closed
+bash scripts/test-hooks.sh       # append-only guard, agent log, statusline, channel debt, check-vault, hands-free, timeline guard, symlink containment, fail-open vs fail-closed
 bash scripts/test-timeline-guard.sh   # the timeline guard alone (test-hooks.sh runs it too)
 bash scripts/test-mem-index.sh    # the memory indexer: re-embed only changed chunks, --rescan, chunker-version rescan, old-index upgrade, link-only sections, timeline split (no venv, no model)
 bash scripts/test-recall.sh      # memory search without a venv: lexical arm, banners, exclusions

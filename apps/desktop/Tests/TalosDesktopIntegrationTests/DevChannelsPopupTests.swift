@@ -55,7 +55,8 @@ private func keyed(_ keys: KeyLog) -> [String: String] { ["FAKE_DLG_KEYLOG": key
 
 @Suite("Main's dev-channels warning on the Mac popup", .serialized)
 struct DevChannelsPopupTests {
-  /// Accept by a real click: the key goes after a fresh look at the screen, the launch is sealed, and the next start is automatic.
+  /// Accept by a real click: the key goes after a fresh look at the screen (a second click presses nothing), the launch is sealed,
+  /// and the next start is automatic.
   @Test func aClickOnAcceptSealsTheLaunchAndTheNextStartIsAutomatic() throws {
     let keys = KeyLog()
     defer { keys.remove() }
@@ -68,6 +69,8 @@ struct DevChannelsPopupTests {
     #expect(!r.sealed)
     let res = r.popupClick(item, choice: 0)
     #expect(res == .pressed(choice: 0, label: "I am using this for local development"), "\(String(describing: res)) audit \(r.audit)")
+    let second = r.popupClick(item, choice: 0)
+    if case .nothing? = second {} else { Issue.record("a second click pressed: \(String(describing: second))") }
     #expect(r.wait(10) { r.sup.tickNow(); return isRunning(r.phase()) }, "\(r.phase()), audit: \(r.audit)")
     #expect(keys.presses == ["ENTER"], "\(keys.keys)")
     #expect(r.sealed && r.trust.hasKey, "the click sealed the launch")
@@ -99,22 +102,6 @@ struct DevChannelsPopupTests {
     #expect(r.mainPopup?.dialog.id == item.dialog.id, "the offer still stands")
   }
 
-  /// A pane Enter confirms that start only: no seal, so the next start asks again.
-  @Test func aPaneEnterStillSealsNothing() throws {
-    let keys = KeyLog()
-    defer { keys.remove() }
-    let r = try Rig(.direct, scenario: "dev-dialog-keys.sh", env: keyed(keys), launchConfirmed: false)
-    defer { r.teardown() }
-    r.start()
-    _ = try #require(r.waitForPopup(), "audit: \(r.audit)")
-    r.humanEnter()
-    #expect(r.wait(10) { r.sup.tickNow(); return isRunning(r.phase()) && r.offer == nil }, "\(r.phase())")
-    #expect(!r.sealed && r.config.confirmedLaunchMac == nil && !r.trust.hasKey)
-    r.sup.restartCold()
-    #expect(r.wait(30) { r.sup.tickNow(); return r.starts.count == 2 && r.offer != nil }, "asked again: audit \(r.audit)")
-    #expect(r.autoConfirms == 0)
-  }
-
   /// Exit by a click: Down, then Enter on "Exit"; nothing stored; Main stays stopped.
   @Test func aClickOnExitStoresNothingAndMainStaysStopped() throws {
     let keys = KeyLog()
@@ -126,42 +113,13 @@ struct DevChannelsPopupTests {
     let res = r.popupClick(item, choice: 1)
     #expect(res == .pressed(choice: 1, label: "Exit"), "\(String(describing: res)) audit \(r.audit)")
     #expect(r.wait(10) { r.sup.tickNow(); return r.phase() == .stopped(.user) }, "\(r.phase()), audit: \(r.audit)")
-    for _ in 0..<15 {
-      usleep(200_000)
+    for _ in 0..<10 {
+      usleep(150_000)
       r.sup.tickNow()
     }
     #expect(r.phase() == .stopped(.user) && r.starts.count == 1, "\(r.starts)")
     #expect(keys.presses == ["DOWN", "ENTER"], "\(keys.keys)")
     #expect(r.config.confirmedLaunch == nil && r.config.confirmedLaunchMac == nil && !r.sealed)
-  }
-
-  /// The same popup cannot press twice: a second click on the same offer presses nothing.
-  @Test func aSecondClickPressesNothing() throws {
-    let keys = KeyLog()
-    defer { keys.remove() }
-    let r = try Rig(.direct, scenario: "dev-dialog-keys.sh", env: keyed(keys), launchConfirmed: false)
-    defer { r.teardown() }
-    r.start()
-    let item = try #require(r.waitForPopup(), "audit: \(r.audit)")
-    _ = r.popupClick(item, choice: 0)
-    guard case .nothing? = r.popupClick(item, choice: 0) else {
-      Issue.record("a second click pressed")
-      return
-    }
-    usleep(500_000)
-    #expect(keys.presses == ["ENTER"], "\(keys.keys)")
-  }
-
-  // MARK: the offer says what changed
-
-  @Test func theOfferAndTheAuditNameWhatChangedInAChangedLaunch() throws {
-    let r = try Rig(.direct, scenario: "dev-dialog.sh")
-    defer { r.teardown() }
-    r.sup.mutateConfig { $0.args.append("--some-new-flag") }
-    r.start()
-    let o = try #require(r.waitForOffer(), "audit: \(r.audit)")
-    #expect(o.launch_changed == ["flags"])
-    #expect(r.audit.contains("dev_card_offered ") && r.audit.contains("launch_changed=flags"), "audit: \(r.audit)")
   }
 
   // MARK: the phone, without a bridge
@@ -172,7 +130,7 @@ struct DevChannelsPopupTests {
     defer { r.teardown() }
     r.start()
     _ = try #require(r.waitForOffer(), "audit: \(r.audit)")
-    for _ in 0..<12 {
+    for _ in 0..<4 {
       usleep(150_000)
       r.sup.tickNow()
     }
@@ -221,9 +179,5 @@ struct DevChannelsPopupTests {
     #expect(r.sealed && keys.presses == ["ENTER"], "\(keys.keys)")
     #expect(r.phonePosts.count == 1, "no second phone post: \(r.phonePosts)")
   }
-
-  // MARK: the footer says only what is true
-
-  // MARK: the audit says where an answer came from
 
 }

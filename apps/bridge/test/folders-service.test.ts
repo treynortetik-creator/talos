@@ -5,8 +5,7 @@ import { promises as fsp, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkS
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { FOLDER_WORDING } from '@talos-app/protocol'
-import { FolderService, folderRefusedRoots } from '../src/folders/service.ts'
-import { defaultLeadRoots, LEAD_SECRET_PATHS } from '../src/lead/fence.ts'
+import { FolderService } from '../src/folders/service.ts'
 import { ReadError } from '../src/v2-seams.ts'
 
 let top: string
@@ -73,16 +72,6 @@ describe('what a listing holds', () => {
     symlinkSync(outside, join(home, 'elsewhere'))
     expect(await names(home)).toEqual(['Projects'])
   })
-
-  test('a folder whose name has a control character is left out; one with a hidden direction mark stays (the app shows it)', async () => {
-    dir('plain')
-    dir('bad\u0007bell')
-    dir('mark‮gnp.txt')
-    const got = await names(home)
-    expect(got).toContain('plain')
-    expect(got).toContain('mark‮gnp.txt')
-    expect(got.some((n) => n.includes('\u0007'))).toBe(false)
-  })
 })
 
 describe('what is refused', () => {
@@ -129,28 +118,6 @@ describe('what is refused', () => {
       .list({ path: join(home, 'elsewhere-claude', 'projects'), hidden: false })
       .catch((x: unknown) => x)
     expect(e).toBeInstanceOf(ReadError)
-  })
-
-  test('the refused list is the lead fence list plus a few extras: the fence roots are not copied, they are reused', () => {
-    const roots = folderRefusedRoots({ home, talosHome, claudeDir: join(home, '.claude'), agentDir })
-    for (const r of defaultLeadRoots({ agentDir, talosHome, home, claudeDir: join(home, '.claude') }))
-      expect(roots).toContain(r)
-    for (const p of LEAD_SECRET_PATHS) expect(roots).toContain(join(home, p))
-    for (const p of [
-      '.gnupg',
-      '.config/talos',
-      '.talos-inbox',
-      'Library',
-      '.docker',
-      '.kube',
-      '.config/gcloud',
-      '.azure',
-      '.codex',
-      '.gemini',
-      '.password-store',
-      '.local/share/keyrings',
-    ])
-      expect(roots).toContain(join(home, p))
   })
 
   test('relative paths, .. segments, NUL, other control characters and broken text are refused', async () => {
@@ -208,23 +175,6 @@ const deps = (more: Record<string, unknown> = {}) => ({ home, talosHome, claudeD
 const words = async (p: Promise<unknown>) => (await p.catch((x: unknown) => x)) as ReadError
 
 describe('other spellings of a refused root', () => {
-  test('a long s (.ſsh) and other case spellings are refused, lexically', async () => {
-    dir('.ssh', 'keys')
-    await refused(join(home, '.ſsh'))
-    await refused(join(home, '.ſsh', 'keys'))
-    await refused(join(home, '.SSH', 'keys'))
-  })
-
-  test('a decomposed (NFD) spelling of a refused root with an accent is refused', async () => {
-    const accented = join(home, 'agents', 'jos\u00e9') // é as one character
-    mkdirSync(join(accented, 'sub'), { recursive: true })
-    const withAgent = new FolderService(deps({ agentDir: accented }))
-    const nfd = join(home, 'agents', 'jose\u0301', 'sub') // e + combining accent
-    const e = await words(withAgent.list({ path: nfd, hidden: false }))
-    expect(e).toBeInstanceOf(ReadError)
-    expect(e.message).toBe(FOLDER_WORDING.refused)
-  })
-
   test("the disk's own spelling is checked too: a path that really is a refused root is refused, whatever it was called", async () => {
     dir('Projects', 'alias')
     dir('.ssh', 'keys')

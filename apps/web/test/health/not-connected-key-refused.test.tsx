@@ -1,6 +1,6 @@
 // The "Not connected yet" card cannot know a Mac "never" connected: a Mac whose key the server refuses never finishes its hello
 // either, and a server that lost its state forgets a sleeping Mac. So the card says "not connected", and while the health
-// snapshot reports a refused key it shows the key message instead of "Start my agent", which could not fix that.
+// snapshot reports a refused key it shows the key message instead of "Start Talos", which could not fix that.
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -51,7 +51,7 @@ const text = () => document.body.textContent ?? ''
 const never = (extra = {}) => ({ online: false, last_seen: null, down_since: null, ...extra })
 
 describe('NotConnectedYet', () => {
-  it('a refused key: the key message, not Start my agent', async () => {
+  it('a refused key: the key message, not Start Talos', async () => {
     show(statusOf({ bridge: never({ auth_refused_at: new Date().toISOString() }) }), { features: ['host/mac'] })
     await waitFor(() => expect(text()).toMatch(/server doesn't recognize it/))
     const details = screen.getByText('Details').closest('details')
@@ -60,12 +60,12 @@ describe('NotConnectedYet', () => {
     // the owner's own step: never an instruction to forward to someone who is not at this Mac
     expect(details?.textContent).toContain('An Advanced step: on your Mac')
     expect(text()).not.toContain('Send this to whoever runs your server')
-    expect(text()).not.toContain('Start my agent')
+    expect(text()).not.toContain('Start Talos')
     expect(text()).not.toMatch(/never connected/)
   })
   it('no refusal on file: the not-connected step', async () => {
     show(statusOf({ bridge: never() }), { features: ['host/mac'] })
-    await waitFor(() => expect(text()).toContain('Start my agent'))
+    await waitFor(() => expect(text()).toContain('Start Talos'))
     expect(text()).not.toMatch(/never connected/)
     expect(text()).toContain('has not connected to your server')
   })

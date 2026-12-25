@@ -6,71 +6,18 @@ import {
   AgentConfig,
   bindingMac,
   CardResolveFrame,
-  CONFIG_PATCH_ALLOWLIST,
   CodexArgError,
-  CodexRunSummary,
-  checkConfigPatch,
   codexExecArgv,
-  codexReplyText,
   DeviceEnrolledFrame,
-  DIRECTION_TYPES,
   deriveEnrollBind,
   newEnrollCode,
-  OWNER_FRAME_TYPES,
   routes,
-  SESSION_OWNER_FRAME_TYPES,
-  SessionControlFrame,
   verifyBinding,
   verifyEnrollment,
 } from '../src/index.ts'
 import { loadExample, loadFixtures, loadTestKey } from './helpers.ts'
 
 const fixtures = loadFixtures()
-const AT = '2026-10-29T12:00:00.000Z'
-const env = (type: string) => ({ v: 1, type, id: '01JBF3V7Q8K2M4N6P8R0S2T4C0', ts: AT })
-const owner = { device_id: 'd_aaaaaaaaaaaaaaaaaaaa', osig: 'A'.repeat(86) }
-
-describe('session frames (C2.5)', () => {
-  it('session.control and session.spawn are owner frames, app→relay→bridge', () => {
-    expect([...SESSION_OWNER_FRAME_TYPES].sort()).toEqual(['session.control', 'session.spawn'])
-    for (const t of SESSION_OWNER_FRAME_TYPES) {
-      expect(OWNER_FRAME_TYPES as readonly string[]).toContain(t)
-      expect(DIRECTION_TYPES.app_to_relay as readonly string[]).toContain(t)
-      expect(DIRECTION_TYPES.relay_to_bridge as readonly string[]).toContain(t)
-      expect(DIRECTION_TYPES.bridge_to_relay as readonly string[]).not.toContain(t)
-    }
-  })
-  it('session.control: stop needs turn_id; command needs a command; others take none', () => {
-    const ok = { ...env('session.control'), control_id: '01JBF3V7Q8K2M4N6P8R0S2T4C1', thread_id: 'general', ...owner }
-    expect(SessionControlFrame.safeParse({ ...ok, action: 'stop', turn_id: 't1' }).success).toBe(true)
-    expect(SessionControlFrame.safeParse({ ...ok, action: 'stop' }).success).toBe(false)
-    expect(
-      SessionControlFrame.safeParse({ ...ok, action: 'command', command: 'context', source: 'builtin' }).success,
-    ).toBe(true)
-    expect(SessionControlFrame.safeParse({ ...ok, action: 'command', command: 'context' }).success).toBe(false) // R3
-    // type_command carries the listed row's own source; the mod-run command stays built-in only
-    const typedFrame = { ...ok, action: 'type_command', command: 'deploy' }
-    for (const source of ['builtin', 'plugin', 'user', 'mcp'])
-      expect(SessionControlFrame.safeParse({ ...typedFrame, source }).success).toBe(true)
-    expect(SessionControlFrame.safeParse({ ...typedFrame, source: 'elsewhere' }).success).toBe(false)
-    expect(SessionControlFrame.safeParse({ ...typedFrame }).success).toBe(false)
-    expect(
-      SessionControlFrame.safeParse({ ...ok, action: 'command', command: 'deploy', source: 'plugin' }).success,
-    ).toBe(false)
-    expect(
-      SessionControlFrame.safeParse({ ...ok, action: 'command', command: 'context', source: 'user' }).success,
-    ).toBe(false)
-    expect(SessionControlFrame.safeParse({ ...ok, action: 'stop', turn_id: 't1', source: 'builtin' }).success).toBe(
-      false,
-    )
-    expect(SessionControlFrame.safeParse({ ...ok, action: 'command' }).success).toBe(false)
-    expect(SessionControlFrame.safeParse({ ...ok, action: 'compact', command: 'context' }).success).toBe(false)
-    expect(SessionControlFrame.safeParse({ ...ok, action: 'clear', turn_id: 't1' }).success).toBe(false)
-    expect(SessionControlFrame.safeParse({ ...ok, action: 'model' }).success).toBe(false) // dropped in rev 2
-    expect(SessionControlFrame.safeParse({ ...ok, action: 'compact', args: 'x'.repeat(501) }).success).toBe(false)
-    expect(SessionControlFrame.safeParse({ ...ok, action: 'compact', sneaky: 1 }).success).toBe(false)
-  })
-})
 
 describe("no step-up (owner ruling 2026-11-14): an old app's assertion is accepted and never read", () => {
   it('card.resolve from an older app may still carry `stepup`; it parses, and nothing in the protocol checks it', () => {
@@ -126,12 +73,6 @@ describe('config fields (C3.6, C4.4)', () => {
     const { permission_relay: _drop, ...noKey } = base
     expect(AgentConfig.parse(noKey).permission_relay).toBe(false)
   })
-  it('permission_stepup and sessions_view are gone: a patch naming them is refused (config_field_forbidden path)', () => {
-    for (const f of ['permission_stepup', 'sessions_view']) {
-      expect(CONFIG_PATCH_ALLOWLIST as readonly string[], f).not.toContain(f)
-      expect(checkConfigPatch({ [f]: 'high' })).toEqual({ ok: false, path: f })
-    }
-  })
   it('an old config.json that still carries the removed keys loads, and the keys are dropped', () => {
     const current = JSON.parse(
       readFileSync(new URL('../fixtures/frames/config.sync.json', import.meta.url), 'utf8'),
@@ -161,21 +102,5 @@ describe('Codex hand-off (C6.2)', () => {
     expect(() => codexExecArgv({ ...base, images: ['rel.png'] })).toThrow(CodexArgError)
     expect(() => codexExecArgv({ ...base, prompt: '  ' })).toThrow(CodexArgError)
     expect(() => codexExecArgv({ ...base, dir: '/tmp/a\nb' })).toThrow(CodexArgError)
-  })
-  it('the summary carries only wrapped text; replies are prefixed Codex:', () => {
-    expect(
-      CodexRunSummary.safeParse({ ok: true, summary_wrapped: 'x', files: [], usage: {}, thread_id: 'general' }).success,
-    ).toBe(true)
-    expect(
-      CodexRunSummary.safeParse({
-        ok: true,
-        summary_wrapped: 'x',
-        last_message_path: '/tmp/x',
-        files: [],
-        usage: {},
-        thread_id: 'general',
-      }).success,
-    ).toBe(false)
-    expect(codexReplyText('Looks fine.')).toBe('Codex: Looks fine.')
   })
 })

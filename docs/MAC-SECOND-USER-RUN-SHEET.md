@@ -60,7 +60,7 @@ the best reading, and step G lists how to find out.
    `BRIDGE_PUBKEY` empty for now. **One relay per person:** a relay has exactly one owner and one bridge
    (`docs/SECURITY.md`, `docs/SCHEDULES.md`). Pairing her phone or Mac with the owner's relay would make them devices of
    the owner's account, with the owner's threads and agent. Never do that. This is the same as the Windows user, who has a
-   relay of her own (`docs/WINDOWS-PLAN.md`).
+   relay of her own.
 3. Send her the relay address (`https://<her relay>`), and nothing else from Railway.
 4. **Optional: her bug reports to you.** Off unless you do this; nothing she sends leaves her relay otherwise. When she taps
    Report a bug, her relay keeps the report and, with these set, sends it (her words, the marked-up screenshot, versions,
@@ -164,7 +164,7 @@ the setup checklist; TESTED: `TmuxLookupTests`). The `~/.zprofile` line is for T
 9. **[HER] Do it.** In Terminal, typed by her: `./install.sh --agent-dir <her folder> --apply`, then `y` at the question.
    - First it checks everything it can without writing: the folder's place, links, upgrade.sh's dry run, that
      `settings.json` and `.mcp.json` are valid JSON and the merge would go through. A problem there stops it with nothing
-     changed (TESTED: a broken `settings.json`, `scripts/root-install-v1-review.test.ts`).
+     changed (TESTED: a broken `settings.json`, `scripts/root-install-v1.test.ts`).
    - Then upgrade.sh (a full backup next to the folder, `<folder>-backup-<time>`, and a check that no protected file moved),
      then the gate: the kit's self-test in the upgraded folder, a few minutes. The installer runs it itself (upgrade.sh gets
      `--no-gate` and prints a red "GATE NOT RUN" line that refers to that) and records a pass. A failed gate stops the carry
@@ -181,11 +181,11 @@ the setup checklist; TESTED: `TmuxLookupTests`). The `~/.zprofile` line is for T
    - While it runs, the folder holds a file `.talos-carry`, written before the first change and removed after the last. If
      the run stops after upgrade.sh, running the same command again finishes it (the merge and adopt, no second upgrade).
      A folder without that file is never treated as half carried, whatever its hooks look like (TESTED:
-     `scripts/root-install-v1-review.test.ts`, R2-2).
+     `scripts/root-install-v1.test.ts`, R2-2).
    - Expect at the end: `== Carried onto this kit`, the list of what was done, and the next command.
    - Undo: the `Undo all of it:` line at the end (upgrade.sh's `--rollback`). Keep it. `.mcp.json` and
      `.claude/settings.json` are in that backup and its receipt before they are written, so the rollback puts them back
-     too (TESTED: `scripts/root-install-v1-review.test.ts`, R1-6).
+     too (TESTED: `scripts/root-install-v1.test.ts`, R1-6).
    - TESTED end to end on a copy of the kit 1.x layout (`scripts/v1-agent-fixture.sh`): the gate passed ("ALL 63 CHECKS
      PASSED"), the pre-tool guard hook was added and registered, her permission rule kept, and `CLAUDE.md`, `memory/`,
      `wiki/`, `.learnings/LEARNINGS.md` and `.env` were byte-for-byte the same (`cmp`) afterwards. DRY RUN: about 5 to 6

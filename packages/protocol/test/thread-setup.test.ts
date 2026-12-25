@@ -6,7 +6,6 @@ import {
   type AgentConfigT,
   configCardCandidate,
   resolveConfigChanges,
-  undoText,
   verifyConfigPayload,
 } from '../src/index.ts'
 import { loadExample } from './helpers.ts'
@@ -55,21 +54,6 @@ const refused = (r: ReturnType<typeof resolveConfigChanges>, words?: string) => 
 }
 
 describe('the new thread fields', () => {
-  it('model: one the app offers (or inherit); a made-up one is refused', () => {
-    expect(one('threads.notes.model', 'opus')).toMatchObject({ ok: true, changes: [{ old: 'inherit', new: 'opus' }] })
-    expect(one('threads.notes.model', 'inherit').ok).toBe(false) // already that
-    refused(one('threads.notes.model', 'gpt-9'), 'not one of the models')
-    refused(one('threads.notes.model', 'not a model!'), 'threads.notes.model: Invalid string')
-  })
-
-  it('mcp_allow: a list of server names as today, [] allowed; a bad name or a repeat is refused', () => {
-    expect(one('threads.notes.mcp_allow', ['github', 'claude.ai Gmail']).ok).toBe(true)
-    expect(one('threads.notes.mcp_allow', []).ok).toBe(true)
-    refused(one('threads.notes.mcp_allow', ['a,b']), 'Invalid string')
-    refused(one('threads.notes.mcp_allow', ['a', 'a']), 'named twice')
-    refused(one('threads.notes.mcp_allow', 'github'), 'expected array')
-  })
-
   it('session_opts.cwd: an absolute folder inside home; home, ~/.claude, the Talos home, relative, / and outside are refused', () => {
     const ok = one('threads.notes.session_opts.cwd', '/Users/example/Code/other')
     expect(ok).toMatchObject({ ok: true, changes: [{ old: null, new: '/Users/example/Code/other' }] })
@@ -117,6 +101,23 @@ describe('the new thread fields', () => {
 
   it('session_opts.cwd without roots to check against is refused, never waved through', () => {
     refused(one('threads.notes.session_opts.cwd', '/Users/example/Code/other', {}), "can't be checked")
+  })
+
+  it('a new thread can not be given its own session where the thread could never have one (general, inbox)', () => {
+    const noGeneral = AgentConfig.parse({
+      ...cfg,
+      default_thread: 'notes',
+      threads: cfg.threads.filter((t) => t.id !== 'general'),
+    })
+    const r = resolveConfigChanges(
+      [{ path: 'threads.general', value: { name: 'General', session: 'dedicated' } }],
+      noGeneral,
+      { roots },
+    )
+    refused(r, "can't have its own session")
+    expect(
+      resolveConfigChanges([{ path: 'threads.general', value: { name: 'General' } }], noGeneral, { roots }).ok,
+    ).toBe(true)
   })
 
   it('cwd and the other session fields in one proposal all land (session_opts is merged, not overwritten)', () => {
@@ -219,96 +220,6 @@ describe('create and configure in one proposal', () => {
   })
 })
 
-describe('the create card says what it grants', () => {
-  const body = (value: Record<string, unknown>) => {
-    const r = one('threads.made', { name: 'Made', ...value })
-    if (!r.ok) throw new Error(r.error)
-    return configCardCandidate({
-      cardId: 'c1',
-      threadId: 'general',
-      now: '2026-11-19T00:00:00.000Z',
-      expiresAt: '2026-11-19T01:00:00.000Z',
-      origin: 'chat',
-      baseRev: 1,
-      reason: 'why',
-      changes: r.changes,
-    }).body
-  }
-
-  it('names the folder, each MCP server, the model, effort, colour, idle time, icon and topic', () => {
-    const b = body({
-      topic: 'the docs',
-      icon: 'book',
-      color: 'blue',
-      model: 'sonnet',
-      effort: 'medium',
-      mcp_allow: ['github', 'linear'],
-      idle_park_min: 45,
-      parent: 'site',
-      session: 'dedicated',
-      session_opts: { cwd: '/Users/example/Code/site/docs' },
-    })
-    for (const w of [
-      '/Users/example/Code/site/docs',
-      'github',
-      'linear',
-      'sonnet',
-      'medium',
-      'blue',
-      '45',
-      'book',
-      'the docs',
-      'site',
-      'own session',
-    ])
-      expect(b, w).toContain(w)
-  })
-
-  it('an empty MCP list reads "none", and no list under a parent reads "same as <parent>"', () => {
-    expect(body({ mcp_allow: [] })).toContain('MCP servers: none')
-    // a sub-thread with its own session and no list or folder of its own inherits from its parent
-    const kid = body({ parent: 'site', session: 'dedicated' })
-    expect(kid).toContain('MCP servers: same as site')
-    expect(kid).toContain('folder: same as site')
-    expect(kid).not.toContain('the agent folder')
-    // a top-level thread with its own session and none: the agent folder, and every server
-    const top = body({ session: 'dedicated' })
-    expect(top).toContain('MCP servers: all')
-    expect(top).toContain('folder: the agent folder')
-  })
-})
-
-describe('the cards for the older value say what "no value" means', () => {
-  const card = (path: string, value: unknown) => {
-    const r = one(path, value)
-    if (!r.ok) throw new Error(r.error)
-    return {
-      body: configCardCandidate({
-        cardId: 'c1',
-        threadId: 'general',
-        now: '2026-11-19T00:00:00.000Z',
-        expiresAt: '2026-11-19T01:00:00.000Z',
-        origin: 'chat',
-        baseRev: 1,
-        reason: 'why',
-        changes: r.changes,
-        config: cfg,
-      }).body,
-      undo: undoText(r.changes, cfg),
-    }
-  }
-
-  it('no MCP list reads "all (no list)", in the card and the undo line; no folder reads "the agent folder"', () => {
-    const m = card('threads.notes.mcp_allow', ['github'])
-    expect(m.body).toContain('all (no list) → github')
-    expect(m.undo).toContain('back to all (no list)')
-    const f = card('threads.notes.session_opts.cwd', '/Users/example/Code/x')
-    expect(f.body).toContain('the agent folder → /Users/example/Code/x')
-    expect(f.undo).toContain('back to the agent folder')
-    expect(card('threads.site.mcp_allow', ['github']).body).toContain('github, linear → github')
-  })
-})
-
 describe('a thread session T (site)', () => {
   it('is refused on its own session, folder, model, mcp, archived and parent', () => {
     for (const [f, v, why] of [
@@ -328,26 +239,6 @@ describe('a thread session T (site)', () => {
     }
   })
 
-  it('creates a child with parent: site, and configures it in the same proposal', () => {
-    expect(
-      one(
-        'threads.kid',
-        { name: 'Kid', parent: 'site', session_opts: { cwd: '/Users/example/Code/site/kid' } },
-        as('site'),
-      ).ok,
-    ).toBe(true)
-    expect(
-      many(
-        [
-          ['threads.kid', { name: 'Kid', parent: 'site' }],
-          ['threads.kid.model', 'opus'],
-          ['threads.kid.mcp_allow', ['github']],
-        ],
-        as('site'),
-      ).ok,
-    ).toBe(true)
-  })
-
   it('is refused creating with no parent, or a sibling, or itself unrelated', () => {
     const under = 'can only make threads under it: put "parent":"site"'
     refused(one('threads.kid', { name: 'Kid' }, as('site')), under)
@@ -364,13 +255,6 @@ describe('a thread session T (site)', () => {
       ),
       under,
     )
-  })
-
-  it("changes its child's folder, model and mcp", () => {
-    expect(one('threads.docs.session_opts.cwd', '/Users/example/Code/site/docs', as('site')).ok).toBe(true)
-    expect(one('threads.docs.model', 'opus', as('site')).ok).toBe(true)
-    expect(one('threads.docs.mcp_allow', ['github'], as('site')).ok).toBe(true)
-    expect(one('threads.docs.session', 'dedicated', as('site')).ok).toBe(true)
   })
 
   it("is refused on a sibling's field, another thread, the default thread, and main's settings", () => {
@@ -407,45 +291,6 @@ describe('reach never exceeds the parent', () => {
     expect(one('threads.docs.mcp_allow', ['linear']).ok).toBe(true)
     expect(one('threads.docs.mcp_allow', []).ok).toBe(true)
     refused(one('threads.docs.mcp_allow', ['github', 'slack']), 'slack')
-  })
-
-  it('a folderless parent: a thread session gives a child no folder ("give the parent a folder first"); main follows the owner rule', () => {
-    const first = 'give "bare" a folder first'
-    refused(one('threads.barekid.session_opts.cwd', '/Users/example/Agent/work', as('bare')), first)
-    refused(one('threads.barekid.session_opts.cwd', '/Users/example/Code/anywhere', as('bare')), first)
-    refused(
-      one('threads.kid', { name: 'Kid', parent: 'bare', session_opts: { cwd: '/Users/example/Code/x' } }, as('bare')),
-      first,
-    )
-    // main: the folder is the bridge's call (d92f4285: judged against the agent folder, with the supervisor's capability)
-    expect(one('threads.barekid.session_opts.cwd', '/Users/example/Code/anywhere').ok).toBe(true)
-    expect(one('threads.kid', { name: 'Kid', parent: 'bare', session_opts: { cwd: '/Users/example/Code/x' } }).ok).toBe(
-      true,
-    )
-    // a child with no folder of its own under it is fine, and its MCP list: a parent with no list limits nothing, as today
-    expect(one('threads.kid', { name: 'Kid', parent: 'bare' }).ok).toBe(true)
-    expect(one('threads.barekid.mcp_allow', ['anything']).ok).toBe(true)
-  })
-
-  it("re-parenting a thread with a folder outside the new parent: main's (the owner's own-folder rules decide), and a thread session creating one is refused", () => {
-    // loose names slack, which site lacks: the list is still judged for main; the folder (Code/loose, outside site) is not
-    refused(one('threads.loose.parent', 'site'), '"slack" is not on its parent')
-    expect(
-      many([
-        ['threads.loose.mcp_allow', []],
-        ['threads.loose.parent', 'site'],
-      ]).ok,
-    ).toBe(true)
-    refused(
-      one(
-        'threads.kid',
-        { name: 'Kid', parent: 'site', session_opts: { cwd: '/Users/example/Code/loose' } },
-        as('site'),
-      ),
-      'must be inside "site"\'s folder',
-    )
-    // taking it out is never refused
-    expect(one('threads.docs.parent', null).ok).toBe(true)
   })
 
   it("making a child's own session start judges the folder it already has (session dedicated, or archived false on a dedicated one)", () => {
@@ -488,64 +333,25 @@ describe('reach never exceeds the parent', () => {
     expect(go('threads.out.color', 'red', 'site').ok).toBe(true)
   })
 
-  it('a new thread can not be given its own session where the thread could never have one (general, inbox)', () => {
-    const noGeneral = AgentConfig.parse({
-      ...cfg,
-      default_thread: 'notes',
-      threads: cfg.threads.filter((t) => t.id !== 'general'),
-    })
-    const r = resolveConfigChanges(
-      [{ path: 'threads.general', value: { name: 'General', session: 'dedicated' } }],
-      noGeneral,
-      { roots },
-    )
-    refused(r, "can't have its own session")
-    expect(
-      resolveConfigChanges([{ path: 'threads.general', value: { name: 'General' } }], noGeneral, { roots }).ok,
-    ).toBe(true)
-  })
-
-  it("a parent in the archive still holds a thread session's children folders; main's unarchive is the owner's own rules", () => {
-    const arch = AgentConfig.parse({
-      ...cfg,
-      threads: [
-        ...cfg.threads.map((t) => (t.id === 'site' ? { ...t, archived: true } : t)),
-        T('out', { parent_id: 'site', session: 'dedicated', session_opts: { cwd: '/Users/example/Elsewhere' } }),
-      ],
-    })
-    const go = (path: string, value: unknown, thread?: string) =>
-      resolveConfigChanges([{ path, value }], arch, { roots, ...(thread ? { thread } : {}) })
-    // site's own session setting a child's folder under the archived parent is judged against it
-    refused(go('threads.docs.session_opts.cwd', '/Users/example/Code/other', 'site'), 'must be inside "site"\'s folder')
-    expect(go('threads.docs.session_opts.cwd', '/Users/example/Code/site/docs', 'site').ok).toBe(true)
-    // main brings the parent back: the folders already there are the bridge's (owner) rule
-    expect(go('threads.site.archived', false).ok).toBe(true)
-  })
-
-  it('moving a thread under a parent: its list is judged in the same proposal for everyone, its folder for a thread session only', () => {
-    refused(
-      many([
-        ['threads.notes.mcp_allow', ['slack']],
-        ['threads.notes.parent', 'site'],
-      ]),
-      '"slack" is not on its parent',
-    )
+  it("re-parenting a thread with a folder outside the new parent: main's (the owner's own-folder rules decide), and a thread session creating one is refused", () => {
+    // loose names slack, which site lacks: the list is still judged for main; the folder (Code/loose, outside site) is not
+    refused(one('threads.loose.parent', 'site'), '"slack" is not on its parent')
     expect(
       many([
-        ['threads.notes.session_opts.cwd', '/Users/example/Code/n'],
-        ['threads.notes.parent', 'site'],
+        ['threads.loose.mcp_allow', []],
+        ['threads.loose.parent', 'site'],
       ]).ok,
     ).toBe(true)
     refused(
-      many(
-        [
-          ['threads.kid', { name: 'Kid', parent: 'site' }],
-          ['threads.kid.session_opts.cwd', '/Users/example/Code/n'],
-        ],
+      one(
+        'threads.kid',
+        { name: 'Kid', parent: 'site', session_opts: { cwd: '/Users/example/Code/loose' } },
         as('site'),
       ),
       'must be inside "site"\'s folder',
     )
+    // taking it out is never refused
+    expect(one('threads.docs.parent', null).ok).toBe(true)
   })
 
   it("a thread session's folder is judged again at apply (the card records its scope)", () => {

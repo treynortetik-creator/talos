@@ -6,7 +6,7 @@ import { fakeClock, fakeSdkQuery } from '@talos-app/testkit'
 import type { SdkQueryFn, StoredSdk } from '../../src/sdk-thread/port.ts'
 import { SdkThreadRunner } from '../../src/sdk-thread/runner.ts'
 import { tempHome } from '../helpers.ts'
-import { setup, TRIP } from '../worker-lifecycle/harness.ts'
+import { TRIP } from '../worker-lifecycle/harness.ts'
 import { hostPart } from './host-part.ts'
 
 type Told = Pick<Extract<WorkerPlan, { launch: unknown }>, 'mcpLeftOut' | 'lockNote' | 'settingsIgnored'>
@@ -71,7 +71,7 @@ function rig(
         launch: { ...plan.launch, argv, beforeStart: () => (refused ? 'the lock changed' : null) },
       }
     },
-    loginEnv: () => ({ PATH: '/usr/bin', HOME: '/home/alex' }),
+    loginEnv: () => ({ PATH: '/usr/bin', HOME: '/nohome/alex' }),
     sessionSaved: () => true,
     newSessionId: () => 'aaaaaaaa-0000-4000-8000-000000000001',
     nonce: () => 'ab'.repeat(16),
@@ -120,15 +120,6 @@ function rig(
   }
 }
 
-/** What a pane thread is told for the same plan (the real manager, on a fake host). */
-async function paneSays(told: Told): Promise<string[]> {
-  const x = setup({ plan: (r) => planOf(r, told) })
-  await x.tick()
-  await x.m.start('trip')
-  await x.tick()
-  return x.posts.map(([, text]) => text)
-}
-
 const NOTICES: Array<[string, Told, string]> = [
   ['a server that was not found', { mcpLeftOut: { missing: ['notion'], refused: [] } }, 'were not found'],
   ['a server that is not allowed', { mcpLeftOut: { missing: [], refused: ['computer-use'] } }, "can't be on a thread"],
@@ -141,21 +132,20 @@ const NOTICES: Array<[string, Told, string]> = [
 ]
 
 for (const [name, told, words] of NOTICES) {
-  it(`an SDK thread is told once per start about ${name}, as a pane thread is`, async () => {
-    const pane = await paneSays(told)
-    expect(pane).toHaveLength(1)
-    expect(pane[0]).toContain(words)
+  it(`an SDK thread is told once per start about ${name}`, async () => {
     const r = rig(() => told)
     expect(await r.start()).toBe('started')
-    expect(r.posts).toEqual(pane)
+    const said = [...r.posts]
+    expect(said).toHaveLength(1)
+    expect(said[0]).toContain(words)
     // a second start inside the repeat window says nothing again; one after it does
     await r.park()
     expect(await r.start()).toBe('started')
-    expect(r.posts).toEqual(pane)
+    expect(r.posts).toEqual(said)
     await r.park()
     r.clock.advance(WORKER_TIMING.notice_debounce_s * 1000)
     expect(await r.start()).toBe('started')
-    expect(r.posts).toEqual([...pane, ...pane])
+    expect(r.posts).toEqual([...said, ...said])
     r.runner.detach()
   })
 }

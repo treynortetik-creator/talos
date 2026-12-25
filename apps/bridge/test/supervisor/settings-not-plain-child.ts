@@ -8,11 +8,13 @@ import { join } from 'node:path'
 import { configuredModel } from '../../src/router/worker-context.ts'
 import { mainAutoMemory } from '../../src/supervisor/main-auto-memory.ts'
 import { PYTHON_RULES } from '../../src/supervisor/worker-hook.ts'
+import { fsProbe } from '../../src/supervisor/worker-policy.ts'
 import { workerPlanner } from '../../src/supervisor/workers-wiring.ts'
 import { sealedRelease } from './kit-release-fixture.ts'
 
 const [kind, where, reader = 'plan'] = process.argv.slice(2) as [string, string, string?]
 Object.assign(PYTHON_RULES, { preferredDir: null, trustedOwner: process.getuid?.() ?? 0 })
+fsProbe.stat = () => null // a Mac's temp folder folds case, which a pane's plan refuses
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'talos-notplain-')))
 const userHome = join(root, 'home')
 const agentDir = join(userHome, 'agent')

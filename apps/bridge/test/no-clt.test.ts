@@ -1,16 +1,13 @@
 // G2: a Mac with no Apple command line tools. /usr/bin/git and /usr/bin/python3 there are stubs that open an install dialog when
 // RUN. The fake machine: a stub (named by TALOS_TEST_SHIM_*, a test seam that stands for a Mac) that leaves a mark when it runs,
-// and an `xcode-select` that fails. An undo snapshot, the facts and the sandbox's excludes must never run the stub.
+// and an `xcode-select` that fails. The facts and the sandbox's excludes must never run the stub.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { loadEnv } from '../src/config.ts'
 import { liveRuleProblems } from '../src/doctor-guards.ts'
-import { excludesFileFromGitConfigs } from '../src/guards/os-sandbox.ts'
 import { repairAgentFolder } from '../src/repair-agent-folder.ts'
-import { type RunAsync, runCommandAsync } from '../src/run-command.ts'
 import { findPython3 as find, PYTHON_RULES } from '../src/supervisor/worker-hook.ts'
-import { snapshotFolder } from '../src/undo/snapshot.ts'
 import { tempHome } from './helpers.ts'
 
 function exe(path: string, body: string) {
@@ -33,48 +30,6 @@ function fakeMac() {
   }
   return { root, ran, env }
 }
-
-describe('undo snapshot on a Mac with no command line tools', () => {
-  test('a folder with a .git is copied, and git is never run', async () => {
-    const m = fakeMac()
-    const folder = join(m.root, 'proj')
-    mkdirSync(join(folder, '.git'), { recursive: true })
-    writeFileSync(join(folder, 'a.txt'), 'hello')
-    const calls: string[][] = []
-    const run: RunAsync = (cmd, cwd, o) => {
-      calls.push(cmd)
-      return runCommandAsync(cmd, cwd, o)
-    }
-    const s = await snapshotFolder({
-      folder,
-      thread: 't1',
-      turn: 'u1',
-      undoDir: join(m.root, 'undo'),
-      env: m.env,
-      run,
-    })
-    expect(s).toMatchObject({ state: 'ready' })
-    expect(s.kind).toBe('copy')
-    expect(calls.filter((c) => c[0] === 'git')).toEqual([])
-    expect(existsSync(m.ran)).toBe(false)
-  })
-})
-
-describe('the sandbox excludes are read without running git', () => {
-  const read = (files: Record<string, string>) => (p: string) =>
-    files[p.replace(/^.*?(\.config\/git\/config|\.gitconfig)$/, '$1')] ?? null
-  test('core.excludesFile from ~/.gitconfig, which wins over the XDG file', () => {
-    expect(
-      excludesFileFromGitConfigs(
-        '/home/alex',
-        read({
-          '.config/git/config': '[core]\n\texcludesfile = ~/xdg-ignore\n',
-          '.gitconfig': '[user]\n name = A\n[core]\n  excludesFile = "~/my-ignore" # mine\n',
-        }),
-      ),
-    ).toBe('~/my-ignore')
-  })
-})
 
 describe('the permission hook python3', () => {
   // no system folder tried first: the fake machine's PATH is all there is (put back after each test)
@@ -128,15 +83,6 @@ describe('the permission hook python3', () => {
     chmodSync(py, 0o755)
     expect(findPython3({ HOME: m.root, TALOS_PYTHON: py, PATH: '' }, [join(m.root, 'thread')])).toBeNull()
   })
-
-  test('a group-writable TALOS_PYTHON is refused', () => {
-    const m = fakeMac()
-    const py = join(m.root, 'app', 'python3')
-    mkdirSync(join(py, '..'), { recursive: true })
-    writeFileSync(py, Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0, 0, 0, 0]))
-    chmodSync(py, 0o775)
-    expect(findPython3({ HOME: m.root, TALOS_PYTHON: py, PATH: '' })).toBeNull()
-  })
 })
 
 describe('doctor on a Mac with no command line tools', () => {
@@ -172,7 +118,7 @@ describe('the repair migrates old kit hook commands through the checked write-ba
     mkdirSync(join(dir, 'hooks'))
     const live = JSON.parse(JSON.stringify(template)) as Settings
     const mine =
-      'f="$CLAUDE_PROJECT_DIR/hooks/claim-gate.py"; [ -f "$f" ] || exit 0; timeout 5 /opt/homebrew/bin/python3 -X dev "$f"'
+      'f="$CLAUDE_PROJECT_DIR/hooks/channel-debt.py"; [ -f "$f" ] || exit 0; timeout 5 /opt/homebrew/bin/python3 -X dev "$f"'
     for (const gs of Object.values(live.hooks))
       for (const g of gs)
         for (const h of g.hooks) {

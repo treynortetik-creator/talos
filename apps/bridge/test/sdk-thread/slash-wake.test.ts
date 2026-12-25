@@ -46,7 +46,7 @@ async function rig(
       settingsJSON: '{}',
       cwd: r.thread.cwd,
     }),
-    loginEnv: () => ({ PATH: '/usr/bin', HOME: '/home/alex' }),
+    loginEnv: () => ({ PATH: '/usr/bin', HOME: '/nohome/alex' }),
     sealOk: () => true,
     sessionSaved: () => true,
     newSessionId: () => 'aaaaaaaa-0000-4000-8000-000000000001',

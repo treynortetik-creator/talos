@@ -8,7 +8,7 @@ Clients of a T3 server see the same threads. Its documented Usage features inclu
 
 ## What people should be able to do
 
-This proposal targets one company of about 50 employees. The owner made the decisions below on 2026-12-07 at 14:28.
+This proposal targets one company of about 50 employees. The owner made the decisions below on 2026-12-07: 1 to 7 at 14:28, 8 and 9 at the times they give.
 
 | Person                     | Story and acceptance example                                                                                                                                                                                          |
 | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -80,6 +80,8 @@ For 50 employees, start with one relay deployment and its existing SQLite backen
 5. Only the owner may relax confirmations within existing Talos trust semantics. Show the warning and scope, audit each change and wait for the bridge to acknowledge the version. Employees may keep stricter confirmations.
 6. Show admins daily per-member turns and input, output and cache tokens for 90 days, with known costs and report freshness. Expire those buckets after 90 days. Talos developers get the product and reliability signals below.
 7. Cut access immediately on offboarding. Invalidate membership, sessions, devices and grants, close sockets, stop queued actions and revoke team, company and direct Nyx access. An offline bridge must revalidate membership before executing org work. Approved team and company knowledge stays with its audience. Keep private material intact and exportable for the later **Head Museum** project. Retention grants no admin read privilege. A rehire gets a fresh membership and workspace.
+8. (17:14) Only the org owner may authorize a Head Museum export of a departed member's retained private material, never an admin. Each export needs its own explicit authorization and an audit record. Nobody, the org owner included, has standing access to that material.
+9. (16:02) Nyx ships as open source with Talos, so `apps/nyx/` is part of the normal public export. The owner's personal wiki and all personal memory and note content stay out of Talos Git history and every public snapshot.
 
 ## Product analytics and error reporting for Talos developers
 
@@ -95,11 +97,11 @@ Validate event names and typed fields against an allowlist before queuing and ag
 
 - Should either developer stream be enabled by default, and who may enable it for a company?
 - Which hosting region and operators may handle each stream? Are 30 days for raw data and 90 days for anonymous counts appropriate?
-- Will the pilot require company-paid provider accounts, and who can authorize a retained private export for Head Museum?
+- Will the pilot require company-paid provider accounts?
 
-## Open question: Nyx inside Talos
+## Nyx inside Talos
 
-If Nyx becomes part of Talos, org sign-in and membership changes could also govern memory access, replacing the separate Nyx sign-in and per-bridge consent flow. A combined app would need to enforce personal, team and company visibility, publication review and immediate revocation inside Talos, and the merger remains open.
+With Nyx in Talos, org sign-in and membership changes could also govern memory access, replacing the separate Nyx sign-in and per-bridge consent flow. A combined app would need to enforce personal, team and company visibility, publication review and immediate revocation inside Talos.
 
 ## Draft tickets for review
 

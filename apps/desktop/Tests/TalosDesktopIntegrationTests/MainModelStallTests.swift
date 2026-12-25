@@ -118,7 +118,8 @@ struct MainModelStallTests {
     #expect(host.keys == 0, "no key reached Main: \(host.keys)")
   }
 
-  @Test func aTranscriptThatKeepsGrowingIsNeverStalled() throws {
+  /// A transcript that keeps growing, then a tool or a sub-agent running for minutes (the newest record is the model's own tool_use).
+  @Test func aTranscriptThatKeepsGrowingOrAToolRunningIsNeverStalled() throws {
     let box = Box()
     let r = try Rig(.direct, scenario: "dev-dialog-keys.sh", env: ["FAKE_RESUMED": "1"], checksBridge: true)
     defer { r.teardown() }
@@ -133,36 +134,17 @@ struct MainModelStallTests {
     for _ in 0..<30 {
       s += 15
       host.show(working(s))
-      let h = try FileHandle(forWritingTo: URL(fileURLWithPath: file))
-      try h.seekToEnd()
-      try h.write(contentsOf: Data("{\"type\":\"assistant\"}\n".utf8))
-      try h.close()
+      try append(file, "{\"type\":\"assistant\"}")
       try r.pass(15, unseen: message)
     }
-    #expect(r.sup.status.needsYou == nil, "\(String(describing: r.sup.status.needsYou))")
-    #expect(told(r) == 0)
-    #expect(host.keys == 0)
-  }
-
-  /// Main running a tool or a sub-agent for minutes: its newest transcript record is the model's own tool_use. No alarm.
-  @Test func aMainRunningAToolForMinutesIsNeverTold() throws {
-    let box = Box()
-    let r = try Rig(.direct, scenario: "dev-dialog-keys.sh", env: ["FAKE_RESUMED": "1"], checksBridge: true)
-    defer { r.teardown() }
-    r.wrapHost = { let h = RedrawingHost($0); box.host = h; return h }
-    r.makeSupervisor()
-    try r.runningWithLiveBridge()
-    let host = try #require(box.host)
-    try append(try transcript(r), "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\"}]}}")
-    host.resetKeys()
-    let message = Date().addingTimeInterval(1)
-    var s = 19
+    #expect(r.sup.status.needsYou == nil && told(r) == 0, "growing: \(String(describing: r.sup.status.needsYou))")
+    try append(file, "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\"}]}}")
     for _ in 0..<40 {
       s += 15
       host.show(working(s))
       try r.pass(15, unseen: message)
     }
-    #expect(r.sup.status.needsYou == nil && told(r) == 0, "\(String(describing: r.sup.status.needsYou))")
+    #expect(r.sup.status.needsYou == nil && told(r) == 0, "tool: \(String(describing: r.sup.status.needsYou))")
     #expect(host.keys == 0)
   }
 
@@ -292,52 +274,7 @@ struct MainModelStallTests {
     #expect(phoneLines(r, containing: "missed your message again", wait: false) == 1, "the one line for a second miss, not a second send: \(r.phonePosts)")
   }
 
-  @Test func aSecondMissOfTheResentMessageIsOneLineAndNoSecondRequest() throws {
-    let box = Box()
-    let r = try rig(box)
-    defer { r.teardown() }
-    let host = try #require(box.host)
-    try append(try transcript(r), thinkingRecord)
-    host.resetKeys()
-    let message = Date().addingTimeInterval(1)
-    try idleFor(r, host, message: message, seconds: MainRestartContract.stallBlankS + 45, stopWhenAsked: true)
-    #expect(missedAsked(r), "audit: \(r.audit)")
-    try answer(r, message, outcome: "sent")
-    try r.pass(15, unseen: message)
-    #expect(phoneLines(r, containing: "Your agent missed your message; sent it again") == 1, "\(r.phonePosts)")
-    // Main takes the resend in and ends on another empty thinking block: the same state is back
-    try append(try transcript(r), thinkingRecord)
-    try? FileManager.default.removeItem(atPath: r.talosHome + "/main-resend.json")
-    try idleFor(r, host, message: message, seconds: MainRestartContract.stallBlankS + 60)
-    #expect(phoneLines(r, containing: "Your agent missed your message again; please send it again or restart it") == 1, "\(r.phonePosts)")
-    try idleFor(r, host, message: message, seconds: 900)
-    #expect(phoneLines(r, containing: "missed your message again", wait: false) == 1, "once per message: \(r.phonePosts)")
-    #expect(!FileManager.default.fileExists(atPath: r.talosHome + "/main-resend.json"), "no second request")
-    #expect(host.keys == 0)
-  }
-
-  /// Dante's two "stalls" of 2026-11-19: the owner pressed Stop in the app. Delivery, a thinking-only tail, the bridge's record of the
-  /// stop, 90 s and more of idle prompt: no request, no line, no key.
-  @Test func aStopTheOwnerPressedIsNeverAMissedTurn() throws {
-    let box = Box()
-    let r = try rig(box)
-    defer { r.teardown() }
-    let host = try #require(box.host)
-    try append(try transcript(r), thinkingRecord)
-    host.resetKeys()
-    let message = Date().addingTimeInterval(1)
-    let stop = message.addingTimeInterval(3)
-    for _ in 0..<40 {
-      host.show(idlePane)
-      try r.pass(15, unseen: message, stop: stop)
-    }
-    #expect(!missedAsked(r), "audit: \(r.audit)")
-    #expect(!FileManager.default.fileExists(atPath: r.talosHome + "/main-resend.json"))
-    #expect(phoneLines(r, containing: "missed your message", wait: false) == 0, "\(r.phonePosts)")
-    #expect(host.keys == 0)
-  }
-
-  @Test func aMainThatRepliedOrWasInterruptedIsNeverMissed() throws {
+  @Test func aMainThatRepliedWasInterruptedOrStoppedByTheOwnerIsNeverMissed() throws {
     let box = Box()
     let r = try rig(box)
     defer { r.teardown() }
@@ -360,6 +297,17 @@ struct MainModelStallTests {
       try r.pass(15, unseen: nil)
     }
     #expect(!missedAsked(r), "audit: \(r.audit)")
+    // and a Stop the owner pressed in the app (the bridge's record of it), with a thinking-only tail and an idle prompt
+    host.resetKeys()
+    try append(file, thinkingRecord)
+    let stopped = Date(timeIntervalSince1970: r.clock.wallMs() / 1000 + 1)
+    for _ in 0..<40 {
+      host.show(idlePane)
+      try r.pass(15, unseen: stopped, stop: stopped.addingTimeInterval(3))
+    }
+    #expect(!missedAsked(r), "audit: \(r.audit)")
+    #expect(!FileManager.default.fileExists(atPath: r.talosHome + "/main-resend.json"))
+    #expect(phoneLines(r, containing: "missed your message", wait: false) == 0 && host.keys == 0, "\(r.phonePosts)")
   }
 
   @Test func aRefusalSpendsNothingSoTheNextTryAfterTheOwnerStopsTypingSendsTheOneEscape() throws {
@@ -372,27 +320,17 @@ struct MainModelStallTests {
     host.typing(at: r.clock.wallMs() / 1000 + 100_000)
     try stall(r, host, message: message, for: 400)
     #expect(host.keys == 0 && !pressed(r), "nobody presses over the owner's typing")
+    guard case .stalled(_, .none)? = r.sup.status.needsYou else {
+      Issue.record("the old line stands: \(String(describing: r.sup.status.needsYou))")
+      return
+    }
+    #expect(!FileManager.default.fileExists(atPath: r.talosHome + "/main-resend.json"))
+    #expect(r.audit.contains("unstick_skipped") && r.audit.contains("typing"), "\(r.audit)")
     host.typing(at: nil)
     try stall(r, host, message: message, for: 60)
     #expect(host.keys == 1 && pressed(r), "typing stopped: one Escape, \(host.keys), audit: \(r.audit)")
     try stall(r, host, message: message, for: 300)
     #expect(host.keys == 1, "never a second")
-  }
-
-  @Test func nothingIsPressedWhileSomeoneTypesInMainsWindow() throws {
-    let box = Box()
-    let r = try rig(box)
-    defer { r.teardown() }
-    let host = try #require(box.host)
-    host.resetKeys()
-    host.typing(at: r.clock.wallMs() / 1000 + 100_000)  // an attached client typed "just now", whenever the stall lands
-    try stall(r, host, message: Date().addingTimeInterval(1))
-    guard case .stalled(_, .none)? = r.sup.status.needsYou else {
-      Issue.record("the old line stands: \(String(describing: r.sup.status.needsYou))")
-      return
-    }
-    #expect(host.keys == 0 && !FileManager.default.fileExists(atPath: r.talosHome + "/main-resend.json"))
-    #expect(r.audit.contains("unstick_skipped") && r.audit.contains("typing"), "\(r.audit)")
   }
 
   @Test func nothingIsPressedWhenTheBoxHoldsADraftOrAPermissionQuestionIsUp() throws {

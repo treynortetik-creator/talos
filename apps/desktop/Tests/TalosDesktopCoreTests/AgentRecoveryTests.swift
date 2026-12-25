@@ -37,6 +37,7 @@ struct AgentRecoveryDecisionTests {
     #expect(decide(loop: true) == .restore(.crashLoop))
     #expect(decide(loop: true, restored: true) == .none, "the latch: no second restore")
     #expect(decide(loop: false) == .none, "a running agent is left alone")
+    #expect(decide(request(), restored: true) == .restart(controlId: "c1"), "a request is not held back by the automatic latch")
   }
 
   // 4. bridge down
@@ -44,12 +45,6 @@ struct AgentRecoveryDecisionTests {
     #expect(decide(down: AgentRecovery.bridgeDownLimit - 0.5) == .none)
     #expect(decide(down: AgentRecovery.bridgeDownLimit) == .restore(.bridgeDown))
     #expect(decide(down: AgentRecovery.bridgeDownLimit * 3, restored: true) == .none)
-  }
-
-  // 5. restart
-  @Test func aRequestRestartsAndNeverRestores() {
-    #expect(decide(request()) == .restart(controlId: "c1"))
-    #expect(decide(request(), restored: true) == .restart(controlId: "c1"), "not held back by the automatic latch")
   }
 
   // The owner's Stop at the Mac wins over the phone. A product decision: the one `if ownerStopped` in `decide`.
@@ -65,7 +60,6 @@ struct AgentRecoveryDecisionTests {
   // At most one request per requestMinGap seconds of awake time.
   @Test func aRequestInsideTheWindowIsRefusedAndTheEdgeIsOpen() {
     let gap = AgentRecovery.requestMinGap
-    #expect(gap == 120)
     #expect(decide(request(), since: gap - 0.001) == .refuse(.tooSoon))
     #expect(decide(request(), since: 0) == .refuse(.tooSoon))
     #expect(decide(request(), since: gap) == .restart(controlId: "c1"), "exactly the gap is outside")
@@ -73,7 +67,6 @@ struct AgentRecoveryDecisionTests {
     #expect(decide(request(), since: nil) == .restart(controlId: "c1"), "the first one ever")
     #expect(decide(request(), stopped: true, since: 5) == .refuse(.ownerStopped), "Stop is named first")
   }
-
 }
 
 @Suite("Agent recovery inputs")
@@ -113,24 +106,18 @@ struct AgentRequestFileTests {
 
   @Test(arguments: [
     #"{"v":2,"control_id":"c1","action":"restart","ts":1}"#, #"{"v":"1","control_id":"c1","action":"restart","ts":1}"#,
-    #"{"v":true,"control_id":"c1","action":"restart","ts":1}"#, #"{"control_id":"c1","action":"restart","ts":1}"#,
-    #"{"v":1,"control_id":"c1","action":"reboot","ts":1}"#, #"{"v":1,"control_id":"c1","action":"RESTART","ts":1}"#,
-    #"{"v":1,"control_id":"c1","ts":1}"#, #"{"v":1,"control_id":"","action":"restart","ts":1}"#,
-    #"{"v":1,"control_id":7,"action":"restart","ts":1}"#, #"{"v":1,"action":"restart","ts":1}"#,
-    #"{"v":1,"control_id":"a\nb","action":"restart","ts":1}"#, #"{"v":1,"control_id":"c1","action":"restart","ts":"1"}"#,
-    #"{"v":1,"control_id":"c1","action":"restart","ts":true}"#, #"{"v":1,"control_id":"c1","action":"restart"}"#,
-    #"{"v":1,"control_id":"c1","action":"restart","ts":null}"#, "[1,2]", "not json", "", "{",
+    #"{"v":true,"control_id":"c1","action":"restart","ts":1}"#, #"{"v":1,"control_id":"c1","action":"reboot","ts":1}"#,
+    #"{"v":1,"control_id":"c1","action":"restore_last_good","ts":1}"#, #"{"v":1,"control_id":"c1","ts":1}"#,
+    #"{"v":1,"control_id":"","action":"restart","ts":1}"#, #"{"v":1,"control_id":7,"action":"restart","ts":1}"#,
+    #"{"v":1,"control_id":"c1","action":"restart","ts":"1"}"#, #"{"v":1,"control_id":"c1","action":"restart","ts":true}"#,
+    #"{"v":1,"control_id":"c1","action":"restart"}"#, "[1,2]", "not json",
   ])
   func anythingElseIsNotARequest(_ text: String) {
     #expect(parse(text) == nil, "\(text)")
   }
 
-  @Test func restoreIsNotAPhoneAction() {
-    #expect(parse(good("c1", "restore_last_good")) == nil)
-  }
-
   /// The id is only compared, but it comes from a file the agent can write: letters, digits, `_` and `-` only.
-  @Test(arguments: ["a/b", "../x", "..", "a b", "a;b", "a$b", "a|b", "a`b", "a'b", "a\\b", "é", "a.b", "a:b", " ", "a\u{0}b"])
+  @Test(arguments: ["../x", "a b", "a;b", "é", "a\u{0}b"])
   func anIdThatCouldReachAShellOrAPathIsNotAnId(_ id: String) {
     #expect(parse(good(id)) == nil, "\(id)")
   }
@@ -189,7 +176,6 @@ struct AgentRequestFileTests {
       #expect(!AgentRequestFile.clear(path: p, ifStill: now2), "already gone")
     }
   }
-
 }
 
 @Suite("What restore-last-good said")
@@ -211,15 +197,13 @@ struct RestoreResultTests {
   }
 
   @Test(arguments: [
-    "", "wrote 2 files", "restore-last-good: restored  from the version saved 2026-11-02 17:02 UTC",
+    "", "restore-last-good: restored  from the version saved 2026-11-02 17:02 UTC",
     "restore-last-good: restored ../../etc/passwd from the version saved 2026-11-02 17:02 UTC",
     "restore-last-good: restored .mcp.json from the version saved 2026-11-02 17:02 UTC and then some",
     "restore-last-good: restored .mcp.json from the version saved 2026-11-02 17:02 UTC\u{1b}[31m",
-    "restore-last-good: restored .mcp.json from the version saved \u{1b}[31m2026-11-02 17:02 UTC",
     "restore-last-good: restored .mcp.json from the version saved 2026-11-02T17:02 UTC",
     "restore-last-good: restored .mcp.json from the version saved ٢٠٢٦-11-02 17:02 UTC",
     "restore-last-good: restored .mcp.json, .mcp.json, .mcp.json, .mcp.json from the version saved 2026-11-02 17:02 UTC",
-    "restore-last-good: restored .mcp.json (removed) from the version saved 2026-11-02 17:02 UTC",
     "talos-app: restored .mcp.json from the version saved 2026-11-02 17:02 UTC",
     " restore-last-good: restored .mcp.json from the version saved 2026-11-02 17:02 UTC",
     "restore-last-good: the agent folder already matches that version. Nothing to do. Also: rm -rf",

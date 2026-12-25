@@ -200,6 +200,12 @@ lives in the Talos repository (`apps/chronos`) and comes with it: updating the T
 gate goes green (the new code is sound), and `verify-install.sh` reports exactly one failure: guard
 unregistered. That is this step's work, not a fault of the upgrade. Do the merge, re-run, and it clears.
 
+**`claim-gate` is gone.** Copying files removes nothing, so take it out yourself: the two entries that run
+`hooks/claim-gate.py` (`Stop`, and `UserPromptSubmit` with `inject`) from `.claude/settings.json`, leaving every other
+entry, then the file, then `claim-gate.json`, `claim-gate-pending.json` and `claim-gate.jsonl` in
+`~/.local/state/talos/<folder>-<hash>/`. If their entry or their copy of the file was changed, show them and ask first,
+and keep the file as `hooks/claim-gate.py.bak-<date>`. (`talos update` does the removal itself.)
+
 ---
 
 ## Step 7 — The gate: every check green, or roll back
@@ -330,20 +336,15 @@ It happens: they ran `cp -R` of the clone into their agent folder. What you have
 upgrade replaces code and adds files, and **never edits their `CLAUDE.md`**, so these are conversations, not
 automatic steps. Offer them, one at a time, and never do one without a yes.
 
-1. **The hooks (step 6 already covers this).** `HOOKS TO RECONCILE` will list the new ones: `claim-gate.py`,
+1. **The hooks (step 6 already covers this).** `HOOKS TO RECONCILE` will list the new ones:
    `append-only-guard.py`, `timeline-guard.py`, `agent-log.py`, `channel-debt.py`, `check-vault.py`, `hands-free.py` and the `statusLine`. The last one is not a hook
    but lives in the same file; merge it too. All of them are optional, and `verify-install.sh` reports them as
    notes rather than failures.
 2. **`memory/rules-ledger.md`.** New agents get it in BOOTSTRAP. For an existing one, render
    `templates/rules-ledger.md.tmpl` (replace `{{FAMILIAR_NAME}}` with the name in their
    `CLAUDE.md`). `verify-install.sh` fails without it, because the new lint reads it.
-3. **A shorter `CLAUDE.md`.** The old template was long paragraphs with the story of every rule. The new one is
-   one trigger line per rule, keyed `[R-nn]`, under 3,000 words. Show them the new `templates/CLAUDE.md.tmpl`
-   next to their file and **offer** to move their own promoted rules to trigger form, with the stories going into
-   the ledger under the same keys. Keep their persona, people, preferences and guardrails exactly as written.
-   Back up their file first (`cp CLAUDE.md CLAUDE.md.bak-before-hotfile`), and finish with
-   `bash scripts/claude-md-lint.sh`. If they decline, nothing breaks: the lint will simply report the old file
-   as over the cap. Do not shorten it behind their back.
+3. **Their `CLAUDE.md` stays as it is.** Talos's rules now live in `.claude/rules/`, and `templates/CLAUDE.md.tmpl`
+   holds none, so do **not** offer to replace their file with it: that would drop the rules their file holds.
 4. **Memory search is opt-in.** Mention `bash scripts/memory/setup.sh` and `setup/memory-search.md`; do not run it
    unasked (it downloads about 370 MB).
 5. **Chronos moves to 0.2.1 only if they update it** (the Chronos clone is a detached checkout, so `git pull` does
@@ -409,10 +410,9 @@ What needs a person, because it touches what the upgrade never writes:
 3. **Your rules.** The starter `hooks/action-rules.yaml` is code and is replaced on upgrade. Put your own rules in
    `~/.config/talos/action-rules.yaml` (read first, first match wins, so it can also override a starter rule); upgrades never
    touch that file. Check both parse: `python3 hooks/action-rules.py test`. A file the hook cannot read (a typo, a bad regex) makes it ask about every call (deny, unattended) until it is fixed.
-4. **CLAUDE.md is yours and is not changed.** The new template adds `[R-39]` (do not route around an action rule) and tightens
-   `[R-38]` (hands-free audio always travels with the full text). To adopt them, diff `templates/CLAUDE.md.tmpl` against
-   your `CLAUDE.md`, copy the two lines, add the matching entries from `templates/rules-ledger.md.tmpl` to
-   `memory/rules-ledger.md`, and run `bash scripts/claude-md-lint.sh`.
+4. **CLAUDE.md is yours and is not changed.** To adopt `[R-39]` (do not route around an action rule), add one line to
+   your `CLAUDE.md`, its matching entry from `templates/rules-ledger.md.tmpl` to `memory/rules-ledger.md`, and run
+   `bash scripts/claude-md-lint.sh`.
 5. **Optional, and only if you want them:** `bash scripts/memory/setup.sh --rerank` (reranker, about 571 MB),
    `bash scripts/voice/setup.sh --qwen | --parakeet | --diarize` (the suggested local models, `setup/local-models.md`).
    The Telegram guide in `setup/telegram.md` is rewritten as a full step-by-step with a failure table; nothing to do

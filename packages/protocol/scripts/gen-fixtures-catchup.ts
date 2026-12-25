@@ -1,4 +1,4 @@
-// The catch-up frames of gen-fixtures.ts, in a file of their own so that one stays under the size limit.
+// The catch-up frames of gen-fixtures.ts, and one that tells every device, in a file of their own so that one stays under the size limit.
 type Env = (type: string, n: number) => Record<string, unknown>
 
 export const catchupFixtures = <M extends { id: string }>(env: Env, TS: string, agentMessage: M) => ({
@@ -22,4 +22,5 @@ export const catchupFixtures = <M extends { id: string }>(env: Env, TS: string, 
     receipts: [{ message_id: agentMessage.id, state: 'seen' }],
     app_states: [{ view_id: 'av_01JBF3V7Q8K2M4N6P8R0S2T4V6', state: 'superseded' }],
   },
+  'thread.sleep': { ...env('thread.sleep', 38), thread_ids: ['general'], asleep: true, seq: 4181 },
 })

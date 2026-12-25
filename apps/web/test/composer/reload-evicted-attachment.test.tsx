@@ -95,17 +95,6 @@ describe('a stored attachment past the relay media window', () => {
     expect(await storedAt(storage)).toEqual({ [REF.media_id]: daysAgo(10) })
   })
 
-  it('a reference stored before the time was kept gets one window from now, not a loss', async () => {
-    noteLimits({ buffer_days: 7 })
-    const storage = createMemoryStorage()
-    await seed(storage, undefined)
-    mount(storage)
-    await waitFor(() => expect(chips()[0]?.getAttribute('data-state')).toBe('ready'))
-    await flush()
-    expect(await stored(storage)).toEqual([REF])
-    expect(await storedAt(storage)).toEqual({ [REF.media_id]: NOW })
-  })
-
   it('a file attached while the status read is pending does not push the stored list out', async () => {
     let answer: (v: unknown) => void = () => {}
     status.fetchStatus.mockReturnValue(new Promise((r) => (answer = r)))

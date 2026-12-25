@@ -226,6 +226,10 @@ describe('floor by tool', () => {
     ['Glob', '{"pattern":"*"}', null],
     ['Grep', '{"pattern":"x"}', null],
     ['mcp__thing__do', '{"a":1}', null],
+    ['mcp__browser__browser_run_code_unsafe', '{"code":"async (page) => 1"}', C],
+    ['mcp__browser__browser_evaluate', '{"function":"() => 1"}', S],
+    ['mcp__browser__browser_file_upload', '{"paths":["/home/alex/a.pdf"]}', S],
+    ['mcp__browser__browser_file_upload', '{"paths":["/home/alex/a-very-long', S],
   ] as const)('%s', (tool, input, tag) => {
     expect(permissionFloor(tool, input)?.tag ?? null).toBe(tag)
   })

@@ -98,7 +98,7 @@ struct WorkerBackgroundTests {
     #expect(r.wait(5) { tree(pid).kids.contains("zsh") && tree(pid).kids.contains("sleep") }, "precondition: \(tree(pid))")
     started.append(task(under: pid))
     #expect(tree(pid).root == "2.1.325", "precondition: the fake runs as the native install does: \(tree(pid))")
-    #expect(r.staysUp(for: 5, "parked with a background task running"), "more than three idle times")
+    #expect(r.staysUp(for: 3.5, "parked with a background task running"), "more than two idle times")
     #expect(logLines(log).contains { $0.hasSuffix("worker_idle_held thread=trip bg=1") }, "\(logLines(log))")
     #expect(parkLines(log, "trip").isEmpty)
     mark(r, "trip", "done")

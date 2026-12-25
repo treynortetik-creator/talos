@@ -17,6 +17,10 @@ struct ControllerSuperviseStubGuardTests {
     #expect(body.contains("SuperviseAgentHost.shared.run"), "ScratchWorld must stub the helper's run (a fake that executes nothing)")
     #expect(body.components(separatedBy: "SuperviseAgentHost.shared.resolve").count >= 3, "resolve is put back after the suite")
     #expect(body.components(separatedBy: "SuperviseAgentHost.shared.run").count >= 3, "run is put back after the suite")
+    // #1487: an owner's press runs the start under a pty through `ownerRun`; a scratch suite must never reach the real one
+    let wider = String(text[scope...].prefix(3200))
+    #expect(wider.contains("SuperviseAgentHost.shared.ownerRun = { _, _, _ in"), "ScratchWorld must stub the owner's pty runner")
+    #expect(wider.components(separatedBy: "SuperviseAgentHost.shared.ownerRun").count >= 4, "ownerRun is put back after the suite")
   }
 
   /// One @Suite attribute plus its type's body, up to the next @Suite.
@@ -63,15 +67,6 @@ struct ControllerSuperviseStubGuardTests {
       }
     }
     #expect(builders >= 8, "the scan found \(builders) suites: it is not reading the sources")
-  }
-
-  /// #1487: an owner's press runs the start under a pty through `ownerRun`; a scratch suite must never reach the real one.
-  @Test func theScratchWorldStubsTheOwnerPtyRunnerToo() throws {
-    let text = try String(contentsOf: Self.support, encoding: .utf8)
-    let scope = try #require(text.range(of: "struct ScratchWorld")).lowerBound
-    let body = String(text[scope...].prefix(3200))
-    #expect(body.contains("SuperviseAgentHost.shared.ownerRun = { _, _, _ in"), "ScratchWorld must stub the owner's pty runner")
-    #expect(body.components(separatedBy: "SuperviseAgentHost.shared.ownerRun").count >= 4, "ownerRun is put back after the suite")
   }
 
   /// #2428: the hold is only worth something while the app wires it: begun before the launch's install is asked, ended when it answers,

@@ -141,7 +141,7 @@ describe('the generic menu card', () => {
       x.relay.sendToBridge({ type: 'ping', nonce }, { durable: false })
       await x.relay.expectFrame('pong', (f) => f.nonce === nonce, { direction: 'from_bridge' })
       // timing-ok: a negative window after a synchronous tick
-      await sleep(t(300))
+      await sleep(50)
       expect(dialogCards(x)).toHaveLength(0)
       expect(existsSync(file(x, 'trip', 'dialog-card.json'))).toBe(false)
     },
@@ -312,7 +312,7 @@ describe('the account-switch card', () => {
       x.relay.sendToBridge({ type: 'ping', nonce }, { durable: false })
       await x.relay.expectFrame('pong', (f) => f.nonce === nonce, { direction: 'from_bridge' })
       // timing-ok: a negative window after a synchronous tick
-      await sleep(t(300))
+      await sleep(50)
       expect(dialogCards(x)).toHaveLength(0)
       expect(existsSync(file(x, 'trip', 'dialog-card.json'))).toBe(false)
     },

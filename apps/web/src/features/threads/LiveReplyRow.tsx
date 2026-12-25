@@ -4,12 +4,13 @@
 // the newest block is worked out again as the text grows, and only what is new in it is put in (patchMarkup.ts; a list is one block,
 // however long). No fade: the paragraph being written changes on every update, and a fade would start over each time. Mermaid and other
 // heavy blocks are plain code here and become diagrams only in the finished message.
-import { ownValue } from '@talos-app/protocol'
+import { type MessageT, ownValue } from '@talos-app/protocol'
 import { type MouseEvent, memo, useEffect, useLayoutEffect, useRef } from 'react'
 import { renderMarkdown } from '../../lib/markdown.ts'
 import { patchMarkup } from '../../lib/patchMarkup.ts'
 import { LIVE_REPLY_STALE_MS, useLiveReply } from './liveReply.ts'
 import { tidyTail } from './liveTail.ts'
+import { UnderRow } from './MessageView.tsx'
 import { splitMarkdownBlocks } from './markdownStreamBlocks.ts'
 import { useAgentName } from './useThreads.ts'
 
@@ -56,6 +57,17 @@ export function LiveReplyRow({ threadId }: { threadId: string }) {
     return () => clearTimeout(t)
   }, [at, threadId])
   if (!live || Date.now() - live.at >= LIVE_REPLY_STALE_MS) return null
+  const m: MessageT = {
+    id: `live-${threadId}`,
+    thread_id: threadId,
+    author: 'agent',
+    kind: 'text',
+    text: live.text,
+    format: 'markdown',
+    attachments: [],
+    via: 'app',
+    created_at: new Date(live.at).toISOString(),
+  }
   return (
     <article
       className="flex justify-start px-4 py-1 [overflow-anchor:none]"
@@ -66,6 +78,10 @@ export function LiveReplyRow({ threadId }: { threadId: string }) {
       <div className="w-full min-w-0">
         <div className="w-full min-w-0 text-text">
           <LiveText text={live.text} />
+          {/* the room of the finished message's own row: the text does not move when that takes over */}
+          <div className="invisible" aria-hidden="true" inert>
+            <UnderRow m={m} actionable />
+          </div>
         </div>
       </div>
     </article>

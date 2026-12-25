@@ -7,7 +7,7 @@ import TalosDesktopCore
 /// The look at the release feed that "Check for Updates" makes before anything else is running: on the same signed file feed as the
 /// updater's own tests. The updater here is never started and never ticked (the app before sign-in), automatic updates are off in most
 /// of these, there is no agent and no clone.
-@Suite("Check for updates: the look at the feed", .serialized)
+@Suite("Check for updates: the look at the feed")
 struct UpdateProbeTests {
   typealias Rig = AutoUpdaterTests.Rig
 

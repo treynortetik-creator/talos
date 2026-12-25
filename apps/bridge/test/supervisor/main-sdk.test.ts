@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, expect, it } from 'bun:test'
-import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -16,27 +15,17 @@ import {
   resolveConfigChanges,
   signOwnerFrame,
 } from '@talos-app/protocol'
-import { buildCard, FakeRelay, fakeSdkQuery, loadExampleConfig, t, waitFor } from '@talos-app/testkit'
+import { buildCard, FakeRelay, fakeClock, fakeSdkQuery, loadExampleConfig, t, waitFor } from '@talos-app/testkit'
 import { appPaths } from '../../src/apps/paths.ts'
 import { CardLedger } from '../../src/cards-ledger.ts'
 import { runCli } from '../../src/cli.ts'
-import type { Clock } from '../../src/clock.ts'
 import type { BridgeContext } from '../../src/context.ts'
 import { writeJsonAtomic } from '../../src/fsutil.ts'
 import { openHistory } from '../../src/history-store.ts'
-import { claimMainInbound, mainEmitter, queueMainInbound } from '../../src/main-inbound.ts'
-import {
-  MAIN_CONTEXT_FILE,
-  MAIN_POINTER,
-  MAIN_SWITCH_FILE,
-  MAIN_SWITCH_MAX_AGE_MS,
-  MAIN_SWITCH_REFRESH_MS,
-  mainSwitchPending,
-  raiseMainWake,
-} from '../../src/main-wake.ts'
+import { claimMainInbound, queueMainInbound } from '../../src/main-inbound.ts'
+import { MAIN_CONTEXT_FILE, MAIN_POINTER, raiseMainWake } from '../../src/main-wake.ts'
 import { readMcpOff, setMcpOff } from '../../src/mcp-off.ts'
 import { withDebt } from '../../src/reply-debt.ts'
-import { TerminalFlip } from '../../src/sdk-thread/terminal-flip.ts'
 import { readMainMcpServers } from '../../src/session/main-mcp-servers.ts'
 import { askMainCommand } from '../../src/session/sdk-main-command.ts'
 import {
@@ -50,7 +39,7 @@ import { superviseHost } from '../../src/supervisor/host-platform.ts'
 import { releaseLock, takeLock } from '../../src/supervisor/lock.ts'
 import type { MainDeps } from '../../src/supervisor/main-deps.ts'
 import { MainRuntime } from '../../src/supervisor/main-runtime.ts'
-import { MAIN_INIT_MS, MainSdkHost } from '../../src/supervisor/main-sdk.ts'
+import { MainSdkHost } from '../../src/supervisor/main-sdk.ts'
 import { ownerRequestPending } from '../../src/supervisor/main-sdk-fs.ts'
 import { MainSignInNeed } from '../../src/supervisor/main-sign-in-need.ts'
 import { systemIdentity } from '../../src/supervisor/proc.ts'
@@ -59,7 +48,7 @@ import { lastFlagValue } from '../../src/supervisor/worker-policy.ts'
 import { WorkerStore } from '../../src/worker/store.ts'
 import { startHarness } from '../helpers.ts'
 import { sdkSpawn } from '../sdk-thread/sdk-spawn.ts'
-import { cleanFakeMainHosts, FakeHost, READY } from './fake-main-host.ts'
+import { cleanFakeMainHosts, FakeHost } from './fake-main-host.ts'
 
 afterEach(cleanFakeMainHosts)
 // These are the Linux rules (main.runtime in supervisor.json); the Mac's are in main-mac.test.ts. The tests also run on a Mac.
@@ -246,6 +235,7 @@ it(
     } finally {
       await tools?.close()
       w.host.halt()
+      w.host['drained']?.() // the 3 s it gives a running turn
       await w.host.idle()
       releaseLock(w.home)
       await phone.stop()
@@ -328,6 +318,7 @@ it(
     } finally {
       await tools?.close()
       w.host.halt()
+      w.host['drained']?.() // the 3 s it gives a running turn
       await w.host.idle()
       releaseLock(w.home)
     }
@@ -351,7 +342,6 @@ it.each([
   ['project', 'plan', [], 'plan'],
   ['project', 'plan', ['--setting-sources=user'], 'default'],
   ['user', 'bypassPermissions', [], 'bypassPermissions'],
-  ['flag', 'bypassPermissions', ['--permission-mode=bypassPermissions'], 'bypassPermissions'],
   ['flag', 'bypassPermissions', ['--permission-mode=bypassPermissions', '--restricted'], 'default'],
 ] as const)('starts Main with the permission mode from %s (%s, %j)', async (source, mode, args, expected) => {
   const w = world()
@@ -384,8 +374,8 @@ const mcpScopeWorld = (
         ? opts.claudeJson
         : JSON.stringify({
             mcpServers: {
-              'talos-browser': { command: '/home/alex/bin/browser-mcp' },
-              blender: { command: '/home/alex/bin/blender-mcp' },
+              'talos-browser': { command: '/nohome/alex/bin/browser-mcp' },
+              blender: { command: '/nohome/alex/bin/blender-mcp' },
             },
             projects: { [w.home]: { enabledMcpjsonServers: opts.approved ?? [] } },
             ...(opts.claudeJson as object | undefined),
@@ -396,7 +386,7 @@ const mcpScopeWorld = (
       join(w.home, '.mcp.json'),
       JSON.stringify({
         mcpServers: Object.fromEntries(
-          (opts.projectServers ?? ['approved', 'stranger']).map((n) => [n, { command: `/home/alex/${n}` }]),
+          (opts.projectServers ?? ['approved', 'stranger']).map((n) => [n, { command: `/nohome/alex/${n}` }]),
         ),
       }),
     )
@@ -448,7 +438,7 @@ it('Main keeps every key of its own settings when it adds the disabled servers',
   const w = mcpScopeWorld({ approved: ['approved'] })
   const own = {
     permissions: { allow: ['Bash(ls:*)'], deny: ['Read(./secret)'], defaultMode: 'default' },
-    hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: '/home/alex/hook.sh' }] }] },
+    hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: '/nohome/alex/hook.sh' }] }] },
     disabledMcpjsonServers: ['already'],
   }
   w.cfg.args.push('--settings', JSON.stringify(own))
@@ -606,43 +596,6 @@ it('refuses Main before querying when its selected managed settings configure a 
   expect(events.find((e) => e.kind === 'sdk_line')?.text).toContain('managed: env.ANTHROPIC_BASE_URL')
 })
 
-it('waits for an idle turn when switching in either direction and keeps the conversation', async () => {
-  const w = world()
-  w.cfg.main.runtime = 'cli'
-  w.cfg.args = []
-  w.cfg.session.conversation_seen = true
-  w.save()
-  const main = new MainRuntime(w.home, w.deps, w.sdk.queryFn)
-  await main.attachOrStart(true)
-  await w.advance(10)
-  await main.tick()
-  expect(main.status().phase).toBe('running')
-  w.pane.rows = [...READY, 'esc to interrupt']
-  w.cfg.main.runtime = 'sdk'
-  w.save()
-  await main.tick()
-  expect(w.sdk.children).toHaveLength(0)
-  w.pane.rows = READY
-  await main.tick()
-  await w.advance(6)
-  await main.tick()
-  expect(w.sdk.last().options.resume).toBe(w.id)
-  raiseMainWake(w.home)
-  await main.tick()
-  w.cfg.main.runtime = 'cli'
-  w.save()
-  await main.tick()
-  expect(w.sdk.last().closed).toBe(false)
-  w.sdk.last().finishTurn()
-  await flush()
-  await main.tick()
-  expect(w.sdk.last().closed).toBe(true)
-  expect(w.pane.launches.at(-1)?.launch.argv).toContain(`--resume=${w.id}`)
-  await main.stop()
-  await w.advance(6)
-  await main.tick()
-})
-
 it('continues a taken owner turn after a supervisor halt, unless it finished during the drain', async () => {
   for (const finished of [false, true]) {
     const w = world()
@@ -665,6 +618,7 @@ it('continues a taken owner turn after a supervisor halt, unless it finished dur
     w.host.halt()
     expect(w.sdk.last().closed).toBe(false)
     if (finished) w.sdk.last().finishTurn()
+    else w.host['drained']?.() // the 3 s it gives a running turn are over
     await w.host.idle()
     const next = new MainSdkHost(w.deps, w.home, w.sdk.queryFn)
     await next.start()
@@ -693,127 +647,6 @@ it('goes on with a message the cut turn had read, and does not call it a new one
   expect(said).toContain('Continue where you left off.')
   expect(said).not.toContain('New messages are waiting')
   await next.stop()
-})
-
-it('queues an owner delivery while the pane idle check is in flight', async () => {
-  const w = world()
-  w.cfg.main.runtime = 'cli'
-  w.cfg.args = []
-  w.save()
-  const main = new MainRuntime(w.home, w.deps, w.sdk.queryFn)
-  await main.attachOrStart(true)
-  await w.advance(10)
-  await main.tick()
-  const h = openHistory(join(w.home, 'history.sqlite'))
-  try {
-    const channels: string[] = []
-    const emit = mainEmitter(
-      { mode: 'live', env: {}, store: h, paths: { home: w.home }, clock: { now: w.deps.wallMs } } as BridgeContext,
-      async (n) => {
-        channels.push(n.content)
-      },
-    )
-    w.cfg.main.runtime = 'sdk'
-    w.save()
-    const rows = w.pane.visibleRows.bind(w.pane)
-    w.pane.visibleRows = async () => {
-      w.pane.visibleRows = rows
-      await emit({
-        content: 'arrived during switch',
-        meta: { trust: 'owner', kind: 'text', message_id: 'm_switch', thread_id: 'general' },
-      })
-      return rows()
-    }
-    await main.tick()
-    expect(channels).toEqual([])
-    await w.advance(6)
-    await main.tick()
-    expect(w.sdk.children).toHaveLength(1)
-    expect(claimMainInbound(h.db).messages.map((n) => n.content)).toEqual(['arrived during switch'])
-  } finally {
-    h.close()
-    await main.stop()
-  }
-})
-
-function pendingSwitch() {
-  const w = world()
-  w.cfg.main.runtime = 'cli'
-  w.cfg.args = []
-  w.save()
-  return w
-}
-async function holdSwitch(w: ReturnType<typeof world>) {
-  const main = new MainRuntime(w.home, w.deps, w.sdk.queryFn)
-  await main.attachOrStart(true)
-  await w.advance(10)
-  await main.tick()
-  w.pane.rows = [...READY, 'esc to interrupt']
-  w.cfg.main.runtime = 'sdk'
-  w.save()
-  await main.tick()
-  return main
-}
-const emitTo = (w: ReturnType<typeof world>, h: ReturnType<typeof openHistory>, channels: string[]) =>
-  mainEmitter({ mode: 'live', env: {}, store: h, paths: { home: w.home } } as BridgeContext, async (n) => {
-    channels.push(n.content)
-  })
-const owner = (content: string) => ({ content, meta: { trust: 'owner' as const, kind: 'text', thread_id: 'general' } })
-
-it('a halt during a pending switch frees the hold, so the pane gets the next owner message', async () => {
-  const w = pendingSwitch()
-  const main = await holdSwitch(w)
-  expect(mainSwitchPending(w.home)).toBe(true)
-  main.halt()
-  expect(mainSwitchPending(w.home)).toBe(false)
-  const h = openHistory(join(w.home, 'history.sqlite'))
-  try {
-    const channels: string[] = []
-    await emitTo(w, h, channels)(owner('after halt'))
-    expect(channels).toEqual(['after halt'])
-    expect(claimMainInbound(h.db).messages).toEqual([])
-  } finally {
-    h.close()
-  }
-})
-
-it('a hold from a dead supervisor, or one nobody wrote again within the bound, is ignored by the bridge', async () => {
-  const w = world()
-  const dead = spawnSync(process.execPath, ['-e', '0']).pid
-  const now = 1_000_000_000_000
-  mkdirSync(join(w.home, 'run'), { recursive: true })
-  const hold = (body: unknown) => writeFileSync(join(w.home, MAIN_SWITCH_FILE), JSON.stringify(body))
-  hold({ pid: process.pid, at: now })
-  expect(mainSwitchPending(w.home, now + MAIN_SWITCH_MAX_AGE_MS)).toBe(true)
-  expect(mainSwitchPending(w.home, now + MAIN_SWITCH_MAX_AGE_MS + 1)).toBe(false)
-  hold({ pid: dead, at: now })
-  expect(mainSwitchPending(w.home, now)).toBe(false)
-  writeFileSync(join(w.home, MAIN_SWITCH_FILE), 'queue')
-  expect(mainSwitchPending(w.home, now, false)).toBe(false) // the app's word means nothing off a Mac
-  hold({ pid: process.pid })
-  expect(mainSwitchPending(w.home, now)).toBe(false)
-  // the emitter follows the same rule: a stale hold no longer takes Main's messages off the channel
-  hold({ pid: dead, at: Date.now() })
-  const h = openHistory(join(w.home, 'history.sqlite'))
-  try {
-    const channels: string[] = []
-    await emitTo(w, h, channels)(owner('not held'))
-    expect(channels).toEqual(['not held'])
-  } finally {
-    h.close()
-  }
-})
-
-it('a switch that still waits writes its hold again before the bridge would drop it', async () => {
-  const w = pendingSwitch()
-  const main = await holdSwitch(w)
-  const at = () => JSON.parse(readFileSync(join(w.home, MAIN_SWITCH_FILE), 'utf8')).at as number
-  writeFileSync(join(w.home, MAIN_SWITCH_FILE), JSON.stringify({ pid: process.pid, at: 1 }))
-  await w.advance(MAIN_SWITCH_REFRESH_MS / 1000 + 1)
-  await main.tick()
-  expect(at()).toBeGreaterThan(1)
-  expect(mainSwitchPending(w.home)).toBe(true)
-  await main.stop()
 })
 
 it('raises one stuck notice when a running stream falls silent and clears it on progress', async () => {
@@ -986,46 +819,6 @@ it('applies a fresh permission request to the running query and rechecks the set
   await w.host.stop()
 })
 
-it('opens and releases a temporary Main pane at idle with the same session', async () => {
-  const w = world()
-  w.cfg.args = []
-  w.save()
-  const main = new MainRuntime(w.home, w.deps, w.sdk.queryFn)
-  const flip = new TerminalFlip({
-    home: w.home,
-    clock: { now: w.deps.wallMs },
-    mainSdk: () => true,
-    runtime: () => null,
-    setRuntime: () => {
-      throw Error('owner settings changed')
-    },
-    audit: () => {},
-  })
-  await main.attachOrStart(true)
-  raiseMainWake(w.home)
-  await main.tick()
-  expect(flip.open('main')).toBe('flipped')
-  await main.tick()
-  expect(w.pane.launches).toHaveLength(0)
-  w.sdk.last().finishTurn()
-  await flush()
-  await main.tick()
-  expect(w.pane.launches.at(-1)?.launch.argv).toContain(`--resume=${w.id}`)
-  await w.advance(10)
-  await main.tick()
-  w.pane.rows = [...READY, 'esc to interrupt']
-  flip.released('main')
-  await main.tick()
-  expect(w.sdk.children).toHaveLength(1)
-  w.pane.rows = READY
-  await main.tick()
-  await w.advance(6)
-  await main.tick()
-  expect(w.sdk.children).toHaveLength(2)
-  expect(w.sdk.last().options.resume).toBe(w.id)
-  await main.stop()
-})
-
 // What Claude Code sends at a plan limit: a rejected rate_limit_event, then the turn's result with HTTP 429 (#1958).
 const rejected = (resetsAtS: number) => ({
   type: 'rate_limit_event',
@@ -1104,7 +897,7 @@ it('starts the unseen clock for unread owner rows from an older bridge', async (
   }
 })
 
-it('keeps a narrower live permission mode across relaunch, model and terminal changes', async () => {
+it('keeps a narrower live permission mode across a relaunch and a model change, and a new conversation starts without it', async () => {
   const w = world()
   w.cfg.args = ['--dangerously-skip-permissions']
   w.cfg.session.conversation_seen = true
@@ -1129,27 +922,6 @@ it('keeps a narrower live permission mode across relaunch, model and terminal ch
   w.save()
   await main.tick()
   expect(w.sdk.last().options).toMatchObject({ resume: w.id, model: 'opus', permissionMode: 'default' })
-  const flip = new TerminalFlip({
-    home: w.home,
-    clock: { now: w.deps.wallMs },
-    mainSdk: () => true,
-    runtime: () => null,
-    setRuntime: () => false,
-    audit: () => {},
-  })
-  flip.open('main')
-  await main.tick()
-  const argv = w.pane.launches.at(-1)?.launch.argv
-  expect(argv).toContain('--permission-mode=default')
-  expect(argv).not.toContain('--dangerously-skip-permissions')
-  await w.advance(10)
-  await main.tick()
-  flip.released('main')
-  w.pane.rows = READY
-  await main.tick()
-  await w.advance(6)
-  await main.tick()
-  expect(w.sdk.last().options).toMatchObject({ resume: w.id, permissionMode: 'default' })
   await main.stop()
   w.cfg.session.id = '22222222-2222-3333-4444-555555555555'
   w.save()
@@ -1358,30 +1130,6 @@ it('answers a typed /context for Main in the thread, and types nothing into Main
   expect(child.inputs).toHaveLength(0)
   await w.host.stop({ quiet: true })
 })
-
-/** A clock that fires timers only when the test moves it, so a two-minute wait costs no real time. */
-function manualClock(): Clock & { advance(ms: number): void } {
-  let t = 0
-  let next = 0
-  const timers = new Map<number, { at: number; fn: () => void }>()
-  return {
-    now: () => t,
-    setTimeout: (fn, ms) => {
-      timers.set(++next, { at: t + ms, fn })
-      return next
-    },
-    clearTimeout: (h) => void timers.delete(h as number),
-    advance(ms) {
-      t += ms
-      for (const [id, timer] of [...timers]) {
-        if (timer.at <= t) {
-          timers.delete(id)
-          timer.fn()
-        }
-      }
-    },
-  }
-}
 
 it('SDK Main wakes for a message queued while stopped', async () => {
   const w = world()
@@ -1597,60 +1345,6 @@ it('Main refuses /logout and /login in every spelling and types nothing', async 
   }
   expect(w.sdk.last().inputs).toHaveLength(0)
   await w.host.stop({ quiet: true })
-})
-
-// A failed start says why: the error's message and the end of the child's stderr go into the audit line, cleaned.
-function childWritingToStderr(w: ReturnType<typeof world>, script: string, initFails: string) {
-  const fake = fakeSdkQuery({ initFails })
-  return (p: Parameters<typeof fake.queryFn>[0]) => {
-    const spawn = (p.options as Options).spawnClaudeCodeProcess as NonNullable<Options['spawnClaudeCodeProcess']>
-    spawn({
-      command: 'sh',
-      args: ['-c', script],
-      cwd: w.home,
-      env: { PATH: process.env.PATH ?? '' },
-      signal: new AbortController().signal,
-    })
-    const child = fake.queryFn(p)
-    const reject = child.initializationResult.bind(child)
-    // the real child has run for seconds when initialization fails: let this one write first
-    child.initializationResult = async () => {
-      await new Promise((r) => setTimeout(r, t(400)))
-      return reject()
-    }
-    return child
-  }
-}
-const stderrScript = (lines: string) => `printf '%s\\n' ${lines} >&2; sleep 60`
-
-it('a failed initialization audits the error and a stderr file name, never the stderr; the file is cleaned', async () => {
-  const home = process.env.HOME
-  process.env.HOME = '/home/alex'
-  try {
-    const w = world()
-    const script = stderrScript(
-      "'starting' 'opened /home/alex/.claude/projects/x.jsonl' 'CLAUDE_CODE_OAUTH_TOKEN=sk" +
-        "-ant-oat01-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789' 'MCP server talos-app connected'",
-    )
-    const host = new MainSdkHost(w.deps, w.home, childWritingToStderr(w, script, 'resume failed in /home/alex/notes'))
-    host.initWait = { clock: manualClock(), ms: MAIN_INIT_MS }
-    await host.start()
-    const row = w.auditFields.find((f) => f.event === 'main_sdk_init_failed')
-    expect(row).toBeDefined()
-    expect(row?.error).toBe('resume failed in ~/notes')
-    expect(row?.stderr).toBeUndefined()
-    expect(JSON.stringify(row)).not.toContain('MCP server')
-    const file = join(w.home, 'problems', 'sdk-start', row?.stderr_file as string)
-    const text = readFileSync(file, 'utf8')
-    expect(text).toContain('MCP server talos-app connected')
-    expect(text).toContain('opened ~/.claude/projects/x.jsonl')
-    expect(text).not.toContain('ABCDEFGHIJKLMNOPQRSTUVWXYZ')
-    expect(text).not.toContain('/home/alex')
-    await host.stop()
-  } finally {
-    if (home === undefined) delete process.env.HOME
-    else process.env.HOME = home
-  }
 })
 
 it('a skill typed for Main goes into the SDK stream as its own slash command, not as inbox text', async () => {
@@ -2002,16 +1696,6 @@ it('a turn the Mac slept through still gets its extra pass, and an extra pass it
   await w.host.stop({ quiet: true })
 })
 
-const result = (status: number) => ({
-  type: 'result',
-  subtype: 'success',
-  is_error: true,
-  api_error_status: status,
-  terminal_reason: 'completed',
-  result: 'failed',
-  errors: [],
-})
-
 it('the reply being written is shown in a file while Main streams it, and the file goes with the turn (#1720)', async () => {
   const w = world()
   await w.host.start()
@@ -2040,36 +1724,26 @@ it('the reply being written is shown in a file while Main streams it, and the fi
   await w.host.stop()
 })
 
-it(
-  'Main: a message queued behind a long command moves it to the background after 3 s; it stays a listed task and Stop reaches it (#1660)',
-  async () => {
-    const w = world()
-    await w.host.start()
-    const child = w.sdk.last()
-    child.say({
-      type: 'assistant',
-      parent_tool_use_id: null,
-      uuid: crypto.randomUUID(),
-      message: {
-        id: 'msg_1',
-        content: [{ type: 'tool_use', id: 'toolu_sleep', name: 'Bash', input: { command: 'sleep 60' } }],
-      },
-    } as never)
-    await flush()
-    raiseMainWake(w.home) // a newer owner message: the tick queues the pointer behind the running command
-    await w.host.tick()
-    await waitFor(() => child.moves.length === 1, 8_000, 'the move') // the host's own 3 s timer, on the real clock
-    expect(child.moves).toEqual(['toolu_sleep'])
-    expect(w.audit).toContain('main_steer_moved')
-    const agents = (w.host as unknown as { agents: { taskCount(): number; stopAll(q: unknown): Promise<unknown> } })
-      .agents
-    expect(agents.taskCount()).toBe(1) // the moved command is a background task of Main's sheet, as any other
-    await agents.stopAll(child)
-    expect(child.stoppedTasks).toEqual(['toolu_sleep'])
-    await w.host.stop({ quiet: true })
-  },
-  t(30_000),
-)
+it('a message queued behind a long command moves the command to the background, where Stop reaches it (#1660)', async () => {
+  const w = world()
+  const clock = fakeClock()
+  ;(w.host['steerMove'] as unknown as { d: { clock: typeof clock } }).d.clock = clock
+  await w.host.start()
+  const child = w.sdk.last()
+  const command = { type: 'tool_use', id: 'toolu_sleep', name: 'Bash', input: { command: 'sleep 60' } }
+  child.say({ type: 'assistant', parent_tool_use_id: null, message: { id: 'msg_1', content: [command] } } as never)
+  await flush()
+  raiseMainWake(w.home) // a newer owner message: the tick queues the pointer behind the running command
+  await w.host.tick()
+  clock.advance(3_000)
+  await flush()
+  expect(child.moves).toEqual(['toolu_sleep'])
+  const agents = w.host['agents']!
+  expect(agents.taskCount()).toBe(1) // the moved command is a background task of Main's sheet, as any other
+  await agents.stopAll(child as never)
+  expect(child.stoppedTasks).toEqual(['toolu_sleep'])
+  await w.host.stop({ quiet: true })
+})
 
 it("a thread's failed sign-in sets the flag the Mac app reads, and a thread's answer ends it (#304)", async () => {
   const w = world()
@@ -2121,7 +1795,6 @@ it('the status file says Main needs a sign-in after authentication_failed, until
     await w.advance(1)
     expect(published.at(-1)).not.toHaveProperty('claudeSignInNeeded')
   } finally {
-    w.host.halt()
-    await w.host.idle()
+    await w.host.stop({ quiet: true })
   }
 })

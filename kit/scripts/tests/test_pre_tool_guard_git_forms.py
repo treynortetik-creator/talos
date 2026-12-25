@@ -4,11 +4,11 @@ argument; and an ordinary push followed by another command that has a -f of its 
 Run: python3 kit/scripts/tests/test_pre_tool_guard_git_forms.py"""
 import json
 import os
+import resource
 import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 
@@ -20,12 +20,12 @@ class GitForms(unittest.TestCase):
         self.box = tempfile.mkdtemp(prefix="ptg-")
         self.addCleanup(shutil.rmtree, self.box, True)
 
-    def verdict(self, command, unattended=False):
+    def verdict(self, command, unattended=False, **kw):
         env = {"PATH": os.environ["PATH"], "HOME": self.box, "PYTHONDONTWRITEBYTECODE": "1"}
         if unattended:
             env["CHRONOS_RUN"] = "1"
         call = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": self.box}
-        return subprocess.run([sys.executable, HOOK], input=json.dumps(call), text=True, capture_output=True, env=env, timeout=30).returncode
+        return subprocess.run([sys.executable, HOOK], input=json.dumps(call), text=True, capture_output=True, env=env, timeout=120, **kw).returncode
 
     def check(self, want, commands, **kw):
         with ThreadPoolExecutor(4) as pool:                       # each verdict is its own process
@@ -154,14 +154,11 @@ class GitForms(unittest.TestCase):
                   "rm -" + "r" * 100000 + "1", "rm -" + "R" * 100000 + "1", "git -C r push " + "{a," * 30000, "git -C r push " + "${a" * 30000, "git -C r add " + "{a,b}" * 20000,
                   "git -C r push " + "$a" * 40000, "git reset `echo " * 10000, "git push " + " #" * 40000, "git push x" + "\\" * 100001 + "\n", 'echo "a" ' + "git add a " * 20000)
 
-        def seconds(c):
-            t = time.monotonic()
-            self.verdict(c)
-            return time.monotonic() - t
-
-        with ThreadPoolExecutor(2) as pool:
-            slow = {c[:20]: s for c, s in zip(hostile, pool.map(seconds, hostile)) if s >= 5}
-        self.assertEqual(slow, {})
+        # five seconds of processor time, not of the clock: a busy machine is no fault. Past it the system ends the hook with a signal
+        limit = lambda: resource.setrlimit(resource.RLIMIT_CPU, (5, 5))
+        with ThreadPoolExecutor(4) as pool:
+            codes = pool.map(lambda c: self.verdict(c, preexec_fn=limit), hostile)
+            self.assertEqual({c[:20]: r for c, r in zip(hostile, codes) if r not in (0, 2)}, {})
 
 
 if __name__ == "__main__":

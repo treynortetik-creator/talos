@@ -39,6 +39,8 @@ public enum PermissionsModel {
     public var why: String
     public var state: State
     public var action: Action
+    /// macOS itself says the person refused. A missing grant alone does not say that: it may never have been asked for.
+    public var saidNo = false
     /// Always true: nothing on this page blocks (D10).
     public var isWarningOnly: Bool { true }
     public var needsAttention: Bool { state != .granted }
@@ -51,7 +53,7 @@ public enum PermissionsModel {
     }
 
     /// What this state means for the owner, in words. nil when granted. A denial is never worded as a quiet success.
-    public var stateNote: String? { PermissionsModel.stateNote(kind: kind, state: state, action: action) }
+    public var stateNote: String? { PermissionsModel.stateNote(kind: kind, state: state, action: action, saidNo: saidNo) }
   }
 
   /// The System Settings pane for rows that have no prompt of their own.
@@ -79,18 +81,19 @@ public enum PermissionsModel {
     }
   }
 
-  public static func stateNote(kind: Kind, state: State, action: Action) -> String? {
+  public static func stateNote(kind: Kind, state: State, action: Action, saidNo: Bool = false) -> String? {
     switch (kind, state) {
     case (_, .granted): return nil
     case (.accessibility, _): return ScreenSetupText.missing(.accessibility)
     case (.screenRecording, _): return ScreenSetupText.missing(.screenRecording)
     case (.notifications, .missing):
-      return "You said no, so macOS blocks every Talos banner, including warnings. Turn them back on in System Settings \u{2192} Notifications \u{2192} Talos."
+      return "Not allowed yet, so macOS shows no Talos banners, not even warnings. You can turn them on in System Settings \u{2192} Notifications \u{2192} Talos."
     case (.notifications, .askedOnFirstUse): return "Not asked yet. macOS asks the first time a banner would show."
     case (.notifications, .unknown): return "Couldn't check. Talos can only ask macOS when it runs as the Talos app."
     case (.automation, _):
       return "Talos can't check this one. Press Ask now, then review it in System Settings \u{2192} Privacy & Security \u{2192} Automation."
-    case (_, .missing): return "You said no. macOS won't ask again; allow it in System Settings."
+    case (_, .missing):
+      return saidNo ? "You said no. macOS won't ask again; allow it in System Settings." : "Not allowed yet. You can turn it on in System Settings."
     case (_, .unknown): return "Couldn't check."
     case (_, .askedOnFirstUse):
       return action == .none ? "Not checked here. macOS asks the first time your agent needs it." : nil
@@ -102,17 +105,19 @@ public enum PermissionsModel {
     var out: [String] = []
     for k in Kind.allCases {
       for s in [State.granted, .missing, .askedOnFirstUse, .unknown] {
-        for a in [Action.none, .triggerPrompt] { if let n = stateNote(kind: k, state: s, action: a) { out.append(n) } }
+        for a in [Action.none, .triggerPrompt] {
+          for no in [false, true] { if let n = stateNote(kind: k, state: s, action: a, saidNo: no) { out.append(n) } }
+        }
       }
     }
     return out
   }
 
-  /// Where a row sits on the Privacy & access tab: what is allowed, what the owner said no to, and what has not come up yet.
-  public enum Group: Equatable, Sendable { case allowed, saidNo, notAskedYet }
+  /// Where a row sits on the Privacy & access tab: what is allowed, what is not allowed yet, and what has not come up yet.
+  public enum Group: Equatable, Sendable { case allowed, notAllowed, notAskedYet }
 
   /// "See and use the screen" is one row for two macOS permissions (the mouse and keyboard, and the screen itself): allowed only when
-  /// both are, "you said no" when either was refused, otherwise not asked yet.
+  /// both are, "not allowed yet" when either is missing, otherwise not asked yet.
   public static func screenState(accessibility: State, screenRecording: State) -> State {
     let both = [accessibility, screenRecording]
     if both.allSatisfy({ $0 == .granted }) { return .granted }
@@ -123,7 +128,7 @@ public enum PermissionsModel {
   public static func group(_ s: State) -> Group {
     switch s {
     case .granted: return .allowed
-    case .missing: return .saidNo
+    case .missing: return .notAllowed
     case .askedOnFirstUse, .unknown: return .notAskedYet
     }
   }
@@ -172,8 +177,8 @@ public enum PermissionsModel {
   public static let notificationsWhy = "Replies and when your agent needs you"
 
   /// Every 4.9 row, with its state from `check`.
-  public static func rows(check: (Kind) -> State) -> [Row] {
-    table.map { kind, title, why, action in Row(kind: kind, title: title, why: why, state: check(kind), action: action) }
+  public static func rows(check: (Kind) -> State, saidNo: (Kind) -> Bool = { _ in false }) -> [Row] {
+    table.map { kind, title, why, action in Row(kind: kind, title: title, why: why, state: check(kind), action: action, saidNo: saidNo(kind)) }
   }
 
   /// One line for the menu or onboarding header. Never "blocked": at most a count of warnings.

@@ -1,6 +1,6 @@
 {
   "api": 1,
-  "chronos": "0.5.0",
+  "chronos": "0.5.1",
   "as_of": "2026-10-10T10:00:00-04:00",
   "tz": "America/New_York",
   "session_runner": "talos",
@@ -11,6 +11,38 @@
   "jobs_file": "$HOME/.config/chronos/jobs.json",
   "state_dir": "$HOME/.chronos/state",
   "registry_synced_folder": false,
+  "misses": [
+    {
+      "id": "daily-digest",
+      "ds": "2026-10-09",
+      "quiet": false
+    },
+    {
+      "id": "check-in",
+      "ds": "2026-10-09T1715",
+      "quiet": false
+    },
+    {
+      "id": "mon-wed",
+      "ds": "2026-10-07T1215",
+      "quiet": false
+    },
+    {
+      "id": "swapped",
+      "ds": "2026-10-09",
+      "quiet": false
+    },
+    {
+      "id": "hostile",
+      "ds": "2026-10-09T2000",
+      "quiet": false
+    },
+    {
+      "id": "tight",
+      "ds": "2026-10-09T0945",
+      "quiet": false
+    }
+  ],
   "schedules": [
     {
       "id": "daily-digest",

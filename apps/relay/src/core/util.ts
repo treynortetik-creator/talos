@@ -27,3 +27,6 @@ export function longTimeout(clock: Clock, fn: () => void, ms: number, track: (h:
   }
   track(clock.setTimeout(() => longTimeout(clock, fn, ms - MAX, track), MAX))
 }
+
+/** Packed for an app that offers compression (#435): the big answers to opening and reconnecting. No sign-in secret is in them. */
+export const PACKED: ReadonlySet<string> = new Set(['history.page', 'ready', 'catchup.batch', 'catchup.snapshot'])

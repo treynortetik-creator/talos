@@ -79,8 +79,9 @@ function change(n: number, { gate, plan: planSh } = { gate: GATE, plan: PLAN }) 
   git('commit', '-qm', 'change')
   expect(git('diff', '--name-only', base, 'HEAD').split('\n')).toHaveLength(3 * n)
   const want = [
-    ...['typecheck', 'lint', 'notices', 'personal', 'size', 'retries', 'timing', 'vitest'],
+    ...['typecheck', 'lint', 'notices', 'personal', 'retries', 'timing', 'vitest'],
     ...vit.sort().map((t) => `\t${t}`),
+    ...['vitest-project', '\tprotocol', '\tweb'], // the web sources: both suites whole too
     ...['bun', '\tapps/bridge/test/scripts-named.test.ts'],
   ]
   const plan = (sh = 'bash', e: Record<string, string> = {}) =>

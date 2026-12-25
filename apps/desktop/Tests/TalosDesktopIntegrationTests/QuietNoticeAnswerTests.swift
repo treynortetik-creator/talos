@@ -27,7 +27,7 @@ struct QuietNoticeAnswerTests {
     try r.wake("trip")
     #expect(r.wait(20) { keys.keys.contains(key) }, "\(keys.keys) \(r.why("trip"))")
     // timing-ok: a negative window of several ticks
-    usleep(2_000_000)
+    usleep(1_200_000)
     #expect(keys.keys.filter { $0.hasPrefix("DIGIT") } == [key], "\(keys.keys)")
     #expect(r.offer == nil, "answered, so no card is left standing: \(String(describing: r.offer))")
   }
@@ -40,7 +40,7 @@ struct QuietNoticeAnswerTests {
     try r.wake("trip")
     #expect(r.wait(20) { r.offer != nil }, "no card: \(keys.keys) \(r.why("trip")) \(r.mgr.needsYou())")
     // timing-ok: a negative window of several ticks
-    usleep(2_000_000)
+    usleep(1_200_000)
     #expect(keys.keys.isEmpty, "\(keys.keys)")
     #expect(r.offer?.options == ["Apply", "Keep 1M", "Keep 400k"])
   }

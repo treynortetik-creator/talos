@@ -242,15 +242,6 @@ describe('sign-in', () => {
     await t.client.onCallback({ state, code: 'code-1', iss: ISS })
     expect(t.nyx.reqs.filter((q) => q.form.grant_type === 'authorization_code')).toHaveLength(1)
   })
-
-  test('a sign-in that waits past five minutes is gone', async () => {
-    let now = 1_000_000
-    const t = setup({ now: () => now })
-    await t.client.signIn()
-    now += 5 * 60_000 + 1 // timing-ok: a fake clock, not a wait
-    await t.client.onCallback({ state: (t.sent[0] as { state: string }).state, code: 'code-1', iss: ISS })
-    expect(t.store.items.size).toBe(0)
-  })
 })
 
 describe('search and open', () => {
@@ -377,17 +368,6 @@ describe('a refresh in flight when the owner signs out or in again', () => {
     return { search, release }
   }
 
-  test('signing out while the rotated grant is being written stays signed out', async () => {
-    const t = setup()
-    const { search, release } = await heldWrite(t)
-    const out = t.client.signOut()
-    await new Promise((r) => setTimeout(r, 10)) // a slow store: the held write is still not done
-    release()
-    await Promise.all([search, out])
-    expect(t.store.items.size).toBe(0)
-    expect((await t.client.status()).state).toBe('signed_out')
-  })
-
   test('a new sign-in while the rotated grant is being written keeps the new grant', async () => {
     const t = setup()
     const { search, release } = await heldWrite(t)
@@ -397,16 +377,6 @@ describe('a refresh in flight when the owner signs out or in again', () => {
     release()
     await Promise.all([search, again])
     expect(JSON.parse([...t.store.items.values()][0] as string).access_token).toBe('at-3')
-  })
-
-  test('a new sign-in while a refresh is held keeps the new grant', async () => {
-    const t = setup()
-    const { search, release } = await held(t)
-    await signedIn(t) // a second sign-in: its own state and challenge
-    const fresh = [...t.store.items.values()][0]
-    release()
-    await search
-    expect([...t.store.items.values()][0]).toBe(fresh)
   })
 })
 

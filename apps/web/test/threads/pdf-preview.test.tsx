@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
-import { PdfPreview } from '../../src/features/threads/PdfPreview.tsx'
+import { PdfPreview, PdfRoute } from '../../src/features/threads/PdfPreview.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
 import { createFakeClient } from '../../src/lib/fakeClient.ts'
 
@@ -55,6 +56,18 @@ it.each(['expanded', 'standalone'])('turns pages with the keyboard in the %s PDF
   expect(counter.textContent).toBe('2 / 3')
   await user.keyboard('{PageUp}')
   expect(counter.textContent).toBe('1 / 3')
+})
+
+it('a link to a PDF that cannot be one still has a way back', () => {
+  render(
+    <MemoryRouter initialEntries={['/pdf/not-a-file']}>
+      <Routes>
+        <Route path="/pdf/:id" element={<PdfRoute />} />
+      </Routes>
+    </MemoryRouter>,
+  )
+  expect(screen.getByRole('status').textContent).toBe('PDF unavailable')
+  expect(screen.getByRole('link', { name: 'Back to Talos' }).getAttribute('href')).toBe('/')
 })
 
 it('asks for the password of a locked PDF and never stores, sends or logs it', async () => {

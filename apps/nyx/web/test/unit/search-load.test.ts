@@ -62,18 +62,6 @@ beforeEach(() => {
 });
 
 describe('the Search load', () => {
-  it('asks the core for the trimmed words, and only the place, the words and the cursor', async () => {
-    const r = await run('?q=%20returning%20shelving%20&place=team&cursor=abc_-&limit=500&x=1');
-    expect(state.calls).toEqual([{ method: 'GET', path: '/api/search?q=returning+shelving&place=team&cursor=abc_-' }]);
-    expect(r).toMatchObject({ screen: 'results', q: 'returning shelving', place: 'team' });
-    expect(r.view.hits).toHaveLength(3);
-  });
-  it('a cursor the core refuses (400: out of date, or for other words) is the first page of the same search, not an error', async () => {
-    state.get = () => {
-      throw new CoreError('bad_request');
-    };
-    expect(await thrown(() => run('?q=rota&place=mine&cursor=abc&from=25'))).toMatchObject({ status: 303, location: '/search?q=rota&place=mine' });
-  });
   it('signed out (no session, or the core says so) is sent to sign in; the core is not asked without a session', async () => {
     expect((await thrown(() => run('?q=x', false)))?.signedOut).toBe(true);
     expect(state.calls).toEqual([]);

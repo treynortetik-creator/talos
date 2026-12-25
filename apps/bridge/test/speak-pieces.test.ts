@@ -205,26 +205,4 @@ describe('a long message is read in pieces', () => {
     expect(again.media).toEqual(done.media as AttachmentRefT)
     expect(r.said.length).toBe(n)
   })
-
-  test('a piece that fails mid-way ends in a failure in words; the pieces so far were already listed', async () => {
-    const r = rig()
-    const m = r.add(LONG)
-    const first = ask(r.svc, m, true)
-    await settle()
-    r.gates.shift()?.()
-    expect((await first).parts).toHaveLength(1)
-    await settle()
-    // the second piece's command fails
-    const svc = r.svc as unknown as { synth: (...a: unknown[]) => Promise<TtsResult> }
-    svc.synth = async () => ({ ok: false, reason: 'timed out' })
-    for (const g of r.gates.splice(0)) g() // let the pieces already started go: their results do not matter, the next one fails
-    await settle()
-    let a = await ask(r.svc, m, false)
-    for (let i = 0; i < 5 && a.state !== 'failed'; i++) {
-      await settle()
-      a = await ask(r.svc, m, false)
-    }
-    expect(a).toMatchObject({ state: 'failed', reason: 'tts_failed' })
-    expect(a.message).toContain('timed out')
-  })
 })

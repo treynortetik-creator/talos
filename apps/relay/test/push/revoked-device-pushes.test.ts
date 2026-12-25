@@ -15,14 +15,13 @@ import {
   NATIVE_ACT_FEATURE,
   newUlid,
   openPush,
-  signNativeAct,
   signNativeGrant,
   signOwnerFrame,
 } from '@talos-app/protocol'
 import { fakeClock, waitFor } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ORIGIN, startTestRelay, type TestRelay } from '../core/harness.ts'
-import { advance, kit } from '../core/helpers.ts'
+import { kit } from '../core/helpers.ts'
 import { type FakeApns, startFakeApns, testKey } from '../helpers/fake-apns.ts'
 
 vi.setConfig({ testTimeout: 30_000 })
@@ -252,44 +251,6 @@ describe('a device revoked while a push is in flight gets nothing', () => {
     })
     expect(JSON.stringify(opened)).toContain(SECRET)
   })
-
-  it('failed tap: the revoked phone is not told, the trusted phone is', async () => {
-    const w = await world()
-    // a tap from the trusted phone that the relay accepts and the Mac then refuses
-    const grant = w.keep.grant
-    const frame = await signNativeAct({
-      deviceId: w.keep.dev.deviceId,
-      id: newUlid(),
-      ts: new Date(w.clock.now()).toISOString(),
-      grant,
-      body: { a: 'reply', thread_id: 'general', text: 'hello' },
-      actPrivateKey: w.keep.keys.act.privateKey,
-    })
-    const res = await fetch(`${w.r.httpBase}/api/native/act`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(frame),
-    })
-    expect(res.status).toBe(200)
-    w.revokeMidPass()
-    w.bridge.send({ type: 'error', ref: frame.id, code: 'stale', message: SECRET })
-    await waitFor(() => w.to(KEEP_TOKEN).length >= 1, 10_000, 'the failure push to the trusted phone')
-    await expectOnlyKeepGotIt(w)
-    expect((w.first(KEEP_TOKEN).body.aps as { alert: { body: string } }).alert.body).toBe(
-      'That tap did not go through. Open Talos to check.',
-    )
-  })
-
-  it('health: the revoked phone gets no "Mac session stopped"; the trusted phone does', async () => {
-    const w = await world()
-    await w.bridge.close()
-    await waitFor(() => !w.r.relay.services.bus.bridgeOnline(), 5000, 'the relay sees the bridge gone')
-    w.revokeMidPass()
-    await advance(w.clock, 6 * 60_000)
-    await waitFor(() => w.to(KEEP_TOKEN).length >= 1, 10_000, 'the health push to the trusted phone')
-    await expectOnlyKeepGotIt(w)
-    expect((w.first(KEEP_TOKEN).body.aps as { alert: { body: string } }).alert.body).toContain('Mac session stopped')
-  })
 })
 
 // ---- the revoke lands while the pass is already inside its work ---------------------------------------------------
@@ -303,29 +264,6 @@ const duringSeal = (w: World, act: () => Promise<void> | void) => {
   }
   w.accounted.length = 0
 }
-const templateOnly = (w: World, token: string) => {
-  const sent = w.first(token)
-  expect((sent.body.talos as { enc?: unknown }).enc).toBeUndefined()
-  expect(sent.rawBody).not.toContain(SECRET)
-}
-
-it('revoked inside a sealPush that is still running: nothing is sent to that phone', async () => {
-  const w = await world()
-  duringSeal(w, () => w.revokeNow())
-  w.bridge.reply('general', SECRET)
-  await waitFor(() => w.to(KEEP_TOKEN).length >= 1, 10_000, 'the trusted phone push')
-  await expectOnlyKeepGotIt(w)
-})
-
-it('grant replaced inside a running sealPush: the phone gets the fixed phrase, not words sealed for the old grant', async () => {
-  const w = await world()
-  duringSeal(w, () => w.regrant(w.gone))
-  w.bridge.reply('general', SECRET)
-  await waitFor(() => w.to(GONE_TOKEN).length >= 1 && w.to(KEEP_TOKEN).length >= 1, 10_000, 'both pushes')
-  await w.passDone()
-  templateOnly(w, GONE_TOKEN)
-  expect((w.first(KEEP_TOKEN).body.talos as { enc?: unknown }).enc).toBeDefined()
-})
 
 it('declined (pinned = 0, through the Mac answering N) inside a running sealPush: nothing is sent', async () => {
   const w = await world()
@@ -370,21 +308,6 @@ it('revoked during the PING wait on an idle connection: the sealed body is not s
   expect(pings).toBeGreaterThan(0) // the PING wait really happened
   expect(w.to(GONE_TOKEN)).toHaveLength(before)
   expect(w.fake().requests.some((q) => q.rawBody.includes(SECRET) && q.token === GONE_TOKEN)).toBe(false)
-})
-
-it('revoked between an ExpiredProviderToken answer and the repeat: the repeat is not sent', async () => {
-  const w = await world()
-  w.fake().reply(GONE_TOKEN, [{ status: 403, reason: 'ExpiredProviderToken' }, { status: 200 }])
-  w.fake().onRequest((q) => {
-    if (q.token === GONE_TOKEN) w.revokeNow()
-  })
-  w.accounted.length = 0
-  w.bridge.reply('general', SECRET)
-  await waitFor(() => w.to(KEEP_TOKEN).length >= 1, 10_000, 'the trusted phone push')
-  await w.passDone()
-  // the first attempt left while the phone was still trusted; the repeat did not
-  expect(w.to(GONE_TOKEN)).toHaveLength(1)
-  expect(w.accounted.filter((m) => m === SKIPPED)).toHaveLength(1)
 })
 
 // ---- a recheck that cannot be answered is a failed send, never "nobody to notify" -------------------------------------

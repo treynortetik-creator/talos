@@ -14,7 +14,7 @@ afterEach(async () => {
 test('a slack_reply status write reaches the devices as a config.sync at the new rev', async () => {
   h = await startHarness()
   const x = h
-  await sleep(t(300))
+  await sleep(50)
   const syncs = () =>
     x.relay.frames
       .filter((f) => f.direction === 'from_bridge' && f.frame.type === 'config.sync')
@@ -49,7 +49,7 @@ test('a slack_reply status write reaches the devices as a config.sync at the new
   const cfg = x.bridge.ctx.config.config
   expect(cfg.rev).toBeGreaterThan(revBefore)
   await x.bridge.poll()
-  await sleep(t(300))
+  await sleep(50)
   expect(syncs()).toContain(cfg.rev)
   bots.stop()
 })

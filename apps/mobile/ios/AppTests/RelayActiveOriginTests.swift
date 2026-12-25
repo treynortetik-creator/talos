@@ -80,14 +80,7 @@ final class RelayActiveOriginTests: XCTestCase {
         XCTAssertEqual(controller.webView?.configuration.websiteDataStore.identifier, dataStore, "one data store per relay")
         XCTAssertTrue(controller.webView?.navigationDelegate is NavigationGate, "the guards are installed on this relay")
         XCTAssertFalse(controller.isShowingFirstRun)
-    }
-
-    func testEveryGuardedSiteHoldsTheContextsOwnTrustObject() throws {
-        use(try pairedStore(host: "mine.example.com", dataStore: UUID()))
-        let window = try makeWindow()
-        let controller = shown(window)
-        defer { window.isHidden = true }
-        let trust = try XCTUnwrap(controller.relayContext?.trust)
+        let trust = context.trust
         XCTAssertTrue(try XCTUnwrap(controller.guardedMessageHandler).trust === trust, "the bridge handler")
         XCTAssertTrue(try XCTUnwrap(controller.shareMessageHandler).trust === trust, "the share handler")
         XCTAssertTrue(try XCTUnwrap(controller.webView?.navigationDelegate as? NavigationGate).trust === trust, "the navigation gate")
@@ -141,13 +134,6 @@ final class RelayActiveOriginTests: XCTestCase {
         XCTAssertNotNil(controller.view.window?.rootViewController)
         let url = controller.webView?.url
         XCTAssertTrue(url == nil || url?.scheme == "capacitor" || url?.scheme == "about", "no relay page: \(String(describing: url))")
-    }
-
-    func testNothingPairedLoadsNoBundledPage() throws {
-        use(RelayStore(backing: InMemoryKeychain()), allowBuildTime: false)
-        let window = try makeWindow()
-        let controller = shown(window)
-        defer { window.isHidden = true }
         let location = try XCTUnwrap((controller.bridge as? CapacitorBridge)?.config.appLocation)
         XCTAssertFalse(FileManager.default.fileExists(atPath: location.appendingPathComponent("index.html").path),
                        "the web view is pointed at an empty folder, not the bundled page: \(location.path)")
@@ -166,8 +152,9 @@ final class RelayActiveOriginTests: XCTestCase {
         window.isHidden = true
     }
 
-    func testAControllerThatIsNotTheWindowsRootIsRefusedByThePluginGate() throws {
-        use(try pairedStore(host: "mine.example.com", dataStore: UUID()))
+    func testThePluginGateNamesThePagesPairingAndRefusesAControllerThatLeftTheWindow() throws {
+        let dataStore = UUID()
+        use(try pairedStore(host: "mine.example.com", dataStore: dataStore))
         let window = try makeWindow()
         let controller = shown(window)
         defer { window.isHidden = true }
@@ -175,6 +162,9 @@ final class RelayActiveOriginTests: XCTestCase {
         let recorder = try XCTUnwrap(NavigationRecorder.attach(to: controller))
         XCTAssertFalse(recorder.load(web, "https://mine.example.com/threads").timedOut, "the navigation never ended")
         XCTAssertTrue(TalosPluginGate.allows(controller.bridge), "the root controller's own page")
+        XCTAssertEqual(TalosPluginGate.keyId(controller.bridge), dataStore.uuidString,
+                       "the notification keys are named by the id the phone minted, not by the relay's own id")
+        XCTAssertNil(TalosPluginGate.keyId(nil))
         window.rootViewController = UIViewController()
         XCTAssertFalse(TalosPluginGate.allows(controller.bridge), "a controller that left the window (a relay switch) is refused")
     }
@@ -211,28 +201,6 @@ final class RelayActiveOriginTests: XCTestCase {
             center.unregisterUnlessPaired(besides: "A")
             XCTAssertEqual(unregistered, gone, "\(keys)")
         }
-    }
-
-    func testThePluginGateNamesThePairingThePageIsOn() throws {
-        let dataStore = UUID()
-        use(try pairedStore(host: "mine.example.com", dataStore: dataStore))
-        let window = try makeWindow()
-        let controller = shown(window)
-        defer { window.isHidden = true }
-        XCTAssertEqual(TalosPluginGate.keyId(controller.bridge), dataStore.uuidString,
-                       "the notification keys are named by the id the phone minted, not by the relay's own id")
-        XCTAssertNotEqual(TalosPluginGate.keyId(controller.bridge), id)
-        XCTAssertNil(TalosPluginGate.keyId(nil))
-    }
-
-    func testAReleaseRuntimeNeverFallsBackToTheCompiledOrigin() throws {
-        // Even when this build has a compiled-in server.url, a runtime that does not allow it shows the first-run screen.
-        use(RelayStore(backing: InMemoryKeychain()), allowBuildTime: false)
-        let window = try makeWindow()
-        let controller = shown(window)
-        defer { window.isHidden = true }
-        XCTAssertTrue(controller.isShowingFirstRun)
-        XCTAssertFalse(controller.webView?.navigationDelegate is NavigationGate)
     }
 
     func testAScanSavedProfileSwitchesTheNextController() throws {

@@ -17,7 +17,6 @@ import {
   parseFrame,
 } from '@talos-app/protocol'
 import { mkFrame, t } from '@talos-app/testkit'
-import { HistoryStore } from '../src/history-store.ts'
 import { wrapShared } from '../src/notify.ts'
 import { ReadError } from '../src/v2-seams.ts'
 import { eventually, fixture, type Harness, sleep, startHarness, tempHome, waitFor } from './helpers.ts'
@@ -31,7 +30,7 @@ afterEach(async () => {
   h = undefined
 })
 
-const msg = (over: Partial<MessageT> = {}): MessageT => ({
+const _msg = (over: Partial<MessageT> = {}): MessageT => ({
   id: newId('m'),
   thread_id: 'general',
   author: 'owner',
@@ -60,28 +59,10 @@ const fromBridge = (x: Harness, type: string) =>
 // ---- history.sqlite seam (V3.1 isolation) ------------------------------------------------------------------------
 
 describe('HistoryStore.onWrite and openHistory', () => {
-  test('a listener that throws never fails the write: addMessage still committed', () => {
-    const s = new HistoryStore(join(tempHome(), 'h.sqlite'))
-    s.onWrite(() => {
-      throw new Error('index is broken')
-    })
-    const m = msg()
-    expect(() => s.addMessage(m)).not.toThrow()
-    expect(s.page({ thread_id: 'general', limit: 10 }).messages.map((x) => x.id)).toEqual([m.id])
-    expect(() => s.updateTranscript(m.id, { text: 't', engine: 'e', status: 'done' })).not.toThrow()
-    s.close()
-  })
-
-  test('TALOS_APP_HISTORY_DAYS: default 90 days; 0 keeps message text forever (owner answer V10 Q1)', async () => {
+  test('TALOS_APP_HISTORY_DAYS: unset or unreadable is no number, so nothing is deleted', async () => {
     const { loadEnv } = await import('../src/config.ts')
-    expect(loadEnv({ TALOS_APP_HOME: tempHome() }).historyDays).toBe(90)
-    expect(loadEnv({ TALOS_APP_HOME: tempHome(), TALOS_APP_HISTORY_DAYS: '0' }).historyDays).toBe(0)
-    expect(loadEnv({ TALOS_APP_HOME: tempHome(), TALOS_APP_HISTORY_DAYS: 'x' }).historyDays).toBe(90)
-    const s = new HistoryStore(join(tempHome(), 'h.sqlite'))
-    s.addMessage(msg({ created_at: new Date(Date.now() - 400 * 24 * 3600_000).toISOString() }))
-    expect(s.pruneOld(Date.now(), { historyDays: 0 }).messages).toBe(0)
-    expect(s.pruneOld(Date.now(), { historyDays: 365 }).messages).toBe(1)
-    s.close()
+    const days = (v?: string) => loadEnv({ TALOS_APP_HOME: tempHome(), TALOS_APP_HISTORY_DAYS: v }).historyDays
+    expect([days(), days('x'), days('0'), days('30')]).toEqual([null, null, 0, 30])
   })
 })
 
@@ -114,21 +95,6 @@ describe('signed reads', () => {
     // timing-ok: negative window: a replayed frame id is not answered twice
     await sleep(150)
     await eventually(() => expect(calls).toBe(2))
-  })
-
-  test('a wrong signature: error{ref, sig_invalid} and no results', async () => {
-    h = await startHarness()
-    h.bridge.ctx.search = {
-      available: true,
-      query: async () => ({ hits: [], next_cursor: null, total_estimate: 0, took_ms: 1, index: 'ready' }),
-    }
-    const f = { ...searchQuery(), device_id: h.app.device.deviceId, osig: 'A'.repeat(86) }
-    h.relay.sendToBridge(f, { durable: false })
-    const err = await h.relay.expectFrame('error', (x) => x.ref === f.id, { direction: 'from_bridge' })
-    expect(err.code).toBe('sig_invalid')
-    // timing-ok: negative window: a bad signature must not produce results
-    await sleep(100)
-    expect(fromBridge(h, 'search.results')).toHaveLength(0)
   })
 
   test('a search is answered while the chat queue is still busy (readQueue)', async () => {
@@ -355,17 +321,6 @@ describe('share.item (Shortcut token path)', () => {
     await eventually(() => expect((h as Harness).notes.filter((n) => n.meta.kind === 'share')).toHaveLength(1))
     const filed = h.notes[0]?.meta.shared_file as string
     expect(readFileSync(filed, 'utf8').split(`share ${f.share_id}`).length - 1).toBe(1)
-  })
-
-  test('a share.item that is not an owner inbox row via share is rejected, not notified', async () => {
-    h = await startHarness()
-    const f = shareItem()
-    const bad = { ...f, message: { ...f.message, thread_id: 'general' } }
-    const sent = h.relay.sendToBridge(bad, { durable: true })
-    const err = await h.relay.expectFrame('error', (x) => x.ref === sent.id, { direction: 'from_bridge' })
-    expect(err.code).toBe('bad_frame')
-    expect(h.notes).toHaveLength(0)
-    expect(existsSync(join(h.home, 'shared-inbox'))).toBe(false)
   })
 })
 

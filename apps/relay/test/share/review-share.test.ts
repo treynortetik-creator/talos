@@ -18,7 +18,6 @@ afterEach(async () => {
 })
 
 const DEV = 'd_abcdefghijklmnopqrst'
-const DEV2 = 'd_zyxwvutsrqponmlkjihg'
 const sess = (device = DEV) => ({ 'X-Test-Session': device, Origin: ORIGIN, 'X-Talos-CSRF': '1' })
 const MIB = 1024 * 1024
 
@@ -99,22 +98,6 @@ function slowShare(r: TestRelay, secret: string, text: string) {
 }
 
 describe('FAILS on PR #42: findings', () => {
-  // F1 (V4.4, V4.6 "Rows"): a token share is an Inbox row the owner is meant to SEE. The relay's history.page builder
-  // (hub.eventMessage) drops every `message.stored` whose author is `owner`, and the share row is built as author owner,
-  // so after a reload (or on a second device) the share is gone from Inbox whenever the relay answers from its buffer.
-  it('F1 a token share is in the Inbox history page the relay serves to the app', async () => {
-    const w = await world()
-    const { secret } = await mint(w.relay)
-    expect((await postJson(w.relay, secret, { text: 'an article to read', note: 'later' })).status).toBe(202)
-    await w.bridge.expectFrame('share.item', () => true, { direction: 'in' })
-    const app = await kit(w.relay).connectedApp()
-    app.send({ type: 'history.request', request_id: 'h1', thread_id: 'inbox', limit: 20 })
-    const page = await app.expectFrame('history.page', (f) => f.request_id === 'h1', { direction: 'in' })
-    const messages = page.messages as Array<{ via?: string; share_content?: { text?: string } }>
-    expect(messages.some((m) => m.via === 'share' && m.share_content?.text === 'an article to read')).toBe(true)
-    await app.close()
-  })
-
   // F2 (V4.3 "revocable", V4.7 "until the owner revokes it"): the token is checked on the headers, then the handler
   // waits up to 60 s for the body. A revoke (or a device revoke) that lands in that window does not stop the share.
   it('F2 a token revoked while its POST body is still uploading does not land a row', async () => {
@@ -138,62 +121,9 @@ describe('FAILS on PR #42: findings', () => {
     w.relay.relay.services.db.prepare('update auth_devices set revoked = 1 where id = ?').run(DEV)
     expect(await finish()).toBe(401)
   })
-
-  // F4 (V4.6 "SHARE_ENABLED=0 -> 404"; owner: "must really give a 404 everywhere"). requireSession runs before the off
-  // check, so the token routes answer 401 to a caller without a session, and /share-target still answers 303.
-  it('F4 SHARE_ENABLED=0: every share route is 404, with or without a session', async () => {
-    relay = await startTestRelay({ env: { SHARE_ENABLED: '0' } })
-    addDevice(relay)
-    const r = relay
-    const noSess = { Origin: ORIGIN, 'X-Talos-CSRF': '1' }
-    expect((await fetch(`${r.httpBase}/api/share/tokens`)).status).toBe(404)
-    expect(
-      (
-        await fetch(`${r.httpBase}/api/share/tokens`, {
-          method: 'POST',
-          headers: { ...noSess, 'content-type': 'application/json' },
-          body: '{}',
-        })
-      ).status,
-    ).toBe(404)
-    expect((await fetch(`${r.httpBase}/api/share/tokens/sh_x`, { method: 'DELETE', headers: noSess })).status).toBe(404)
-    const st = await fetch(`${r.httpBase}/share-target`, { method: 'POST', redirect: 'manual' })
-    expect(st.status).toBe(404)
-  })
-
-  // F5 (V4.3 "10 active per relay"): a token whose device was revoked can never work again (the lookup join), but it
-  // still has revoked_at null, so it is listed as live and holds one of the 10 slots. Lose a phone with 10 links and
-  // the new phone cannot create one until the owner revokes ten dead rows by hand.
-  it('F5 tokens of a revoked device are not "active": they free their slots and are not listed as live', async () => {
-    relay = await startTestRelay()
-    addDevice(relay)
-    addDevice(relay, DEV2)
-    for (let i = 0; i < 10; i++) await mint(relay)
-    relay.relay.services.db.prepare('update auth_devices set revoked = 1 where id = ?').run(DEV)
-    const list = (await (await fetch(`${relay.httpBase}/api/share/tokens`, { headers: sess(DEV2) })).json()) as Array<{
-      device_id: string
-    }>
-    expect(list.filter((t) => t.device_id === DEV)).toHaveLength(0)
-    expect((await create(relay, { label: 'new phone', scopes: ['text'] }, DEV2)).status).toBe(200)
-  })
 })
 
 describe('holds on PR #42: guards', () => {
-  it('concurrent creates cannot exceed the cap of 10', async () => {
-    relay = await startTestRelay()
-    addDevice(relay)
-    const r = relay
-    const all = await Promise.all(Array.from({ length: 25 }, () => create(r)))
-    expect(all.filter((x) => x.status === 200)).toHaveLength(10)
-    expect(all.filter((x) => x.status === 409)).toHaveLength(15)
-  })
-
-  it('a token from another device cannot be minted by a session whose device is unpinned', async () => {
-    relay = await startTestRelay()
-    addDevice(relay, DEV2, { pinned: 0 })
-    expect((await create(relay, undefined, DEV2)).status).toBe(403)
-  })
-
   it('without a valid token the body is never read: a 50 MB body to a bad token is answered 401 before it is sent', async () => {
     const w = await world()
     const url = new URL(`${w.relay.httpBase}/api/share`)

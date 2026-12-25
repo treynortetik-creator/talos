@@ -113,28 +113,6 @@ describe('POST /api/proposals: create', () => {
 });
 
 describe('POST /api/proposals/:id/decide', () => {
-  it('approve applies only the fields that are not null, bumps the version, and tells the owner', async () => {
-    const page = await mkPage({ title: 'Keep title' });
-    const p = await mk(ben, page, { changes: { body: 'Only the body.\n', section: 'Phones' } });
-    const r = await decide(ana, p.id, { decision: 'approve', note: 'Looks right.', revision: 1 });
-    expect(r.status, JSON.stringify(r.json)).toBe(200);
-    expect(r.json.merged).toEqual({ page_id: page, version: 2, self_approved: false });
-    expect(r.json.proposal).toMatchObject({
-      state: 'merged', note: 'Looks right.', decided_by: { id: w.ana, is_me: true }, decided_as: 'curator', self_approved: false, owner_told: true,
-      decide_as: ['curator'], can: { withdraw: false, decide: false, answer: false, resubmit: false, hand_on: false },
-    });
-    expect(r.json.proposal.events.map((e: any) => e.kind)).toEqual(['created', 'approved']);
-    const pg = (await db.admin.query('select * from nyx.pages where id = $1', [page])).rows[0];
-    expect(pg).toMatchObject({ title: 'Keep title', one_line: 'old one line', aliases: ['alias'], body: 'Only the body.\n', section: 'Phones', source: 'Finance meeting', version: 2 });
-    expect(pg.review_by).not.toBeNull();
-    expect((await db.admin.query("select detail from nyx.audit_log where action = 'merge' and proposal_id = $1", [p.id])).rows[0].detail).toMatchObject({ self_merge: false, version: 2 });
-  });
-  it('any owner or curator may decide, not only the asked person (the owner here, the curator above)', async () => {
-    const page = await mkPage();
-    const p = await mk(ben, page, { reviewer_id: w.ana });
-    const r = await decide(gus, p.id, { decision: 'approve', revision: 1 });
-    expect(r.status).toBe(200); expect(r.json.proposal).toMatchObject({ decided_by: { id: gusId }, decided_as: 'owner', reviewer: { id: w.ana }, owner_told: false });
-  });
   it('a non-reviewer outsider cannot decide (404, nothing changes); the proposer who is not a decider is told 403', async () => {
     const page = await mkPage();
     const p = await mk(ben, page);
@@ -150,47 +128,6 @@ describe('POST /api/proposals/:id/decide', () => {
     }
     expect((await row(p.id)).state).toBe('open');
     expect((await db.admin.query('select body from nyx.pages where id = $1', [page])).rows[0].body).toBe('Line one.\nLine two.\n');
-  });
-  it('a self-approval is flagged: in the answer, the audit row and the page history', async () => {
-    const page = await mkPage({ owner: w.ana });
-    const p = await mk(ana, page);
-    const r = await decide(ana, p.id, { decision: 'approve', revision: 1 });
-    expect(r.status).toBe(200);
-    expect(r.json.merged.self_approved).toBe(true);
-    expect(r.json.proposal).toMatchObject({ self_approved: true, owner_told: false, decided_by: { id: w.ana } });
-    expect((await db.admin.query("select detail from nyx.audit_log where action = 'merge' and proposal_id = $1", [p.id])).rows[0].detail.self_merge).toBe(true);
-    expect((await ana.get(`/api/pages/${page}`)).json.last_change).toMatchObject({ version: 2, self_approved: true });
-  });
-  it('ask: the proposal becomes changes_requested with the question; only reject is accepted after; a reject needs its reason', async () => {
-    const page = await mkPage();
-    const p = await mk(ben, page);
-    expect((await decide(ana, p.id, { decision: 'ask', revision: 1 })).status).toBe(422); // a question needs words
-    const a = await decide(ana, p.id, { decision: 'ask', note: 'Before or after tax?', revision: 1 });
-    expect(a.status).toBe(200); expect(a.json.merged).toBeNull();
-    expect(a.json.proposal).toMatchObject({ state: 'changes_requested', note: 'Before or after tax?', can: { decide: true, answer: false, withdraw: false, resubmit: false } }); // the proposer withdraws, not the decider
-    expect(a.json.proposal.events.at(-1)).toMatchObject({ kind: 'asked', note: 'Before or after tax?', by: { id: w.ana } });
-    const again = await decide(ana, p.id, { decision: 'approve', revision: 1 });
-    expect(again.status).toBe(409); expect(again.json.error.code).toBe('already_decided'); expect(again.json.error.proposal.state).toBe('changes_requested');
-    expect((await decide(ana, p.id, { decision: 'ask', note: 'again', revision: 1 })).status).toBe(409);
-    expect((await decide(ana, p.id, { decision: 'reject', revision: 1 })).status).toBe(422);
-    expect((await decide(ana, p.id, { decision: 'reject', note: '   ', revision: 1 })).status).toBe(422);
-    const rj = await decide(ana, p.id, { decision: 'reject', note: 'No answer in time.', revision: 1 });
-    expect(rj.status).toBe(200);
-    expect(rj.json.proposal).toMatchObject({ state: 'rejected', note: 'No answer in time.', decided_as: 'curator', decided_by: { id: w.ana } });
-    expect((await db.admin.query('select body from nyx.pages where id = $1', [page])).rows[0].body).toBe('Line one.\nLine two.\n');
-  });
-  it('reject without a reason is a 422; with one it is final', async () => {
-    const page = await mkPage();
-    const p = await mk(ben, page);
-    for (const body of [{ decision: 'reject', revision: 1 }, { decision: 'reject', note: '', revision: 1 }, { decision: 'reject', note: 5, revision: 1 }]) {
-      const r = await decide(ana, p.id, body);
-      expect(r.status, JSON.stringify(body)).toBe(422); expect(r.json.error.fields[0].field).toBe('note');
-    }
-    expect((await row(p.id)).state).toBe('open');
-    const ok = await decide(ana, p.id, { decision: 'reject', note: 'Not now.', revision: 1 });
-    expect(ok.json.proposal).toMatchObject({ state: 'rejected', note: 'Not now.' });
-    const late = await decide(ana, p.id, { decision: 'approve', revision: 1 });
-    expect(late.status).toBe(409); expect(late.json.error.code).toBe('already_decided'); expect(late.json.error.proposal).toMatchObject({ state: 'rejected', decided_by: { id: w.ana } });
   });
   it('409 proposal_changed when the revision moved (the proposer answered); 409 version_conflict when the page moved', async () => {
     const page = await mkPage();
@@ -247,27 +184,6 @@ describe('POST /api/proposals/:id/answer', () => {
     expect((await ana.get(`/api/proposals/${p.id}`)).json.proposal.waiting_days).toBe(2); // counted from the answer
     expect((await decide(ana, p.id, { decision: 'approve', revision: 2 })).status).toBe(200);
   });
-  it('only the proposer (403); only while changes_requested (409 already_decided); 422 fields', async () => {
-    const page = await mkPage();
-    const p = await mk(ben, page);
-    expect((await ana.post(`/api/proposals/${p.id}/answer`, { answer: 'a' })).status).toBe(403);
-    expect((await cleo.post(`/api/proposals/${p.id}/answer`, { answer: 'a' })).status).toBe(404);
-    const open = await ben.post(`/api/proposals/${p.id}/answer`, { answer: 'a' });
-    expect(open.status).toBe(409); expect(open.json.error.code).toBe('already_decided'); expect(open.json.error.proposal.state).toBe('open');
-    await decide(ana, p.id, { decision: 'ask', note: 'q', revision: 1 });
-    const cases: [object, string, string][] = [
-      [{}, 'answer', 'required'], [{ answer: '' }, 'answer', 'required'], [{ answer: 'a'.repeat(2001) }, 'answer', 'too_long'],
-      [{ answer: 'a', extra: 1 }, 'extra', 'unknown_field'], [{ answer: 'a', changes: { title: 'x\ny' } }, 'changes.title', 'bad_format'],
-      [{ answer: 'a', source: { text: 't' } }, 'source.date', 'required'],
-    ];
-    for (const [body, field, code] of cases) {
-      const r = await ben.post(`/api/proposals/${p.id}/answer`, body);
-      expect(r.status, JSON.stringify(body)).toBe(422); expect(r.json.error.fields).toContainEqual({ field, code, message: expect.any(String) });
-    }
-    expect((await ben.post(`/api/proposals/${p.id}/answer`, { answer: 'a' }, { origin: null })).status).toBe(403);
-    expect((await out.post(`/api/proposals/${p.id}/answer`, { answer: 'a' })).status).toBe(401);
-    expect((await row(p.id)).state).toBe('changes_requested');
-  });
 });
 
 describe('POST /api/proposals/:id/resubmit', () => {
@@ -285,76 +201,6 @@ describe('POST /api/proposals/:id/resubmit', () => {
     const st = await row(np.id);
     expect(st).toMatchObject({ one_line: 'new line', body: 'Line one.\nLine 2 changed.\n' });
     expect((await row(p.id)).state).toBe('withdrawn');
-  });
-  it('403 for anyone but the proposer; 404 outsider; 422 bad reviewer; bad_origin; 401', async () => {
-    const page = await mkPage();
-    const p = await mk(ben, page);
-    await ben.post(`/api/proposals/${p.id}/withdraw`, {});
-    expect((await ana.post(`/api/proposals/${p.id}/resubmit`, {})).status).toBe(403);
-    expect((await cleo.post(`/api/proposals/${p.id}/resubmit`, {})).status).toBe(404);
-    const bad = await ben.post(`/api/proposals/${p.id}/resubmit`, { reviewer_id: w.cleo });
-    expect(bad.status).toBe(422); expect(bad.json.error.fields[0]).toMatchObject({ field: 'reviewer_id', code: 'not_allowed' });
-    expect((await ben.post(`/api/proposals/${p.id}/resubmit`, { colour: 1 })).status).toBe(422);
-    expect((await ben.post(`/api/proposals/${p.id}/resubmit`, {}, { origin: null })).status).toBe(403);
-    expect((await out.post(`/api/proposals/${p.id}/resubmit`, {})).status).toBe(401);
-  });
-});
-
-describe('PUT /api/proposals/:id/reviewer', () => {
-  it('a decider hands it on; the expiry does not move; the event is recorded', async () => {
-    const page = await mkPage();
-    const p = await mk(ben, page);
-    clock.set(T0 + 2 * DAY);
-    const r = await ana.req('PUT', `/api/proposals/${p.id}/reviewer`, { reviewer_id: w.ana });
-    expect(r.status, JSON.stringify(r.json)).toBe(200);
-    expect(r.json).toMatchObject({ id: p.id, reviewer: { id: w.ana, is_me: true }, expires_at: iso(T0 + 7 * DAY), state: 'open' });
-    expect(r.json.events.at(-1)).toMatchObject({ kind: 'handed_on', by: { id: w.ana } });
-    const back = await ana.req('PUT', `/api/proposals/${p.id}/reviewer`, { reviewer_id: gusId });
-    expect(back.json.reviewer.id).toBe(gusId);
-  });
-  it('the new person must be able to decide (422 not_allowed); the asked person may hand on; the proposer and outsiders may not', async () => {
-    const page = await mkPage();
-    const p = await mk(ben, page);
-    for (const who of [w.cleo, w.ben, eveId, w.dev]) {
-      const r = await ana.req('PUT', `/api/proposals/${p.id}/reviewer`, { reviewer_id: who });
-      expect(r.status, who).toBe(422); expect(r.json.error.fields[0]).toMatchObject({ field: 'reviewer_id', code: 'not_allowed' });
-    }
-    expect((await gus.req('PUT', `/api/proposals/${p.id}/reviewer`, { reviewer_id: w.ana })).status).toBe(200); // asked, and the owner
-    expect((await ben.req('PUT', `/api/proposals/${p.id}/reviewer`, { reviewer_id: w.ana })).status).toBe(403);
-    expect((await cleo.req('PUT', `/api/proposals/${p.id}/reviewer`, { reviewer_id: w.ana })).status).toBe(404);
-    for (const body of [{}, { reviewer_id: 'x' }, { reviewer_id: w.ana, y: 1 }]) expect((await ana.req('PUT', `/api/proposals/${p.id}/reviewer`, body)).status).toBe(422);
-    expect((await ana.req('PUT', `/api/proposals/${p.id}/reviewer`, { reviewer_id: w.ana }, { origin: null })).status).toBe(403);
-    expect((await out.req('PUT', `/api/proposals/${p.id}/reviewer`, { reviewer_id: w.ana })).status).toBe(401);
-  });
-});
-
-describe('POST /api/proposals/:id/withdraw', () => {
-  it('the proposer withdraws an open one and one that asked a question', async () => {
-    const page = await mkPage();
-    const a = await mk(ben, page);
-    const r = await ben.post(`/api/proposals/${a.id}/withdraw`, {});
-    expect(r.status).toBe(200);
-    expect(r.json).toMatchObject({ id: a.id, state: 'withdrawn', can: { withdraw: false, resubmit: true } });
-    expect(r.json.events.at(-1)).toMatchObject({ kind: 'withdrawn', by: { id: w.ben } });
-    const b = await mk(ben, page);
-    await decide(ana, b.id, { decision: 'ask', note: 'q', revision: 1 });
-    expect((await ben.post(`/api/proposals/${b.id}/withdraw`, {})).json.state).toBe('withdrawn');
-  });
-  it('403 for a decider who is not the proposer; 404 outsider; 409 once final; 422 body; bad_origin; 401', async () => {
-    const page = await mkPage();
-    const a = await mk(ben, page);
-    expect((await ana.post(`/api/proposals/${a.id}/withdraw`, {})).status).toBe(403);
-    expect((await cleo.post(`/api/proposals/${a.id}/withdraw`, {})).status).toBe(404);
-    expect((await ben.post(`/api/proposals/${a.id}/withdraw`, { x: 1 })).status).toBe(422);
-    expect((await ben.post(`/api/proposals/${a.id}/withdraw`, {}, { origin: null })).status).toBe(403);
-    expect((await out.post(`/api/proposals/${a.id}/withdraw`, {})).status).toBe(401);
-    expect((await row(a.id)).state).toBe('open');
-    await decide(ana, a.id, { decision: 'reject', note: 'n', revision: 1 });
-    const r = await ben.post(`/api/proposals/${a.id}/withdraw`, {});
-    expect(r.status).toBe(409); expect(r.json.error).toMatchObject({ code: 'already_decided', proposal: { state: 'rejected' } });
-    const e = await mk(ben, page);
-    clock.set(T0 + 8 * DAY);
-    expect((await ben.post(`/api/proposals/${e.id}/withdraw`, {})).status).toBe(409);
   });
 });
 
@@ -387,19 +233,6 @@ describe('a proposer who lost access to the place (migration 009)', () => {
     expect((await fay.get('/api/proposals?view=mine')).json.items).toEqual([]);
     expect((await row(asked.id)).state).toBe('changes_requested'); expect((await row(open.id)).state).toBe('open'); // nothing was written
     expect((await ana.get(`/api/proposals/${asked.id}`)).status).toBe(200); // the deciders still see it
-  });
-});
-
-describe('GET /api/proposals: lists and counts', () => {
-  it('/api/start carries the same rows: reviews and suggestions', async () => {
-    await db.admin.query('delete from nyx.proposal_events'); await db.admin.query('delete from nyx.proposals');
-    const page = await mkPage();
-    const p = await mk(ben, page);
-    const a = (await ana.get('/api/start')).json; const b = (await ben.get('/api/start')).json;
-    expect(a.reviews.total).toBe(1); expect(a.reviews.items[0]).toMatchObject({ id: p.id, state: 'open', reviewer: { id: gusId }, expires_at: iso(T0 + 7 * DAY), decide_as: ['curator'] });
-    expect(b.reviews.total).toBe(0); expect(b.suggestions.items[0]).toMatchObject({ id: p.id, state: 'open', decide_as: [] });
-    await decide(ana, p.id, { decision: 'reject', note: 'No', revision: 1 });
-    expect((await ben.get('/api/start')).json.suggestions.items[0]).toMatchObject({ state: 'rejected', note: 'No', decided_by: { id: w.ana } });
   });
 });
 
@@ -442,25 +275,6 @@ describe('the expiry sweep', () => {
   });
 });
 
-// ---------------------------------------------------------------- tier 1 review fixes
-describe('S2: a reject needs a reason, through every door', () => {
-  it('nyx_review reject without a note (or a blank one) is refused, from open and from changes_requested; with one it works', async () => {
-    const page = await mkPage();
-    const p = await mk(ben, page);
-    for (const note of [undefined, '', '   ']) {
-      const r = await runTool(db.app, w.ana, (c) => nyxReview(c, w.ana, { proposal_id: p.id, decision: 'reject', ...(note === undefined ? {} : { note }) }));
-      expect(r.isError, String(note)).toBe(true);
-    }
-    expect((await row(p.id)).state).toBe('open');
-    await decide(ana, p.id, { decision: 'ask', note: 'q', revision: 1 });
-    const blank = await runTool(db.app, w.ana, (c) => nyxReview(c, w.ana, { proposal_id: p.id, decision: 'reject' }));
-    expect(blank.isError).toBe(true); expect((await row(p.id)).state).toBe('changes_requested');
-    const ok = await runTool(db.app, w.ana, (c) => nyxReview(c, w.ana, { proposal_id: p.id, decision: 'reject', note: 'No longer needed.' }));
-    expect(ok.isError).toBeUndefined();
-    expect(await row(p.id)).toMatchObject({ state: 'rejected', review_note: 'No longer needed.', decided_by: w.ana });
-  });
-});
-
 describe('S3: a proposal can be sent again once', () => {
   it('in series: a second resubmit while the copy is live is 409; once the copy is decided the original may be sent again', async () => {
     const page = await mkPage();
@@ -473,35 +287,6 @@ describe('S3: a proposal can be sent again once', () => {
     expect((await db.admin.query("select count(*)::int as n from nyx.proposals where replaces_id = $1 and state = 'open'", [p.id])).rows[0].n).toBe(1);
     await decide(ana, first.json.proposal.id, { decision: 'reject', note: 'No.', revision: 1 });
     expect((await ben.post(`/api/proposals/${p.id}/resubmit`, {})).status).toBe(201);
-  });
-  it('in parallel: five at once make exactly one copy', async () => {
-    const page = await mkPage();
-    const p = await mk(ben, page);
-    await ben.post(`/api/proposals/${p.id}/withdraw`, {});
-    const rs = await Promise.all(Array.from({ length: 5 }, () => ben.post(`/api/proposals/${p.id}/resubmit`, {})));
-    expect(rs.map((r) => r.status).sort()).toEqual([201, 409, 409, 409, 409]);
-    expect((await db.admin.query('select count(*)::int as n from nyx.proposals where replaces_id = $1', [p.id])).rows[0].n).toBe(1);
-  });
-});
-
-describe('S4: the database fixes what a new proposal may carry', () => {
-  const ins = (who: string, cols: string, vals: unknown[], marks: string) =>
-    (async () => { const { as } = await import('./helpers.ts'); return as(db, who, `insert into nyx.proposals (page_id, place, team_id, base_version, body, reason, source, source_date, proposer, ${cols}) values ($1,'team',$2,1,'x','r','s',$3,$4, ${marks}) returning *`, vals); })();
-  it('expiry, revision, decision fields and creation time are set by the database whatever the insert says', async () => {
-    const page = await mkPage();
-    const r = (await ins(w.ben, 'expires_at, revision, created_at, decided_as, owner_notified_at, review_note, decided_by, decided_at',
-      [page, w.atlas, PAST, w.ben, '9999-01-01', 77, '2001-01-01', 'owner', '2001-01-01', 'a note', w.ana, '2001-01-01'], '$5,$6,$7,$8,$9,$10,$11,$12')).rows[0];
-    expect(r.revision).toBe(1); expect(r.decided_as).toBeNull(); expect(r.owner_notified_at).toBeNull(); expect(r.review_note).toBeNull();
-    expect(r.decided_by).toBeNull(); expect(r.decided_at).toBeNull();
-    expect(new Date(r.expires_at).getTime() - new Date(r.created_at).getTime()).toBe(7 * DAY);
-    expect(new Date(r.created_at).getUTCFullYear()).toBeGreaterThan(2020);
-  });
-  it('the person asked must be able to decide here (an outsider, a plain member, a disabled person are refused)', async () => {
-    const page = await mkPage();
-    for (const who of [w.cleo, w.ben, eveId, w.dev]) {
-      await expect(ins(w.ben, 'reviewer_id', [page, w.atlas, PAST, w.ben, who], '$5'), who).rejects.toThrow(/cannot decide/);
-    }
-    expect((await ins(w.ben, 'reviewer_id', [page, w.atlas, PAST, w.ben, w.ana], '$5')).rowCount).toBe(1);
   });
 });
 

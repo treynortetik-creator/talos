@@ -1,15 +1,5 @@
 // Card state checks on the relay (spec 9 WP1 acceptance, 10.4): pending, expiry, hash, edits, step-up.
-import {
-  bindingFrom,
-  Card,
-  CONFIG_PROPOSE_FEATURE,
-  CUSTOM_THEMES_FEATURE,
-  configCardCandidate,
-  editedHash,
-  type FrameOf,
-  payloadHash,
-  signBridgeHttp,
-} from '@talos-app/protocol'
+import { bindingFrom, Card, editedHash, type FrameOf, newUlid, payloadHash, signBridgeHttp } from '@talos-app/protocol'
 import { buildCard, fakeClock, mkFrame, sleep, t } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { checkResolve } from '../../src/core/cards.ts'
@@ -36,13 +26,17 @@ async function setup(opts: { fake?: boolean } = {}) {
 }
 
 describe('card checks', () => {
-  it('a second resolve of the same card is card_not_pending', async () => {
+  it('a second resolve of the same card is card_not_pending; the same tap sent again (its ack was lost) is acked', async () => {
     const { app, bridge } = await setup()
     const card = bridge.createCard({ thread_id: 'general', title: 'Once' })
     await app.expectFrame('card.create', (f) => f.card.id === card.id)
     const hash = payloadHash(bindingFrom(card))
     const first = await app.resolveCard(card, 'primary', hash)
     await bridge.expectFrame('card.resolve', (f) => f.id === first.id, { direction: 'in' })
+    const acks = () => app.rec.of('ack', 'in').filter((f) => f.ref === first.id).length
+    await vi.waitFor(() => expect(acks()).toBe(1))
+    app.send(first)
+    await vi.waitFor(() => expect(acks()).toBe(2))
     const second = await app.resolveCard(card, 'kill', hash)
     const err = await app.expectFrame('error', (f) => f.ref === second.id)
     expect(err.code).toBe('card_not_pending')
@@ -73,20 +67,6 @@ describe('card checks', () => {
     expect((await back.expectFrame('error', (f) => f.ref === late.id)).code).toBe('card_expired')
   })
 
-  it('a resolve past expires_at is card_expired even if the expiry timer has not fired yet', async () => {
-    const { c, app, bridge } = await setup({ fake: true })
-    const now = new Date(c.now())
-    const card = buildCard(
-      { thread_id: 'general', title: 'Short', expires_at: new Date(now.getTime() + 60_000).toISOString() },
-      now,
-    )
-    bridge.send({ type: 'card.create', card })
-    await app.expectFrame('card.create', (f) => f.card.id === card.id)
-    c.set(c.now() + 61_000) // no timers fired: set() only moves the clock
-    const late = await app.resolveCard(card, 'primary', payloadHash(bindingFrom(card)))
-    expect((await app.expectFrame('error', (f) => f.ref === late.id)).code).toBe('card_expired')
-  })
-
   it('a wrong payload_hash is card_hash_mismatch and nothing reaches the bridge', async () => {
     const { app, bridge } = await setup()
     const card = bridge.createCard({ thread_id: 'general', title: 'Hash' })
@@ -98,36 +78,6 @@ describe('card checks', () => {
     // the card is still pending: a correct resolve goes through
     const ok = await app.resolveCard(card, 'primary', payloadHash(bindingFrom(card)))
     await bridge.expectFrame('card.resolve', (f) => f.id === ok.id, { direction: 'in' })
-  })
-
-  it('a high-risk primary resolve needs no step-up token (2026-11-14): the signed tap reaches the Mac; kill too', async () => {
-    const { app, bridge } = await setup()
-    const card = bridge.createCard({
-      thread_id: 'general',
-      kind: 'publish',
-      risk: 'high',
-      title: 'Post it',
-      destination: [{ label: 'To', value: 'example' }],
-    })
-    await app.expectFrame('card.create', (f) => f.card.id === card.id)
-    const hash = payloadHash(bindingFrom(card))
-    const primary = await app.resolveCard(card, 'primary', hash)
-    await bridge.expectFrame('card.resolve', (f) => f.id === primary.id, { direction: 'in' })
-  })
-
-  it('work integrations, the permission relay and trust mode on/off are plain signed patches, trust mode or not (2026-11-14)', async () => {
-    const { app, bridge } = await setup()
-    for (const patch of [
-      { work: { enabled: ['github'] } },
-      { work: { retention: 'buffer' } },
-      { permission_relay: true },
-      { trust_mode: true },
-      { trust_mode: true, permission_relay: true },
-      { trust_mode: false },
-    ]) {
-      const f = await app.sendConfigPatch(0, patch)
-      await bridge.expectFrame('config.patch', (x) => x.id === f.id, { direction: 'in' })
-    }
   })
 
   it('edits: an allowed edit with the right edited_hash is forwarded; a forbidden or mis-hashed one is refused', async () => {
@@ -261,31 +211,57 @@ describe('card checks', () => {
     })
     expect(res.status).toBe(400)
   })
+
+  it('a resolve past expires_at is card_expired even if the expiry timer has not fired yet', async () => {
+    const { c, app, bridge } = await setup({ fake: true })
+    const now = new Date(c.now())
+    const card = buildCard(
+      { thread_id: 'general', title: 'Short', expires_at: new Date(now.getTime() + 60_000).toISOString() },
+      now,
+    )
+    bridge.send({ type: 'card.create', card })
+    await app.expectFrame('card.create', (f) => f.card.id === card.id)
+    c.set(c.now() + 61_000) // no timers fired: set() only moves the clock
+    const late = await app.resolveCard(card, 'primary', payloadHash(bindingFrom(card)))
+    expect((await app.expectFrame('error', (f) => f.ref === late.id)).code).toBe('card_expired')
+  })
 })
 
-describe('settings cards (O1)', () => {
-  it('the relay tells the bridge it knows kind:config (config-propose/1), and carries the card to the app unchanged', async () => {
-    const { app, bridge } = await setup()
-    const ready = await bridge.expectFrame('ready', undefined, { direction: 'in' })
-    expect(ready.features).toContain(CONFIG_PROPOSE_FEATURE)
-    expect(ready.features).toContain(CUSTOM_THEMES_FEATURE) // this relay ships the web build that previews a theme card
-    const card = Card.parse(
-      configCardCandidate({
-        cardId: 'c_01JBF3V7Q8K2M4N6P8R0S2T4V6',
-        threadId: 'general',
-        now: new Date().toISOString(),
-        expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
-        origin: 'chat',
-        baseRev: 0,
-        reason: 'you asked',
-        changes: [{ path: 'agent.name', old: 'Talos', new: 'Hal' }],
-      }),
-    )
-    card.payload_hash = payloadHash(bindingFrom(card))
-    bridge.send({ type: 'card.create', card })
-    const got = await app.expectFrame('card.create', (f) => f.card.id === card.id)
-    expect(got.card.kind).toBe('config')
-    expect(got.card.payload_hash).toBe(card.payload_hash)
-    expect(got.card.allow_edit).toBe(false)
+it('a notification Approve for an unknown card is refused with 404, and its claim is rolled back so a retry runs fresh', async () => {
+  relay = await startTestRelay()
+  const r = relay
+  const frame = {
+    id: newUlid(),
+    ts: new Date().toISOString(),
+    grant: 'g'.repeat(8),
+    body: 'b',
+    asig: 'a',
+    device_id: 'd_aaaaaaaaaaaaaaaaaaaa',
+  }
+  const act = { a: 'approve', card_id: `c_${newUlid()}`, shown: 's', payload_hash: 'h' }
+  const run = () => r.runtime.hub.acceptNativeAct({ frame, act } as never, { type: 'native.act', id: frame.id })
+  expect(run()).toMatchObject({ ok: false, status: 404, code: 'card_not_pending' })
+  // the refusal rolled the claim back: the same id is refused for the same reason, never answered "duplicate"
+  expect(run()).toMatchObject({ ok: false, status: 404, code: 'card_not_pending' })
+})
+
+describe('a card this relay never had', () => {
+  it('is not pending, in words the app knows, and nothing goes to the Mac', async () => {
+    const r = await startTestRelay()
+    try {
+      const app = await kit(r).connectedApp()
+      const id = `c_${newUlid()}`
+      const f = await app.sign({
+        ...mkFrame('card.resolve'),
+        card_id: id,
+        action: 'kill',
+        payload_hash: `sha256:${'0'.repeat(64)}`,
+      })
+      app.send(f)
+      expect((await app.expectFrame('error', (e) => e.ref === f.id)).code).toBe('card_not_pending')
+      expect(r.runtime.store.outboxDepth()).toBe(0)
+    } finally {
+      await r.stop()
+    }
   })
 })

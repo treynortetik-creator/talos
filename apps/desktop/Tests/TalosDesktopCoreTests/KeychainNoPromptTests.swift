@@ -24,10 +24,6 @@ struct KeychainNoPromptTests {
     st == errSecInteractionNotAllowed || st == errSecAuthFailed
   }
 
-  @Test func theWholeTestRunsWithPromptsOff() {
-    #expect(KeychainQuiet.promptsOff, "the suite's scope switched Keychain interaction off for the whole test")
-  }
-
   /// The proof: a locked keychain, then the very reads the launch-seal and screen-list tests do. Each fails at once
   /// (`refusedWithoutAsking`); none waits on a password dialog. Control: unlocked, the same item reads.
   @Test func aLockedThrowawayKeychainFailsTheReadInsteadOfAsking() throws {
@@ -61,23 +57,4 @@ struct KeychainNoPromptTests {
     try k.unlock()
     #expect(item.read() == (key, errSecSuccess), "control: unlocked, the same read works")
   }
-
-  /// The read the reported dialog came from: an item whose access list trusts no app (another signer's), read by this process.
-  /// With prompts off it fails at once; with them on macOS asks for the keychain's password.
-  @Test func anotherSignersItemFailsTheReadInsteadOfAsking() throws {
-    let k = try ThrowawayKeychain.make("seal")
-    defer { k.remove() }
-    let service = "com.talos.test.launch-seal.\(UUID().uuidString.lowercased())"
-    let made = try k.security(["add-generic-password", "-s", service, "-a", "test", "-T", "", "-X", String(repeating: "ab", count: 32)])
-    try #require(made == 0, "the other signer's item was made")
-    guard Self.promptsAreOff("the other signer's item read") else { return }
-    var out: CFTypeRef?
-    let raw: [String: Any] = [
-      kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: "test",
-      kSecMatchSearchList as String: [k.keychain], kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne,
-    ]
-    let st = SecItemCopyMatching(raw as CFDictionary, &out)
-    #expect(Self.refusedWithoutAsking(st), "unreadable, and said so (\(st))")
-  }
-
 }

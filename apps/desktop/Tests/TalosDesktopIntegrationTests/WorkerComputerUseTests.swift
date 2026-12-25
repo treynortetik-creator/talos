@@ -48,7 +48,7 @@ struct WorkerComputerUseTests {
     #expect(log.all.first?.text == ComputerUseDismiss.ownerLine && log.all.first?.thread == "trip")
     // the flag and needs_you go with it, and nothing else was ever pressed
     #expect(r.wait(5) { r.mgr.needsYou()["trip"] == nil && r.rawEntry()?["needs_you"] == nil }, "\(r.mgr.needsYou()) \(String(describing: r.rawEntry()))")
-    usleep(1_500_000)
+    usleep(800_000)  // timing-ok: a negative window, nothing may come in it
     #expect(dialogKeys(keys) == ["ESC"], "no Enter, no arrow, no second Escape: \(keys.keys)")
     #expect(r.up("trip"), "the session was not stopped for it: \(r.why("trip"))")
   }
@@ -61,7 +61,7 @@ struct WorkerComputerUseTests {
       #expect(r.wait(15) { dialogKeys(keys).count == n }, "press \(n): \(keys.keys)")
       #expect(r.wait(5) { gone(r) && r.mgr.needsYou()["trip"] == nil }, "appearance \(n) over")
       // the appearance is over for the Escape rule only once the looks have missed it for `goneAfter` (one torn frame is not it gone)
-      usleep(UInt32((ComputerUseDismiss.goneAfter + 1.5) * 1_000_000))
+      usleep(UInt32((ComputerUseDismiss.goneAfter + 0.6) * 1_000_000))
     }
     show(trigger)
     // the fourth stays: needs-you on file, the usual "waiting on" line, and no key at all
@@ -71,11 +71,10 @@ struct WorkerComputerUseTests {
     let left = try #require(log.all.first { $0.text.hasPrefix("This thread's session is showing the computer-use permissions dialog") })
     #expect(left.text.contains("press Esc in this thread's pane in Terminals"), "\(left.text)")
     for w in ["answer", "approve", "accept", "confirm", "grant"] { #expect(!left.text.lowercased().contains(w), "\(w): \(left.text)") }
-    usleep(1_500_000)
+    usleep(800_000)  // timing-ok: a negative window, nothing may come in it
     #expect(dialogKeys(keys) == Array(repeating: "ESC", count: ComputerUseDismiss.perHour), "\(keys.keys)")
     #expect(log.all.filter { $0.text == ComputerUseDismiss.ownerLine }.count == 1, "one dismissal line an hour: \(log.all)")
     #expect(auditLines(audit).filter { $0.contains("dialog_dismiss_limit kind=computer_use_permissions thread=trip") }.count == 1)
     #expect(!gone(r))
   }
-
 }

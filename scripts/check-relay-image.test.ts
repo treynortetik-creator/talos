@@ -7,7 +7,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 import { t as scaled } from '../packages/testkit/src/time-factor.ts'
 
 // Each test polls a script that sleeps whole seconds, so the test's own limit is well above the longest wait (2 s of timeout plus a poll).
@@ -40,7 +40,7 @@ type Fake = {
 }
 const open: Fake[] = []
 const dirs: string[] = []
-afterEach(async () => {
+afterAll(async () => {
   for (const f of open.splice(0)) await f.close()
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
 })
@@ -159,7 +159,7 @@ function folder(origin?: string) {
   return d
 }
 
-describe('check-relay-image.sh', () => {
+describe.concurrent('check-relay-image.sh', () => {
   it('passes when the tag exists and its amd64 image carries the same version label', async () => {
     const f = await fakeRegistry({ label: '0.1.36', missFirst: 0, tag: '0.1.36' })
     const r = await run('0.1.36', f.url, 20)
@@ -203,7 +203,7 @@ describe('check-relay-image.sh', () => {
   })
 })
 
-describe('time limit', () => {
+describe.concurrent('time limit', () => {
   it('ends a stalled registry within the timeout plus a small margin, and reports the real elapsed time', async () => {
     const f = await fakeRegistry({ label: '0.1.36', missFirst: 0, tag: '0.1.36', stallManifest: true })
     const r = await run('0.1.36', f.url, 3)
@@ -213,7 +213,7 @@ describe('time limit', () => {
   })
 })
 
-describe('image owner', () => {
+describe.concurrent('image owner', () => {
   it.each([
     ['a local path', '/home/alex/talos.git'],
     ['a git:// URL', 'git://example.invalid/acme-owner/talos.git'],
@@ -225,7 +225,7 @@ describe('image owner', () => {
   })
 })
 
-describe('what the registry answers', () => {
+describe.concurrent('what the registry answers', () => {
   it('fails naming linux/amd64 when an index has only arm64 and an attestation', async () => {
     const f = await fakeRegistry({ label: '0.1.36', missFirst: 0, tag: '0.1.36', shape: 'no-amd64' })
     const r = await run('0.1.36', f.url, 2)
@@ -235,7 +235,7 @@ describe('what the registry answers', () => {
 
   it('says the config blob is not JSON (and retries) when it arrives whole but unreadable', async () => {
     const f = await fakeRegistry({ label: '0.1.36', missFirst: 0, tag: '0.1.36', blob: 'not-json' })
-    const r = await run('0.1.36', f.url, 2)
+    const r = await run('0.1.36', f.url, 4)
     expect(r.code).toBe(1)
     expect(r.out).toMatch(/not JSON/)
     expect(f.blobHits()).toBeGreaterThan(1)

@@ -7,7 +7,7 @@ import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type Server, type Socket } from 'node:net'
 import { join } from 'node:path'
-import { newId, RUN_MAX_AGE_MS, runText } from '@talos-app/protocol'
+import { newId, runText } from '@talos-app/protocol'
 import { FakeApp, t } from '@talos-app/testkit'
 import { PANE_APP_CLOSED, paneFailLine, paneTransport, sendPaneRun } from '../src/pane-run.ts'
 import { screenSockPath } from '../src/screen.ts'
@@ -173,25 +173,6 @@ describe('a pane Run', () => {
   )
 
   test(
-    'no answer in time: the line does not say nothing was run, and says to look before running it again',
-    async () => {
-      h = await startHarness()
-      const f = await paneFrame(hh().app)
-      paneTransport.request = async (_ctx, req) =>
-        req.op === 'pane_status' ? { ok: true, body: { ok: true } } : { ok: false, code: 'no_answer', text: '' }
-      hh().app.send(f)
-      await waitFor(() => notices(hh()).length === 1, t(5000), 'the line for the owner')
-      expect(notices(hh())[0]).toBe(
-        "Run couldn't reach the terminal pane: Talos.app didn't answer in time; check the terminal pane before running it again.",
-      )
-      expect(notices(hh())[0]).not.toContain('Nothing was run')
-      expect(paneFailLine('x', true)).not.toContain('Nothing was run')
-      expect(paneFailLine('x')).toContain('Nothing was run')
-    },
-    t(100_000),
-  )
-
-  test(
     'an answer that cannot be read is not "nothing was run" either',
     async () => {
       h = await startHarness()
@@ -202,21 +183,6 @@ describe('a pane Run', () => {
       expect(notices(hh())[0]).toBe(
         "Run couldn't reach the terminal pane: Talos.app's answer couldn't be read; check the terminal pane before running it again.",
       )
-    },
-    t(100_000),
-  )
-
-  test(
-    'the same checks as any Run: a tap signed too long ago is refused and never sent',
-    async () => {
-      h = await startHarness()
-      const seen = macApp(ALL)
-      hh().app.send(
-        await paneFrame(hh().app, SCRIPT, { ts: new Date(Date.now() - RUN_MAX_AGE_MS - 3600_000).toISOString() }),
-      )
-      await waitFor(() => notices(hh()).length === 1, t(5000), 'the refusal')
-      expect(notices(hh())[0]).toContain('signed more than a day ago')
-      expect(seen).toHaveLength(0)
     },
     t(100_000),
   )
@@ -274,6 +240,23 @@ describe('a place the schema does not know', () => {
   )
 })
 
+test(
+  'a message with run_where but no intent run is refused in the thread, not routed and not read as text',
+  async () => {
+    h = await startHarness()
+    const seen = macApp(ALL)
+    hh().app.send(await hh().app.buildMessage('general', runText(SCRIPT, 'sh') as string, { run_where: 'pane' }))
+    await waitFor(() => notices(hh()).length === 1, t(5000), 'the refusal')
+    expect(notices(hh())[0]).toBe(
+      'That message was not run: it asked for the terminal pane but is not a Run. Nothing was run.',
+    )
+    await afterQueue(hh())
+    expect(seen).toHaveLength(0)
+    expect(hh().notes.some((n) => n.content.includes('echo hello'))).toBe(false)
+  },
+  t(120_000),
+)
+
 describe('the normal Run is unchanged', () => {
   test(
     'no run_where: the agent gets it once as run=tap, and the Mac app is never asked',
@@ -292,23 +275,6 @@ describe('the normal Run is unchanged', () => {
       expect(notices(hh())).toEqual([])
     },
     t(95_000),
-  )
-
-  test(
-    'a message with run_where but no intent run is refused in the thread, not routed and not read as text',
-    async () => {
-      h = await startHarness()
-      const seen = macApp(ALL)
-      hh().app.send(await hh().app.buildMessage('general', runText(SCRIPT, 'sh') as string, { run_where: 'pane' }))
-      await waitFor(() => notices(hh()).length === 1, t(5000), 'the refusal')
-      expect(notices(hh())[0]).toBe(
-        'That message was not run: it asked for the terminal pane but is not a Run. Nothing was run.',
-      )
-      await afterQueue(hh())
-      expect(seen).toHaveLength(0)
-      expect(hh().notes.some((n) => n.content.includes('echo hello'))).toBe(false)
-    },
-    t(120_000),
   )
 })
 

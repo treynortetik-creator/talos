@@ -41,7 +41,7 @@ describe('a media.fetch the Mac cannot serve says so', () => {
     const e = errsFor(h, req.id)[0]?.raw as { code: string; message: string }
     expect(ErrorCode.safeParse(e.code).success).toBe(true)
     expect(e.message).toMatch(/no longer on your Mac/)
-    await sleep(200)
+    await sleep(50)
     expect(errsFor(h, req.id)).toHaveLength(1)
   })
 

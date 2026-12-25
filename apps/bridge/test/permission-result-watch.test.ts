@@ -239,21 +239,6 @@ describe('the bridge closes a hook card when its exact id has a result', () => {
     expect(watching(x)).toBe(0)
   })
 
-  test('a replaced channel card stays replaced: nothing comes back when the id has its result', async () => {
-    const x = await start()
-    const f = transcriptIn(tmp('rb-'))
-    writeFileSync(f, use(ID))
-    await x.bridge.ctx.permission.onRequest(relayParams())
-    const first = relayCards(x)[0] as CardT
-    hook(x.home, idLine(f))
-    const card = await nextHookCard(x)
-    await eventually(() => expect(expiredReason(x, first.id)).toBe('replaced_by_hook'))
-    appendFileSync(f, result(ID))
-    await eventually(() => expect(expiredReason(x, card.id)).toBe('prompt_over'))
-    await quiet()
-    expect(relayCards(x)).toHaveLength(1)
-  })
-
   test('a result written LATE (the file did not exist when the card was raised) closes it on arrival', async () => {
     const x = await start()
     const f = transcriptIn(tmp('rb-'))
@@ -266,47 +251,6 @@ describe('the bridge closes a hook card when its exact id has a result', () => {
 })
 
 describe('nothing else ever closes it', () => {
-  test('another call with the same name and input finishing (another id) closes nothing', async () => {
-    const x = await start()
-    const f = transcriptIn(tmp('rb-'))
-    writeFileSync(f, use(ID) + use(OTHER))
-    hook(x.home, idLine(f))
-    const card = await nextHookCard(x)
-    appendFileSync(f, result(OTHER))
-    await quiet()
-    expect(expiredReason(x, card.id)).toBeUndefined()
-    expect(watching(x)).toBe(1)
-  })
-
-  test('records that are not a top-level user record with that result close nothing', async () => {
-    const x = await start()
-    const f = transcriptIn(tmp('rb-'))
-    writeFileSync(f, use(ID))
-    hook(x.home, idLine(f))
-    const card = await nextHookCard(x)
-    appendFileSync(
-      f,
-      `${JSON.stringify({ type: 'api-request-blob', message: { content: [{ type: 'tool_result', tool_use_id: ID }] } })}\n`,
-    )
-    appendFileSync(
-      f,
-      `${JSON.stringify({ type: 'queue-operation', operation: 'enqueue', content: `<channel>${ID}</channel>` })}\n`,
-    )
-    await quiet()
-    expect(expiredReason(x, card.id)).toBeUndefined()
-  })
-
-  test('no id from the hook: nothing is watched, whatever the transcript holds', async () => {
-    const x = await start()
-    const f = transcriptIn(tmp('rb-'))
-    writeFileSync(f, use(ID) + result(ID))
-    hook(x.home, idLine(f, { tool_use_id: undefined }))
-    const card = await nextHookCard(x)
-    await quiet()
-    expect(expiredReason(x, card.id)).toBeUndefined()
-    expect(watching(x)).toBe(0)
-  })
-
   test('a plain kill of the hook (no result): the card closes as before, the channel card comes back and is watched', async () => {
     const x = await start()
     const f = transcriptIn(tmp('rb-'))

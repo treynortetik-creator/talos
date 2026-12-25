@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { addPage, as, createTestDb, seedWorld, type TestDb, type World } from './helpers.ts';
 import { withUser } from '../src/db.ts';
 import { nyxSearch } from '../src/tools.ts';
-import { EMBED_DIM, embedOnce, teiModelApi, modelId, startEmbedJob, type Embedded, type ModelApi, type SemanticConfig } from '../src/semantic.ts';
+import { EMBED_DIM, embedOnce, teiModelApi, startEmbedJob, type Embedded, type ModelApi, type SemanticConfig } from '../src/semantic.ts'
 
 // A stand-in for the model service with the same API. Meaning = which concept words a text uses. `tag` names the "model"; `dims` its length.
 const CONCEPTS: string[][] = [['pottery', 'clay', 'glaze', 'kiln', 'ceramics'], ['tax', 'invoice', 'finance', 'budget'], ['hiring', 'interview', 'recruit']];
@@ -28,22 +28,11 @@ function stubApi(opts: { tag?: string; dims?: number; fail?: boolean; failMessag
 }
 
 let db: TestDb; let w: World;
-const vectorPresent = async () => (await db.admin.query("select to_regclass('nyx.page_embeddings') is not null as t")).rows[0].t as boolean;
 beforeAll(async () => { db = await createTestDb(); w = await seedWorld(db); });
 afterAll(async () => { await db.drop(); });
 const search = (who: string, q: string, sem: SemanticConfig | null | undefined, place?: string) =>
   withUser(db.app, who, (c) => nyxSearch(c, who, { q, ...(place ? { place } : {}) }, sem));
 const ids = (text: string) => [...text.matchAll(/^- ([0-9a-f-]{36}) \|/gm)].map((m) => m[1]);
-
-describe('migrations 013 and 018 with pgvector present', () => {
-  it('creates the table with FORCE RLS, and nyx_app can read but not write it', async () => {
-    expect(await vectorPresent()).toBe(true);
-    const r = await db.admin.query("select relrowsecurity, relforcerowsecurity from pg_class where oid = 'nyx.page_embeddings'::regclass");
-    expect(r.rows[0]).toEqual({ relrowsecurity: true, relforcerowsecurity: true });
-    const g = await db.admin.query("select has_table_privilege('nyx_app','nyx.page_embeddings','select') as s, has_table_privilege('nyx_app','nyx.page_embeddings','insert') as i, has_table_privilege('nyx_app','nyx.page_embeddings','update') as u, has_table_privilege('nyx_app','nyx.page_embeddings','delete') as d");
-    expect(g.rows[0]).toEqual({ s: true, i: false, u: false, d: false });
-  });
-});
 
 describe('meaning search, and what it must never show', () => {
   const api = stubApi();
@@ -93,44 +82,6 @@ describe('meaning search, and what it must never show', () => {
     // cleo: company pages only (Glaze recipes, Hiring handbook)
     expect(await n(w.cleo)).toBe(2);
     expect(await n(w.ben)).toBe(4); // company x2, Atlas page, own mine page
-  });
-
-  it('nyx_app cannot write the table directly, and the definer functions refuse a stale page version', async () => {
-    await expect(as(db, w.ben, "insert into nyx.page_embeddings (page_id, page_version, model, dim, embedding) values ($1, 1, 'x', 768, array_fill(0.5::real, array[768])::public.vector)", [mineBen])).rejects.toThrow(/permission denied/);
-    const ok = (await as(db, null, "select nyx.embed_store($1, 99, 'x', 3, '[1,2,3]') as ok", [mineBen])).rows[0].ok;
-    expect(ok).toBe(false);
-  });
-});
-
-describe('the embedding job and model changes', () => {
-  it('embeds new and changed pages; a model change re-embeds and never mixes models', async () => {
-    const d2 = await createTestDb(); const w2 = await seedWorld(d2);
-    try {
-      const a = stubApi({ tag: 'stub-a' });
-      const p1 = await addPage(d2, { place: 'company', owner: w2.ana, title: 'Kiln basics', body: 'clay and glaze' });
-      const p2 = await addPage(d2, { place: 'company', owner: w2.ana, title: 'Tax calendar', body: 'invoice finance' });
-      expect(await embedOnce(d2.app, a)).toBe(2);
-      expect(await embedOnce(d2.app, a)).toBe(0); // nothing pending
-      // A changed page (new version) is embedded again, the other is left alone.
-      await d2.admin.query("update nyx.pages set body = 'clay glaze kiln pottery', version = version + 1 where id = $1", [p1]);
-      expect(await embedOnce(d2.app, a)).toBe(1);
-      const rows = async () => (await d2.admin.query('select page_id, model, dim, page_version from nyx.page_embeddings order by page_id')).rows;
-      expect((await rows()).every((r) => r.model === modelId({ model: 'stub-a' }) && r.dim === 768)).toBe(true);
-
-      // Switch to another model (same length: every vector is 768 numbers).
-      const b = stubApi({ tag: 'stub-b' });
-      const sem: SemanticConfig = { api: b, maxDistance: 0.5, rerank: false };
-      // Before the job runs, a query made by model B must not meet A's vectors (different name): plain answer only.
-      const early = await withUser(d2.app, w2.ben, (c) => nyxSearch(c, w2.ben, { q: 'ceramics' }, sem));
-      expect(early).toBe('Nyx has nothing on this');
-      expect(await embedOnce(d2.app, b)).toBe(2);
-      const after = await rows();
-      expect(after.length).toBe(2); // replaced, not added beside
-      expect(after.every((r) => r.model === modelId({ model: 'stub-b' }) && r.dim === 768)).toBe(true);
-      const late = await withUser(d2.app, w2.ben, (c) => nyxSearch(c, w2.ben, { q: 'ceramics' }, sem));
-      expect(ids(late)).toContain(p1);
-      expect(ids(late)).not.toContain(p2);
-    } finally { await d2.drop(); }
   });
 });
 

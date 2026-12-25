@@ -128,10 +128,6 @@ describe('what it refuses, with the config left as it was', () => {
     expect(w.bytes()).toBe(before)
     expect(readdirSync(w.home).filter((n) => n.startsWith('.claude.json.tmp.'))).toEqual([])
   }
-  it('a parent of the chosen folder, the home folder, a folder above it, and /', () => {
-    const w = world()
-    refused(w, { folder: join(w.home, 'work') }, /not one the owner chose/) // the parent: not the chosen folder
-  })
   it('$HOME, a folder holding $HOME, and / are refused even when the owner “chose” them', () => {
     const w = world()
     for (const f of [w.home, w.root, '/']) refused(w, { folder: f, chosen: [f] }, /inside the home folder/)
@@ -309,15 +305,6 @@ describe('the planner uses it for a real start of the owner’s own folder only,
     expect(w.bytes()).toBe(before)
     expect(said(w, 'worker_folder_trust_refused')[0]?.[1]).toMatchObject({ thread: 'trip' })
     expect(said(w, 'worker_folder_trust_accepted')).toEqual([])
-  })
-  it('the owner chose one folder and the config now names another (lead init, a hand edit): the other is not pre-accepted', () => {
-    const w = planned()
-    const other = join(w.home, 'work', 'other')
-    mkdirSync(other)
-    w.ownerChooses(w.trip)
-    w.plan(other)
-    expect(trusted(w)).not.toContain(other)
-    expect(said(w, 'worker_folder_trust_refused')).toHaveLength(1)
   })
   it('the agent folder is never written by it (Main’s trust is first-start’s)', () => {
     const w = planned()

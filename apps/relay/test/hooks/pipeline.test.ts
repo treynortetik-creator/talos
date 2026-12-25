@@ -53,15 +53,6 @@ describe('POST /hook/:integration/:connection_id', () => {
     expectValidFrames(s.f)
   })
 
-  it('a low-priority event is stored and shown but earns no push', async () => {
-    const s = setup()
-    const { id, secret } = await conn(s)
-    await s.send('generic', id, secret, { title: 'FYI' })
-    await s.drain()
-    expect(s.events()).toHaveLength(1)
-    expect(s.f.push.intents).toEqual([])
-  })
-
   it('401s a tampered body, wrong secret, missing headers and a stale timestamp; stores nothing; logs the reason', async () => {
     const s = setup()
     const { id, secret } = await conn(s)
@@ -153,29 +144,6 @@ describe('POST /hook/:integration/:connection_id', () => {
     expect(codes).toEqual([404, 404, 404, 404, 404, 429])
     s.f.clock.advance(61_000)
     expect((await s.post('generic', unknown, '{}')).status).toBe(404)
-  })
-
-  it('a paused connection answers 200 and drops', async () => {
-    const s = setup()
-    const { id, secret } = await conn(s)
-    expect((await s.api('PATCH', `/api/connections/${id}`, { status: 'paused' })).status).toBe(200)
-    const res = await s.send('generic', id, secret, { title: 'x' })
-    expect(res.status).toBe(200)
-    await s.drain()
-    nothingStored(s)
-  })
-
-  it('sheds with 429 when the raw payload store is over its share of the volume cap', async () => {
-    const s = setup({ env: { VOLUME_SOFT_CAP_MB: '1' } })
-    const { id, secret } = await conn(s)
-    s.f.db
-      .prepare(
-        "insert into hooks_inbound (id, conn_id, received_at, headers, raw_enc, state) values ('hi_full', ?, ?, '{}', zeroblob(300000), 'done')",
-      )
-      .run(id, s.f.clock.now())
-    expect((await s.send('generic', id, secret, { title: 'x' })).status).toBe(429)
-    await s.drain()
-    expect(s.events()).toHaveLength(0)
   })
 })
 
@@ -279,5 +247,30 @@ describe('mail and events sent through Zapier, Make or n8n', () => {
       ]
       expect(await run(tool, posts)).toHaveLength(2)
     })
+  })
+})
+
+describe('paused, and full', () => {
+  it('a paused connection answers 200 and drops', async () => {
+    const s = setup()
+    const { id, secret } = await conn(s)
+    expect((await s.api('PATCH', `/api/connections/${id}`, { status: 'paused' })).status).toBe(200)
+    const res = await s.send('generic', id, secret, { title: 'x' })
+    expect(res.status).toBe(200)
+    await s.drain()
+    nothingStored(s)
+  })
+
+  it('sheds with 429 when the raw payload store is over its share of the volume cap', async () => {
+    const s = setup({ env: { VOLUME_SOFT_CAP_MB: '1' } })
+    const { id, secret } = await conn(s)
+    s.f.db
+      .prepare(
+        "insert into hooks_inbound (id, conn_id, received_at, headers, raw_enc, state) values ('hi_full', ?, ?, '{}', zeroblob(300000), 'done')",
+      )
+      .run(id, s.f.clock.now())
+    expect((await s.send('generic', id, secret, { title: 'x' })).status).toBe(429)
+    await s.drain()
+    expect(s.events()).toHaveLength(0)
   })
 })

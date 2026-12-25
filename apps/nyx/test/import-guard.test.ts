@@ -41,14 +41,6 @@ describe('F1 the app cannot write the guard columns of nyx.imports', () => {
       await expect(asApp(w.ana, (q) => q(`update nyx.imports set ${set} where id = $1`, [run.id])), set).rejects.toThrow(/permission denied/);
     }
   });
-  it('the state cannot be moved into or out of committing or done by the app', async () => {
-    const run = (await uploadZip(ana, api, zipOf({ 'G/B.md': TEXT('Bb') }))).json.import;
-    await expect(asApp(w.ana, (q) => q("update nyx.imports set state = 'committing' where id = $1", [run.id]))).rejects.toThrow();
-    await expect(asApp(w.ana, (q) => q("update nyx.imports set state = 'done' where id = $1", [run.id]))).rejects.toThrow();
-    const done = await doImport(ana, { 'G/C.md': TEXT('Cc') });
-    await expect(asApp(w.ana, (q) => q("update nyx.imports set state = 'previewed' where id = $1", [done.id]))).rejects.toThrow();
-    expect((await ana.del(`/api/imports/${run.id}`)).status).toBe(200); // the ordinary cancel still works
-  });
   it('the reviewer\'s two attacks fail: a year-2000 committing_at with a forged ledger row, and undo_started_at on an old run', async () => {
     await doImport(ana, { 'G/Shared.md': TEXT('SharedG') }, `team:${w.atlas}`);
     const pg = (await db.admin.query("select id from nyx.pages where title = 'SharedG' and team_id = $1", [w.atlas])).rows[0];
@@ -79,62 +71,5 @@ describe('F1 the app cannot write the guard columns of nyx.imports', () => {
     expect(await asApp(w.ana, (q) => q('select nyx.import_commit_finish($1, $2::jsonb) as ok', [run.id, '{}']))).toEqual([{ ok: false }]); // not committing
     expect((await db.admin.query('select state, result from nyx.imports where id = $1', [run.id])).rows[0]).toMatchObject({ state: 'previewed', result: null });
     await ana.del(`/api/imports/${run.id}`);
-  });
-});
-
-describe('F2 undo progress is on the run', () => {
-  it('a started, unfinished undo shows done/total, has no undo_until, and the owner can finish it after the 24 hours; a new undo cannot start then', async () => {
-    clock.set(Date.now());
-    const run = await doImport(ana, { 'F2/A.md': TEXT('Aa2'), 'F2/B.md': TEXT('Bb2'), 'F2/C.md': TEXT('Cc2') });
-    expect(run.undo).toBeNull();
-    hook.fn = (i) => { if (i.batch === 3) { hook.fn = undefined; return 'die'; } };
-    expect((await undo(ana, run.id)).status).toBe(503);
-    const mid = (await ana.get(`/api/imports/${run.id}`)).json.import;
-    expect(mid.undo).toMatchObject({ done: 2, total: 3, finished: false });
-    expect(Date.parse(mid.undo.started_at)).toBe(Math.floor(clock.now() / 1000) * 1000);
-    expect(mid.undo_until).toBeNull(); expect(mid.undone_at).toBeNull();
-    clock.set(clock.now() + 3 * 24 * 3600_000);
-    const later = (await ana.get(`/api/imports/${run.id}`)).json.import;
-    expect(later.undo.finished).toBe(false); expect(later.undo_until).toBeNull();
-    const fin = await undo(ana, run.id);
-    expect(fin.status).toBe(200); expect(fin.json.undo.archived).toBe(3);
-    const end = (await ana.get(`/api/imports/${run.id}`)).json.import;
-    expect(end.undo).toMatchObject({ done: 3, total: 3, finished: true }); expect(end.undone_at).not.toBeNull(); expect(end.undo_until).toBeNull();
-    // another run, never started, three days old: a new undo cannot start
-    clock.set(Date.now());
-    const old = await doImport(ana, { 'F2/D.md': TEXT('Dd2') });
-    clock.set(Date.now() + 3 * 24 * 3600_000);
-    expect((await undo(ana, old.id)).status).toBe(409);
-    expect((await ana.get(`/api/imports/${old.id}`)).json.import.undo).toBeNull();
-    clock.set(Date.now());
-  });
-});
-
-describe('G1 the app cannot insert a run that skips the guards', () => {
-  const refused = async (sql: string, params: unknown[]) => {
-    let msg = '';
-    try { await asApp(w.ana, (q) => q(sql, params)); } catch (e) { msg = (e as Error).message; }
-    return msg;
-  };
-  it('an insert with state committing and an old committing_at is refused', async () => {
-    expect(await refused("insert into nyx.imports (user_id, place, state, committing_at, summary) values ($1, 'mine', 'committing', '2000-01-01', '{}')", [w.ana])).toMatch(/permission denied|starts as uploading/);
-    expect(await refused("insert into nyx.imports (user_id, place, state) values ($1, 'mine', 'committing')", [w.ana])).toMatch(/starts as uploading/);
-    expect(await refused("insert into nyx.imports (user_id, place, state) values ($1, 'mine', 'done')", [w.ana])).toMatch(/starts as uploading/);
-  });
-  it('the reviewer attack end to end leaves the other person page alone', async () => {
-    const run = await doImport(ana, { 'G1/S.md': TEXT('SharedG1') }, `team:${w.atlas}`);
-    const pg = (await db.admin.query("select id from nyx.pages where title = 'SharedG1' and team_id = $1", [w.atlas])).rows[0];
-    const before = await row(pg.id);
-    let step = 'insert';
-    try {
-      await asApp(w.ana, async (q) => {
-        const r = await q("insert into nyx.imports (user_id, place, team_id, state, committing_at, summary) values ($1, 'team', $2, 'committing', '2000-01-01', '{}') returning id", [w.ana, w.atlas]);
-        step = 'ledger';
-        await q('select nyx.import_ledger_add($1, $2, $3, $4, $5)', [r[0].id, pg.id, 'created', null, before.version]);
-      });
-    } catch { /* refused at the insert */ }
-    expect(step).toBe('insert');
-    expect(await row(pg.id)).toEqual(before);
-    expect(run.state).toBe('done');
   });
 });

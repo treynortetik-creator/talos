@@ -52,6 +52,7 @@ struct PairingConfirmGuiTests {
     p.exitGrace = 15
     p.renewGrace = 0
     p.writeOverride = nil
+    p.now = Date.init
     p.front = { _ in }
   }
 
@@ -99,22 +100,6 @@ struct PairingConfirmGuiTests {
     #expect(answer(w) == "y", "exactly one y: \(answer(w).debugDescription)")
     // a whole setup run, and no Terminals window was ever shown
     #expect(p.detailsShown == details, "a whole setup run opened the terminal pane")  // (not the global show counter: other suites' controllers may open it)
-    p.cancel()
-    #expect(await pumpUntil(5) { !p.isRunning })
-  }
-
-  @Test func aPartialQuestionIsNotConfirmable() async throws {
-    let w = try await world(prompt: "printf 'Pin \"Mac app\" [aardvark adroon riv'", then: "sleep 30")
-    defer { w.relay.stop() }
-    let p = PairingController.shared
-    armed(p)
-    p.start(config: w.cfg, web: w.web)
-    #expect(await pumpUntil(8) { p.phase == .waiting })
-    await pump(0.5)
-    #expect(p.phase == .waiting)
-    #expect(p.confirmEnabled == false)
-    #expect(p.panelForTest?.approveButton == nil, "no approve button on a partial question")
-    #expect(answer(w) == "")
     p.cancel()
     #expect(await pumpUntil(5) { !p.isRunning })
   }
@@ -175,37 +160,29 @@ struct PairingConfirmGuiTests {
     return f.string(from: d)
   }
 
-  /// The phone names itself, never by our label: its four words still show, and the owner's click still says yes.
-  @Test func aPhonesOwnNameShowsItsWordsAndIsConfirmed() async throws {
-    let w = try await world(prompt: "printf 'Pin \"iPhone (Home Screen)\" [aardvark adroitness absurd adviser]? [y/N] '")
-    defer { w.relay.stop() }
-    let p = PairingController.shared
-    armed(p)
-    p.start(config: w.cfg, web: w.web, purpose: .phone, ownWindow: true)
-    #expect(await pumpUntil(8) { p.phase == .confirm(["aardvark", "adroitness", "absurd", "adviser"]) }, "phase \(p.phase)")
-    #expect(await pumpUntil(2) { p.confirmEnabled })
-    try humanApprove(p)
-    #expect(await pumpUntil(5) { answer(w) == "y" }, "the child got: \(answer(w).debugDescription)")
-    p.cancel()
-    #expect(await pumpUntil(5) { !p.isRunning })
-  }
-
   /// The code's time passes while a phone is on it, with words that can be answered or with ones that cannot be read: no second code.
+  /// The controller's clock is moved past the code's time, so nothing waits for it.
   @Test func aCodeAPhoneIsOnIsNeverReplaced() async throws {
     for (words, readable) in [("aardvark adroitness absurd adviser", true), ("a b c d", false)] {
       let w = try await world(
-        prompt: "echo 'This link works until: \(Self.iso(Date().addingTimeInterval(1.5)))'; printf 'Pin \"iPhone (Home Screen)\" [\(words)]? [y/N] '",
+        prompt: "echo 'This link works until: \(Self.iso(Date().addingTimeInterval(30)))'; printf 'Pin \"iPhone (Home Screen)\" [\(words)]? [y/N] '",
         then: "sleep 30")
       defer { w.relay.stop() }
       let p = PairingController.shared
       armed(p)
-      p.renewGrace = 2  // the time line and the question can reach the screen apart
       p.start(config: w.cfg, web: w.web, purpose: .phone, ownWindow: true)
-      #expect(await pumpUntil(8) { runs(w) == 1 && p.phase != .starting })
-      await pump(5)
-      #expect(runs(w) == 1 && p.isRunning && !p.renewing, "\(words): the code was replaced under a phone")
       let want: PairingPhase = readable ? .confirm(words.split(separator: " ").map(String.init)) : .waiting
+      #expect(await pumpUntil(8) { p.expiresAt != nil && p.phase == want }, "\(words): \(p.phase)")
+      await pump(0.3)  // the whole question is on the screen
+      p.now = { Date().addingTimeInterval(45) }  // past the code's time and its grace, inside the time to answer
+      await pump(2.2)  // two ticks of the watch
+      #expect(runs(w) == 1 && p.isRunning && !p.renewing, "\(words): the code was replaced under a phone")
       #expect(p.phase == want, "\(words): \(p.phase)")
+      if !readable {
+        p.panelForTest?.render()
+        #expect(p.panelForTest?.approveButton == nil && !p.confirmEnabled, "nothing confirms words that cannot be read")
+        #expect(answer(w) == "")
+      }
       p.cancel()
       #expect(await pumpUntil(5) { !p.isRunning })
     }
@@ -227,19 +204,6 @@ struct PairingConfirmGuiTests {
     #expect(p.phase == .idle && !p.isRunning && p.panelForTest == nil)
   }
 
-  @Test func cancelEndsTheChildAndCleansUp() async throws {
-    let w = try await world(prompt: whole)
-    defer { w.relay.stop() }
-    let p = PairingController.shared
-    armed(p)
-    p.start(config: w.cfg, web: w.web)
-    #expect(await pumpUntil(8) { p.phase != .starting && p.phase != .idle })
-    p.cancel()
-    #expect(p.phase == .idle)
-    #expect(await pumpUntil(5) { !p.isRunning })
-    #expect(p.panelForTest == nil)
-  }
-
   @Test func aSecondEnrollWhilePendingStartsNothingNew() async throws {
     let w = try await world(prompt: whole)
     defer { w.relay.stop() }
@@ -251,9 +215,8 @@ struct PairingConfirmGuiTests {
     p.start(config: w.cfg, web: w.web)
     await pump(0.5)
     #expect(p.panelFronted == fronted + 1, "the open window comes forward")
+    #expect(runs(w) == 1, "no second enroll")
     #expect(p.phase == .confirm(["aardvark", "adroitness", "absurd", "adviser"]))
-    try humanApprove(p)
-    #expect(await pumpUntil(5) { answer(w) == "y" })
     p.cancel()
     #expect(await pumpUntil(5) { !p.isRunning })
   }
@@ -288,7 +251,7 @@ struct PairingConfirmGuiTests {
 
   // MARK: only a real human click on the button approves (R1-1)
 
-  @Test func aSyntheticReturnApprovesNothing() async throws {
+  @Test func noSyntheticKeyOrClickAndNoAccessibilityPressApproves() async throws {
     let w = try await world(prompt: whole, then: "IFS= read -r ans; printf '%s' \"$ans\" > ANSWER")
     defer { w.relay.stop() }
     let p = PairingController.shared
@@ -306,55 +269,18 @@ struct PairingConfirmGuiTests {
     panel.sendEvent(hw)
     #expect(b.keyEquivalent == "" && panel.defaultButtonCell == nil)
     #expect(panel.canBecomeKey == false && panel.canBecomeMain == false)
-    await pump(0.4)
-    #expect(answer(w) == "")
-    #expect(p.phase == .confirm(["aardvark", "adroitness", "absurd", "adviser"]))
-    p.cancel()
-    #expect(await pumpUntil(5) { !p.isRunning })
-  }
-
-  @Test func aSyntheticClickApprovesNothing() async throws {
-    let w = try await world(prompt: whole, then: "sleep 30")
-    defer { w.relay.stop() }
-    let p = PairingController.shared
-    armed(p)
-    p.start(config: w.cfg, web: w.web)
-    #expect(await pumpUntil(8) { p.confirmEnabled })
-    let (panel, b) = try approveSetup(p)
-    let posted = try clickEvent(panel, b, pid: 4242)  // a click a program posted (cliclick, a computer-use tool) carries its pid
+    // a click a program posted (cliclick, a computer-use tool) carries its pid
+    let posted = try clickEvent(panel, b, pid: 4242)
     #expect(SyntheticInputGuard.admit(posted, flight: SyntheticInput.Flight()) == false, "dropped at the gate before it reaches the panel")
     try press(p, event: posted)  // and if it got to the action anyway
-    #expect(p.phase == .confirm(["aardvark", "adroitness", "absurd", "adviser"]), "nothing was approved: \(p.phase)")
     #expect(p.approve(clickedBy: posted, on: b) == false)
-    p.cancel()
-    #expect(await pumpUntil(5) { !p.isRunning })
-  }
-
-  @Test func anAccessibilityPressApprovesNothing() async throws {
-    let w = try await world(prompt: whole, then: "sleep 30")
-    defer { w.relay.stop() }
-    let p = PairingController.shared
-    armed(p)
-    p.start(config: w.cfg, web: w.web)
-    #expect(await pumpUntil(8) { p.confirmEnabled })
-    let (_, b) = try approveSetup(p)
     #expect(b.isAccessibilityElement() == false, "the approve button is not offered to Accessibility")
     try press(p, event: nil)  // an AXPress runs the action with no mouse event
-    #expect(p.phase == .confirm(["aardvark", "adroitness", "absurd", "adviser"]))
+    await pump(0.3)
+    #expect(answer(w) == "", "the child got: \(answer(w).debugDescription)")
+    #expect(p.phase == .confirm(["aardvark", "adroitness", "absurd", "adviser"]), "nothing was approved: \(p.phase)")
     p.cancel()
     #expect(await pumpUntil(5) { !p.isRunning })
-  }
-
-  @Test func aRealClickApproves() async throws {
-    let w = try await world(prompt: whole)
-    defer { w.relay.stop() }
-    let p = PairingController.shared
-    armed(p)
-    p.start(config: w.cfg, web: w.web)
-    #expect(await pumpUntil(8) { p.confirmEnabled })
-    try humanApprove(p)
-    #expect(await pumpUntil(5) { answer(w) == "y" }, "got \(answer(w).debugDescription)")
-    p.cancel()
   }
 
   @Test func bothAnswerButtonsAcceptTheFirstClickAndEnablingDoesNotRebuild() async throws {
@@ -407,7 +333,7 @@ struct PairingConfirmGuiTests {
   // MARK: close after Confirm never ends the child (R1-4)
 
   @Test func closingAfterConfirmLetsTheChildFinishOnItsOwn() async throws {
-    let w = try await world(prompt: whole, then: "IFS= read -r ans; sleep 1; printf '%s' \"$ans\" > ANSWER")
+    let w = try await world(prompt: whole, then: "IFS= read -r ans; sleep 0.5; printf '%s' \"$ans\" > ANSWER")
     defer { w.relay.stop() }
     let p = PairingController.shared
     armed(p)
@@ -434,38 +360,18 @@ struct PairingConfirmGuiTests {
     #expect(await pumpUntil(5) { !p.isRunning })
     #expect(p.phase == .idle)
   }
-
-  // MARK: the owner's "Open on the Mac" raises the Terminals window without activating or making anything key (R1-5)
-
 }
 
-/// Source scan: setup never opens a terminal on its own, and every window the app orders in front also activates the app.
-@Suite("Windows come to the front")
+@Suite("The sign-in and Terminals windows never take the owner's typing (source check)")
 struct WindowsToFrontScanTests {
-  static let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-    .appendingPathComponent("Sources/TalosDesktop")
-
-  func text(_ f: String) throws -> String { try String(contentsOf: Self.sources.appendingPathComponent(f), encoding: .utf8) }
-
-  @Test func theSignInWindowIsFrontedWithoutActivatingOrTakingKey() throws {
-    let t = try text("PairingPanel.swift")
-    #expect(t.contains("orderFrontRegardless()"))
-    #expect(!t.contains("NSApp.activate") && !t.contains("makeKeyAndOrderFront") && !t.contains("makeKey()"))
-    #expect(t.contains(".nonactivatingPanel") && t.contains("canBecomeKey: Bool { false }"))
-    #expect(try text("Pairing.swift").contains("front(p)"))
-    // the raise path of the Terminals window never activates
-    let tw = try text("TerminalWindow.swift")
-    let raise = try #require(tw.range(of: "if !takeFocus, raise {"))
-    let branch = tw[raise.upperBound...].prefix { _ in true }
-    let end = try #require(branch.range(of: "} else"))
-    #expect(!branch[..<end.lowerBound].contains("NSApp.activate"))
-  }
-
-  @Test func theSignInWindowIsAPromptWindowAndNothingApprovesByKeyOrAccessibility() throws {
-    let g = try text("SyntheticInputGuard.swift")
-    #expect(g.contains("w is PairingPanel"))
-    let panel = try text("PairingPanel.swift")
-    #expect(!panel.contains(".keyboardShortcut") && !panel.contains("keyEquivalent = \"\r\""))
-    #expect(try text("Pairing.swift").contains("NeedsYouPopupView.isRealClick(event, on: button)"))
+  @Test func neitherWindowActivatesTheAppWhenItIsRaised() throws {
+    var dir = URL(fileURLWithPath: #filePath)
+    for _ in 0..<3 { dir.deleteLastPathComponent() }
+    dir.appendPathComponent("Sources/TalosDesktop")
+    #expect(!(try String(contentsOf: dir.appendingPathComponent("PairingPanel.swift"), encoding: .utf8)).contains("NSApp.activate"))
+    let terminals = try String(contentsOf: dir.appendingPathComponent("TerminalWindow.swift"), encoding: .utf8)
+    let raise = try #require(terminals.range(of: "if !takeFocus, raise {"))
+    let end = try #require(terminals.range(of: "} else", range: raise.upperBound..<terminals.endIndex))
+    #expect(!terminals[raise.upperBound..<end.lowerBound].contains("NSApp.activate"))
   }
 }

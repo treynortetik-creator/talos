@@ -3,11 +3,15 @@ import hashlib
 import json
 import os
 import re
-import subprocess
+import http.client
+import socket
+import subprocess  # noqa: F401  (the test files take it from here)
 import sys
+import threading
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_chronos import Env, job, C, CLI, TICK, HOOK, SERVER, ROOT  # noqa: E402,F401
+from test_chronos import Env, job, cli, signal_group, as_environment, load_program, C, CLI, TICK, HOOK, SERVER, ROOT  # noqa: E402,F401
 
 RFC3339 = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$")
 SHA = re.compile(r"^sha256:[0-9a-f]{64}$")
@@ -22,7 +26,8 @@ def api(e, args, payload=None, now="2026-10-05T09:00", tz=NY, expect=0, stdin=No
     else:
         env.pop("TZ", None)
     data = stdin if stdin is not None else (json.dumps(payload) if payload is not None else "")
-    r = subprocess.run([sys.executable, CLI, "api"] + list(args), env=env, input=data, capture_output=True, text=True, timeout=60)
+    e.started = e.started or args[0] in ("start", "probe")               # these start a run in the background
+    r = cli(["api"] + list(args), env, data)
     assert r.returncode == expect, "exit %s (wanted %s)\nstdout=%s\nstderr=%s" % (r.returncode, expect, r.stdout, r.stderr)
     try:
         out = json.loads(r.stdout)
@@ -114,29 +119,24 @@ def sched(e, jid, **kw):
 
 
 # --------------------------------------------------------------------------- a throwaway web UI for the tests that need one
-import http.client  # noqa: E402
-import socket  # noqa: E402
-import time  # noqa: E402
-
-
 class UIServer(object):
-    """Start ui/server.py against an Env on a free port; .req(method, path, body) -> (status, json-or-text)."""
+    """ui/server.py's own handler against an Env, on a free port, served by a thread of this process; .req(method, path, body) ->
+    (status, json-or-text). The server reads its settings once, as its module is loaded, so each one loads a fresh module."""
 
     def __init__(self, e):
         self.e = e
-        s = socket.socket()
-        s.bind(("127.0.0.1", 0))
-        self.port = s.getsockname()[1]
-        s.close()
-        self.proc = subprocess.Popen([sys.executable, SERVER], env=e.env(CHRONOS_UI_PORT=str(self.port)), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        end = time.time() + 10
-        while time.time() < end:
-            try:
-                socket.create_connection(("127.0.0.1", self.port), timeout=0.3).close()
-                break
-            except OSError:
-                time.sleep(0.1)
-        self.token = open(e.cfg["token_file"]).read().strip()
+        e.started = True                                    # its Run now starts runs in the background
+        self.was = dict(os.environ)
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            self.port = s.getsockname()[1]
+        os.environ.update(e.env(CHRONOS_UI_PORT=str(self.port)))
+        ui = load_program("chronos_ui_server", SERVER)
+        ui.TOKEN = self.token = ui.load_token()
+        ui.Handler.log_message = lambda *_a: None
+        self.httpd = ui.ThreadingHTTPServer(("127.0.0.1", self.port), ui.Handler)
+        self.httpd.daemon_threads = True
+        threading.Thread(target=self.httpd.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
 
     def req(self, method, path, body=None, token=True, timeout=30):
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
@@ -158,5 +158,7 @@ class UIServer(object):
             return r.status, raw
 
     def stop(self):
-        self.proc.terminate()
-        self.proc.wait(timeout=5)
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        os.environ.clear()
+        os.environ.update(self.was)

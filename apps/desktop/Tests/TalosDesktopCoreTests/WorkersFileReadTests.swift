@@ -65,15 +65,6 @@ struct WorkersFileReadTests {
     #expect(try Self.read(again).unreadable["taxes"] == text)
   }
 
-  /// No entry is lost: what was read, readable or not, is all in what is written.
-  @Test func aSaveNeverWritesFewerEntriesThanWereRead() throws {
-    let r = try Self.read(Self.threeThreads())
-    let saved = try Self.root(try WorkersFileRead.encoded(r.file, keeping: r.unreadable))
-    let threads = (saved["threads"] as? [String: Any])?.count ?? 0
-    let kept = (saved[WorkersFileRead.unreadableKey] as? [String: Any])?.count ?? 0
-    #expect(threads + kept == 3)
-  }
-
   /// A state from a newer build is not unreadable: the entry reads, may be running, and keeps its session.
   @Test func anUnknownFutureStateStillReads() throws {
     let r = try Self.read(

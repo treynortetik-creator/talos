@@ -225,7 +225,7 @@ extension Supervisor {
     } else if s.killed, now - s.termAt >= timings.stopGrace {
       doubt.stopOthers = nil
       audit("stop_others_failed", ["pids": alive.map { "\($0.pid)" }.joined(separator: ",")])
-      fail(.startFailed("Talos could not end the other agent (pid \(alive[0].pid)). Quit it yourself, then press Start."))
+      fail(.startFailed("Talos could not end the other agent (pid \(alive[0].pid)). Quit it yourself, then press Start Talos."))
     }
   }
 

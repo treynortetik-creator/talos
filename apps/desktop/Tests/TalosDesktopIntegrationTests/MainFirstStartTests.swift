@@ -18,21 +18,6 @@ final class ResultBox: @unchecked Sendable {
 
 @Suite("Main first-start screens", .serialized, .enabled(if: Rig.hasTmux))
 struct MainFirstStartTests {
-  @Test func theThreeLooksEachGetOneEnterAndNothingElse() throws {
-    let keys = KeyLog()
-    defer { keys.remove() }
-    let r = try Rig(.tmux, scenario: "main-first-start.sh", env: ["FAKE_DLG_KEYLOG": keys.path, "FAKE_FS_END": "ready"])
-    defer { r.teardown() }
-    r.start()
-    #expect(r.wait(25) { keys.keys == ["ENTER", "ENTER", "ENTER"] }, "keys: \(keys.keys) audit: \(r.audit)")
-    // the fake logs a key as it reads it, and the supervisor writes its audit line only once the send has returned: waited for
-    for screen in ["theme", "security_notes", "login_success"] {
-      #expect(r.wait(10) { r.audit.contains("screen=\(screen)") }, "\(screen) audit: \(r.audit)")
-    }
-    #expect(r.audit.contains("first_start_enter"), "audit: \(r.audit)")
-    Thread.sleep(forTimeInterval: 1.5)
-    #expect(keys.keys == ["ENTER", "ENTER", "ENTER"], "no second Enter for any of them: \(keys.keys)")
-  }
 
   @Test func aSignInScreenGetsNoKeyAndRaisesSignInNotTerminals() throws {
     let keys = KeyLog()
@@ -43,7 +28,11 @@ struct MainFirstStartTests {
     let label = Supervisor.signInLabel
     #expect(r.wait(25) { r.sup.status.needsYou == .dialog(label) }, "\(String(describing: r.sup.status.needsYou)) audit: \(r.audit)")
     #expect(r.wait(10) { r.allEvents.contains(.openSignIn) }, "events: \(r.allEvents)")  // may be emitted just after the status
-    Thread.sleep(forTimeInterval: 1.0)
+    // each of the three looks before it got its Enter; the audit line is written only once the send has returned
+    for screen in ["theme", "security_notes", "login_success"] {
+      #expect(r.wait(10) { r.audit.contains("screen=\(screen)") }, "\(screen) audit: \(r.audit)")
+    }
+    Thread.sleep(forTimeInterval: 0.6)  // timing-ok: a negative window, nothing may come in it
     #expect(!r.allEvents.contains(.openTerminal), "the sign-in is the app's own window: \(r.allEvents)")
     #expect(keys.keys == ["ENTER", "ENTER", "ENTER"], "only the three looks before it, nothing on the sign-in screen: \(keys.keys)")
     #expect(FirstStartCheck.state(r.sup.status) == .signIn)
@@ -64,7 +53,7 @@ struct MainFirstStartTests {
       if want {
         #expect(r.wait(20) { r.allEvents.contains(.openSignIn) }, "\(mode) events: \(r.allEvents) audit: \(r.audit)")
       } else {
-        Thread.sleep(forTimeInterval: 4)
+        Thread.sleep(forTimeInterval: 2)  // timing-ok: a negative window, nothing may come in it
         #expect(!r.allEvents.contains(.openSignIn), "quoted words opened the card: \(r.allEvents)")
       }
       #expect(!r.allEvents.contains(.openTerminal), "\(mode)")
@@ -83,7 +72,7 @@ struct MainFirstStartTests {
     #expect(content.title == "Use the API key from your environment?")
     #expect(content.buttons.map(\.text) == ["Use this key", "Don't use it"])
     #expect(FirstStartCheck.state(r.sup.status) == .apiKeyQuestion)
-    Thread.sleep(forTimeInterval: 1.5)
+    Thread.sleep(forTimeInterval: 0.6)  // timing-ok: a negative window, nothing may come in it
     #expect(keys.keys == ["ENTER", "ENTER", "ENTER"], "nothing is pressed on the question by itself: \(keys.keys)")
     #expect(!r.allEvents.contains(.openTerminal))
     // a click that names another label (the screen or the offer changed) presses nothing

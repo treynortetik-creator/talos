@@ -162,6 +162,23 @@ export const ScheduleWhen = z.discriminatedUnion('type', [
   When.once,
   When.events,
 ])
+/** Does a job with one time a day run on `date` ("2026-10-05")? False for any other kind of `when`. */
+export function runsOnDate(when: z.infer<typeof ScheduleWhen>, date: string): boolean {
+  const d = new Date(`${date}T12:00:00Z`)
+  const weekday = Weekday.options[(d.getUTCDay() + 6) % 7] as z.infer<typeof Weekday>
+  switch (when.type) {
+    case 'daily':
+      return true
+    case 'weekdays':
+      return weekday !== 'sat' && weekday !== 'sun'
+    case 'days':
+      return when.days.includes(weekday)
+    case 'monthdays':
+      return when.days.includes(d.getUTCDate())
+    default:
+      return false
+  }
+}
 /** Defined explicitly: a zod discriminated union has no `.exclude()`. */
 export const ScheduleWhenEditable = z.discriminatedUnion('type', [
   When.daily,

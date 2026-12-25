@@ -100,7 +100,7 @@ exit 0
       .stdout.split('\n')
       .filter((l) => l.startsWith('worktree '))
       .map((l) => l.slice(9))
-  return { d, repo, sha, cache, scratchBase, seen, git, opts, worktrees, base }
+  return { d, repo, sha, cache, seen, git, opts, worktrees }
 }
 const wtBase = (cache: string) => join(cache, 'triage-wt')
 const left = (p: string) => (existsSync(p) ? readdirSync(p) : [])
@@ -137,13 +137,6 @@ describe('prepareCheckout', () => {
 describe('the sweep of old checkouts', () => {
   const old = () => new Date(Date.now() - 3 * 3600_000)
   const sweep = (L: ReturnType<typeof lab>) => sweepOld(wtBase(L.cache), L.repo, 2 * 3600_000, Date.now())
-  const checkout = (L: ReturnType<typeof lab>, name: string) => {
-    mkdirSync(wtBase(L.cache), { recursive: true })
-    const w = join(wtBase(L.cache), name)
-    L.git(L.repo, 'worktree', 'add', '-q', '--detach', w, L.sha)
-    utimesSync(w, old(), old())
-    return w
-  }
   it('never follows a symlink: a link in the folder to a live worktree elsewhere leaves that worktree alone', () => {
     const L = lab()
     const real = join(L.d, 'a-real-worktree')

@@ -40,6 +40,8 @@ const useStopped = create<{ offer: Offer | null; mounted: Record<string, number>
   offer: null,
   mounted: {},
 }))
+/** The strip takes its room above the message box now. */
+export const useStoppedStrip = (threadId: string) => useStopped((s) => s.offer?.threadId === threadId)
 const onThread = (threadId: string) => (useStopped.getState().mounted[threadId] ?? 0) > 0
 
 /**

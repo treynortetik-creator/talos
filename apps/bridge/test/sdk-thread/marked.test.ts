@@ -2,7 +2,6 @@
 // Which processes carry a session's marker (#1663), with a fake /proc and a fake ps: who is found, and who is spared. Nothing here
 // reads a real process or sends a signal.
 import { describe, expect, it } from 'bun:test'
-import { join } from 'node:path'
 import type { ProcessRow } from '../../src/sdk-thread/descendants.ts'
 import { findMarked, groupSignalOk, selectMarkedMacOsDescendants } from '../../src/sdk-thread/marked.ts'
 import { linuxWorld, MARKER, ps, row, SELF } from './marked-fakes.ts'
@@ -64,7 +63,7 @@ describe('findMarked on macOS', () => {
     row(5002, 1, 5002, T(30)),
   ]
   // Our own row, as ps -E prints it where it shows environments (macOS up to 15): the bridge's HOME is among the words.
-  const HOME = process.env.HOME ? `HOME=${process.env.HOME}` : 'HOME=/home/alex'
+  const HOME = process.env.HOME ? `HOME=${process.env.HOME}` : 'HOME=/nohome/alex'
   const mine = ` ${SELF} bun run bridge.ts PATH=/usr/bin ${HOME}`
   const out = (...p: number[]) => [mine, ...p.map((x) => ` ${x} node job.js PATH=/usr/bin ${MARKER}`)].join('\n')
 

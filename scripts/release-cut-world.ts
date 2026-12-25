@@ -2,10 +2,11 @@
 // repo (its origin and the public repo are bare repos beside it), a copy of the real release-cut.sh and leftover-check.sh in it, and
 // stand-ins for everything that would leave the machine: gh, curl, pnpm, ditto, osascript, spctl and the build and publish scripts. Nothing here
 // touches GitHub, the network, the real clipboard, `open` or ~/Talos-shared: the marker folder is a temp one (RELEASE_CUT_STATE).
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import {
   chmodSync,
   copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -16,6 +17,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { t as scaled } from '../packages/testkit/src/time-factor.ts'
+import { spawnAsync } from './run-async.ts'
 import { ROOT } from './size-report.ts'
 
 export const VERSION = '1.2.3'
@@ -181,8 +183,6 @@ const put = (path: string, text: string, mode = 0o644) => {
 export interface WorldOpts {
   /** the kit under the SAME kit/VERSION as the parent release but with other content */
   kitSameVersion?: boolean
-  /** the checkout has a kit file the public export leaves out (kit/SOURCE) and the kit is otherwise the parent's, same kit/VERSION */
-  privateKitFile?: boolean
   /** export-public.sh fails */
   exportFails?: boolean
   /** a local commit that origin/main does not have, made after the push (the checkout is HEAD) */
@@ -193,29 +193,28 @@ export interface WorldOpts {
   leftover?: boolean
   /** more handoff branches on origin (names after handoff/), each with one commit whose subject is nowhere in the checkout */
   extraLeftover?: string[]
-  /** a handoff branch this checkout once fetched (so it has the tracking ref) that origin has since deleted */
-  staleHandoff?: boolean
-  /** the tree has apps/nyx */
   /** a commit before the release sha, whose jobs RELEASE_CUT_CARRY may name (its sha is in the state file `older`) */
   older?: boolean
+  /** the tree has apps/nyx */
   nyxTree?: boolean
   /** the required jobs `ci-local.sh --print-jobs` answers */
   jobs?: string[]
 }
 
-export function makeWorld(opts: WorldOpts = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'talos-release-cut-'))
-  const rel = join(dir, 'rel')
-  const origin = join(dir, 'origin.git')
-  const pub = join(dir, 'public.git')
-  const state = join(dir, 'stub-state')
-  const marks = join(dir, 'markers')
-  const workBase = join(dir, 'work')
-  const stubs = join(dir, 'bin')
-  const out = join(workBase, `talos-rel-out-${VERSION}`)
-  for (const d of [state, marks, workBase, stubs]) mkdirSync(d, { recursive: true })
-  const wr = (name: string, text = '') => writeFileSync(join(state, name), text)
+const bases = new Map<string, string>()
+export const cleanupBases = () => {
+  for (const d of bases.values()) rmSync(d, { recursive: true, force: true })
+  bases.clear()
+}
 
+/** The public repo, the private one and the release checkout, in `dir`. */
+function build(dir: string, opts: WorldOpts) {
+  const [rel, origin, pub, state] = ['rel', 'origin.git', 'public.git', 'stub-state'].map((n) => join(dir, n)) as [
+    string,
+    string,
+    string,
+    string,
+  ]
   // the public repo: a parent release (mac-v1.2.2, public main is there), an older one, and a candidate-looking tag that is no release
   const seed = join(dir, 'pub-seed')
   sh(dir, 'git', ['init', '-q', '-b', 'main', seed])
@@ -237,9 +236,8 @@ export function makeWorld(opts: WorldOpts = {}) {
   sh(dir, 'git', ['init', '-q', '--bare', '-b', 'main', origin])
   sh(dir, 'git', ['init', '-q', '-b', 'main', rel])
   put(join(rel, 'package.json'), `{"name":"x","version":"${VERSION}"}\n`)
-  put(join(rel, 'kit/VERSION'), opts.kitSameVersion || opts.privateKitFile ? '1.0.0\n' : '1.1.0\n')
-  put(join(rel, 'kit/a'), opts.privateKitFile ? 'parent\n' : 'new\n')
-  if (opts.privateKitFile) put(join(rel, 'kit/SOURCE'), 'private\n')
+  put(join(rel, 'kit/VERSION'), opts.kitSameVersion ? '1.0.0\n' : '1.1.0\n')
+  put(join(rel, 'kit/a'), 'new\n')
   if (opts.nyxTree) put(join(rel, 'apps/nyx/package.json'), '{}\n')
   mkdirSync(join(rel, 'scripts'), { recursive: true })
   for (const f of [
@@ -287,21 +285,38 @@ export function makeWorld(opts: WorldOpts = {}) {
       sh(other, 'git', ['push', '-q', 'origin', `handoff/${b}`])
     }
   }
-  if (opts.staleHandoff) {
-    sh(rel, 'git', ['checkout', '-q', '-b', 'handoff/pilot'])
-    put(join(rel, 'unlanded.txt'), 'x\n')
-    sh(rel, 'git', ['add', '-A'])
-    sh(rel, 'git', ['commit', '-qm', 'Reviewed fix that landed elsewhere'])
-    sh(rel, 'git', ['push', '-q', 'origin', 'handoff/pilot']) // leaves refs/remotes/origin/handoff/pilot here
-    sh(rel, 'git', ['checkout', '-q', 'main'])
-    sh(rel, 'git', ['branch', '-qD', 'handoff/pilot'])
-    sh(dir, 'git', ['--git-dir', origin, 'branch', '-D', 'handoff/pilot']) // gone on origin, still here
-  }
   if (opts.offMain) {
     put(join(rel, 'local-only.txt'), 'x\n')
     sh(rel, 'git', ['add', '-A'])
     sh(rel, 'git', ['commit', '-qm', 'Not on main'])
   }
+}
+
+export function makeWorld(opts: WorldOpts = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'talos-release-cut-'))
+  const rel = join(dir, 'rel')
+  const origin = join(dir, 'origin.git')
+  const pub = join(dir, 'public.git')
+  const state = join(dir, 'stub-state')
+  const marks = join(dir, 'markers')
+  const workBase = join(dir, 'work')
+  const stubs = join(dir, 'bin')
+  const out = join(workBase, `talos-rel-out-${VERSION}`)
+  for (const d of [state, marks, workBase, stubs]) mkdirSync(d, { recursive: true })
+  const wr = (name: string, text = '') => writeFileSync(join(state, name), text)
+
+  // the repositories are built once per kind of machine and copied: only the checkout's link to its origin names the folder
+  const { jobs: _, ...kind } = opts
+  const key = JSON.stringify(kind)
+  let base = bases.get(key)
+  if (!base) {
+    base = mkdtempSync(join(tmpdir(), 'talos-release-cut-base-'))
+    build(base, opts)
+    bases.set(key, base)
+  }
+  cpSync(base, dir, { recursive: true })
+  const config = join(rel, '.git/config')
+  writeFileSync(config, readFileSync(config, 'utf8').replaceAll(base, dir))
   const sha = sh(rel, 'git', ['rev-parse', 'HEAD'])
 
   put(join(stubs, 'gh'), GH, 0o755)
@@ -421,15 +436,13 @@ export function makeWorld(opts: WorldOpts = {}) {
     cleanup: () => rmSync(dir, { recursive: true, force: true }),
   }
 
-  function cmd(args: string[], extraEnv: Record<string, string | undefined>, cwd = rel) {
+  async function cmd(args: string[], extraEnv: Record<string, string | undefined>, cwd = rel) {
     const e: Record<string, string | undefined> = { ...env, ...extraEnv }
     for (const k of Object.keys(e)) if (e[k] === undefined) delete e[k]
-    const r = spawnSync('bash', [join(rel, 'scripts/release-cut.sh'), ...args], {
+    const r = await spawnAsync('bash', [join(rel, 'scripts/release-cut.sh'), ...args], {
       cwd,
-      env: e as NodeJS.ProcessEnv,
-      encoding: 'utf8',
+      env: e,
       timeout: scaled(90_000),
-      killSignal: 'SIGKILL',
     })
     return { status: r.status, out: r.stdout, err: r.stderr, lines: r.stderr.trim().split('\n').filter(Boolean) }
   }

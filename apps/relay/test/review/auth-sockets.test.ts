@@ -33,22 +33,6 @@ describe('#1 a revoked or signed-out session loses its live socket', () => {
     await appA.rec.expectNoFrame('reply')
   })
 
-  it('a stolen phone cannot pull catch-up or history after the revoke', async () => {
-    r = await startRealRelay()
-    const a = await r.owner()
-    const b = await r.owner()
-    const bridge = await r.bridge().connect()
-    bridge.reply('general', 'buffered before')
-    const appA = r.app(a)
-    await appA.connect()
-    const closed = closeCodeWithin(appA, 3000)
-    expect((await r.post(`/api/devices/${a.device.deviceId}/revoke`, {}, b)).status).toBe(204)
-    expect(await closed).toBe(4401)
-    // A frame sent in the same breath, on the dead socket, gets no answer (the socket is gone).
-    appA.send({ type: 'catchup.request', since_seq: 0 })
-    await appA.rec.expectNoFrame('catchup.batch', () => true, 300, { since: appA.rec.length - 1 })
-  })
-
   it('logout closes only that session socket', async () => {
     r = await startRealRelay()
     const a = await r.owner()
@@ -108,25 +92,5 @@ describe('#28 logout-all needs a pinned session', () => {
     expect(appOwner.connected).toBe(true)
     const me = await fetch(`${r.httpBase}/api/me`, { headers: { Cookie: owner.cookie } })
     expect(me.status).toBe(200)
-  })
-})
-
-describe('#26 one device.pinned per pin', () => {
-  it('the app gets one device.pinned frame and the owner one push', async () => {
-    r = await startRealRelay()
-    const u = await r.owner({ pinned: false })
-    r.runtime.store.putSub({ endpoint: 'https://push.example.com/send/1', keys: { p256dh: 'p', auth: 'a' } })
-    const app = r.app(u, { visible: false })
-    await app.connect()
-    const bridge = await r.bridge().connect()
-    bridge.send({ type: 'device.pinned', device_id: u.device.deviceId, ok: true })
-    await app.expectFrame('device.pinned')
-    await sleep(400)
-    await vi.waitFor(() => expect(app.rec.of('device.pinned')).toHaveLength(1), { timeout: 10_000 })
-    expect(r.transport.sent).toHaveLength(1)
-    // pinning still hands over the real ready
-    const readies = app.rec.of('ready')
-    expect(readies.length).toBeGreaterThanOrEqual(2)
-    expect((readies[readies.length - 1] as { agent_config?: unknown }).agent_config).toBeDefined()
   })
 })

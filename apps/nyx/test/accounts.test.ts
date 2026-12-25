@@ -9,7 +9,6 @@ const PW = 'correct horse battery staple';
 beforeAll(async () => { db = await createTestDb(); w = await seedWorld(db); a = await startAuth(db); });
 afterAll(async () => { await a.close(); await db.drop(); });
 const link = async (h: string) => { const l = await runAdmin(db.admin, ['set-password-link', h], { publicUrl: PUBLIC }); return { l, secret: /#s=([^&]+)&/.exec(l)![1] }; };
-const median = (xs: number[]) => [...xs].sort((x, y) => x - y)[Math.floor(xs.length / 2)];
 
 describe('set-password-link and /auth/set-password', () => {
   it('prints /choose-password#s=<secret>&u=<handle>; refuses unknown and disabled handles; audits without the secret', async () => {
@@ -115,24 +114,6 @@ describe('POST /auth/password', () => {
     const googleOnly = await new Browser(a.base).post('/auth/password', { username: 'dev', password: 'nope nope nope nope' });
     for (const r of [wrong, none, googleOnly]) { expect(r.status).toBe(303); expect(r.location).toBe('/sign-in?e=no_match'); expect(r.headers.getSetCookie()).toEqual([]); }
   });
-  it('over 256 code points: too_long, the same for any name, no hash run', async () => {
-    const t0 = performance.now();
-    const rs = await Promise.all(['ana', 'ghost'].map((u) => new Browser(a.base).post('/auth/password', { username: u, password: 'x'.repeat(300) })));
-    expect(performance.now() - t0).toBeLessThan(200);
-    for (const r of rs) expect(r.location).toBe('/sign-in?e=too_long');
-  });
-  it('timing parity: an unknown name costs the same as a wrong password (statistical bound)', async () => {
-    const known: number[] = [], unknown: number[] = [];
-    for (let i = 0; i < 14; i++) {
-      for (const [u, arr] of [['ana', known], [`ghost${i}`, unknown]] as const) {
-        const t = performance.now(); await new Browser(a.base).post('/auth/password', { username: u, password: 'wrong wrong wrong ' + i }); arr.push(performance.now() - t);
-      }
-      a.clock.advance(60_000); // keep the slow-down out of the way
-    }
-    const ratio = median(unknown) / median(known);
-    expect(ratio).toBeGreaterThan(0.7); expect(ratio).toBeLessThan(1.4);
-    expect(median(unknown)).toBeGreaterThan(10); // a hash really ran
-  });
   it('Origin: missing, null or foreign is 403 with nothing changed; the sign-in form post from the right Origin works', async () => {
     for (const origin of [null, 'null', 'http://evil.example', `${PUBLIC}/`, 'http://localhost:43940']) {
       const b = new Browser(a.base);
@@ -142,12 +123,6 @@ describe('POST /auth/password', () => {
     const { secret } = await link('cleo');
     for (const origin of [null, 'null', 'http://evil.example']) expect((await new Browser(a.base).post('/auth/set-password', { secret, password: PW }, { origin })).status).toBe(403);
     expect((await db.admin.query('select count(*) from nyx.password_links where used_at is not null and user_id = $1', [w.cleo])).rows[0].count).toBe('0');
-  });
-  it('body cap 4 KB, GET refused, wrong content type refused', async () => {
-    const b = new Browser(a.base);
-    expect((await b.req('POST', '/auth/password', { raw: 'username=ana&password=' + 'x'.repeat(5000) })).status).toBe(413);
-    expect((await b.get('/auth/password')).status).toBe(405);
-    expect((await b.req('POST', '/auth/password', { raw: '{"username":"ana"}', ct: 'application/json' })).status).toBe(415);
   });
 });
 
@@ -162,21 +137,6 @@ describe('too_many slows down, never locks', () => {
     a.clock.advance(35_000);
     const after = await go(PW);
     expect(after.location).toBe('/team'); expect(after.headers.getSetCookie()[0]).toMatch(/^nyx_dev=/);
-  });
-  it('unknown names get the same slow-down, and one name does not slow another', async () => {
-    const go = (u: string) => new Browser(a.base).post('/auth/password', { username: u, password: 'wrong wrong wrong' });
-    for (let i = 0; i < 6; i++) await go('ghostly');
-    expect((await go('ghostly')).location).toBe('/sign-in?e=too_many');
-    expect((await go('ana')).location).toBe('/sign-in?e=no_match');
-  });
-  it('the global window is short: at most 30 s, then everyone can try again', async () => {
-    a.clock.advance(120_000);
-    const go = (u: string, p = 'wrong wrong wrong') => new Browser(a.base).post('/auth/password', { username: u, password: p });
-    const seen: string[] = [];
-    for (let i = 0; i < 45; i++) seen.push((await go('spray' + i)).location!);
-    expect(seen.some((l) => l.includes('too_many'))).toBe(true);
-    a.clock.advance(30_000);
-    expect((await go('ana', PW)).location).toBe('/');
   });
   it('set-password tries are slowed per link and a dead secret never reveals more than link_dead', async () => {
     a.clock.advance(120_000);

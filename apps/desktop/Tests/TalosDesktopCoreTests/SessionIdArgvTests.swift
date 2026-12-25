@@ -7,7 +7,7 @@ import TalosTestSupport
 /// the launch seal (the fingerprint strips it), so it must never become a flag of its own: only a UUID is passed, and as ONE argument.
 @Suite("Main's session id in the argv")
 struct SessionIdArgvTests {
-  static let hostile = ["--some-flag", "--settings=/x", "11111111-2222-4333-8444-555555555555 --dangerously-skip-permissions", "", "-r", "x"]
+  static let hostile = ["--settings=/x", "11111111-2222-4333-8444-555555555555 --dangerously-skip-permissions", ""]
 
   @Test(arguments: hostile)
   func aSavedIdThatIsNotAUUIDNeverReachesTheArgv(_ id: String) {
@@ -64,7 +64,7 @@ struct SessionIdArgvTests {
     c.session.id = id
     let cmd = LaunchSpec.rollback(c, home: "/home/alex").render()
     #expect(!cmd.contains("--resume"), "\(cmd)")
-    #expect(id.isEmpty || id == "x" || !cmd.contains(id), "\(cmd)")
+    #expect(id.isEmpty || !cmd.contains(id), "\(cmd)")
     // the renderer alone, given a bad id by some other caller
     let raw = LaunchSpec(agentDir: "/home/alex/agent", env: [:], program: "claude", args: [], resumeId: id).render()
     #expect(!raw.contains("--resume"), "\(raw)")

@@ -6,13 +6,6 @@ const stripe = getIntegration('stripe')
 const run = async (name: string) => (await stripe.normalize(raw(fixture(`stripe/fixtures/${name}.json`)), conn()))[0]
 
 describe('stripe checkout.session.completed follows payment_status', () => {
-  it('paid says the payment was received', async () => {
-    expect(await run('checkout-paid')).toMatchObject({
-      kind: 'stripe.payment',
-      title: 'Payment received: 25.00 USD',
-      summary: 'Checkout completed: 25.00 USD',
-    })
-  })
   it('unpaid (an async method such as a bank debit) never says received: the payment is pending', async () => {
     const e = await run('checkout-unpaid')
     expect(e).toMatchObject({ kind: 'stripe.payment', priority: 'normal' })

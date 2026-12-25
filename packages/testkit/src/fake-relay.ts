@@ -21,6 +21,7 @@ import {
   type Frame,
   type FrameType,
   generateBridgeKey,
+  MacUpdateAction,
   type MessageT,
   newChallengeNonce,
   newUlid,
@@ -870,12 +871,11 @@ export class FakeRelay {
         return this.acceptOwnerFrame(ws, frame.id, raw)
       case 'agent.recover':
         // Like the real relay: only supported recovery actions go on; a restore from an old app is told it needs the Mac now
-        if (!AgentRecoverAction.safeParse(frame.action).success)
+        if (!AgentRecoverAction.or(MacUpdateAction).safeParse(frame.action).success)
           return this.error(ws, 'to_app', 'bad_frame', RECOVER_NEEDS_MAC_TEXT, frame.id)
         if (!this.bridgeConnected) return this.error(ws, 'to_app', 'mac_offline', 'your Mac is offline', frame.id)
         return this.acceptOwnerFrame(ws, frame.id, raw)
       case 'plugin.add.request':
-      case 'undo.request':
         // Like the real relay: queued for the Mac, never for one that is away
         if (!this.bridgeConnected) return this.error(ws, 'to_app', 'mac_offline', 'your Mac is offline', frame.id)
         return this.acceptOwnerFrame(ws, frame.id, raw)
@@ -920,6 +920,8 @@ export class FakeRelay {
         for (const a of this.receivers('thread.unread')) this.sendTo(a, 'to_app', out)
         return
       }
+      case 'thread.warm': // like the real relay: to a connected Mac only, nothing stored or answered
+        return void this.sendToBridge(raw, { durable: false })
       case 'catchup.request':
         return this.sendCatchup(ws, frame.since_seq)
       case 'history.request':
@@ -944,6 +946,7 @@ export class FakeRelay {
         if (!this.bridgeConnected) return this.error(ws, 'to_app', 'mac_offline', 'your Mac is offline', frame.id)
         this.readRefs.set(frame.id, ws) // the Mac's refusal (unsigned, forged, replayed) goes back to this socket
         return void this.sendToBridge(raw, { durable: false })
+      case 'thread.sleep': // this relay sends no `thread_use`, so no app offers it
       case 'thread.done': // this relay keeps no statuses, so there is no needs_you to end: taken, and nothing is answered
       case 'visibility':
       case 'hello':

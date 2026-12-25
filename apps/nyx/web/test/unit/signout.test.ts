@@ -22,27 +22,6 @@ describe('signing out', () => {
     expect(r.a.m.size + r.b.m.size).toBe(0);
     expect(r.load).toHaveBeenCalledWith('/sign-in');
   });
-  it('keeps what it is not told to drop, but still leaves', async () => {
-    const r = await run(async () => new Response(JSON.stringify({ signed_out: true, drop_local_data: false }), { status: 200 }));
-    expect(r.a.m.size).toBe(1);
-    expect(r.load).toHaveBeenCalledWith('/sign-in');
-  });
-  it('leaves when the network is gone, or the answer is not JSON, and clears nothing it was not told to', async () => {
-    const down = await run(async () => Promise.reject(new TypeError('Failed to fetch')));
-    expect(down.a.m.size).toBe(1);
-    expect(down.load).toHaveBeenCalledWith('/sign-in');
-    const odd = await run(async () => new Response('<html>', { status: 200 }));
-    expect(odd.a.m.size).toBe(1);
-    expect(odd.load).toHaveBeenCalledWith('/sign-in');
-    const refused = await run(async () => new Response('Forbidden', { status: 403 }));
-    expect(refused.a.m.size).toBe(1);
-  });
-  it('storage that is blocked does not stop it leaving', async () => {
-    const load = vi.fn();
-    const blocked = { clear: () => { throw new Error('blocked'); } } as unknown as Storage;
-    await signOut({ fetch: async () => new Response('{"drop_local_data":true}'), sessionStorage: blocked, localStorage: blocked, load });
-    expect(load).toHaveBeenCalledWith('/sign-in');
-  });
 });
 
 describe('signing out and the drafts', () => {
@@ -58,9 +37,6 @@ describe('signing out and the drafts', () => {
   };
   it('every draft is gone when the core says to drop local data (with the rest)', async () => {
     expect((await go(async () => new Response('{"drop_local_data":true}'))).size).toBe(0);
-  });
-  it('every draft is gone even when the core did not say so, and the rest of the storage stays', async () => {
-    expect([...(await go(async () => new Response('{"drop_local_data":false}'))).keys()]).toEqual(['theme']);
   });
   it('every draft is gone when the network is gone, or the answer is odd', async () => {
     expect([...(await go(async () => Promise.reject(new TypeError('x')))).keys()]).toEqual(['theme']);

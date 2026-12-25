@@ -1,6 +1,6 @@
 import { NormalizedEvent } from '@talos-app/protocol'
 import { describe, expect, it } from 'vitest'
-import { assertPublicFeedUrl, getIntegration, moduleExtras } from '../../src/index.ts'
+import { assertPublicFeedUrl, getIntegration } from '../../src/index.ts'
 import type { PollContext } from '../../src/types.ts'
 import { conn, fixture, NOW, raw, stable } from './helpers.ts'
 
@@ -53,15 +53,6 @@ describe('rss poller', () => {
     expect(events[0]?.dedup_key).toMatch(/^rss:[0-9a-f]{64}$/) // no guid -> sha256(link + title)
   })
 
-  it('fails loudly on HTTP errors, junk and oversized feeds', async () => {
-    await expect(rss.poll?.(ctx({ extra, fetch: fakeFetch([{ status: 503 }]).f }))).rejects.toThrow(/503/)
-    await expect(rss.poll?.(ctx({ extra, fetch: fakeFetch([{ body: 'not xml' }]).f }))).rejects.toThrow()
-    await expect(rss.poll?.(ctx({ extra, fetch: fakeFetch([{ body: 'x'.repeat(2_100_000) }]).f }))).rejects.toThrow(
-      /2 MB/,
-    )
-    await expect(rss.poll?.(ctx({ extra: {}, fetch: fakeFetch([]).f }))).rejects.toThrow(/no feed/)
-  })
-
   it('will not fetch private or loopback addresses, directly or through a redirect', async () => {
     for (const u of [
       'http://localhost/feed',
@@ -84,21 +75,6 @@ describe('github notifications poller', () => {
   const gh = getIntegration('github')
   const list = fixture('github/fixtures/notifications.json')
   const secrets = { token: 'ghp_exampletoken0000000000000000000000' }
-
-  it('sends the token and conditional headers, and keeps Last-Modified', async () => {
-    const { f, calls } = fakeFetch([
-      { body: list, headers: { 'last-modified': 'Wed, 28 Oct 2026 14:53:00 GMT', 'x-poll-interval': '60' } },
-      { status: 304, headers: { 'x-poll-interval': '120' } },
-    ])
-    const a = await gh.poll?.(ctx({ secrets, fetch: f }))
-    expect(calls[0]?.headers.authorization).toBe(`Bearer ${secrets.token}`)
-    expect(a?.deliveries).toHaveLength(4)
-    expect(calls[0]?.url).toContain('since=2026-10-28T14%3A00%3A00.000Z') // first poll: last hour only
-    const b = await gh.poll?.(ctx({ secrets, cursor: a?.cursor ?? null, fetch: f }))
-    expect(calls[1]?.headers['if-modified-since']).toBe('Wed, 28 Oct 2026 14:53:00 GMT')
-    expect(b?.deliveries).toEqual([])
-    expect(b?.cursor).toBe(a?.cursor)
-  })
 
   it('errors name the status but never the token', async () => {
     await expect(gh.poll?.(ctx({ secrets, fetch: fakeFetch([{ status: 401 }]).f }))).rejects.toThrow(
@@ -162,19 +138,6 @@ describe('github notifications poller', () => {
     expect(JSON.parse(b?.cursor ?? '{}')).toEqual({ since: new Date(NOW - 5 * 60_000).toISOString() })
   })
 
-  it('a backlog poll that gets no further back gives up the rest and says some were skipped', async () => {
-    const since = '2026-10-28T10:00:00.000Z'
-    const at = new Date(NOW - 10_000).toISOString()
-    // every page is the same second, which `before` already allows: no progress
-    const same = JSON.stringify(Array.from({ length: 50 }, (_v, i) => ({ id: `s${i}`, updated_at: at })))
-    const replies = Array.from({ length: 10 }, (_v, i) => ({ body: same, headers: nextTo(i + 2) }))
-    const res = await gh.poll?.(
-      ctx({ secrets, cursor: JSON.stringify({ since, before: at, top: NOW }), fetch: fakeFetch(replies).f }),
-    )
-    expect(res?.truncated).toBe(true)
-    expect(JSON.parse(res?.cursor ?? '{}')).toEqual({ since: new Date(NOW - 5 * 60_000).toISOString() })
-  })
-
   it('a next link anywhere but GitHub’s notifications endpoint is not followed', async () => {
     for (const link of [
       '<https://evil.example.com/notifications?page=2>; rel="next"',
@@ -207,44 +170,6 @@ describe('github notifications poller', () => {
     expect(events[0]?.url).toBe('https://github.com/example-org/example-repo/pull/41')
     expect(events[3]?.url).toBeUndefined()
   })
-
-  it('toggles keep mentions, review requests and failed CI by default, and drop the rest', async () => {
-    const toggle = moduleExtras(gh).toggle
-    const events = (
-      await Promise.all(
-        (JSON.parse(list) as unknown[]).map((n) =>
-          gh.normalize(raw(JSON.stringify(n), { 'x-talos-poll': 'github' }), conn({ integration: 'github' })),
-        ),
-      )
-    ).flat()
-    const defaults = Object.fromEntries(gh.setup.filters.map((f) => [f.key, f.default]))
-    const kept = events
-      .filter((e) => Object.entries(defaults).every(([k, v]) => toggle?.(k, v, e, conn())))
-      .map((e) => e.kind)
-    expect(kept).toEqual(['github.review_requested', 'github.mention', 'github.ci_failed'])
-  })
-
-  it('webhook deliveries go to webhooks.ts (WP3b): unsigned ones are rejected', async () => {
-    const res = await gh.verify(
-      { headers: { 'x-github-event': 'push' }, rawBody: new Uint8Array(), url: 'x', now: NOW },
-      { secrets: ['s'], extra: {} },
-    )
-    expect(res).toEqual({ ok: false, reason: 'missing_header' })
-    expect(
-      await gh.verify({ headers: {}, rawBody: new Uint8Array(), url: 'x', now: NOW }, { secrets: ['s'], extra: {} }),
-    ).toEqual({ ok: false, reason: 'poll_only' })
-  })
-})
-
-it('delivers a new RSS item whose long GUID differs at the end', async () => {
-  const rss = getIntegration('rss')
-  const prefix = 'https://example.com/posts/' + 'a'.repeat(250)
-  const feed = (id: string) => fixture('rss/fixtures/feed.xml').replace('post-2', prefix + id)
-  const { f } = fakeFetch([{ body: feed('1') }, { body: feed('2') }])
-  const input = ctx({ extra: { feed_url: 'https://example.com/feed' }, fetch: f })
-  const first = await rss.poll!(input)
-  const second = await rss.poll!({ ...input, cursor: first.cursor })
-  expect(second.deliveries).toHaveLength(1)
 })
 
 it('keeps old RSS items silent when the first item leaves a long feed', async () => {

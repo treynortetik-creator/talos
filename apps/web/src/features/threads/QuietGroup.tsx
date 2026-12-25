@@ -42,7 +42,7 @@ export function QuietGroup({
         aria-expanded={open}
         aria-controls={listId}
         aria-label={label}
-        title={`${label}: nobody has used ${count === 1 ? 'it' : 'them'} for a week. A new message brings a thread back.`}
+        title={`${label}. A new message brings a thread back.`}
         onClick={() => setQuietOpen(!open)}
         className={cn(
           'flex min-h-11 items-center rounded-button',

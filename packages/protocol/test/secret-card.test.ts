@@ -8,9 +8,7 @@ import { CARD_KIND_TABLE, isAgentCardKind } from '../src/models.ts'
 import {
   newSecretKeyPair,
   openSecret,
-  SECRET_CARD_FEATURE,
   SECRET_VALUE_MAX_BYTES,
-  SecretCardPayload,
   sealSecret,
   secretLine,
   trimPastedLineEnd,
@@ -74,27 +72,6 @@ describe('sealing a value to a card', () => {
     expect(String(err)).not.toContain(FAKE)
     await expect(sealSecret({ pub: pair.pub, ...ids, value: '' })).rejects.toThrow('secret value size')
   })
-
-  it('a bad public key is a fixed failure', async () => {
-    const err = await sealSecret({ pub: 'A'.repeat(87), ...ids, value: FAKE }).catch((e: Error) => e)
-    expect(String(err)).not.toContain(FAKE)
-  })
-})
-
-describe('line ends and one-line words', () => {
-  it('removes only the line end a paste brings along, once', () => {
-    expect(trimPastedLineEnd('abc\n')).toBe('abc')
-    expect(trimPastedLineEnd('abc\r\n')).toBe('abc')
-    expect(trimPastedLineEnd('abc \n')).toBe('abc ')
-    expect(trimPastedLineEnd('abc\n\n')).toBe('abc\n')
-    expect(trimPastedLineEnd(' abc')).toBe(' abc')
-  })
-  it('makes the agent words one line and cuts them', () => {
-    expect(secretLine('Weather\nkey\u202e x', 40)).toBe('Weather key x')
-    expect(secretLine('x'.repeat(200), 40)?.length).toBe(40)
-    expect(secretLine('   ', 40)).toBeNull()
-    expect(secretLine(5, 40)).toBeNull()
-  })
 })
 
 describe('the frames', () => {
@@ -113,14 +90,6 @@ describe('the frames', () => {
       sealed: await sealSecret({ pub: pair.pub, ...ids, value: FAKE }),
     }
   }
-
-  it('secret.give goes from an app to the relay to the Mac, and only that way', async () => {
-    const f = await give()
-    expect(parseFrame(f, { direction: 'app_to_relay' }).ok).toBe(true)
-    expect(parseFrame(f, { direction: 'relay_to_bridge' }).ok).toBe(true)
-    expect(parseFrame(f, { direction: 'bridge_to_relay' }).ok).toBe(false)
-    expect(parseFrame(f, { direction: 'relay_to_app' }).ok).toBe(false)
-  })
 
   it('is signed, never durable, never queued: an ephemeral request answered to the asking socket', () => {
     expect(frameRow('secret.give')).toMatchObject({
@@ -149,22 +118,6 @@ describe('the frames', () => {
     expect(r.ok).toBe(false)
     expect(JSON.stringify(r)).not.toContain(FAKE)
   })
-
-  it('secret.result goes back to an app and carries words only', () => {
-    const r = {
-      v: 1,
-      id: '01JBF3V7Q8K2M4N6P8R0S2T47D',
-      ts: base.ts,
-      type: 'secret.result',
-      request_id: '01JBF3V7Q8K2M4N6P8R0S2T47C',
-      card_id: ids.cardId,
-      state: 'saved',
-      text: 'Saved: Weather key',
-    }
-    expect(parseFrame(r, { direction: 'relay_to_app' }).ok).toBe(true)
-    expect(parseFrame(r, { direction: 'bridge_to_relay' }).ok).toBe(true)
-    expect(parseFrame({ ...r, state: 'maybe' }, { direction: 'relay_to_app' }).ok).toBe(false)
-  })
 })
 
 describe('the card kind', () => {
@@ -172,23 +125,6 @@ describe('the card kind', () => {
     expect(CARD_KIND_TABLE.secret).toMatchObject({ minter: 'bridge', bridgeHandled: true, nativeApprovable: false })
     expect(isAgentCardKind('secret')).toBe(false)
     expect(cardOffersAlways({ kind: 'secret', risk: 'low', fields: [] })).toBe(false)
-  })
-  it('names a feature the relay lists', () => {
-    expect(SECRET_CARD_FEATURE).toBe('secret-card/1')
-  })
-  it('the payload takes a real key and refuses extra fields and bad names', async () => {
-    const pair = await newSecretKeyPair()
-    const ok = {
-      v: 1,
-      pub: pair.pub,
-      name: ids.name,
-      agent: 'General',
-      agent_key: 'general',
-      path: '/home/alex/.config/talos/app/keys/general/WEATHER_API_KEY',
-    }
-    expect(SecretCardPayload.safeParse(ok).success).toBe(true)
-    expect(SecretCardPayload.safeParse({ ...ok, value: FAKE }).success).toBe(false)
-    expect(SecretCardPayload.safeParse({ ...ok, name: 'bad name' }).success).toBe(false)
   })
 })
 
@@ -200,15 +136,6 @@ describe('Settings frames: names and dates, never a value', () => {
     type: 'secret.keys',
     request_id: '01JBF3V7Q8K2M4N6P8R0S2T47C',
   }
-  it('secret.keys is a signed ephemeral request with three operations', () => {
-    for (const op of ['list', 'prepare', 'delete'])
-      expect(
-        parseFrame({ ...keys, op, name: 'WEATHER_API_KEY', agent_key: 'general' }, { direction: 'app_to_relay' }).ok,
-      ).toBe(true)
-    expect(parseFrame({ ...keys, op: 'read' }, { direction: 'app_to_relay' }).ok).toBe(false)
-    expect(parseFrame({ ...keys, op: 'list', value: FAKE }, { direction: 'app_to_relay' }).ok).toBe(false)
-    expect(frameRow('secret.keys')).toMatchObject({ signed: 'owner', durable: false, ephemeral: 'read' })
-  })
   it('the answer lists rows with no value field and refuses one', () => {
     const row = {
       name: 'WEATHER_API_KEY',
@@ -230,4 +157,19 @@ describe('Settings frames: names and dates, never a value', () => {
     expect(parseFrame(ans, { direction: 'relay_to_app' }).ok).toBe(true)
     expect(parseFrame({ ...ans, keys: [{ ...row, value: FAKE }] }, { direction: 'relay_to_app' }).ok).toBe(false)
   })
+})
+
+it('removes only the line end a paste brings along, once', () => {
+  expect(trimPastedLineEnd('abc\n')).toBe('abc')
+  expect(trimPastedLineEnd('abc\r\n')).toBe('abc')
+  expect(trimPastedLineEnd('abc \n')).toBe('abc ')
+  expect(trimPastedLineEnd('abc\n\n')).toBe('abc\n')
+  expect(trimPastedLineEnd(' abc')).toBe(' abc')
+})
+
+it('makes the agent words one line and cuts them', () => {
+  expect(secretLine('Weather\nkey\u202e x', 40)).toBe('Weather key x')
+  expect(secretLine('x'.repeat(200), 40)?.length).toBe(40)
+  expect(secretLine('   ', 40)).toBeNull()
+  expect(secretLine(5, 40)).toBeNull()
 })

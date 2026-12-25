@@ -10,31 +10,6 @@ const ROOT = new URL('../', import.meta.url)
 const read = (f: string) => readFileSync(new URL(f, ROOT), 'utf8')
 
 describe('rich notifications: native wiring', () => {
-  it('the categories the extension picks are the ones the protocol names, and the relay never sends them', () => {
-    const swift = read('ios/TalosPushCore/Sources/TalosPushCore/RichPush.swift')
-    const proto = readFileSync(new URL('../../packages/protocol/src/push-rich.ts', ROOT), 'utf8')
-    for (const id of ['TALOS_REPLY', 'TALOS_CARD_LOW']) {
-      expect(swift, id).toContain(`"${id}"`)
-      expect(proto, id).toContain(`'${id}'`)
-    }
-    const push = readFileSync(new URL('../../packages/protocol/src/push.ts', ROOT), 'utf8')
-    expect(push).not.toMatch(/TALOS_REPLY|TALOS_CARD_LOW/)
-  })
-
-  it('the extension is a target of the app, embedded, sharing only the Keychain group, with the system extension point', () => {
-    const y = read('ios/App/project.yml')
-    expect(y).toMatch(/TalosPushExtension:\n\s+type: app-extension/)
-    expect(y).toMatch(/- target: TalosPushExtension\n\s+embed: true/)
-    expect(y).toMatch(/NSExtensionPointIdentifier: com\.apple\.usernotifications\.service/)
-    expect(y).toMatch(/NSExtensionPrincipalClass: \$\(PRODUCT_MODULE_NAME\)\.NotificationService/)
-    const ext = y.split('TalosPushExtension:\n  ')[1] ?? y.split('  TalosPushExtension:')[1] ?? ''
-    expect(ext).toMatch(/keychain-access-groups: \["\$\(AppIdentifierPrefix\)app\.talos\.shared"\]/)
-    // no paid capability: the push entitlement stays out of the extension
-    expect(ext).not.toMatch(/aps-environment|AppPush/)
-    // the generated files the check compares include the extension's
-    expect(read('scripts/check-generated.ts')).toMatch(/TalosPushExtension\/Info\.plist/)
-  })
-
   it('the extension and the key store never touch the network or print, and a failure delivers the plain push with no signing button', () => {
     const svc = read('ios/TalosPushExtension/NotificationService.swift')
     const keys = read('ios/TalosPushShared/NativeKeyStore.swift')

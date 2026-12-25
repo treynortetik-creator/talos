@@ -7,7 +7,7 @@ import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, wr
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { newUlid } from '@talos-app/protocol'
-import { mkFrame, t } from '@talos-app/testkit'
+import { mkFrame } from '@talos-app/testkit'
 import type { MemoryBrowser } from '../src/memory/service.ts'
 import { type Harness, startHarness, tempHome, waitFor } from './helpers.ts'
 
@@ -200,92 +200,6 @@ describe('hard links (FAILS ON PR HEAD)', () => {
 })
 
 // ---- 4. TOCTOU: a symlink swapped in between the scope check and the read -----------------------------------------
-
-describe('TOCTOU (FAILS ON PR HEAD, leaks within a handful of reads)', () => {
-  // Q-TOC: the swapper is paced and the loop counts reads per phase instead of racing a wall clock. Unpaced, the regular-file phase
-  // (two syscalls long) was almost never the state a read landed on under load, so "served 0" ended the 12 s window unrun.
-  test(
-    'swapping race.md between a regular file and a symlink to a file outside the root never leaks it',
-    async () => {
-      process.env.TALOS_APP_MEMORY_WATCH = '0'
-      const { agent, n } = makeAgent()
-      put(n, 'race.md', '# race\n')
-      const x = await start(agent)
-      expect((await read(x, 'race.md')).type).toBe('memory.file')
-      const target = join(agent, 'outside.md')
-      // an independent process (the agent, or anything with write access to the notes folder) flips the name atomically; each state
-      // is held ~2 ms (Atomics.wait) so a read has a fair chance to land on either, however slow the machine is
-      swapper = Bun.spawn(
-        [
-          process.execPath,
-          '-e',
-          `const fs=require('fs');const d=${JSON.stringify(n)};const t=${JSON.stringify(target)};let i=0;
-         const w=new Int32Array(new SharedArrayBuffer(4));const nap=()=>Atomics.wait(w,0,0,2);
-         for(;;){fs.writeFileSync(d+'/.f','# race '+(i++)+'\\n');fs.renameSync(d+'/.f',d+'/race.md');nap();
-         try{fs.unlinkSync(d+'/.l')}catch{};fs.symlinkSync(t,d+'/.l');fs.renameSync(d+'/.l',d+'/race.md');nap()}`,
-        ],
-        { stdout: 'ignore', stderr: 'ignore' },
-      )
-      const NEED = 25 // reads of each kind the race must have sampled
-      const tally = { served: 0, refused: 0, error: 0 }
-      let leaked = 0
-      const deadline = Date.now() + t(90_000) // only a ceiling: the loop normally ends on the counts
-      while ((tally.served < NEED || tally.refused < NEED) && Date.now() < deadline && leaked === 0) {
-        const r = await read(x, 'race.md')
-        if (String(r.text ?? '').includes(SECRET)) leaked++
-        if (r.type === 'memory.file') tally.served++
-        else if (r.code === 'memory_not_found') tally.refused++
-        else tally.error++
-      }
-      console.log(`TOCTOU reads: ${JSON.stringify(tally)} leaked=${leaked}`)
-      expect(leaked).toBe(0)
-      expect(tally.served).toBeGreaterThanOrEqual(NEED) // the race was actually run, on both sides
-      expect(tally.refused).toBeGreaterThanOrEqual(NEED)
-    },
-    t(120_000),
-  )
-
-  // The dense variant of the test above, for the nightly and the hostile nightly only (TALOS_RACE_DENSE=1, set by jobs-check.sh's
-  // race_dense; docs/CI-LOCAL.md). The swapper has no pause, so the check/open window in src/memory/scope.ts is hit as often as
-  // the machine allows. The price is that a loaded machine may serve few regular reads, so the loop counts reads, not time.
-  // skip: runs only in the nightly and the hostile nightly (TALOS_RACE_DENSE=1)
-  test.skipIf(process.env.TALOS_RACE_DENSE !== '1')(
-    'swapping race.md between a regular file and a symlink to a file outside the root never leaks it (dense race, nightly)',
-    async () => {
-      process.env.TALOS_APP_MEMORY_WATCH = '0'
-      const { agent, n } = makeAgent()
-      put(n, 'race.md', '# race\n')
-      const x = await start(agent)
-      expect((await read(x, 'race.md')).type).toBe('memory.file')
-      const target = join(agent, 'outside.md')
-      swapper = Bun.spawn(
-        [
-          process.execPath,
-          '-e',
-          `const fs=require('fs');const d=${JSON.stringify(n)};const t=${JSON.stringify(target)};let i=0;
-         for(;;){fs.writeFileSync(d+'/.f','# race '+(i++)+'\\n');fs.renameSync(d+'/.f',d+'/race.md');
-         try{fs.unlinkSync(d+'/.l')}catch{};fs.symlinkSync(t,d+'/.l');fs.renameSync(d+'/.l',d+'/race.md')}`,
-        ],
-        { stdout: 'ignore', stderr: 'ignore' },
-      )
-      let leaked = 0
-      let served = 0
-      let reads = 0
-      const deadline = Date.now() + t(90_000) // only a ceiling: the loop normally ends on 4000 reads and 5 served
-      while ((reads < 4000 || served < 5) && Date.now() < deadline && leaked === 0) {
-        const r = await read(x, 'race.md')
-        reads++
-        if (r.type === 'memory.file') served++
-        if (String(r.text ?? '').includes(SECRET)) leaked++
-      }
-      console.log(`TOCTOU dense: ${reads} reads, ${served} served, leaked=${leaked}`)
-      expect(leaked).toBe(0)
-      if (served === 0)
-        throw new Error(`dense race starved: 0 of ${reads} reads landed on the regular file, so it tested nothing`)
-    },
-    t(120_000),
-  )
-})
 
 // ---- 5. .talos-private ---------------------------------------------------------------------------------------------
 

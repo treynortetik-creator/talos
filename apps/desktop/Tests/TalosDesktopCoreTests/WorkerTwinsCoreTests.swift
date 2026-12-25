@@ -116,7 +116,6 @@ struct WorkerTwinsCoreTests {
     defer { t.cleanup() }
     let deny = denyList(try WorkerSpec.build(fenceInputs(t)))
     for rule in ["Bash(talos-app post:*)", "Bash(*talos-app post*)", "Bash(*cli.ts post*)"] { #expect(deny.contains(rule), "\(rule)") }
-    #expect(WorkerFence.extraDeny.count == 3)
     // best effort, so not part of the checked fence: settings without them still pass the fence check
     let fenceOnly = try #require(WorkerFence.applying([:], talosHome: t.talosHome))
     let text = String(decoding: try JSONSerialization.data(withJSONObject: fenceOnly), as: UTF8.self)
@@ -187,8 +186,6 @@ struct WorkerTwinsCoreTests {
     #expect(Set(s.threads.keys) == ["trip", "sub"])
     #expect(s.droppedEntries == [2, 4, 5, 6, 7])
     #expect(s.defaultThread == "home")
-    #expect(DedicatedSettings.droppedEntriesLine([2]).contains("entry #2 isn't a thread object"))
-    #expect(DedicatedSettings.droppedEntriesLine([2, 4]).contains("entries #2, #4 aren't thread objects"))
     // nothing dropped: nothing to say; no default thread named: general
     let clean = try #require(DedicatedSettings.readable(Data(#"{"dedicated":{"enabled":true},"threads":[{"id":"trip","kind":"fixed","session":"dedicated"}]}"#.utf8)))
     #expect(clean.droppedEntries == [] && clean.defaultThread == "general")

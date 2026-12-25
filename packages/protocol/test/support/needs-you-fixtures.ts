@@ -23,7 +23,6 @@ export const FIXED_NOW = Date.parse('2026-11-07T10:00:00.000Z')
 export const TAP_TS = '2026-11-07T10:00:09.000Z'
 /** Ids the Mac makes: 128 bits of base64url. */
 export const TRIP_ID = 'k3Xv9QpT2mLw8ZrNa5HdBe'
-export const GARDEN_ID = 'Zt7Rm2QxW9cKpL4vNaH8dB'
 export const LOGIN_ID = 'Hc4Pq9ZtLm2Xw7RvNa5KdB'
 export const OTHER_ID = 'Wq5Lm8ZtRx3Cv9PkNa2HdB'
 

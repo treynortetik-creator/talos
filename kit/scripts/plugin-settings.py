@@ -41,6 +41,7 @@ import unicodedata
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _rooted  # noqa: E402  (the marker check the supervisor makes too)
+from _update_files import drop_retired_records, hook_line, hooks_of, place_memory_rules, retired_script  # noqa: E402
 
 PLUGIN_KEY = "talos@talos-local"
 MARKETPLACE = "talos-local"
@@ -435,9 +436,15 @@ def move_owner_hooks(cfg, local, agent, release):
     return rewritten, stuck
 
 
+def was_line(hook):
+    """What to add to the report when the hook was not as Talos shipped it."""
+    return "" if shipped_by_kit(hook) and not hook.get("args") else ". You had changed it; the line was: %s" % hook_line(hook)
+
+
 def drop_retired_hooks(cfg, release):
-    """Take out the hooks that end with the move: exactly a command an earlier kit shipped, which does nothing without its script, and the
-    release has no such script. Left in, the next repair would ask for the owner's yes only to remove it. Returns restore_kit_hooks' `removed`."""
+    """Take out the hooks that end with the move or with an update: every one that runs a script of RETIRED_RECORDS, and exactly a command an
+    earlier kit shipped, which does nothing without its script; both only when the release has no such script. Left in,
+    the next repair would ask for the owner's yes only to remove it. Returns restore_kit_hooks' `removed`."""
     removed, hooks = [], cfg.get("hooks")
     for event, entries in list(hooks.items()) if isinstance(hooks, dict) else ():
         if not isinstance(entries, list):
@@ -445,7 +452,8 @@ def drop_retired_hooks(cfg, release):
         kept = []
         for i, entry in enumerate(entries):
             hl = entry.get("hooks") if isinstance(entry, dict) else None
-            gone = [h for h in (hl if isinstance(hl, list) else []) if isinstance(h, dict) and isinstance(h.get("command"), str)
+            gone = [h for h in (hl if isinstance(hl, list) else []) if retired_script(h, release)
+                    or isinstance(h, dict) and isinstance(h.get("command"), str)
                     and not h.get("args") and INERT.match(h["command"]) and shipped_by_kit(h)
                     and not os.path.isfile(os.path.join(release, "hooks", _kit_script(h) or ""))]
             whole = bool(gone) and len(gone) == len(hl)
@@ -594,6 +602,7 @@ def cmd_to_plugin(a):
         local = load(os.path.join(agent, ".claude", "settings.local.json"))
     except (OSError, ValueError, SystemExit):       # none, or one Claude Code can't read either
         local = {}
+    removed = drop_retired_hooks(new, a.release)    # before the move, which would copy a changed one's script to custom/, or stop at it
     rewritten, stuck = move_owner_hooks(new, local, agent, a.release)
     if stuck:
         ways = []
@@ -606,7 +615,6 @@ def cmd_to_plugin(a):
         raise SystemExit("plugin-move: stopped, nothing was changed. The update moves your own files out of hooks/ and scripts/, and these "
                          "might stop working without a word: %s. %s Then run the update again. Your agent can do this for you."
                          % ("; ".join(stuck), " ".join(ways)))
-    removed = drop_retired_hooks(new, a.release)
     prev = with_plugin_keys(new, a.kit_home)
     if a.check:                                             # the migration asks first, then copies the owner's files, then writes
         return
@@ -635,9 +643,9 @@ def cmd_to_plugin(a):
     write_atomic(path, after, os.stat(path).st_mode & 0o777 if before is not None else None)
     print("plugin-move: settings.json: moved %d owner command%s to custom/, added the %s marketplace and enabled %s" % (
         len(rewritten), "" if len(rewritten) == 1 else "s", MARKETPLACE, PLUGIN_KEY))
-    for r in removed:
-        for h in r["value"]["hooks"] if r["whole"] else r["value"]:
-            print("plugin-move: settings.json: %s: Talos's own %s hook is out: this release no longer has it" % (r["event"], _kit_script(h)))
+    for event, h in hooks_of(removed):
+        print("plugin-move: settings.json: %s: Talos's own %s hook is out: this release no longer has it%s" % (
+            event, retired_script(h, a.release) or _kit_script(h), was_line(h)))
 
 
 def cmd_from_plugin(a):
@@ -742,6 +750,7 @@ def reconcile_hooks(cfg, old_hooks, new_hooks, agent=None):
     old = {k: h for k, _, _, h in flat_hooks(old_hooks)}
     new_flat = flat_hooks(new_hooks)
     new = {k: h for k, _, _, h in new_flat}
+    order = [k for k, _, _, _ in new_flat]
     have = {k: (e, i, h) for k, e, i, h in flat_hooks(cfg.get("hooks"))}
     respelled = {k: (e, i, h) for k, e, i, h in flat_hooks(cfg.get("hooks"), hook_ref_re(agent))} if agent else {}
     if unknown:
@@ -811,13 +820,15 @@ def reconcile_hooks(cfg, old_hooks, new_hooks, agent=None):
             if not isinstance(lst, list):
                 lines.append("reconcile: %s is not a list in settings.json; %s was not added" % (event, script))
                 continue
-            at = len(lst)                       # keep the template's order: before the next kit entry that follows it there
-            for k2, _, _, _ in new_flat:
-                if k2[0] == event and new_flat.index(next(x for x in new_flat if x[0] == k2)) > new_flat.index(next(x for x in new_flat if x[0] == key)) \
-                        and k2 in have and any(e is have[k2][0] for e in lst):
-                    at = next(n for n, e in enumerate(lst) if e is have[k2][0])
-                    break
+            # keep the template's order: before the next kit entry that follows it there, else right after the last one before it, so
+            # that a hook put back by an undone update stands again where it stood, ahead of the owner's own
+            spot = [next((n for n, e in enumerate(lst) if k[0] == event and k in have and e is have[k][0]), None) for k in order]
+            here = order.index(key)
+            after = [n for n in spot[here + 1:] if n is not None]
+            before = [n for n in spot[:here] if n is not None]
+            at = after[0] if after else max(before) + 1 if before else len(lst)
             lst.insert(at, ne)
+            have[key] = (ne, 0, ne["hooks"][0])
             lines.append("reconcile: %s %s: %s" % (event, script, said))
     for key, oh in old.items():
         if key in new or key not in have:
@@ -875,6 +886,8 @@ def cmd_reconcile(a):
     old_hooks, bad = template_hooks_of(a.old_release)
     if bad:         # not on this Mac, or its list cannot be read: not known, which is not the same as "it had none"
         old_hooks = None
+    if not a.dry_run:
+        place_memory_rules(agent, a.new_release)
     if not os.path.exists(path):
         print("reconcile: there is no settings.json in %s; nothing to reconcile" % agent)
         return
@@ -886,7 +899,22 @@ def cmd_reconcile(a):
     if not isinstance(cfg, dict):
         raise SystemExit("plugin-settings: %s is not a JSON object; it was left alone" % path)
     new = copy.deepcopy(cfg)
-    lines = reconcile_hooks(new, old_hooks, new_hooks, agent)
+    # first, so it also covers an old release that is not known and a command an earlier kit shipped
+    lines = []
+    if os.path.isdir(os.path.join(a.new_release, "hooks")):
+        lines = ["reconcile: %s %s: removed (this release no longer ships it)%s" % (event, retired_script(h, a.new_release) or _kit_script(h), was_line(h))
+                 for event, h in hooks_of(drop_retired_hooks(new, a.new_release))]
+        try:
+            local = load(os.path.join(agent, ".claude", "settings.local.json"))
+        except (OSError, ValueError, SystemExit):       # none, or one Claude Code can't read either
+            local = {}
+        theirs = [(event, retired_script(h, a.new_release)) for event, h in hooks_of(drop_retired_hooks(local, a.new_release))]
+        theirs = ["reconcile: .claude/settings.local.json (%s) still runs %s, which this release no longer ships. Talos does not change that "
+                  "file: take the entry out yourself, or it can stop every message" % t for t in theirs if t[1]]
+        lines += theirs
+        if not a.dry_run and not theirs:
+            drop_retired_records(agent, a.new_release)
+    lines += reconcile_hooks(new, old_hooks, new_hooks, agent)
     if cfg.get("disableAllHooks"):
         lines.append("reconcile: your settings.json has disableAllHooks, so none of Talos's safety checks run in this folder. To turn them "
                      "on, delete that line from .claude/settings.json")

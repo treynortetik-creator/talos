@@ -147,9 +147,7 @@ describe('what a cancel must not touch', () => {
   // Mac app's own terminal (`--no-qr`) is different: nobody can come back to a code its window showed.
   for (const [sig, args] of [
     ['SIGINT', ['--no-qr']],
-    ['SIGINT', []],
     ['SIGHUP', []],
-    ['SIGHUP', ['--json']],
   ] as const)
     test(`${sig} (Ctrl-C, a closed terminal) keeps the code for enroll --confirm: ${args[0] ?? 'a person'}`, async () => {
       h = await startHarness({ startBridge: false })

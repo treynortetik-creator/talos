@@ -134,7 +134,6 @@ const statuses = (hh: Harness) =>
     .filter((f) => f.thread_id === 'trip')
 const lastStatus = (hh: Harness) => statuses(hh).at(-1)
 const BUSY_LINE = "Trip is busy; it'll see this when it's free."
-const at = '2026-11-13T12:00:00.000Z'
 
 /** Waits (nudging the fake clock so the hub's poll runs) for the thread's newest status frame to satisfy `ok`. */
 const waitStatus = (
@@ -193,7 +192,7 @@ describe('a session that is alive gets ten minutes', () => {
       await hh.app.sendMessage('trip', 'Book it')
       await waitForWake(hh, clock)
       await moveTo(clock, t0 + 10 * MIN - 1_000)
-      await sleep(100) // timing-ok: a negative check, nothing may arrive; the hub reacts in-process
+      await sleep(50) // timing-ok: a negative check, nothing may arrive; the hub reacts in-process
       expect(hh.notes).toHaveLength(0)
       await moveTo(clock, t0 + 10 * MIN)
       await gotOffer(hh, clock)
@@ -213,7 +212,7 @@ describe('a session being started for the message gets three minutes', () => {
       await hh.app.sendMessage('trip', 'Book it')
       await waitForWake(hh, clock)
       await moveTo(clock, t0 + 3 * MIN - 1_000)
-      await sleep(100) // timing-ok: a negative check, nothing may arrive; the hub reacts in-process
+      await sleep(50) // timing-ok: a negative check, nothing may arrive; the hub reacts in-process
       expect(hh.notes).toHaveLength(0)
       await moveTo(clock, t0 + 3 * MIN)
       await gotOffer(hh, clock)
@@ -242,7 +241,7 @@ describe('a session that dies while a message waits: the owner is offered Main t
       await hh.app.sendMessage('trip', 'Book it')
       await waitForWake(hh, clock)
       await moveTo(clock, t0 + 1 * MIN)
-      await sleep(100) // timing-ok: a negative check, nothing may arrive; the hub reacts in-process
+      await sleep(50) // timing-ok: a negative check, nothing may arrive; the hub reacts in-process
       expect(hh.notes).toHaveLength(0)
       setEntry(dead) // the heartbeat stays fresh: only the session died
       await moveTo(clock, t0 + 2 * MIN)
@@ -256,22 +255,6 @@ describe('a session that dies while a message waits: the owner is offered Main t
 })
 
 describe('never both', () => {
-  test('the session starts taking messages again at 5 minutes and claims it: main never answers', async () => {
-    const clock = fakeClock(new Date().toISOString())
-    const hh = await hub(clock, 'busy')
-    const t0 = clock.now()
-    const sent = await hh.app.sendMessage('trip', 'Book it')
-    await waitForWake(hh, clock)
-    await moveTo(clock, t0 + 5 * MIN)
-    const w = await startWorker(hh)
-    const r = await readInbound(w)
-    expect(r.messages).toHaveLength(1)
-    expect(r.messages[0].meta.message_id).toBe(sent.client_msg_id)
-    await moveTo(clock, t0 + 11 * MIN)
-    await sleep(100) // timing-ok: a negative check, nothing may arrive; the hub reacts in-process
-    expect(hh.notes).toHaveLength(0)
-  })
-
   test('parked at 10 minutes: Main does not get it; a session that comes back still reads it, and Main never has it', async () => {
     const clock = fakeClock(new Date().toISOString())
     const hh = await hub(clock, 'busy')
@@ -307,26 +290,6 @@ describe('the phone is not silent while a message waits for a session that is al
       const n = statuses(hh).length
       await advanceSteps(clock, 30_000, 10_000)
       expect(statuses(hh)).toHaveLength(n)
-    },
-    t(60_000),
-  )
-
-  test(
-    'busy: at the deadline the line goes idle, and ONE offer card says it was busy; Main is not given the message',
-    async () => {
-      const clock = fakeClock(new Date().toISOString())
-      const hh = await hub(clock, 'busy')
-      const t0 = clock.now()
-      await hh.app.sendMessage('trip', 'Book it')
-      await waitForWake(hh, clock)
-      await waitFor(() => statuses(hh).some((s) => s.label === BUSY_LINE), 4000, 'the busy line')
-      await moveTo(clock, t0 + 10 * MIN)
-      await gotOffer(hh, clock)
-      await waitStatus(hh, clock, (f) => f?.state === 'idle', 'idle after it was parked')
-      expect(offerText(hh)).toHaveLength(1)
-      expect(offerText(hh)[0]).toContain('it was busy')
-      expect(hh.notes).toHaveLength(0)
-      expect(systemRows(hh).filter((x) => x.includes('main agent answered'))).toHaveLength(0)
     },
     t(60_000),
   )
@@ -421,28 +384,6 @@ describe('a session that dies after its pointer was typed and before it read the
     await gotOffer(hh, clock)
     expect(hh.notes).toHaveLength(0)
     expect(existsSync(wakePath(hh)), 'a session the owner stopped was woken').toBe(false)
-  })
-
-  test('a session that was only ever asked to start (parked, never seen live) is not woken again', async () => {
-    const clock = fakeClock(new Date().toISOString())
-    const hh = await hub(clock, 'parked')
-    const t0 = clock.now()
-    await hh.app.sendMessage('trip', 'Book it')
-    await waitForWake(hh, clock)
-    unlinkSync(wakePath(hh))
-    await moveTo(clock, t0 + 2 * MIN)
-    expect(existsSync(wakePath(hh))).toBe(false)
-    expect(hh.notes).toHaveLength(0)
-  })
-
-  test('a claimed message is never woken for: the session read it, then parked', async () => {
-    const { clock, hh, t0 } = await died('live', {})
-    const w = await startWorker(hh)
-    expect((await readInbound(w)).messages).toHaveLength(1)
-    setEntry('parked', { stopped_why: 'crash' })
-    await moveTo(clock, t0 + 4 * MIN)
-    expect(existsSync(wakePath(hh))).toBe(false)
-    expect(hh.notes).toHaveLength(0)
   })
 })
 

@@ -90,6 +90,9 @@ SKIP_PATHS = {"scripts/fixtures", "CLAUDE.md"}      # CLAUDE.md at a plugin root
 # Talos files that live INSIDE the agent folder (a plugin cannot carry them): a release keeps them under agent-files/ and `talos update`
 # copies them into the folder, replacing the old copy atomically. Everything else in wiki/ and .claude/ is the owner's.
 AGENT_FILES = (".claude/rules/talos-defaults.md", "wiki/README.md", "wiki/_privacy-and-sharing.md", "wiki/examples/")
+# Also Talos's, but under memory-files/: an updater copies it only where the folder's CLAUDE.md lacks these rules
+# (_update_files.py).
+MEMORY_FILE = ".claude/rules/talos-memory.md"
 SIGN_NAMESPACE = "talos-kit-release"
 SIGN_PRINCIPAL = "talos-release"
 
@@ -159,7 +162,7 @@ def _copy_file(src, dst):
 
 
 def is_agent_file(rel):
-    return any(rel == a or (a.endswith("/") and rel.startswith(a)) for a in AGENT_FILES)
+    return rel == MEMORY_FILE or any(rel == a or (a.endswith("/") and rel.startswith(a)) for a in AGENT_FILES)
 
 
 def copy_tree(src, dst):
@@ -176,6 +179,8 @@ def copy_tree(src, dst):
             paths = [base]
         for p in paths:
             _copy_file(p, os.path.join(dst, "agent-files", os.path.relpath(p, src)))
+    if os.path.isfile(os.path.join(src, MEMORY_FILE)):
+        _copy_file(os.path.join(src, MEMORY_FILE), os.path.join(dst, "memory-files", MEMORY_FILE))
     for root, dirs, files in os.walk(src):
         rel_root = os.path.relpath(root, src)
         rel_root = "" if rel_root == "." else rel_root.replace(os.sep, "/")

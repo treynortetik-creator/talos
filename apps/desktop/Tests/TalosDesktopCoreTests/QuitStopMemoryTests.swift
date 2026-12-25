@@ -3,7 +3,7 @@ import Testing
 
 @testable import TalosDesktopCore
 
-/// #1655: the app lifts only a marker that says the app's own "Quit and stop" wrote it, on the SDK, with "Start my agent when Talos opens" on.
+/// #1655: the app lifts only a marker that says the app's own "Quit and stop" wrote it, on the SDK, with "Start Talos when the app opens" on.
 @Suite("Quit-stop memory")
 struct QuitStopMemoryTests {
   let quit = Data("2026-12-15T01:11:00.000Z\nstopped-by: owner-quit\n".utf8)

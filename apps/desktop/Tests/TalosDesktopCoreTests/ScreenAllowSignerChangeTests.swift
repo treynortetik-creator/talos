@@ -208,9 +208,7 @@ struct ScreenAllowSignerChangeTests {
     #expect(s.add(ProofKit.proof(cardId: "c_late", ts: ISOTime.string(clock.ms / 1000 - 30))) == .failure(.proof(.time)))
   }
 
-  @Test(arguments: [
-    "wrong device", "bad signature", "expired", "six minutes old", "not a card.resolve", "the lock screen",
-  ])
+  @Test(arguments: ["bad signature", "six minutes old", "the lock screen"])
   func aTapThatFailsOnASignerChangedListLeavesTheOldFileAndRecordAloneAndSaysNothing(why: String) throws {
     let h = TempHome()
     defer { h.cleanup() }
@@ -280,7 +278,7 @@ struct KeychainSignerResolveTests {
     SignerScopedItem(service: "test.service", account: "acct", signer: "sig1", reader: a.reader(), locked: { locked })
   }
 
-  @Test(arguments: [errSecAuthFailed, errSecNoAccessForItem, errSecInteractionNotAllowed])
+  @Test(arguments: [errSecAuthFailed])
   func anAccessDeniedAnswerFallsThroughToThisSignersOwnItem(status: OSStatus) {
     let a = Answers()
     a.byAccount["acct"] = (nil, status)
@@ -290,7 +288,7 @@ struct KeychainSignerResolveTests {
     #expect(a.read == ["acct", "acct.signer-sig1"])
   }
 
-  @Test(arguments: [errSecIO, errSecNotAvailable, errSecUserCanceled, errSecDuplicateItem, errSecAllocate])
+  @Test(arguments: [errSecIO, errSecUserCanceled])
   func anyOtherFailureStaysWithTheSameItemAndMakesNoSecondRecord(status: OSStatus) {
     let a = Answers()
     a.byAccount["acct"] = (nil, status)

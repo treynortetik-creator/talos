@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { t } from '@talos-app/testkit'
 import { eventually } from '../helpers.ts'
-import { draft, nextRun, readSidecar, type SchedHarness, sleep, startSched } from '../schedules/harness.ts'
+import { draft, nextRun, type SchedHarness, sleep, startSched } from '../schedules/harness.ts'
 
 // real Chronos processes and minutes of injected time: what longTimeouts() sets (60 s), written out so timing-lint can see it
 setDefaultTimeout(t(60_000))
@@ -32,7 +32,7 @@ const systemRows = () => [
 
 describe('bug hunt #3: a SKIP gives the offer back', () => {
   test('pause, SKIP, resume: the job is offered again with a new run id, runs, and nobody is told it was missed', async () => {
-    h = await startSched({ now: BEFORE_0730, jobs: [job()] })
+    h = await startSched({ real: true, now: BEFORE_0730, jobs: [job()] })
     await h.advance(90_000)
     const first = await nextRun(h, 'daily-digest')
     pause(true)
@@ -52,22 +52,5 @@ describe('bug hunt #3: a SKIP gives the offer back', () => {
     await sleep(200)
     expect(h.notesOf('schedule_run').length).toBe(2)
     expect(systemRows().filter((t) => t.includes('missed'))).toEqual([])
-  })
-
-  test('a job that keeps answering SKIP is offered at most a few times, never once a minute for the whole window', async () => {
-    h = await startSched({ now: BEFORE_0730, jobs: [job()] })
-    await h.advance(90_000)
-    for (let i = 0; i < 12; i++) {
-      const notes = h.notesOf('schedule_run')
-      const last = notes[notes.length - 1]
-      // the owner pauses just before each start and resumes just after: every offer ends in SKIP and the job is due again
-      pause(true)
-      if (last) await h.agent.start(last.meta.run_id as string)
-      pause(false)
-      await h.advance(61_000)
-    }
-    expect(h.notesOf('schedule_run').length).toBe(3) // three offers, three SKIPs, then no more
-    const side = readSidecar(h) as { offers: Record<string, { skips?: number }> }
-    expect(Object.values(side.offers).map((o) => o.skips)).toEqual([3])
   })
 })

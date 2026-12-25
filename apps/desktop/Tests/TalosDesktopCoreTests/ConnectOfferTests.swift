@@ -37,27 +37,14 @@ struct ConnectOfferTests {
   private let pages: [PageState] = [.loading, .signedIn, .signedOut, .unreachable]
   private let pins: [Bool?] = [true, false, nil]
 
-  /// All 4 page states times the 3 answers: only a signed-out window, or a signed-in one known to be unpinned.
+  /// Offered in a signed-out window and in a signed-in one known to be unpinned; only the latter is signed out first.
   @Test func theWholeTable() {
     for page in pages {
       for pinned in pins {
-        let want: Bool
-        switch page {
-        case .signedOut: want = true
-        case .signedIn: want = pinned == false
-        case .loading, .unreachable: want = false
-        }
-        #expect(ConnectOffer.show(page: page, devicePinned: pinned) == want, "\(page) \(String(describing: pinned))")
+        let unpinned = page == .signedIn && pinned == false
+        #expect(ConnectOffer.show(page: page, devicePinned: pinned) == (page == .signedOut || unpinned), "\(page) \(String(describing: pinned))")
+        #expect(ConnectOffer.signsOutFirst(page: page, devicePinned: pinned) == unpinned, "\(page) \(String(describing: pinned))")
       }
     }
   }
-
-  @Test func onlyAnUnpinnedSignedInWindowIsSignedOutFirst() {
-    for page in pages {
-      for pinned in pins {
-        #expect(ConnectOffer.signsOutFirst(page: page, devicePinned: pinned) == (page == .signedIn && pinned == false))
-      }
-    }
-  }
-
 }

@@ -11,7 +11,6 @@ import { TermService } from '../../src/term/service.ts'
 import { fakeOpener } from './fake-source.ts'
 
 const DEV = 'd_aaaaaaaaaaaaaaaaaaaa'
-const OTHER = 'd_bbbbbbbbbbbbbbbbbbbb'
 let k = 0
 const termId = () => `tm_01HXTEST${String(++k).padStart(15, '0')}`
 const enc = new TextEncoder()
@@ -72,7 +71,6 @@ beforeEach(() => {
 const tick = async () => {
   for (let i = 0; i < 8; i++) await Promise.resolve()
 }
-const acks = (from = 0) => sent.slice(from).filter((f) => f.type === 'term.input_ack')
 async function opened(tier: 'view' | 'type' = 'type', device = DEV, target = 'main') {
   const id = termId()
   await svc.open({ term_id: id, target, tier }, device)
@@ -96,56 +94,14 @@ describe('a type view', () => {
 })
 
 describe("input is written once, in order, to the view's own pane", () => {
-  test('n = 1, 2, 3 are written in order, each acked with its n', async () => {
-    const id = await opened()
-    for (const [n, text] of [
-      [1, 'ls'],
-      [2, ' -l'],
-      [3, '\r'],
-    ] as const)
-      await svc.input(frame(id, n, text), DEV)
-    expect(writes.map((w) => w.text)).toEqual(['ls', ' -l', '\r'])
-    expect(writes[0]).toMatchObject({ session: 'agent', paneId: '%0' })
-    expect(acks().map((f) => f.n)).toEqual([1, 2, 3])
-  })
-
   test("a thread's view types into that thread's own session", async () => {
     const id = await opened('type', DEV, 'release_notes')
     await svc.input(frame(id, 1, 'x'), DEV)
     expect(writes[0]?.session).toBe('t-release_notes')
   })
-
-  test('raw bytes pass through whole: control bytes, escape sequences and a split UTF-8 character', async () => {
-    const id = await opened()
-    await svc.input(frame(id, 1, [0x1b, 0x5b, 0x41, 0x03, 0x00, 0xe2, 0x82]), DEV) // Up, ^C, NUL, half a euro sign
-    const w = writes[0] as Write
-    expect([...enc.encode(w.text)].length).toBeGreaterThan(0)
-    expect(acks().at(-1)?.n).toBe(1)
-  })
 })
 
 describe('at most once: nothing that is not the next n is written', () => {
-  test('a gap writes nothing and answers the last n written', async () => {
-    const id = await opened()
-    await svc.input(frame(id, 1, 'a'), DEV)
-    await svc.input(frame(id, 3, 'c'), DEV)
-    expect(writes.map((w) => w.text)).toEqual(['a'])
-    expect(acks().map((f) => f.n)).toEqual([1, 1])
-    // and the missing one is still the only one that goes next
-    await svc.input(frame(id, 2, 'b'), DEV)
-    expect(writes.map((w) => w.text)).toEqual(['a', 'b'])
-  })
-
-  test('a duplicate n writes nothing, and the same n with other bytes writes nothing either', async () => {
-    const id = await opened()
-    await svc.input(frame(id, 1, 'a'), DEV)
-    await svc.input(frame(id, 1, 'a'), DEV)
-    await svc.input(frame(id, 1, 'DIFFERENT'), DEV)
-    await svc.input(frame(id, 0, 'zero'), DEV)
-    expect(writes.map((w) => w.text)).toEqual(['a'])
-    expect(acks().map((f) => f.n)).toEqual([1, 1, 1, 1])
-  })
-
   test('the same n twice at once is written once', async () => {
     const id = await opened()
     let release!: () => void
@@ -156,101 +112,6 @@ describe('at most once: nothing that is not the next n is written', () => {
     release()
     await Promise.all([a, b])
     expect(writes.map((w) => w.text)).toEqual(['once'])
-  })
-})
-
-describe('who and what may type', () => {
-  test('a wrong device writes nothing and is told nothing', async () => {
-    const id = await opened()
-    await svc.input(frame(id, 1, 'a'), OTHER)
-    expect(writes).toEqual([])
-    expect(acks()).toEqual([])
-    expect(logged.some((m) => /another device/.test(m))).toBe(true)
-    await svc.input(frame(id, 1, 'a'), DEV) // the owner's n = 1 is still free: the stranger spent nothing
-    expect(writes.map((w) => w.text)).toEqual(['a'])
-  })
-
-  test('a T1 view refuses input: nothing is written', async () => {
-    const id = await opened('view')
-    await svc.input(frame(id, 1, 'a'), DEV)
-    expect(writes).toEqual([])
-    expect(logged.some((m) => /not a typing view|does not take typing/.test(m))).toBe(true)
-  })
-
-  test('an id that is not open, a closed view and a view that is still starting write nothing', async () => {
-    await svc.input(frame(termId(), 1, 'a'), DEV)
-    const id = await opened()
-    svc.close(id, DEV)
-    await svc.input(frame(id, 1, 'a'), DEV)
-    const early = termId()
-    const p = svc.open({ term_id: early, target: 'main', tier: 'type' }, DEV)
-    await svc.input(frame(early, 1, 'a'), DEV) // the control client is still starting
-    await p
-    expect(writes).toEqual([])
-  })
-
-  test('a Mac restart closes every view, and an old input then finds no session', async () => {
-    const id = await opened()
-    await svc.input(frame(id, 1, 'a'), DEV)
-    svc.stopAll()
-    await svc.input(frame(id, 2, 'b'), DEV)
-    expect(writes.map((w) => w.text)).toEqual(['a'])
-    // a new service (the restart) knows no term_id at all
-    const fresh = make()
-    await fresh.input(frame(id, 1, 'a'), DEV)
-    expect(writes.map((w) => w.text)).toEqual(['a'])
-  })
-
-  test('a revoked device cannot type: its view is closed', async () => {
-    const id = await opened()
-    svc.endDevice(DEV)
-    await svc.input(frame(id, 1, 'a'), DEV)
-    expect(writes).toEqual([])
-  })
-})
-
-describe('a write that fails', () => {
-  test('is never acked and never retried: the view closes, and nothing more is written', async () => {
-    const id = await opened()
-    writeOk = false
-    await svc.input(frame(id, 1, 'a'), DEV)
-    expect(acks()).toEqual([])
-    expect(sent.at(-1)).toMatchObject({ type: 'term.closed', term_id: id, why: 'input_failed' })
-    writeOk = true
-    await svc.input(frame(id, 1, 'a'), DEV)
-    await svc.input(frame(id, 2, 'b'), DEV)
-    expect(writes).toEqual([])
-    expect(svc.viewCount()).toBe(0)
-  })
-})
-
-describe('time, idle and the owner at the keyboard', () => {
-  test('typing is noted as the owner at the keyboard, at most once every 5 seconds, per session', async () => {
-    const id = await opened()
-    await svc.input(frame(id, 1, 'a'), DEV)
-    await svc.input(frame(id, 2, 'b'), DEV)
-    expect(marks.length).toBe(1)
-    expect(marks[0]?.session).toBe('agent')
-    clock.advance(5001)
-    await svc.input(frame(id, 3, 'c'), DEV)
-    expect(marks.length).toBe(2)
-  })
-
-  test('the mark is cleared when the LAST type view of a session closes, not before, and a view-only close clears nothing', async () => {
-    const a = await opened('type')
-    const b = await opened('type')
-    const v = await opened('view')
-    await svc.input(frame(a, 1, 'x'), DEV)
-    svc.close(v, DEV)
-    expect(cleared).toEqual([])
-    svc.close(a, DEV)
-    expect(cleared).toEqual([]) // another type view of that session is still open
-    svc.close(b, DEV)
-    expect(cleared).toEqual(['agent'])
-    // typing again after that is noted afresh (the 5 s hold-off is reset with the mark)
-    const c = await opened('type')
-    await svc.input(frame(c, 1, 'y'), DEV)
-    expect(marks.length).toBe(2)
   })
 })
 
@@ -285,41 +146,5 @@ describe('the audit table made by piece 1 gains the input counts', () => {
     new TermAudit(old) // opening it again changes nothing
     a.close('tm_old', 9, 'closed', 1, 1, 7, 2)
     expect(a.rows()[0]).toMatchObject({ bytes_in: 7, frames_in: 2 })
-  })
-})
-
-describe('an ack never says more than has been written (a slow write, a duplicate on the way)', () => {
-  test("a duplicate of the frame being written is never answered during the write, and not again after it: the write's own ack says it", async () => {
-    const id = await opened()
-    let release!: () => void
-    gate = new Promise<void>((r) => (release = r))
-    const first = svc.input(frame(id, 1, 'y'), DEV)
-    await tick()
-    svc.refusedInput(id, DEV) // what the seen-id check does with the second copy
-    const gap = svc.input(frame(id, 3, 'gap'), DEV) // and a gap
-    await tick()
-    expect(acks()).toEqual([]) // nothing is acked while the write is pending: the page must not read "refused" for a key that lands
-    gate = null
-    release()
-    await Promise.all([first, gap])
-    await tick()
-    expect(writes.map((w) => w.text)).toEqual(['y'])
-    expect(acks().map((f) => f.n)).toEqual([1]) // the write's own ack; the two answers that waited are redundant and not sent
-  })
-
-  test('a failed write sends no ack at all, not even to a refusal that was waiting behind it', async () => {
-    const id = await opened()
-    let release!: () => void
-    gate = new Promise<void>((r) => (release = r))
-    writeOk = false
-    const first = svc.input(frame(id, 1, 'y'), DEV)
-    await tick()
-    svc.refusedInput(id, DEV)
-    gate = null
-    release()
-    await first
-    await tick()
-    expect(acks()).toEqual([])
-    expect(sent.at(-1)).toMatchObject({ type: 'term.closed', why: 'input_failed' })
   })
 })

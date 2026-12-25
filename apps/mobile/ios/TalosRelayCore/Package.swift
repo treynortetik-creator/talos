@@ -13,8 +13,7 @@ let package = Package(
         .target(name: "TalosRelayCore"),
         .testTarget(
             name: "TalosRelayCoreTests",
-            dependencies: ["TalosRelayCore"],
-            resources: [.copy("Fixtures")]
+            dependencies: ["TalosRelayCore"]
         )
     ]
 )

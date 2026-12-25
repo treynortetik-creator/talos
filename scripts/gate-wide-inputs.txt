@@ -28,8 +28,7 @@
 # the list of paths that need the Mac app's tests: gate.sh and gate-push.sh's race check ask it
 ^scripts/ci-desktop-gate\.sh$
 ^scripts/denylist\.generic\.txt$
-# the size step (gate.sh runs scripts/size-budget.test.ts) and the bridge suite's runner (gate.sh runs it from apps/bridge)
-^scripts/size-(budget\.test\.ts|budget\.json|report\.ts)$
+# the bridge suite's runner (gate.sh runs it from apps/bridge)
 ^apps/bridge/scripts/test-parallel\.ts$
 # build and test config: packages, the lockfile, the workspace, TypeScript, biome, and every runner's config
 (^|/)package\.json$

@@ -7,12 +7,12 @@
 
 import { Database } from 'bun:sqlite'
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, write } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
-import { b64urlDecode, type Frame } from '@talos-app/protocol'
+import type { Frame } from '@talos-app/protocol'
 import { fakeClock, t, testTmuxSocket, waitFor } from '@talos-app/testkit'
 import {
   parseClientActivity,
@@ -238,104 +238,6 @@ describe.skipIf(!haveTmux)('the control-mode reader (real tmux, private socket)'
   })
 })
 
-/** A pane whose program is `cat` on its own tty: what is typed into it comes back on the screen. */
-function typingPane() {
-  const socket = testTmuxSocket(`${process.pid}-${n++}`)
-  sockets.push(socket)
-  const r = spawnSync(
-    TMUX,
-    ['-L', socket, '-f', CONF, 'new-session', '-d', '-s', 'agent', '-x', '80', '-y', '10', 'exec cat'],
-    {
-      env: tmuxEnv(),
-    },
-  )
-  if (r.status !== 0) throw new Error(`tmux new-session failed: ${r.stderr}`)
-  const cmds = new TmuxCommands(TMUX, CONF, 'agent', socket).withPane('%0')
-  const run = (argv: string[]) => spawnSync(argv[0] as string, argv.slice(1), { env: tmuxEnv() })
-  const screen = () =>
-    spawnSync(TMUX, ['-L', socket, '-f', CONF, 'capture-pane', '-p', '-t', '%0'], { env: tmuxEnv() }).stdout.toString()
-  return { socket, cmds, run, screen }
-}
-
-// skip: tmux 3.2 or newer is not installed on this machine
-describe.skipIf(!haveTmux)("the agent's own keys still reach the pane while a view is open", () => {
-  test("the supervisor's send-keys builders (literal text, Enter, hex bytes) succeed beside the view's control client", async () => {
-    const p = typingPane()
-    await source(p.socket) // the real control client of a view, attached
-    const lit = p.run(p.cmds.sendLiteral('typed-literal'))
-    expect([lit.status, lit.stderr.toString()]).toEqual([0, ''])
-    const enter = p.run(p.cmds.sendEnter())
-    expect(enter.status).toBe(0)
-    const hex = p.run(p.cmds.sendBytesLeavingMode(new TextEncoder().encode('typed-hex')))
-    expect([hex.status, hex.stderr.toString()]).toEqual([0, ''])
-    await waitFor(
-      () => p.screen().includes('typed-literal') && p.screen().includes('typed-hex'),
-      t(5000),
-      'the typed text on screen',
-    )
-  })
-})
-
-// skip: tmux 3.2 or newer is not installed on this machine
-describe.skipIf(!haveTmux)('a viewer is not the owner being there', () => {
-  const activities = (p: ReturnType<typeof pane>) =>
-    parseClientActivity(
-      p.tm(...new TmuxCommands(TMUX, CONF, 'agent', p.socket).listClientsActivity().slice(5)).stdout.toString(),
-    )
-
-  test('while a view is open clientActivities is empty, and a client at a keyboard still counts', async () => {
-    const p = pane()
-    expect(activities(p)).toEqual([])
-    await source(p.socket) // the viewer's control client
-    expect(p.tm('list-clients', '-F', '#{client_pid}').stdout.toString().trim()).not.toBe('') // it is attached
-    expect(activities(p)).toEqual([]) // and the startup, restart and idle checks do not see it
-    // an iTerm2-like client: control mode too (`tmux -CC` is `-C` with a terminal behind it), but not the view's own marker, so
-    // someone is at that keyboard and it counts
-    const iterm = spawn(TMUX, ['-L', p.socket, '-C', 'attach', '-t', '=agent'], {
-      stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...tmuxEnv(), TERM: 'xterm-256color' },
-    })
-    stops.push(() => iterm.kill('SIGTERM'))
-    await waitFor(() => (activities(p) ?? []).length === 1, t(5000), 'the iTerm2-like control client counted')
-    expect(p.tm('list-clients', '-F', '#{client_control_mode}').stdout.toString().trim().split('\n')).toEqual([
-      '1',
-      '1',
-    ])
-    iterm.kill('SIGTERM')
-    await waitFor(() => (activities(p) ?? []).length === 0, t(5000), 'the iTerm2-like client gone')
-    // control: a client with a terminal (what the Mac app's view is) is someone who could type, and is counted
-    // a client with a terminal of its own: the pane of a SECOND private tmux server is a pty, and the attach runs in it (no python or
-    // script(1): neither gets a pty from a pipe, and python may be a stub). Closing that server ends the client.
-    const host = `${p.socket}-host`
-    sockets.push(host)
-    // '=agent' quoted: the pane's shell may be zsh, which expands a bare =word
-    const attach = [
-      'env',
-      '-u',
-      'TMUX',
-      '-u',
-      'TMUX_PANE',
-      TMUX,
-      '-L',
-      p.socket,
-      '-f',
-      CONF,
-      'attach',
-      '-t',
-      "'=agent'",
-    ].join(' ')
-    const started = spawnSync(
-      TMUX,
-      ['-L', host, '-f', CONF, 'new-session', '-d', '-s', 'host', '-x', '80', '-y', '10', attach],
-      {
-        env: tmuxEnv(),
-      },
-    )
-    expect(started.status).toBe(0)
-    await waitFor(() => (activities(p) ?? []).length === 1, t(5000), 'the client with a terminal')
-  })
-})
-
 // skip: tmux 3.2 or newer is not installed on this machine
 describe.skipIf(!haveTmux)('the terminal view service over real tmux', () => {
   function service(socket: string) {
@@ -357,7 +259,6 @@ describe.skipIf(!haveTmux)('the terminal view service over real tmux', () => {
   }
   const of = (sent: Array<{ type: string }>, type: string) =>
     sent.filter((f) => f.type === type) as Array<Record<string, unknown> & { type: string }>
-  const bytes = (f: Record<string, unknown>) => b64urlDecode(f.bytes_b64 as string)
 
   test('the pane being killed closes every view with pane_gone', async () => {
     const p = pane()

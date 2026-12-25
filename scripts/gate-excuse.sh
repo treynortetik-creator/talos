@@ -87,7 +87,7 @@ tstep() {
     say "$name ok ($((SECONDS - t)) s)"
     return 0
   fi
-  if [ "$rc" = 67 ]; then rm -f "$log"; refuse "$name: the live-install fence raised an ALERT (above); this is never excused"; fi
+  if [ "$rc" = 67 ]; then rm -f "$log"; REFUSE_RC=67; refuse "$name: the live-install fence raised an ALERT (above); this is never excused"; fi
   if [ "$excusing" = 1 ] && why="$(excuse_check "$log")"; then
     rm -f "$log"
     say "$name failed, EXCUSED: $why"

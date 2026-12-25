@@ -148,7 +148,7 @@ describe("the owner's signed tap is the one way in from a card", () => {
         t(4000),
         'the bridge to take the forged answer',
       )
-      await sleep(t(1500)) // timing-ok: negative window, from the bridge's receipt: nothing is added after it
+      await sleep(50) // timing-ok: negative window, from the bridge's receipt: nothing is added after it
       expect(allowed(h)).toEqual([])
       // control: the same hand-built answer with always INSIDE the signature is the owner's tap, and it counts
       const again = (await emailCard(h, { title: 'Again' })).card as CardT

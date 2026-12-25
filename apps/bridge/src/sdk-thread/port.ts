@@ -5,6 +5,7 @@ import type { SdkHostPort, WorkerEntryT, WorkerThread } from '@talos-app/protoco
 import type { Handoff, WorkerEvent } from '../worker-lifecycle/index.ts'
 import type { ToolAskSink } from './can-use-tool.ts'
 import type { GroupBounds, GroupDeps } from './group.ts'
+import type { McpSkip } from './mcp-stall.ts'
 import type { SdkOptionDeps } from './options.ts'
 import type { Conversation } from './rec.ts'
 import type { TurnRecord } from './rerun.ts'
@@ -101,6 +102,9 @@ export type StoredSdk = {
   owed: boolean
   /** The start time (proc-identity.ts) of the process `entry.pane_pid` names: with the pid it names one process, so a recycled pid is never signalled. */
   start: string | null
+  /** The process is a warmed one: the entry reads as before it (warm.ts), and the process proof takes it (live-worker.ts). */
+  warm?: true
+  mcpSkip?: McpSkip
   /** The end (ms) of the hold on a thread that left `sdk` while this runner still ends its turn: the router keeps its messages from Main until then. Absent or null: none. */
   switchingUntil?: number | null
   holdSince?: number
@@ -109,6 +113,10 @@ export type StoredSdk = {
   /** When the newest message that waits for a held start came (ms). Absent: no start is held, or an older bridge wrote the file. */
   messageAt?: number
   rerunNext?: boolean
+  /** The names of the background work the child runs, or ran when the last bridge ended and the thread was not told yet (lost-work.ts). The Mac's updater reads it. */
+  background?: string[]
+  /** When the thread was last woken for lost work (ms): at most once an hour. */
+  workWokeAt?: number
   /** A failed start whose cause can clear by itself: a restart tries it again (start-retry.ts). */
   retryable?: true
   /** The conversation came from the pane engine without the folder it ran in, and has not been started since. */
@@ -178,6 +186,8 @@ export interface SdkThreadPort extends SdkHostPort {
   paneHolds?(threadId: string): boolean
   /** Does a message still wait for this thread's session (worker/waiting.ts)? Null, or no such function: unknown, taken as yes. */
   messageWaits?(threadId: string): boolean | null
+  /** Is a card, a set wake or a job in steps of this thread still open (worker/waiting.ts)? True also when that cannot be told. */
+  holdsOpen?(threadId: string): boolean
   /** The session id (and a message left owed) handed over between the runtimes (worker-lifecycle/switch.ts): taken at a start, given when a thread goes back to the pane engine. */
   handoff?: {
     peek(threadId: string): Handoff | null

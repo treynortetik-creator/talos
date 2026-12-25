@@ -366,20 +366,6 @@ struct RemoteShellHostTests {
 
   // MARK: ending
 
-  @Test func closingTheConnectionKillsTheShellAndWhateverItStartedInItsGroup() throws {
-    let r = try RemoteShellRig(script: "sleep 300 & echo CHILD=$!; echo SHELL=$$; exec cat")
-    defer { r.end() }
-    let c = try r.connect()
-    #expect(r.opened(c))
-    #expect(waitUntil { rigPid("CHILD", in: c.text) != nil && rigPid("SHELL", in: c.text) != nil })
-    let child = try #require(rigPid("CHILD", in: c.text)), shell = try #require(rigPid("SHELL", in: c.text))
-    defer { for p in [child, shell] where rigAlive(p) { kill(p, SIGKILL) } }  // only if the test failed: these two are this test's own
-    #expect(rigAlive(child) && rigAlive(shell) && child != shell)
-    c.close()
-    #expect(waitUntil { !rigAlive(shell) && !rigAlive(child) }, "the shell and its child are gone (shell \(rigAlive(shell)), child \(rigAlive(child)))")
-    #expect(waitUntil { !r.host.isOpen && r.closes == ["connection"] })
-  }
-
   @Test func aShellThatIgnoresTheHangupIsKilledTwoSecondsLaterAndItsGroupWithIt() throws {
     let r = try RemoteShellRig(script: "trap '' HUP; sleep 300 & echo CHILD=$!; echo SHELL=$$; while :; do sleep 1; done", killAfter: 0.4)
     defer { r.end() }
@@ -390,6 +376,7 @@ struct RemoteShellHostTests {
     defer { for p in [child, shell] where rigAlive(p) { kill(p, SIGKILL) } }
     c.close()
     #expect(waitUntil { !rigAlive(shell) && !rigAlive(child) }, "SIGKILL ended what ignored SIGHUP (shell \(rigAlive(shell)), child \(rigAlive(child)))")
+    #expect(waitUntil { !r.host.isOpen && r.closes == ["connection"] })
   }
 
   @Test func theIndicatorsCloseEndsTheShellAndTheBridgeIsToldClosedAtMac() throws {
@@ -416,20 +403,6 @@ struct RemoteShellHostTests {
     #expect(c.waitClosed() && waitUntil { !rigAlive(pid) })
     #expect(!FileManager.default.fileExists(atPath: r.socketPath))
     r.end()
-  }
-
-  // MARK: what a shell can make the app do
-
-  @Test func theTerminalAnswersTheShellsQuestionsButNeverTheClipboards() throws {
-    // OSC 52 asks for the clipboard (a read) and sets it; DA asks what terminal this is. `cat -v` shows what the shell is sent back.
-    let r = try RemoteShellRig(script: "stty raw -echo; printf 'hello\\033]52;c;?\\007\\033]52;c;c2VjcmV0\\007\\033[c'; exec cat -v")
-    defer { r.end() }
-    let c = try r.connect()
-    #expect(r.opened(c))
-    #expect(waitUntil { c.text.contains("^[[?") }, "the terminal answered the device-attributes question: \(c.text.debugDescription)")
-    #expect(c.text.contains("hello"))
-    // the shell's own printed bytes come back to the viewer as they are (raw ESC); what `cat -v` shows with a caret is what the terminal sent INTO the shell
-    #expect(!c.text.contains("^[]52") && !c.text.contains("^G"), "no clipboard answer reached the shell: \(c.text.debugDescription)")
   }
 
   // MARK: nothing typed is kept

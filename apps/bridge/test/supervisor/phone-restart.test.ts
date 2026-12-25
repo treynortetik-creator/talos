@@ -43,7 +43,7 @@ async function rig(o: { actor?: boolean } = {}) {
     firstStartRuns: () => false,
     startRuns: () => false,
     home,
-    userHome: '/home/alex',
+    userHome: '/nohome/alex',
     audit: () => {},
     main: {
       status: () => ({ sessionId: null, restarts: [], ...x.status }),

@@ -4,9 +4,9 @@ import TalosDesktopCore
 import TalosSupervisor
 
 /// The seams of the supervisor that decide what the owner sees: a start that never settles, the two off switches, following the
-/// session id the CLI reports, the menu's Restart your agent, and a second login-expired dialog. Real pty or real private tmux,
+/// session id the CLI reports and the menu's Restart your agent. Real pty or real private tmux,
 /// the fake `claude`; every wait only caps a hang.
-@Suite("Supervisor seams (real pty, real tmux)", .serialized)
+@Suite("Supervisor seams (real pty, real tmux)")
 struct SupervisorSeamsTests {
   private static func timings() -> Supervisor.Timings {
     var t = Supervisor.Timings()
@@ -27,11 +27,11 @@ struct SupervisorSeamsTests {
 
   // MARK: a start that never settles
 
-  @Test(arguments: bothHosts)
-  func aRestartThatShowsNeitherDialogNorNoticeStopsWaitingAndTellsTheOwner(kind: HostKind) throws {
+  @Test(.enabled(if: Rig.hasTmux))
+  func aRestartThatShowsNeitherDialogNorNoticeStopsWaitingAndTellsTheOwner() throws {
     // Start 1 crashes 6 s after the notice, not the fake's 1 s: the restart shows nothing, so a start 1 that dies before the
     // test or the supervisor has seen it running (a starved poll, a slow `tmux send-keys`) leaves the phase `.starting` for good.
-    let r = try Rig(kind, scenario: "restart-silent.sh", env: ["FAKE_CRASH_AFTER": "6"], timings: Self.timings())
+    let r = try Rig(.tmux, scenario: "restart-silent.sh", env: ["FAKE_CRASH_AFTER": "6"], timings: Self.timings())
     defer { r.teardown() }
     try coldStartConfirmed(r)  // start 1 crashes some seconds after the Enter; the restart then shows nothing recognisable
     #expect(r.wait(60) { r.starts.count >= 2 }, "restarted")
@@ -46,10 +46,10 @@ struct SupervisorSeamsTests {
 
   // MARK: the off switches
 
-  @Test(arguments: bothHosts)
-  func withAutoRestartOffACrashStopsTheSessionAndNothingStartsAgain(kind: HostKind) throws {
+  @Test(.enabled(if: Rig.hasTmux))
+  func withAutoRestartOffACrashStopsTheSessionAndNothingStartsAgain() throws {
     let r = try Rig(
-      kind, scenario: "crash-after.sh", env: ["FAKE_CRASH_SECONDS": "1"], timings: Self.timings(),
+      .tmux, scenario: "crash-after.sh", env: ["FAKE_CRASH_SECONDS": "1"], timings: Self.timings(),
       configure: { $0.autoRestart = false })
     defer { r.teardown() }
     let lookalike = try r.spawn([Rig.fixtures + "/lookalike.sh"], commandLineHas: "server.ts")
@@ -58,16 +58,16 @@ struct SupervisorSeamsTests {
     #expect(r.allEvents.contains(.stopped(.crashedNoAutoRestart)))
     #expect(!r.allEvents.contains { if case .restarting = $0 { return true } else { return false } })
     // Give a wrongly scheduled restart time to happen: its back-off here is 0.3 s.
-    usleep(2_000_000)
+    usleep(800_000)  // timing-ok: a negative window, longer than the 0.3 s back-off
     #expect(r.starts.count == 1, "no second start: \(r.starts)")
     #expect(stopReason(r.phase()) == .crashedNoAutoRestart)
     #expect(ProcessInspect.alive(lookalike), "only the dead child's own group is cleared")
   }
 
-  @Test(arguments: bothHosts)
-  func withAutoEnterOffARestartWaitsForTheOwnerAndPressesNothing(kind: HostKind) throws {
+  @Test(.enabled(if: Rig.hasTmux))
+  func withAutoEnterOffARestartWaitsForTheOwnerAndPressesNothing() throws {
     let r = try Rig(
-      kind, scenario: "crash-after.sh", env: ["FAKE_CRASH_SECONDS": "1"], timings: Self.timings(),
+      .tmux, scenario: "crash-after.sh", env: ["FAKE_CRASH_SECONDS": "1"], timings: Self.timings(),
       configure: { $0.autoConfirmRestart = false })
     defer { r.teardown() }
     try coldStartConfirmed(r)
@@ -76,7 +76,8 @@ struct SupervisorSeamsTests {
     #expect(
       r.wait(10) { r.sup.tickNow(); return r.sup.status.needsYou == .restartNotConfirmed(.disabled) },
       "needsYou \(String(describing: r.sup.status.needsYou)), audit: \(r.audit)")
-    usleep(2_000_000)
+    for _ in 0..<3 { r.sup.tickNow() }
+    usleep(500_000)  // timing-ok: a negative window, nothing may come in it
     #expect(r.screenContains(DialogMatcher.Strings.devConfirm), "no keypress: the dialog is still up")
     #expect(r.phase() == .starting)
     #expect(!r.audit.contains(" auto_confirm "))
@@ -88,10 +89,10 @@ struct SupervisorSeamsTests {
 
   // MARK: following the id the CLI reports
 
-  @Test(arguments: bothHosts)
-  func theSessionIdTheCliReportsIsFollowedAndTheConfirmationMovesWithIt(kind: HostKind) throws {
+  @Test(.enabled(if: Rig.hasTmux))
+  func theSessionIdTheCliReportsIsFollowedAndTheConfirmationMovesWithIt() throws {
     let reported = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
-    let r = try Rig(kind, scenario: "dev-dialog.sh", env: ["FAKE_REPORT_SESSION_ID": reported], timings: Self.timings(), configure: { $0.autoConfirmRestart = false })
+    let r = try Rig(.tmux, scenario: "dev-dialog.sh", env: ["FAKE_REPORT_SESSION_ID": reported], timings: Self.timings(), configure: { $0.autoConfirmRestart = false })
     defer { r.teardown() }
     try coldStartConfirmed(r)
     #expect(
@@ -109,16 +110,15 @@ struct SupervisorSeamsTests {
 
   /// Choose into another folder restarts nothing: the old session keeps running in the old folder, and what it reports is
   /// the old folder's. It must not land in the config of the new one.
-  @Test(arguments: bothHosts)
-  func anIdReportedByASessionInAnotherFolderThanTheConfiguredOneIsNotFollowed(kind: HostKind) throws {
+  @Test(.enabled(if: Rig.hasTmux))
+  func anIdReportedByASessionInAnotherFolderThanTheConfiguredOneIsNotFollowed() throws {
     let reported = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
     // The owner's Enter is the point here: the app's own is off, or it would answer the dialog before the folder moves.
     let r = try Rig(
-      kind, scenario: "dev-dialog.sh", env: ["FAKE_REPORT_SESSION_ID": reported], timings: Self.timings(),
+      .tmux, scenario: "dev-dialog.sh", env: ["FAKE_REPORT_SESSION_ID": reported], timings: Self.timings(),
       configure: { $0.autoConfirmRestart = false })
     defer { r.teardown() }
     r.start()
-    usleep(1_000_000)  // a slow test thread (a loaded Mac): with the app's Enter on, the dialog is answered and gone by now
     #expect(r.wait(10) { r.screenContains(DialogMatcher.Strings.devTitle) }, "dialog shown")
     let other = r.root + "/other-folder"
     r.sup.mutateConfig { $0.agentDir = other }  // Choose into B while A's session runs
@@ -127,7 +127,7 @@ struct SupervisorSeamsTests {
     r.humanEnter()  // the old session goes on, and its list entry now carries a new id
     #expect(r.wait(20) { r.sup.tickNow(); return isRunning(r.phase()) })
     #expect(r.wait(30) { r.sup.tickNow(); return r.sup.status.agentActivity != nil }, "a poll of the CLI's agent list has been read")
-    usleep(1_500_000)
+    usleep(1_000_000)  // timing-ok: a negative window, nothing may come in it
     #expect(r.config.session.id == nil, "A's id is not B's: \(String(describing: r.config.session.id))")
     #expect(r.config.session.confirmedAt == nil)
     #expect(!r.audit.contains("session_id_changed"))
@@ -135,14 +135,14 @@ struct SupervisorSeamsTests {
     #expect(onDisk.session.id == nil, "and the file never held it, so no restart resumes it")
   }
 
-  @Test(arguments: bothHosts)
-  func anIdThatIsNotAUuidIsNotFollowed(kind: HostKind) throws {
-    let r = try Rig(kind, scenario: "dev-dialog.sh", env: ["FAKE_REPORT_SESSION_ID": "not-a-uuid"], timings: Self.timings())
+  @Test(.enabled(if: Rig.hasTmux))
+  func anIdThatIsNotAUuidIsNotFollowed() throws {
+    let r = try Rig(.tmux, scenario: "dev-dialog.sh", env: ["FAKE_REPORT_SESSION_ID": "not-a-uuid"], timings: Self.timings())
     defer { r.teardown() }
     try coldStartConfirmed(r)
     let launchedWith = try #require(r.config.session.id)
     #expect(r.wait(30) { r.sup.status.agentActivity != nil }, "a poll of the CLI's agent list has been read")
-    usleep(1_500_000)
+    usleep(1_000_000)  // timing-ok: a negative window, nothing may come in it
     #expect(r.config.session.id == launchedWith)
     #expect(r.config.session.previousIds.isEmpty)
     #expect(!r.audit.contains("session_id_changed"))
@@ -175,8 +175,6 @@ struct SupervisorSeamsTests {
     #expect(r.wait(10) { r.sup.tickNow(); return isRunning(r.phase()) }, "running after the owner's Enter: \(r.phase())")
     #expect(r.starts.count == 2)
   }
-
-  // MARK: a second login-expired dialog
 
   // MARK: the phone post after a crash loop
 

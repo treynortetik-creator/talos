@@ -23,36 +23,11 @@ struct BundledToolsLocationTests {
     let dir = BundledTools.resolve(bundlePath: app)
     let env = LoginShellEnv.build(shellEnv: ["PATH": "/usr/bin:/bin"], overrides: [:], bundledTools: dir, appBundle: AppBundle.resolve(bundlePath: app))
     #expect(env["PATH"] == "/usr/bin:/bin:" + app + "/Contents/Helpers", "the app's own folder, last: a Mac's own tools still win")
+    let bare = LoginShellEnv.build(shellEnv: ["PATH": "/usr/bin:/bin"], overrides: [:], bundledTools: dir, appBundle: nil)
+    #expect(bare["PATH"] == env["PATH"], "the helpers are there with no app bundle handed over")
     // the install steps' own environment (no pnpm on the Mac: the bundled bun does the packages)
     let install = BundledTools.jsRuntimeEnv(env, isExecutable: { $0 == app + "/Contents/Helpers/bun" })
     #expect(install["TALOS_JS_RUNTIME"] == "bun")
     #expect(LoginShellEnv.which("bun", path: install["PATH"], isExecutable: { $0 == app + "/Contents/Helpers/bun" }) == app + "/Contents/Helpers/bun")
-  }
-
-  /// The bundled bun and tmux run from a bundle under ~/Applications with no Homebrew anywhere on the PATH.
-  @Test func theBundledToolsRunWithNoHomebrewOnThePath() throws {
-    let home = NSTemporaryDirectory() + "talos-nobrew-" + UUID().uuidString
-    let helpers = home + "/Applications/Talos.app/Contents/Helpers"
-    defer { try? FileManager.default.removeItem(atPath: home) }
-    try FileManager.default.createDirectory(atPath: helpers, withIntermediateDirectories: true)
-    for (name, out) in [("bun", "1.4.4"), ("tmux", "tmux 3.5a")] {
-      FileManager.default.createFile(atPath: helpers + "/" + name, contents: Data("#!/bin/sh\necho '\(out)'\n".utf8), attributes: [.posixPermissions: 0o755])
-    }
-    let dir = BundledTools.resolve(bundlePath: home + "/Applications/Talos.app")
-    let env = LoginShellEnv.build(shellEnv: ["PATH": "/usr/bin:/bin"], overrides: [:], bundledTools: dir, appBundle: nil)
-    let path = try #require(env["PATH"])
-    #expect(!path.contains("/opt/homebrew") && !path.contains("/usr/local"))
-    for (name, out) in [("bun", "1.4.4"), ("tmux", "tmux 3.5a")] {
-      let found = try #require(LoginShellEnv.which(name, path: path, isExecutable: FileManager.default.isExecutableFile), "\(name)")
-      #expect(found == helpers + "/" + name)
-      let p = Process()
-      p.executableURL = URL(fileURLWithPath: found)
-      p.environment = ["PATH": path]
-      let pipe = Pipe()
-      p.standardOutput = pipe
-      try p.run()
-      p.waitUntilExit()
-      #expect(String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) == out)
-    }
   }
 }

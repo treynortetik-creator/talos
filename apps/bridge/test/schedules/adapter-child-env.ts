@@ -15,7 +15,7 @@ export async function childEnv(inherit?: Record<string, string>): Promise<Record
   const adapter = new ChronosAdapter({
     bin,
     timeoutMs: 20_000,
-    env: { path: '/usr/bin:/bin', home: '/home/alex' },
+    env: { path: '/usr/bin:/bin', home: '/nohome/alex' },
     inherit,
   })
   try {

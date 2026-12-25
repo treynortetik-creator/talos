@@ -64,7 +64,7 @@ export const OS_SANDBOX_DENY_READ = [...new Set<string>([...HOME_NEVER, WORKER_P
 const PREFLIGHT_NAMES = [
   // python (the Talos app's own interpreter, <home>/python) stays write-denied but is NOT walked: a standard relocatable python has links
   // (bin/python3 -> python3.12) and thousands of files, so the walk would refuse every launch. Hard links into it are a follow-up.
-  // undo (the copy store) is write-denied and not walked either: copy points may hold hard links by design. Nor is folder-drops: a copy
+  // undo (old saved copies) is write-denied and not walked either: they may hold hard links by design. Nor is folder-drops: a copy
   // under way makes and removes up to 2,000 files there.
   ...OS_SANDBOX_DENY_WRITE.filter(
     (n) =>

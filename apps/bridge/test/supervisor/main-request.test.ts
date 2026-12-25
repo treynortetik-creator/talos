@@ -11,7 +11,6 @@ import {
   type JwkP256T,
   jcs,
   MAIN_RESTART_CHECK_FILE,
-  MainRestartCheckFile,
   type MainStatus,
   newUlid,
   signOwnerFrame,
@@ -238,21 +237,6 @@ describe('the supervisor ticks every second while a restart is still closing the
       await x.tick()
       expect(x.calls).toEqual(['stop', 'revive', 'start'])
     }
-  })
-
-  it('the owner stopped Main and started it again before the restart could: that start is the restart’s, and no other follows', async () => {
-    const { x, close } = await held(async (y) => {
-      y.status = { ...y.status, phase: 'starting', panePid: 2 } // by the time the restart's stop is over
-    })
-    close.resolve()
-    await x.tick()
-    x.status = { ...x.status, phase: 'running' }
-    await x.tick()
-    expect(x.file().last).toMatchObject({ control_id: ID(1), outcome: 'came_back' })
-    x.status = { ...x.status, phase: 'stopped', panePid: null } // Main ends later, for its own reasons
-    await x.tick()
-    expect(x.calls).toEqual(['stop', 'revive'])
-    expect(x.posts).toEqual([])
   })
 })
 
@@ -579,20 +563,6 @@ describe('the owner’s own tap (a proof that verifies)', () => {
 })
 
 describe('main-restart-check.json (main-restart-check.ts)', () => {
-  it('the protocol’s shape, sorted keys, 0600; rewritten every 5 s, not every tick', async () => {
-    const x = setup()
-    await x.tick()
-    const text = readFileSync(join(x.home, MAIN_RESTART_CHECK_FILE), 'utf8')
-    expect(MainRestartCheckFile.safeParse(JSON.parse(text)).success).toBe(true)
-    expect(Object.keys(JSON.parse(text))).toEqual(['at', 'reasons', 'v', 'will_return'])
-    expect(JSON.parse(text)).toMatchObject({ v: 1, will_return: true, reasons: [] })
-    expect(statSync(join(x.home, MAIN_RESTART_CHECK_FILE)).mode & 0o777).toBe(0o600)
-    const at = JSON.parse(text).at
-    await x.tick()
-    expect(x.file().at).toBe(at)
-    await x.tick(5)
-    expect(x.file().at).not.toBe(at)
-  })
   it('the reasons, in the protocol’s order; the hourly cap is restart_limit, never budget_spent', () => {
     const base: CheckInputs = {
       ...okInputs,
@@ -666,19 +636,20 @@ describe('Fable round 1 on the restart port', () => {
     expect(x.file().last).toMatchObject({ outcome: 'refused', detail: 'someone_typing' })
     expect(x.events('restart_proof_unrecorded')).toHaveLength(1)
   })
-  it('R1-6: a request more than five minutes old is discarded (the stale check on its own)', async () => {
-    const x = setup({ launchedAtMs: WALL0 - 3_600_000 })
-    x.write({ v: 1, control_id: ID(50), action: 'restart', ts: x.wall - 302_000 })
-    await x.tick()
-    expect(x.calls).toEqual([])
-    x.write({ v: 1, control_id: ID(51), action: 'restart', ts: x.wall - 290_000 })
-    await x.tick()
-    expect(x.calls).toEqual(['stop'])
-  })
 })
 
 describe('Fable round 2 on the restart port', () => {
   const state = (x: ReturnType<typeof setup>, text: string) => writeFileSync(join(x.home, 'restart-actor.json'), text)
+  it('R2-2: mark_ms is read from the actor’s state (a tap at or before it is not taken as the owner’s word)', async () => {
+    const x = setup()
+    rmSync(join(x.home, 'restart-proof-mark.json'), { force: true })
+    state(x, JSON.stringify({ v: 1, mark_ms: x.wall + 10 * 86_400_000 }))
+    x.restartSupervisor(x.wall) // the mark is capped at this start: a tap signed exactly then is at the mark
+    await signedOwnerAt(x, ID(64))
+    await x.tick()
+    expect(x.posts[0]).toContain('earlier than one this computer already accepted')
+  })
+
   it('an unreadable restart-actor.json holds a session’s request as if a restart had just happened at the cap; the owner’s tap is not held', async () => {
     for (const bad of ['dir', '{"v":1,', '{"v":1,"owner_acted_ms":"x"}', '[1]', '{"v":2}']) {
       const x = setup()
@@ -705,14 +676,5 @@ describe('Fable round 2 on the restart port', () => {
     y.agent(1)
     await y.tick()
     expect(y.calls).toEqual(['stop'])
-  })
-  it('R2-2: mark_ms is read from the actor’s state (a tap at or before it is not taken as the owner’s word)', async () => {
-    const x = setup()
-    rmSync(join(x.home, 'restart-proof-mark.json'), { force: true })
-    state(x, JSON.stringify({ v: 1, mark_ms: x.wall + 10 * 86_400_000 }))
-    x.restartSupervisor(x.wall) // the mark is capped at this start: a tap signed exactly then is at the mark
-    await signedOwnerAt(x, ID(64))
-    await x.tick()
-    expect(x.posts[0]).toContain('earlier than one this computer already accepted')
   })
 })

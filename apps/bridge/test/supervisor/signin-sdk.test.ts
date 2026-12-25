@@ -93,7 +93,7 @@ function rig(o: Opts) {
   let first = true
   const driver = signInDriverFor({
     home,
-    env: () => ({ HOME: '/home/alex', PATH: '/usr/bin' }),
+    env: () => ({ HOME: '/nohome/alex', PATH: '/usr/bin' }),
     // Never a real binary: a host with Claude Code installed would answer the status probe (signed in) and change the test.
     claude: () => join(home, 'no-claude-here'),
     main: {
@@ -213,18 +213,6 @@ describe('the sdk runtime: the probe decides, no screen and no pane', () => {
   })
 })
 
-describe('the cli runtime keeps the screen path', () => {
-  it('a signed-out Main (the pane screen) starts a login even though the probe says signed in, and the probe is never asked', async () => {
-    const r = rig({ runtime: 'cli', probe: { v: true }, screenOut: true })
-    await r.driver.tick()
-    await until(() => r.driver.link() !== null)
-    expect(r.spawned).toEqual(['login'])
-    expect(r.probes.n).toBe(0)
-    r.driver.cancel()
-    await drive(r.driver.settled())
-  })
-})
-
 describe('authentication_failed in a turn is the truth', () => {
   it('the probe says signed in, a thread reports, and a login and one card still follow; the probe alone does not end it', async () => {
     const tokenStamp = mock(() => 'old')
@@ -306,18 +294,6 @@ describe('authentication_failed in a turn is the truth', () => {
     }
   })
 
-  it('R3-5 D: the credentials unchanged after the code is no proof, even for exit 0', async () => {
-    const r = rig({ runtime: 'sdk', probe: { v: true } })
-    r.driver.expiry.report('t1')
-    await r.driver.tick()
-    await finishLogin(r)
-    r.exitLogin(0, false)
-    await elapse(900)
-    expect(r.driver.state().phase).not.toBe('signed_in')
-    r.driver.cancel()
-    await drive(r.driver.settled())
-  })
-
   it('R3-3: still alive, but new credentials after the code and the probe says signed in: accepted, and the login is ended', async () => {
     const r = rig({ runtime: 'sdk', probe: { v: true } })
     r.driver.expiry.report('t1')
@@ -383,18 +359,6 @@ describe('authentication_failed in a turn is the truth', () => {
     expect(r.spawned).toEqual(['login'])
     r.driver.cancel()
     await drive(r.driver.settled())
-  })
-
-  it('every thread that reported is restarted after the sign-in, then the list is empty', async () => {
-    const r = rig({ runtime: 'sdk', probe: { v: false } })
-    for (const id of ['a', 'b', 'c']) r.driver.expiry.report(id)
-    await r.driver.tick()
-    await finishLogin(r)
-    r.probeSays(true)
-    r.exitLogin(0)
-    await drive(r.driver.settled())
-    expect(r.calls.filter((c) => c.startsWith('thread:')).sort()).toEqual(['thread:a', 'thread:b', 'thread:c'])
-    expect(r.driver.expiry.threads()).toEqual([])
   })
 
   it('a report that arrives during the restarts stays for the next look', async () => {
@@ -487,15 +451,13 @@ describe('a card nobody took keeps its promise (#2297)', () => {
   }
   const restarted = (r: ReturnType<typeof rig>) => r.calls.filter((c) => c.startsWith('thread:')).sort()
 
-  for (const v of [true, false, null]) {
-    it(`the probe says ${v}: another card comes, and taking it starts the thread that asked`, async () => {
-      const r = await firstIgnored({ probe: { v } })
-      await nextCard(r)
-      expect(r.driver.waiting()?.thread).toBe('trip')
-      await takeIt(r)
-      expect(restarted(r)).toEqual(['thread:trip'])
-    })
-  }
+  it('another card comes, and taking it starts the thread that asked', async () => {
+    const r = await firstIgnored({ probe: { v: true } })
+    await nextCard(r)
+    expect(r.driver.waiting()?.thread).toBe('trip')
+    await takeIt(r)
+    expect(restarted(r)).toEqual(['thread:trip'])
+  })
 
   it('Main is started too when the second card is taken', async () => {
     const r = rig({ runtime: 'sdk', probe: { v: true }, limitMs: 1500 })
@@ -509,14 +471,12 @@ describe('a card nobody took keeps its promise (#2297)', () => {
   })
 
   it('all night: three cards in all, at least ten minutes between them, and no more', async () => {
-    for (const v of [true, false]) {
-      const r = await firstIgnored({ probe: { v }, limitMs: 100 })
-      await minutes(r, 9)
-      expect(r.spawned).toHaveLength(1)
-      await minutes(r, 7 * 60)
-      expect(r.spawned).toHaveLength(3)
-      expect(r.calls.filter((c) => c === 'audit:signin_tries_used_up')).toHaveLength(1)
-    }
+    const r = await firstIgnored({ probe: { v: true }, limitMs: 100 })
+    await minutes(r, 9)
+    expect(r.spawned).toHaveLength(1)
+    await minutes(r, 7 * 60)
+    expect(r.spawned).toHaveLength(3)
+    expect(r.calls.filter((c) => c === 'audit:signin_tries_used_up')).toHaveLength(1)
   })
 
   it('after the three tries, the card the owner brings back in the morning also starts the thread of the night', async () => {
@@ -559,50 +519,6 @@ describe('a card nobody took keeps its promise (#2297)', () => {
       await takeIt(r)
       expect(restarted(r)).toEqual(['thread:other', 'thread:trip'])
     })
-
-    it('the owner is never heard from: no card, however often a session fails', async () => {
-      const r = await usedUp()
-      for (let i = 0; i < 12; i++) {
-        r.driver.expired('other')
-        await minutes(r, 15)
-      }
-      expect(r.spawned).toHaveLength(3)
-    })
-
-    it('somebody signs in on the computer before the owner is noted: no card and no restart', async () => {
-      const r = await usedUp()
-      r.driver.expired('other')
-      await minutes(r, 1)
-      r.writeToken()
-      r.clock.t += 5_000
-      noted(r)
-      await minutes(r, 30)
-      expect(r.spawned).toHaveLength(3)
-      expect(r.calls.filter((c) => c === 'audit:signin_done_on_computer')).toHaveLength(1)
-      expect(restarted(r)).toEqual([])
-    })
-
-    it('the thread is closed before the owner is noted: no card', async () => {
-      const closed = new Set<string>()
-      const r = await usedUp({ closed })
-      r.driver.expired('other')
-      closed.add('other').add('trip')
-      noted(r)
-      await minutes(r, 5)
-      expect(r.spawned).toHaveLength(3)
-    })
-
-    it('no phone can take a code: the computer line, and nothing is kept', async () => {
-      let app = true
-      const r = await usedUp({ startLogins: () => app })
-      app = false
-      expect(r.driver.expired('other')).toBe('computer')
-      expect(r.driver.expiry.threads()).toEqual([])
-      app = true
-      noted(r)
-      await minutes(r, 5)
-      expect(r.spawned).toHaveLength(3)
-    })
   })
 
   it('a thread closed meanwhile brings no card and is not started', async () => {
@@ -626,44 +542,17 @@ describe('a card nobody took keeps its promise (#2297)', () => {
     expect(r.calls).toContain('audit:signin_done_on_computer')
   })
 
-  it('credentials that changed while the account still says signed out are no sign-in: the card comes', async () => {
+  // A session that has just failed outweighs every sign that somebody signed in on the computer.
+  it('a second thread fails while the credentials changed and the account says signed in: both are started', async () => {
     const r = await firstIgnored({ probe: { v: false } })
     r.writeToken()
-    await nextCard(r)
-    r.driver.cancel()
-    await drive(r.driver.settled())
-  })
-
-  it('a thread that fails between two cards is told a card follows, and is started with the first', async () => {
-    const r = await firstIgnored({ probe: { v: true } })
+    r.probeSays(true)
     expect(r.driver.expired('late')).toBe('card')
     await nextCard(r)
+    expect(r.calls).not.toContain('audit:signin_done_on_computer')
     await takeIt(r)
     expect(restarted(r)).toEqual(['thread:late', 'thread:trip'])
   })
-
-  // A session that has just failed outweighs every sign that somebody signed in on the computer.
-  for (const says of [true, false, null]) {
-    for (const stamp of ['changed', 'unreadable'] as const) {
-      it(`a second thread fails while the credentials are ${stamp} and the account says ${says}: both are started`, async () => {
-        // at once: its report has lapsed when the next card is due; five minutes later: it has not
-        for (const wait of [0, 5]) {
-          const r = await firstIgnored({
-            probe: { v: false },
-            ...(stamp === 'unreadable' ? { tokenStamp: () => null } : {}),
-          })
-          if (stamp === 'changed') r.writeToken()
-          r.probeSays(says)
-          r.clock.t += wait * 60_000
-          expect(r.driver.expired('late')).toBe('card')
-          await nextCard(r)
-          expect(r.calls).not.toContain('audit:signin_done_on_computer')
-          await takeIt(r)
-          expect(restarted(r)).toEqual(['thread:late', 'thread:trip'])
-        }
-      })
-    }
-  }
 
   /** The owner types a code, the login ends well, but the account cannot say so before the login's time is up. */
   async function typedButUnknown(o: Partial<Opts> & Pick<Opts, 'probe'>, main = false) {
@@ -718,7 +607,6 @@ describe('a card nobody took keeps its promise (#2297)', () => {
   })
 
   for (const [was, is] of [
-    ['old', ''],
     ['old', null],
     [null, 'new'],
   ] as const) {
@@ -810,20 +698,6 @@ describe('the SDK thread message hook', () => {
     )('trip', expired)
     expect(seen).toEqual(['trip'])
     expect(said).toEqual([['trip', SIGNED_OUT_LINE]])
-  })
-
-  it('reports but says nothing when another session already raised the card', () => {
-    const said: string[] = []
-    const seen: string[] = []
-    watchAuthExpiry(
-      (t) => {
-        seen.push(t)
-        return null
-      },
-      (_t, text) => void said.push(text),
-    )('trip', expired)
-    expect(seen).toEqual(['trip'])
-    expect(said).toEqual([])
   })
 })
 

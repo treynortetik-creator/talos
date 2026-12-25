@@ -54,9 +54,12 @@ extension WorkerRig {
 
   /// A manager as the app makes it after an update: the audit log, a line poster, the release and the governor as given.
   @discardableResult
-  func updatingManager(release: UpdateBox<String>, lines: UpdateBox<[String]>, poll: Double = 0.3, giveUpExtra: Double = 60) -> WorkerManager {
+  func updatingManager(release: UpdateBox<String>, lines: UpdateBox<[String]>, poll: Double = 0.3, giveUpExtra: Double = 60, readyTimeout: Double? = nil) -> WorkerManager {
     let m = makeManager()
-    m.tune { $0.auditLogPath = auditPath }
+    m.tune {
+      $0.auditLogPath = auditPath
+      if let readyTimeout { $0.readyTimeout = readyTimeout }
+    }
     m.updateRestart.releaseId = { release.value }
     m.updateRestart.releasePoll = poll
     m.updateRestart.giveUpExtra = giveUpExtra
@@ -108,7 +111,7 @@ extension WorkerRig {
   }
 }
 
-@Suite("Restart on update (Mac)", .serialized, .enabled(if: Rig.hasTmux))
+@Suite("Restart on update (Mac)", .enabled(if: Rig.hasTmux))
 struct WorkerUpdateRestartTests {
   static let ok = "sha256:"
 
@@ -125,7 +128,7 @@ struct WorkerUpdateRestartTests {
     #expect(r.wait(15) { r.liveCount("trip") == 1 && r.liveCount("garden") == 1 }, "\(r.why("trip")) \(r.why("garden"))")
     let sids = (r.entry("trip")?.session_id, r.entry("garden")?.session_id)
     let old = try #require(r.launched("trip")?.spec_hash)
-    usleep(1_500_000)
+    usleep(1_000_000)  // timing-ok: a negative window, nothing may come in it
     #expect(r.starts.count == 2, "no restart for a spec that did not change")
     // the update: both threads' instructions changed, and the app restarted with a new release
     try r.instructions("trip", "Trip, after the update.")
@@ -170,7 +173,7 @@ struct WorkerUpdateRestartTests {
     try r.status(governor: "ok")
     r.updatingManager(release: release, lines: said)
     r.mgr.startTicking()
-    usleep(2_500_000)
+    usleep(1_500_000)  // timing-ok: a negative window, nothing may come in it
     #expect(r.starts.count == 4)
     // a tried spec stays tried across a real start the owner asks for
     try r.wake("trip", action: "restart", ids: [])
@@ -305,7 +308,7 @@ struct WorkerUpdateRestartTests {
     try r.instructions("trip", "changed")
     release.value = "r2"
     #expect(r.wait(10) { said.value == ["Updated or instructions changed: trip restarts when its turn ends."] }, "\(said.value) \(r.auditLines)")
-    usleep(1_500_000)
+    usleep(1_000_000)  // timing-ok: a negative window, nothing may come in it
     #expect(r.starts.count == 1, "never into the owner's draft")
     #expect(said.value.count == 1, "named once")
     // the draft goes: the restart runs, and its result gets a line of its own
@@ -330,7 +333,8 @@ struct WorkerUpdateRestartTests {
     r.env["FAKE_SCENARIO"] = "worker-trust.sh"
     release.value = "r2"
     try r.status(governor: "ok")
-    r.updatingManager(release: release, lines: said, giveUpExtra: 1)
+    // timing-ok: the product's limit for a start, not a wait of the test
+    r.updatingManager(release: release, lines: said, giveUpExtra: 1, readyTimeout: 15)
     r.mgr.startTicking()
     // given up: said as not restarted, never as failed
     #expect(
@@ -350,7 +354,7 @@ struct WorkerUpdateRestartTests {
     let starts = r.starts.count
     release.value = "r3"
     try r.status(governor: "ok")
-    usleep(2_500_000)
+    usleep(1_500_000)  // timing-ok: a negative window, nothing may come in it
     #expect(r.starts.count == starts)
     #expect(r.audits("update_restart thread=").count == 1)
   }
@@ -406,7 +410,7 @@ struct WorkerUpdateRestartGuardsTests {
     hookManager(r, notices: notices).startTicking()
     try r.wake("trip")
     #expect(r.wait(10) { r.liveCount("trip") == 1 }, "\(r.why("trip"))")
-    usleep(1_000_000)
+    usleep(600_000)  // timing-ok: a negative window, nothing may come in it
     #expect(r.starts.count == 1 && !r.auditLines.contains { $0.contains("guard_hook_gone") }, "its bun is there")
     // brew upgrade bun, and Main's start re-pinned the guards to the new one
     try FileManager.default.removeItem(atPath: old)
@@ -418,7 +422,7 @@ struct WorkerUpdateRestartGuardsTests {
     #expect(r.wait(5) { notices.value.contains { $0.contains(GuardsRefresh.threadHookGoneLine("trip")) } }, "\(notices.value)")
     // the session's settings (JSON may write `/` as `\/`) name the new bun by its file name, unique to this test
     #expect((try? String(contentsOfFile: r.talosHome + "/workers/trip/settings.json", encoding: .utf8))?.contains((new as NSString).lastPathComponent) == true)
-    usleep(1_500_000)
+    usleep(1_000_000)  // timing-ok: a negative window, nothing may come in it
     #expect(r.starts.count == 2, "restarted once")
     #expect(notices.value.filter { $0.contains(GuardsRefresh.threadHookGoneLine("trip")) }.count == 1)
   }
@@ -438,7 +442,7 @@ struct WorkerUpdateRestartGuardsTests {
     try FileManager.default.removeItem(atPath: old)
     #expect(r.wait(10) { r.audits("guard_hook_gone thread=trip").count == 1 }, "\(r.auditLines)")
     #expect(r.wait(5) { notices.value.contains { $0.contains(GuardsRefresh.threadHookGoneLine("trip")) } })
-    usleep(2_000_000)
+    usleep(1_200_000)  // timing-ok: a negative window, nothing may come in it
     #expect(r.starts.count == 1, "a restart would pin the same gone bun: it waits for Main's refresh")
     #expect(r.audits("guard_hook_gone thread=trip").count == 1, "said once")
   }

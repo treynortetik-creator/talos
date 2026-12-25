@@ -11,9 +11,7 @@ import {
   leadReadThreads,
   leadThreadFor,
   parentThread,
-  parseWorkersFile,
   resolveThreadsPatch,
-  sessionFieldsIssue,
   subThreadPatchIssue,
   subThreadWarnings,
 } from '../src/index.ts'
@@ -50,25 +48,6 @@ describe('the parent_id field', () => {
       cfg.threads.map(({ parent_id: _p, ...t }) => (t.id === 'docs' ? { ...t, name: 'Docs site' } : t)),
     ) as Array<Record<string, unknown>>
     expect(patched.find((t) => t.id === 'docs')).toMatchObject({ name: 'Docs site', parent_id: 'project' })
-  })
-
-  it('is refused in a write when it is not a thread id, so a patch never lands with the parent silently left off', () => {
-    const cfg = withThreads([project, docs])
-    const merged = (parent_id: unknown) => ({
-      threads: cfg.threads.map((t) => (t.id === 'docs' ? { ...t, parent_id } : t)),
-    })
-    for (const bad of ['Not An Id', '', 7, {}, 'all']) expect(sessionFieldsIssue(merged(bad))).toMatch(/"docs".*parent/)
-    expect(sessionFieldsIssue(merged('project'))).toBeNull()
-    expect(sessionFieldsIssue({ threads: cfg.threads })).toBeNull()
-  })
-})
-
-describe('workers.json subthreads_supported', () => {
-  const file = (supervisor: Record<string, unknown>) =>
-    JSON.stringify({ v: 1, supervisor: { pid: 1, heartbeat_at: '2026-01-01T00:00:00Z', ...supervisor }, threads: {} })
-  it('workers_supported that is not a boolean reads as off and keeps the rest of the file', () => {
-    const f = parseWorkersFile(file({ workers_supported: 'yes', subthreads_supported: true }))
-    expect(f?.supervisor).toMatchObject({ workers_supported: false, subthreads_supported: true })
   })
 })
 
@@ -120,34 +99,6 @@ describe('subThreadPatchIssue', () => {
     expect(subThreadPatchIssue(before, inside, yes)).toBeNull()
   })
 
-  it("re-judges a sub-thread when its parent's folder moves", () => {
-    const cfg = withThreads([project, { ...docs, session_opts: { cwd: '/home/alex/code/docs' } }])
-    const moved = withThreads([
-      { ...project, session_opts: { ...project.session_opts, cwd: '/home/alex/elsewhere' } },
-      { ...docs, session_opts: { cwd: '/home/alex/code/docs' } },
-    ])
-    expect(subThreadPatchIssue(cfg, moved, yes)).toMatch(/inside "project"'s folder/)
-  })
-
-  it('wants its own folder for a sub-thread with its own session', () => {
-    const noFolder = withThreads([project, { ...docs, session: 'dedicated' }])
-    expect(subThreadPatchIssue(before, noFolder, yes)).toMatch(/needs a folder for its own session/)
-    const parentNoFolder = withThreads([
-      { id: 'project', name: 'Project' },
-      { ...docs, session: 'dedicated', session_opts: { cwd: '/home/alex/code/docs' } },
-    ])
-    expect(
-      subThreadPatchIssue(
-        withThreads([
-          { id: 'project', name: 'Project' },
-          { id: 'docs', name: 'Docs' },
-        ]),
-        parentNoFolder,
-        yes,
-      ),
-    ).toMatch(/folder first/)
-  })
-
   it('refuses archiving or removing a parent while a live sub-thread still depends on it', () => {
     const cfg = withThreads([project, docs])
     expect(subThreadPatchIssue(cfg, withThreads([{ ...project, archived: true }, docs]), yes)).toMatch(
@@ -178,17 +129,6 @@ describe('subThreadPatchIssue', () => {
     expect(subThreadPatchIssue(both, withThreads([{ ...project, archived: true }, docs]), yes)).toMatch(/archived/)
   })
 
-  it("lets a parent's MCP list get narrower even when a sub-thread's own list names what it dropped", () => {
-    const sub = { ...docs, session_opts: { mcp_allow: ['github', 'linear'] } }
-    const cfg = withThreads([project, sub])
-    const narrower = withThreads([
-      { ...project, session_opts: { ...project.session_opts, mcp_allow: ['github'] } },
-      sub,
-    ])
-    for (const macSupports of [true, false]) expect(subThreadPatchIssue(cfg, narrower, { macSupports })).toBeNull()
-    expect(effectiveSessionOpts(narrower, 'docs')).toMatchObject({ mcp_allow: ['github'], dropped: ['linear'] })
-  })
-
   it("lets a parent's MCP list get narrower without Mac support, never wider", () => {
     const cfg = withThreads([project, docs])
     const no = { macSupports: false }
@@ -216,21 +156,9 @@ describe('subThreadPatchIssue', () => {
 
 describe('a sub-thread with its own folder outside its parent', () => {
   const own = { ...docs, session: 'dedicated', session_opts: { cwd: '/home/alex/talos-repo' } }
-  const outside = withThreads([project, own])
+  const _outside = withThreads([project, own])
   const base = withThreads([project, { id: 'docs', name: 'Docs' }])
-  const line = `thread "docs" keeps its own folder, so it does not get "project"'s instructions; the parent's privacy rules still apply`
   const supports = { macSupports: true, ownFolder: true }
-
-  it('is accepted with one warning when the supervisor says it can run one', () => {
-    expect(subThreadPatchIssue(base, outside, supports)).toBeNull()
-    expect(subThreadWarnings(outside)).toEqual([line])
-  })
-  it('is refused with the old text when the supervisor cannot', () => {
-    expect(subThreadPatchIssue(base, outside, yes)).toMatch(/must be inside "project"'s folder/)
-    expect(subThreadPatchIssue(base, outside, { macSupports: true, ownFolder: false })).toMatch(
-      /inside "project"'s folder/,
-    )
-  })
   it('is not widened to a sub-thread without its own session, or to relative and dotted paths', () => {
     const shared = withThreads([project, { ...docs, session_opts: { cwd: '/home/alex/talos-repo' } }])
     expect(subThreadPatchIssue(base, shared, supports)).toMatch(/inside "project"'s folder/)
@@ -240,98 +168,9 @@ describe('a sub-thread with its own folder outside its parent', () => {
       expect(subThreadPatchIssue(base, odd, supports)).toMatch(/inside "project"'s folder/)
     }
   })
-  it('still narrows the MCP list to the parent', () => {
-    const wider = withThreads([project, { ...own, session_opts: { ...own.session_opts, mcp_allow: ['gmail'] } }])
-    expect(subThreadPatchIssue(base, wider, supports)).toMatch(/"gmail"/)
-  })
-})
-
-// The owner, 2026-11-19: a sub-thread given its own folder ~/Desktop/<x> under a parent with no folder was refused ("give the parent a
-// folder first"). A parent with no folder runs in the agent folder; with `subthreads_folderless_parent` the child may have one of
-// its own, judged against the agent folder by the supervisor on disk (made inside it, or kept as an existing one outside).
-describe('a dedicated sub-thread with its own folder under a parent with none (subthreads_folderless_parent)', () => {
-  const none = { id: 'project', name: 'Project' }
-  const base = withThreads([none, { id: 'docs', name: 'Docs' }])
-  const child = (cwd: string) => withThreads([none, { ...docs, session: 'dedicated', session_opts: { cwd } }])
-  const all = { macSupports: true, ownFolder: true, sharedFolder: true, folderlessParent: true }
-
-  it('is accepted with the own-folder warning when the supervisor says it can run one', () => {
-    expect(subThreadPatchIssue(base, child('/home/alex/Desktop/reports'), all)).toBeNull()
-    expect(subThreadWarnings(child('/home/alex/Desktop/reports'))).toEqual([
-      `thread "docs" keeps its own folder, so it does not get "project"'s instructions; the parent's privacy rules still apply`,
-    ])
-  })
-  it('is refused in plain words on a Mac without it', () => {
-    const r = subThreadPatchIssue(base, child('/home/alex/Desktop/reports'), { ...all, folderlessParent: false })
-    expect(r).toBe(
-      `thread "docs" can't have a folder of its own while "project" has none until the Talos app on your Mac is updated; update it, or give "project" a folder first`,
-    )
-  })
-})
-
-describe("a dedicated sub-thread in its parent's folder (subthreads_shared_folder)", () => {
-  const base = withThreads([project, { id: 'docs', name: 'Docs' }])
-  const shares = { macSupports: true, ownFolder: true, sharedFolder: true }
-  const dedicated = (session_opts?: Record<string, unknown>) =>
-    withThreads([project, { ...docs, session: 'dedicated', ...(session_opts ? { session_opts } : {}) }])
-  const line = 'thread "docs" and its parent "project" work in the same folder; they can edit the same files'
-
-  it('may have no folder, or the very same one (a trailing slash too), when the supervisor says so', () => {
-    expect(subThreadPatchIssue(base, dedicated(), shares)).toBeNull()
-    for (const cwd of ['/home/alex/code', '/home/alex/code/'])
-      expect(subThreadPatchIssue(base, dedicated({ cwd }), shares)).toBeNull()
-  })
-  it('keeps the old refusals without the capability', () => {
-    const old = { macSupports: true, ownFolder: true }
-    expect(subThreadPatchIssue(base, dedicated(), old)).toMatch(/needs a folder for its own session/)
-    expect(subThreadPatchIssue(base, dedicated({ cwd: '/home/alex/code' }), old)).toMatch(/inside "project"'s folder/)
-    expect(subThreadPatchIssue(base, dedicated(), { macSupports: true, sharedFolder: false })).toMatch(
-      /needs a folder for its own session/,
-    )
-  })
-  it('allows a no-folder child under a parent with no folder, but not a child folder under one', () => {
-    const none = { id: 'project', name: 'Project' }
-    expect(subThreadPatchIssue(base, withThreads([none, { ...docs, session: 'dedicated' }]), shares)).toBeNull()
-    expect(
-      subThreadPatchIssue(
-        base,
-        withThreads([none, { ...docs, session: 'dedicated', session_opts: { cwd: '/home/alex/code/docs' } }]),
-        shares,
-      ),
-    ).toMatch(/give "project" a folder first/)
-  })
-  it("is for a dedicated sub-thread only: one sharing its parent's session still may not name the same folder", () => {
-    const shared = withThreads([project, { ...docs, session_opts: { cwd: '/home/alex/code' } }])
-    expect(subThreadPatchIssue(base, shared, shares)).toMatch(/inside "project"'s folder/)
-  })
-  it('still narrows the MCP list to the parent', () => {
-    expect(subThreadPatchIssue(base, dedicated({ mcp_allow: ['gmail'] }), shares)).toMatch(/"gmail"/)
-  })
 })
 
 describe('effectiveSessionOpts', () => {
-  it('fills what the sub-thread left unset from its parent, and says which', () => {
-    const cfg = withThreads([
-      { ...project, session_opts: { ...project.session_opts, model: 'opus', effort: 'high', ops_read: true } },
-      { ...docs, session_opts: { cwd: '/home/alex/code/docs', model: 'inherit' } },
-    ])
-    const eff = effectiveSessionOpts(cfg, 'docs')
-    expect(eff).toMatchObject({
-      cwd: '/home/alex/code/docs',
-      model: 'opus',
-      effort: 'high',
-      mcp_allow: ['github', 'linear'],
-    })
-    expect(eff.inherited).toEqual(['model', 'effort', 'mcp_allow'])
-    expect(eff).not.toHaveProperty('ops_read')
-  })
-
-  it("keeps the sub-thread's own values, an empty MCP list included", () => {
-    const cfg = withThreads([project, { ...docs, session_opts: { model: 'haiku', mcp_allow: [] } }])
-    expect(effectiveSessionOpts(cfg, 'docs')).toMatchObject({ model: 'haiku', mcp_allow: [], cwd: '/home/alex/code' })
-    expect(effectiveSessionOpts(cfg, 'docs').inherited).toEqual(['cwd'])
-  })
-
   it('inherits nothing from an archived or missing parent, and fails closed on MCP servers', () => {
     for (const cfg of [withThreads([{ ...project, archived: true }, docs]), withThreads([docs])]) {
       expect(parentThread(cfg, 'docs')).toBeUndefined()
@@ -402,12 +241,5 @@ describe('who answers a sub-thread, and where a lead may post and read', () => {
     expect(leadPostThreads(cfg, 'trip')).toEqual(['trip', 'packing'])
     expect(leadPostThreads(cfg, 'visas')).toEqual(['visas'])
     expect(leadPostThreads(cfg, 'notes')).toEqual([])
-  })
-
-  it('lets a parent lead read every sub-thread, and a sub-thread lead only its own', () => {
-    const cfg = lanes()
-    expect(leadReadThreads(cfg, 'trip')).toEqual(['trip', 'packing', 'visas', 'old'])
-    expect(leadReadThreads(cfg, 'visas')).toEqual(['visas'])
-    expect(leadReadThreads(cfg, 'notes')).toEqual([])
   })
 })

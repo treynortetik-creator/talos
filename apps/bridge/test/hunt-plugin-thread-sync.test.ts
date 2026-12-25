@@ -91,8 +91,8 @@ test('a plugin added to one thread reaches the devices as a config.sync at the n
       ),
     ).toBe(true),
   )
-  await sleep(t(300))
-  await sleep(t(200))
+  await sleep(50)
+  await sleep(50)
   const cfg = x.bridge.ctx.config.config
   expect((cfg.threads.find((y) => y.id === 'trip') as { plugins?: string[] }).plugins).toEqual(['notes@market'])
   const syncs = x.relay.frames

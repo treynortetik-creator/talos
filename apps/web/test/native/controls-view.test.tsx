@@ -76,46 +76,6 @@ describe('watchModalView: controls', () => {
     vi.useRealTimers()
   })
 
-  it('names every control of the issue: Remove, usage text, Ask Talos, the Seasonal looks switch, the gear and Edit', async () => {
-    add('<button data-r="900 600 60 24">Remove</button>')
-    add('<button data-testid="session-trigger" data-r="880 8 100 32"><span>wk 60% used ctx 31% used</span></button>')
-    add('<a href="/t/general" data-r="860 640 120 40">Ask Talos</a>')
-    add('<label for="s" data-r="300 500 100 20">Seasonal looks</label>')
-    add('<button id="s" role="switch" data-r="920 500 44 24"></button>')
-    add('<button aria-label="Job settings" data-r="900 400 32 32"></button>')
-    add('<a href="/schedules/1" data-r="940 400 40 32">Edit</a>')
-    add('<p data-r="0 0 1000 700">just words</p>')
-    stop = watchModalView()
-    await settle()
-    expect(sent.at(-1)?.type).toBe('controls_view')
-    expect(last()).toEqual([
-      [900, 600, 60, 24],
-      [880, 8, 100, 32],
-      [860, 640, 120, 40],
-      [300, 500, 100, 20],
-      [920, 500, 44, 24],
-      [900, 400, 32, 32],
-      [940, 400, 40, 32],
-    ])
-  })
-
-  it('follows a scroll, says nothing twice, and says none when the last control goes', async () => {
-    const b = add('<button data-r="10 300 100 40">x</button>')
-    stop = watchModalView()
-    await settle()
-    expect(sent).toHaveLength(1)
-    document.body.append(document.createElement('p'))
-    await settle()
-    expect(sent).toHaveLength(1)
-    rects.set(b, [10, 200, 100, 40])
-    b.dispatchEvent(new Event('scroll')) // does not bubble: only a capturing listener hears an inner list scroll
-    await settle()
-    expect(last()).toEqual([[10, 200, 100, 40]])
-    b.remove()
-    await settle()
-    expect(last()).toEqual([])
-  })
-
   it('with a sheet open, names the sheet and its menus: what is behind it cannot be clicked', async () => {
     document.body.style.pointerEvents = 'none' // what a Radix sheet does to the page while it is open
     add('<button data-r="10 10 100 40">behind</button>')

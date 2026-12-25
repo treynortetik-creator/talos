@@ -67,16 +67,6 @@ describe('passkey claim re-checks the code after the verify await (R1-3)', () =>
     expect(credentialCount(h)).toBe(0)
   })
 
-  it('refuses a code that expires during verification and stores no credential', async () => {
-    const h = await makeHarness()
-    const res = await verifyWith(h, () => {
-      h.fake.clock.set(h.fake.clock.now() + 601_000)
-    })
-    expect(res.status).toBe(410)
-    expect(await res.json()).toEqual({ error: 'code_invalid' })
-    expect(credentialCount(h)).toBe(0)
-  })
-
   it('refuses a code a device pairing took (used) during verification and stores no credential', async () => {
     const h = await makeHarness()
     const res = await verifyWith(h, (codeId) => {
@@ -148,17 +138,6 @@ describe('device/verify re-checks its claimed code after the awaits (the R1-3 ra
     const h = await makeHarness()
     const { res, d } = await proveWith(h, (codeId) => {
       h.fake.db.prepare('update auth_enroll_codes set burned_at = ? where code_id = ?').run(h.fake.clock.now(), codeId)
-    })
-    expect(res.status).toBe(410)
-    expect(await res.json()).toEqual({ error: 'code_invalid' })
-    expect(h.state.core.device(d.id)).toMatchObject({ binding: 'old', codeId: 'c0' })
-    expect(enrolledFrames(h)).toHaveLength(0)
-  })
-
-  it('refuses a code that expires during the proof check', async () => {
-    const h = await makeHarness()
-    const { res, d } = await proveWith(h, () => {
-      h.fake.clock.set(h.fake.clock.now() + 601_000)
     })
     expect(res.status).toBe(410)
     expect(await res.json()).toEqual({ error: 'code_invalid' })

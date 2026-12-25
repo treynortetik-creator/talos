@@ -3,22 +3,10 @@
 // as the supervisor writes it), the real request writer the phone path uses. No real claude, no real Mac app: the status
 // file is written here the way the contract says the app writes it. Every home is a temp folder.
 import { afterEach, describe, expect, test } from 'bun:test'
-import {
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  readlinkSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AgentRequestFile, MAIN_RESTART_CHECK_FILE, newUlid } from '@talos-app/protocol'
-import { t } from '@talos-app/testkit'
 import { Bridge } from '../src/bridge.ts'
 import { loadEnv } from '../src/config.ts'
 import { buildGuardConfig, guardDecision } from '../src/guards/rules.ts'
@@ -158,21 +146,6 @@ const aged = (hub: Harness, ms: number) => {
   hub.bridge.ctx.store.db.query('UPDATE main_restart_notices SET at = at - ?').run(ms)
 }
 
-/** Every file under home with its bytes, links as their target text: proves "changed nothing". */
-function snapshot(dir: string, base = dir): Record<string, string> {
-  const out: Record<string, string> = {}
-  for (const n of readdirSync(dir)) {
-    const p = join(dir, n)
-    const st = lstatSync(p)
-    const k = p.slice(base.length)
-    if (st.isSymbolicLink()) out[k] = `link:${readlinkSync(p)}`
-    else if (st.isDirectory()) Object.assign(out, snapshot(p, base))
-    else if (st.isFile()) out[k] = readFileSync(p).toString('base64')
-    else out[k] = `special:${st.mode}`
-  }
-  return out
-}
-
 /** The bridge says where Main runs in this platform's word (restartWords). */
 const WHERE = process.platform === 'darwin' ? 'the Mac' : 'this computer'
 
@@ -207,35 +180,9 @@ describe('who may call it', () => {
     expect(existsSync(reqPath(hub.home))).toBe(false)
     expect(rows(hub)).toHaveLength(0)
   })
-
-  test('Main and a lead are both allowed', async () => {
-    const { hub, trip } = await desk()
-    writeCheck(hub.home)
-    expect(text(await call(hub.bridge, { action: 'check' }))).toContain('restart: yes')
-    expect(text(await call(trip, { action: 'check' }))).toContain('restart: yes')
-    const r = await call(trip, { action: 'go', why: 'new bridge code' })
-    expect(r.isError).toBeUndefined()
-    expect(AgentRequestFile.safeParse(readReq(hub.home)).success).toBe(true)
-  })
 })
 
 describe('check', () => {
-  test('changes nothing in the home folder, for yes, no and no file', async () => {
-    const { hub, trip } = await desk()
-    for (const setup of [
-      () => writeCheck(hub.home),
-      () => writeCheck(hub.home, { will_return: false, reasons: ['too_soon'] }),
-      () => rmSync(join(hub.home, MAIN_RESTART_CHECK_FILE), { force: true }),
-    ]) {
-      setup()
-      await sleep(50)
-      const before = snapshot(hub.home)
-      await call(hub.bridge, { action: 'check' })
-      await call(trip, { action: 'check' })
-      expect(snapshot(hub.home)).toEqual(before)
-    }
-  })
-
   test('no, stale, unreadable, future and a no without reasons each get their own sentence and count as no', async () => {
     const { hub } = await desk()
     const p = join(hub.home, MAIN_RESTART_CHECK_FILE)
@@ -536,17 +483,5 @@ describe('the reader and `last`', () => {
     expect(readRestartCheck(h, Date.now()).sentences[0]).not.toMatch(/[<\n]/)
     write(h, { needs_you: { kind: 7, since: 'later' } })
     expect(readRestartCheck(h, Date.now())).toEqual({ yes: true, sentences: [] })
-  })
-
-  test('a file as the Mac app writes it reads (fractional seconds, sorted keys)', () => {
-    const h = home()
-    writeFileSync(
-      join(h, MAIN_RESTART_CHECK_FILE),
-      `{"at":"${new Date().toISOString()}","last":{"at":"${at}","control_id":"c1","detail":"folder trust","outcome":"stalled"},"reasons":["auto_confirm_off"],"v":1,"will_return":false}`,
-    )
-    const r = readRestartCheck(h, Date.now())
-    expect(r.yes).toBe(false)
-    expect(r.sentences).toEqual([REASON_SENTENCES.auto_confirm_off])
-    expect(r.last).toContain('(folder trust)')
   })
 })

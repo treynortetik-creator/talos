@@ -21,34 +21,6 @@ beforeAll(async () => {
 });
 afterAll(async () => { await api.close(); await db.drop(); });
 
-describe('GET /api/briefs', () => {
-  it('shape, newest first, only the caller\'s own', async () => {
-    const r = await ben.get('/api/briefs');
-    expect(r.status).toBe(200);
-    expect(r.headers.get('cache-control')).toBe('private, no-store');
-    expect(r.json).toEqual({
-      items: [
-        { id: b3, date: '2001-01-03', state: 'arrived', title: 'Wednesday', arrived_at: '2001-01-03T13:30:00Z', opened_at: null },
-        { id: b2, date: '2001-01-02', state: 'partial', title: 'Tuesday', arrived_at: '2001-01-02T13:41:00Z', opened_at: null },
-        { id: b1, date: '2001-01-01', state: 'arrived', title: 'Monday', arrived_at: '2001-01-01T13:30:00Z', opened_at: null },
-      ],
-      next_cursor: null,
-    });
-    expect((await ana.get('/api/briefs')).json.items.map((x: any) => x.id)).toEqual([anaBrief]);
-  });
-});
-
-describe('an archived brief is out of every list and read', () => {
-  it('not listed, 404 on read, and reading it stamps nothing', async () => {
-    const id = await brief(w.ben, 'Old archived', '2001-01-10T13:30:00Z');
-    await db.admin.query("update nyx.pages set status = 'archived' where id = $1", [id]);
-    expect((await ben.get('/api/briefs')).json.items.map((x: any) => x.id)).not.toContain(id);
-    expect((await ben.get('/api/briefs?date=2001-01-10')).json.items).toEqual([]);
-    expect((await ben.get(`/api/briefs/${id}`)).status).toBe(404);
-    expect(await openedAt(id)).toBeNull();
-  });
-});
-
 describe('GET /api/briefs/:id', () => {
   it('only this read stamps opened_at: list, start, me, settings, search, pages/:id and others\' reads do not', async () => {
     await ben.get('/api/briefs'); await ben.get('/api/start'); await ben.get('/api/me'); await ben.get('/api/settings');

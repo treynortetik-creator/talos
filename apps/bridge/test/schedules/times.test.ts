@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { SCHEDULES_FEATURE, SCHEDULES_FEATURE_V2, type ScheduleSnapshotT } from '@talos-app/protocol'
 import { mkFrame } from '@talos-app/testkit'
-import { longTimeouts, type Req, type SchedHarness, sleep, startSched, waitFor } from './harness.ts'
+import { longTimeouts, type Req, type SchedHarness, startSched, waitFor } from './harness.ts'
 import { fixture, ReplayBox } from './replay-box.ts'
 
 longTimeouts()
@@ -133,8 +133,6 @@ describe('meta on the card the owner approves', () => {
     expect(body).toContain('Times: 4 a day: 09:45, 12:15, 14:45, 17:15 (weekdays)')
   })
 })
-
-void sleep
 
 describe('R1-2: the agent tool can write a times job and meta', () => {
   test('a proposal with times and meta reaches Chronos as written', async () => {

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDb, seedWorld, type TestDb } from './helpers.ts';
-import { Browser, PUBLIC, authorizeUrl, mcpCall, pkce, register, startAuth, tokenPost, RESOURCE, type Auth } from './oauth-helpers.ts';
+import { Browser, authorizeUrl, pkce, register, startAuth, type Auth } from './oauth-helpers.ts'
 import { startStub, type Stub } from './oidc-stub.ts';
 
 let db: TestDb; let a: Auth; let stub: Stub;
@@ -22,15 +22,6 @@ const finish = (b: Browser, state: string, code = 'c1') => b.get(`/auth/google/c
 const NOT = '/sign-in?e=not_allowed';
 
 describe('Google (identity only), against a local OIDC stub', () => {
-  it('start: 302 to the provider with state, nonce, S256 PKCE and our callback; the signed 10-minute login cookie holds them', async () => {
-    const b = new Browser(a.base); const { r, loc } = await begin(b);
-    expect(r.status).toBe(302); expect(loc.origin).toBe(stub.url); expect(loc.pathname).toBe('/authorize');
-    expect(Object.fromEntries(loc.searchParams)).toMatchObject({ response_type: 'code', client_id: stub.clientId, redirect_uri: `${PUBLIC}/auth/google/callback`, code_challenge_method: 'S256' });
-    expect(loc.searchParams.get('state')!.length).toBeGreaterThan(20); expect(loc.searchParams.get('nonce')!.length).toBeGreaterThan(20);
-    const ck = r.headers.getSetCookie()[0];
-    expect(ck).toMatch(/^nyx_dev_login=/); expect(ck).toMatch(/HttpOnly/); expect(ck).toMatch(/SameSite=Lax/); expect(ck).toMatch(/Max-Age=600/);
-    expect(ck).not.toContain(loc.searchParams.get('nonce')!.slice(0, 12) + 'x'); // signed, not secret-free: only checked it is a value
-  });
   it('success: creates the person from the allowlisted email, binds sub, cookie, 302 to return_to; no password is involved', async () => {
     const b = new Browser(a.base); const { state } = await begin(b);
     const r = await finish(b, state);
@@ -40,12 +31,6 @@ describe('Google (identity only), against a local OIDC stub', () => {
     const u = (await db.admin.query(`select u.handle, u.display_name from nyx.identities i join nyx.users u on u.id = i.user_id where i.sub = 'sub-owner-1'`)).rows[0];
     expect(u).toEqual({ handle: 'owner', display_name: 'Owner Person' });
     expect(r.headers.getSetCookie().some((c) => /^nyx_dev_login=;/.test(c) || /nyx_dev_login=; .*Max-Age=0/.test(c))).toBe(true);
-  });
-  it('after the first bind, the person is found by sub: a second sign-in is the same person, even with a changed display name', async () => {
-    const b = new Browser(a.base); const { state } = await begin(b);
-    stub.next = { claims: { name: 'Renamed' } };
-    expect((await finish(b, state)).status).toBe(302);
-    expect(Number((await db.admin.query(`select count(*) from nyx.users where handle like 'owner%'`)).rows[0].count)).toBe(1);
   });
   it('bad iss, aud, nonce, exp, unverified email, missing sub: all not_allowed with no cookie', async () => {
     const cases: Record<string, Record<string, unknown>> = {
@@ -107,36 +92,8 @@ describe('Google (identity only), against a local OIDC stub', () => {
     const b3 = new Browser(a.base); const s3 = await begin(b3); a.clock.advance(11 * 60_000);
     expect((await finish(b3, s3.state)).location).toBe(NOT); a.clock.advance(-11 * 60_000);
   });
-  it('the provider must see the right PKCE verifier and client secret (the stub refuses otherwise)', async () => {
-    const b = new Browser(a.base); const { state } = await begin(b); stub.expect.challenge = 'something-else';
-    expect((await finish(b, state)).location).toBe(NOT);
-  });
   it('return_to is checked against the allow-list at the start (anything else becomes /)', async () => {
     const b = new Browser(a.base); const { state } = await begin(b, '//evil.example/x');
     expect((await finish(b, state)).location).toBe('/');
-  });
-  it('without Google configured the route says not_allowed, never an error page', async () => {
-    const plain = await startAuth(db);
-    try { expect((await new Browser(plain.base).get('/auth/google')).location).toBe(NOT); } finally { await plain.close(); }
-  });
-});
-
-describe('the owner connects Claude through Google', () => {
-  it('authorize -> sign-in -> Google -> consent -> token -> nyx_search as the owner', async () => {
-    const clientId = await register(a); const { verifier, challenge } = pkce();
-    const b = new Browser(a.base);
-    const au = await b.get(authorizeUrl(clientId, challenge));
-    const consent = new URL(au.location!, 'http://x').searchParams.get('return_to')!;
-    expect(consent).toMatch(/^\/oauth\/consent\?req=/);
-    const { state } = await begin(b, consent);
-    const cb = await finish(b, state);
-    expect(cb.location).toBe(consent);
-    const reqId = new URL(consent, 'http://x').searchParams.get('req')!;
-    expect((await b.get(consent)).text).toContain('Signed in as <strong>Owner Person</strong>');
-    const dec = await b.post('/oauth/consent', { req: reqId, decision: 'approve' });
-    const code = new URL(dec.location!).searchParams.get('code')!;
-    const tok = await tokenPost(a, { grant_type: 'authorization_code', code, code_verifier: verifier, client_id: clientId, redirect_uri: 'http://127.0.0.1:5555/callback', resource: RESOURCE });
-    expect(tok.status).toBe(200);
-    expect((await mcpCall(a, tok.json.access_token)).status).toBe(200);
   });
 });

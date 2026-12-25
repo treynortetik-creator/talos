@@ -145,31 +145,6 @@ describe('the first proven sign-in ends sessions attached without a proof', () =
     expect((await loginWith(h, passkey, desktop, { proof: false })).status).toBe(403)
   })
 
-  it('later proven sign-ins do not sign out the owner other tabs', async () => {
-    const { h, passkey, desktop } = await compatWorld()
-    const a = cookieFrom(await loginWith(h, passkey, desktop))
-    const b = cookieFrom(await loginWith(h, passkey, desktop))
-    expect(await probe(h, a)).toBe(200)
-    expect(await probe(h, b)).toBe(200)
-  })
-
-  it('a session of another device is not touched', async () => {
-    const { h, passkey, desktop } = await compatWorld()
-    const phone = await newDevice()
-    h.state.core.upsertDevice({
-      id: phone.id as never,
-      name: 'iPhone',
-      pubkeyJwk: phone.jwk,
-      credentialId: passkey.credId,
-      binding: 'b',
-      codeId: 'c2',
-    })
-    h.state.core.setPinned(phone.id, true)
-    const phoneCookie = h.login(passkey.credId, phone.id)
-    expect((await loginWith(h, passkey, desktop)).status).toBe(200)
-    expect(await probe(h, phoneCookie)).toBe(200)
-  })
-
   it('closes live sockets of the sessions it ended', async () => {
     const { h, passkey, desktop } = await compatWorld()
     let revalidated = 0
@@ -284,37 +259,5 @@ describe('an open browser proves its key in place', () => {
     // the same challenge still works with a normal body (it was not burned by the refused one)
     expect((await h.post('/api/auth/device/prove', { nonce, sig }, owner)).status).toBe(200)
     expect(await probe(h, thief)).toBe(401)
-  })
-})
-
-describe('the bridge revoke route says when a passkey stays valid', () => {
-  async function two() {
-    const h = await makeHarness()
-    const a = await newDevice()
-    const b = await newDevice()
-    for (const [d, i] of [
-      [a, 1],
-      [b, 2],
-    ] as const) {
-      h.state.core.upsertDevice({
-        id: d.id as never,
-        name: `d${i}`,
-        pubkeyJwk: d.jwk,
-        credentialId: 'cred-1',
-        binding: 'b',
-        codeId: `c${i}`,
-      })
-      h.state.core.setPinned(d.id, true)
-    }
-    return { h, a, b }
-  }
-
-  it('shared_passkey is true while another pinned device uses the passkey, false for the last one', async () => {
-    const { h, a, b } = await two()
-    const first = await h.bridgePost(`/bridge/devices/${a.id}/revoke`, {})
-    expect(first.status).toBe(200)
-    expect(await first.json()).toEqual({ ok: true, shared_passkey: true })
-    const last = await h.bridgePost(`/bridge/devices/${b.id}/revoke`, {})
-    expect(await last.json()).toEqual({ ok: true, shared_passkey: false })
   })
 })

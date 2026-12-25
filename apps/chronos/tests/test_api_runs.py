@@ -398,7 +398,7 @@ class Orphans(Base):
     def test_a_claim_from_instance_a_is_listed_for_instance_b_and_not_for_a(self):
         self.claim()
         out, _ = api(self.e, ["orphans", "--bridge-instance", "inst-b"], now=NOW)
-        self.assertEqual(out, {"orphans": [{"id": "morning", "ds": DS, "run_id": RID1}]})
+        self.assertEqual(out, {"orphans": [{"id": "morning", "ds": DS, "run_id": RID1, "bridge_instance": "inst-a"}]})
         self.assertEqual(api(self.e, ["orphans", "--bridge-instance", "inst-a"], now=NOW)[0], {"orphans": []})
 
     def test_finishing_an_orphan_as_session_ended_writes_failed_and_nothing_re_runs(self):

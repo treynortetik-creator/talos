@@ -2,7 +2,7 @@
 //   `jobs <base> <head>`  pure git, one throwaway repo: every path class, the unknown path, renames, deletes, odd names
 //   `plan <repo> <head>`  per job, the base is the last commit where THAT job passed (a fake `gh` answers the statuses)
 // Nothing here touches a real repository, runner, cache or simulator.
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { t as scaled } from '../packages/testkit/src/time-factor.ts'
 import { cleanEnv } from './ci-test-env'
+import { spawnAsync } from './run-async.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const affected = join(here, 'ci-affected.sh')
@@ -55,14 +56,14 @@ function work() {
     git('commit', '-q', '--allow-empty', '-m', msg)
     return git('rev-parse', 'HEAD')
   }
-  return { T, dir, git, put, commit }
+  return { T, dir, git, commit }
 }
-const jobs = (dir: string, base: string, head: string) => {
-  const r = spawnSync('bash', [affected, 'jobs', base, head], { cwd: dir, encoding: 'utf8', env: cleanEnv() })
-  return { code: r.status, out: r.stdout.trim() ? r.stdout.trim().split(/\s+/) : [], err: r.stderr }
+const jobs = async (dir: string, base: string, head: string) => {
+  const r = await spawnAsync('bash', [affected, 'jobs', base, head], { cwd: dir, encoding: 'utf8', env: cleanEnv() })
+  return { code: r.status, out: r.stdout.trim() ? r.stdout.trim().split(/\s+/) : [] }
 }
 
-describe('ci-affected.sh jobs: a path class decides the jobs', () => {
+describe.concurrent('ci-affected.sh jobs: a path class decides the jobs', () => {
   // Every file of the base commit exists, so a change is a change and a deletion is a deletion.
   const seed = {
     'apps/web/src/a.ts': 'a',
@@ -81,14 +82,14 @@ describe('ci-affected.sh jobs: a path class decides the jobs', () => {
     'tsconfig.base.json': '{}',
     'README.md': 'a',
   }
-  const change = (paths: string[]) => {
+  const change = async (paths: string[]) => {
     const w = work()
     const base = w.commit(seed, 'base')
     const head = w.commit(Object.fromEntries(paths.map((p) => [p, `changed ${p}`])), 'change')
-    return jobs(w.dir, base, head)
+    return await jobs(w.dir, base, head)
   }
 
-  it('an unknown path runs everything: a new top-level folder, a file in an unlisted package, a root file', () => {
+  it('an unknown path runs everything: a new top-level folder, a file in an unlisted package, a root file', async () => {
     for (const p of [
       'brand-new-folder/file.txt',
       'packages/integrations/src/a.ts',
@@ -98,17 +99,17 @@ describe('ci-affected.sh jobs: a path class decides the jobs', () => {
       'AGENTS.md',
       '.env.example',
     ]) {
-      expect(change([p]).out, p).toEqual(ALL)
+      expect((await change([p])).out, p).toEqual(ALL)
     }
   })
 
-  it('a base git cannot find is an error with no job list, never a skip', () => {
+  it('a base git cannot find is an error with no job list, never a skip', async () => {
     const w = work()
     w.commit(seed, 'base')
-    const r = jobs(w.dir, 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef', 'HEAD')
+    const r = await jobs(w.dir, 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef', 'HEAD')
     expect(r.code).toBe(2)
     expect(r.out).toEqual([])
-    expect(jobs(w.dir, '', 'HEAD').code).toBe(2)
+    expect((await jobs(w.dir, '', 'HEAD')).code).toBe(2)
   })
 })
 
@@ -164,8 +165,8 @@ function world() {
     w.git('remote', 'add', 'origin', origin)
     w.git('fetch', '-q', 'origin')
   }
-  const plan = (head: string, extra: Record<string, string> = {}) => {
-    const r = spawnSync('bash', [affected, 'plan', 'owner/repo', head], {
+  const plan = async (head: string, extra: Record<string, string> = {}) => {
+    const r = await spawnAsync('bash', [affected, 'plan', 'owner/repo', head], {
       cwd: w.dir,
       encoding: 'utf8',
       env: { ...env, ...extra },
@@ -174,11 +175,9 @@ function world() {
     return {
       code: r.status,
       jobs: line.trim().split(/\s+/).filter(Boolean),
-      why: rest.join('\n').trim(),
       // lines 4 on: "skip <job> <sha of the commit where that job last passed>", and "base <job> <sha>" for every job with one
       skips: rest.filter((l) => l.startsWith('skip ')).map((l) => l.slice(5)),
       bases: rest.filter((l) => l.startsWith('base ')).map((l) => l.slice(5)),
-      err: r.stderr,
     }
   }
   return { ...w, status, publish, plan, env }
@@ -191,29 +190,29 @@ const seedFiles = {
 }
 const web = (n = 1) => ({ 'apps/web/src/a.ts': `web ${n}` })
 
-describe("ci-affected.sh plan: each job is compared with the last commit where that job passed, whatever main's colour", () => {
-  it('a green parent is the base: a web-only change skips desktop and mobile', () => {
+describe.concurrent("ci-affected.sh plan: each job is compared with the last commit where that job passed, whatever main's colour", () => {
+  it('a green parent is the base: a web-only change skips desktop and mobile', async () => {
     const w = world()
     const g = w.commit(seedFiles, 'green')
     w.status(g, greenRows)
     const head = w.commit(web(), 'web')
     w.publish()
-    const r = w.plan(head)
+    const r = await w.plan(head)
     expect(r.jobs).toEqual(only())
     expect(r.skips).toEqual([`desktop ${g}`, `mobile ${g}`])
     // every job's base is listed too (report-ci/fast runs the unit tests the change since check's base can reach)
     expect(r.bases).toEqual(ALL.map((j) => `${j} ${g}`))
   })
 
-  it('a status read that fails is not "no status": nothing is skipped, even with a green commit further back', () => {
+  it('a status read that fails is not "no status": nothing is skipped, even with a green commit further back', async () => {
     const w = world()
     const g = w.commit(seedFiles, 'green')
     w.status(g, greenRows)
     const mid = w.commit({}, 'its statuses cannot be read')
     const head = w.commit(web(), 'web')
     w.publish()
-    expect(w.plan(head).jobs).toEqual(only()) // control: with mid readable (and untested) the walk reaches g
-    expect(w.plan(head, { GH_FAIL_SHA: mid }).jobs).toEqual(ALL) // the nearest commit fails; g must not be taken instead
-    expect(w.plan(head, { GH_FAIL_SHA: head }).jobs).toEqual(ALL) // the head's own statuses
+    expect((await w.plan(head)).jobs).toEqual(only()) // control: with mid readable (and untested) the walk reaches g
+    expect((await w.plan(head, { GH_FAIL_SHA: mid })).jobs).toEqual(ALL) // the nearest commit fails; g must not be taken instead
+    expect((await w.plan(head, { GH_FAIL_SHA: head })).jobs).toEqual(ALL) // the head's own statuses
   })
 })

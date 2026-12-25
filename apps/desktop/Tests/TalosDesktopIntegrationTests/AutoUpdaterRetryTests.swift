@@ -6,7 +6,7 @@ import TalosTestSupport
 @testable import TalosSupervisor
 
 /// The timer's own check gets one quiet retry when the network is down, and a wake brings the next check forward. Fakes only (the rig's feed).
-@Suite("Update: one quiet retry, and a check after waking", .serialized)
+@Suite("Update: one quiet retry, and a check after waking")
 struct AutoUpdaterRetryTests {
   typealias Rig = AutoUpdaterTests.Rig
   typealias Box = AutoUpdaterTests.Box
@@ -121,7 +121,7 @@ struct AutoUpdaterRetryTests {
   }
 
   @Test func aNetworkLostAtAnyStepTwiceIsSaid() throws {
-    for step in Step.allCases {
+    for step in [Step.manifest, .code] {  // the two that count a second failure on their own
       let r = try Rig()
       try r.publish()
       try Self.withoutTheRelease(r)

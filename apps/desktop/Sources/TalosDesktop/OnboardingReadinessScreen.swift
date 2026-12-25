@@ -47,6 +47,9 @@ struct ReadinessScreen: View {
         }
       }
       .padding(.horizontal, 64)
+      // from the top, never centred: a row that changes height must not move the heading above it
+      .padding(.top, 24)
+      .frame(maxHeight: .infinity, alignment: .top)
     } footer: {
       // Back is not offered while Talos starts: the start would be left running behind it
       if flow.start != .starting {
@@ -78,22 +81,32 @@ struct ReadinessScreen: View {
     }
   }
 
+  /// The row's name and two lines under it.
+  private static let rowHeight: CGFloat = 56
+  /// The height of the "I don't have one yet" link, kept free until there is something to put there.
+  private var underRow: some View { Color.clear.frame(height: 44).accessibilityHidden(true) }
+
   @ViewBuilder private func rowView(_ row: OnboardingFlow.ReadinessRow) -> some View {
     let (name, color) = icon(row.tone)
     VStack(alignment: .leading, spacing: 8) {
-      HStack(alignment: .firstTextBaseline, spacing: 12) {
-        if (flow.claude == .checking && !flow.readFailed) || flow.claude == .installing {
-          OBSpinner(size: 18)
-        } else {
-          Image(systemName: name).foregroundStyle(color).accessibilityHidden(true)
+      // the spinner, the mark and the button each have a fixed box, so nothing shifts when one takes another's place
+      HStack(alignment: .top, spacing: 12) {
+        Group {
+          if (flow.claude == .checking && !flow.readFailed) || flow.claude == .installing {
+            OBSpinner(size: 20)
+          } else {
+            Image(systemName: name).foregroundStyle(color).accessibilityHidden(true)
+          }
         }
+        .frame(width: 20, height: 20)
         VStack(alignment: .leading, spacing: 2) {
           Text(row.label).font(OB.body(15, .semibold))
           Text(row.detail).font(OB.body(14)).foregroundStyle(OB.muted).fixedSize(horizontal: false, vertical: true)
         }
         Spacer()
-        claudeButton
+        claudeButton.frame(height: Self.rowHeight)
       }
+      .frame(minHeight: Self.rowHeight, alignment: .top)
       signInDetail
     }
     .padding(12)
@@ -138,6 +151,7 @@ struct ReadinessScreen: View {
     if extras.installFailed, flow.claude == .install || flow.claude == .update {
       Text(OnboardingCopy.installFailed).font(OB.body(13)).foregroundStyle(OB.danger).fixedSize(horizontal: false, vertical: true)
     }
+    if [.checking, .installing, .install, .update].contains(flow.claude) { underRow }
     if flow.claude == .signIn {
       switch flow.signIn {
       case .waiting:

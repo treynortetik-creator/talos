@@ -2,13 +2,14 @@
 // hook. burn gets the personal-data check of its commits and the checks-only step, never the heavy-lock gate (gate.sh --fast).
 // gate.sh is a stand-in that writes down its arguments, and scripts/heavy-lock.sh a stand-in that leaves a mark when it runs.
 import { spawnSync } from 'node:child_process'
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { t as scaled } from '../packages/testkit/src/time-factor.ts'
 import { gateTestEnv } from './gate-test-env'
+import { spawnAsync } from './run-async.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = join(here, '..')
@@ -101,14 +102,14 @@ function setup() {
   ok(other, 'checkout', '-q', 'burn')
   /** a new commit on burn in `other`, then a push of HEAD to `ref` (and any `more` refspecs) through the hook */
   const push = (ref: string, more: string[] = []) =>
-    spawnSync('git', ['push', '-q', 'origin', `HEAD:refs/heads/${ref}`, ...more], {
+    spawnAsync('git', ['push', '-q', 'origin', `HEAD:refs/heads/${ref}`, ...more], {
       cwd: other,
       env: hook,
       encoding: 'utf8',
     })
   /** the hook alone, fed one new ref line as git would (a push of burn/x cannot reach this origin: it holds a branch named burn) */
   const feed = (ref: string) =>
-    spawnSync('bash', ['scripts/pre-push.sh', 'origin', origin], {
+    spawnAsync('bash', ['scripts/pre-push.sh', 'origin', origin], {
       cwd: other,
       env: hook,
       encoding: 'utf8',
@@ -116,52 +117,44 @@ function setup() {
     })
   /** the hook alone for burn, as a push by URL: no refs/remotes/<url>/main here, and the remote's burn is the old ref */
   const feedByUrl = (oldSha: string) =>
-    spawnSync('bash', ['scripts/pre-push.sh', origin, origin], {
+    spawnAsync('bash', ['scripts/pre-push.sh', origin, origin], {
       cwd: other,
       env: hook,
       encoding: 'utf8',
       input: `refs/heads/burn ${ok(other, 'rev-parse', 'HEAD')} refs/heads/burn ${oldSha}\n`,
     })
-  /** the hook alone for a new branch `feat` at HEAD, told that the push goes to `url` (as git passes the push url) */
-  const feedTo = (url: string) =>
-    spawnSync('bash', ['scripts/pre-push.sh', 'origin', url], {
-      cwd: other,
-      env: hook,
-      encoding: 'utf8',
-      input: `refs/heads/feat ${ok(other, 'rev-parse', 'HEAD')} refs/heads/feat ${'0'.repeat(40)}\n`,
-    })
-  return { T, other, ok, commit, push, feed, feedTo, feedByUrl, ranHeavyLock: () => existsSync(mark) }
+  return { T, other, ok, commit, push, feed, feedByUrl }
 }
 
 const mail = `mail ${['jo.smith', '@', 'gmail.com'].join('')}\n`
 
-describe('a push of refs/heads/burn', () => {
-  it('is refused for personal data in a commit it holds that main lacks', () => {
+describe.concurrent('a push of refs/heads/burn', () => {
+  it('is refused for personal data in a commit it holds that main lacks', async () => {
     const r = setup()
     r.commit(r.other, { 'docs/n.md': mail })
-    const p = r.push('burn')
+    const p = await r.push('burn')
     expect(p.status, p.stderr).not.toBe(0)
     expect(p.stderr).toContain('the personal-data check failed')
     expect(p.stderr).not.toContain('GATE-ARGS')
   })
 
-  it('is refused when the checks-only step fails', () => {
+  it('is refused when the checks-only step fails', async () => {
     const r = setup()
     r.commit(r.other, { 'apps/web/src/b3.ts': 'c\n' })
     writeFileSync(join(r.other, 'scripts/gate.sh'), '#!/bin/sh\necho "checks red" >&2\nexit 1\n')
     r.ok(r.other, 'commit', '-qam', 'red gate stub')
-    const p = r.push('burn')
+    const p = await r.push('burn')
     expect(p.status, p.stderr).not.toBe(0)
     expect(p.stderr).toContain('checks red')
   })
 })
 
-describe('only the exact ref refs/heads/burn is carved out', () => {
+describe.concurrent('only the exact ref refs/heads/burn is carved out', () => {
   for (const ref of ['burn-x', 'burn/x']) {
-    it(`${ref} takes the normal path (the fast gate)`, () => {
+    it(`${ref} takes the normal path (the fast gate)`, async () => {
       const r = setup()
       r.commit(r.other, { 'apps/web/src/b3.ts': 'c\n' })
-      const p = r.feed(ref)
+      const p = await r.feed(ref)
       expect(p.status, p.stderr).toBe(0)
       expect(p.stderr).toContain('GATE-ARGS --base')
       expect(p.stderr).toContain('--fast')
@@ -169,12 +162,12 @@ describe('only the exact ref refs/heads/burn is carved out', () => {
     })
   }
 
-  it('a push of burn beside another branch is refused, and the other branch is not pushed either', () => {
+  it('a push of burn beside another branch is refused, and the other branch is not pushed either', async () => {
     const r = setup()
     r.commit(r.other, { 'apps/web/src/b3.ts': 'c\n' })
     r.ok(r.other, 'checkout', '-q', '-b', 'feature-y')
     r.commit(r.other, { 'apps/web/src/y.ts': 'y\n' }) // another sha than burn's tip
-    const p = r.push('burn', ['feature-y:refs/heads/feature/y'])
+    const p = await r.push('burn', ['feature-y:refs/heads/feature/y'])
     expect(p.status, p.stderr).not.toBe(0)
     expect(p.stderr).toContain('push burn on its own')
     expect(p.stderr).not.toContain('GATE-ARGS')
@@ -182,13 +175,13 @@ describe('only the exact ref refs/heads/burn is carved out', () => {
   })
 })
 
-describe('a push of burn with no remote main here', () => {
-  it('scans every commit: personal data added in a middle commit and removed later is refused', () => {
+describe.concurrent('a push of burn with no remote main here', () => {
+  it('scans every commit: personal data added in a middle commit and removed later is refused', async () => {
     const r = setup()
     const old = r.ok(r.other, 'rev-parse', 'HEAD')
     r.commit(r.other, { 'docs/n.md': mail })
     r.commit(r.other, { 'docs/n.md': 'clean\n' })
-    const p = r.feedByUrl(old)
+    const p = await r.feedByUrl(old)
     expect(p.status, p.stderr).not.toBe(0)
     expect(p.stderr).toContain('the personal-data check failed')
     expect(p.stderr).not.toContain('GATE-ARGS')
@@ -197,7 +190,7 @@ describe('a push of burn with no remote main here', () => {
 
 // A plain branch cut from burn: burn holds history main lacks, so the change is measured from burn's merge-base while that base is
 // not on main (as for sdk). The stand-in gate.sh writes down --base, which is the proof of where the range starts.
-describe('a plain branch built on burn', () => {
+describe.concurrent('a plain branch built on burn', () => {
   const baseOf = (stderr: string) => /GATE-ARGS --base (\S+)/.exec(stderr)?.[1]
   /** burn gets a Swift-only commit that main lacks, pushed past the hook; returns burn's tip */
   const burnWithSwift = (r: ReturnType<typeof setup>) => {
@@ -206,7 +199,7 @@ describe('a plain branch built on burn', () => {
     return r.ok(r.other, 'rev-parse', 'HEAD')
   }
 
-  it('is measured from main when the local burn is not the remote burn', () => {
+  it('is measured from main when the local burn is not the remote burn', async () => {
     const r = setup()
     burnWithSwift(r)
     r.ok(r.other, 'checkout', '-q', '-b', 'feat')
@@ -218,29 +211,13 @@ describe('a plain branch built on burn', () => {
     r.ok(r.other, 'update-ref', 'refs/remotes/origin/burn', 'origin/burn~1')
     r.ok(r.other, 'checkout', '-q', 'feat')
     const mainTip = r.ok(r.other, 'rev-parse', 'origin/main')
-    const p = r.push('feat')
+    const p = await r.push('feat')
     expect(p.status, p.stderr).toBe(0)
     expect(p.stderr).toContain("is not the remote's burn")
     expect(baseOf(p.stderr)).toBe(mainTip)
   })
 
-  // fail closed: when burn cannot be confirmed on the remote the push reaches, the range is main's (the wider one)
-  const unconfirmed: [string, (r: ReturnType<typeof setup>) => string][] = [
-    ['the remote cannot be reached', (r) => join(r.T, 'no-such-remote.git')],
-    [
-      'the remote has no burn',
-      (r) => {
-        const bare = join(r.T, 'no-burn.git')
-        r.ok(r.T, 'init', '-q', '--bare', bare)
-        r.ok(r.other, 'push', '-q', '--no-verify', bare, 'origin/main:refs/heads/main')
-        return bare
-      },
-    ],
-  ]
-  for (const [name, url] of unconfirmed) {
-  }
-
-  it('checks burn on the push url: burn-only personal data is not skipped when the push url holds no burn', () => {
+  it('checks burn on the push url: burn-only personal data is not skipped when the push url holds no burn', async () => {
     const r = setup()
     r.commit(r.other, { 'docs/n.md': mail })
     r.ok(r.other, 'push', '-q', '--no-verify', 'origin', 'burn') // the fetch url holds this burn
@@ -250,13 +227,13 @@ describe('a plain branch built on burn', () => {
     r.ok(r.other, 'config', 'remote.origin.pushurl', pushTarget)
     r.ok(r.other, 'checkout', '-q', '-b', 'feat')
     r.commit(r.other, { 'apps/web/src/t.ts': 't\n' })
-    const p = r.push('feat')
+    const p = await r.push('feat')
     expect(p.status, p.stderr).not.toBe(0)
     expect(p.stderr).toContain('the personal-data check failed')
     expect(p.stderr).not.toContain('GATE-ARGS')
   })
 
-  it('does not read burn through an insteadOf that sends the push url to another repo', () => {
+  it('does not read burn through an insteadOf that sends the push url to another repo', async () => {
     const r = setup()
     r.commit(r.other, { 'docs/n.md': mail })
     r.ok(r.other, 'push', '-q', '--no-verify', 'origin', 'burn') // the real origin holds this burn
@@ -272,7 +249,7 @@ describe('a plain branch built on burn', () => {
     r.ok(r.other, 'config', '--add', `url.${base}.insteadOf`, `${pushDir}/`) // and a read of p/ is the real origin too
     r.ok(r.other, 'checkout', '-q', '-b', 'feat')
     r.commit(r.other, { 'apps/web/src/t.ts': 't\n' })
-    const p = r.push('feat')
+    const p = await r.push('feat')
     expect(p.status, p.stderr).not.toBe(0)
     expect(p.stderr).toContain('the personal-data check failed')
     expect(p.stderr).not.toContain('GATE-ARGS')

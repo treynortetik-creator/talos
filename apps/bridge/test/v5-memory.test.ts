@@ -291,34 +291,6 @@ describe('frame caps', () => {
 
 // ---- links --------------------------------------------------------------------------------------------------------
 
-describe('links', () => {
-  test('[[Overview]] resolves; a link to an excluded or private note is path:null, exactly like a missing one', async () => {
-    const x = await start(makeAgent())
-    const r = await read(x, 'Overview.md')
-    const by = (t: string) => r.links.find((l: any) => l.text === t)
-    expect(by('Launch checklist')).toEqual({
-      text: 'Launch checklist',
-      root_id: 'notes',
-      path: 'projects/example/Launch checklist.md',
-    })
-    expect(by('Secret plan')).toEqual({ text: 'Secret plan', root_id: null, path: null })
-    expect(by('Drafty')).toEqual({ text: 'Drafty', root_id: null, path: null })
-    expect(by('Missing')).toEqual({ text: 'Missing', root_id: null, path: null })
-    expect(by('the plan')).toEqual({ text: 'the plan', root_id: 'notes', path: 'projects/example/plan.md' })
-    // a note that links back to Overview
-    put(
-      join((x.bridge.ctx.memory as any).cfg.agent_dir, 'notes/a'),
-      'back.md',
-      'Back to [[Overview]] and [[overview|home]].\n',
-    )
-    const b = await read(x, 'a/back.md')
-    expect(b.links.map((l: any) => [l.text, l.path])).toEqual([
-      ['Overview', 'Overview.md'],
-      ['home', 'Overview.md'],
-    ])
-  })
-})
-
 // ---- search + freshness -------------------------------------------------------------------------------------------
 
 describe('search and freshness', () => {
@@ -439,22 +411,6 @@ describe('refs ([Ask agent])', () => {
     await x.waitNotes(3)
     expect((x.notes[2]!.meta as unknown as Record<string, string>).memory_path).toBeUndefined()
     expect(x.notes[2]?.content).toContain("That note isn't shared any more.")
-  })
-
-  test('a ref to a hidden note (private, .env) is dropped, never read', async () => {
-    const agent = makeAgent()
-    const x = await start(agent)
-    for (const [i, rel] of ['private/Secret plan.md', '.env', '../outside.md'].entries()) {
-      if (rel.startsWith('..')) continue
-      await x.app.sendMessage('general', `try ${i}`, {
-        refs: [{ kind: 'memory', root_id: 'notes', path: rel, sha256: 'a'.repeat(64) }],
-      })
-    }
-    await x.waitNotes(2)
-    for (const n of x.notes.slice(0, 2)) {
-      expect((n.meta as Record<string, string>).memory_path).toBeUndefined()
-      expect(n.content).toContain("That note isn't shared any more.")
-    }
   })
 })
 

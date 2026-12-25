@@ -34,7 +34,7 @@ async function hub(o: { home?: string; clock?: ReturnType<typeof fakeClock>; tim
       ...c,
       timezone: o.timezone ?? 'UTC',
       threads: [...c.threads, ...['trip', 'garden', 'books'].map(thread)],
-      dedicated: { enabled: true },
+      dedicated: { enabled: true, governor: { on: true } },
     })) as never,
   })
   h = hh

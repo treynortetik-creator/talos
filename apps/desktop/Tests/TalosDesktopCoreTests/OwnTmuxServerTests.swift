@@ -45,14 +45,6 @@ struct OwnTmuxServerTests {
     #expect(scan([.init(pid: 100, ppid: 1, uid: me, command: "vim notes/tmux -L talos")], inspect: { _ in self.look("/usr/bin/vim", "vim notes/tmux -L talos") }) == [])
   }
 
-  @Test func aRealTmuxInAFolderWithASpaceStillMatches() {
-    let exe = "/Users/alex/My Apps/Talos.app/Contents/Helpers/tmux"
-    let cmd = "\(exe) -L talos -f /x/tmux.conf new-session -d"
-    let argv = [exe, "-L", "talos", "-f", "/x/tmux.conf", "new-session", "-d"]
-    #expect(pickLook(.process(executable: exe, argv: argv), cmd) == [100])
-    #expect(scan([.init(pid: 100, ppid: 1, uid: me, command: cmd)], inspect: { _ in .process(executable: exe, argv: argv) }) == [100])
-  }
-
   /// The owner's default tmux server, started in a way that quotes the words on its command line: really tmux, same user, parent 1, but its argv
   /// does not start `-L talos`. It carries every unrelated tmux session the owner has.
   @Test func theOwnersOtherTmuxServerThatOnlyQuotesTheWordsIsNeverPicked() {
@@ -106,6 +98,7 @@ struct OwnTmuxServerTests {
     let exe = "/Users/alex/My Apps/Talos.app/Contents/Helpers/tmux"
     let argv = [exe, "-L", "talos", "-f", "/x/tmux.conf", "new-session", "-d"]
     #expect(OwnTmuxServer.pidsToSignal(holders: OwnTmuxServer.parseLsof("p100\nctmux\nu501\n"), ps: OwnTmuxServer.parsePs(ps), socket: "talos", uid: me, inspect: { _ in .process(executable: exe, argv: argv) }) == [100])
+    #expect(scan([.init(pid: 100, ppid: 1, uid: me, command: "\(exe) -L talos -f /x/tmux.conf new-session -d")], inspect: { _ in .process(executable: exe, argv: argv) }) == [100])
     #expect(pick("p100\nctmux\nu501\n", "100 1 501 /Users/alex/My Apps/tmuxer -L talos new-session\n").isEmpty)
     #expect(pick("p100\nctmux\nu501\n", "100 1 501 /Users/alex/My Apps/tmux -L talosx new-session\n").isEmpty)
   }

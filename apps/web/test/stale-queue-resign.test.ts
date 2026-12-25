@@ -2,11 +2,13 @@
 // The Mac refuses an owner signature older than 8 days. A queued message or voice note that waited that long is signed
 // again by the same device key (new frame id and time, same client message id) before it is sent, so waiting through a
 // long session expiry does not turn into a silent refusal. The fake Mac checks signature, age and repeats like the real one.
-import { type ThreadT, verifyOwnerFrame } from '@talos-app/protocol'
+import { ORIGINAL_TS_FEATURE, type ThreadT, verifyOwnerFrame } from '@talos-app/protocol'
 import { FakeBridge, FakeRelay, t, waitFor } from '@talos-app/testkit'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createSocketClient, type SocketClient } from '../src/lib/socketClient.ts'
 import { createMemoryStorage, type Storage } from '../src/lib/storage.ts'
+
+vi.setConfig({ testTimeout: t(100_000) })
 
 const DAY = 24 * 3600_000
 let relay: FakeRelay
@@ -82,8 +84,20 @@ describe('a queued message that outlived the Mac age limit', () => {
       expect(Math.abs(Date.now() - Date.parse(String(f.ts)))).toBeLessThan(DAY)
       expect(before.some((o) => o.id === f.id)).toBe(false) // a new frame id
       expect(before.some((o) => o.client_msg_id === f.client_msg_id)).toBe(true) // the same message
+      expect(f).not.toHaveProperty('original_ts') // this Mac does not list the feature: it would refuse the field
     }
     expect(sentFrames.some((f) => f.client_msg_id === sent.clientMsgId)).toBe(true)
+  })
+
+  it('tells a Mac that reads it when the words were first written', async () => {
+    skew = -10 * DAY
+    await client.sendMessage({ threadId: 'general', text: 'written on the plane' })
+    const [first] = await queuedFrames()
+    skew = 0
+    relay.bridgeFeatures = [ORIGINAL_TS_FEATURE]
+    await reopen()
+    await waitFor(() => fromApp('message').length === 1, 8000, 'sent')
+    expect(fromApp('message')[0]?.raw.original_ts).toBe(first?.ts)
   })
 
   it('a message the Mac already has is not delivered twice when it is signed again', async () => {

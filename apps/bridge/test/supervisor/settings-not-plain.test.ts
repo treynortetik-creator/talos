@@ -6,7 +6,6 @@ import { chmodSync, mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { t } from '@talos-app/testkit'
-import { foldsCase } from '../../src/supervisor/worker-policy.ts'
 
 const base = realpathSync(mkdtempSync(join(tmpdir(), 'talos-settings-')))
 afterAll(() => {
@@ -18,9 +17,6 @@ afterAll(() => {
   open(base)
   rmSync(base, { recursive: true, force: true })
 })
-// skip: the planner's own checks refuse a case-folding temp folder (a Mac's) before a start: see workers-wiring.test.ts
-const onCaseExactTmp = it.skipIf(foldsCase(base))
-
 type Out = {
   started?: true
   deny?: string[]
@@ -43,8 +39,8 @@ function run(kind: string, where: string, reader?: string): Out {
 }
 
 describe('a settings file that is a pipe or a device', () => {
-  for (const kind of ['zero', 'pipe', 'pipe-link'])
-    onCaseExactTmp(
+  for (const kind of ['zero', 'pipe'])
+    it(
       `~/.claude/settings.json (${kind}): the start is refused within a second, naming the file and the fix`,
       () => {
         const r = run(kind, '.claude/settings.json')
@@ -54,9 +50,9 @@ describe('a settings file that is a pipe or a device', () => {
         expect(r.ms).toBeLessThan(t(1000))
         expect(r.audit).toContainEqual(['worker_start_refused', { thread: 'trip', why: 'settings_not_plain' }])
       },
-      15_000,
+      t(15_000),
     )
-  onCaseExactTmp(
+  it(
     'the installed guards file: refused within a second, never started without the guards',
     () => {
       const r = run('pipe', '.talos/guards/settings.json')
@@ -64,7 +60,7 @@ describe('a settings file that is a pipe or a device', () => {
       expect(r.started).toBeUndefined()
       expect(r.ms).toBeLessThan(t(1000))
     },
-    15_000,
+    t(15_000),
   )
   it(
     'the readers answer on their own too, as if there were no file',
@@ -79,12 +75,12 @@ describe('a settings file that is a pipe or a device', () => {
 })
 
 describe('what a start did with every other file there, it still does', () => {
-  onCaseExactTmp(
+  it(
     'the agent folder’s deny rules still reach the session, from a large file as well',
     () => {
       for (const kind of ['link', 'large'])
         expect(run(kind, 'agent/.claude/settings.json').deny).toContain('Read(~/secret/**)')
     },
-    20_000,
+    t(20_000),
   )
 })

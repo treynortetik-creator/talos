@@ -97,16 +97,3 @@ struct ClaudeUpgraderTests {
     #expect(kill(pid, 0) != 0, "the grandchild is gone")
   }
 }
-
-@Suite("Claude upgrader: the binary Main launches")
-struct ClaudeUpgraderBinaryTests {
-  func exe(_ dirs: [String: String]) -> String {
-    let root = NSTemporaryDirectory() + "talos-bin-" + UUID().uuidString
-    for (d, body) in dirs {
-      try? FileManager.default.createDirectory(atPath: root + d, withIntermediateDirectories: true)
-      FileManager.default.createFile(atPath: root + d + "/claude", contents: Data(body.utf8), attributes: [.posixPermissions: 0o755])
-    }
-    return root
-  }
-
-}

@@ -50,6 +50,7 @@ async function begin(mode: 'live' | 'shadow', enabled: boolean, extra: Record<st
   const probe = printing(dir, 'probe', ok([item('a')]))
   const cfg = config([cmd('probe', probe)], { mode })
   h = await startSched({
+    real: true,
     now: T0930,
     jobs: [
       draft({

@@ -21,10 +21,10 @@ import { type BridgeContext, threadRef } from '../context.ts'
 import { changeWaitingForMain, waitingForMain } from '../main-inbound.ts'
 import { stepJobNotification } from '../notify.ts'
 import { fail as no, type ToolOut, yes } from '../schedules/service-shared.ts'
-import { mainActivity, workerActivity } from '../undo/busy.ts'
+import { mainActivity, workerActivity } from '../session-activity.ts'
 import { WorkersReader } from '../worker/files.ts'
 import { WorkerStore } from '../worker/store.ts'
-import { cutOffThreads, type JobStep, type StepJobRow, StepJobStore } from './store.ts'
+import { cutOffThreads, type JobStep, STEP_JOBS_OFF_KEY, type StepJobRow, StepJobStore } from './store.ts'
 
 /** After a start, answers and messages that waited come first: a job is looked at only this long after it. */
 export const PICK_UP_AFTER_MS = 60_000
@@ -32,6 +32,8 @@ export const PICK_UP_AFTER_MS = 60_000
 export const PICK_UPS_MAX = 3
 const ID_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789'
 
+const UNAVAILABLE =
+  "Jobs with several steps aren't available on this computer right now. Keep your own place in this job, and use `card` as always."
 const doneOf = (j: { steps: JobStep[] }) => j.steps.filter((s) => s.result !== undefined).length
 
 /** One visible line (hidden characters written out), or what is wrong with it. */
@@ -60,7 +62,9 @@ function listText(j: StepJobRow): string {
 }
 
 export class StepJobs {
-  readonly store: StepJobStore
+  readonly store!: StepJobStore
+  /** Its table is broken: the bridge runs without jobs, and nothing in the table is touched. */
+  private readonly off: boolean = false
   private readonly startedAt: number
   /** Jobs settled for this start of the bridge: picked up, or seen moving on their own. */
   private readonly settled = new Set<string>()
@@ -70,13 +74,22 @@ export class StepJobs {
   private routes: WorkerStore | undefined
 
   constructor(private readonly ctx: BridgeContext) {
-    this.store = new StepJobStore(ctx.store.db, ctx.log)
     this.startedAt = ctx.clock.now()
-    this.store.markCut(this.startedAt)
+    try {
+      this.store = new StepJobStore(ctx.store.db, ctx.log)
+      this.store.markCut(this.startedAt)
+    } catch (e) {
+      this.off = true
+      ctx.log.warn('jobs with steps are off', { reason: (e as Error).message })
+    }
+    // for every process that asks `stepCutOff`
+    if (ctx.mode === 'live' && (this.off || ctx.store.kvGet(STEP_JOBS_OFF_KEY)))
+      ctx.store.kvSet(STEP_JOBS_OFF_KEY, this.off ? '1' : '')
   }
 
   /** The agent's tool, for `thread` (a thread session's is the one the hub proved). */
   run(thread: string, args: Record<string, unknown>): ToolOut {
+    if (this.off) return no(UNAVAILABLE)
     const { start, done, end } = args
     if ([start, done, end].filter((x) => x !== undefined && x !== false).length > 1)
       return no('Give only one of `start`, `done` and `end`. Nothing was changed.')
@@ -141,6 +154,7 @@ export class StepJobs {
 
   /** The owner's Stop in the app: the job ends for good; what is finished stays finished. */
   stop(id: string, thread: string): ToolOut {
+    if (this.off) return no(UNAVAILABLE)
     const job = this.store.get(id)
     if (!job || job.thread_id !== thread) return no('That job is not in this thread any more.')
     if (job.state !== 'open') return yes(`"${job.name}" had already ended.`)
@@ -155,6 +169,7 @@ export class StepJobs {
    * Mac was asleep) says nothing about a job started since; a minute is left for two clocks that differ.
    */
   hold(thread: string | null, pressed: number) {
+    if (this.off) return
     for (const job of this.store.allOpen()) {
       if (job.started_at > pressed + 60_000) continue
       const own = threadSessionMode(this.ctx.config.config, job.thread_id) === 'dedicated'
@@ -191,6 +206,7 @@ export class StepJobs {
 
   /** The open jobs, for `workers.status`. */
   forApp(): StepJobT[] {
+    if (this.off) return []
     return this.store
       .allOpen()
       .slice(0, STEP_JOBS_STATUS_MAX)
@@ -210,7 +226,8 @@ export class StepJobs {
    */
   async tick(): Promise<void> {
     const now = this.ctx.clock.now()
-    if (this.sending || this.ctx.closing || this.ctx.superseded || now - this.startedAt < PICK_UP_AFTER_MS) return
+    if (this.off || this.sending || this.ctx.closing || this.ctx.superseded || now - this.startedAt < PICK_UP_AFTER_MS)
+      return
     this.sending = true
     try {
       for (const job of this.store.allOpen()) {
@@ -267,18 +284,26 @@ export class StepJobs {
 /** Why a card came although the kind is always allowed, on the card itself. */
 export const ASKED_AGAIN = 'Asked again because Talos restarted in the middle of this.'
 
+/** The same, where jobs are off and nothing can be told. */
+export const ASKED_UNSURE = "Asked although always allowed: Talos can't check what a restart may have cut off."
+
 /**
  * A send in a step that a restart cut off may have gone out already. Until the agent has finished that step (7 days at most, and not in an
  * archived thread), "Always allow" does not count in the job's own thread: the owner gets a real card. `thread`: where the send belongs;
- * undefined when Main's call does not say, and then any job of Main's counts.
+ * undefined when Main's call does not say, and then any job of Main's counts. Returns the words for the card, or undefined.
  */
 export function stepCutOff(
   ctx: Pick<BridgeContext, 'store' | 'config' | 'clock'>,
   thread: string | undefined,
-): boolean {
-  const cut = cutOffThreads(ctx.store.db, ctx.clock.now()).filter((id) => ctx.config.thread(id)?.archived === false)
-  if (thread !== undefined) return cut.includes(thread)
-  return cut.some((id) => threadSessionMode(ctx.config.config, id) !== 'dedicated')
+): string | undefined {
+  const all = cutOffThreads(ctx.store.db, ctx.clock.now())
+  if (!all) return ASKED_UNSURE
+  const cut = all.filter((id) => ctx.config.thread(id)?.archived === false)
+  const hit =
+    thread !== undefined
+      ? cut.includes(thread)
+      : cut.some((id) => threadSessionMode(ctx.config.config, id) !== 'dedicated')
+  return hit ? ASKED_AGAIN : undefined
 }
 
 const made = new WeakMap<BridgeContext, StepJobs>()

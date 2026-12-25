@@ -65,8 +65,6 @@ struct TmuxHealthTests {
     #expect(Date().timeIntervalSince(t0) < 8, "the ask gives up on its own")
   }
 
-  // MARK: the answer is remembered per app version
-
   // MARK: the fall back to the SDK
 
   @Test func aBrokenTmuxMovesMainToTheSdkAndSaysSoOnce() throws {
@@ -74,7 +72,7 @@ struct TmuxHealthTests {
     try s.stub("kill -SEGV $$")
     try s.writeConfig(#"{"agent_dir": "/home/alex/agent", "auto_update": true}"#)
     let line = TmuxFallback.apply(s.check(), configPath: s.config)
-    #expect(line == "Talos switched how your agent runs; nothing for you to do")
+    #expect(line == TmuxFallback.line)
     let o = try s.configKeys()
     #expect(o["sdk_default"] as? Bool == true)
     #expect(o["agent_dir"] as? String == "/home/alex/agent" && o["auto_update"] as? Bool == true, "the other keys stay")
@@ -154,5 +152,4 @@ struct TmuxHealthTests {
     #expect(!TmuxServerCheck.runs(socket: "talos", ps: { RunResult(status: 0, stdout: Data("/bin/zsh\n".utf8), stderr: Data(), timedOut: false) }))
     #expect(TmuxServerCheck.runs(socket: "talos", ps: { RunResult(status: 1, stdout: Data(), stderr: Data(), timedOut: false) }), "cannot tell: never gone")
   }
-
 }

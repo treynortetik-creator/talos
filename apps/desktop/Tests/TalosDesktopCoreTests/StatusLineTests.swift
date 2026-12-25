@@ -42,8 +42,6 @@ struct StatusLineTests {
     for row in Self.rows {
       let s = StatusMenuModel.status(Self.facts(row.edit))
       #expect(s.line == row.line && s.fix == row.fix, "\(row.line): got \(s.line)")
-      #expect(s.line.count <= 45, "\(s.line)")
-      #expect(MacWords.forbiddenWords(in: s.line).isEmpty, "\(s.line)")
     }
   }
 
@@ -127,12 +125,7 @@ struct StatusLineTests {
     #expect(!checks.unreachable)
   }
 
-  @Test func theMenuHasTheEntryThePageNamesInTheSameWords() throws {
-    let page = try String(contentsOf: ShellPaneReachTests.repo.appending(path: "apps/web/src/lib/hostWords.ts"), encoding: .utf8)
-    // the sentence: the first quoted text after the constant's name
-    let name = try #require(page.range(of: "export const MAC_APP_CONNECT ="))
-    let sentence = try #require(page[name.upperBound...].split(separator: "'", omittingEmptySubsequences: false).dropFirst().first)
-    #expect(sentence.contains(MacWords.connectThisMac) && sentence.contains(OnboardingCopy.menuSetUp))
+  @Test func connectIsOfferedOnceAndNotBeforeSetup() {
     #expect(StatusMenuModel.showsConnect(setupNeeded: false, notConnected: true, fix: .signIn), "another button above does not hide it")
     #expect(!StatusMenuModel.showsConnect(setupNeeded: false, notConnected: true, fix: .connectMac), "never twice")
     #expect(!StatusMenuModel.showsConnect(setupNeeded: true, notConnected: true, fix: .setUp), "before setup: Set up Talos…")

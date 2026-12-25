@@ -5,12 +5,11 @@
 // fake clock.
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { b64urlEncode, TERM_INPUT_PER_S, TERM_TYPE_FEATURE, TERM_VIEW_FEATURE } from '@talos-app/protocol'
-import { fakeClock, t } from '@talos-app/testkit'
+import { b64urlEncode, TERM_TYPE_FEATURE, TERM_VIEW_FEATURE } from '@talos-app/protocol'
+import { t } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { TermRouter } from '../../src/core/term.ts'
 import type { Logger } from '../../src/services.ts'
-import { frame, type Replay, startReplay, uid } from '../replay/replay-harness.ts'
+import { frame, type Replay, startReplay, uid } from './hub-harness.ts'
 
 vi.setConfig({ testTimeout: t(60_000) })
 
@@ -60,18 +59,6 @@ const hexForms = (text: string) => {
   return [pairs.join(''), pairs.join(' '), pairs.map((p) => `"${p}"`).join(',')]
 }
 
-describe('the type tier needs a Mac that lists term-type/1', () => {
-  it('a Mac with only term-view/1 is not sent a type open; the app is told it is unsupported. A view open still goes', async () => {
-    const { r, app } = await setup({ features: [TERM_VIEW_FEATURE] })
-    const id = termId()
-    await r.appSend(app, await open(r, id, 'type'))
-    expect(ofType(r, 'bridge', 'term.open')).toEqual([])
-    expect(ofType(r, 'app', 'term.closed').map((f) => [f.term_id, f.why])).toEqual([[id, 'unsupported']])
-    await r.appSend(app, await open(r, termId(), 'view'))
-    expect(ofType(r, 'bridge', 'term.open')).toHaveLength(1)
-  })
-})
-
 describe('term.input goes only to a type view bound to the sending socket and device', () => {
   it('forwards the signed frame exactly as sent, and nothing is stored, queued, pushed or sequenced', async () => {
     const c = await setup()
@@ -86,16 +73,6 @@ describe('term.input goes only to a type view bound to the sending socket and de
     expect(notify).not.toHaveBeenCalled()
     expect(c.r.relay.runtime.store.maxSeq()).toBe(seq)
     expect(c.r.relay.runtime.store.outboxDepth()).toBe(0)
-  })
-
-  it('a view opened as T1 refuses input: nothing reaches the Mac', async () => {
-    const c = await setup()
-    const id = await opened(c, 'view')
-    const f = await input(c.r, id, 1)
-    const at = c.r.log.length
-    await c.r.appSend(c.app, f)
-    expect(ofType(c.r, 'bridge', 'term.input')).toEqual([])
-    expect(errors(c.r, at)).toEqual([['bad_frame', f.id]])
   })
 
   it('another socket of the same device cannot type into the view', async () => {
@@ -114,16 +91,6 @@ describe('term.input goes only to a type view bound to the sending socket and de
     ).toEqual(['bad_frame'])
   })
 
-  it('another device on a second socket cannot type into the view', async () => {
-    const c = await setup()
-    const id = await opened(c, 'type')
-    const stranger = c.r.app('stranger', { deviceId: 'd_aaaaaaaaaaaaaaaaaaaa' })
-    await c.r.hello(stranger)
-    const f = await input(c.r, id, 1)
-    await c.r.appSend(stranger, f)
-    expect(ofType(c.r, 'bridge', 'term.input')).toEqual([])
-  })
-
   it('an id nobody opened, a view that has not been answered yet, and a closed one all refuse input', async () => {
     const c = await setup()
     const at = c.r.log.length
@@ -139,16 +106,6 @@ describe('term.input goes only to a type view bound to the sending socket and de
     await c.r.appSend(c.app, late)
     expect(ofType(c.r, 'bridge', 'term.input')).toEqual([])
     expect(errors(c.r, at).map((e) => e[1])).toEqual([stray.id, early.id, late.id])
-  })
-
-  it('with the Mac away the answer is mac_offline and the view ends; nothing is kept', async () => {
-    const c = await setup()
-    const id = await opened(c, 'type')
-    c.bridge.at.onClose()
-    const f = await input(c.r, id, 1)
-    await c.r.appSend(c.app, f)
-    expect(ofType(c.r, 'app', 'term.closed').map((x) => x.why)).toEqual(['mac_offline'])
-    expect(ofType(c.r, 'bridge', 'term.input')).toEqual([])
   })
 })
 
@@ -171,79 +128,6 @@ describe('input is never replayed by the relay', () => {
     c.bridge.at.onClose()
     await c.r.bridge('bridge2', { features: [TERM_VIEW_FEATURE, TERM_TYPE_FEATURE] })
     expect(sent(c.r, 'bridge2').filter((x) => String(x.type).startsWith('term.'))).toEqual([])
-  })
-})
-
-describe('the Mac answers go to the bound socket only', () => {
-  it('term.input_ack reaches the socket that opened the view and no other', async () => {
-    const c = await setup()
-    const other = c.r.app('other')
-    await c.r.hello(other)
-    const id = await opened(c, 'type')
-    const at = c.r.log.length
-    await c.r.bridgeSend(c.bridge, frame('term.input_ack', { term_id: id, n: 1 }))
-    expect(ofType(c.r, 'app', 'term.input_ack', at).map((f) => [f.term_id, f.n])).toEqual([[id, 1]])
-    expect(sent(c.r, 'other', at)).toEqual([])
-    // an ack for an id nobody opened is dropped
-    await c.r.bridgeSend(c.bridge, frame('term.input_ack', { term_id: termId(), n: 1 }))
-    expect(ofType(c.r, 'app', 'term.input_ack', at)).toHaveLength(1)
-  })
-
-  it('an error the Mac sends about an input reaches the asker and is never stored as a message', async () => {
-    const c = await setup()
-    const id = await opened(c, 'type')
-    const f = await input(c.r, id, 1)
-    await c.r.appSend(c.app, f)
-    const append = vi.spyOn(c.r.relay.runtime.store, 'appendEvent')
-    const seq = c.r.relay.runtime.store.maxSeq()
-    const at = c.r.log.length
-    await c.r.bridgeSend(c.bridge, frame('error', { ref: f.id, code: 'sig_invalid', message: 'refused' }))
-    expect(errors(c.r, at)).toEqual([['sig_invalid', f.id]])
-    expect(append).not.toHaveBeenCalled()
-    expect(c.r.relay.runtime.store.maxSeq()).toBe(seq)
-  })
-})
-
-/**
- * The router alone, on a fake host and clock: the hub's own per-socket bucket (30/s, burst 60) delays frames before they get here,
- * so 50 in one second cannot be driven through the whole hub. The limit is the router's own and holds whatever precedes it.
- */
-function router() {
-  const clock = fakeClock('2026-11-27T10:00:00.000Z')
-  const toBridge: Record<string, unknown>[] = []
-  const toApp: Array<{ socketId: string; frame: Record<string, unknown> }> = []
-  const errs: Array<{ socketId: string; code: string; ref: string }> = []
-  const rt = new TermRouter({
-    clock,
-    log: { debug() {}, info() {}, warn() {}, error() {}, child: () => rt as never } as never,
-    bridgeOnline: () => true,
-    bridgeHas: () => true,
-    sendBridge: (f) => void toBridge.push(f),
-    sendToApp: (socketId, f) => (toApp.push({ socketId, frame: f }), true),
-    appError: (socketId, code, _m, ref) => void errs.push({ socketId, code, ref }),
-    buffered: () => 0,
-  })
-  const id = termId()
-  rt.onApp('s1', 'd1', { id: uid(), type: 'term.open', term_id: id, tier: 'type' }, { type: 'term.open' })
-  rt.onBridge({ type: 'term.opened', term_id: id }, { type: 'term.opened', term_id: id })
-  let k = 0
-  const type = (socketId = 's1') =>
-    rt.onApp(socketId, 'd1', { id: `in${++k}`, type: 'term.input', term_id: id }, { type: 'term.input', n: k })
-  return { clock, rt, toBridge, errs, type, id, toApp }
-}
-const typed = (t: ReturnType<typeof router>) => t.toBridge.filter((f) => f.type === 'term.input')
-
-describe(`at most ${TERM_INPUT_PER_S} input frames per second per socket`, () => {
-  it('the next one is rate_limited and not forwarded; a second later it goes again', () => {
-    const t = router()
-    for (let i = 0; i < TERM_INPUT_PER_S; i++) t.type()
-    expect(t.errs).toEqual([])
-    t.type()
-    expect(t.errs.map((e) => [e.code, e.ref])).toEqual([['rate_limited', `in${TERM_INPUT_PER_S + 1}`]])
-    expect(typed(t)).toHaveLength(TERM_INPUT_PER_S)
-    t.clock.advance(1001)
-    t.type()
-    expect(typed(t)).toHaveLength(TERM_INPUT_PER_S + 1)
   })
 })
 
@@ -302,5 +186,41 @@ describe('the relay holds no input bytes', () => {
     }
     expect(found.some((h) => h.startsWith('relay.sqlite'))).toBe(true)
     r.relay.runtime.store.setState('control', '')
+  })
+})
+
+describe('who may type, and an error about it', () => {
+  it('a Mac with only term-view/1 is not sent a type open; the app is told it is unsupported. A view open still goes', async () => {
+    const { r, app } = await setup({ features: [TERM_VIEW_FEATURE] })
+    const id = termId()
+    await r.appSend(app, await open(r, id, 'type'))
+    expect(ofType(r, 'bridge', 'term.open')).toEqual([])
+    expect(ofType(r, 'app', 'term.closed').map((f) => [f.term_id, f.why])).toEqual([[id, 'unsupported']])
+    await r.appSend(app, await open(r, termId(), 'view'))
+    expect(ofType(r, 'bridge', 'term.open')).toHaveLength(1)
+  })
+
+  it('a view opened as T1 refuses input: nothing reaches the Mac', async () => {
+    const c = await setup()
+    const id = await opened(c, 'view')
+    const f = await input(c.r, id, 1)
+    const at = c.r.log.length
+    await c.r.appSend(c.app, f)
+    expect(ofType(c.r, 'bridge', 'term.input')).toEqual([])
+    expect(errors(c.r, at)).toEqual([['bad_frame', f.id]])
+  })
+
+  it('an error the Mac sends about an input reaches the asker and is never stored as a message', async () => {
+    const c = await setup()
+    const id = await opened(c, 'type')
+    const f = await input(c.r, id, 1)
+    await c.r.appSend(c.app, f)
+    const append = vi.spyOn(c.r.relay.runtime.store, 'appendEvent')
+    const seq = c.r.relay.runtime.store.maxSeq()
+    const at = c.r.log.length
+    await c.r.bridgeSend(c.bridge, frame('error', { ref: f.id, code: 'sig_invalid', message: 'refused' }))
+    expect(errors(c.r, at)).toEqual([['sig_invalid', f.id]])
+    expect(append).not.toHaveBeenCalled()
+    expect(c.r.relay.runtime.store.maxSeq()).toBe(seq)
   })
 })

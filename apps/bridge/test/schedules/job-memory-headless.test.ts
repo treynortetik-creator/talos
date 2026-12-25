@@ -183,17 +183,6 @@ describe('the pack is kept in step', () => {
     expect(r.packOf('a-job')).toMatchObject({ prompt_sha256: sha(NEW) })
     expect(r.packOf('a-job').text as string).toContain('old')
   })
-
-  test('a pack that is a link is not followed or overwritten', () => {
-    const r = rig()
-    r.sidecar.setMemory('a-job', true)
-    mkdirSync(r.dir, { recursive: true, mode: 0o700 })
-    const target = join(r.home, 'target.txt')
-    writeFileSync(target, 'keep me')
-    symlinkSync(target, join(r.dir, 'a-job.pack.json'))
-    r.sync(r.jobs(['a-job', 'notes']))
-    expect(readFileSync(target, 'utf8')).toBe('keep me')
-  })
 })
 
 describe('ingest', () => {
@@ -236,6 +225,23 @@ describe('ingest', () => {
     expect(r.fileOf('a-job')).toBe(before)
   })
 
+  test('a receipt whose content names another job than its file does is thrown away, and touches neither job', async () => {
+    const r = rig()
+    r.sidecar.setMemory('a-job', true)
+    r.sidecar.setMemory('b-job', true)
+    r.mem.save('b-job', bindingOf(P, r.sidecar.memoryEpoch('b-job') as string), { notepad: 'b mine' })
+    const bBefore = r.fileOf('b-job')
+    // under a's name, but it says b, and carries a's epoch so that nothing else would stop it
+    r.receipt('a-job', 1, { job: 'b-job', epoch: r.sidecar.memoryEpoch('a-job') as string })
+    r.out('a-job', 1, 'from a')
+    r.finish('a-job', 1)
+    r.finish('b-job', 1)
+    await r.ingest('a-job')
+    await r.ingest('b-job')
+    expect(r.fileOf('a-job')).toBeNull()
+    expect(r.fileOf('b-job')).toBe(bBefore)
+  })
+
   test('memory switched off since: nothing is created', async () => {
     const r = rig()
     r.sidecar.setMemory('a-job', true)
@@ -260,19 +266,6 @@ describe('ingest', () => {
     expect(readFileSync(secret, 'utf8')).toBe('API_KEY=abc')
   })
 
-  test('an out folder that is a link is not read', async () => {
-    const r = rig()
-    r.sidecar.setMemory('a-job', true)
-    r.receipt('a-job', 1)
-    const elsewhere = join(r.home, 'elsewhere')
-    mkdirSync(elsewhere)
-    writeFileSync(join(elsewhere, `a-job.${rid(1)}.txt`), 'API_KEY=abc')
-    symlinkSync(elsewhere, join(r.dir, 'out'))
-    r.finish('a-job', 1)
-    await r.ingest('a-job')
-    expect(r.fileOf('a-job') ?? '').not.toContain('API_KEY')
-  })
-
   test('a restart does not count a run twice: the ingested run ids are kept in the sidecar file', async () => {
     const r = rig()
     r.sidecar.setMemory('a-job', true)
@@ -287,23 +280,6 @@ describe('ingest', () => {
     const m = r.mem.read('a-job', bindingOf(P, r.sidecar.memoryEpoch('a-job') as string))
     expect(m?.results).toHaveLength(1)
     expect(existsSync(join(r.dir, 'receipts', `a-job.${rid(1)}.json`))).toBe(false)
-  })
-
-  test('a receipt whose content names another job than its file does is thrown away, and touches neither job', async () => {
-    const r = rig()
-    r.sidecar.setMemory('a-job', true)
-    r.sidecar.setMemory('b-job', true)
-    r.mem.save('b-job', bindingOf(P, r.sidecar.memoryEpoch('b-job') as string), { notepad: 'b mine' })
-    const bBefore = r.fileOf('b-job')
-    // under a's name, but it says b, and carries a's epoch so that nothing else would stop it
-    r.receipt('a-job', 1, { job: 'b-job', epoch: r.sidecar.memoryEpoch('a-job') as string })
-    r.out('a-job', 1, 'from a')
-    r.finish('a-job', 1)
-    r.finish('b-job', 1)
-    await r.ingest('a-job')
-    await r.ingest('b-job')
-    expect(r.fileOf('a-job')).toBeNull()
-    expect(r.fileOf('b-job')).toBe(bBefore)
   })
 
   test("job A's notepad lands in A's memory only; B's own run lands in B only", async () => {

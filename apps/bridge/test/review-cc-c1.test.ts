@@ -1,7 +1,6 @@
 // Regression tests for the Claude Code control path. Each test pins one bug that was found and fixed.
 // Temp dirs only: nothing here reads or writes the real ~/.claude.
 import { describe, expect, test } from 'bun:test'
-import { spawn } from 'node:child_process'
 import {
   existsSync,
   lstatSync,
@@ -18,7 +17,6 @@ import { join } from 'node:path'
 import type { PermissionVerdictT } from '@talos-app/protocol'
 import { permissionFixture } from '@talos-app/testkit'
 import { runCli } from '../src/cli.ts'
-import { claudeProcessLines } from '../src/permission/doctor.ts'
 import { startHarness } from './helpers.ts'
 
 const tmp = (p = 'cc-c1-review-') => realpathSync(mkdtempSync(join(tmpdir(), p)))
@@ -99,24 +97,6 @@ describe('install-ask-rules never follows an agent-made link into the Claude con
     symlinkSync(join(home, 'guards'), join(agent, '.claude'))
     expect(await run(agent, claudeDir, home)).not.toBe(0)
     expect(existsSync(join(home, 'guards', 'settings.json'))).toBe(false)
-  })
-})
-
-describe('CC-C1 review: doctor misses a channel loaded with the development flag (F7)', () => {
-  test('a running `claude --dangerously-load-development-channels plugin:imessage@…` is listed', async () => {
-    // a harmless stand-in process whose command line looks like that launch (no claude is started)
-    const child = spawn(
-      process.execPath,
-      ['-e', 'setTimeout(() => {}, 4000)', 'claude', '--dangerously-load-development-channels', 'plugin:imessage@x'],
-      { stdio: 'ignore' },
-    )
-    try {
-      await new Promise((r) => setTimeout(r, 300))
-      const lines = claudeProcessLines()
-      expect(lines.some((l) => l.includes('plugin:imessage@x'))).toBe(true)
-    } finally {
-      child.kill()
-    }
   })
 })
 

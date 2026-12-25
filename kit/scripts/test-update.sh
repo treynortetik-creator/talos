@@ -21,6 +21,9 @@
 # 13  the installed Chronos is refreshed when its copy differs from the checkout (not when current, uninstalled, mid-run or foreign; options kept; a failed refresh keeps the update)
 #     (test-update-undo.sh: what a failed update puts back in the agent folder)
 # 14  several agent folders on one kit; a stop by signal while one is brought along: its undo always runs to the end
+#
+# The sections share nothing but the keys, the first kit and the test release, so they run side by side (PARTS below), each as this same
+# file with `--part NAME FOLDER`, in a home of its own. TALOS_TEST_JOBS caps how many at once (a third of the cores, 2 to 6).
 unset PYTHONDONTWRITEBYTECODE      # run the way an owner's machine does: a stray .pyc in a staged release would change its content hash
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -29,17 +32,16 @@ KIT="${TALOS_TEST_KIT:-$(cd "$HERE/.." && pwd)}"
 FX="$HERE/fixtures"
 D="20261105"      # the day part of the test migrations' ids (<day><4 digits>); written in two pieces so no long bare number sits in this file
 PASS=0; FAIL=0
-T_LAP=$SECONDS
-lap(){ printf '  .. %s: %s s\n' "$1" "$((SECONDS - T_LAP))"; T_LAP=$SECONDS; }
 ok(){ PASS=$((PASS+1)); printf '  ok   %s\n' "$1"; }
 no(){ FAIL=$((FAIL+1)); printf '  FAIL %s\n' "$1"; [ -n "${2:-}" ] && printf '       %s\n' "$(<<<"$2" head -12 | cut -c1-240)"; }
-SB="$(mktemp -d)" || exit 2
+PART=""; SHARED=""
+if [ "${1:-}" = --part ]; then PART="$2"; SHARED="$3"; SB="$SHARED/$PART"; mkdir "$SB" || exit 2; else SB="$(mktemp -d)" || exit 2; fi
 SB="$(cd "$SB" && pwd -P)" || exit 2
 case "$SB" in /*/*) ;; *) echo "suspicious temp dir '$SB'" >&2; exit 2 ;; esac
 BG_PIDS=""
-trap 'for p in $BG_PIDS; do kill "$p" 2>/dev/null; done; chmod -R u+w "$SB" 2>/dev/null; rm -rf "$SB"' EXIT
+trap 'exit 143' INT TERM
+trap 'for p in $BG_PIDS $(jobs -p); do kill "$p" 2>/dev/null; done; chmod -R u+w "$SB" 2>/dev/null; rm -rf "$SB"' EXIT
 command -v ssh-keygen >/dev/null 2>&1 || { echo "  skip test-update.sh: ssh-keygen is not installed (macOS and OpenSSH ship it)"; exit 0; }
-REALHOME="$HOME"
 export HOME="$SB/h"; mkdir -p "$HOME"
 talos_test_sandbox "$SB"
 unset CLAUDE_PROJECT_DIR CLAUDE_PLUGIN_ROOT CHRONOS_RUN TALOS_UNATTENDED TALOS_APP_HOME TALOS_KIT_HOME XDG_STATE_HOME XDG_DATA_HOME CLAUDECODE
@@ -47,12 +49,8 @@ export XDG_CONFIG_HOME="$HOME/.config" TALOS_VENDOR_DIR="$HOME/.local/share/talo
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
 export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=gc.auto GIT_CONFIG_VALUE_1=0   # see the check below
 export TALOS_TEST_LOG="$SB/test.log" TALOS_TEST_HOLD="$SB/hold"
-# A commit or fetch starts git's auto maintenance detached (git 2.54 repacks a tiny repo when objects/17 holds two loose objects), and
-# a local clone that lists the source's objects while that repack runs dies on a vanished tmp_pack (CI at 7265569). No repo here may do it.
-( mkdir -p "$SB/git-quiet" && cd "$SB/git-quiet" && git init -q . && echo q > q.txt && git add -A && GIT_TRACE2_EVENT="$SB/git-quiet.trace" git commit -q -m q )
-grep -qE '"argv":\["[^"]*git","commit"' "$SB/git-quiet.trace" 2>/dev/null && ! grep -qE '"argv":\[[^]]*"(maintenance|gc)"' "$SB/git-quiet.trace" && ok "a commit in a fixture repo starts no background maintenance (a repack would race the local clones)" \
-  || no "a fixture commit started git's background maintenance (or left no trace of the commit to check)" "$(grep -oE '"argv":\[[^]]*\]' "$SB/git-quiet.trace")"
-A="$HOME/agent"; V="$TALOS_VENDOR_DIR/kit"; SRC="$SB/src"
+A="$HOME/agent"; V="$TALOS_VENDOR_DIR/kit"
+K="${SHARED:-$SB}/keys"; KIT1="${SHARED:-$SB}/kit1"; SRC="${SHARED:-$SB}/src"      # what every part starts from: made once, only read after that
 V1="$(tr -d ' \t\r\n' < "$KIT/VERSION")"; V2="1.3.0-test"
 BIN(){ echo "$V/current/talos-kit/bin/talos-update"; }
 
@@ -81,12 +79,9 @@ cur(){ readlink "$V/current"; }
 runtty(){ python3 "$FX/tty-run.py" --timeout "${TALOS_TEST_TTY_TIMEOUT:-300}" "$@"; }
 upd(){ runtty -- "$(BIN)" update --agent "$A" --source "$SRC" "$@"; }
 alive(){ kill -0 "$1" 2>/dev/null; }
-fast_ps(){ ps -p "$1" -o pid= 2>/dev/null | tr -d ' '; }
+mv_of(){ sed -n 's/^version=//p' "$1/.talos-version"; }
 
 # ----------------------------------------------------------------------------------------------- fixtures
-python3 "$FX/update-fixture.py" keys "$SB/keys" || { echo "cannot make keys"; exit 2; }
-K="$SB/keys"
-python3 "$FX/update-fixture.py" make-kit "$KIT" "$SB/kit1" --version "$V1" --allowed "$K/allowed1" || exit 2
 publish(){ # publish VERSION KEYNAME OUTDIR [make-kit options...]: a signed bundle of a kit built from the real one
   local v="$1" key="$2" out="$3"; shift 3
   python3 "$FX/update-fixture.py" make-kit "$KIT" "$SB/kit-$v" --version "$v" --allowed "$K/allowed1" "$@" || return 1
@@ -94,13 +89,42 @@ publish(){ # publish VERSION KEYNAME OUTDIR [make-kit options...]: a signed bund
   python3 "$SB/kit-$v/scripts/plugin-release.py" build --source "$SB/kit-$v" --vendor "$SB/pub-$v" >/dev/null || return 1
   python3 "$SB/kit-$v/scripts/plugin-release.py" pack --vendor "$SB/pub-$v" --version "$v" --key "$K/$key" --out "$out" >/dev/null
 }
-M1="${D}0001:first:hold"; M2="${D}0002:second:plain"
-publish "$V2" key1 "$SRC" --migration "$M1" --migration "$M2" --hook "UserPromptSubmit||new-guard.py" --rewrite session-start.py --drop claim-gate.py \
-  --notes "Test release notes line one." --min-relay newrelay || { echo "cannot publish the test release"; exit 2; }
+M1="${D}0001:first:hold"; M2="${D}0002:second:plain"      # the test release's two migrations
+part(){ [ "$PART" = "$1" ]; }
+# every part, the longest first (they start in this order)
+PARTS="5a 5b folders-stop1 folders-stop2 chronos1 chronos2 13b 6 1 14 folders1 folders3 folders4 folders2 12 13a 9 7 8 10 4 3 11"
+if [ -z "$PART" ]; then
+  # A commit or fetch starts git's auto maintenance detached (git 2.54 repacks a tiny repo when objects/17 holds two loose objects), and
+  # a local clone that lists the source's objects while that repack runs dies on a vanished tmp_pack (CI at 7265569). No repo here may do it.
+  ( mkdir -p "$SB/git-quiet" && cd "$SB/git-quiet" && git init -q . && echo q > q.txt && git add -A && GIT_TRACE2_EVENT="$SB/git-quiet.trace" git commit -q -m q )
+  grep -qE '"argv":\["[^"]*git","commit"' "$SB/git-quiet.trace" 2>/dev/null && ! grep -qE '"argv":\[[^]]*"(maintenance|gc)"' "$SB/git-quiet.trace" && ok "a commit in a fixture repo starts no background maintenance (a repack would race the local clones)" \
+    || no "a fixture commit started git's background maintenance (or left no trace of the commit to check)" "$(grep -oE '"argv":\[[^]]*\]' "$SB/git-quiet.trace")"
+  python3 "$FX/update-fixture.py" keys "$K" || { echo "cannot make keys"; exit 2; }
+  python3 "$FX/update-fixture.py" make-kit "$KIT" "$KIT1" --version "$V1" --allowed "$K/allowed1" --hook "Stop||claim-gate.py" || exit 2
+  publish "$V2" key1 "$SRC" --migration "$M1" --migration "$M2" --hook "UserPromptSubmit||new-guard.py" --rewrite session-start.py \
+    --notes "Test release notes line one." --min-relay newrelay || { echo "cannot publish the test release"; exit 2; }
+  J="${TALOS_TEST_JOBS:-$(( $(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 6) / 3 ))}"
+  [ "$J" -ge 2 ] || J=2; [ "$J" -le 6 ] || J=6
+  # bash starts a background job with Ctrl-C ignored, and all it starts inherit that: a part tests what an interrupt does, so it gets it back
+  INT_ON='import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.execvp(sys.argv[1], sys.argv[1:])'
+  for p in $PARTS; do
+    while [ "$(jobs -rp | wc -l)" -ge "$J" ]; do sleep 0.1; done
+    ( T0=$SECONDS; python3 -c "$INT_ON" bash "$HERE/test-update.sh" --part "$p" "$SB" > "$SB/$p.log" 2>&1; echo "$? $((SECONDS - T0))" > "$SB/$p.rc" ) &
+  done
+  wait
+  for p in $PARTS; do
+    read -r rc secs < "$SB/$p.rc" || { rc=none; secs=0; }
+    printf '  .. %s: %s s\n' "$p" "$secs"; cat "$SB/$p.log"
+    PASS=$((PASS + $(grep -c '^  ok ' "$SB/$p.log"))); n="$(grep -c '^  FAIL ' "$SB/$p.log")"; FAIL=$((FAIL + n))
+    { [ "$rc" = 0 ] && grep -q '^  part done$' "$SB/$p.log"; } || [ "$n" != 0 ] || no "part $p ended early (exit $rc)" "$(tail -12 "$SB/$p.log")"
+  done
+  echo "  update: PASS $PASS FAIL $FAIL"
+  [ "$FAIL" -eq 0 ]; exit
+fi
 
 # the pristine world: kit1 installed into $A (vendor, agent folder, settings), with an owner's hook and files, settings in 4-space JSON
 HOME_PRISTINE="$SB/pristine.tar"
-bash "$SB/kit1/install.sh" --agent-dir "$A" --no-chronos >/dev/null 2>&1 || { echo "kit1 install.sh failed"; exit 2; }
+bash "$KIT1/install.sh" --agent-dir "$A" --no-chronos >/dev/null 2>&1 || { echo "kit1 install.sh failed"; exit 2; }
 mkdir -p "$A/custom/hooks" "$A/memory" "$A/wiki" "$TALOS_APP_HOME/last-good"
 printf '#!/usr/bin/env python3\nprint("{}")\n' > "$A/custom/hooks/my-own.py"
 printf 'owner note\n' > "$A/memory/note.md"; printf 'state\n' > "$A/memory/STATE.md"; printf 'owner persona\n' > "$A/CLAUDE.md"; printf 'secret=1\n' > "$A/.env"
@@ -137,10 +161,10 @@ reset_world(){
   mkdir -p "$HOME" && tar -xpf "$HOME_PRISTINE" -C "$HOME" || { echo "reset_world: copying the pristine home failed" >&2; exit 2; }
   : > "$TALOS_TEST_LOG"; rm -f "$TALOS_TEST_HOLD"
 }
-SET0="$A/.claude/settings.json"
+SET0="$A/.claude/settings.json"; cp -p "$SET0" "$SB/settings.before"
 NEWMIG="${D}0002-second"
 
-lap "before section 1"
+if part 1; then
 # ================================================================ 1. dry run, then a real update
 reset_world
 W0="$(hash_any "$V" "$A/.claude/settings.json" "$A/hooks" "$A/scripts" "$A/.talos-version")"
@@ -156,7 +180,7 @@ out="$(upd --dry-run 2>&1)"; rc=$?
   || no "no relay note in the dry run" "$out"
 
 reset_world
-cp -p "$SET0" "$SB/settings.before"
+SD="$(cd "$A" && PYTHONDONTWRITEBYTECODE=1 python3 -c 'import sys; sys.path.insert(0, "hooks"); import _talos_common as C; print(C.state_dir())')"; mkdir -p "$SD"; : > "$SD/claim-gate.jsonl"
 CLA0="$(sha "$A/CLAUDE.md")"; DEF0="$(sha "$A/.claude/rules/talos-defaults.md")"; echo "# owner edit" >> "$A/wiki/README.md"; HY0="$(python3 "$FX/update-fixture.py" yours "$A")"
 touch "$TALOS_TEST_HOLD"
 runtty --pidfile "$SB/pid1" -- "$(BIN)" update --agent "$A" --source "$SRC" > "$SB/out1" 2>&1 &
@@ -194,6 +218,7 @@ tc = sorted(h["command"] for es in t["hooks"].values() for e in es for h in e["h
 sc = sorted(c for ev, c in cmds if "custom/hooks" not in c)
 assert tc == sc, "settings.json's kit hooks differ from the release template"
 PY
+{ [ ! -e "$A/hooks/claim-gate.py" ] && [ ! -e "$SD/claim-gate.jsonl" ]; } && ok "the dropped hook's file and its records are gone" || no "claim-gate.py or its records are still there"
 [ -f "$A/hooks/new-guard.py" ] && [ "$(readlink "$A/hooks")" = "$V/current/talos-kit/hooks" ] && ok "hooks/ still links through current, which now holds the new guard script" || no "hooks link or new guard script missing"
 [ -f "$SET0.bak-update-$V1-to-$V2" ] && cmp -s "$SET0.bak-update-$V1-to-$V2" "$SB/settings.before" && ok "settings.json, which an update does touch (Shared), kept a .bak with the original bytes" || no "no .bak of settings.json" "$(ls "$A/.claude")"
 HYAFTER="$(python3 "$FX/update-fixture.py" yours "$A")"; python3 "$FX/update-fixture.py" yours "$A" --list > "$SB/yours.after"
@@ -214,10 +239,11 @@ PY
 out="$(upd 2>&1)"; rc=$?
 { [ "$rc" = 0 ] && <<<"$out" grep -qi 'already up to date'; } && ok "updating again says 'already up to date' (exit 0) and restarts nothing new" || no "second update: rc=$rc" "$out"
 
-lap "before section 3"
+fi
+if part 3; then
 # ================================================================ 3. a release whose start check fails rolls back
 reset_world; SRC3="$SB/src3"
-publish "1.4.0-bad" key1 "$SRC3" --migration "${D}0010:bad-one:plain" --migration "${D}0011:bad-two:plain" --hook "UserPromptSubmit||bad-guard.py" --drop claim-gate.py --rewrite session-start.py --check-fail \
+publish "1.4.0-bad" key1 "$SRC3" --migration "${D}0010:bad-one:plain" --migration "${D}0011:bad-two:plain" --hook "UserPromptSubmit||bad-guard.py" --rewrite session-start.py --check-fail \
   || { echo "cannot publish the bad release"; exit 2; }
 cp -p "$SET0" "$SB/settings.before3"
 S3="$(hash_any "$A/.claude/settings.json")"; H3="$(hash_any "$A/hooks" "$A/scripts" "$A/.talos-version" "$A/.claude/rules" "$A/wiki")"; CUR3="$(cur)"; HY3="$(python3 "$FX/update-fixture.py" yours "$A")"
@@ -231,7 +257,8 @@ out="$(runtty -- "$(BIN)" update --agent "$A" --source "$SRC3" 2>&1)"; rc=$?
   && ok "migration down ran for both migrations, newest first" || no "migration order in the log" "$(cat "$TALOS_TEST_LOG")"
 [ ! -e "$TALOS_APP_HOME/agent-request.json" ] && [ ! -e "$V/update-journal.json" ] && ok "no restart was requested for a release that never started, and the journal is cleared" || no "restart request or journal left after a failed update"
 
-lap "before section 4"
+fi
+if part 4; then
 # an exception nobody planned for after the swap rolls back too, with the settings bytes restored
 reset_world; S3b="$(hash_any "$A/.claude/settings.json")"; C3b="$(cur)"
 out="$(TALOS_UPDATE_DIE_AT=boom:migrate upd 2>&1)"; rc=$?
@@ -253,9 +280,13 @@ for _ in $(seq 1 100); do alive "$MPID" || break; sleep 0.1; done
 for _ in $(seq 1 60); do out="$(upd 2>&1)"; rc=$?; [ "$rc" = 3 ] || break; sleep 0.2; done      # the orphaned migration runner finishes its own work first
 { [ "$rc" = 0 ] && [ "$(cur)" = "releases/$V2" ] && [ "$(marker migration)" = "$NEWMIG" ]; } && ok "once the orphan is gone, the next update resumes the interrupted one and finishes it" || no "recovery after the orphan (rc=$rc)" "$out"
 
-lap "before section 5"
+fi
+STEPS=""      # the 13 steps, in two parts
+part 5a && STEPS="fetch verify unpack selftest journal swap files"
+part 5b && STEPS="reconcile migrate migrate-after-1 check prune restart"
+if [ -n "$STEPS" ]; then
 # ================================================================ 5. kill -9 at the start of every step, then recover
-for STEP in fetch verify unpack selftest journal swap files reconcile migrate migrate-after-1 check prune restart; do
+for STEP in $STEPS; do
   reset_world
   S5="$(hash_any "$A/.claude/settings.json")"; M5="$(marker migration)"; C5="$(cur)"; P5="$(hash_any "$A/hooks" "$A/scripts")"
   out="$(TALOS_UPDATE_DIE_AT=$STEP upd 2>&1)"; rc=$?
@@ -294,7 +325,8 @@ PY
   [ "$?" = 0 ] && [ "$rc" = 0 ] && ok "[$STEP] the next run recovers: current, marker, settings.json and migrations (each run once) all match the new release; no leftovers" || no "[$STEP] recovery failed (rc=$rc)" "$R"
 done
 
-lap "before section 6"
+fi
+if part 6; then
 # ================================================================ 6. signatures
 sigworld(){ reset_world; rm -rf "$SRC6"; mkdir -p "$SRC6"; cp "$SRC/talos-kit-$V2.tar.gz" "$SRC/talos-kit-$V2.tar.gz.sig" "$SRC/latest.json" "$SRC6/"; chmod u+w "$SRC6"/*
   W6="$(hash_any "$V" "$A/.claude/settings.json" "$A/hooks" "$A/scripts" "$A/.talos-version")"; }
@@ -344,7 +376,8 @@ reset_world; SRC6="$SB/src6m"; mkdir -p "$SRC6"; cp "$SRC/talos-kit-$V2.tar.gz" 
 cp "$SRC6/talos-kit-$V2.tar.gz" "$SRC6/talos-kit-9.9.9-lie.tar.gz"; cp "$SRC6/talos-kit-$V2.tar.gz.sig" "$SRC6/talos-kit-9.9.9-lie.tar.gz.sig"
 W6="$(hash_any "$V" "$A/.claude/settings.json" "$A/hooks" "$A/scripts" "$A/.talos-version")"; out="$(UPD6 2>&1)"; rc=$?; refused "a signed bundle announced as another version than it contains" "version"
 
-lap "before section 7"
+fi
+if part 7; then
 # ================================================================ 7. atomic swap, rollback order, down: none
 reset_world
 python3 - "$V" "$V1" "$V2" "$KIT" "$SRC" 2> "$SB/swap.err" <<'PY'
@@ -412,7 +445,8 @@ runtty -- "$(BIN)" update --agent "$A" --source "$SRC7" >/dev/null 2>&1; : > "$T
 out="$(runtty -- "$(BIN)" rollback --agent "$A" 2>&1)"; rc=$?
 { [ "$rc" = 1 ] && <<<"$out" grep -q "${D}0031" && <<<"$out" grep -qi 'cannot be undone' && [ ! -s "$TALOS_TEST_LOG" ] && [ "$(hash_any "$V" "$A/.claude/settings.json" "$A/.talos-version")" = "$H7" ]; } && ok "a migration marked '# down: none' makes rollback refuse up front (exit 1): no down ran, nothing changed, the message names it" || no "down: none handling (rc=$rc)" "$out"
 
-lap "before section 8"
+fi
+if part 8; then
 # ================================================================ 8. who may run it, hostile archives
 reset_world; W8="$(hash_any "$V" "$A/.claude/settings.json" "$A/hooks" "$A/scripts" "$A/.talos-version")"
 # owner ruling 2026-11-14: update, rollback and restore run for the agent too (no terminal, inside Claude Code); trust-key
@@ -483,7 +517,8 @@ for n in trav abs sym dev top; do
     && ok "a correctly SIGNED but hostile archive ($n: $(printf '%s' "$out" | tail -1 | cut -c1-70)) is refused and nothing outside the release folder is written" || no "hostile archive $n was not refused (rc=$rc)" "$out"
 done
 
-lap "before section 9"
+fi
+if part 9; then
 # ================================================================ 9. restore
 reset_world
 ( cd "$A" && git init -q . && printf '.talos-pre-plugin/\n' > .gitignore && git add -A >/dev/null 2>&1 && git commit -q -m base ) || echo "git setup failed"
@@ -533,7 +568,8 @@ out="$(runtty -- "$(BIN)" restore --agent "$A" .claude/settings.json 2>&1)"; rc=
 { [ "$rc" != 0 ] && [ -z "$(ls -A "$SB/outside")" ]; } && ok "a path that leaves the agent folder through a symlink is refused, and nothing was written outside" || no "restore followed a symlink out of the agent folder (rc=$rc)" "$(ls "$SB/outside") $out"
 rm "$A/.claude"; mv "$SB/claude-real" "$A/.claude"
 
-lap "before section 10"
+fi
+if part 10; then
 # ================================================================ 10. time
 reset_world; cat > "$SB/slow.py" <<'PY'
 import http.server, socketserver, sys, time
@@ -576,7 +612,8 @@ kill -TERM "$(cat "$SB/pid10")"; wait "$BG10"; rc=$?; sleep 0.3
 { [ "$rc" = 143 ] && grep -q "^down ${D}0001" "$TALOS_TEST_LOG"; } && ok "SIGTERM mid-migration: that migration's own down runs, and the exit is still 128+15" || no "SIGTERM mid-migration: rc=$rc, downs: $(grep '^down ' "$TALOS_TEST_LOG" | tr '\n' ' ')" "$(cat "$SB/out10")"
 rm -f "$TALOS_TEST_HOLD"
 
-lap "before section 11"
+fi
+if part 11; then
 # ================================================================ 11. R2-6 reconcile, R2-8 byte-exact down re-run, R2-9 non-guard hooks
 PS="$KIT/scripts/plugin-settings.py"
 mkrel(){ # mkrel DIR 'python expr building hooks': a release folder with only the settings template and hook files
@@ -641,6 +678,20 @@ PY
 # a settings.json that is not JSON is an error that leaves the file alone
 printf 'not json' > "$RC/agent/.claude/settings.json"; out="$(python3 "$PS" reconcile --agent "$RC/agent" --old-release "$RC/old" --new-release "$RC/new" --migration t3 2>&1)"; rc=$?
 { [ "$rc" != 0 ] && [ "$(cat "$RC/agent/.claude/settings.json")" = "not json" ]; } && ok "reconcile on a settings.json that is not JSON fails (exit $rc) and leaves it alone" || no "reconcile on broken JSON (rc=$rc)" "$out"
+# a dropped script's entries go also when the owner changed them; a file with a longer name, and the other hooks in the block, stay
+python3 - "$RC/agent/.claude" <<'PY'
+import json, sys; h = lambda *cs: [{"hooks": [{"type": "command", "command": c} for c in cs]}]
+G = 'python3 "$CLAUDE_PROJECT_DIR/hooks/claim-gate.py" --mine'
+json.dump({"hooks": {"Stop": h(G, "echo owner"), "UserPromptSubmit": h("python3 $HOME/agent/hooks/claim-gate.py"), "SessionEnd": h("python3 ~/my-claim-gate.py")}}, open(sys.argv[1] + "/settings.json", "w"))
+json.dump({"hooks": {"Stop": h(G)}}, open(sys.argv[1] + "/settings.local.json", "w"))
+PY
+HL="$(sha "$RC/agent/.claude/settings.local.json")"; out="$(python3 "$PS" reconcile --agent "$RC/agent" --old-release "$RC/new" --new-release "$RC/new2" --migration t4 2>&1)"; rc=$?
+python3 - "$RC/agent/.claude/settings.json" <<'PY' && [ "$HL" = "$(sha "$RC/agent/.claude/settings.local.json")" ] && <<<"$out" grep -qF 'the line was: python3 $HOME/agent/hooks/claim-gate.py' && <<<"$out" grep -qF 'settings.local.json (Stop) still runs claim-gate.py' && ok "a changed claim-gate.py entry is taken out by any path and its line printed; the owner's other hooks and settings.local.json stay" || no "changed claim-gate.py entries (rc=$rc)" "$out"
+import json, sys
+s = json.load(open(sys.argv[1]))["hooks"]
+assert [h["command"] for e in s["Stop"] for h in e["hooks"]] == ["echo owner"] and "UserPromptSubmit" not in s, s
+assert s["SessionEnd"][0]["hooks"][0]["command"] == "python3 ~/my-claim-gate.py", s
+PY
 # R2-8
 R8="$SB/r8"; rm -rf "$R8"; mkdir -p "$R8/agent/.claude" "$R8/rel/hooks"; printf '{ "z": 1,\n   "hooks": {} }\n' > "$R8/agent/.claude/settings.json"; mkdir -p "$R8/kit"
 python3 "$PS" to-plugin --agent "$R8/agent" --release "$R8/rel" --kit-home "$R8/kit" --migration m8 >/dev/null 2>&1
@@ -654,7 +705,7 @@ out="$(python3 "$PS" from-plugin --agent "$R8/agent" --migration m8 2>&1)"; rc=$
   && ok "R2-8: a down re-run after a crash between the settings write and the record removal leaves the original bytes (not re-rendered JSON) and says it was already done" || no "R2-8: down re-run re-rendered settings.json (rc=$rc)" "$out"
 # R2-9
 R9="$SB/r9"; rm -rf "$R9"; mkdir -p "$R9"; reset_world
-for h in hands-free.py channel-debt.py claim-gate.py memory-reflex.py session-start.py agent-log.py; do
+for h in hands-free.py channel-debt.py memory-reflex.py session-start.py agent-log.py; do
   out="$(echo '{}' | CHRONOS_RUN=1 CLAUDE_PROJECT_DIR="$R9/nowhere" python3 "$V/current/talos-kit/hooks/$h" check 2>&1 >/dev/null)"; rc=$?
   [ "$rc" != 2 ] && ok "R2-9: $h with a bad CLAUDE_PROJECT_DIR in an unattended run does not exit 2 (exit $rc), so a Stop hook cannot loop the job" || no "R2-9: $h exits 2 (a Stop hook would block the turn again and again)" "$out"
 done
@@ -663,7 +714,8 @@ for h in action-rules.py append-only-guard.py timeline-guard.py check-vault.py b
   [ "$rc" = 2 ] && ok "R2-9: the guard $h still fails closed (exit 2) in an unattended run with a bad CLAUDE_PROJECT_DIR" || no "R2-9: guard $h no longer fails closed (exit $rc)" "$out"
 done
 
-lap "before section 12"
+fi
+if part 12; then
 # ================================================================ 12. app merge, relay skew, retention
 APPT="$SB/app"; rm -rf "$APPT"; mkdir -p "$APPT/up"
 ( cd "$APPT/up" && git init -q -b main . && echo base > file.txt && echo keep > other.txt && git add -A && git commit -q -m base )
@@ -699,7 +751,8 @@ n="$(ls "$V/releases" | wc -l | tr -d ' ')"
 [ -z "$(find "$V/releases" -maxdepth 1 -mindepth 1 -perm -u+w 2>/dev/null)" ] && ok "releases stay read-only" || no "a release is writable" "$(find "$V/releases" -maxdepth 1 -mindepth 1 -perm -u+w)"
 
 # ================================================================ 13. the Opus review
-lap "before section 13"
+fi
+if part 13a; then
 GITA(){ ( cd "$A" && git init -q . && printf '.talos-pre-plugin/\n' > .gitignore && git add -A >/dev/null 2>&1 && git commit -q -m base ); }
 # R1-3: restore takes one regular file, never a folder
 reset_world; GITA
@@ -724,7 +777,7 @@ echo "# edit three" >> "$A/wiki/README.md"; out="$(runtty -- "$(BIN)" update --a
 { [ "$rc" = 0 ] && ( for e in one two three; do grep -q "# edit $e" "$A"/wiki/README.md.bak-* || exit 1; done ) && ! grep -q '# edit' "$A/wiki/README.md"; } && ok "R1-4: update, rollback, update: all three of the owner's edits survive in separate backups; no backup was overwritten" || no "R1-4: an owner's edit was lost (rc=$rc)" "$(ls "$A/wiki")"
 
 # R1-6: two agents share `current`: A's update does not strand B
-reset_world; B="$HOME/agentB"; bash "$SB/kit1/install.sh" --agent-dir "$B" --no-chronos >/dev/null 2>&1
+reset_world; B="$HOME/agentB"; bash "$KIT1/install.sh" --agent-dir "$B" --no-chronos >/dev/null 2>&1
 runtty -- "$(BIN)" update --agent "$A" --source "$SRC" >/dev/null 2>&1; : > "$TALOS_TEST_LOG"
 out="$(runtty -- "$(BIN)" update --agent "$B" --source "$SRC" 2>&1)"; rc=$?
 python3 - "$B" "$V2" "${D}0002-second" <<'EOFPY' && okB=1 || okB=0
@@ -740,7 +793,7 @@ out="$(runtty -- "$(BIN)" update --agent "$B" --source "$SRC" 2>&1)"; rc=$?
 { [ "$rc" = 0 ] && <<<"$out" grep -qi 'already up to date'; } && ok "R1-6: once caught up, B really is up to date" || no "R1-6: second run for B (rc=$rc)" "$out"
 
 # R1-7: rollback with a journal of another agent is refused
-reset_world; B="$HOME/agentB"; bash "$SB/kit1/install.sh" --agent-dir "$B" --no-chronos >/dev/null 2>&1
+reset_world; B="$HOME/agentB"; bash "$KIT1/install.sh" --agent-dir "$B" --no-chronos >/dev/null 2>&1
 TALOS_UPDATE_DIE_AT=migrate runtty -- "$(BIN)" update --agent "$A" --source "$SRC" >/dev/null 2>&1; W13="$(hash_any "$V" "$B/.claude/settings.json" "$B/.talos-version")"
 out="$(runtty -- "$(BIN)" rollback --agent "$B" 2>&1)"; rc=$?
 { [ "$rc" = 2 ] && <<<"$out" grep -qi 'another agent' && [ "$(hash_any "$V" "$B/.claude/settings.json" "$B/.talos-version")" = "$W13" ]; } && ok "R1-7: talos rollback --agent B with A's interrupted update waiting is refused (exit 2), nothing changed" || no "R1-7: rollback for another agent's journal went ahead (rc=$rc)" "$out"
@@ -755,6 +808,8 @@ reset_world; SRC13="$SB/src13d"; publish "1.6.1-del" key1 "$SRC13" --migration "
 out="$(runtty -- "$(BIN)" update --agent "$A" --source "$SRC13" 2>&1)"; rc=$?
 { [ "$rc" = 1 ] && <<<"$out" grep -q 'memory/note.md' && <<<"$out" grep -qi 'deleted' && [ "$(cur)" = "releases/$V1" ]; } && ok "R1-10: a migration that deletes a file under memory/ is caught even in --live mode: the update fails and rolls back, the message names the file" || no "R1-10: a deletion under memory/ went unnoticed (rc=$rc)" "$out"
 
+fi
+if part 13b; then
 # R1-9: trust-key, the one way a first signing key reaches an existing install
 reset_world; KF="$K/key2.pub"; SRC13="$SB/src13k"; publish "1.6.2-k2" key2 "$SRC13" >/dev/null
 out="$(runtty -- "$(BIN)" update --agent "$A" --source "$SRC13" 2>&1)"; rc=$?; [ "$rc" != 0 ] && ok "R1-9: before trusting it, a release signed by key2 is refused" || no "R1-9: untrusted key accepted"
@@ -812,10 +867,10 @@ assert os.path.isfile(os.path.join(good, ".talos-release"))
 EOFPY
 
 # ================================================================ 14. the one-check (R2-1, R2-2, R2-3)
-lap "before section 14"
-two_agents(){ reset_world; B="$HOME/agentB"; bash "$SB/kit1/install.sh" --agent-dir "$B" --no-chronos >/dev/null 2>&1
+fi
+if part 14; then
+two_agents(){ reset_world; B="$HOME/agentB"; bash "$KIT1/install.sh" --agent-dir "$B" --no-chronos >/dev/null 2>&1
   runtty -- "$(BIN)" update --agent "$A" --source "$SRC" >/dev/null 2>&1; runtty -- "$(BIN)" update --agent "$B" --source "$SRC" >/dev/null 2>&1; : > "$TALOS_TEST_LOG"; }
-mv_of(){ sed -n 's/^version=//p' "$1/.talos-version"; }
 # R2-1 order 1: A first. A is not left to strand B: current stays for B until B is rolled back too; the last agent swaps
 two_agents
 out="$(runtty -- "$(BIN)" rollback --agent "$A" 2>&1)"; rc=$?
@@ -848,7 +903,7 @@ reset_world; runtty --send y -- "$(BIN)" trust-key "$K/key2.pub" >/dev/null 2>&1
 <<<"$n" grep -q 'SHA256:' && ok "R2-2: the notice is one line and carries the key fingerprint" || no "R2-2: notice has no fingerprint" "$n"
 
 # R2-3: if undoing a failed catch-up fails, it is HALF, never "as it was"
-reset_world; B="$HOME/agentB"; outB="$(bash "$SB/kit1/install.sh" --agent-dir "$B" --no-chronos 2>&1)"; rcB=$?; SRC14="$SB/src14b"
+reset_world; B="$HOME/agentB"; outB="$(bash "$KIT1/install.sh" --agent-dir "$B" --no-chronos 2>&1)"; rcB=$?; SRC14="$SB/src14b"
 publish "1.6.4-bd" key1 "$SRC14" --migration "${D}0070:one:baddownb" --migration "${D}0071:two:failupb" >/dev/null
 outA="$(runtty -- "$(BIN)" update --agent "$A" --source "$SRC14" 2>&1)"; rcA=$?; : > "$TALOS_TEST_LOG"
 # the setup itself, checked: B installed and A on 1.6.4-bd, so B's update is the catch-up this test is about
@@ -856,128 +911,9 @@ outA="$(runtty -- "$(BIN)" update --agent "$A" --source "$SRC14" 2>&1)"; rcA=$?;
 out="$(runtty -- "$(BIN)" update --agent "$B" --source "$SRC14" 2>&1)"; rc=$?
 { [ "$rc" = 4 ] && <<<"$out" grep -qi 'undoing it failed' && ! <<<"$out" grep -q 'as it was'; } && ok "R2-3: a catch-up whose undo fails exits 4 (HALF) and does not claim the folder is as it was" || no "R2-3: failed undo reported as success (rc=$rc)" "$out"
 
-. "$HERE/_test-update-folders.sh"      # `talos-update folders`, and a stop while a folder is brought along
+fi
+case "$PART" in folders*) bash -n "$HERE/_test-update-folders.sh" || exit 2; . "$HERE/_test-update-folders.sh" ;; esac      # `talos-update folders`, and a stop while a folder is brought along
+case "$PART" in chronos*) bash -n "$HERE/_test-update-chronos.sh" || exit 2; . "$HERE/_test-update-chronos.sh" ;; esac      # the update refreshes the installed Chronos
 
-# ================================================================ 13. the update refreshes the installed Chronos when its copy differs from the checkout
-# A tiny "app" repo whose apps/chronos holds the real bin lib ui hooks examples, the real refresh-live.sh and a STUB install.sh that logs
-# (and copies those folders like the real one, unless it is told to fail before its copy); the live copy, the tick plist, the record and the
-# config sit under the sandbox HOME, so no real launchd, systemd or ~/.local/share/chronos is ever touched. The sandbox is a Mac (stand-in OS).
-export CHRONOS_TEST_MODE=1 CHRONOS_LAUNCHAGENTS_DIR="$HOME/Library/LaunchAgents" CHRONOS_LAUNCHCTL="$SB/chron-launchctl" CHRONOS_REFRESH_DEADLINE_S=3
-CH="$SB/chron"; RC_DIR="$HERE/../../apps/chronos"; RL="$RC_DIR/refresh-live.sh"; CHD="bin lib ui hooks examples"; LIVE="$HOME/.local/share/chronos"
-export CH_LOG="$SB/chron-install.log" CH_RC="$SB/chron-rc" CH_HOME="$SB/chron-home" CH_UNLOADED="$SB/chron-unloaded" CH_CFG="$SB/chron-cfg"
-printf '#!/bin/bash\n[ "$1" = print ] && [ ! -e "$CH_UNLOADED" ] && exit 0\nexit 1\n' > "$CHRONOS_LAUNCHCTL"; chmod +x "$CHRONOS_LAUNCHCTL"
-cat > "$SB/chron-install.stub" <<'STUB'
-#!/bin/bash
-echo "install $*" >> "$CH_LOG"
-[ -e "$CH_HOME/PAUSED" ] && echo "held: $(cat "$CH_HOME/PAUSED")" >> "$CH_LOG"
-echo "due: $(CHRONOS_NOW=2026-10-05T09:30 python3 "$(dirname "$0")/bin/chronos" due)" >> "$CH_LOG"
-rc="$(cat "$CH_RC" 2>/dev/null || echo 0)"
-case "$rc" in 2|10|13) ;; *) for d in bin lib ui hooks examples; do rm -rf "$HOME/.local/share/chronos/$d"; cp -R "$(dirname "$0")/$d" "$HOME/.local/share/chronos/$d"; done ;; esac
-exit "$rc"
-STUB
-# Each scenario starts from the same committed app checkout. Unpack a private copy, including its Git objects.
-CH_SEED="$SB/chron-seed"
-mkdir -p "$CH_SEED/apps/chronos"
-for d in $CHD; do cp -R "$RC_DIR/$d" "$CH_SEED/apps/chronos/$d"; done
-find "$CH_SEED" -name __pycache__ -prune -exec rm -rf {} + 2>/dev/null
-( cd "$CH_SEED" && git init -q -b main . && cp "$RL" apps/chronos/refresh-live.sh && cp "$SB/chron-install.stub" apps/chronos/install.sh && echo a > other.txt && git add -A && git commit -q -m base && tar -cf "$SB/chron-seed.tar" . ) || exit 2
-chron_world(){ # chron_world CHANGED(1|0) INSTALLED(1|0) [HANG(1)]: a fresh sandbox, the app clone one commit behind origin/main, the live copy as the clone has it now
-  reset_world; rm -rf "$CH" "$CH_HOME" "$CH_CFG" "$SB/chron-state"; rm -f "$CH_LOG" "$CH_RC" "$CH_UNLOADED"; mkdir -p "$CH/up" "$SB/chron-state" "$CH_HOME" "$CH_CFG/jobs/morning"
-  tar -xf "$SB/chron-seed.tar" -C "$CH/up" || exit 2
-  if [ "${3:-}" = 1 ]; then
-    printf '#!/bin/bash\nsleep 30\n' > "$CH/up/apps/chronos/bin/chronos"
-    ( cd "$CH/up" && git commit -qa --amend --no-edit ) || exit 2
-  fi
-  git clone -q --no-hardlinks "$CH/up" "$CH/mine" # copied, not hardlinked: a hardlinked local clone broke under gate load (12-02)
-  if [ "$2" = 1 ]; then
-    mkdir -p "$LIVE" "$HOME/.config/chronos" "$XDG_CONFIG_HOME/talos" "$CHRONOS_LAUNCHAGENTS_DIR"
-    for d in $CHD; do cp -R "$CH/mine/apps/chronos/$d" "$LIVE/$d"; done
-    printf '<string>%s/bin/chronos-tick.sh</string>\n' "$LIVE" > "$CHRONOS_LAUNCHAGENTS_DIR/io.github.chronos.tick.plist"; : > "$CHRONOS_LAUNCHAGENTS_DIR/io.github.chronos.ui.plist"
-    printf '{"state_dir": "%s", "home_dir": "%s", "jobs_file": "%s/jobs.json", "jobs_dir": "%s/jobs", "logs_dir": "%s/logs"}\n' "$SB/chron-state" "$CH_HOME" "$CH_CFG" "$CH_CFG" "$CH_HOME" > "$HOME/.config/chronos/config.json"
-    printf '[{"id": "morning", "name": "Morning", "description": "t", "time": "09:00", "days": "weekdays", "catchup_min": 180, "enabled": true, "in_session": false, "notify": "failure", "once": null, "created": "2026-09-01T00:00:00", "updated": "2026-09-01T00:00:00"}]\n' > "$CH_CFG/jobs.json"; echo hi > "$CH_CFG/jobs/morning/prompt.md"
-    printf '%s\n' "$CH/mine/apps/chronos" > "$XDG_CONFIG_HOME/talos/chronos-dir"
-  fi
-  if [ "$1" = 1 ]; then ( cd "$CH/up" && echo "# v2" >> apps/chronos/lib/chronoslib.py && git commit -qam chronos ); else ( cd "$CH/up" && echo b > other.txt && git commit -qam other ); fi
-  ( cd "$CH/mine" && git fetch -q origin main )
-}
-chron_upd(){ upd --app-repo "$CH/mine" --app-ref origin/main 2>&1; }
-installs(){ local n; n="$(grep -c '^install ' "$CH_LOG" 2>/dev/null)"; echo "${n:-0}"; }
-live_current(){ for d in $CHD; do diff -rq -x __pycache__ "$CH/mine/apps/chronos/$d" "$LIVE/$d" >/dev/null 2>&1 || return 1; done; }
-ownerline(){ <<<"$out" grep -i '^The scheduler '; }
-LOGF="$XDG_CONFIG_HOME/talos/chronos-refresh.log"      # where the refresh writes the detail the owner's one line leaves out
-LA='The scheduler was updated too.'
-LB(){ local w=soon; [ "$1" != "couldn't read its settings" ] || w="on the next update"; printf "The scheduler wasn't updated this time (%s). It'll try again %s." "$1" "$w"; }
-LC(){ printf "The scheduler didn't finish updating (%s). Your Talos update is fine. Details: %s." "$1" "$LOGF"; }
-chron_world 1 1; due0="$(cd "$CH/mine" && CHRONOS_NOW=2026-10-05T09:30 python3 apps/chronos/bin/chronos due)"; out="$(chron_upd)"; rc=$?
-{ [ "$rc" = 0 ] && [ "$(installs)" = 1 ] && grep -qx 'install --copy --quiet' "$CH_LOG" && [ "$(ownerline)" = "$LA" ] && [ "$(cur)" = "releases/$V2" ] && live_current; } \
-  && ok "the live copy differs from the checkout's apps/chronos: its installer runs once (--copy --quiet), the owner reads 'The scheduler was updated too.', the kit updates" || no "a stale live copy was not refreshed once (rc=$rc, installs=$(installs))" "$out"
-{ [ -n "$due0" ] && grep -qx 'held: .*' "$CH_LOG" && grep -qx 'due: ' "$CH_LOG" && [ ! -e "$CH_HOME/PAUSED" ]; } \
-  && ok "new starts are held while the copy is replaced (a tick asked what is due while the installer ran got nothing; it had '$due0' before), and the hold is gone afterwards" || no "the hold during the refresh (due before: '$due0')" "$(cat "$CH_LOG")"
-chron_world 1 1; : > "$CH_HOME/PAUSED"; out="$(chron_upd)"; rc=$?
-{ [ "$rc" = 0 ] && [ -e "$CH_HOME/PAUSED" ] && [ ! -s "$CH_HOME/PAUSED" ] && [ "$(installs)" = 1 ]; } && ok "a pause the owner made is still there after the refresh, and untouched" || no "the owner's PAUSED was lost or changed (rc=$rc)" "$out"
-chron_world 0 1; out="$(chron_upd)"; rc=$?
-{ [ "$rc" = 0 ] && [ "$(installs)" = 0 ] && [ -z "$(ownerline)" ] && [ "$(cur)" = "releases/$V2" ]; } && ok "the live copy already matches the checkout: no refresh, no line" || no "a current live copy was refreshed or announced (rc=$rc)" "$out"
-chron_world 0 1; echo "# stale" >> "$LIVE/lib/chronoslib.py"; out="$(chron_upd)"; rc=$?
-{ [ "$rc" = 0 ] && [ "$(installs)" = 1 ] && live_current && [ -n "$(ownerline)" ]; } && ok "an old live copy is caught up although apps/chronos did not change in this update" || no "a copy that was already old was not caught up (rc=$rc)" "$out"
-chron_world 1 0; out="$(chron_upd)"; rc=$?
-{ [ "$rc" = 0 ] && [ "$(installs)" = 0 ] && [ -z "$(ownerline)" ]; } && ok "Chronos not installed (no live copy, no config): nothing is refreshed, nothing is said" || no "a Chronos that is not installed was refreshed (rc=$rc)" "$out"
-chron_world 1 1; printf '%s\n' "$SB/somebody-elses/apps/chronos" > "$XDG_CONFIG_HOME/talos/chronos-dir"; out="$(chron_upd)"; rc=$?
-{ [ "$rc" = 0 ] && [ "$(installs)" = 0 ] && [ -z "$(ownerline)" ]; } && ok "a Chronos the kit's record does not name as this checkout's (the owner's own) is left alone" || no "a foreign Chronos was refreshed (rc=$rc)" "$out"
-chron_world 1 1; printf '<string>%s/elsewhere/bin/chronos-tick.sh</string>\n' "$SB" > "$CHRONOS_LAUNCHAGENTS_DIR/io.github.chronos.tick.plist"; out="$(chron_upd)"; rc=$?
-{ [ "$rc" = 0 ] && [ "$(installs)" = 0 ] && [ -z "$(ownerline)" ]; } && ok "a tick that launchd runs from the checkout (not from the copy) is left alone: --copy would move it" || no "a Chronos that runs from the checkout was moved to a copy (rc=$rc)" "$out"
-# H1 and H2: an EVENT run (claim-<id>-<date>-<hash>) is a running job; a skipped refresh is caught up by the next update
-chron_world 1 1; mkdir "$SB/chron-state/claim-morning-2026-10-05-0123456789"; out="$(chron_upd)"; rc=$?
-{ [ "$rc" = 0 ] && [ "$(installs)" = 0 ] && [ "$(ownerline)" = "$(LB 'a job was running')" ] && grep -q "a job was running" "$LOGF" && grep -qF "bash $CH/mine/apps/chronos/install.sh --copy" "$LOGF" && [ ! -e "$CH_HOME/PAUSED" ] && [ "$(cur)" = "releases/$V2" ]; } \
-  && ok "a trigger (event) run is a running job: not refreshed, the owner reads one short line, the log holds the reason and the command to run by hand, the hold is lifted, the update succeeds" || no "an event run did not skip the refresh (rc=$rc)" "$out"
-rmdir "$SB/chron-state/claim-morning-2026-10-05-0123456789"; SRCX="$SB/srcchr"; publish "1.3.1-chr" key1 "$SRCX" >/dev/null; ( cd "$CH/up" && echo c > other.txt && git commit -qam third ); ( cd "$CH/mine" && git fetch -q origin main )
-out="$(runtty -- "$(BIN)" update --agent "$A" --source "$SRCX" --app-repo "$CH/mine" --app-ref origin/main 2>&1)"; rc=$?
-{ [ "$rc" = 0 ] && [ "$(installs)" = 1 ] && live_current && [ "$(cur)" = "releases/1.3.1-chr" ]; } && ok "the next update, with no apps/chronos change in it, refreshes what the earlier skipped one left" || no "a skipped refresh was not caught up by the next update (rc=$rc)" "$out"
-chron_world 1 1; rm -f "$CHRONOS_LAUNCHAGENTS_DIR/io.github.chronos.ui.plist"; mkdir "$SB/chron-state/claim-morning-2026-10-05"; out="$(chron_upd)"; rc=$?
-{ [ "$(installs)" = 0 ] && [ "$(ownerline)" = "$(LB 'a job was running')" ] && grep -qF "bash $CH/mine/apps/chronos/install.sh --copy --no-ui" "$LOGF"; } && ok "the by-hand command in the log carries the options the refresh would pass (--no-ui here)" || no "the by-hand command dropped the options" "$out"
-chron_world 1 1 1; out="$(chron_upd)"; rc=$?
-{ [ "$rc" = 0 ] && [ "$(installs)" = 0 ] && [ "$(ownerline)" = "$(LB "couldn't check")" ] && grep -qF 'install.sh --copy' "$LOGF" && [ ! -e "$CH_HOME/PAUSED" ] && [ "$(cur)" = "releases/$V2" ]; } \
-  && ok "Chronos does not answer within its deadline: not refreshed, said plainly, the update still succeeds" || no "a hung Chronos query blocked or refreshed (rc=$rc)" "$out"
-chron_world 1 1; touch "$CH_UNLOADED"; out="$(chron_upd)"; rc=$?
-{ [ "$rc" = 0 ] && grep -qx 'install --copy --quiet --no-load' "$CH_LOG" && [ -z "$(ownerline)" ]; } && ok "a scheduler that is not loaded is not loaded by the refresh (--no-load), and no line says it was updated" || no "the refresh did not keep --no-load (rc=$rc)" "$(cat "$CH_LOG" 2>/dev/null)"
-chron_world 1 1; echo 14 > "$CH_RC"; out="$(chron_upd)"; rc=$?
-{ [ "$rc" = 0 ] && [ "$(installs)" = 1 ] && [ "$(ownerline)" = "$(LC 'its installer stopped')" ] && grep -q 'exit 14' "$LOGF" && grep -q 'launchctl refused to load it' "$LOGF" && grep -q 'were refreshed' "$LOGF" && grep -qF 'install.sh --copy' "$LOGF" && [ "$(cur)" = "releases/$V2" ]; } \
-  && ok "the installer fails after its copy (exit 14): the owner reads one short line with the log's path, the log says the files were refreshed, why, and the command to run by hand; the update is kept" || no "an after-copy failure was reported as not refreshed (rc=$rc)" "$out"
-chron_world 1 1; echo 10 > "$CH_RC"; out="$(chron_upd)"; rc=$?
-{ [ "$rc" = 0 ] && [ "$(ownerline)" = "$(LC 'its installer stopped')" ] && grep -q 'exit 10' "$LOGF" && grep -q 'were NOT refreshed' "$LOGF" && grep -qF 'install.sh --copy' "$LOGF" && [ "$(cur)" = "releases/$V2" ]; } && ok "the installer fails before its copy (exit 10): the same short line, the log says nothing was refreshed and why, the update is kept" || no "a before-copy failure was not reported plainly (rc=$rc)" "$out"
-# the Mac app's helper runs it with a clean environment (no XDG variable, a short PATH): the log is at the same real path
-chron_world 1 1; echo 14 > "$CH_RC"; rm -f "$LOGF"; echo "# stale" >> "$LIVE/lib/chronoslib.py"
-out="$(env -i HOME="$HOME" PATH="$PATH" CHRONOS_TEST_MODE=1 CHRONOS_LAUNCHAGENTS_DIR="$CHRONOS_LAUNCHAGENTS_DIR" CHRONOS_LAUNCHCTL="$CHRONOS_LAUNCHCTL" CH_LOG="$CH_LOG" CH_RC="$CH_RC" CH_HOME="$CH_HOME" /bin/bash "$CH/mine/apps/chronos/refresh-live.sh" 2>/dev/null)"
-{ [ "$out" = "$(LC 'its installer stopped')" ] && [ -s "$LOGF" ] && grep -qF 'install.sh --copy' "$LOGF"; } && ok "run with a clean environment (as the Mac app's helper does), the line names a log that exists and holds the command" || no "the log named in the line was not written in a clean environment" "$out"
-# a hold a killed refresh left behind is lifted even when the copy is current; two refreshes at once do not overlap
-aged(){ python3 -c 'import os, sys, time; t = time.time() - int(sys.argv[2]) * 60; os.utime(sys.argv[1], (t, t))' "$1" "$2"; }
-chron_hold(){ CHRONOS_CONFIG="$HOME/.config/chronos/config.json" python3 "$CH/mine/apps/chronos/bin/chronos" hold >/dev/null; }
-chron_world 0 1; chron_hold; aged "$CH_HOME/PAUSED" 30; out="$(chron_upd)"; rc=$?
-{ [ "$rc" = 0 ] && [ ! -e "$CH_HOME/PAUSED" ] && [ "$(installs)" = 0 ] && [ -z "$(ownerline)" ] && grep -q "left paused by an earlier refresh" "$LOGF"; } \
-  && ok "a hold left by a refresh that never finished is lifted on the next update even though the copy is current, silently for the owner and written to the log" || no "a stale hold survived an update with a current copy (rc=$rc)" "$out"
-chron_world 0 1; chron_hold; out="$(chron_upd)"; rc=$?
-{ [ "$rc" = 0 ] && [ -e "$CH_HOME/PAUSED" ] && [ -z "$(ownerline)" ]; } && ok "a hold that is only minutes old (a refresh in progress) is left alone" || no "a young hold was lifted (rc=$rc)" "$out"
-chron_world 1 1; mkdir "$CH_HOME/refresh.lock"; out="$(chron_upd)"; rc=$?
-{ [ "$rc" = 0 ] && [ "$(installs)" = 0 ] && [ -d "$CH_HOME/refresh.lock" ] && [ "$(ownerline)" = "$(LB 'another update was doing it')" ] && grep -qF 'install.sh --copy' "$LOGF"; } \
-  && ok "a second refresh while one is running does nothing, says so in one short line, and leaves the first one's lock" || no "two refreshes overlapped (rc=$rc)" "$out"
-chron_world 1 1; mkdir "$CH_HOME/refresh.lock"; aged "$CH_HOME/refresh.lock" 30; out="$(chron_upd)"; rc=$?
-{ [ "$rc" = 0 ] && [ "$(installs)" = 1 ] && [ ! -e "$CH_HOME/refresh.lock" ] && live_current; } && ok "a lock left by a refresh that died is taken over, and the lock is gone afterwards" || no "a stale refresh lock blocked the refresh (rc=$rc)" "$out"
-# how Chronos was installed is kept
-chron_world 1 1; rm -f "$CHRONOS_LAUNCHAGENTS_DIR/io.github.chronos.ui.plist"; out="$(chron_upd)"; rc=$?
-{ [ "$rc" = 0 ] && grep -qx 'install --copy --quiet --no-ui' "$CH_LOG"; } && ok "an install made with --no-ui (no UI agent on a Mac) is refreshed with --no-ui, so the UI is not added back" || no "a --no-ui install was refreshed without --no-ui (rc=$rc)" "$(cat "$CH_LOG" 2>/dev/null)"
-chron_world 1 1; printf '{"ui_port": 5151, "workspace": "~/my-ws", "state_dir": "%s", "home_dir": "%s", "jobs_file": "%s/jobs.json", "jobs_dir": "%s/jobs"}\n' "$SB/chron-state" "$CH_HOME" "$CH_CFG" "$CH_CFG" > "$HOME/.config/chronos/config.json"; out="$(chron_upd)"; rc=$?
-{ [ "$rc" = 0 ] && grep -qx "install --copy --quiet --workspace $HOME/my-ws --port 5151" "$CH_LOG"; } && ok "a custom port and workspace in the config are passed on to the installer" || no "a custom port or workspace was not kept (rc=$rc)" "$(cat "$CH_LOG" 2>/dev/null)"
-chron_world 1 1; echo '{ not json' > "$HOME/.config/chronos/config.json"; out="$(chron_upd)"; rc=$?
-{ [ "$rc" = 0 ] && [ "$(installs)" = 0 ] && [ "$(ownerline)" = "$(LB "couldn't read its settings")" ] && grep -q 'refresh-live.sh' "$LOGF" && [ "$(cur)" = "releases/$V2" ]; } \
-  && ok "a config that cannot be read: no guess, no refresh, said plainly, the update still succeeds" || no "an unreadable config was guessed at (rc=$rc)" "$out"
-# the refresh runs in a session of its own, with a limit; an interrupt does not stop it
-mkdir -p "$SB/chronpy/apps/chronos"; printf '#!/bin/bash\nsleep "${SLEEP_S:-30}"\necho finished > "%s/chronpy-done"\n' "$SB" > "$SB/chronpy/apps/chronos/refresh-live.sh"
-out="$(TALOS_CHRONOS_REFRESH_LIMIT_S=2 python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import _update_app as U; U.chronos_refresh(sys.argv[2])' "$KIT/scripts" "$SB/chronpy" 2>&1)"; rc=$?
-{ [ "$rc" = 0 ] && <<<"$out" grep -qxF "$(LC 'it took too long')" && grep -q 'did not finish within 2 seconds' "$LOGF" && grep -qF 'refresh-live.sh' "$LOGF" && [ ! -e "$SB/chronpy-done" ]; } && ok "a refresh that hangs is stopped at its limit (its whole group); the owner reads one short line, the log holds the rest" || no "a hung refresh was not stopped plainly (rc=$rc)" "$out"
-out="$(SLEEP_S=3 python3 -c 'import os, signal, sys, threading; sys.path.insert(0, sys.argv[1]); import _update_app as U; threading.Timer(1.0, lambda: os.kill(os.getpid(), signal.SIGINT)).start(); U.chronos_refresh(sys.argv[2]); print("returned")' "$KIT/scripts" "$SB/chronpy" 2>&1)"; rc=$?
-for _ in $(seq 1 300); do [ -e "$SB/chronpy-done" ] && break; sleep 0.1; done      # the refresh finishes by itself (polled, not a fixed wait)
-{ [ "$rc" = 0 ] && <<<"$out" grep -q 'returned' && <<<"$out" grep -qxF "$(LC 'the update was interrupted')" && grep -qF 'refresh-live.sh' "$LOGF" && [ -e "$SB/chronpy-done" ]; } && ok "Ctrl-C while the scheduler is being refreshed does not stop the copy halfway: the refresh finishes by itself, the update says so in one short line and the log holds the rest" || no "an interrupt stopped the refresh or the update (rc=$rc)" "$out"
-unset CHRONOS_TEST_MODE CHRONOS_LAUNCHAGENTS_DIR CHRONOS_LAUNCHCTL CHRONOS_REFRESH_DEADLINE_S
-
-export HOME="$REALHOME"
-echo "  update: PASS $PASS FAIL $FAIL"
+echo "  part done"
 [ "$FAIL" -eq 0 ]

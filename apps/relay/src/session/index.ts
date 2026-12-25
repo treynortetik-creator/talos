@@ -14,7 +14,7 @@ import {
   newUlid,
   REWIND_FEATURE,
   THREAD_SESSIONS_FEATURE,
-  UNDO_FEATURE,
+  THREAD_WARM_FEATURE,
   USAGE_AS_OF_FEATURE,
 } from '@talos-app/protocol'
 import { registerRelayFeature } from '../core/features.ts'
@@ -142,17 +142,6 @@ export function register(services: RelayServices): void {
     await bus.toApps(ctx.raw, { durable: true })
   })
 
-  // "Undo to here": the Mac's answer to undo.request (the request is taken in core/hub-config.ts; the owner's signature is
-  // checked at the bridge). This relay also keeps a message's undo point from its receipt (core/hub-bridge-frames.ts)
-  // and knows the undo card, so it says undo/1: the bridge cards nothing, and the app offers nothing, without it.
-  bus.onBridgeFrame('undo.request.result', async (frame, ctx) => {
-    ctx.reply({ v: 1, type: 'ack', id: newUlid(), ref: frame.id })
-    if (seenResults.has(frame.id)) return
-    remember(seenResults, frame.id)
-    await bus.toApps(ctx.raw, { durable: true })
-  })
-  registerRelayFeature(UNDO_FEATURE)
-
   // "Add plugin to agent": the Mac's answer to plugin.add.request (the request is taken in core/hub-config.ts; the owner's signature is checked
   // at the bridge). The relay only passes both frames; plugin-add/1 is the BRIDGE's feature (handshake.ts): the app offers the form only with it.
   bus.onBridgeFrame('plugin.add.result', async (frame, ctx) => {
@@ -187,5 +176,11 @@ export function register(services: RelayServices): void {
     await bus.toBridge(ctx.raw, { durable: true, ttl_s: 300 })
     ctx.reply({ v: 1, type: 'ack', id: newUlid(), ref: frame.id })
   })
+  // the owner began to type into a sleeping thread: passed to a connected Mac and that is all. Nothing is stored or answered, so
+  // an offline Mac or another device's signature gets silence (the message that follows says what there is to say).
+  bus.onAppFrame('thread.warm', async (frame, ctx) => {
+    if (ctx.deviceId && ctx.deviceId === frame.device_id) await bus.toBridge(ctx.raw, { durable: false })
+  })
+  registerRelayFeature(THREAD_WARM_FEATURE)
   log.info({}, 'session module registered')
 }

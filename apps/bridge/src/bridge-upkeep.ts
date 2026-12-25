@@ -3,6 +3,7 @@
 import { join } from 'node:path'
 import { drivingActive } from '@talos-app/protocol'
 import { pruneAttachmentRetries } from './attachment-retry.ts'
+import { chatPruneDays, copyKeepMs, takeEnvChatDays } from './chat-keep.ts'
 import type { BridgePaths } from './config.ts'
 import type { BridgeContext } from './context.ts'
 import { pruneDigestCopies } from './digest-copies.ts'
@@ -14,7 +15,7 @@ import { pruneTtsFiles } from './tts.ts'
 import { adoptLegacyInboxes, keptInboxThreadIds, pruneInboxes, removeGoneInboxes } from './worker/inbox.ts'
 import type { WorkerStore } from './worker/store.ts'
 
-/** Retention: old history rows, the log, and TTS audio and upload copies older than the history window. Cheap, so it runs at start and every few hours. */
+/** Retention: old history rows, the log, and TTS audio and upload copies past their time (chat-keep.ts). Cheap, so it runs at start and every few hours. */
 export function pruneAll(
   ctx: BridgeContext,
   paths: BridgePaths,
@@ -23,6 +24,7 @@ export function pruneAll(
   log: Logger,
 ): void {
   pruneDigestCopies(ctx.store, now, log)
+  takeEnvChatDays(ctx)
   try {
     ctx.store.pruneSeen(now)
     pruneAttachmentRetries(ctx, now)
@@ -33,13 +35,8 @@ export function pruneAll(
     // after the routes: a copy goes once no route names it (when that cannot be read, this throws and no copy is removed)
     pruneInboxes(paths.inbox, now, undefined, routerStore?.routedFiles())
     removeGoneInboxes(paths.inbox, keptInboxThreadIds(ctx.config.config))
-    const n = ctx.store.pruneOld(now, { historyDays: ctx.env.historyDays })
-    const files = pruneTtsFiles(
-      paths.media,
-      now,
-      // 0 days means keep history forever, so the files behind it stay too
-      ctx.env.historyDays > 0 ? ctx.env.historyDays * 24 * 3600_000 : Number.POSITIVE_INFINITY,
-    )
+    const n = ctx.store.pruneOld(now, { historyDays: chatPruneDays(ctx, now) })
+    const files = pruneTtsFiles(paths.media, now, copyKeepMs(ctx, now))
     if (n.messages || n.cards || files) log.info('pruned', { ...n, tts_files: files })
   } catch (e) {
     log.warn('prune failed', { error: (e as Error).message })

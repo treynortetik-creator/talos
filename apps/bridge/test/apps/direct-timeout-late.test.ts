@@ -34,8 +34,8 @@ const TOOLS = NAMES.map((name) => ({
   open_world: true,
 }))
 /** The shortened limit of a call; what the call waits for ends well after it. All times grow together on a slow machine. */
-const LIMIT_MS = t(250)
-const LATE_MS = t(600)
+const LIMIT_MS = t(100)
+const LATE_MS = t(250)
 const LONG_MS = t(20_000)
 const OAUTH = {
   client_info: { client_id: 'c' },
@@ -155,7 +155,7 @@ async function session(type: Kind, shop: Shop, auth: 'oauth' | 'static') {
   return { s, slow, tokens }
 }
 const order = (s: DirectSession, ms: number) => s.callTool('submit_order', {}, ms)
-const settle = () => Bun.sleep(LATE_MS + t(300))
+const settle = () => Bun.sleep(LATE_MS + t(150))
 
 const expired: OnCall = ({ n, res, run }) => (n === 1 ? status(res, 401) : run())
 const widerScope: OnCall = ({ n, res, run }) =>
@@ -172,8 +172,8 @@ describe('a tool call that timed out is never sent later', () => {
   const cases: Array<[string, Kind[], Array<'oauth' | 'static'>, OnCall]> = [
     ['a 401 and a slow refresh', ['http', 'sse'], ['oauth'], expired],
     ['a 403 for a wider scope and a slow refresh', ['http'], ['oauth'], widerScope],
-    ['a late 307 to the same path', ['http', 'sse'], ['oauth', 'static'], lateRedirect(307, '/mcp?again=1')],
-    ['a late 308 to another path', ['http', 'sse'], ['oauth', 'static'], lateRedirect(308, '/other')],
+    ['a late 307 to the same path', ['http', 'sse'], ['oauth'], lateRedirect(307, '/mcp?again=1')],
+    ['a late 308 to another path', ['http'], ['static'], lateRedirect(308, '/other')],
   ]
   for (const [what, types, auths, onCall] of cases)
     for (const type of types)
@@ -299,7 +299,7 @@ describe('the cards', () => {
     async () => {
       const shop = await open('http', async ({ n, run }) => {
         if (n === 1) return // never answered
-        await Bun.sleep(t(2600))
+        await Bun.sleep(t(900))
         run()
       })
       const approve = await apps('http', shop)

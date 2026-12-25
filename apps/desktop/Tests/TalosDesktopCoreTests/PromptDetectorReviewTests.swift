@@ -7,50 +7,6 @@ import Testing
 /// built here says SYNTHETIC.
 @Suite("PromptDetector review")
 struct PromptDetectorReviewTests {
-  /// SYNTHETIC re-flow of a 120-column capture to `width` columns: a rule or a `╌` box row is redrawn at the new width; any other row
-  /// that is too long is word-wrapped, its continuation rows indented as the row was. (Claude Code re-wraps by its own rules; this only
-  /// has to change the layout the way a narrower pane does.)
-  static func reflow(_ rows: [String], width: Int) -> [String] {
-    var out: [String] = []
-    for row in rows {
-      if DialogMatcher.isFrameRule(row) {
-        out.append(String(repeating: row.first(where: { $0 != " " }) ?? "\u{2500}", count: width))
-      } else if row.trimmingCharacters(in: .whitespaces).allSatisfy({ $0 == "\u{254C}" }), !row.trimmingCharacters(in: .whitespaces).isEmpty {
-        out.append(String(repeating: "\u{254C}", count: width))
-      } else if row.count <= width {
-        out.append(row)
-      } else {
-        let indent = String(row.prefix(while: { $0 == " " }))
-        var line = ""
-        for word in row.split(separator: " ", omittingEmptySubsequences: true) {
-          let first = line.isEmpty
-          let candidate = first ? indent + word : line + " " + word
-          if candidate.count > width, !first {
-            out.append(line)
-            line = indent + word
-          } else {
-            line = candidate
-          }
-        }
-        out.append(line)
-      }
-    }
-    return out
-  }
-
-  // MARK: S1
-
-  // MARK: L2
-
-  /// SYNTHETIC: the cursor row of 10 moved to `4. Chat about this`, alone under the second rule.
-  func cursorOnChat() throws -> [String] {
-    try RealScreens.rows("askuser-select").map { row in
-      if row.hasPrefix("\u{276F} 1. Red") { return "  1. Red" }
-      if row.hasPrefix("  4. Chat about this") { return "\u{276F} 4. Chat about this" }
-      return row
-    }
-  }
-
   /// SYNTHETIC: typing into `3. Type something.` with the cursor on it (the typed words replace the label) is not a new prompt.
   @Test func typingIntoTypeSomethingIsNotANewPrompt() throws {
     let real = try #require(PromptDetector.detect(try RealScreens.rows("askuser-select")))

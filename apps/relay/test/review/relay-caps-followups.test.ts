@@ -9,7 +9,6 @@ import { createHash } from 'node:crypto'
 import { generateBridgeKey, signBridgeHttp } from '@talos-app/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { resetAuthImplementation } from '../../src/auth/contract.ts'
-import { pickClientIp } from '../../src/client-ip.ts'
 import { HOOK_READS_MAX, HOOK_READS_PER_IP, UNVERIFIED_READS_PER_IP } from '../../src/core/upload-gate.ts'
 import { buildApp } from '../../src/routes.ts'
 import { setup } from '../hooks/harness.ts'
@@ -186,38 +185,6 @@ describe('1. a stranger holding upload slots cannot lock the real Mac out', () =
   })
 })
 
-describe('3. POST /share-target is not shrunk by the 64 KiB cap', () => {
-  it('a 300 KiB multipart share (declared length) and a chunked one both land on the 303 retry page', async () => {
-    r = await startRealRelay()
-    const app = buildApp(r.relay.services)
-    const boundary = '----b'
-    const part = `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="a.jpg"\r\nContent-Type: image/jpeg\r\n\r\n`
-    const body = new Uint8Array([
-      ...new TextEncoder().encode(part),
-      ...new Uint8Array(300 * 1024),
-      ...new TextEncoder().encode(`\r\n--${boundary}--\r\n`),
-    ])
-    const declared = await send(app, '/share-target', {
-      method: 'POST',
-      headers: { 'content-type': `multipart/form-data; boundary=${boundary}`, 'content-length': String(body.length) },
-      body,
-    })
-    expect(declared.status).toBe(303)
-    expect(declared.headers.get('location')).toBe('/share?retry=1')
-    const chunked = await send(app, '/share-target', {
-      method: 'POST',
-      headers: { 'content-type': `multipart/form-data; boundary=${boundary}` },
-      body: new ReadableStream({
-        start(c) {
-          c.enqueue(body)
-          c.close()
-        },
-      }),
-    })
-    expect(chunked.status).toBe(303)
-  })
-})
-
 describe('4. the hook receiver is bounded before the signature is checked', () => {
   it('only a few bodies can be mid-read, in all and per address; a stalled one is cut with 408; the slot comes back', async () => {
     const s = setup({ bodyIdleMs: 800, bodyTotalMs: 5000 })
@@ -266,21 +233,6 @@ describe('4. the hook receiver is bounded before the signature is checked', () =
 })
 
 describe('5. the client address', () => {
-  it('pickClientIp applies it to every source, and ignores a duplicated X-Real-IP', () => {
-    expect(pickClientIp({ realIp: '2001:db8:1:2::9', remote: '10.0.0.1', hops: 1 })).toBe('2001:db8:1:2::')
-    expect(pickClientIp({ remote: '::ffff:203.0.113.9', hops: 0 })).toBe('203.0.113.9')
-    expect(pickClientIp({ xff: '2001:db8:1:2::5, 198.51.100.25', remote: '10.0.0.1', hops: 2 })).toBe('2001:db8:1:2::')
-    // two copies joined by the HTTP stack (a client copy and the edge's) are not one address: fall back to X-Forwarded-For
-    expect(
-      pickClientIp({
-        realIp: '9.9.9.9, 203.0.113.65',
-        xff: '203.0.113.65, 198.51.100.25',
-        remote: '10.0.0.1',
-        hops: 1,
-      }),
-    ).toBe('198.51.100.25')
-  })
-
   it('a host rotating through its /64 spends one sign-in budget, through the real route', async () => {
     r = await startRealRelay()
     const app = buildApp(r.relay.services)

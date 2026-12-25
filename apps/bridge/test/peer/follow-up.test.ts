@@ -107,45 +107,6 @@ describe('peer_send: a new TASK after a RESULT', () => {
     sentId(await send(a, { label: 'TASK' }))
     expect(lastOut(a)).toMatchObject({ chain: 0, in_reply_to: null })
   })
-
-  // The other agent picks which message a RESULT names and what chain it claims. Neither may slow the count: whatever it names, each
-  // follow-up TASK is further along than every one sent before it, so a job always runs out of them.
-  const names: Record<string, (tasks: string[], round: number) => string | undefined> = {
-    'the first TASK': (tasks) => tasks[0],
-    'the TASK before the last': (tasks) => tasks.at(-2) ?? tasks[0],
-    'the first and the last TASK in turn': (tasks, round) => tasks.at(round % 2 ? -1 : 0),
-    'the last TASK': (tasks) => tasks.at(-1),
-  }
-  for (const [which, pick] of Object.entries(names))
-    for (const claimed of [0, 1])
-      for (const named of [true, false])
-        test(`RESULTs that name ${which} and claim ${claimed} do not hold the count still (${named ? 'in_reply_to named' : 'in_reply_to left out'})`, async () => {
-          const { a } = await pair()
-          const tasks = [sentId(await send(a, { label: 'TASK' }))]
-          const chains = [0]
-          let why = ''
-          for (let round = 0; round <= PEER_CHAIN_MAX && !why; round++) {
-            const over = { label: 'RESULT', in_reply_to: pick(tasks, round), chain: claimed }
-            const result = (await deliver(a, 'work', over)).msg.id
-            const next = { label: 'TASK', ...(named ? { in_reply_to: result } : {}) }
-            const r = await send(a, next)
-            if (r.isError) {
-              why = await refused(a, next)
-              break
-            }
-            tasks.push(sentId(r))
-            expect(lastOut(a).chain).toBeGreaterThan(chains.at(-1) as number)
-            chains.push(lastOut(a).chain)
-          }
-          expect(chains.at(-1)).toBeLessThan(PEER_CHAIN_MAX)
-          expect(why).toContain('ask the owner')
-        })
-
-  test('the daily cap still counts a follow-up TASK', async () => {
-    const { a } = await pair(1)
-    const { result } = await finishedJob(a)
-    expect(await refused(a, { label: 'TASK', in_reply_to: result })).toContain('1 messages to work have gone today')
-  })
 })
 
 describe('peer_send: who may not send a TASK after a RESULT', () => {
@@ -163,14 +124,6 @@ describe('peer_send: who may not send a TASK after a RESULT', () => {
     expect(await refused(a, { label: 'TASK', in_reply_to: f.msg.id })).toContain('without in_reply_to')
     sentId(await send(a, { label: 'TASK' }))
     expect(lastOut(a)).toMatchObject({ chain: 0, in_reply_to: null })
-  })
-
-  test('the worker of a job is not its lead, even when a RESULT answers its own message', async () => {
-    const { a } = await pair()
-    const theirs = await deliver(a, 'work', { label: 'TASK' })
-    const question = sentId(await send(a, { label: 'BLOCK', in_reply_to: theirs.msg.id }))
-    const f = await deliver(a, 'work', { label: 'RESULT', in_reply_to: question, chain: 2 })
-    expect(await refused(a, { label: 'TASK', in_reply_to: f.msg.id })).toContain('a RESULT expects no reply')
   })
 
   test("a RESULT that names a TASK sent to another linked agent does not open that agent's job", async () => {

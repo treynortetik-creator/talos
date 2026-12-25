@@ -609,10 +609,10 @@ def claim_run(cfg, jid, req, at=None):
                 return {"ok": False, "reason": "not_due"}
         elif not C.is_due_day(job, d):
             return {"ok": False, "reason": "not_due"}
-        if C.before_created(job, d, at):
-            return {"ok": False, "reason": "not_due"}
         if not C.is_times(job):
             f = C.fire_dt(job, d)
+        if C.before_created(job, d, at, f):
+            return {"ok": False, "reason": "not_due"}
         if not C.reached(f, at):
             return {"ok": False, "reason": "not_due"}
         if not C.window_open(f, at, job):
@@ -847,7 +847,7 @@ def orphans(cfg, instance):
     """Session claims whose owner file names a bridge instance other than `instance` (N11)."""
     if not isinstance(instance, str) or not instance or len(instance) > 80:
         raise RunError("bad_request", "orphans needs --bridge-instance <id>")
-    return {"orphans": [{"id": i, "ds": ds, "run_id": o.get("run_id")} for i, ds, o in owners(cfg)
+    return {"orphans": [{"id": i, "ds": ds, "run_id": o.get("run_id"), "bridge_instance": o.get("bridge_instance") or ""} for i, ds, o in owners(cfg)
                         if o.get("runner") == "session" and (o.get("bridge_instance") or "") != instance and os.path.isdir(C.claim_path(cfg, i, ds))]}
 
 
@@ -1181,8 +1181,7 @@ def probe(cfg, at=None):
     label = "io.github.chronos.probe." + secrets.token_hex(4)
     work = tempfile.mkdtemp(prefix=".probe.", dir=cfg["home_dir"])
     out_f, err_f = os.path.join(work, "out"), os.path.join(work, "err")
-    plugins = [str(p) for p in cfg["disable_plugins"] if str(p).strip()]
-    settings = json.dumps({"enabledPlugins": dict((p, False) for p in plugins)}, separators=(",", ":")) if plugins else ""
+    settings = C.session_settings_json(cfg)
     # the job limits itself (probe_timeout_s + 5), so a probe whose caller was killed never leaves a one-off launchd job alive
     script = ('export PATH="$1"; L="$2"; cd "$3" || exit 1; shift 3; CHRONOS_RUN=1 "$@" & c=$!; '
               '( sleep "$L"; kill -9 $c 2>/dev/null ) & w=$!; wait $c; rc=$?; kill $w 2>/dev/null; exit $rc')

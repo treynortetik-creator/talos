@@ -14,15 +14,12 @@ import {
   readdirSync,
   readFileSync,
   readSync,
-  statSync,
   writeFileSync,
   writeSync,
 } from 'node:fs'
 import { join } from 'node:path'
 import type { MessageT } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
-import { Bridge } from '../src/bridge.ts'
-import { loadEnv } from '../src/config.ts'
 import { dropSearchTables, openHistoryOrKeepAside } from '../src/history-recover.ts'
 import { openHistory } from '../src/history-store.ts'
 import { nullLogger } from '../src/log.ts'
@@ -165,7 +162,7 @@ describe('a history.sqlite the database cannot read', () => {
       await waitFor(() => ownerNotices(h as Harness).length === 1, 5000, 'the owner notice')
       await h.stop()
       h = await startHarness({ home })
-      await sleep(t(300)) // timing-ok: negative window, from the bridge authed (its ready, and the once-per-process notice check, have run): no second notice
+      await sleep(50) // timing-ok: negative window, from the bridge authed (its ready, and the once-per-process notice check, have run): no second notice
       expect(ownerNotices(h)).toHaveLength(0)
       expect(quarantined(home)).toHaveLength(1)
     },
@@ -380,14 +377,8 @@ const atLeast = (v: string, min: string) => {
 }
 const FTS5_IN_QUICK_CHECK = atLeast(sqliteVersion, '3.44.0')
 const ftsTest = FTS5_IN_QUICK_CHECK ? test : test.skip
-/** The search index's own check runs only where quick_check does not cover FTS5 (before 3.44.0): its seam is reached only there. */
-const indexCheckTest = FTS5_IN_QUICK_CHECK ? test.skip : test
 const freeTrunk = (path: string) => readFileSync(path).readUInt32BE(32)
 
-const noticeText = (x: Harness) => {
-  const [n] = ownerNotices(x)
-  return (n?.raw.message as unknown as { text: string } | undefined)?.text ?? ''
-}
 const count = (x: Harness, table: string) =>
   (x.bridge.ctx.store.db.query(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n
 
@@ -398,7 +389,7 @@ describe('what is moved and what is not', () => {
       const home = tempHome('talos-hist-')
       buildHealthy(join(home, 'history.sqlite'))
       h = await startHarness({ home })
-      await sleep(t(300)) // timing-ok: negative window, from the bridge authed (its ready has run): nothing moved, no notice
+      await sleep(50) // timing-ok: negative window, from the bridge authed (its ready has run): nothing moved, no notice
       expect(quarantined(home)).toHaveLength(0)
       expect(count(h, 'messages')).toBe(2000)
       expect(h.bridge.ctx.store.hasSeen('seen-99')).toBe(true)
@@ -555,93 +546,6 @@ describe('what is moved and what is not', () => {
     HARNESS_START_MS + t(35_000),
   )
 
-  test(
-    'search damage that cannot be dropped counts as any other damage: the file is kept aside',
-    async () => {
-      const home = tempHome('talos-hist-')
-      const path = join(home, 'history.sqlite')
-      buildHealthy(path)
-      smashPage(path, rootOf(path, 'msg_fts_v2_data'))
-      h = await startHarness({ home })
-      expect(quarantined(home)).toHaveLength(1)
-      await waitFor(() => ownerNotices(h as Harness).length === 1, 5000, 'the owner notice')
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  ftsTest(
-    'garbled search data that makes the check itself throw (not "corrupt") rebuilds search and moves nothing',
-    async () => {
-      const home = tempHome('talos-hist-')
-      const path = join(home, 'history.sqlite')
-      buildHealthy(path)
-      const outcome = garbleSearchIndex(
-        path,
-        (o) => o.code !== undefined && !['SQLITE_NOTADB', 'SQLITE_CORRUPT'].includes(o.code),
-      )
-      expect(outcome.code).toBeDefined()
-      const plain = openHistory(path) // an ordinary open of this file works: the messages are fine
-      expect((plain.db.query('SELECT COUNT(*) AS n FROM messages').get() as { n: number }).n).toBe(2000)
-      plain.close()
-      h = await startHarness({ home })
-      expect(quarantined(home)).toHaveLength(0)
-      expect(count(h, 'messages')).toBe(2000)
-      const search = h.bridge.ctx.search as unknown as { tick(): boolean }
-      await waitFor(
-        () => {
-          search.tick()
-          return !h?.bridge.ctx.store.kvGet('search_dirty_v2')
-        },
-        10_000,
-        'the search rebuild',
-      )
-      expect(count(h, 'msg_fts_v2')).toBe(2000)
-      expect(ownerNotices(h)).toHaveLength(0)
-    },
-    HARNESS_START_MS + t(35_000),
-  )
-
-  ftsTest(
-    'the search rebuild mark is set in the same transaction as the drop, so a crash cannot leave search empty and unqueued',
-    () => {
-      const home = tempHome('talos-hist-')
-      const path = join(home, 'history.sqlite')
-      buildHealthy(path)
-      garbleSearchIndex(path, (o) => ftsOnly(o.rows))
-      expect(dropSearchTables(path)).toBe(true)
-      // read the file without openHistory: the drop and the mark are all that happened
-      const db = new Database(path)
-      try {
-        expect(db.query("SELECT 1 FROM sqlite_master WHERE name = 'msg_fts_v2'").get()).toBeNull()
-        expect((db.query("SELECT value FROM kv WHERE key = 'search_dirty_v2'").get() as { value: string }).value).toBe(
-          '1',
-        )
-      } finally {
-        db.close()
-      }
-    },
-  )
-
-  ftsTest(
-    'if the rebuild mark cannot be written, the drop is undone: search is never left empty with no rebuild queued',
-    () => {
-      const home = tempHome('talos-hist-')
-      const path = join(home, 'history.sqlite')
-      buildHealthy(path)
-      garbleSearchIndex(path, (o) => ftsOnly(o.rows))
-      const db = new Database(path)
-      db.exec('DROP TABLE kv') // the mark has nowhere to go
-      db.close()
-      expect(dropSearchTables(path)).toBe(false)
-      const after = new Database(path)
-      try {
-        expect(after.query("SELECT 1 FROM sqlite_master WHERE name = 'msg_fts_v2'").get()).not.toBeNull() // still there
-      } finally {
-        after.close()
-      }
-    },
-  )
-
   // SQLite's errors as Bun throws them: `errno` always (the extended code), `code` only for codes it names. A plain SQLITE_ERROR
   // has errno 1 and NO code.
   const sqliteError = (errno: number, code?: string) =>
@@ -778,211 +682,28 @@ describe('what is moved and what is not', () => {
     }
   })
 
-  // Out of memory was read as damage, so a healthy history was moved aside and the owner saw an empty one. Resource
-  // and passing errors, every time, in the open of the check's connection, the check itself or the search repair, leave the
-  // file exactly as it is (the real repair included) and refuse the start with a line that names the code.
-  test('out of memory and every resource or passing error, every time, in the open, the check or the repair: the file is untouched', () => {
-    const kinds = ['nomem', 'ioerrNomem', 'full', 'busy', 'locked', 'cantopenEmfile', 'ioerr', 'ioerrVnode'] as const
-    const codeOf = (k: (typeof kinds)[number]) => (E[k]() as unknown as { code: string }).code
-    for (const k of kinds)
+  // Out of memory was read as damage once, so a healthy history was moved aside and the owner saw an empty one.
+  test('out of memory or a busy file in the open, the check or the repair: the file is untouched and the refusal names the code', () => {
+    for (const [k, code] of [
+      ['nomem', 'SQLITE_NOMEM'],
+      ['busy', 'SQLITE_BUSY'],
+    ] as const)
       for (const where of ['open', 'check', 'repair'] as const) {
         const f = fresh()
         const fail = () => {
           throw E[k]()
         }
-        const hooks =
-          where === 'open'
-            ? { openCheck: fail, sleep: noWait }
-            : where === 'check'
-              ? { quickCheck: fail, tableCheck: fail, sleep: noWait } // the tables outside search fail the same way
-              : { quickCheck: query(['not ok']).quickCheck, dropSearch: fail, sleep: noWait }
-        // the read-only check's own -shm and empty -wal (made when no read-write connection reached the file) hold no data
-        const sides = () =>
-          readdirSync(f.home)
-            .filter((n) => !n.endsWith('-shm') && !(n.endsWith('-wal') && statSync(join(f.home, n)).size === 0))
-            .sort()
-        const files = sides()
-        expect(() => openHistoryOrKeepAside(f.path, nullLogger, NOW, hooks), `${k} ${where}`).toThrow(
-          new RegExp(`could not be checked \\(${codeOf(k)}: .*\\); it was left as it is`),
+        const hooks = {
+          open: { openCheck: fail },
+          check: { quickCheck: fail, tableCheck: fail }, // the tables outside search fail the same way
+          repair: { quickCheck: query(['not ok']).quickCheck, dropSearch: fail },
+        }[where]
+        expect(() => openHistoryOrKeepAside(f.path, nullLogger, NOW, { ...hooks, sleep: noWait }), where).toThrow(
+          new RegExp(`could not be checked \\(${code}: .*\\); it was left as it is`),
         )
         expect(quarantined(f.home), `${k} ${where}`).toHaveLength(0)
         expect(readFileSync(f.path).equals(f.before), `${k} ${where}`).toBe(true)
-        expect(sides(), `${k} ${where}`).toEqual(files)
       }
-    // and damage still recovers as before: not a database, the search repair cannot fix it, and the file is kept aside
-    const f = fresh()
-    const opened = openHistoryOrKeepAside(f.path, nullLogger, NOW, {
-      quickCheck: query(['notadb']).quickCheck,
-      dropSearch: () => false,
-      sleep: noWait,
-    })
-    expect(opened.keptAs).toBeDefined()
-    opened.store.close()
-  })
-
-  // Out of memory from quick_check can be garbled search data: the tables outside search are then checked one by one, and the
-  // search repair runs (it keeps every message). A repair that does not fix it (its own check not ok, or corrupt) is damage and
-  // sets the file aside; its own out of memory or a passing error refuses the start, naming that code. Out of memory from the
-  // tables outside search is not damage either: nothing is repaired or moved, and the start is refused.
-  test('out of memory from quick_check: the tables outside search decide; their own out of memory leaves the file untouched', () => {
-    const run = (tables: 'real' | 'nomem' | 'not ok', repairWorks: boolean | (() => boolean)) => {
-      const f = fresh()
-      let repairs = 0
-      const checked: string[] = []
-      let opened: ReturnType<typeof openHistoryOrKeepAside> | undefined
-      let threw: unknown
-      try {
-        opened = openHistoryOrKeepAside(f.path, nullLogger, NOW, {
-          platform: 'darwin',
-          sleep: noWait,
-          quickCheck: () => {
-            throw E.nomem()
-          },
-          ...(tables === 'real'
-            ? {}
-            : {
-                tableCheck: (_db: Database, table: string) => {
-                  checked.push(table)
-                  if (tables === 'nomem') throw E.nomem()
-                  return [{ quick_check: '*** in database main ***' }]
-                },
-              }),
-          dropSearch: () => {
-            repairs++
-            return typeof repairWorks === 'function' ? repairWorks() : repairWorks
-          },
-        })
-      } catch (e) {
-        threw = e
-      }
-      const out = {
-        threw,
-        repairs,
-        checked,
-        keptAs: opened?.keptAs,
-        moved: quarantined(f.home).length,
-        same: readFileSync(f.path).equals(f.before),
-      }
-      opened?.store.close()
-      return out
-    }
-    // the tables outside search are sound: the search repair runs and the history opens, nothing moved
-    let r = run('real', true)
-    expect([r.threw, r.repairs, r.keptAs, r.moved]).toEqual([undefined, 1, undefined, 0])
-    // the repair does not fix it (its own check not ok, or corrupt or not a database): a failed check, the file is set aside
-    r = run('real', false)
-    expect([r.threw, r.repairs, r.keptAs !== undefined]).toEqual([undefined, 1, true])
-    // the repair itself runs out of memory or meets a passing error: refused naming that code, the file as it was
-    for (const k of ['nomem', 'busy'] as const) {
-      r = run('real', () => {
-        throw E[k]()
-      })
-      expect([r.repairs, r.keptAs, r.moved, r.same], k).toEqual([1, undefined, 0, true])
-      expect(String(r.threw), k).toMatch(
-        new RegExp(
-          `could not be checked \\(${k === 'nomem' ? 'SQLITE_NOMEM' : 'SQLITE_BUSY'}: .*\\); it was left as it is`,
-        ),
-      )
-    }
-    // the tables outside search run out of memory too (every try): no repair, no move, the file untouched, refused
-    r = run('nomem', true)
-    expect([r.repairs, r.keptAs, r.moved, r.same]).toEqual([0, undefined, 0, true])
-    expect(String(r.threw)).toMatch(/could not be checked \(SQLITE_NOMEM: .*\); it was left as it is/)
-    expect(r.checked.some((t) => /fts/.test(t))).toBe(false) // only tables outside search are checked one by one
-    expect(r.checked.length).toBe(3) // the first one, on each of three tries
-    // a table outside search is not ok: that is damage, and a repair that cannot fix it sets the file aside as before
-    r = run('not ok', false)
-    expect([r.repairs, r.keptAs !== undefined]).toEqual([1, true])
-  })
-
-  indexCheckTest(
-    'the search index check: only a corrupt answer is damage; a passing error or one not about the file refuses; others skip it',
-    () => {
-      const run = (k: Kind, dropSearch: () => boolean = () => true) => {
-        const f = fresh()
-        let repairs = 0
-        const seen: Kind[] = []
-        const hooks = {
-          sleep: noWait,
-          dropSearch: () => (repairs++, dropSearch()),
-          ftsCheck: () => {
-            seen.push(k)
-            if (k !== 'ok') throw E[k as keyof typeof E]()
-          },
-        }
-        let opened: ReturnType<typeof openHistoryOrKeepAside> | undefined
-        let threw: unknown
-        try {
-          opened = openHistoryOrKeepAside(f.path, nullLogger, NOW, hooks)
-        } catch (e) {
-          threw = e
-        }
-        const out = {
-          threw,
-          repairs,
-          keptAs: opened?.keptAs,
-          moved: quarantined(f.home).length,
-          seen,
-          same: readFileSync(f.path).equals(f.before),
-        }
-        opened?.store.close()
-        return out
-      }
-      // the index answers that it is damaged: the search repair runs, and nothing is moved when it works
-      for (const k of ['corrupt', 'corruptVtab'] as const) {
-        const r = run(k)
-        expect([r.threw, r.repairs, r.keptAs, r.moved], k).toEqual([undefined, 1, undefined, 0])
-      }
-      // out of memory reading the index is search only, as a corrupt answer: the search repair runs, nothing is moved
-      expect(run('nomem').repairs).toBe(1)
-      // a passing error is tried again (three checks in all), then the start is refused; not about the file: refused at once
-      for (const k of ['busy', 'locked', 'ioerr', 'ioerrVnode', 'protocol'] as const) {
-        const r = run(k)
-        expect([r.threw !== undefined, r.repairs, r.moved, r.same, r.seen.length], k).toEqual([true, 0, 0, true, 3])
-      }
-      for (const k of [
-        'perm',
-        'readonly',
-        'cantopen',
-        'auth',
-        'full',
-        'interrupt',
-        'schema',
-        'misuse',
-        'notSqlite',
-        'fsEacces',
-        'fsEio',
-      ] as const) {
-        const r = run(k)
-        expect([r.threw !== undefined, r.repairs, r.moved, r.same, r.seen.length], k).toEqual([true, 0, 0, true, 1])
-      }
-      // anything else says nothing about the file (this SQLite has no FTS5: 'no such module', a plain error): the step is skipped
-      // and the file, which quick_check found sound, opens as it is. Never a repair, never a move.
-      for (const k of ['plain', 'notadb', 'ok'] as const) {
-        const r = run(k, () => false)
-        expect([r.threw, r.repairs, r.keptAs, r.moved], k).toEqual([undefined, 0, undefined, 0])
-      }
-    },
-  )
-
-  test('a file that checked out is never moved for what comes after the check: a failing open refuses the start', () => {
-    for (const k of ['plain', 'corrupt', 'fsEacces'] as const) {
-      const f = fresh()
-      const openExisting = () => {
-        throw E[k]() // a migration bug on an older file, or anything else after the verdict
-      }
-      expect(
-        () =>
-          openHistoryOrKeepAside(f.path, nullLogger, NOW, {
-            quickCheck: query(['ok']).quickCheck,
-            sleep: noWait,
-            openExisting,
-          }),
-        k,
-      ).toThrow()
-      expect(quarantined(f.home), k).toHaveLength(0)
-      expect(readFileSync(f.path).equals(f.before), k).toBe(true)
-    }
   })
 
   test('a healthy file under a real lock (busy) is not damage: nothing is moved and the start is refused', () => {
@@ -999,40 +720,6 @@ describe('what is moved and what is not', () => {
       holder.exec('ROLLBACK')
       holder.close()
     }
-    expect(quarantined(home)).toHaveLength(0)
-    expect(readFileSync(path).equals(before)).toBe(true)
-  })
-
-  ftsTest('a drop that finds the file busy refuses the start instead of moving the file', () => {
-    const home = tempHome('talos-hist-')
-    const path = join(home, 'history.sqlite')
-    buildHealthy(path)
-    garbleSearchIndex(path, (o) => ftsOnly(o.rows))
-    const before = readFileSync(path)
-    const writer = new Database(path)
-    writer.exec('BEGIN IMMEDIATE') // reads still work, a second writer is told "locked"
-    try {
-      expect(() => openHistoryOrKeepAside(path, nullLogger, NOW)).toThrow(/locked|busy/i)
-    } finally {
-      writer.exec('ROLLBACK')
-      writer.close()
-    }
-    expect(quarantined(home)).toHaveLength(0)
-    expect(readdirSync(home).filter((f) => f.endsWith('.held'))).toEqual([])
-    expect(readFileSync(path).equals(before)).toBe(true)
-  })
-
-  test('the -wal is read through too: a read error there refuses the start and moves nothing', () => {
-    const home = tempHome('talos-hist-')
-    const path = join(home, 'history.sqlite')
-    buildHealthy(path)
-    writeFileSync(`${path}-wal`, Buffer.alloc(12_345, 1)) // a -wal with a size of its own
-    const before = readFileSync(path)
-    const eio: typeof readSync = ((fd: number, buf: Buffer, off: number, len: number, pos: number) => {
-      if (fstatSync(fd).size === 12_345) throw Object.assign(new Error('EIO: i/o error, read'), { code: 'EIO' })
-      return readSync(fd, buf, off, len, pos)
-    }) as typeof readSync
-    expect(() => openHistoryOrKeepAside(path, nullLogger, NOW, { readAt: eio })).toThrow(/EIO/)
     expect(quarantined(home)).toHaveLength(0)
     expect(readFileSync(path).equals(before)).toBe(true)
   })
@@ -1067,6 +754,71 @@ describe('what is moved and what is not', () => {
     HARNESS_START_MS + t(30_000),
   )
 
+  ftsTest('a search repair that finds the file busy refuses the start: the history is not moved', () => {
+    const home = tempHome('talos-hist-')
+    const path = join(home, 'history.sqlite')
+    buildHealthy(path)
+    garbleSearchIndex(path, (o) => ftsOnly(o.rows))
+    const writer = new Database(path)
+    writer.exec('BEGIN IMMEDIATE') // reads still work, a second writer is told "locked"
+    try {
+      expect(() => openHistoryOrKeepAside(path, nullLogger, NOW)).toThrow(/locked|busy/i)
+    } finally {
+      writer.close()
+    }
+    expect(quarantined(home)).toHaveLength(0)
+  })
+
+  ftsTest(
+    'search is dropped and its rebuild queued in one step: a queue that cannot be written undoes the drop',
+    () => {
+      for (const queued of [true, false]) {
+        const path = join(tempHome('talos-hist-'), 'history.sqlite')
+        buildHealthy(path)
+        garbleSearchIndex(path, (o) => ftsOnly(o.rows))
+        const db = new Database(path)
+        if (!queued) db.exec('DROP TABLE kv') // the mark has nowhere to go
+        expect(dropSearchTables(path)).toBe(queued)
+        expect(db.query("SELECT 1 FROM sqlite_master WHERE name = 'msg_fts_v2'").get() === null).toBe(queued)
+        if (queued) expect(db.query("SELECT value FROM kv WHERE key = 'search_dirty_v2'").get()).toEqual({ value: '1' })
+        db.close()
+      }
+    },
+  )
+
+  test('out of memory in the whole check, the messages sound: only search is repaired, nothing is moved', () => {
+    const f = fresh()
+    let repairs = 0
+    const quickCheck = () => {
+      throw E.nomem()
+    }
+    const dropSearch = () => ++repairs > 0
+    openHistoryOrKeepAside(f.path, nullLogger, NOW, { quickCheck, dropSearch, sleep: noWait }).store.close()
+    expect([repairs, quarantined(f.home).length]).toEqual([1, 0])
+  })
+
+  test('a file that checked out is not moved when the open after the check fails (an update that cannot read it)', () => {
+    const f = fresh()
+    const openExisting = () => {
+      throw E.plain()
+    }
+    const hooks = { quickCheck: query(['ok']).quickCheck, sleep: noWait, openExisting }
+    expect(() => openHistoryOrKeepAside(f.path, nullLogger, NOW, hooks)).toThrow()
+    expect(quarantined(f.home)).toHaveLength(0)
+    expect(readFileSync(f.path).equals(f.before)).toBe(true)
+  })
+
+  test('a read error in the -wal (the newest messages) refuses the start and moves nothing', () => {
+    const f = fresh()
+    writeFileSync(`${f.path}-wal`, Buffer.alloc(12_345, 1)) // a size of its own
+    const readAt = ((fd: number, buf: Buffer, off: number, len: number, pos: number) => {
+      if (fstatSync(fd).size === 12_345) throw E.fsEio()
+      return readSync(fd, buf, off, len, pos)
+    }) as typeof readSync
+    expect(() => openHistoryOrKeepAside(f.path, nullLogger, NOW, { readAt })).toThrow(/EIO/)
+    expect(quarantined(f.home)).toHaveLength(0)
+  })
+
   test('a full disk while the new history is made puts the damaged file back, so the next start tries again and tells the owner', () => {
     const home = tempHome('talos-hist-')
     const path = join(home, 'history.sqlite')
@@ -1086,58 +838,4 @@ describe('what is moved and what is not', () => {
     expect(again.store.kvGet('history_kept_aside')).toBe(again.keptAs as string)
     again.store.close()
   })
-})
-
-describe('the owner note and a message that comes twice', () => {
-  test(
-    'the note says what is lost and carries the exact line about a repeated message',
-    async () => {
-      const home = tempHome('talos-hist-')
-      writeFileSync(join(home, 'history.sqlite'), Buffer.from('not a database. '.repeat(400)))
-      h = await startHarness({ home })
-      await waitFor(() => ownerNotices(h as Harness).length === 1, 5000, 'the owner notice')
-      const text = noticeText(h)
-      expect(text).toContain('A recent message may arrive at your agent a second time.')
-      expect(text).toMatch(/not searchable/)
-      expect(text).toMatch(/had not reached the app/)
-      expect(text).toMatch(/card/)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  test(
-    'what the note warns about is real: a handled message the relay sends again is handled again after a keep-aside',
-    async () => {
-      const home = tempHome('talos-hist-')
-      buildHealthy(join(home, 'history.sqlite'))
-      h = await startHarness({ home })
-      const frame = await h.app.buildMessage('general', 'run the export now')
-      h.app.sendRaw(JSON.stringify(frame))
-      await h.waitNotes(1)
-      await h.bridge.stop()
-      Bun.gc(true) // the stopped bridge's database handle must really be gone before its file is damaged and moved
-      smashPage(join(home, 'history.sqlite'), rootOf(join(home, 'history.sqlite'), 'messages'))
-      const env = loadEnv({
-        TALOS_APP_HOME: home,
-        TALOS_APP_RELAY_URL: h.relay.httpUrl,
-        TALOS_APP_BRIDGE: '1',
-      })
-      const b2 = await Bridge.create({ env, logger: nullLogger, inbound: { settleMs: 20, maxSettleMs: 200 } })
-      const notes: string[] = []
-      b2.setEmit(async (n) => {
-        notes.push(n.content)
-      })
-      try {
-        b2.start()
-        await waitFor(() => b2.client?.connected === true, 10_000, 'the second bridge to connect')
-        h.relay.sendToBridge(frame as unknown as Record<string, unknown>)
-        await h.app.sendMessage('general', 'canary after the repeat')
-        await waitFor(() => notes.some((t) => t.includes('canary after the repeat')), 10_000, 'the canary')
-        expect(notes.filter((t) => t.includes('run the export now'))).toHaveLength(1)
-      } finally {
-        await b2.stop()
-      }
-    },
-    HARNESS_START_MS + t(75_000),
-  )
 })

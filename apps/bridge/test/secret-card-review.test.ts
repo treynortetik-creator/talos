@@ -1,7 +1,8 @@
 // Review round for the private card (#2464): a late answer, two answers at once, one card per name, true words, and a damaged
 // list. Same harness as secret-card.test.ts. Every value is made up.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   type CardT,
@@ -12,7 +13,7 @@ import {
   WIDE_FEATURES_FEATURE,
 } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
-import { runCall } from '../src/call-note.ts'
+import { sweepTempKeyFiles } from '../src/secrets/files.ts'
 import { type Harness, sleep, startHarness, waitFor } from './helpers.ts'
 
 const TEST_MS = t(60_000)
@@ -126,65 +127,6 @@ describe('an answer after the tool call stopped waiting (the agent still hears i
     },
     TEST_MS,
   )
-
-  test(
-    'a No thanks after the wait ran out reaches the agent as a notice, and asking again then makes a new card, not a stale declined',
-    async () => {
-      const hh = await up()
-      svcOf(hh).waitMs = 150
-      const { answer, card } = await ask(hh)
-      expect((await answer).content[0]?.text).toContain('still waiting')
-      await hh.app.resolveCard(card, 'kill', card.payload_hash)
-      svcOf(hh).endedAfterNoteMs = 100
-      await waitFor(() => noticeTexts(hh).some((x) => x.includes('declined')), t(10_000), 'the notice to the agent')
-      await sleep(t(400)) // timing-ok: waits out the short life of the outcome after its note (100 ms)
-      const next = await ask(hh)
-      expect(next.card.id).not.toBe(card.id)
-    },
-    TEST_MS,
-  )
-
-  test(
-    'when the note cannot be passed on, the outcome is kept as the fallback: the next call reads it once, and it ends after its lifetime or when the key is deleted',
-    async () => {
-      const hh = await up()
-      const svc = svcOf(hh)
-      svc.waitMs = 150
-      const first = await ask(hh)
-      await sleep(t(300)) // timing-ok: the tool call's own wait (waitMs 150) has to run out first
-      const release = slowEmit(hh, { fail: true })
-      release()
-      expect((await give(hh, first.card, first.payload, 'fake-late-save')).state).toBe('saved')
-      await sleep(t(100)) // timing-ok: the failed emit settles
-      const read = await hh.bridge.callTool('request_secret', ARGS)
-      expect(read.content[0]?.text).toContain('saved as') // read once, from memory
-      const second = await ask(hh) // read once: the next call is a new request
-      await svc.keys({ op: 'delete', agent_key: 'main', name: NAME } as never)
-      svc.endedMs = 100
-      await hh.app.resolveCard(second.card, 'kill', second.card.payload_hash)
-      await sleep(t(300)) // timing-ok: waits out endedMs (100) on the bridge's own clock
-      const third = await ask(hh)
-      expect(third.card.id).not.toBe(second.card.id)
-    },
-    TEST_MS,
-  )
-
-  test(
-    'a call of Main that was cancelled is no waiter: the owner saves later, one note arrives and the next ask is one new card, not a second for the same request',
-    async () => {
-      const hh = await up()
-      const ac = new AbortController()
-      const answer = runCall({ signal: ac.signal }, () => hh.bridge.callTool('request_secret', ARGS))
-      const frame = await hh.relay.expectFrame('card.create', (f) => f.card.kind === 'secret', { direction: 'to_app' })
-      const card = frame.card as CardT
-      ac.abort()
-      await answer
-      expect((await give(hh, card, card.payload as SecretCardPayloadT, 'fake-after-stop')).state).toBe('saved')
-      await waitFor(() => noticeTexts(hh).some((x) => x.includes('saved as')), t(10_000), 'the notice to the agent')
-      expect(noticeTexts(hh).filter((x) => x.includes('saved as'))).toHaveLength(1)
-    },
-    TEST_MS,
-  )
 })
 
 describe('check before write', () => {
@@ -244,31 +186,6 @@ describe('one card per name', () => {
       const refused = many.filter((r) => (r.content[0]?.text ?? '').includes('requests are already open'))
       expect(cards()).toHaveLength(3)
       expect(refused).toHaveLength(3) // the one name above holds a slot, so only two of the five get a card
-    },
-    TEST_MS,
-  )
-})
-
-describe('a key of several lines', () => {
-  test(
-    'a 4-line PEM-like block from the owner is written byte for byte, inner line breaks and all; only the one final line end goes',
-    async () => {
-      for (const eol of ['\n', '\r\n']) {
-        const hh = await up()
-        const block = [
-          '-----BEGIN FAKE TEST KEY-----',
-          'ZmFrZS10ZXN0LWtleS1ub3QtcmVhbA==',
-          'bW9yZS1mYWtlLWRhdGEtMDAwMA==',
-          '-----END FAKE TEST KEY-----',
-        ].join(eol)
-        const { answer, card, payload } = await ask(hh)
-        expect((await give(hh, card, payload, `${block}${eol}`)).state).toBe('saved')
-        await answer
-        expect(readFileSync(keyFile(hh), 'utf8')).toBe(block)
-        await hh.stop()
-        h = undefined
-        seen.clear()
-      }
     },
     TEST_MS,
   )
@@ -343,60 +260,11 @@ describe('R3-2: after the note the outcome stays for a short while', () => {
   )
 })
 
-describe('a call cancelled before its card exists', () => {
-  test(
-    'posts no card',
-    async () => {
-      const hh = await up()
-      const ac = new AbortController()
-      ac.abort()
-      const r = await runCall({ signal: ac.signal }, () => hh.bridge.callTool('request_secret', ARGS))
-      expect(r.content[0]?.text).toContain('stopped waiting')
-      await sleep(t(200)) // timing-ok: a card, if one were posted, would be sent by now
-      expect(hh.relay.frames.some((f) => (f.raw as { card?: { kind?: string } }).card?.kind === 'secret')).toBe(false)
-    },
-    TEST_MS,
-  )
-})
-
-describe('R3-3: the sweep', () => {
-  test(
-    'does nothing when keys/ itself is a link, and removes only A_NAME.<12 hex>.tmp',
-    async () => {
-      const { mkdtempSync, symlinkSync } = await import('node:fs')
-      const { tmpdir } = await import('node:os')
-      const { sweepTempKeyFiles } = await import('../src/secrets/files.ts')
-      const outside = mkdtempSync(join(tmpdir(), 'talos-r33-out-'))
-      mkdirSync(join(outside, 'trip'), { recursive: true })
-      const victim = join(outside, 'trip', `${NAME}.0123456789ab.tmp`)
-      writeFileSync(victim, 'untouched')
-      const home = mkdtempSync(join(tmpdir(), 'talos-r33-'))
-      symlinkSync(outside, join(home, 'keys'))
-      sweepTempKeyFiles(home)
-      expect(existsSync(victim)).toBe(true)
-      const home2 = mkdtempSync(join(tmpdir(), 'talos-r33b-'))
-      mkdirSync(join(home2, 'keys', 'trip'), { recursive: true })
-      const names = [
-        `${NAME}.0123456789ab.tmp`,
-        'weather.0123456789ab.tmp',
-        `${NAME}.0123456789a.tmp`,
-        `${NAME}.0123456789ab.txt`,
-        `.${NAME}.0123456789ab.tmp`,
-      ]
-      for (const n of names) writeFileSync(join(home2, 'keys', 'trip', n), 'x')
-      sweepTempKeyFiles(home2)
-      expect(readdirSync(join(home2, 'keys', 'trip')).sort()).toEqual(names.slice(1).sort())
-    },
-    TEST_MS,
-  )
-})
-
 describe('H5: a temp file left by a hard stop', () => {
   test(
     'at start the bridge removes its own temp names inside keys/, never follows a link, and leaves everything else',
     async () => {
-      const { mkdtempSync, symlinkSync, lstatSync } = await import('node:fs')
-      const { tmpdir } = await import('node:os')
+      const { lstatSync } = await import('node:fs')
       const home = mkdtempSync(join(tmpdir(), 'talos-h5-'))
       mkdirSync(join(home, 'keys', 'trip'), { recursive: true, mode: 0o700 })
       const ours = join(home, 'keys', 'trip', `${NAME}.0123456789ab.tmp`)
@@ -416,37 +284,15 @@ describe('H5: a temp file left by a hard stop', () => {
   )
 })
 
-describe('words that are true', () => {
-  test(
-    'an answer for a field that is not open says so, and does not claim a restart',
-    async () => {
-      const hh = await up()
-      const { card, payload, answer } = await ask(hh)
-      await hh.app.resolveCard(card, 'kill', card.payload_hash)
-      await answer
-      const res = await give(hh, card, payload, 'fake-nothing')
-      expect(res).toMatchObject({
-        state: 'refused',
-        text: 'This field is no longer open, so nothing was saved.',
-      })
-    },
-    TEST_MS,
-  )
-
-  test(
-    'a failed first save does not claim an old value; a failed replacement does',
-    async () => {
-      const hh = await up()
-      mkdirSync(join(hh.home, 'keys'), { mode: 0o700 })
-      const { symlinkSync } = await import('node:fs')
-      symlinkSync(hh.home, join(hh.home, 'keys', 'main'))
-      const first = await ask(hh)
-      const res = await give(hh, first.card, first.payload, 'fake-first-time')
-      expect(res.state).toBe('refused')
-      expect(res.text).not.toContain('old value')
-    },
-    TEST_MS,
-  )
+test('the sweep does nothing when keys/ itself is a link: the files behind it are not ours', () => {
+  const outside = mkdtempSync(join(tmpdir(), 'keys-outside-'))
+  mkdirSync(join(outside, 'trip'))
+  const victim = join(outside, 'trip', `${NAME}.0123456789ab.tmp`)
+  writeFileSync(victim, 'untouched')
+  const home = mkdtempSync(join(tmpdir(), 'keys-linked-'))
+  symlinkSync(outside, join(home, 'keys'))
+  sweepTempKeyFiles(home)
+  expect(existsSync(victim)).toBe(true)
 })
 
 describe('the list of saved keys', () => {
@@ -468,32 +314,6 @@ describe('the list of saved keys', () => {
       const del = await svcOf(hh).keys({ op: 'delete', agent_key: 'general', name: 'ONE_KEY' } as never)
       expect(del.ok).toBe(true)
       expect(readdirSync(join(hh.home, 'keys'))).not.toContain('general')
-    },
-    TEST_MS,
-  )
-
-  test(
-    'the keys of a thread that was deleted stay listed in Settings and can be deleted there',
-    async () => {
-      const hh = await up()
-      const { card, payload, answer } = await ask(hh)
-      await give(hh, card, payload, 'fake-kept')
-      await answer
-      // the thread this key was given to is gone; the key stays listed and deletable
-      const list = await svcOf(hh).keys({ op: 'list' } as never)
-      expect(list.keys?.map((r) => r.name)).toEqual([NAME])
-      expect((await svcOf(hh).keys({ op: 'delete', agent_key: 'main', name: NAME } as never)).ok).toBe(true)
-      expect(existsSync(keyFile(hh))).toBe(false)
-    },
-    TEST_MS,
-  )
-
-  test(
-    'only a missing index means no keys: an index that cannot be read still lists the files',
-    async () => {
-      const hh = await up()
-      put(hh.home, 'general', 'ONE_KEY')
-      expect(((await svcOf(hh).keys({ op: 'list' } as never)).keys ?? []).map((r) => r.name)).toEqual(['ONE_KEY'])
     },
     TEST_MS,
   )

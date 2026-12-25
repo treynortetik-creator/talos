@@ -141,7 +141,7 @@ struct OsSandboxMainTests {
     #expect(r.wait(15) { r.sup.tickNow(); return stopReason(r.phase()) == .startFailed(configUnreadableLine) }, "\(r.phase()), \(r.audit)")
     #expect(r.starts.count == 1, "no second start without the folders: \(r.starts.count)")
     #expect(r.audit.contains("os_sandbox_config_unreadable") && r.audit.contains("kept on") && r.audit.contains("os_sandbox_refused"), "\(r.audit)")
-    Thread.sleep(forTimeInterval: 1)
+    Thread.sleep(forTimeInterval: 0.5)  // timing-ok: a negative window, nothing may come in it
     #expect(r.phonePosts.allSatisfy { !$0.contains("stays on") }, "the older note is not sent with the refusal: \(r.phonePosts)")
     // mended: the next start goes ahead
     try setSwitch(r, true)
@@ -180,7 +180,7 @@ struct OsSandboxMainTests {
     own.sup.restartCold()
     #expect(own.wait(15) { own.sup.tickNow(); return isRunning(own.phase()) && own.starts.count == 2 }, "\(own.phase()), \(own.audit)")
     #expect(own.audit.contains("kept on"), "\(own.audit)")
-    Thread.sleep(forTimeInterval: 1)
+    Thread.sleep(forTimeInterval: 0.5)  // timing-ok: a negative window, nothing may come in it
     #expect(own.phonePosts.allSatisfy { !$0.contains("the extra lock stays on") }, "a launch without the lock does not say it stays on: \(own.phonePosts)")
 
     let refused = try sandboxRig(on: true)
@@ -194,7 +194,7 @@ struct OsSandboxMainTests {
     refused.sup.restartCold()
     let line = "devices.json has another name on this disk (a hard link); remove the other link, then start again"
     #expect(refused.wait(15) { refused.sup.tickNow(); return stopReason(refused.phase()) == .startFailed(line) }, "\(refused.phase())")
-    Thread.sleep(forTimeInterval: 1)
+    Thread.sleep(forTimeInterval: 0.5)  // timing-ok: a negative window, nothing may come in it
     #expect(refused.phonePosts.allSatisfy { !$0.contains("the extra lock stays on") }, "a refused start does not say it: \(refused.phonePosts)")
   }
 

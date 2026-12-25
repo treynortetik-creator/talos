@@ -54,7 +54,7 @@ ${stub}`,
   const plists = existsSync(agents) ? readdirSync(agents).filter((f) => f.endsWith('.plist')) : []
   const text = (f: string) => readFileSync(join(agents, f), 'utf8')
   const calls = existsSync(join(T, 'launchctl.calls')) ? readFileSync(join(T, 'launchctl.calls'), 'utf8') : ''
-  return { T, home, agents, r, plists, text, calls }
+  return { T, home, r, plists, text, calls }
 }
 
 describe('ci-nightly-install.sh', () => {

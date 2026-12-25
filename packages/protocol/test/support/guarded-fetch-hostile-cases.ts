@@ -132,7 +132,7 @@ export function defineHostileCases(api: Api): void {
     it('headers then silence: reading the body rejects with a TimeoutError', async () => {
       // The limit covers the whole exchange, headers included, so it must be far longer than any slow runner needs to get
       // the headers; the test then waits out the silence. Nothing here is a race that load can win.
-      const res = await f(2000)(url('/headers-then-silence'))
+      const res = await f(500)(url('/headers-then-silence'))
       const e = await settle(res.text())
       expect(e).toBeInstanceOf(Error)
       expect((e as Error).name).toBe('TimeoutError')

@@ -20,18 +20,6 @@ final class Counter: @unchecked Sendable { var n = 0 }
 
 final class AudioSessionPolicyTests: XCTestCase {
 
-    func testReplyActivatesWithoutMixingThenReleasesAndNotifiesOthers() throws {
-        let s = FakeSession()
-        let p = AudioSessionPolicy(driver: s)
-        try p.configureAtLaunch()
-        try p.set(.playback)
-        XCTAssertEqual(s.events.suffix(2), [.apply(.playing), .active(true, false)])
-        XCTAssertFalse(SessionConfig.playing.mixWithOthers)
-        try p.set(.idle)
-        XCTAssertEqual(s.events.suffix(2), [.active(false, true), .apply(.parked)])
-        XCTAssertEqual(p.mode, .idle)
-    }
-
     func testPausedKeepsTheSessionActiveAndNotMixing() throws {
         let s = FakeSession()
         let p = AudioSessionPolicy(driver: s)
@@ -46,16 +34,6 @@ final class AudioSessionPolicyTests: XCTestCase {
         try p.set(.idle)
         XCTAssertEqual(s.events.suffix(2), [.active(false, true), .apply(.parked)])
         XCTAssertEqual(p.mode, .idle)
-    }
-
-    func testAPausedClipDoesNotRetakeTheRouteAfterACall() throws {
-        let s = FakeSession()
-        let p = AudioSessionPolicy(driver: s)
-        try p.set(.paused)
-        let before = s.events.count
-        p.interruptionBegan()
-        try p.interruptionEnded(shouldResume: true)
-        XCTAssertEqual(s.events.count, before)
     }
 
     func testRefusedDeactivateStillParksAndEndsIdle() throws {

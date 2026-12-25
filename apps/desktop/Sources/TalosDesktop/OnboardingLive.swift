@@ -109,6 +109,8 @@ enum OnboardingLive {
     deps.join = JoinLive.deps(model: model, configureWeb: { web.configure(relayUrl: $0, configEnv: $1) })
     deps.restartAgent = { model.restartToApply() }
     deps.forgetWindowRelay = { web.forgetRelayForNow() }
+    deps.keepAwake = { model.setSwitch(.keepAwakeOnAC, $0) }
+    deps.hasBattery = { SystemPower.hasBattery }
     deps.showTalos = { web.show() }
     deps.showSetup = {
       guard case .window(let n) = PressWindows.place(of: .setup), let window = NSApp.window(withWindowNumber: n) else { return }

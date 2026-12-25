@@ -44,14 +44,6 @@ export async function expireSession(): Promise<void> {
   await api.post(`http://127.0.0.1:${CORE}/__expire`);
   await api.dispose();
 }
-/** What the core saw of the import: the uploads (their parts, place, size and who sent them), the writes (commit, release, cancel, undo) and the runs. */
-export const importLog = (): Promise<{ uploads: { origin: string | null; contentType: string; contentLength: string | null; cookieNames: string[]; parts: { name: string; filename: string | null }[]; place: string | null; bytes: number; answered: number | null }[]; writes: { do: string; id: string; paths?: string[] }[]; runs: { id: string; state: string }[] }> => peek('/__imports');
-/** Lets an upload the core is holding (state `stall` or `hold`) go on. */
-export async function releaseUpload(): Promise<void> {
-  const api = await request.newContext();
-  await api.post(`http://127.0.0.1:${CORE}/__import-release`);
-  await api.dispose();
-}
 export const writes = (): Promise<{ origin: string | null; body: unknown }[]> => peek('/__writes');
 
 export const PAGE = (n: number): string => `/page/00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -75,47 +67,6 @@ export async function tapTo(page: Page, path: string): Promise<void> {
   }, path);
 }
 
-/**
- * WebKit has no clipboard permission to grant, so the clipboard is replaced before the page's own scripts run: a recorder (`ok`), one that
- * refuses (`reject`), one that throws (`throw`), or none at all (`none`, as on an address that is not secure). It also records whether the tap
- * was still in force when the copy was asked for (`navigator.userActivation`), which is what Safari insists on.
- */
-export type ClipboardMode = 'ok' | 'reject' | 'throw' | 'none';
-export async function fakeClipboard(page: Page, mode: ClipboardMode = 'ok'): Promise<void> {
-  await page.addInitScript((m) => {
-    const w = window as unknown as { __copied: string[]; __active: (boolean | undefined)[] };
-    w.__copied = [];
-    w.__active = [];
-    const writeText = (t: string): Promise<void> => {
-      w.__active.push(navigator.userActivation?.isActive);
-      if (m === 'throw') throw new DOMException('no', 'NotAllowedError');
-      if (m === 'reject') return Promise.reject(new DOMException('no', 'NotAllowedError'));
-      w.__copied.push(t);
-      return Promise.resolve();
-    };
-    Object.defineProperty(navigator, 'clipboard', { value: m === 'none' ? undefined : { writeText }, configurable: true });
-  }, mode);
-}
-export const copiedTexts = (page: Page): Promise<string[]> => page.evaluate(() => (window as unknown as { __copied: string[] }).__copied);
-export const copyAsked = (page: Page): Promise<(boolean | undefined)[]> => page.evaluate(() => (window as unknown as { __active: (boolean | undefined)[] }).__active);
-export const selectedText = (page: Page): Promise<string> => page.evaluate(() => String(getSelection()));
-
-/** Time stands still from the start of the page, until the test moves it (a poll or a 3-second note then happens exactly when the test says). */
-export async function frozenClock(page: Page): Promise<void> {
-  await page.clock.install({ time: new Date('2026-12-08T09:00:00+09:00') });
-  await page.clock.pauseAt(new Date('2026-12-08T09:00:01+09:00'));
-}
-
-/** How many times the core was asked for the set-up answer since the state was last set. */
-export const setupAsks = async (): Promise<number> => (await coreLog()).filter((l) => l === 'GET /api/setup-status').length;
-
-/** The tab being hidden or shown, as the page's own code sees it. */
-export const tabIs = (page: Page, state: 'hidden' | 'visible'): Promise<void> =>
-  page.evaluate((s) => {
-    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => s });
-    document.dispatchEvent(new Event('visibilitychange'));
-  }, state);
-
 /** Changes what the core does from now on, without starting again: `write`, or `failMe: 'next'` to fail the next /api/me once. */
 export async function setNow(change: { write?: string; failMe?: 'next'; shell?: string; imports?: string }): Promise<void> {
   const api = await request.newContext();
@@ -124,25 +75,7 @@ export async function setNow(change: { write?: string; failMe?: 'next'; shell?: 
 }
 /** A proposal's id in the mock core (test/mock/reviews.ts). */
 export const PR = (n: number): string => `e41b6f08-2d77-4c53-b9a0-3f1d8a6c7${String(n).padStart(3, '0')}`;
-/** Someone else acts: decides the proposal, makes its writer change the words (a new revision), or saves its page again. */
-export async function someoneElse(id: string, what: 'decides' | 'rejects' | 'asks' | 'unknown' | 'revises' | 'moves'): Promise<void> {
-  const api = await request.newContext();
-  await api.post(`http://127.0.0.1:${CORE}/__other?id=${id}&do=${what}`);
-  await api.dispose();
-}
 /** The pages marked "Still right" so far. */
 export const checkedPages = (): Promise<string[]> => peek('/__checked');
-
-/**
- * Which web app the front sends everything to: the plain one (Reviews on, History off, Explore on), the one run with NYX_REVIEWS=off, the one run with NYX_HISTORY=on, or the one run with NYX_GRAPH=off.
- * The switches are read when a web app starts, so each setting is its own web app behind the same front (one small extra process each, the same build).
- */
-export async function webSwitch(to: 'on' | 'off' | 'history' | 'graphoff'): Promise<void> {
-  const api = await request.newContext();
-  await api.post(`${PUBLIC}/__front/web?to=${to}`);
-  await api.dispose();
-}
-/** Reviews on (the default), or the one run with NYX_REVIEWS=off. */
-export const reviewsSwitch = (to: 'on' | 'off'): Promise<void> => webSwitch(to);
 /** How many times the core was asked for the graph since the state was last set. */
 export const graphCalls = (): Promise<number> => peek<number>('/__graph-calls');

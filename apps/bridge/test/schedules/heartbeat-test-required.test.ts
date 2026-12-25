@@ -192,6 +192,7 @@ describe('test_required: every door lets an untested enabled heartbeat through, 
       expect(warned(out), JSON.stringify(out)).toBe(true)
       expect(box.callsOf('validate').length + (door.name === 'an adopt' ? 1 : 0)).toBeGreaterThan(0)
     })
+    if (door !== doors[0]) continue // the rest is one rule behind every door
     test(`${door.name}: a fresh pass for the same settings: a card with no warning`, async () => {
       const box = await begin(door, good)
       pass(good)

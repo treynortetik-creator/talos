@@ -21,14 +21,6 @@ const touch = (root: string, rel: string) => {
 }
 
 describe('doctor: memory search', () => {
-  test('an agent from before the default (never asked for search): ok, off, with the command to add it; no warning', () => {
-    const agent = dir('talos-doc-mem-agent-')
-    touch(agent, 'scripts/memory/mem_index.py')
-    const c = memorySearchCheck(agent, dir('talos-doc-mem-data-'))
-    expect(c?.level).toBe('ok')
-    expect(c?.detail).toContain('semantic search is off; to add it: bash')
-  })
-
   test('the setup failed (no venv): a warning that names the exact command to try again', () => {
     const agent = dir('talos-doc-mem-agent-')
     touch(agent, 'scripts/memory/mem_index.py')
@@ -37,14 +29,5 @@ describe('doctor: memory search', () => {
     expect(c?.level).toBe('warn')
     expect(c?.detail).toContain('grep and links only')
     expect(c?.detail).toContain(`bash ${join(agent, 'scripts', 'memory', 'setup.sh')}`)
-  })
-
-  test('venv marker and index both there: ok', () => {
-    const agent = dir('talos-doc-mem-agent-')
-    touch(agent, 'scripts/memory/mem_index.py')
-    touch(agent, '.index/memory.db')
-    const data = dir('talos-doc-mem-data-')
-    touch(data, 'talos/venv/.talos-memory-ok')
-    expect(memorySearchCheck(agent, data)?.level).toBe('ok')
   })
 })

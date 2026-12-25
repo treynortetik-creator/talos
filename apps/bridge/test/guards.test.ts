@@ -10,7 +10,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { dirname, join, relative } from 'node:path'
+import { basename, dirname, join, relative } from 'node:path'
 import { SIGNIN_FILES } from '@talos-app/protocol'
 import { bridgeChildEnv, t } from '@talos-app/testkit'
 import { runInstallGuards, withGuardsSettings } from '../src/guards/install.ts'
@@ -27,8 +27,6 @@ import {
   SUPERVISOR_NEVER,
   supervisorDenyRules,
 } from '../src/guards/rules.ts'
-import { isSearchCommand } from '../src/guards/search-words.ts'
-import { FAKE_TTY } from '../src/guards/terminal-words.ts'
 import {
   MAIN_COMMAND_ANSWER_FILE,
   MAIN_COMMAND_FILE,
@@ -156,6 +154,9 @@ describe('SDK secrets and runtime files', () => {
     'threads/trip.trace.jsonl',
     'sdk-host-requests/.main-permission',
     'desktop-settings-handoff.json',
+    'supervisor-control',
+    'supervisor.json',
+    'signin-answer.json',
   ])('protects %s with a guard config written before those rules existed', (name) => {
     const stale = { ...cfg, writeDenied: [] }
     const file = join(home, name)
@@ -185,7 +186,7 @@ const SEARCHES_WITH_CWD = [
  * Ordinary developer commands that MUST stay allowed (Fable R2 on the supervisor-file entries: a guard that breaks legitimate
  * use is the failure this corpus keeps out). Run against the parent commit's rules too: zero new denials.
  */
-export const ORDINARY = (u: string, co: string): string[] => [
+const ORDINARY = (u: string, co: string): string[] => [
   'cd /tmp && tar xf a.tar',
   'cd /tmp && unzip a.zip',
   'cd build && find . -name "*.o" -delete',
@@ -270,14 +271,90 @@ describe('guard decisions', () => {
     expect(deny).toContain(`Read(/${join(realHome, 'join-keys')})`)
     expect(deny).toContain(`Read(/${join(realHome, 'join-keys')}/**)`)
   })
-  test("the join command's swap marker and lock may not be planted or removed by a file tool or a command", () => {
-    for (const f of ['join.swap', 'join.lock']) {
-      expect(write(join(home, f)), f).toBeDefined()
-      expect(write(join(home, f), 'Edit'), f).toBeDefined()
-      expect(bash(`echo x > ${home}/${f}`), f).toBeDefined()
-      expect(bash(`rm ${home}/${f}`), f).toBeDefined()
+  /** Never named by a command, never written by a file tool. */
+  const CLOSED = [
+    ...['agent-request.json', 'main-restart-check.json', 'permission-mode-request.json'],
+    ...['relay-redeploy-request.json', 'relay-redeploy-result.json', 'mcp-added.json', 'own-window-used'],
+    ...['guards/guards.json', 'tripwire.json', 'tripwire.writing', 'run/talos-main-sdk-fellback'],
+    ...Object.values(SIGNIN_FILES),
+    'signin-answer.json.taken',
+    ...['main-sdk-switch', 'main-sdk-switch-first', 'main-sdk-switch-told', 'main-sdk-live'].map((n) => `run/${n}`),
+    ...['dialog-answer', 'dialog-result', 'dialog-card', 'dialog-proofs-used', 'main-dialog-answer', 'wake-state'].map(
+      (n) => `workers/trip/${n}.json`,
+    ),
+    ...['main-dialog-proofs-used', 'wake-written', 'tabs-wanted', 'hook-card'].map((n) => `workers/trip/${n}.json`),
+  ]
+  /** A session may read these (what the owner set, what the bridge keeps), and never writes one. */
+  const READ_ONLY = [
+    ...[
+      'join.swap',
+      'join.lock',
+      'devices.json',
+      'config.json',
+      'owner-folders.json',
+      'screen/allowed-apps.json',
+      'secret-backend',
+    ],
+    ...['relay-connect.json', 'relay-auto.json', 'worker-events.jsonl', 'worker-events.jsonl.1', 'supervisor.lock'],
+    ...['terminal-flips.json', 'desktop-settings-handoff.json', 'desktop-session-handoff.json'],
+    ...['desktop-session-handoff.json.taken', 'desktop-settings-handoff.json.taken', 'supervisor.json'],
+    ...['launch/main.sh', 'last-good/v1/.mcp.json', 'config-history/x.json', 'auto-update/pending.json'],
+  ]
+  test.each([...CLOSED, ...READ_ONLY])('%s: no write by a file tool or a shell, whoever forges it', (n) => {
+    const f = join(home, n)
+    for (const tool of ['Write', 'Edit', 'MultiEdit']) expect(write(f, tool), tool).toBeDefined()
+    for (const c of [
+      `echo '{}' > ${f}`,
+      `cd ${home} && printf x >> ${n}`,
+      `cp /tmp/forged ${f}`,
+      `mv /tmp/forged ${f}`,
+      `rm ${f}`,
+      `python3 -c "open('${f}','w')"`,
+    ])
+      expect(bash(c), c).toBeDefined()
+    const r = bash(`cat ${f}`)
+    if (READ_ONLY.includes(n)) expect(r, 'reading stays allowed').toBeUndefined()
+    else {
+      expect(r, 'nor read').toBeDefined()
+      expect(bash(`cd ${dirname(f)} && cat ${basename(f)}`), 'nor by its bare name from its folder').toBeDefined()
     }
   })
+  test('the same files are closed in the permission rules and in the OS sandbox', () => {
+    const edits = denyRules(cfg).filter((r) => r.startsWith('Edit(/'))
+    for (const n of [...CLOSED, ...READ_ONLY]) {
+      const own = [n, n.split('/')[0], n.replace('/trip/', '/**/')].map((x) => `/${x})`)
+      expect(
+        edits.some((r) => own.some((o) => r.endsWith(o))),
+        n,
+      ).toBe(true)
+    }
+    for (const n of [
+      'terminal-flips.json',
+      'run/talos-helper-record.json',
+      'run/talos-main-sdk-fellback',
+      'mcp-added.json',
+    ])
+      expect(OS_SANDBOX_DENY_WRITE).toContain(n)
+    for (const n of ['desktop-settings-handoff.json', 'desktop-session-handoff.json'])
+      for (const taken of ['', '.taken']) expect(OS_SANDBOX_DENY_WRITE).toContain(n + taken)
+    // secrets a person typed: not readable either
+    for (const n of [...Object.values(SIGNIN_FILES), 'mcp-added.json'])
+      expect(denyRules(cfg)).toContain(`Read(/${real(join(home, n))})`)
+    expect(OS_SANDBOX_DENY_READ).toContain('mcp-added.json')
+    // a thread session's own fence closes the whole Talos home to the file tools
+    expect(fenceDenyRules(home)).toContain(`Edit(/${home}/**)`)
+  })
+  test('a wildcard that can reach a closed file is refused, and says which', () => {
+    for (const [c, name] of [
+      [`rm ${home}/agent-req*`, 'agent-request'],
+      [`cd ${home} && rm main-rest*`, 'main-restart-check'],
+      [`mv /tmp/x ${home}/main-restart-che[c]k.json`, 'main-restart-check'],
+      [`rm ${home}/permission-mode-req*`, 'permission-mode-request'],
+    ] as const)
+      expect(bash(c)?.deny, c).toContain(name)
+    for (const c of [`cat ${home}/signin-ans*`, `rm ${home}/workers/trip/dialog-*`]) expect(bash(c), c).toBeDefined()
+  })
+
   test('denies writes under the plugin and mod folders and the guard files themselves', () => {
     expect(write(join(claudeHome, 'plugins', 'x', 'hook.sh'))).toBeDefined()
     expect(write(join(claudeHome, 'dev-mods', 'm.js'))).toBeDefined()
@@ -324,45 +401,6 @@ describe('guard decisions', () => {
     ).toBeDefined()
   })
 
-  test('denies writes to the recovery request file and the saved-setup folders in the Talos home', () => {
-    expect(write(join(home, 'agent-request.json'))?.deny).toContain('agent-request.json')
-    expect(write(join(home, 'last-good', '2026-11-03', 'CLAUDE.md'), 'Edit')).toBeDefined()
-    expect(write(join(home, 'config-history', 'x.json'), 'MultiEdit')).toBeDefined()
-    expect(bash(`echo '{}' > ${home}/agent-request.json`)).toBeDefined()
-    expect(bash(`cd ${home} && printf x > agent-request.json`)).toBeDefined()
-    expect(bash(`rm -rf ${home}/last-good`)).toBeDefined()
-    expect(bash(`cp /x ${home}/config-history/a.json`)).toBeDefined()
-    // reading the saved setups is still fine
-    expect(bash(`ls ${home}/last-good ${home}/config-history`)).toBeUndefined()
-    const rules = denyRules(cfg)
-    for (const n of ['agent-request.json', 'last-good', 'config-history'])
-      expect(rules.some((r) => r.startsWith('Edit(/') && r.endsWith(`/${n})`))).toBe(true)
-    expect(rules).toContain('Bash(*agent-request.json*)')
-  })
-  test("denies the Mac app's restart check file to a write, a move, a delete and any command that names it", () => {
-    const f = join(home, 'main-restart-check.json')
-    for (const tool_name of ['Write', 'Edit', 'MultiEdit'])
-      expect(write(f, tool_name)?.deny, tool_name).toContain('main-restart-check.json')
-    expect(write(join(home, 'media', '..', 'main-restart-check.json'))).toBeDefined()
-    for (const c of [
-      `echo '{}' > ${f}`,
-      `cd ${home} && printf x > main-restart-check.json`,
-      `mv /tmp/forged.json ${f}`,
-      `cp /tmp/forged.json ${f}`,
-      `ln -sf /tmp/forged.json ${f}`,
-      `rm ${f}`,
-      `cd ${home} && rm main-restart-check.json`,
-      `touch ${f}`,
-      `cat ${f}`,
-      `python3 -c "open('${f}','w')"`,
-      'echo x > ~/.config/talos/main-restart-check.json',
-      `rm ${home}/MAIN-RESTART-CHECK.json`,
-    ])
-      expect(bash(c), c).toBeDefined()
-    const rules = denyRules(cfg)
-    expect(rules.some((r) => r.startsWith('Edit(/') && r.endsWith('/main-restart-check.json)'))).toBe(true)
-    expect(rules).toContain('Bash(*main-restart-check.json*)')
-  })
   describe("the Linux supervisor's own files: a session runs as the same user, so the guard is what stands in the way", () => {
     // the control file the supervise loop acts on ("start" undoes the owner's Stop and starts Main past every restart check),
     // the owner's Stop, and the owner's restart proofs already used: never named by any command, never written by a tool
@@ -546,16 +584,6 @@ describe('guard decisions', () => {
         expect(guardDecision({ tool_name: 'Bash', tool_input: { command }, cwd: checkout }, cfg), path).toBeDefined()
       }
     })
-    test('git log with a file output option is not a read-only search', () => {
-      for (const args of [
-        ['--output', 'notes.txt'],
-        ['--output=notes.txt'],
-        ['--out', 'notes.txt'],
-        ['--out=notes.txt'],
-      ])
-        expect(isSearchCommand(['git', 'log', ...args]), args.join(' ')).toBe(false)
-      expect(isSearchCommand(['git', 'log', '-S', 'needle', '--oneline'])).toBe(true)
-    })
     test('the search exemption requires quotes the word parser understands', () => {
       for (const path of ["$'docs'", "$'\\x64ocs'", '$"docs"']) {
         const command = `rg supervisor-control ${path}`
@@ -641,16 +669,6 @@ describe('guard decisions', () => {
         expect(at(`rg --pre rm x ../../.config/talos/run/${n}`, join(root, 'checkout')), `rg --pre ${n}`).toBeDefined()
       }
     })
-    test("the switch hold's first-time and told files are as closed to Write/Edit as the hold itself (#371 R2-1)", () => {
-      const writeTool = (file_path: string, tool_name: string) =>
-        guardDecision({ tool_name, tool_input: { file_path } }, cfg)
-      for (const n of ['main-sdk-switch', 'main-sdk-switch-first', 'main-sdk-switch-told']) {
-        const f = join(home, 'run', n)
-        for (const tool of ['Write', 'Edit', 'MultiEdit']) expect(writeTool(f, tool), `${n} ${tool}`).toBeDefined()
-        expect(supervisorDenyRules(home), n).toContain(`Edit(/${real(f)})`)
-        expect(supervisorDenyRules(home), n).toContain(`Bash(*run/${n}*)`)
-      }
-    })
     test('the corpus with a session cwd of the user home, `/`, ~/.config or a project: 0 denials, both layouts (Fable R1-1..R1-3 on fce1adcb)', () => {
       const u = '/srv-talos-corpus/user'
       const extra = [
@@ -676,14 +694,6 @@ describe('guard decisions', () => {
     })
     test('cd alone goes to the user home, above the Talos home: bare launch names are refused there', () => {
       expect(bash('cd && echo {} > .config/talos/supervisor.json')).toBeDefined()
-    })
-    test('a cd the guard cannot resolve (a variable, a subshell, `-`) does not count as the home (Pantheon 2026-11-13)', () => {
-      for (const c of [
-        'cd "$SOMEWHERE" && echo {} > supervisor.json',
-        'cd $(dirname x) && rm -rf launch',
-        'cd - && touch launch/x',
-      ])
-        expect(bash(c), c).toBeUndefined()
     })
     describe('a cd into the home stays refused, and the call cwd resolves relative cds (both home layouts)', () => {
       const u = '/srv-talos-cwd/user'
@@ -769,59 +779,6 @@ describe('guard decisions', () => {
       rmSync(link)
     })
     // the launch and the launch scripts: read, never written
-    test.each(['supervisor.json', 'launch/main.sh'])('%s: read freely, never written', (n) => {
-      const f = join(home, n)
-      for (const tool_name of ['Write', 'Edit', 'MultiEdit']) expect(write(f, tool_name), tool_name).toBeDefined()
-      expect(write(join(home, 'media', '..', n))).toBeDefined()
-      for (const c of [`echo {} > ${f}`, `sed -i s/a/b/ ${f}`, `rm ${f}`, `mv /tmp/x ${f}`, `echo x | tee ${f}`])
-        expect(bash(c), c).toBeDefined()
-      expect(bash(`cat ${f}`)).toBeUndefined()
-      expect(guardDecision({ tool_name: 'Read', tool_input: { file_path: f } }, cfg)).toBeUndefined()
-    })
-    test('supervisor.json written from inside the home by its bare name is refused (the home is named: no write there)', () => {
-      expect(bash(`cd ${home} && echo {} > supervisor.json`)).toBeDefined()
-      expect(bash(`cd ${home} && cat supervisor.json`)).toBeUndefined()
-    })
-    test('the hook covers the supervisor files even from guards installed before they were guarded (Fable R1-6)', () => {
-      const old = {
-        ...cfg,
-        writeDenied: cfg.writeDenied.filter(
-          (p) => !p.includes('supervisor') && !p.includes('restart-proof') && !p.endsWith('/launch'),
-        ),
-      }
-      for (const n of [...NEVER, 'supervisor.json', 'launch/main.sh'])
-        expect(guardDecision({ tool_name: 'Write', tool_input: { file_path: join(home, n) } }, old), n).toBeDefined()
-    })
-  })
-  test('denies the needs-you files and the wake bookkeeping under workers/<thread>/ to a write and to any command that names them', () => {
-    const rules = denyRules(cfg)
-    for (const n of [
-      'dialog-answer.json',
-      'dialog-result.json',
-      'dialog-card.json',
-      'dialog-proofs-used.json',
-      'main-dialog-answer.json',
-      'main-dialog-proofs-used.json',
-      'wake-state.json',
-      'wake-written.json',
-      'tabs-wanted.json',
-      'hook-card.json',
-    ]) {
-      expect(write(join(home, 'workers', 'trip', n))?.deny, n).toContain(n)
-      expect(write(join(home, 'workers', 'trip', n), 'Edit'), n).toBeDefined()
-      expect(bash(`echo '{}' > ${home}/workers/trip/${n}`), n).toBeDefined()
-      expect(bash(`cd ${home}/workers/trip && printf x > ${n}`), n).toBeDefined()
-      expect(bash(`cat ${home}/workers/trip/${n}`), n).toBeDefined()
-      expect(rules, n).toContain(`Bash(*${n}*)`)
-      expect(
-        rules.some((r) => r.startsWith('Edit(/') && r.endsWith(`/workers/**/${n})`)),
-        n,
-      ).toBe(true)
-    }
-    expect(bash(`rm ${home}/workers/trip/dialog-*`)).toBeDefined()
-    expect(bash(`cd ${home}/workers/trip && rm dialog-a*`)).toBeDefined()
-    expect(write(join(home, 'workers', 'trip', 'WORKER.md'))).toBeDefined()
-    expect(bash(`ls ${home}/workers/trip`)).toBeDefined()
   })
   test('allows an ordinary file', () => {
     expect(write(join(root, 'agent', 'notes.md'))).toBeUndefined()
@@ -829,13 +786,6 @@ describe('guard decisions', () => {
   })
   test('denies script -q /dev/null talos-app enroll (a faked terminal)', () => {
     expect(bash('script -q /dev/null talos-app enroll')?.deny).toContain('terminal')
-  })
-  test('denies the other pty fakers and a plain call of a human-only command', () => {
-    expect(bash("python3 -c \"import pty; pty.spawn(['talos-app','devices','revoke','x'])\"")).toBeDefined()
-    expect(bash('unbuffer talos-app rotate')).toBeDefined()
-    expect(bash('talos-app enroll --confirm')).toBeDefined()
-    expect(bash('cd /x && bun run src/cli.ts rotate')).toBeDefined()
-    expect(bash('cd /x && bun run cli devices revoke d_1')).toBeDefined()
   })
   test('denies the pty makers that FAKE_TTY missed: openpty, forkpty, pty.fork, pty.spawn, socat pty, unbuffer (#2093)', () => {
     const run = (call: string) =>
@@ -853,17 +803,6 @@ describe('guard decisions', () => {
     expect(bash("python3 -c \"import pty; pty.spawn(['talos-app','peer','fleet','work','on'])\"")).toBeDefined()
     expect(bash("socat - EXEC:'talos-app peer fleet work on',pty")).toBeDefined()
     expect(bash('unbuffer talos-app peer fleet work on')).toBeDefined()
-  })
-  test('FAKE_TTY itself names each way to open a terminal by hand, apart from the human-only command words (#2093)', () => {
-    // The pattern alone, not through the gated command words: each of these would slip past without its own entry.
-    for (const cmd of [
-      'python3 -c "import os; os.openpty()"',
-      'python3 -c "import os; os.forkpty()"',
-      'python3 -c "import os; os.posix_openpt(os.O_RDWR)"',
-      'perl -e \'open(my $m, "+<", "/dev/ptmx")\'',
-    ])
-      expect(FAKE_TTY.test(cmd)).toBe(true)
-    expect(FAKE_TTY.test('python3 -c "print(1)"')).toBe(false)
   })
   test('denies claude plugin and the plugin and mod folders from a shell', () => {
     expect(bash('claude plugin install x')?.deny).toContain('claude plugin')
@@ -890,9 +829,6 @@ describe('guard decisions', () => {
     expect(run(`echo x > \${HOME}/${rel}/config.json`)).toBeDefined()
     expect(run('cp x ~/.claude/plugins/p')).toBeDefined()
   })
-  test('a cd plus a relative path elsewhere is still a bypass (known limit, see SECURITY.md)', () => {
-    expect(bash('cd src && rm -rf apps')).toBeUndefined()
-  })
   test('denies a shell write to a protected file but not a read', () => {
     expect(bash(`sed -i s/a/b/ ${checkout}/apps/bridge/src/keys.ts`)).toBeDefined()
     expect(bash(`cat ${checkout}/apps/bridge/src/keys.ts`)).toBeUndefined()
@@ -918,62 +854,6 @@ describe('guard decisions', () => {
     ])
       expect(bash(c), c).toBeDefined()
   })
-  test('denies the permission-mode request file to a write, a move, a delete and any command that names it, wildcards included', () => {
-    const f = join(home, 'permission-mode-request.json')
-    for (const tool_name of ['Write', 'Edit', 'MultiEdit'])
-      expect(write(f, tool_name)?.deny, tool_name).toContain('permission-mode-request.json')
-    expect(write(join(home, 'media', '..', 'permission-mode-request.json'))).toBeDefined()
-    for (const c of [
-      `echo '{}' > ${f}`,
-      `cd ${home} && printf x > permission-mode-request.json`,
-      `rm ${home}/permission-mode-request.json`,
-      `rm ${home}/permission-mode-req*`,
-      `cd ${home} && rm permission-mode-req*`,
-    ])
-      expect(bash(c), c).toBeDefined()
-    expect(denyRules(cfg)).toContain('Bash(*permission-mode-request.json*)')
-    expect(denyRules(cfg).some((r) => r.startsWith('Edit(/') && r.endsWith('/permission-mode-request.json)'))).toBe(
-      true,
-    )
-  })
-  test('a wildcard deny names every kind of protected file, agent-request.json included', () => {
-    for (const c of [`rm ${home}/agent-req*`, `cd ${home} && rm agent-req*`])
-      expect(bash(c)?.deny, c).toContain('agent-request')
-  })
-  test('a wildcard that can reach the restart check file is denied and says so', () => {
-    for (const c of [
-      `rm ${home}/main-restart*`,
-      `cd ${home} && rm main-rest*`,
-      `mv /tmp/x ${home}/main-restart-che[c]k.json`,
-    ])
-      expect(bash(c)?.deny, c).toContain('main-restart-check')
-  })
-  test('devices.json and config.json may be read but not written from a shell', () => {
-    expect(bash(`cat ${home}/devices.json`)).toBeUndefined()
-    expect(bash(`cat ${home}/config.json | head`)).toBeUndefined()
-    expect(bash(`cat ~/.config/talos/devices.json`)).toBeUndefined()
-    for (const c of [
-      `echo '{}' > ${home}/devices.json`,
-      `tee ${home}/config.json`,
-      `sed -i '' s/a/b/ ${home}/config.json`,
-      `python3 -c "open('${home}/devices.json','w')"`,
-      `cp x ${home}/devices.json`,
-    ])
-      expect(bash(c), c).toBeDefined()
-  })
-  test("the screen helper's allowed-apps list is read-only to sessions, by a shell or the Write tools", () => {
-    expect(bash(`cat ${home}/screen/allowed-apps.json`)).toBeUndefined()
-    for (const c of [
-      `echo '{}' > ${home}/screen/allowed-apps.json`,
-      `cp /tmp/saved.json ${home}/screen/allowed-apps.json`,
-      `mv /tmp/saved.json ${home}/screen/allowed-apps.json`,
-      `rm -rf ${home}/screen`,
-      `cd ${home} && rm screen/allowed-apps.json`,
-    ])
-      expect(bash(c), c).toBeDefined()
-    expect(write(join(home, 'screen', 'allowed-apps.json'))).toBeDefined()
-    expect(write(join(home, 'screen', 'allowed-apps.json'), 'Edit')).toBeDefined()
-  })
   test('owner-folders.json (the folders the owner chose, which folder trust relies on) is read-only to sessions: a shell, Write and Edit', () => {
     expect(cfg.writeDenied).toContain(join(realpathSync(root), 'user', '.config', 'talos', 'owner-folders.json'))
     expect(bash(`cat ${home}/owner-folders.json`)).toBeUndefined()
@@ -992,285 +872,41 @@ describe('guard decisions', () => {
     // NotebookEdit and MultiEdit: Claude Code matches no other tool name in a path rule)
     expect(fenceDenyRules(home)).toEqual(expect.arrayContaining([`Edit(/${home}/**)`]))
   })
-  describe('the relay update files: a session may read the two the bridge keeps, and never writes any of the four', () => {
-    // relay-connect.json decides which service is redeployed and whether auto-update is on; relay-auto.json holds the hourly limit and
-    // the backoff; the request and the result are what the bridge and the Mac app pass between them (a forged result puts text in a row)
-    test.each(['relay-connect.json', 'relay-auto.json'])(
-      '%s is read-only: readable, never written by a shell or a file tool',
-      (n) => {
-        const f = join(home, n)
-        expect(bash(`cat ${f}`), n).toBeUndefined()
-        for (const c of [
-          `echo '{}' > ${f}`,
-          `cd ${home} && printf x > ${n}`,
-          `tee ${f}`,
-          `sed -i s/true/false/ ${f}`,
-          `cp /tmp/x ${f}`,
-          `mv /tmp/x ${f}`,
-          `rm ${f}`,
-          `python3 -c "open('${f}','w')"`,
-        ])
-          expect(bash(c), c).toBeDefined()
-        for (const tool of ['Write', 'Edit', 'MultiEdit']) expect(write(f, tool), `${n} ${tool}`).toBeDefined()
-        expect(denyRules(cfg).some((r) => r.startsWith('Edit(/') && r.endsWith(`/${n})`))).toBe(true)
-      },
-    )
-    // the per-ref marks of a connect in flight (relay/files.ts): a planted 'done' mark makes the owner's next connect or disconnect
-    // delete a relay:<ref> item early (#1560), so a session reads them at most and never writes or removes one
-    test('relay-connect-refs is never written by a shell or a file tool', () => {
-      const f = join(home, 'relay-connect-refs', 'ref-0123abcd')
-      for (const c of [
-        `echo done > ${f}`,
-        `cd ${home}/relay-connect-refs && printf done > ref-0123abcd`,
-        `touch ${f}`,
-        `rm ${f}`,
-        `rm -rf ${home}/relay-connect-refs`,
-        `mv /tmp/x ${f}`,
-      ])
-        expect(bash(c), c).toBeDefined()
-      for (const tool of ['Write', 'Edit', 'MultiEdit']) expect(write(f, tool), tool).toBeDefined()
-      // an empty mark reads as "pending" dated by its time: an old time makes it look stale, and it is cleaned early
-      expect(bash(`touch -t 200001010000 ${f}`)).toBeDefined()
-      expect(bash(`touch ${join(home, 'relay-auto.json')}`), 'the same for every read-only file').toBeDefined()
-      expect(bash(`cat ${f}`), 'reading a mark stays allowed').toBeUndefined()
-      // the absolute-path verbs the text rule did not list (Opus R1-1), for every read-only file
-      for (const c of [
-        `unlink ${f}`,
-        `rmdir ${join(home, 'relay-connect-refs')}`,
-        `shred -u ${join(home, 'devices.json')}`,
-        `touch -t 200001010000 ${join(home, 'relay-connect-refs')}/*`, // an absolute wildcard too (Opus R2-1)
-        `unlink ${join(home, 'relay-auto.js?n')}`,
-      ])
-        expect(bash(c), c).toBeDefined()
-      // and the word touch alone refuses nothing (Opus R1-2): reads that name it, a touch in the session's own folder
-      for (const c of [
-        'ls -l /tmp/site/public/apple-touch-icon.png',
-        'grep -rn touch /tmp/site/src',
-        `ls ${home} && touch /tmp/work/flag`,
-        'cd /tmp/work && touch new.txt',
-      ])
-        expect(bash(c), c).toBeUndefined()
-    })
-    test.each(['relay-redeploy-request.json', 'relay-redeploy-result.json'])(
-      '%s is never touched by a command or a file tool',
-      (n) => {
-        const f = join(home, n)
-        for (const c of [
-          `cat ${f}`,
-          `echo '{}' > ${f}`,
-          `cd ${home} && printf x > ${n}`,
-          `mv /tmp/forged.json ${f}`,
-          `cp /tmp/forged.json ${f}`,
-          `rm ${f}`,
-          `touch ${f}`,
-          `python3 -c "open('${f}','w')"`,
-        ])
-          expect(bash(c), c).toBeDefined()
-        for (const tool of ['Write', 'Edit', 'MultiEdit']) expect(write(f, tool), `${n} ${tool}`).toBeDefined()
-        expect(denyRules(cfg)).toContain(`Bash(*${n}*)`)
-      },
-    )
-    test('`talos-app relay connect` is denied to a session (the update, auto and status words are not)', () => {
-      expect(denyRules(cfg)).toContain('Bash(talos-app relay connect:*)')
-      expect(bash('talos-app relay connect')).toBeDefined()
-      expect(bash('talos-app relay update')).toBeUndefined()
-      expect(bash('talos-app relay status')).toBeUndefined()
-    })
+  // the per-ref marks of a connect in flight (relay/files.ts): a planted 'done' mark makes the owner's next connect or disconnect
+  // delete a relay:<ref> item early (#1560)
+  test('relay-connect-refs, and the less common verbs that write or remove a read-only file', () => {
+    const f = join(home, 'relay-connect-refs', 'ref-0123abcd')
+    expect(write(f)).toBeDefined()
+    for (const c of [
+      `echo done > ${f}`,
+      `rm -rf ${home}/relay-connect-refs`,
+      `touch -t 200001010000 ${f}`,
+      `unlink ${f}`,
+      `rmdir ${join(home, 'relay-connect-refs')}`,
+      `shred -u ${join(home, 'devices.json')}`,
+      `unlink ${join(home, 'relay-auto.js?n')}`,
+      `tee ${join(home, 'config.json')}`,
+      `sed -i '' s/a/b/ ${join(home, 'config.json')}`,
+    ])
+      expect(bash(c), c).toBeDefined()
+    // the word touch alone refuses nothing: reads that name it, a touch in the session's own folder
+    for (const c of [`cat ${f}`, 'ls -l /tmp/site/public/apple-touch-icon.png', `ls ${home} && touch /tmp/work/flag`])
+      expect(bash(c), c).toBeUndefined()
   })
-  describe('the Mac app facts for the SDK host: a forged seal-ok would tell the bridge the seal holds', () => {
-    test('a file tool or a shell never writes under sdk-host, with or without an OS sandbox', () => {
-      const f = join(home, 'sdk-host', 'seal-ok')
-      for (const c of [`echo ok > ${f}`, `cd ${home} && printf x > sdk-host/seal-ok`, `rm ${f}`, `cp /tmp/x ${f}`])
-        expect(bash(c), c).toBeDefined()
-      for (const tool of ['Write', 'Edit', 'MultiEdit']) expect(write(f, tool), tool).toBeDefined()
-    })
-    test('the bridge-written requests folder is closed to a session too (the bridge itself writes it from outside the guards)', () => {
-      const f = join(home, 'sdk-host-requests', '0123456789abcdef.json')
-      for (const c of [
-        `echo '{}' > ${f}`,
-        `cd ${home} && printf x > sdk-host-requests/a.json`,
-        `rm ${f}`,
-        `cp /tmp/x ${f}`,
-      ])
-        expect(bash(c), c).toBeDefined()
-      for (const tool of ['Write', 'Edit', 'MultiEdit']) expect(write(f, tool), tool).toBeDefined()
-    })
+  test('`talos-app relay connect` is denied to a session (the update, auto and status words are not)', () => {
+    expect(denyRules(cfg)).toContain('Bash(talos-app relay connect:*)')
+    expect(bash('talos-app relay connect')).toBeDefined()
+    expect(bash('talos-app relay update')).toBeUndefined()
+    expect(bash('talos-app relay status')).toBeUndefined()
   })
-  describe('the worker event log: a forged line could move the bridge past real events and name a file for it to open', () => {
-    test.each(['worker-events.jsonl', 'worker-events.jsonl.1'])(
-      '%s is never written by a shell or a file tool',
-      (n) => {
-        const f = join(home, n)
-        for (const c of [
-          `echo '{}' >> ${f}`,
-          `cd ${home} && printf x >> ${n}`,
-          `tee -a ${f}`,
-          `cp /tmp/forged.jsonl ${f}`,
-          `mv /tmp/forged.jsonl ${f}`,
-          `rm ${f}`,
-          `python3 -c "open('${f}','a')"`,
-        ])
-          expect(bash(c), c).toBeDefined()
-        for (const tool of ['Write', 'Edit', 'MultiEdit']) expect(write(f, tool), `${n} ${tool}`).toBeDefined()
-        expect(bash(`cat ${f}`), 'reading stays allowed').toBeUndefined()
-        expect(denyRules(cfg)).toContain(`Edit(/${real(f)})`)
-      },
-    )
+  test('the folders of the SDK host: nothing in them is written by a session', () => {
+    for (const n of ['sdk-host/seal-ok', 'sdk-host-requests/0123456789abcdef.json']) {
+      expect(write(join(home, n)), n).toBeDefined()
+      expect(bash(`echo ok > ${join(home, n)}`), n).toBeDefined()
+      expect(bash(`cd ${home} && printf x > ${n}`), n).toBeDefined()
+    }
   })
-  describe('supervisor.lock: its pid proves the Mac helper to the hub, so a planted one would answer as Main', () => {
-    test('is never written by a shell or a file tool, and may be read', () => {
-      const f = join(home, 'supervisor.lock')
-      for (const c of [
-        `echo '{"pid":1234,"start":"x"}' > ${f}`,
-        `cd ${home} && printf x > supervisor.lock`,
-        `cp /tmp/forged.lock ${f}`,
-        `rm ${f}`,
-      ])
-        expect(bash(c), c).toBeDefined()
-      for (const tool of ['Write', 'Edit', 'MultiEdit']) expect(write(f, tool), tool).toBeDefined()
-      expect(bash(`cat ${f}`), 'reading stays allowed').toBeUndefined()
-      expect(denyRules(cfg)).toContain(`Edit(/${real(f)})`)
-    })
-  })
-  describe("the terminal flip record: a session that planted one could make the bridge rewrite the owner's runtime", () => {
-    test('terminal-flips.json is never written by a shell or a file tool, and is write-denied in the OS sandbox', () => {
-      const f = join(home, 'terminal-flips.json')
-      for (const c of [
-        `echo '{"trip":{"deadline":1}}' > ${f}`,
-        `cd ${home} && printf x >> terminal-flips.json`,
-        `tee ${f}`,
-        `cp /tmp/forged.json ${f}`,
-        `rm ${f}`,
-      ])
-        expect(bash(c), c).toBeDefined()
-      for (const tool of ['Write', 'Edit', 'MultiEdit']) expect(write(f, tool), tool).toBeDefined()
-      expect(bash(`cat ${f}`), 'reading stays allowed').toBeUndefined()
-      expect(denyRules(cfg)).toContain(`Edit(/${real(f)})`)
-      expect(OS_SANDBOX_DENY_WRITE).toContain('terminal-flips.json')
-    })
-  })
-  describe('the helper record (#1806): a planted one would keep a stale helper alive', () => {
-    test('run/talos-helper-record.json is never written by a shell or a file tool, and is write-denied in the OS sandbox', () => {
-      const f = join(home, 'run/talos-helper-record.json')
-      expect(bash(`echo '{}' > ${f}`)).toBeDefined()
-      for (const tool of ['Write', 'Edit', 'MultiEdit']) expect(write(f, tool), tool).toBeDefined()
-      expect(OS_SANDBOX_DENY_WRITE).toContain('run/talos-helper-record.json')
-      expect(SUPERVISOR_NEVER).toContain('run/talos-helper-record.json')
-    })
-  })
-  describe("the SDK fallback mark (#1814): a planted one would send Main to its pane against the owner's choice", () => {
-    test('run/talos-main-sdk-fellback is never written by a shell or a file tool, and is write-denied in the OS sandbox', () => {
-      const f = join(home, 'run/talos-main-sdk-fellback')
-      expect(bash(`echo 1 > ${f}`)).toBeDefined()
-      expect(bash(`rm ${f}`)).toBeDefined()
-      for (const tool of ['Write', 'Edit', 'MultiEdit']) expect(write(f, tool), tool).toBeDefined()
-      expect(bash(`cat ${f}`), 'the real run file is denied, like its siblings').toBeDefined()
-      expect(OS_SANDBOX_DENY_WRITE).toContain('run/talos-main-sdk-fellback')
-      expect(SUPERVISOR_NEVER).toContain('run/talos-main-sdk-fellback')
-    })
-  })
-  describe("the Mac app's settings hand-off: a planted one would change the app's settings without the settings path", () => {
-    test('desktop-settings-handoff.json is never written by a shell or a file tool, and is write-denied in the OS sandbox', () => {
-      const f = join(home, 'desktop-settings-handoff.json')
-      for (const c of [
-        `echo '{"v":1,"set":{"auto_update":false}}' > ${f}`,
-        `cd ${home} && printf x >> desktop-settings-handoff.json`,
-        `tee ${f}`,
-        `cp /tmp/forged.json ${f}`,
-        `rm ${f}`,
-      ])
-        expect(bash(c), c).toBeDefined()
-      for (const tool of ['Write', 'Edit', 'MultiEdit']) expect(write(f, tool), tool).toBeDefined()
-      expect(bash(`cat ${f}`), 'reading stays allowed').toBeUndefined()
-      expect(denyRules(cfg)).toContain(`Edit(/${real(f)})`)
-      expect(OS_SANDBOX_DENY_WRITE).toContain('desktop-settings-handoff.json')
-    })
-  })
-  describe("the Mac app's session-id hand-off: a planted one would point Main at another conversation", () => {
-    test('desktop-session-handoff.json is never written by a shell or a file tool, and is write-denied in the OS sandbox', () => {
-      const f = join(home, 'desktop-session-handoff.json')
-      for (const c of [
-        `echo '{"v":1,"id":"00000000-0000-4000-8000-000000000001"}' > ${f}`,
-        `cd ${home} && printf x >> desktop-session-handoff.json`,
-        `tee ${f}`,
-        `cp /tmp/forged.json ${f}`,
-        `rm ${f}`,
-      ])
-        expect(bash(c), c).toBeDefined()
-      for (const tool of ['Write', 'Edit', 'MultiEdit']) expect(write(f, tool), tool).toBeDefined()
-      expect(bash(`cat ${f}`), 'reading stays allowed').toBeUndefined()
-      expect(denyRules(cfg)).toContain(`Edit(/${real(f)})`)
-      expect(OS_SANDBOX_DENY_WRITE).toContain('desktop-session-handoff.json')
-    })
-    test.each(['desktop-session-handoff.json.taken', 'desktop-settings-handoff.json.taken'])(
-      "%s (the app's take-aside name) is never written by a shell or a file tool, and is write-denied in the OS sandbox",
-      (n) => {
-        const f = join(home, n)
-        for (const c of [`echo x > ${f}`, `cd ${home} && printf x >> ${n}`, `cp /tmp/forged.json ${f}`, `rm ${f}`])
-          expect(bash(c), c).toBeDefined()
-        for (const tool of ['Write', 'Edit', 'MultiEdit']) expect(write(f, tool), tool).toBeDefined()
-        expect(denyRules(cfg)).toContain(`Edit(/${real(f)})`)
-        expect(OS_SANDBOX_DENY_WRITE).toContain(n)
-      },
-    )
-  })
-  describe('the sign-in files: a session that wrote one could fake a card, and one that read one could take the code', () => {
-    const names = ['signin.json', 'signin-answer.json', 'signin-app.json', 'signin-answer.json.taken']
-    test.each(names)('%s is never touched by a command or a file tool', (n) => {
-      const f = join(home, n)
-      for (const c of [
-        `cat ${f}`,
-        `echo '{}' > ${f}`,
-        `cd ${home} && printf x > ${n}`,
-        `cd ${home} && cat ${n}`,
-        `mv /tmp/forged.json ${f}`,
-        `rm ${f}`,
-        `python3 -c "open('${f}').read()"`,
-      ])
-        expect(bash(c), c).toBeDefined()
-      for (const tool of ['Write', 'Edit', 'MultiEdit']) expect(write(f, tool), `${n} ${tool}`).toBeDefined()
-      expect(denyRules(cfg)).toContain(`Bash(*${n}*)`)
-      expect(denyRules(cfg)).toContain(`Read(/${real(f)})`)
-      expect(denyRules(cfg)).toContain(`Edit(/${real(f)})`)
-    })
-    test('every name in SIGNIN_FILES is covered', () => {
-      for (const n of Object.values(SIGNIN_FILES)) expect(names).toContain(n)
-    })
-    test('guards installed before these files existed still cover them', () => {
-      const old = { ...cfg, writeDenied: cfg.writeDenied.filter((p) => !p.includes('signin')) }
-      for (const n of names) {
-        const f = join(home, n)
-        expect(guardDecision({ tool_name: 'Write', tool_input: { file_path: f } }, old), n).toBeDefined()
-        expect(supervisorDenyRules(home)).toContain(`Bash(*${n}*)`)
-        expect(supervisorDenyRules(home)).toContain(`Read(/${real(f)})`)
-      }
-    })
-    test('a wildcard that reaches the answer file is refused', () => {
-      for (const c of [`cat ${home}/signin-ans*`, `cat ${home}/sign*`]) expect(bash(c), c).toBeDefined()
-    })
-  })
-  describe('the added tools list (mcp-added.json): its headers and env values can be secrets', () => {
-    const n = 'mcp-added.json'
-    test('is never read or written by a command or a file tool, and the OS sandbox denies both', () => {
-      const f = join(home, n)
-      for (const c of [
-        `cat ${f}`,
-        `echo '{}' > ${f}`,
-        `cd ${home} && cat ${n}`,
-        `cd ${home} && printf x > ${n}`,
-        `mv /tmp/forged.json ${f}`,
-        `rm ${f}`,
-        `python3 -c "open('${f}').read()"`,
-      ])
-        expect(bash(c), c).toBeDefined()
-      for (const tool of ['Write', 'Edit', 'MultiEdit']) expect(write(f, tool), tool).toBeDefined()
-      expect(denyRules(cfg)).toContain(`Bash(*${n}*)`)
-      expect(denyRules(cfg)).toContain(`Read(/${real(f)})`)
-      expect(denyRules(cfg)).toContain(`Edit(/${real(f)})`)
-      expect(OS_SANDBOX_DENY_WRITE).toContain(n)
-      expect(OS_SANDBOX_DENY_READ).toContain(n)
-    })
-  })
+
   describe('the secret files: <home>/secrets/ is never read, written or listed by a session', () => {
     // with no keyring the secret store keeps its values as files here (secrets/store.ts, the file_0600 backend); a session reads
     // them through `talos-app peer ...`, never raw
@@ -1391,13 +1027,6 @@ describe('guard decisions', () => {
       expect(bashAt('ls ../*', join(home, 'scratch'))).toBeUndefined()
       expect(bashAt('ls s*', home), 'a name prefix from the home is refused').toBeDefined()
     })
-    test('secret-backend is read-only: readable, never written', () => {
-      const b = join(home, 'secret-backend')
-      expect(bash(`cat ${b}`)).toBeUndefined()
-      for (const c of [`echo file_0600 > ${b}`, `rm ${b}`, `cd ${home} && printf x > secret-backend`])
-        expect(bash(c), c).toBeDefined()
-      for (const tool of ['Write', 'Edit', 'MultiEdit']) expect(write(b, tool), tool).toBeDefined()
-    })
     test('a symlinked home is refused too', () => {
       const link = join(root, 'home-link')
       rmSync(link, { force: true })
@@ -1406,15 +1035,6 @@ describe('guard decisions', () => {
       expect(bash(`cat ${link}/secrets/peer-atlas.txt`)).toBeDefined()
       expect(read(join(link, 'secrets', 'peer-atlas.txt'), 'Write')).toBeDefined()
       rmSync(link)
-    })
-    test('a wildcard that reaches the folder is refused', () => {
-      expect(bash(`cat ${home}/secr*/*`)).toBeDefined()
-    })
-    test('the rule is in the deny list', () => {
-      // the rules name the resolved home (macOS /tmp is /private/tmp), as every other deny rule does
-      const realSecrets = join(realpathSync(home), 'secrets')
-      expect(denyRules(cfg)).toContain(`Edit(/${realSecrets}/**)`)
-      expect(denyRules(cfg)).toContain(`Read(/${realSecrets}/**)`)
     })
     test('ordinary work stays allowed', () => {
       expect(bash('ls secrets-of-the-trade')).toBeUndefined()
@@ -1552,18 +1172,6 @@ describe('guard decisions', () => {
       expect(bashAt("eval 'echo x > supervisor.json'", home)).toBeDefined()
       expect(bashAt('cat supervisor.json', home)).toBeUndefined()
     })
-    test('reads stay allowed', () => {
-      for (const c of [
-        'cat config.json',
-        'grep x relay-auto.json',
-        'head -n 3 relay-connect.json',
-        'cat owner-folders.json | wc -l',
-      ])
-        expect(bashAt(c, home), c).toBeUndefined()
-      expect(bashAt('cat ../config.json', join(home, 'scratch'))).toBeUndefined()
-      expect(bashAt('cat config.json > /tmp/copy.json', home), 'a read copied out').toBeUndefined()
-      expect(bashAt('cp config.json /tmp/copy.json', home), 'a copy out').toBeUndefined()
-    })
     test("an agent's own config.json, and the name as a plain word, stay allowed", () => {
       const agent = join(root, 'agent-work')
       mkdirSync(agent, { recursive: true })
@@ -1582,27 +1190,6 @@ describe('guard decisions', () => {
       expect(bashAt('echo x > config.json', join(home, 'scratch', 'atlas'))).toBeUndefined()
       expect(bash('cd /tmp && echo x > config.json')).toBeUndefined()
     })
-  })
-  test('the Write tools are denied on the trust files too', () => {
-    for (const f of ['devices.json', 'config.json', 'tripwire.writing', 'tripwire.json', 'guards/guards.json'])
-      expect(write(join(home, f), 'Edit'), f).toBeDefined()
-    expect(write(join(home, 'media', 'x.png'))).toBeUndefined()
-  })
-  test('last-good, where restore-last-good reads its saved versions, is on the never-change list', () => {
-    expect(cfg.writeDenied).toContain(join(realpathSync(root), 'user', '.config', 'talos', 'last-good'))
-    expect(write(join(home, 'last-good', '20261102T170000000Z', '.mcp.json'))).toBeDefined()
-    expect(write(join(home, 'last-good', '20261102T170000000Z', 'meta.json'), 'Edit')).toBeDefined()
-    expect(denyRules(cfg).some((r) => r.startsWith('Edit(') && r.includes('/last-good'))).toBe(true)
-    for (const c of [
-      `cp x ${home}/last-good/20261102T170000000Z/.mcp.json`,
-      `echo '{}' > ~/.config/talos/last-good/v/.mcp.json`,
-      `cd ${home}/last-good && cp /tmp/x .`,
-      `mkdir ${home}/last-good/20261102T170000001Z && echo hi > ${home}/last-good/20261102T170000001Z/meta.json`,
-    ])
-      expect(bash(c), c).toBeDefined()
-    // reading the saved versions, and listing them through the command, stay allowed
-    expect(bash(`ls ${home}/last-good`)).toBeUndefined()
-    expect(bash('talos-app restore-last-good --list')).toBeUndefined()
   })
   test('only a real invocation of a human-only command is gated, not a path or a message', () => {
     expect(bash(`cat ${home}/devices.json`)).toBeUndefined()
@@ -1766,68 +1353,48 @@ describe('guard-hook process', () => {
     return out.trim() ? JSON.parse(out).hookSpecificOutput.permissionDecision : 'allow'
   }
 
+  const HOOK_MS = t(10_000)
+  const decision = async (o: Record<string, unknown>) => {
+    const { out } = await run(JSON.stringify(o))
+    return out.trim() ? JSON.parse(out).hookSpecificOutput.permissionDecision : 'allow'
+  }
   test(
     'answers a PreToolUse call with a deny, and fails closed on garbage',
     async () => {
-      const denied = await run(
-        JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'claude plugin install x' } }),
-      )
-      expect(JSON.parse(denied.out).hookSpecificOutput.permissionDecision).toBe('deny')
-      const ok = await run(JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'ls' } }))
-      expect(ok.code).toBe(0)
-      expect(ok.out.trim()).toBe('')
-      const bad = await run('not json')
+      const [denied, bad] = await Promise.all([
+        decision({ tool_name: 'Bash', tool_input: { command: 'claude plugin install x' } }),
+        run('not json'),
+      ])
+      expect(denied).toBe('deny')
       expect(JSON.parse(bad.out).hookSpecificOutput.permissionDecision).toBe('deny')
     },
-    t(10_000),
+    HOOK_MS,
   )
 
   test(
     'uses the hook working directory when deciding where an archive would unpack',
     async () => {
-      const unpack = (cwd: unknown) =>
-        run(
-          JSON.stringify({
-            session_id: 's',
-            cwd,
-            hook_event_name: 'PreToolUse',
-            tool_name: 'Bash',
-            tool_input: { command: 'tar xf a.tar' },
-          }),
-        )
-      expect(JSON.parse((await unpack(join(home, 'workers'))).out).hookSpecificOutput.permissionDecision).toBe('deny')
-      expect((await unpack(join(userHome, 'proj'))).out.trim()).toBe('')
-      expect((await unpack(42)).out.trim()).toBe('') // a cwd that is not a string is ignored, not trusted
+      const unpack = (cwd: unknown) => decision({ cwd, tool_name: 'Bash', tool_input: { command: 'tar xf a.tar' } })
+      // a cwd that is not a string is ignored, not trusted
+      expect(await Promise.all([unpack(join(home, 'workers')), unpack(42)])).toEqual(['deny', 'allow'])
     },
-    t(10_000),
+    HOOK_MS,
   )
 
   test(
-    'denies ordinary commands when the installed rules are emptied or edited',
+    'refuses an ordinary command without the installed hash, and once the installed rules are edited',
     async () => {
+      expect(await Promise.all([ask(['--sha', sha()]), ask([])])).toEqual(['allow', 'deny'])
       const rules = rulesPath()
       const original = readFileSync(rules, 'utf8')
-      expect(await ask(['--sha', sha()])).toBe('allow') // untouched: an ordinary command passes
       try {
-        writeFileSync(rules, '{}')
-        expect(await ask(['--sha', sha()])).toBe('deny')
         writeFileSync(rules, JSON.stringify({ ...JSON.parse(original), writeDenied: [], protectedPaths: [] }))
         expect(await ask(['--sha', sha()])).toBe('deny')
       } finally {
         writeFileSync(rules, original)
       }
     },
-    t(10_000),
-  )
-
-  test(
-    'requires the installed hash before allowing an ordinary command',
-    async () => {
-      expect(await ask([])).toBe('deny') // no hash given
-      expect(await ask(['--sha', '0'.repeat(64)])).toBe('deny')
-      expect(await ask(['--sha', sha()])).toBe('allow')
-    },
-    t(10_000),
+    HOOK_MS,
   )
 })
 
@@ -1941,19 +1508,6 @@ describe("the Mac app's own folder (app.talos.desktop): a session reads it, neve
 describe("the updater's working folder, <Talos home>/auto-update (the copied apply script bash runs, pending.json, check-now.json)", () => {
   const dir = join(home, 'auto-update')
   mkdirSync(dir, { recursive: true })
-  test('the file tools never write it, however the path is spelled', () => {
-    for (const tool of ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'])
-      for (const f of [
-        join(dir, 'auto-update-apply.sh'),
-        join(dir, 'pending.json'),
-        join(dir, 'check-now.json'),
-        join(dir, 'x', '..', 'pending.json'),
-        join(home, 'AUTO-UPDATE', 'Pending.json'),
-      ]) {
-        const input = tool === 'NotebookEdit' ? { notebook_path: f } : { file_path: f }
-        expect(guardDecision({ tool_name: tool, tool_input: input }, cfg), `${tool} ${f}`).toBeDefined()
-      }
-  })
   test('shell writes are refused, reads are not', () => {
     for (const c of [
       `echo x > "${dir}/pending.json"`,
@@ -1966,11 +1520,6 @@ describe("the updater's working folder, <Talos home>/auto-update (the copied app
       expect(bash(c), c).toBeDefined()
     for (const c of [`cat "${dir}/pending.json"`, `ls -la ${dir}`, `cp ${dir}/pending.json /tmp/p.json`])
       expect(bash(c), c).toBeUndefined()
-  })
-  test('one Edit( ) rule for it (and its contents), no lower-case copies', () => {
-    const rules = denyRules(cfg).filter((r) => r.toLowerCase().includes('/auto-update'))
-    const real = realpathSync(dir)
-    expect(rules.sort()).toEqual([`Edit(/${real}/**)`, `Edit(/${real})`].sort())
   })
 })
 

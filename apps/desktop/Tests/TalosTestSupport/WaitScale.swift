@@ -14,3 +14,8 @@ public func readWaitScale(_ env: [String: String]) -> Double {
   guard let s = env["TALOS_TEST_TIME_FACTOR"], let f = Double(s), f.isFinite, f >= 1 else { return 3 }
   return 3 * f
 }
+
+/// How many seconds a fake agent lives at most (`FAKE_MAX_LIFETIME`), so one whose run was killed does not stay behind. It must be
+/// longer than the slowest case on a loaded machine: at 120 s the fake was gone before a case of 328 s typed its message, and the
+/// case failed with "nothing typed".
+public let fakeMaxLifetime = "900"

@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import type { Notification } from '../src/notify.ts'
 import { FLEET_HANDOVER_MS, PeerLedger } from '../src/peer/ledger.ts'
 import { WorkerStore } from '../src/worker/store.ts'
-import { messageWaits } from '../src/worker/waiting.ts'
+import { holdsOpen, messageWaits } from '../src/worker/waiting.ts'
 
 const NOW = Date.parse('2026-12-22T08:00:00.000Z')
 const undo: Array<() => void> = []
@@ -103,4 +103,15 @@ describe('messageWaits', () => {
     expect(x.waits()).toBe(true)
     expect(x.waits(NOW + FLEET_HANDOVER_MS)).toBe(false)
   })
+})
+test('a card or a set wake of the thread is open; with no database that cannot be told, so it counts as open', () => {
+  expect(holdsOpen(place(), 'trip')).toBe(true)
+  const x = hub()
+  x.db.exec("CREATE TABLE cards (id, thread_id, state); INSERT INTO cards VALUES ('c_1', 'main', 'pending')")
+  x.db.exec('CREATE TABLE wake_me (thread_id, state)')
+  expect(holdsOpen(x.home, 'trip')).toBe(false)
+  x.store.setCardRaiser('c_1', 'trip', NOW)
+  expect(holdsOpen(x.home, 'trip')).toBe(true)
+  x.db.exec("DELETE FROM cards; INSERT INTO wake_me VALUES ('trip', 'pending')")
+  expect(holdsOpen(x.home, 'trip')).toBe(true)
 })

@@ -3,24 +3,13 @@ import Testing
 
 @testable import TalosDesktopCore
 
-/// The words guard for the Mac screens (owner-approved "Plain words" board, 2026-11-20): outside Advanced, nothing the owner reads in
-/// the menu bar menu, the top menu or Mac settings may say relay, bridge, tmux, session, Terminal, token, MCP or launch command.
-/// It reads the strings the code builds AND every quoted literal in the screens' own source, so a sentence typed straight into a
-/// view is caught too. Advanced is allowlisted: `AdvancedSettingsView.swift`.
+/// The Mac's own screens: every door to signing out asks first, and the two screen permissions read as one row.
 @Suite("Mac words guard")
 struct MacWordsGuardTests {
   static var desktop: URL {
     URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
   }
   static var sources: URL { desktop.appendingPathComponent("Sources/TalosDesktop") }
-
-  // MARK: the guard itself
-
-  // MARK: what the code builds
-
-  // MARK: the screens' own source
-
-  // MARK: where moved settings live
 
   /// R1-2: every door to signing out asks first.
   @Test func noDoorSignsOutWithoutTheConfirmation() throws {

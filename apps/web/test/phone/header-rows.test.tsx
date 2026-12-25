@@ -63,17 +63,15 @@ function draw(props: Props = {}, { cards = 0, unread = 0, quiet = false } = {}) 
 const ring = () => screen.getByTestId('session-trigger')
 
 describe('the phone header', () => {
-  it('menu button: stays and opens the menu', async () => {
-    draw()
+  it('the menu, the magnifier and the dots each open their own thing', async () => {
+    const onSearch = vi.fn()
+    const { thread } = draw({ onSearch })
     await userEvent.click(screen.getByTestId('phone-menu-button'))
     expect(usePhonePanel.getState().open).toBe('menu')
-  })
-
-  it('magnifying glass: opens the search of this thread', async () => {
-    const onSearch = vi.fn()
-    draw({ onSearch })
     await userEvent.click(screen.getByRole('button', { name: 'Search this thread' }))
     expect(onSearch).toHaveBeenCalledOnce()
+    await userEvent.click(screen.getByRole('button', { name: 'Thread settings' }))
+    expect(screen.getByTestId('where').textContent).toBe(`/t/${thread.id}/overview?settings=1`)
   })
 
   it('ring with the percent: the number sits inside, the same tap opens the panel', async () => {
@@ -82,13 +80,5 @@ describe('the phone header', () => {
     expect(screen.getByRole('button', { name: /^Your agent, chat 31 percent full/ })).toBe(ring())
     await userEvent.click(ring())
     expect(usePhonePanel.getState().open).toBe('session')
-  })
-
-  it('three dots at the far right: the thread settings', async () => {
-    const { thread } = draw()
-    const dots = screen.getByRole('button', { name: 'Thread settings' })
-    expect(screen.getByTestId('phone-header').lastElementChild).toBe(dots)
-    await userEvent.click(dots)
-    expect(screen.getByTestId('where').textContent).toBe(`/t/${thread.id}/overview?settings=1`)
   })
 })

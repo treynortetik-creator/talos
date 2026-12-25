@@ -65,7 +65,7 @@ function setup() {
     return f
   }
   const ids = () => comments(state).map((c) => c.body.split('\n')[0])
-  return { T, state, cache, reader, env, run, alert, ids }
+  return { T, state, env, run, alert, ids }
 }
 
 describe.skipIf(!hasJq)('lead-inbox.sh post / flush / note', () => {

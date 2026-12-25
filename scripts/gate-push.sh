@@ -15,7 +15,7 @@
 #      waiter that began first, so a machine that just let it go queues behind the ones already waiting.
 #   4. Under the lease: fetches. When the branch moved since the gate, rebases and looks at what the new commits brought:
 #      when it is words only (docs/, a top-level .md), none of it is this change's, and this change plans no scripts test
-#      (those read the tree), only typecheck, lint, notices, personal, size, retries and timing run again, under the lease (CI runs every suite after
+#      (those read the tree), only typecheck, lint, notices, personal, retries and timing run again, under the lease (CI runs every suite after
 #      the merge); otherwise the lease is let go, the whole touched set runs again without it, and the machine queues again
 #      with the place it had. Then pushes the gated commit by its sha (a commit made while the gate ran
 #      refuses the push). A push still rejected because the branch moved goes round again: at most 3 tries; a rebase that
@@ -387,7 +387,7 @@ gate_and_stamp() { # gate_and_stamp <base> <full|cheap> <sha>: gates the tree of
     jump=1
     say "red-main: this gate goes ahead of queued CI for the heavy lock (a running job is never stopped)"
   fi
-  if [ "$mode" = cheap ]; then bash "$GS/gate.sh" --base "$base" --checks-only || refuse "the gate failed (above)"
+  if [ "$mode" = cheap ]; then GATE_TEST_LINES=refuse bash "$GS/gate.sh" --base "$base" --checks-only || refuse "the gate failed (above)"
   else
     if [ -n "$GATE_MODE" ]; then say "the ${GATE_MODE#--} gate where this change allows it (gate.sh $GATE_MODE says which, and why); --full for the full gate"
     else say "the full gate (--full)"; fi
@@ -484,7 +484,7 @@ changed_names() {
 
 # race_mode <old> <new>: how to treat this change when main moved from <old> to <new> under its gate. Prints "full: <why>"
 # or "cheap: <why>", the why naming the commit that decided it. cheap: its passing run stands and only typecheck, lint,
-# notices, personal, size, retries and timing run again, under the lease. full: the touched set runs again, without the lease. Any doubt is full.
+# notices, personal, retries and timing run again, under the lease. full: the touched set runs again, without the lease. Any doubt is full.
 race_mode() {
   local old="$1" new="$2" f mine plan theirs n suites
   plan="$(plan_of "$new")" && [ -n "$plan" ] || { echo "full: no plan for this change (main moved to $(first_touch "$old" "$new"))"; return; }
@@ -496,7 +496,7 @@ race_mode() {
   n="$(git rev-list --count "$old..$new" 2>/dev/null || echo '?')"
   f="$(swift_touched "$plan" "$theirs")" && { echo "full: $(first_touch "$old" "$new" "$f") changes $f, in a Swift package this change builds"; return; }
   # a change that ran any suite: the new commits may reach it (tests read and import across the tree), so it runs again
-  suites="$(grep -Ev $'^(typecheck|nyx-typecheck|lint|notices|personal|size|retries|timing|pre-land|contract|swift build \\(.*|swift parse \\(.*|\t.*)$' <<<"$plan" | paste -sd, -)"
+  suites="$(grep -Ev $'^(typecheck|nyx-typecheck|lint|notices|personal|retries|timing|pre-land|contract|swift build \\(.*|swift parse \\(.*|\t.*)$' <<<"$plan" | paste -sd, -)"
   if [ -n "$suites" ]; then
     echo "full: $n new commit(s), first $(first_touch "$old" "$new"), and this change ran ${suites}"
     return
@@ -938,9 +938,9 @@ while :; do
     if [ "$mode" = pass ]; then
       commits="$(git log --abbrev=7 --format=%h "$old..$new" 2>/dev/null | paste -sd, -)"
       SKIPPED_OVER="${SKIPPED_OVER:+$SKIPPED_OVER,}$commits"
-      say "rebase-clean pass: $clean; only typecheck, lint, notices, personal, size, retries and timing run again, and it pushes without a new full gate over: $commits"
+      say "rebase-clean pass: $clean; only typecheck, lint, notices, personal, retries and timing run again, and it pushes without a new full gate over: $commits"
     else
-      say "the branch moved, but its passing run stands (${why#cheap: }): only typecheck, lint, notices, personal, size, retries and timing run again"
+      say "the branch moved, but its passing run stands (${why#cheap: }): only typecheck, lint, notices, personal, retries and timing run again"
     fi
     renewer_start
     gate_and_stamp "$base" cheap "$sha"

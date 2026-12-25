@@ -32,7 +32,3 @@ struct DevChannelsDirectHostTests {
     #expect(KeyGuard.refusal(rows, intent: intent) == nil, "\(String(describing: KeyGuard.refusal(rows, intent: intent)?.why))")
   }
 }
-
-@Suite("Direct host: Main answers the real development-channels bytes", .serialized)
-struct DevChannelsDirectHostMainTests {
-}

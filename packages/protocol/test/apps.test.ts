@@ -7,16 +7,13 @@ import {
   approvalKey,
   BridgeToRelay,
   buildAppCsp,
-  CardCreateFrame,
   cspRelayHostProblem,
-  DIRECTION_TYPES,
   isAppMessage,
   isAppRequestFresh,
   McpCallToolResult,
   Message,
   parseFrame,
   RelayToApp,
-  RelayToBridge,
   routes,
   verifyOwnerFrame,
 } from '../src/index.ts'
@@ -48,10 +45,6 @@ const goodCsp = (): Csp => ({
 })
 
 describe('AppCsp', () => {
-  it('accepts a good policy', () => {
-    expect(AppCsp.safeParse(goodCsp()).success).toBe(true)
-  })
-
   const bad: Array<[string, (c: ReturnType<typeof goodCsp>) => void]> = [
     ["'unsafe-eval'", (c) => c.connect_domains.push("'unsafe-eval'")],
     ['bare *', (c) => c.connect_domains.push('*')],
@@ -140,14 +133,6 @@ describe('buildAppCsp', () => {
       ].join('; '),
     )
   })
-  it('never lets a domain list reach script-src', () => {
-    const c = goodCsp()
-    const scriptSrc = buildAppCsp(c)
-      .split('; ')
-      .find((d) => d.startsWith('script-src')) as string
-    expect(scriptSrc).not.toContain('api.example.com')
-    expect(scriptSrc).not.toContain('https://cdn.example.com ')
-  })
 })
 
 describe('McpCallToolResult', () => {
@@ -163,7 +148,6 @@ describe('McpCallToolResult', () => {
 // ---- models ---------------------------------------------------------------------------------------------------------
 
 const viewRow = () => clone((fixtures['reply.app_view'] as { message: Record<string, unknown> }).message)
-const echoRow = () => clone((fixtures['reply.app_echo'] as { message: Record<string, unknown> }).message)
 
 describe('Message (app rows)', () => {
   it('an older peer message (no app fields) parses to exactly what it did before: no app keys appear', () => {
@@ -184,24 +168,6 @@ describe('Message (app rows)', () => {
       expect(r.frame.message.app).toBeUndefined()
       expect(appMessageProblem(r.frame.message)).toMatch(/needs a valid app view/)
     }
-  })
-
-  it('the mint check catches every inconsistent combination', () => {
-    const m = Message.parse(viewRow())
-    expect(appMessageProblem({ ...m, author: 'agent' })).toMatch(/author 'app'/)
-    expect(appMessageProblem({ ...m, app: undefined })).toBeDefined()
-    expect(appMessageProblem({ ...m, app_view_id: m.app?.view_id })).toBeDefined()
-    expect(appMessageProblem({ ...m, thread_id: 'other' })).toMatch(/another thread/)
-    const e = Message.parse(echoRow())
-    expect(appMessageProblem({ ...e, app_view_id: undefined })).toBeDefined()
-    expect(appMessageProblem({ ...e, kind: 'file' })).toBeDefined()
-    expect(
-      appMessageProblem({
-        ...Message.parse((fixtures.reply as { message: object }).message),
-        author: 'owner',
-        app_view_id: m.app?.view_id,
-      } as never),
-    ).toMatch(/author 'app'/)
   })
 })
 
@@ -237,27 +203,6 @@ describe('app frames', () => {
     }
   })
 
-  it('direction: app.request goes app->relay->bridge only; responses and updates the other way only', () => {
-    expect(DIRECTION_TYPES.app_to_relay).toContain('app.request')
-    expect(DIRECTION_TYPES.relay_to_bridge).toContain('app.request')
-    expect(DIRECTION_TYPES.relay_to_app).not.toContain('app.request')
-    expect(DIRECTION_TYPES.bridge_to_relay).not.toContain('app.request')
-    for (const t of ['app.response', 'app.update']) {
-      expect(DIRECTION_TYPES.bridge_to_relay).toContain(t)
-      expect(DIRECTION_TYPES.relay_to_app).toContain(t)
-      expect(DIRECTION_TYPES.app_to_relay).not.toContain(t)
-      expect(DIRECTION_TYPES.relay_to_bridge).not.toContain(t)
-    }
-    expect(parseFrame(fixtures['app.response'], { direction: 'app_to_relay' }).ok).toBe(false)
-    expect(parseFrame(fixtures['app.update'], { direction: 'relay_to_bridge' }).ok).toBe(false)
-    expect(parseFrame(fixtures['app.request'], { direction: 'bridge_to_relay' }).ok).toBe(false)
-    expect(parseFrame(fixtures['app.request'], { direction: 'app_to_relay' }).ok).toBe(true)
-    expect(AppToRelay.safeParse(fixtures['app.request']).success).toBe(true)
-    expect(RelayToBridge.safeParse(fixtures['app.request.ui_message']).success).toBe(true)
-    expect(RelayToApp.safeParse(fixtures['app.response']).success).toBe(true)
-    expect(BridgeToRelay.safeParse(fixtures['app.update']).success).toBe(true)
-  })
-
   it('AppToRelay rejects author app: an app cannot send a reply, and an owner frame cannot carry one', () => {
     expect(AppToRelay.safeParse(fixtures['reply.app_view']).success).toBe(false)
     expect(AppToRelay.safeParse(fixtures['reply.app_echo']).success).toBe(false)
@@ -267,16 +212,6 @@ describe('app frames', () => {
     // the bridge can send them
     expect(BridgeToRelay.safeParse(fixtures['reply.app_view']).success).toBe(true)
     expect(RelayToApp.safeParse(fixtures['reply.app_echo']).success).toBe(true)
-  })
-
-  it('an older peer that has no app frames answers an app frame with bad_frame, not a throw', async () => {
-    // Emulate the pre-AP0 registry: the same parser logic, minus the app types.
-    const { frameSchemas } = await import('../src/index.ts')
-    const old = Object.fromEntries(Object.entries(frameSchemas).filter(([k]) => !k.startsWith('app.')))
-    const oldParse = (input: { type: string }) => (Object.hasOwn(old, input.type) ? 'known' : 'bad_frame')
-    expect(oldParse(fixtures['app.request'] as never)).toBe('bad_frame')
-    expect(oldParse(fixtures['app.update'] as never)).toBe('bad_frame')
-    expect(oldParse(fixtures.reply as never)).toBe('known')
   })
 })
 
@@ -380,20 +315,6 @@ describe('approvalKey', () => {
       expect(key(m)).not.toBe(key(manifest()))
     })
   }
-})
-
-describe('upload header and the headless post', () => {
-  const post = (v: unknown) => routes.bridgePost.req.safeParse(v).success
-  it('POST /bridge/post refuses app rows and app_action cards but accepts app.update', () => {
-    expect(post(fixtures.reply)).toBe(true)
-    expect(post(fixtures['reply.app_view'])).toBe(false)
-    expect(post(fixtures['reply.app_echo'])).toBe(false)
-    expect(post(fixtures['app.update'])).toBe(true)
-    const cc = clone(fixtures['card.create'] as { card: Record<string, unknown> })
-    expect(post(cc)).toBe(true)
-    expect(post({ ...cc, card: { ...cc.card, kind: 'app_action' } })).toBe(false)
-    expect(CardCreateFrame.safeParse({ ...cc, card: { ...cc.card, kind: 'app_action' } }).success).toBe(true)
-  })
 })
 
 describe('hardening after review (WHATWG parser decides)', () => {

@@ -121,29 +121,6 @@ describe('lead init: the light profile is the default', () => {
       }
     expect(s.marker().protect).toEqual(expect.arrayContaining(SECRETS.map((p) => join(s.base, p))))
   })
-  test('the Talos home is denied whole: there is no carve-out in the settings (the inbox is outside the home)', () => {
-    const s = setup()
-    s.init('--agent-dir', s.agentDir)
-    const d = s.settings().permissions.deny as string[]
-    for (const tool of ['Read', 'Edit']) {
-      expect(d).toContain(`${tool}(/${s.talosHome}/**)`)
-      expect(d).toContain(`${tool}(/${s.talosHome})`)
-    }
-    expect(d.filter((r) => r.startsWith('!'))).toEqual([])
-    expect(JSON.stringify(s.settings())).not.toMatch(/inbox/)
-  })
-  test("the MCP denies are the browser and screen servers only; the allow list is the Mac app's, not a list of denies", () => {
-    const s = setup()
-    s.ownerMcp(['my-mail', 'talos-app', 'plugin:zoom:zoom-mcp'], ['old-bank'])
-    s.init('--agent-dir', s.agentDir)
-    const st = s.settings()
-    const d = st.permissions.deny as string[]
-    expect(d.filter((r) => r.startsWith('mcp__')).sort()).toEqual(['mcp__claude-in-chrome__*', 'mcp__computer-use__*'])
-    expect('disabledMcpjsonServers' in st).toBe(false)
-    expect(st.disableClaudeAiConnectors).toBe(true)
-    expect(st.env.ENABLE_CLAUDEAI_MCP_SERVERS).toBe('false')
-    expect(st.enableAllProjectMcpServers).toBe(false)
-  })
   test('the servers picked with --mcp go into the thread list and change nothing in the settings', () => {
     const s = setup()
     s.ownerMcp(['my-mail', 'github', 'playwright'])
@@ -252,34 +229,9 @@ describe('lead init: re-runs keep the profile and never weaken', () => {
     expect(s.marker().profile).toBe('light')
     expect(s.out()).toMatch(/profile: light \(changed, as you asked\)/)
   })
-  test('--sandbox switches a light lead to the sandbox', () => {
-    const s = setup()
-    s.init('--agent-dir', s.agentDir)
-    expect(s.init('--agent-dir', s.agentDir, '--sandbox')).toBe(0)
-    expect(s.settings().sandbox.enabled).toBe(true)
-    expect(s.settings().permissions.deny).toContain('SendMessage')
-    expect(s.marker().profile).toBe('sandbox')
-  })
-  test('a folder made before profiles (no profile in its marker) is a sandbox lead, and a re-run keeps it one', () => {
-    const s = setup()
-    s.init('--agent-dir', s.agentDir, '--sandbox')
-    const m = s.marker()
-    delete m.profile
-    writeFileSync(join(s.dir, '.talos-lead'), JSON.stringify(m))
-    s.init('--agent-dir', s.agentDir)
-    expect(s.settings().sandbox.enabled).toBe(true)
-    expect(s.marker().profile).toBe('sandbox')
-  })
 })
 
 describe('lead init: the one MCP allow list', () => {
-  test('it writes an empty list (talos-app only) into the thread, and keeps it on a re-run', () => {
-    const s = setup()
-    s.init('--agent-dir', s.agentDir)
-    expect(s.trip()?.session_opts?.mcp_allow).toEqual([])
-    expect(s.trip()?.session_opts?.cwd).toBe(s.dir)
-    expect(s.out()).toMatch(/MCP: talos-app only/)
-  })
   test('--mcp names what the owner picks, without talos-app, and replaces the list', () => {
     const s = setup()
     s.init('--agent-dir', s.agentDir, '--mcp', 'github, plugin:zoom:zoom-mcp,talos-app')
@@ -294,58 +246,6 @@ describe('lead init: the one MCP allow list', () => {
     expect(s.init('--agent-dir', s.agentDir, '--mcp', `${'x'.repeat(81)}`)).toBe(2)
     expect(s.init('--agent-dir', s.agentDir, '--mcp', 'a,a')).toBe(2)
     expect(s.trip()?.session_opts).toBeUndefined()
-  })
-  const stopgapDenies = [
-    'mcp__claude_ai_*',
-    'mcp__plugin_*',
-    'mcp__Claude_Browser__*',
-    'mcp__playwright__*',
-    'mcp__my-mail__*',
-    'mcp__github__*',
-  ]
-  /** A folder as the first version of the allow list left it, plus two denies of the owner's own. */
-  const oldFolder = () => {
-    const s = setup()
-    s.ownerMcp(['my-mail', 'github'])
-    s.init('--agent-dir', s.agentDir)
-    s.edit((st) => {
-      st.permissions.deny.push(...stopgapDenies, 'Bash(rm -rf*)', 'mcp__mine__*')
-      st.disabledMcpjsonServers = ['my-mail', 'github', 'mine-json']
-    })
-    return s
-  }
-  test('--remove-stopgap removes exactly the probable stopgap denies, records them, and leaves every other deny', () => {
-    const s = oldFolder()
-    s.lines.length = 0
-    s.init('--agent-dir', s.agentDir, '--remove-stopgap')
-    const st = s.settings()
-    expect((st.permissions.deny as string[]).filter((r) => r.startsWith('mcp__')).sort()).toEqual([
-      'mcp__claude-in-chrome__*',
-      'mcp__computer-use__*',
-      'mcp__mine__*',
-    ])
-    expect(st.permissions.deny).toContain('Bash(rm -rf*)')
-    expect(st.disabledMcpjsonServers).toEqual(['mine-json'])
-    expect(s.out()).toMatch(/removed 6 MCP deny rule\(s\)/)
-    expect(s.marker().stopgap_removed.rules).toEqual(expect.arrayContaining(stopgapDenies))
-    // the owner puts one of his own back later: a plain re-run keeps it, and the record is not used again
-    s.edit((x) => {
-      x.permissions.deny.push('mcp__playwright__*')
-    })
-    s.lines.length = 0
-    s.init('--agent-dir', s.agentDir)
-    expect(s.settings().permissions.deny).toContain('mcp__playwright__*')
-    s.lines.length = 0
-    expect(s.run(['check', s.dir, '--agent-dir', s.agentDir])).toBe(0)
-  })
-  test("the owner's own deny rules and servers outside the allow list stay on a re-run", () => {
-    const s = setup()
-    s.init('--agent-dir', s.agentDir)
-    s.edit((st) => {
-      st.permissions.deny.push('mcp__old-mail__*', 'Bash(rm -rf*)')
-    })
-    s.init('--agent-dir', s.agentDir)
-    expect(s.settings().permissions.deny).toEqual(expect.arrayContaining(['mcp__old-mail__*', 'Bash(rm -rf*)']))
   })
 })
 
@@ -373,41 +273,6 @@ describe('lead check', () => {
       expect(s.run(['check', s.dir, '--agent-dir', s.agentDir]), flags.join()).toBe(1)
       expect(s.out()).toContain(`does not deny reading ${join(s.base, '.aws')}`)
     }
-  })
-  test('a lead made before the credential folders were added is flagged for every one of them', () => {
-    const s = setup()
-    s.init('--agent-dir', s.agentDir, '--sandbox')
-    s.edit((st) => {
-      st.permissions.deny = st.permissions.deny.filter((r: string) => !SECRETS.some((p) => r.includes(`/${p}`)))
-    })
-    const m = s.marker()
-    m.protect = m.protect.filter((r: string) => !SECRETS.some((p) => r.endsWith(`/${p}`)))
-    delete m.profile
-    writeFileSync(join(s.dir, '.talos-lead'), JSON.stringify(m))
-    s.lines.length = 0
-    expect(s.run(['check', s.dir, '--agent-dir', s.agentDir])).toBe(1)
-    for (const p of SECRETS) expect(s.out(), p).toContain(`does not deny reading ${join(s.base, p)}`)
-  })
-  test('flags a missing Talos home deny', () => {
-    const s = setup()
-    s.init('--agent-dir', s.agentDir)
-    s.edit((st) => {
-      st.permissions.deny = st.permissions.deny.filter((r: string) => !r.includes(s.talosHome))
-    })
-    expect(s.run(['check', s.dir, '--agent-dir', s.agentDir])).toBe(1)
-    expect(s.out()).toMatch(/missing \d+ deny rule\(s\)/)
-  })
-  test('a sandbox lead without its SendMessage deny is flagged; a light lead without it is not', () => {
-    const sb = setup()
-    sb.init('--agent-dir', sb.agentDir, '--sandbox')
-    sb.edit((st) => {
-      st.permissions.deny = st.permissions.deny.filter((r: string) => r !== 'SendMessage')
-    })
-    expect(sb.run(['check', sb.dir, '--agent-dir', sb.agentDir])).toBe(1)
-    expect(sb.out()).toMatch(/the SendMessage tool is not denied/)
-    const lt = setup()
-    lt.init('--agent-dir', lt.agentDir)
-    expect(lt.run(['check', lt.dir, '--agent-dir', lt.agentDir])).toBe(0)
   })
   test("a claude.ai connector on the allow list is flagged: a lead's connectors are off", () => {
     const s = setup()

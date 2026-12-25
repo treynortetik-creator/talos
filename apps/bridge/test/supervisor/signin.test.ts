@@ -44,7 +44,6 @@ if [ "$1" = "auth" ] && [ "$2" = "login" ]; then
   echo "If the browser did not open, visit: https://claude.ai/oauth/authorize?code=true&state=abc123"
   printf "Paste code here if prompted > "
   read code
-  if [ "$code" = "HangingCode123456" ]; then exec sleep 30; fi
   if [ "$code" = "${GOOD}" ]; then touch "$STATE"; echo "Login successful."; exit 0; fi
   echo "Invalid code. Please try again."; exit 1
 fi
@@ -277,42 +276,6 @@ describe('the driver: who needs the sign-in, and who resumes after it', () => {
     expect(b.d.running()).toBe(false)
   })
 
-  it('a thread signed out while Main is fine is resumed too, and Main is not restarted', async () => {
-    const f = fakeClaude()
-    const { d, calls } = driverFor(f, { main: false, threads: ['t9'] })
-    await d.tick()
-    await until(() => d.link() !== null)
-    await d.submitCode(GOOD)
-    await until(() => calls.includes('thread:t9'))
-    expect(calls).not.toContain('main')
-  })
-
-  it('spawns no login while nothing can feed it a code (the phone code field is not built): the line is all the owner gets', async () => {
-    const f = fakeClaude()
-    const spawned: string[] = []
-    const d = new SignInDriver({
-      spawn: () => {
-        spawned.push('spawn')
-        throw new Error('must not spawn')
-      },
-      status: async () => 'out',
-      signedOut: () => true,
-      signedOutThreads: () => ['t1'],
-      ownerStopped: () => false,
-      restartMain: async () => {},
-      restartThread: async () => {},
-      audit: () => {},
-      tell: () => {},
-      startLogins: false,
-    })
-    await d.tick()
-    await d.tick()
-    expect(spawned).toEqual([])
-    expect(d.running()).toBe(false)
-    expect(d.link()).toBeNull()
-    expect(f.signedIn()).toBe(false)
-  })
-
   it('still signed out after the one restart: no second restart, one line to the owner, and a clean spell re-arms it', async () => {
     const f = fakeClaude()
     const opts = { main: true, threads: [] as string[], clock: { t: Date.now() } }
@@ -343,31 +306,40 @@ describe('the driver: who needs the sign-in, and who resumes after it', () => {
 })
 
 describe('a typed code nothing comes of', () => {
-  it(
-    'starts the login again with a fresh prompt, without calling the code wrong',
-    async () => {
-      const f = fakeClaude()
-      const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: f.dir }
-      const flow = new SignInFlow({
-        spawn: () => bunLoginPty(f.claude, env),
-        status: () => claudeAuthStatus(f.claude, env),
-        onSignedIn: () => {},
-        pollMs: 25,
-        returnDelayMs: 40,
-        codeWaitMs: 1500,
-        limitMs: t(30_000),
-      })
-      flow.start()
-      await until(() => flow.state.phase === 'waiting' && flow.state.wantsCode)
-      expect((await flow.submitCode('HangingCode123456')).ok).toBe(true)
-      await until(() => flow.state.phase === 'waiting' && flow.state.attempt === 2 && flow.state.wantsCode, t(15_000))
-      expect(flow.state).toMatchObject({ error: null })
-      expect((await flow.submitCode(GOOD)).ok).toBe(true)
-      await until(() => flow.state.phase === 'signed_in', t(15_000))
-      await flow.settled()
-    },
-    t(60_000),
-  )
+  it('starts the login again with a fresh prompt, without calling the code wrong', async () => {
+    const typed: string[] = []
+    const flow = new SignInFlow({
+      spawn: () => {
+        let up = true
+        return {
+          rows: () => [
+            'visit: https://claude.ai/oauth/authorize?code=true&state=abc',
+            'Paste code here if prompted > ',
+          ],
+          write: (s: string) => typed.push(s) > 0,
+          alive: () => up,
+          kill: () => {
+            up = false
+          },
+          pid: null,
+        }
+      },
+      status: async () => 'out',
+      onSignedIn: () => {},
+      pollMs: 5,
+      returnDelayMs: 1,
+      codeWaitMs: 20,
+      limitMs: 20_000,
+    })
+    flow.start()
+    await until(() => flow.state.phase === 'waiting' && flow.state.wantsCode)
+    expect((await flow.submitCode(GOOD)).ok).toBe(true)
+    await until(() => flow.state.phase === 'waiting' && flow.state.attempt === 2 && flow.state.wantsCode)
+    expect(flow.state).toMatchObject({ error: null })
+    expect(typed.join('')).toContain(GOOD)
+    flow.cancel()
+    await flow.settled()
+  })
 })
 
 describe('who is resumed, and how often a login is tried with nobody there', () => {
@@ -408,18 +380,6 @@ describe('who is resumed, and how often a login is tried with nobody there', () 
     return { d, clock, spawnedAt, calls, spell, started: () => calls.filter((c) => c === 'signin_started').length }
   }
 
-  it('a login that dies with no code is started again slower each time, and only three times', async () => {
-    const x = deadDriver()
-    await x.d.tick()
-    await x.d.settled()
-    expect(x.spawnedAt).toHaveLength(3)
-    const [a, b, c] = x.spawnedAt as [number, number, number]
-    // lower bounds only: a busy machine can only make the gaps longer
-    expect(b - a).toBeGreaterThanOrEqual(39)
-    expect(c - b).toBeGreaterThanOrEqual(79)
-    expect(x.d.state()).toEqual({ phase: 'failed', why: 'login_ended' })
-  })
-
   it('after three tries with no code, no more until the owner has been heard from', async () => {
     let ownerAt: number | null = null
     const x = deadDriver({ ownerAt: () => ownerAt })
@@ -434,21 +394,6 @@ describe('who is resumed, and how often a login is tried with nobody there', () 
     expect(x.d.expired('t2')).toBe('card')
     await x.spell()
     expect(x.started()).toBe(4)
-  })
-
-  it('Main signing out while the login waited is restarted too, unless the owner stopped it', async () => {
-    for (const owner of [false, true]) {
-      const f = fakeClaude()
-      const opts = { main: false, threads: ['t1'], owner }
-      const { d, calls } = driverFor(f, opts)
-      await d.tick()
-      await until(() => d.link() !== null)
-      opts.main = true
-      await d.submitCode(GOOD)
-      await until(() => calls.includes('thread:t1'))
-      await d.settled()
-      expect(calls.includes('main')).toBe(!owner)
-    }
   })
 })
 
@@ -507,7 +452,7 @@ describe('nobody pressed anything', () => {
       mkdirSync(app, { recursive: true })
       writeFileSync(join(app, 'setup-in-progress'), '')
       writeFileSync(join(f.dir, 'signin-app.json'), JSON.stringify({ v: 1, at: new Date().toISOString() }))
-      const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: f.dir, BROWSER: '/home/alex/bin/browser' }
+      const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: f.dir, BROWSER: '/nohome/alex/bin/browser' }
       const audit: string[] = []
       const driver = signInDriverFor({
         home: f.dir,

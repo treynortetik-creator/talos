@@ -37,7 +37,7 @@ test('a terminal flip of a thread runtime reaches the devices as a config.sync a
     })) as never,
   })
   const x = h
-  await sleep(t(300))
+  await sleep(50)
   const syncsBefore = x.relay.frames.filter(
     (f) => f.direction === 'from_bridge' && f.frame.type === 'config.sync',
   ).length
@@ -47,9 +47,9 @@ test('a terminal flip of a thread runtime reaches the devices as a config.sync a
   const cfg = x.bridge.ctx.config.config
   expect(cfg.threads.find((y) => y.id === 'trip')?.runtime).toBe('cli')
   expect(cfg.rev).toBe(revBefore + 1)
-  await sleep(t(300))
+  await sleep(50)
   await x.bridge.poll()
-  await sleep(t(200))
+  await sleep(50)
   const syncs = x.relay.frames
     .filter((f) => f.direction === 'from_bridge' && f.frame.type === 'config.sync')
     .slice(syncsBefore)
@@ -59,7 +59,7 @@ test('a terminal flip of a thread runtime reaches the devices as a config.sync a
   flip.released('trip')
   const back = x.bridge.ctx.config.config
   expect(back.threads.find((y) => y.id === 'trip')?.runtime).toBe('sdk')
-  await sleep(t(300))
+  await sleep(50)
   const after = x.relay.frames
     .filter((f) => f.direction === 'from_bridge' && f.frame.type === 'config.sync')
     .map((f) => f.frame as { rev: number; config?: { threads?: { id: string; runtime?: string }[] } })

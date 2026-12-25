@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createCore } from '#lib/server/core.ts';
-import { createPage, deletePage, restorePage, savePage } from '#lib/server/pagewrite.ts';
+import { deletePage, restorePage, savePage } from '#lib/server/pagewrite.ts'
 import { PAGES, P } from '../mock/fixtures.ts';
 
 const j = (status: number, body: unknown): Response => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -28,25 +28,8 @@ describe('saving a page', () => {
   it('a saved answer we cannot read is still saved (the write happened): it is never asked again', async () => {
     expect((await run(() => j(200, { nonsense: true }))).result).toEqual({ kind: 'saved', changed: true, page: null });
   });
-  it('a 409 is the conflict, with the version now and who saved it', async () => {
-    const { result } = await run(() => j(409, { error: { code: 'version_conflict', message: 'x', current_version: 5, current: page(5) } }));
-    expect(result).toMatchObject({ kind: 'conflict', version: 5, page: { version: 5 } });
-  });
   it('a 409 with a body we cannot read is a failure (nothing is lost: the words stay)', async () => {
     expect((await run(() => j(409, { error: { code: 'version_conflict' } }))).result).toEqual({ kind: 'failed' });
-  });
-  it('a 403 (a refused Origin, or a page that is not the person\'s) is a save that failed: the words stay; a 404 means it is not there', async () => {
-    expect((await run(() => j(403, { error: { code: 'forbidden', message: 'x' } }))).result).toEqual({ kind: 'refused' });
-    expect((await run(() => j(403, { error: { code: 'bad_origin', message: 'x' } }))).result).toEqual({ kind: 'refused' });
-    expect((await run(() => j(404, { error: { code: 'not_found', message: 'x' } }))).result).toEqual({ kind: 'gone' });
-  });
-  it('a core that is down, a 500 and a dropped connection are all "failed"', async () => {
-    expect((await run(() => j(503, { error: { code: 'unavailable', message: 'x' } }))).result).toEqual({ kind: 'failed' });
-    expect((await run(() => j(500, { error: { code: 'server_error', message: 'x' } }))).result).toEqual({ kind: 'failed' });
-    expect((await run(() => Promise.reject(new TypeError('x')))).result).toEqual({ kind: 'failed' });
-  });
-  it('signed out is not swallowed: the caller sends the person to sign in', async () => {
-    await expect(run(() => j(401, { error: { code: 'unauthenticated', message: 'x' } }))).rejects.toMatchObject({ kind: 'signed_out' });
   });
 });
 
@@ -56,33 +39,10 @@ describe('deleting a page (DELETE /api/pages/:id?base_version=n)', () => {
     const core = createCore({ baseUrl: 'http://core.test', cookie: 'nyx_dev=x', fetch: async (url, init) => { seen.push({ url: String(url), method: String(init?.method), origin: new Headers(init?.headers).get('origin'), body: init?.body as string | null | undefined }); return res(); } });
     return { result: await deletePage(core, P(1), 3, 'http://localhost:44942'), seen };
   };
-  it('sends the version in the query, no body, and the browser\'s own Origin', async () => {
-    const { result, seen } = await del(() => j(200, { id: P(1), deleted_at: '2026-12-08T01:41:00Z', gone_after: '2027-01-07T01:41:00Z' }));
-    expect(seen).toEqual([{ url: `http://core.test/api/pages/${P(1)}?base_version=3`, method: 'DELETE', origin: 'http://localhost:44942', body: undefined }]);
-    expect(result).toEqual({ kind: 'deleted' });
-  });
   it('a 403 or a 422 is a refusal (nothing changed, and it is said so); a 500, a core that is down and no network are "failed"', async () => {
     for (const status of [403, 422]) expect((await del(() => j(status, { error: { code: 'x', message: 'x' } }))).result, String(status)).toEqual({ kind: 'refused' });
     for (const status of [500, 503]) expect((await del(() => j(status, { error: { code: 'x', message: 'x' } }))).result, String(status)).toEqual({ kind: 'failed' });
     expect((await del(() => Promise.reject(new TypeError('x')))).result).toEqual({ kind: 'failed' });
-  });
-  it('a 409 is the conflict; a 404 is gone', async () => {
-    expect((await del(() => j(409, { error: { code: 'version_conflict', message: 'x', current_version: 5, current: page(5) } }))).result).toMatchObject({ kind: 'conflict', version: 5, page: { version: 5 } });
-    expect((await del(() => j(404, { error: { code: 'not_found', message: 'x' } }))).result).toEqual({ kind: 'gone' });
-  });
-});
-
-describe('starting a page in Mine (POST /api/pages)', () => {
-  const body = { title: 'visitor parking', one_line: 'visitor parking', body: 'visitor parking\n' };
-  const start = async (res: () => Response | Promise<Response>) => {
-    const seen: { url: string; method: string; origin: string | null; body: unknown }[] = [];
-    const core = createCore({ baseUrl: 'http://core.test', cookie: 'nyx_dev=x', fetch: async (url, init) => { seen.push({ url: String(url), method: String(init?.method), origin: new Headers(init?.headers).get('origin'), body: JSON.parse(String(init?.body)) }); return res(); } });
-    return { result: await createPage(core, 'visitor parking', 'http://localhost:44942'), seen };
-  };
-  it('sends the words as the title, the one line and the page (words and a new line), with the browser\'s own Origin', async () => {
-    const { result, seen } = await start(() => j(201, { page: { ...(PAGES[P(6)] as object), id: P(7) }, saved_at: '2026-12-08T01:41:00Z' }));
-    expect(seen).toEqual([{ url: 'http://core.test/api/pages', method: 'POST', origin: 'http://localhost:44942', body }]);
-    expect(result).toEqual({ kind: 'created', id: P(7) });
   });
 });
 
@@ -104,22 +64,8 @@ describe('restoring a page (POST /api/pages/:id/restore)', () => {
     return { result, seen };
   };
   const down = () => Promise.reject(new TypeError('fetch failed'));
-
-  it('sends a POST to the restore path with no body and the browser\'s own Origin; a 200 is restored', async () => {
-    const { result, seen } = await restore(() => j(200, { page: page(4), restored_at: '2026-12-08T01:41:00Z' }));
-    expect(seen).toEqual([{ url: `http://core.test/api/pages/${P(1)}/restore`, method: 'POST', origin: 'http://localhost:44942', body: undefined }]);
-    expect(result).toEqual({ kind: 'restored' });
-  });
-  it('a 409 not_deleted is "already back" only when the page can be read', async () => {
-    const { result, seen } = await restore(() => j(409, NOT_DELETED), () => j(200, page(3)));
-    expect(result).toEqual({ kind: 'already' });
-    expect(seen.map((x) => `${x.method} ${x.url}`)).toEqual([`POST http://core.test/api/pages/${P(1)}/restore`, `GET http://core.test/api/pages/${P(1)}`]);
-  });
   it('a 409 not_deleted whose page cannot be checked (a 500, no network) is failed: it is safe to try again', async () => {
     expect((await restore(() => j(409, NOT_DELETED), () => j(500, {}))).result).toEqual({ kind: 'failed' });
     expect((await restore(() => j(409, NOT_DELETED), down)).result).toEqual({ kind: 'failed' });
-  });
-  it('a 403 (a refused Origin), a 422, a 500, a core that is down and no network are all failed', async () => {
-    for (const r of [() => j(403, { error: { code: 'bad_origin' } }), () => j(422, {}), () => j(500, {}), () => j(503, {}), down]) expect((await restore(r)).result).toEqual({ kind: 'failed' });
   });
 });

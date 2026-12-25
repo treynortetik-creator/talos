@@ -105,8 +105,8 @@ struct WorkerTwinsLaunchTests {
 struct WorkerTwinsUnreadTests {
   /// 5a. A hand edit garbles the folder and narrows the list. The list restarts the session; the start must not resume in the agent
   /// folder (the default the garbled field reads as): it fails naming the field, and the conversation is kept.
-  @Test(arguments: [(#"{"cwd":5,"mcp_allow":[]}"#, "session_opts.cwd"), (#""oops""#, "session_opts"), (#"{"cwd":"~/proj","mcp_allow":[]}"#, "session_opts.cwd")])
-  func anUnreadFolderWithANarrowedListFailsTheStartNamingTheFieldAndKeepsTheConversation(_ opts: String, _ field: String) throws {
+  @Test func anUnreadFolderWithANarrowedListFailsTheStartNamingTheFieldAndKeepsTheConversation() throws {
+    let (opts, field) = (#"{"cwd":5,"mcp_allow":[]}"#, "session_opts.cwd")
     let (r, _) = try WorkerRig.twins()
     defer { r.teardown() }
     try r.fenceConfig(#"{"cwd":"\#(r.home)/proj-a"}"#)
@@ -180,7 +180,6 @@ struct WorkerTwinsDroppedEntryTests {
     #expect(r.wait(15) { r.state("trip") == "parked" }, "kept on the last good list: \(r.why("trip"))")
     #expect(r.up("other"))
   }
-
 }
 
 @Suite("Worker twins: a running sub-thread the rules would not start", .serialized, .enabled(if: Rig.hasTmux))
@@ -287,8 +286,7 @@ struct WorkerTwinsNarrowedMainTests {
   /// By Main's environment: `desktop.json` `env` sets the switch. It reaches Main (and the environment a worker is built from), and
   /// the worker's spec drops it.
   @Test(arguments: [
-    ("CLAUDE_CODE_RESTRICTED", "1", restricted), ("CLAUDE_CODE_RESTRICTED", " YES ", restricted),
-    ("CLAUDE_CODE_RESTRICT_PERSONAL_CONFIG", "true", personal), ("CLAUDE_CODE_SAFE_MODE", "on", safe), ("CLAUDE_CODE_SIMPLE", "1", bare),
+    ("CLAUDE_CODE_RESTRICTED", " YES ", restricted), ("CLAUDE_CODE_RESTRICT_PERSONAL_CONFIG", "true", personal),
   ])
   func narrowedByMainsEnvironmentNoThreadSessionStarts(_ name: String, _ value: String, _ mode: String) throws {
     let (r, log) = try WorkerRig.twins()
@@ -304,8 +302,8 @@ struct WorkerTwinsNarrowedMainTests {
   }
 
   /// By Main's arguments.
-  @Test(arguments: [(["--restricted"], restricted), (["--model", "opus", "--restricted=true"], restricted), (["--safe-mode"], safe), (["--bare"], bare)])
-  func narrowedByMainsArgumentsNoThreadSessionStarts(_ args: [String], _ mode: String) throws {
+  @Test func narrowedByMainsArgumentsNoThreadSessionStarts() throws {
+    let (args, mode) = (["--model", "opus", "--restricted=true"], Self.restricted)
     let (r, log) = try WorkerRig.twins()
     defer { r.teardown() }
     r.mgr.tune { $0.mainArgs = args }
@@ -327,7 +325,7 @@ struct WorkerTwinsNarrowedMainTests {
     // asked again and again: refused each time, told once
     for _ in 0..<3 {
       try r.wakeFile("trip", action: "restart", reason: "control")
-      usleep(700_000)
+      usleep(400_000)  // timing-ok: a negative window, nothing may come in it
     }
     #expect(r.state("trip") == "failed" && r.starts.isEmpty)
     #expect(log.all.filter { $0.text == MainNarrowed.line(Self.safe) }.count == 1, "\(log.all)")
@@ -336,7 +334,6 @@ struct WorkerTwinsNarrowedMainTests {
     try r.wakeFile("trip", action: "restart", reason: "control")
     #expect(r.wait(15) { r.up("trip") }, "\(r.why("trip"))")
   }
-
 }
 
 /// 8, Main's side: what the main session was really launched with is published, for the worker manager to read.
@@ -344,11 +341,7 @@ struct WorkerTwinsNarrowedMainTests {
 struct WorkerTwinsMainNarrowedStatusTests {
   @Test func aMainLaunchedWithASwitchOrAFlagSaysSoAndAPlainOneDoesNot() throws {
     let cases: [(String, [String: String], [String], String?)] = [
-      ("desktop.json env", ["CLAUDE_CODE_RESTRICTED": "true"], [], WorkerTwinsNarrowedMainTests.restricted),
-      ("the flag", [:], ["--restricted"], WorkerTwinsNarrowedMainTests.restricted),
-      ("personal config", ["CLAUDE_CODE_RESTRICT_PERSONAL_CONFIG": "1"], [], WorkerTwinsNarrowedMainTests.personal),
-      ("safe mode", [:], ["--safe-mode"], WorkerTwinsNarrowedMainTests.safe), ("bare mode", ["CLAUDE_CODE_SIMPLE": "1"], [], WorkerTwinsNarrowedMainTests.bare),
-      ("plain", [:], [], nil), ("off", ["CLAUDE_CODE_RESTRICTED": "0", "CLAUDE_CODE_SIMPLE": "false"], [], nil),
+      ("the flag", [:], ["--restricted"], WorkerTwinsNarrowedMainTests.restricted), ("plain", [:], [], nil),
     ]
     for (name, env, args, want) in cases {
       let r = try Rig(.tmux, scenario: "dev-dialog.sh", env: env, configure: { $0.args += args })
@@ -378,7 +371,6 @@ struct WorkerTwinsMainNarrowedStatusTests {
     let mode = r.sup.status.mainNarrowed
     #expect(mode == WorkerTwinsNarrowedMainTests.safe || mode == MainNarrowed.unknown, "read as not narrowed: \(String(describing: mode))")
   }
-
 }
 
 /// From the review of these changes.

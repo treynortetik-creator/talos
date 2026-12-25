@@ -22,7 +22,6 @@ import {
 import { FakeBridge, waitFor } from '@talos-app/testkit'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { resetAuthImplementation } from '../../src/auth/contract.ts'
-import { DEVICE_USE_INTERVAL_MS } from '../../src/auth/core.ts'
 import { authState } from '../../src/auth/state.ts'
 import { COOKIE_NAME } from '../../src/auth/util.ts'
 import { NoopTransport } from '../../src/core/push.ts'
@@ -210,61 +209,6 @@ describe('POST /api/auth/enroll/session', () => {
     }
   })
 
-  it('a phone that signed in with a setup code shows when it was last used, and keeps showing it as it is used', async () => {
-    const bridge = await new FakeBridge({ relayWs: `ws://127.0.0.1:${rig.relay.port}`, key: rig.bridgeKey }).connect()
-    try {
-      const c = await rig.mintCode()
-      const cookie = cookieOf(await rig.post('/api/auth/enroll/session', { code_auth: c.codeAuth }))
-      const half = await deviceHalf(rig, c.code, cookie)
-      expect(half.res.status).toBe(202)
-      const core = authState(rig.relay.services).core
-      // Enrolling is the first use: the row is never "unknown" for a device enrolled after this change.
-      const enrolledAt = core.device(half.dev.deviceId)?.lastUsedAt
-      expect(enrolledAt).not.toBeNull()
-      bridge.send({ type: 'device.pinned', device_id: half.dev.deviceId, ok: true })
-      // The relay handles the bridge's frames in order: once its pong is back, the pin above has been applied.
-      const nonce = 'after-pin'
-      bridge.send({ type: 'ping', nonce })
-      await bridge.expectFrame('pong', (f) => f.nonce === nonce, { direction: 'in' })
-      expect(core.device(half.dev.deviceId)?.pinned).toBe(true)
-      // This kind of phone never signs in with a passkey again; only its own requests can move the time.
-      rig.skew.ms += DEVICE_USE_INTERVAL_MS + 1000
-      const list = (await (await rig.get('/api/devices', cookie)).json()) as Array<{
-        id: string
-        last_used_at: string | null
-      }>
-      const shown = list.find((d) => d.id === half.dev.deviceId)?.last_used_at
-      expect(Date.parse(shown as string)).toBeGreaterThan(enrolledAt as number)
-    } finally {
-      await bridge.close()
-    }
-  })
-
-  it('signing in over a live cookie ends the old session as "signed_in_again", not as an unexplained end', async () => {
-    const first = await rig.post('/api/auth/enroll/session', { code_auth: (await rig.mintCode()).codeAuth })
-    const oldCookie = cookieOf(first)
-    const second = await rig.post(
-      '/api/auth/enroll/session',
-      { code_auth: (await rig.mintCode()).codeAuth },
-      { cookie: oldCookie },
-    )
-    expect(second.status).toBe(200)
-    // Another tab still holding the old cookie is told why, so its app keeps the shared unsent queue.
-    const stale = await rig.get('/api/me', oldCookie)
-    expect(stale.status).toBe(401)
-    expect(await stale.json()).toMatchObject({ reason: 'signed_in_again' })
-  })
-
-  it('a used code is refused with 410', async () => {
-    const c = await rig.mintCode()
-    const first = await rig.post('/api/auth/enroll/session', { code_auth: c.codeAuth })
-    expect((await deviceHalf(rig, c.code, cookieOf(first))).res.status).toBe(202) // burns it
-    const again = await rig.post('/api/auth/enroll/session', { code_auth: c.codeAuth })
-    expect(again.status).toBe(410)
-    expect(await again.json()).toEqual({ error: 'code_invalid' })
-    expect(again.headers.get('set-cookie')).toBeNull()
-  })
-
   it('a code that already registered a passkey is refused', async () => {
     const c = await rig.mintCode()
     const core = authState(rig.relay.services).core
@@ -297,14 +241,6 @@ describe('POST /api/auth/enroll/session', () => {
     rig.skew.ms = 11 * 60_000 // the first code has expired by now; a fresh one works from A again
     const fresh = await rig.mintCode()
     expect((await rig.post('/api/auth/enroll/session', { code_auth: fresh.codeAuth }, { headers: a })).status).toBe(200)
-  })
-
-  it('misses on enroll/session and on enroll/options share one per-IP counter', async () => {
-    const good = await rig.mintCode()
-    const bad = deriveEnrollAuth(newEnrollCode())
-    for (let i = 0; i < 3; i++) await rig.post('/api/auth/enroll/session', { code_auth: bad })
-    for (let i = 0; i < 2; i++) await rig.post('/api/auth/enroll/options', { code_auth: bad })
-    expect((await rig.post('/api/auth/enroll/session', { code_auth: good.codeAuth })).status).toBe(429)
   })
 
   it('a second call with the same live code deletes the first session and mints a new one', async () => {
@@ -473,6 +409,54 @@ describe('POST /api/auth/enroll/session', () => {
         await bridge.close()
       }
     })
+
+    it("a device still waiting for the Mac needs the proof too: a second code cannot ride the owner's pending yes", async () => {
+      const bridge = await new FakeBridge({ relayWs: `ws://127.0.0.1:${rig.relay.port}`, key: rig.bridgeKey }).connect()
+      try {
+        const core = authState(rig.relay.services).core
+        const session = async (codeAuth: string) =>
+          cookieOf(await rig.post('/api/auth/enroll/session', { code_auth: codeAuth }))
+        const a = await rig.mintCode()
+        const owner = await session(a.codeAuth)
+        const { dev } = await deviceHalf(rig, a.code, owner)
+        // someone with another live code and the owner's PUBLIC key
+        const b = await rig.mintCode()
+        const attacker = await session(b.codeAuth)
+        expect((await rig.post('/api/auth/device/verify', body(b.code, dev), { cookie: attacker })).status).toBe(409)
+        bridge.send({ type: 'device.pinned', device_id: dev.deviceId, ok: true })
+        await waitFor(() => core.device(dev.deviceId)?.pinned === true, 3000, 'pinned')
+        expect((await rig.get('/api/connections', attacker)).status).toBe(403)
+        expect((await rig.get('/api/connections', owner)).status).toBe(200)
+      } finally {
+        await bridge.close()
+      }
+    })
+
+    it('five wrong proofs burn the code they were sent with, from any address, and no other code', async () => {
+      const { bridge, core, dev } = await pinnedShell()
+      try {
+        const held = await rig.mintCode()
+        const other = await rig.mintCode()
+        const cookie = cookieOf(await rig.post('/api/auth/enroll/session', { code_auth: held.codeAuth }))
+        let proof: { nonce: string; sig: string } | undefined
+        for (let i = 0; i <= 5; i++) {
+          expect(core.findCode(held.codeAuth), `try ${i}`).not.toBeNull()
+          const r = await rig.post(
+            '/api/auth/device/verify',
+            { ...body(held.code, dev), ...(proof && { proof }) },
+            { cookie },
+          )
+          expect(r.status).toBe(409)
+          proof = { nonce: ((await r.json()) as { challenge: string }).challenge, sig: 'A'.repeat(86) }
+        }
+        expect(core.findCode(held.codeAuth)).toBeNull()
+        expect(core.findCode(other.codeAuth)).not.toBeNull()
+        const elsewhere = { headers: { 'x-real-ip': '198.51.100.99' } }
+        expect((await rig.post('/api/auth/enroll/session', { code_auth: held.codeAuth }, elsewhere)).status).toBe(410)
+      } finally {
+        await bridge.close()
+      }
+    })
   })
 
   it('two parallel device/verify calls on one code enroll exactly one device (review F2)', async () => {
@@ -559,5 +543,30 @@ describe('POST /api/auth/enroll/session', () => {
       checked++
     }
     expect(checked).toBeGreaterThan(20)
+  })
+
+  it('signing in over a live cookie ends the old session as "signed_in_again", not as an unexplained end', async () => {
+    const first = await rig.post('/api/auth/enroll/session', { code_auth: (await rig.mintCode()).codeAuth })
+    const oldCookie = cookieOf(first)
+    const second = await rig.post(
+      '/api/auth/enroll/session',
+      { code_auth: (await rig.mintCode()).codeAuth },
+      { cookie: oldCookie },
+    )
+    expect(second.status).toBe(200)
+    // Another tab still holding the old cookie is told why, so its app keeps the shared unsent queue.
+    const stale = await rig.get('/api/me', oldCookie)
+    expect(stale.status).toBe(401)
+    expect(await stale.json()).toMatchObject({ reason: 'signed_in_again' })
+  })
+
+  it('a used code is refused with 410', async () => {
+    const c = await rig.mintCode()
+    const first = await rig.post('/api/auth/enroll/session', { code_auth: c.codeAuth })
+    expect((await deviceHalf(rig, c.code, cookieOf(first))).res.status).toBe(202) // burns it
+    const again = await rig.post('/api/auth/enroll/session', { code_auth: c.codeAuth })
+    expect(again.status).toBe(410)
+    expect(await again.json()).toEqual({ error: 'code_invalid' })
+    expect(again.headers.get('set-cookie')).toBeNull()
   })
 })

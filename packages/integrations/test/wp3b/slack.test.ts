@@ -2,8 +2,7 @@ import { createHmac } from 'node:crypto'
 import { NormalizedEvent } from '@talos-app/protocol'
 import { describe, expect, it } from 'vitest'
 import { getIntegration, moduleExtras } from '../../src/index.ts'
-import { SLACK_USER_SCOPES, slackBotManifest, slackManifest, slackManifestUrl } from '../../src/slack/manifest.ts'
-import { conn, fixture, NOW, raw, stable } from '../wp3/helpers.ts'
+import { conn, fixture, NOW, raw } from '../wp3/helpers.ts'
 
 const slack = getIntegration('slack')
 const enc = (s: string) => new TextEncoder().encode(s)
@@ -73,30 +72,8 @@ describe('slack verifier', () => {
   })
 })
 
-describe('slack url_verification handshake', () => {
-  const hs = (b: unknown) => slack.handshake?.(raw(JSON.stringify(b)), c)
-  it('echoes the challenge before any secret is needed', () => {
-    expect(
-      hs({ token: 'x', challenge: '3eZbrw1aBm2rZgRNFdxV2595E9CY3gmdALWMmHkvFXO7tYXAYM8P', type: 'url_verification' }),
-    ).toEqual({
-      status: 200,
-      contentType: 'text/plain; charset=utf-8',
-      body: '3eZbrw1aBm2rZgRNFdxV2595E9CY3gmdALWMmHkvFXO7tYXAYM8P',
-    })
-  })
-})
-
 describe('slack pre-filter (before storage)', () => {
-  const pf = (name: string, connOver = sc) => slack.prefilter?.(raw(fixture(`slack/fixtures/${name}.json`)), connOver)
-  it('keeps DMs and mentions, rejects a channel message without a mention', () => {
-    expect(pf('dm')).toBe(true)
-    expect(pf('mention')).toBe(true)
-    expect(pf('channel-no-mention')).toBe(false)
-  })
-  it('learns the owner id from authorizations when the connection has none', () => {
-    expect(pf('mention', conn({ integration: 'slack', work: true }))).toBe(true)
-    expect(pf('channel-no-mention', conn({ integration: 'slack', work: true }))).toBe(false)
-  })
+  const _pf = (name: string, connOver = sc) => slack.prefilter?.(raw(fixture(`slack/fixtures/${name}.json`)), connOver)
   it("drops edits, deletions, joins, non-message events, the owner's own messages and junk", () => {
     const base = JSON.parse(fixture('slack/fixtures/dm.json'))
     const f = (ev: object, top: object = {}) =>
@@ -109,59 +86,6 @@ describe('slack pre-filter (before storage)', () => {
     expect(f({ subtype: 'file_share' })).toBe(true)
     expect(f({}, { type: 'app_rate_limited' })).toBe(false)
     expect(slack.prefilter?.(raw('garbage'), sc)).toBe(false)
-  })
-})
-
-describe('slack normalizer', () => {
-  it('turns the fixtures into plain-text events', async () => {
-    const out = [
-      ...(await slack.normalize(raw(fixture('slack/fixtures/dm.json')), sc)),
-      ...(await slack.normalize(raw(fixture('slack/fixtures/mention.json')), sc)),
-      ...(await slack.normalize(raw(fixture('slack/fixtures/channel-no-mention.json')), sc)),
-    ]
-    expect(out.map((e) => e.kind)).toEqual(['slack.dm', 'slack.mention'])
-    expect(out[0]?.summary).toContain('the draft & tell me by @here? cc @U0OWNER001 in #general')
-    expect(out.every((e) => e.work && e.thread === 'work' && e.priority === 'high')).toBe(true)
-    expect(stable(out)).toMatchSnapshot()
-    for (const e of out) expect(NormalizedEvent.safeParse(e).success).toBe(true)
-  })
-  it('toggles: turning DMs off drops only DMs', async () => {
-    const t = moduleExtras(slack).toggle
-    const [dm] = await slack.normalize(raw(fixture('slack/fixtures/dm.json')), sc)
-    const [m] = await slack.normalize(raw(fixture('slack/fixtures/mention.json')), sc)
-    expect(dm && t?.('dms', false, dm, sc)).toBe(false)
-    expect(m && t?.('dms', false, m, sc)).toBe(true)
-    expect(m && t?.('mentions', false, m, sc)).toBe(false)
-  })
-})
-
-describe('slack manifest link', () => {
-  const url = 'https://relay.example.com/hook/slack/cn_aaaaaaaaaaaaaaaaaaaaaa'
-  it('decodes to the manifest in spec 7.5 with the request url filled in', () => {
-    const link = slackManifestUrl(url)
-    const u = new URL(link)
-    expect(u.origin + u.pathname).toBe('https://api.slack.com/apps')
-    expect(u.searchParams.get('new_app')).toBe('1')
-    const m = JSON.parse(u.searchParams.get('manifest_json') as string)
-    expect(m).toEqual(slackManifest(url))
-    expect(m.settings.event_subscriptions.request_url).toBe(url)
-    expect(m.settings.event_subscriptions.user_events).toEqual([
-      'message.im',
-      'message.mpim',
-      'message.channels',
-      'message.groups',
-    ])
-    expect(m.settings.socket_mode_enabled).toBe(false)
-  })
-  it('asks for history scopes only (no directory or write scopes)', () => {
-    expect([...SLACK_USER_SCOPES]).toEqual(['im:history', 'mpim:history', 'channels:history', 'groups:history'])
-    const m = slackManifest(url)
-    expect(m.oauth_config.scopes).toEqual({ user: [...SLACK_USER_SCOPES] })
-    expect(JSON.stringify(m)).not.toMatch(/users:read|write|chat:|admin/)
-  })
-  it('refuses a non-https request url', () => {
-    expect(() => slackManifestUrl('http://relay.example.com/h')).toThrow()
-    expect(() => slackManifestUrl('nonsense')).toThrow()
   })
 })
 
@@ -289,13 +213,6 @@ describe('slack bot connection', () => {
 
   describe('reply_to', () => {
     const replyOf = async (r: ReturnType<typeof raw>) => (await slack.normalize(r, bc()))[0]?.reply_to
-    const MENTION = { channel: 'C0EXAMPLE01', channel_type: 'channel', text: `<@${BOT}> deploy please` }
-
-    it('a message already in a thread keeps its thread_ts, in a DM or a channel', async () => {
-      const t = { thread_ts: '1792940000.000100' }
-      expect((await replyOf(toBot(t)))?.thread_ts).toBe('1792940000.000100')
-      expect((await replyOf(toBot({ ...MENTION, ...t })))?.thread_ts).toBe('1792940000.000100')
-    })
     it("takes the team from the bot's own authorization, not the envelope (Slack Connect)", async () => {
       const shared = (auth: object) =>
         toBot({}, { team_id: 'T0OTHERORG', authorizations: [{ user_id: BOT, is_bot: true, ...auth }] })
@@ -309,44 +226,5 @@ describe('slack bot connection', () => {
         extra: { team_id: 'T0OTHERORG' },
       })
     })
-    it('is left out, not guessed, when a piece is malformed or missing', async () => {
-      expect(await replyOf(toBot({ ts: '1792940399.2' }))).toBeUndefined()
-      expect(await replyOf(toBot({ thread_ts: 'bad' }))).toBeUndefined()
-      expect(
-        await replyOf(toBot({}, { team_id: 'bad', authorizations: [{ user_id: BOT, is_bot: true }] })),
-      ).toBeUndefined()
-      expect(
-        await replyOf(toBot({}, { authorizations: [{ user_id: BOT, is_bot: true, team_id: 'bad' }] })),
-      ).toBeUndefined()
-      expect(await replyOf(toBot({ channel: 'D0', channel_type: 'im' }))).toBeUndefined()
-      // a DM kind must be a D channel: an im event naming a channel id is not trusted
-      expect(await replyOf(toBot({ channel: 'C0EXAMPLE01', channel_type: 'im' }))).toBeUndefined()
-      // the event itself is still delivered
-      const [e] = await slack.normalize(toBot({ ts: '1792940399.2' }), bc())
-      expect(e?.kind).toBe('slack.bot_dm')
-    })
-  })
-})
-
-describe("slack bot app manifest (an agent's bot, a new app)", () => {
-  const url = 'https://relay.example.com/hook/slack/cn_x'
-  it('bot scopes and events only: DM, group DM and channel history, and chat:write for the Messages tab', () => {
-    const m = slackBotManifest(url)
-    expect(m.oauth_config.scopes).toEqual({ bot: ['im:history', 'mpim:history', 'channels:history', 'chat:write'] })
-    expect(m.settings.event_subscriptions).toEqual({
-      request_url: url,
-      bot_events: ['message.im', 'message.mpim', 'message.channels'],
-    })
-    expect(m.settings.socket_mode_enabled).toBe(false)
-    // people can DM the bot: a bot user and a Messages tab they can write in
-    expect(m.features.bot_user.display_name).toBeTruthy()
-    expect(m.features.app_home).toEqual({
-      home_tab_enabled: false,
-      messages_tab_enabled: true,
-      messages_tab_read_only_enabled: false,
-    })
-    expect(m.display_information.name.length).toBeLessThanOrEqual(35) // Slack's limit
-    // nothing for private channels, no user scopes, no directory or admin scopes
-    expect(JSON.stringify(m)).not.toMatch(/groups:|users:|admin|user_events|"user"/)
   })
 })

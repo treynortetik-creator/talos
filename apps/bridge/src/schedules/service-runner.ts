@@ -15,6 +15,7 @@ import type { RunOutput } from '../heartbeat/runner.ts'
 import { runNowCheck } from '../heartbeat/tested.ts'
 import { scheduleRunNotification } from '../notify.ts'
 import { runEnded } from '../router/reasons.ts'
+import { lookAtLimits } from '../wake-me/limit-reset.ts'
 import { WorkerStore } from '../worker/store.ts'
 import type { AdapterError, ChronosAdapter } from './chronos-adapter.ts'
 import { memoryForRun } from './job-memory-run.ts'
@@ -69,6 +70,8 @@ export async function runnerTick(this: ScheduleService): Promise<void> {
   await this.expireRuns()
   // wakes a crash, a missed window or the owner's own delete left behind
   if (this.gate()) await this.wakeMe.sweep()
+  // not awaited: it sets and cancels through the queue this tick may be running in
+  if (this.gate()) void lookAtLimits(this)
 }
 
 /** A put-off update is tried this long after the last try, twice as long after the second, up to six times. */
@@ -484,17 +487,28 @@ export async function noticeHeldById(this: ScheduleService, id: string) {
 /**
  * A thread's own session outlives main's bridge (docs/OPTION-C.md "Thread schedules"). What became of the session that was told GO
  * for this open run: `up`, `ended`, or `unknown` while the supervisor's word is missing or stale (it may be restarting too), for as
- * long as the run may take. Null when no thread session has the run: it is main's.
+ * long as the run may take. Null when no thread session has the run: it is main's. The bridge's note of the run may never have
+ * reached the disk (it died first, or was offline), so the thread's claim is judged without it too.
  */
 function threadRunState(svc: ScheduleService, runId: string): 'up' | 'ended' | 'unknown' | null {
   const run = svc.sidecar.inflightOf(runId)
-  const thread = svc.ctx.store.kvGet(startedKey(runId))
-  if (!run || run.closed || !thread) return null
-  if (new WorkerStore(svc.ctx.store.db).claimedBy(runId) !== `worker:${thread}`) return null
+  const by = new WorkerStore(svc.ctx.store.db).claimedBy(runId)
+  // Without a note the claim is the only sign: the start-up prune has already dropped the run's startedKey row (kv-prune.ts)
+  const claimer = by?.startsWith('worker:') ? by.slice('worker:'.length) : undefined
+  const thread = run ? svc.ctx.store.kvGet(startedKey(runId)) : claimer
+  if (run?.closed || !thread || by !== `worker:${thread}`) return null
   const file = svc.workers.read()
   const entry = file && supervisorFresh(file, svc.now()) ? file.threads[thread] : undefined
-  if (entry) return runEnded(entry, run.claimed_at) ? 'ended' : 'up'
-  return svc.now() - run.claimed_at < runTimeoutMs(svc.chronosLimits()) ? 'unknown' : 'ended'
+  // With no note there is no claim time: only a session that says it is over counts, and Chronos's own limit does the rest
+  if (entry) return runEnded(entry, run?.claimed_at ?? Number.POSITIVE_INFINITY) ? 'ended' : 'up'
+  return !run || svc.now() - run.claimed_at < runTimeoutMs(svc.chronosLimits()) ? 'unknown' : 'ended'
+}
+
+/** A thread's session is visibly working on a run it took at `claimedAt`: the supervisor's file is current, says busy, and it is still that session. */
+function threadWorking(svc: ScheduleService, thread: string, claimedAt: number): boolean {
+  const file = svc.workers.read()
+  const entry = file && supervisorFresh(file, svc.now()) ? file.threads[thread] : undefined
+  return entry?.state === 'busy' && !runEnded(entry, claimedAt)
 }
 
 export async function sweepOrphans(this: ScheduleService) {
@@ -513,8 +527,8 @@ export async function sweepOrphans(this: ScheduleService) {
   for (const o of orphans) {
     // Close only a claim whose owner is provably gone. A live bridge (a second agent folder, a test, a restart overlap)
     // keeps its run and is looked at again each tick until it is gone; an owner we cannot tell about is left to Chronos's stale_claim_min.
-    // Chronos 0.3.1 does not send bridge_instance; the sidecar remembers who claimed the run
-    // ...and who took it over since: Chronos's owner file keeps naming the bridge that claimed it
+    // The sidecar's note knows who took the run over since: Chronos's owner file keeps naming the bridge that claimed it.
+    // Without a note, that name is all there is (an older Chronos does not send it: left to stale_claim_min).
     const run = this.sidecar.inflightOf(o.runId)
     const owner = run?.instance || o.bridgeInstance || ''
     const session = threadRunState(this, o.runId)
@@ -561,9 +575,12 @@ export async function expireRuns(this: ScheduleService) {
     if (f.closed || f.instance !== this.deps.instance || awakeAge.call(this, f) < limit) continue
     // Past the time-out but the session is visibly working: running long, not failed. It ends as failed the moment that stops being
     // true (it finishes, reports, goes idle, parks, dies or is stopped); a finish that comes before then is a normal finish.
-    // The report is MAIN's: a run a thread's own session claimed ('worker:<thread>') is not seen by it, so it ends as before.
-    const byThread = new WorkerStore(this.ctx.store.db).claimedBy(runId)?.startsWith('worker:') === true
-    if (!byThread && visiblyWorking(this.ctx.mod?.liveState())) {
+    // The report is MAIN's: a run a thread's own session claimed ('worker:<thread>') is judged by the supervisor's word on that session.
+    const by = new WorkerStore(this.ctx.store.db).claimedBy(runId)
+    const working = by?.startsWith('worker:')
+      ? threadWorking(this, by.slice('worker:'.length), f.claimed_at)
+      : visiblyWorking(this.ctx.mod?.liveState())
+    if (working) {
       const note = this.sidecar.note(runId)
       if (note?.summary !== RUNNING_LONG_TEXT) {
         this.sidecar.setNote(runId, { id: f.id, ds: f.ds, summary: RUNNING_LONG_TEXT }, now)

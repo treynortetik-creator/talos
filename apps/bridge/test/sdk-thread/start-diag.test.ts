@@ -50,10 +50,10 @@ it('the stderr never goes into the fields: only the name of a 0600 file under th
   const row = startFailureFields(
     new Error('failed'),
     {
-      stderrTail: () => `prompt text: my secret plan\nGITHUB_TOKEN=${TOKEN}\nat /home/alex/work\n`,
+      stderrTail: () => `prompt text: my secret plan\nGITHUB_TOKEN=${TOKEN}\nat /nohome/alex/work\n`,
       exit: () => ({ code: 3, signal: null }),
     },
-    { home, userHome: '/home/alex' },
+    { home, userHome: '/nohome/alex' },
   )
   expect(Object.keys(row).sort()).toEqual(['error', 'exit_code', 'stderr_file'])
   expect(JSON.stringify(row)).not.toContain('secret plan')
@@ -63,7 +63,7 @@ it('the stderr never goes into the fields: only the name of a 0600 file under th
   const text = readFileSync(file, 'utf8')
   expect(text).toContain('secret plan') // the file is local, for the owner
   expect(text).not.toContain('Zq8Zq8')
-  expect(text).not.toContain('/home/alex')
+  expect(text).not.toContain('/nohome/alex')
   expect(startFailureFields('plain', undefined)).toEqual({ error: 'plain' })
 })
 

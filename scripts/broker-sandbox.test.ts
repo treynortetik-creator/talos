@@ -168,7 +168,9 @@ describe('broker-test-wrap.sh', () => {
 // skip: sandbox-exec exists on macOS only
 describe.skipIf(!mac)('broker-test.sb: what a test may not change for the code that runs after it', () => {
   /** A repository with a linked worktree (the tree under test), a pin, a state folder and a log, and the wrapper run in the worktree. */
-  function repoFixture() {
+  let made: ReturnType<typeof makeRepo> | undefined
+  const repoFixture = () => (made ??= makeRepo()) // one for all: a refused write changes nothing
+  function makeRepo() {
     const s = standIn()
     const binA = join(s.T, 'binA')
     const binB = join(s.T, 'binB')
@@ -229,7 +231,7 @@ describe.skipIf(!mac)('broker-test.sb: what a test may not change for the code t
           GIT_CONFIG_VALUE_0: '/dev/null',
         },
       })
-    return { ...s, main, wt, pin, state, log, common, inside, g, binA, binB }
+    return { ...s, main, wt, pin, state, log, common, inside, binA, binB }
   }
   /** The write is refused and nothing is on disk. */
   const refused = (r: { status: number | null; stderr: string }, file: string) => {
@@ -275,6 +277,11 @@ describe.skipIf(!mac)('broker-test.sb: what a test may not change for the code t
   it('cannot write the broker state folder or the broker log', () => {
     const f = repoFixture()
     refused(f.inside(`echo x > '${join(f.state, 'results.tsv')}'`), join(f.state, 'results.tsv'))
+    // nor what a later gate believes: a record of a green step, and the folder a running gate's lanes report in
+    const out = realpathSync(mkdtempSync('/tmp/bsb-out-')) // outside any run folder, where a test may make its own
+    dirs.push(out)
+    for (const dir of ['gate-results', 'talos-gate-lanes-x'])
+      refused(f.inside(`mkdir '${join(out, dir)}'`), join(out, dir))
     const w = f.inside(`echo forged >> '${f.log}'`)
     expect(w.status).not.toBe(0)
     expect(readFileSync(f.log, 'utf8')).toBe('')

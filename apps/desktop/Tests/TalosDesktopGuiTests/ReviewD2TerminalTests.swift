@@ -211,36 +211,17 @@ extension GuiSerial {
 struct ReviewD2TerminalTests {
   func viewer() -> LocalProcessTerminalView? { allTerminalViews().first { $0.process.running } }
 
-  /// Control: with only the agent tab, typing reaches the agent.
-  @Test func typingInTheAgentTabReachesTheAgent() async throws {
+  /// Nothing may reach the agent from attaching, sitting there or closing (tmux's terminal queries are answered by the view), typing
+  /// in the agent tab does, and (WP-D2) closing the pane only detaches the viewer: the agent keeps running and reopening re-attaches.
+  @Test func openingSittingAndClosingTypesNothingAndLeavesTheSession() async throws {
     let w = try TmuxWorld()
     defer { w.close() }
     TerminalWindowController.shared.show()
     #expect(await w.until(5) { w.clients == 1 })
-    await w.run(0.5)
+    await w.run(1)
+    #expect(w.keys.isEmpty, "keys: \(w.keys.debugDescription)")
     w.type("h")
     #expect(await w.until(2) { w.keys == "h" }, "keys: \(w.keys.debugDescription)")
-  }
-
-  /// Nothing may reach the agent from attaching, sitting there or closing: tmux's terminal queries are answered by the view.
-  @Test func openingSittingAndClosingTypesNothing() async throws {
-    let w = try TmuxWorld()
-    defer { w.close() }
-    TerminalWindowController.shared.show()
-    #expect(await w.until(5) { w.clients == 1 })
-    await w.run(2)
-    w.window?.performClose(nil)
-    #expect(await w.until(3) { w.clients == 0 })
-    await w.run(0.3)
-    #expect(w.keys.isEmpty, "keys: \(w.keys.debugDescription)")
-  }
-
-  /// WP-D2 acceptance: closing the pane detaches the viewer and the agent keeps running; reopening re-attaches.
-  @Test func closingTheWindowLeavesTheSessionAndReopenReattaches() async throws {
-    let w = try TmuxWorld()
-    defer { w.close() }
-    TerminalWindowController.shared.show()
-    #expect(await w.until(5) { w.clients == 1 })
     let pid = w.panePid
     #expect(!pid.isEmpty)
     w.window?.performClose(nil)
@@ -248,6 +229,7 @@ struct ReviewD2TerminalTests {
     #expect(w.panePid == pid, "the agent's pane is untouched")
     #expect(w.tmux("has-session", "-t", "=agent").isEmpty)
     await w.run(1.1)
+    #expect(w.keys == "h", "closing typed something: \(w.keys.debugDescription)")
     TerminalWindowController.shared.show()
     #expect(await w.until(5) { w.clients == 1 }, "re-attached")
     #expect(w.panePid == pid)
@@ -263,7 +245,7 @@ struct ReviewD2TerminalTests {
     defer { w.close() }
     TerminalWindowController.shared.show()
     #expect(await w.until(5) { w.clients == 1 })
-    await w.run(1)
+    _ = await w.until(5) { viewer().map { String(decoding: $0.getBufferAsData(), as: UTF8.self).contains("AGENT") } == true }
     let v = try #require(viewer())
     let text = String(decoding: v.getBufferAsData(), as: UTF8.self)
     #expect(text.contains("AGENT"), "control: \(text.prefix(80).debugDescription)")

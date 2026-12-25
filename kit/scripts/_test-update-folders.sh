@@ -1,8 +1,19 @@
 #!/usr/bin/env bash
 # The agent-folder cases of test-update.sh: `talos-update folders`, and a stop by signal while a folder left behind is brought along. Not run alone:
 # test-update.sh sources it (it needs that file's sandbox, fixtures and helpers).
+# The releases more than one part needs, made where they are needed (each part has a folder of its own).
+b_known(){ mkdir -p "$TALOS_APP_HOME/last-good/2"; printf '{"agent_dir":"%s"}' "$B" > "$TALOS_APP_HOME/last-good/2/meta.json"; }
+behind_world(){ reset_world; B="$HOME/agentB"; bash "$KIT1/install.sh" --agent-dir "$B" --no-chronos >/dev/null 2>&1; b_known; }      # a second folder, B, that the app knows
+from_kit(){ local was="$KIT" rc; KIT="$1"; shift; publish "$@" >/dev/null; rc=$?; KIT="$was"; return $rc; }      # publish, from an edited copy of the kit
+words(){ [ -d "$1" ] || cp -R "$KIT" "$1"; echo "$2" >> "$1/wiki/README.md"; }
+release_w(){ words "$SB/kit-src2" "Words of a later release."; from_kit "$SB/kit-src2" "1.3.5-w" key1 "$SB/srcw"; }
+release_f(){ words "$SB/kit-src2" "Words of the failing release."; from_kit "$SB/kit-src2" "1.3.7-f" key1 "$SB/srcf" --migration "${D}0095:one:plain" --migration "${D}0096:two:failupb"; }
+kit_src3(){ words "$SB/kit-src3" "Words of the full-disk release."; }
+release_74(){ kit_src3;  from_kit "$SB/kit-src3" "1.7.4-ok" key1 "$SB/src74" --migration "${D}0100:one:plain" --migration "${D}0101:two:plain"; }
+
+if part folders1; then
 # `talos-update folders` (what the Mac app's self-update runs after it moved `current`): every known folder that is behind, and only those
-reset_world; B="$HOME/agentB"; bash "$SB/kit1/install.sh" --agent-dir "$B" --no-chronos >/dev/null 2>&1
+reset_world; B="$HOME/agentB"; bash "$KIT1/install.sh" --agent-dir "$B" --no-chronos >/dev/null 2>&1
 for n in 1 2; do mkdir -p "$TALOS_APP_HOME/last-good/$n"; done
 printf '{"agent_dir":"%s"}' "$A" > "$TALOS_APP_HOME/last-good/1/meta.json"; printf '{"agent_dir":"%s"}' "$B" > "$TALOS_APP_HOME/last-good/2/meta.json"
 W14="$(hash_any "$V" "$A" "$B")"; out="$(runtty -- "$(BIN)" folders 2>&1)"; rc=$?
@@ -15,10 +26,9 @@ out="$(runtty -- "$(BIN)" rollback --agent "$A" 2>&1)"; rc=$?
 { [ "$rc" = 0 ] && [ "$(cur)" = "releases/$V2" ] && <<<"$out" grep -q "Agent $B is on $V2"; } && ok "a rollback still sees the other folder, which needs current" || no "rollback did not see the other folder (rc=$rc)" "$out"
 # which copies are the owner's: B's marker says $V1 while its wiki/README.md is another release's (a failed or half undone update leaves that). Only bytes
 # that no installed release has are kept as a backup.
-cp -R "$KIT" "$SB/kit-src2"; echo "Words of a later release." >> "$SB/kit-src2/wiki/README.md"
-KIT_WAS="$KIT"; KIT="$SB/kit-src2"; publish "1.3.5-w" key1 "$SB/srcw" >/dev/null; echo "Words of the last one." >> "$SB/kit-src2/wiki/README.md"; publish "1.3.6-w" key1 "$SB/srcw2" >/dev/null; KIT="$KIT_WAS"
+release_w; words "$SB/kit-src2" "Words of the last one."; from_kit "$SB/kit-src2" "1.3.6-w" key1 "$SB/srcw2"
 for how in left edited gone; do
-  reset_world; B="$HOME/agentB"; bash "$SB/kit1/install.sh" --agent-dir "$B" --no-chronos >/dev/null 2>&1; mkdir -p "$TALOS_APP_HOME/last-good/2"; printf '{"agent_dir":"%s"}' "$B" > "$TALOS_APP_HOME/last-good/2/meta.json"
+  behind_world
   runtty -- "$(BIN)" update --agent "$A" --source "$SB/srcw" >/dev/null 2>&1; runtty -- "$(BIN)" update --agent "$A" --source "$SB/srcw2" >/dev/null 2>&1
   [ "$(cur)" = releases/1.3.6-w ] && [ "$(mv_of "$B")" = "$V1" ] || no "setup of the $how case: current $(cur), B on $(mv_of "$B")"
   cp "$V/releases/1.3.5-w/talos-kit/agent-files/wiki/README.md" "$B/wiki/README.md"
@@ -52,8 +62,8 @@ for how in version=1.0.0 kind=git-checkout moved-by-hand; do
 done
 # `upgrade.sh --into` on a copy-layout folder stamps today's version and no migration=, and leaves the hook list alone
 reset_world; B="$A"; guards old && no "setup: the folder already has the guards (upgrade.sh)"
-rm "$B/hooks" "$B/scripts"; cp -R "$SB/kit1/hooks" "$SB/kit1/scripts" "$B/"; printf 'version=1.0.0\n' > "$B/.talos-version"
-out="$(bash "$SB/kit1/scripts/upgrade.sh" --into "$B" --no-gate 2>&1)" || no "setup: upgrade.sh --into failed" "$out"
+rm "$B/hooks" "$B/scripts"; cp -R "$KIT1/hooks" "$KIT1/scripts" "$B/"; printf 'version=1.0.0\n' > "$B/.talos-version"
+out="$(bash "$KIT1/scripts/upgrade.sh" --into "$B" --no-gate 2>&1)" || no "setup: upgrade.sh --into failed" "$out"
 { [ "$(mv_of "$B")" = "$V1" ] && ! grep -q '^migration=' "$B/.talos-version"; } || no "setup: upgrade.sh did not stamp $V1 without migration="
 out="$(runtty -- "$(BIN)" update --agent "$B" 2>&1)"; rc=$?
 { [ "$rc" = 0 ] && guards new && <<<"$out" grep -q "Every missing one is added" && ! <<<"$out" grep -q 'kept your removal'; } \
@@ -84,10 +94,12 @@ out="$(runtty -- "$(BIN)" folders 2>&1)"; rc=$?
 reset_world; out="$("$(BIN)" folders --vendor "$V" </dev/null 2>&1)"; rc=$?
 { [ "$rc" = 2 ] && <<<"$out" grep -q 'needs you at a terminal'; } && ok "folders: without a terminal the kit folder can not be chosen (exit 2), as for update" || no "folders took a chosen kit folder (rc=$rc)" "$out"
 
+fi
+case "$PART" in folders-stop*)
 # a stop while a folder is brought along, by `folders` and by `update` (B is behind, C after it): B's undo always runs to its end, whatever the signal
 # and wherever it lands, the run ends there (C has no turn), and the exit is 128 + the signal
 reset_world; B="$HOME/agentB"; C="$HOME/agentC"
-for a in "$B" "$C"; do bash "$SB/kit1/install.sh" --agent-dir "$a" --no-chronos >/dev/null 2>&1; done
+for a in "$B" "$C"; do bash "$KIT1/install.sh" --agent-dir "$a" --no-chronos >/dev/null 2>&1; done
 for n in 1 2; do mkdir -p "$TALOS_APP_HOME/last-good/$n"; done
 printf '{"agent_dir":"%s"}' "$B" > "$TALOS_APP_HOME/last-good/1/meta.json"; printf '{"agent_dir":"%s"}' "$C" > "$TALOS_APP_HOME/last-good/2/meta.json"
 publish "1.6.5-stop" key1 "$SB/src14s" --migration "${D}0080:one:plain" --migration "${D}0081:two:slowundo" --hook "UserPromptSubmit||new-guard.py" >/dev/null
@@ -100,6 +112,7 @@ b_undone(){ [ "$(hash_any "$B/.claude/settings.json" "$B/.talos-version")" = "$B
 b_state(){ printf 'exit %s, leftover %s, B on %s, C on %s\n%s' "$rc" "$(ls "$TALOS_TEST_LOG.half" 2>/dev/null)" "$(mv_of "$B")" "$(mv_of "$C")" "$(tail -9 <<<"$out")"; }
 logged(){ local i; for i in $(seq 1 300); do grep -q "^$1" "$TALOS_TEST_LOG" && return 0; sleep 0.1; done; return 1; }
 verb_args(){ case "$1" in folders) echo folders ;; *) echo "update --agent $B" ;; esac; }
+if part folders-stop1; then
 # <verb> <signal> <what starts the undo: the migration fails by itself, or a first stop> <the undo itself: works or fails>
 while read -r verb sig start undo want; do
   stop_world; touch "$TALOS_TEST_HOLD"; [ "$start" = itself ] || touch "$TALOS_TEST_HOLD.up"; [ "$undo" = works ] || touch "$TALOS_TEST_HOLD.bad"; rm -f "$SB/pid14"
@@ -120,6 +133,8 @@ folders TERM stop fails 4
 update TERM itself works 143
 update INT stop works 130
 EOF
+fi
+if part folders-stop2; then
 # the same at every other point, with no timing: the signal is sent from inside, just before and just after each step of the work and of its undo
 while read -r verb when fn; do
   stop_world; out="$(runtty -- python3 "$FX/stop-at.py" "$V/current/talos-kit/scripts/talos-update.py" TERM "$when" "$fn" -- $(verb_args "$verb") 2>&1)"; rc=$?
@@ -142,10 +157,13 @@ update after run_migrations
 update before undo_reconcile
 EOF
 
+fi ;; esac
+
+if part folders2; then
 # a write that fails during the undo (a full disk) is HALF (exit 4), and the Talos files still go back: nothing the owner has is left half new
-reset_world; B="$HOME/agentB"; bash "$SB/kit1/install.sh" --agent-dir "$B" --no-chronos >/dev/null 2>&1; mkdir -p "$TALOS_APP_HOME/last-good/2"; printf '{"agent_dir":"%s"}' "$B" > "$TALOS_APP_HOME/last-good/2/meta.json"
-cp -R "$KIT" "$SB/kit-src3"; echo "Words of the full-disk release." >> "$SB/kit-src3/wiki/README.md"
-KIT_WAS="$KIT"; KIT="$SB/kit-src3"; publish "1.7.1-io" key1 "$SB/src71" --migration "${D}0090:one:plain" --migration "${D}0091:two:failupb" --hook "UserPromptSubmit||new-guard.py" >/dev/null; KIT="$KIT_WAS"
+behind_world
+kit_src3
+from_kit "$SB/kit-src3" "1.7.1-io" key1 "$SB/src71" --migration "${D}0090:one:plain" --migration "${D}0091:two:failupb" --hook "UserPromptSubmit||new-guard.py"
 runtty -- "$(BIN)" update --agent "$A" --source "$SB/src71" >/dev/null 2>&1; rm -f "$TALOS_APP_HOME/agent-request.json"
 settle_sandbox; tar --format=pax -cf "$SB/io.tar" -C "$HOME" .
 for what in write_settings undo_marker; do
@@ -158,10 +176,9 @@ done
 
 # a failed update puts back the exact copy that was there. The owner had put wiki/README.md back to the text of another installed release
 # (1.3.5-w): it is not an edit, so no backup is made, and the undo must not leave the failed release's text, or the marker release's, in its place
-KIT_WAS="$KIT"; KIT="$SB/kit-src2"; echo "Words of the failing release." >> "$KIT/wiki/README.md"
-publish "1.3.7-f" key1 "$SB/srcf" --migration "${D}0095:one:plain" --migration "${D}0096:two:failupb" >/dev/null; KIT="$KIT_WAS"
+release_w; release_f
 for how in installed gone; do
-  reset_world; B="$HOME/agentB"; bash "$SB/kit1/install.sh" --agent-dir "$B" --no-chronos >/dev/null 2>&1; mkdir -p "$TALOS_APP_HOME/last-good/2"; printf '{"agent_dir":"%s"}' "$B" > "$TALOS_APP_HOME/last-good/2/meta.json"
+  behind_world
   runtty -- "$(BIN)" update --agent "$A" --source "$SB/srcw" >/dev/null 2>&1; runtty -- "$(BIN)" update --agent "$A" --source "$SB/srcf" >/dev/null 2>&1
   [ "$(cur)" = releases/1.3.7-f ] && [ "$(mv_of "$B")" = "$V1" ] || no "setup of the put-back case ($how): current $(cur), B on $(mv_of "$B")"
   cp "$V/releases/1.3.5-w/talos-kit/agent-files/wiki/README.md" "$B/wiki/README.md"
@@ -189,10 +206,12 @@ out="$(runtty -- "$(BIN)" folders 2>&1)"; rc=$?
 { [ "$rc" != 0 ] && grep -q '^# owner edit' "$B/wiki/README.md" && ! <<<"$out" grep -q 'earlier run of this update' && ! <<<"$out" grep -q 'io-beta' && <<<"$out" grep -q 'this agent folder is as it was'; } \
   && ok "folders: a second failing run does not call a backup of the very text in the file 'not in the file', and names no other version's backup" || no "folders: second failing run (rc=$rc)" "$(tail -9 <<<"$out")"
 
+fi
+if part folders3; then
 # the undo cannot write .talos-version but every other step works, after the update had written the new release's name into it (its start check failed):
 # the folder has the old files under a marker that names the new release, so no later run would see it is behind. Exit 4, and the line says what to do
-KIT_WAS="$KIT"; KIT="$SB/kit-src3"; publish "1.7.2-ck" key1 "$SB/src72" --check-fail-b --hook "UserPromptSubmit||new-guard.py" >/dev/null; KIT="$KIT_WAS"
-reset_world; B="$HOME/agentB"; bash "$SB/kit1/install.sh" --agent-dir "$B" --no-chronos >/dev/null 2>&1; mkdir -p "$TALOS_APP_HOME/last-good/2"; printf '{"agent_dir":"%s"}' "$B" > "$TALOS_APP_HOME/last-good/2/meta.json"
+kit_src3; release_w; release_f; from_kit "$SB/kit-src3" "1.7.2-ck" key1 "$SB/src72" --check-fail-b --hook "UserPromptSubmit||new-guard.py"
+behind_world
 runtty -- "$(BIN)" update --agent "$A" --source "$SB/src72" >/dev/null 2>&1; rm -f "$TALOS_APP_HOME/agent-request.json"
 R0="$(hash_any "$B/wiki/README.md")"
 out="$(runtty -- python3 "$FX/fail-at.py" "$V/current/talos-kit/scripts/talos-update.py" undo_marker -- folders 2>&1)"; rc=$?
@@ -204,7 +223,7 @@ out="$(runtty -- "$(BIN)" update --agent "$B" --dry-run 2>&1)"
 
 # the undo of a file that matched another installed release when the update began: that release is gone (or its copy changed) by the time of the undo.
 # It says so in those words and leaves the file as it is; and a file that already is what it was before is no problem at all
-reset_world; B="$HOME/agentB"; bash "$SB/kit1/install.sh" --agent-dir "$B" --no-chronos >/dev/null 2>&1; mkdir -p "$TALOS_APP_HOME/last-good/2"; printf '{"agent_dir":"%s"}' "$B" > "$TALOS_APP_HOME/last-good/2/meta.json"
+behind_world
 runtty -- "$(BIN)" update --agent "$A" --source "$SB/srcw" >/dev/null 2>&1; runtty -- "$(BIN)" update --agent "$A" --source "$SB/srcf" >/dev/null 2>&1
 cp "$V/releases/1.3.5-w/talos-kit/agent-files/wiki/README.md" "$B/wiki/README.md"
 out="$(runtty -- python3 "$FX/fail-at.py" "$V/current/talos-kit/scripts/talos-update.py" drop_release:1.3.5-w -- folders 2>&1)"; rc=$?
@@ -227,17 +246,19 @@ sys.exit(0 if left == [] and open(agent + "/wiki/README.md").read() == "text of 
 PY
 
 # one undo step fails (the settings.json write) while another reports a file that could not be put back: the message names both
-KIT_WAS="$KIT"; KIT="$SB/kit-src2"; publish "1.3.8-h" key1 "$SB/srch" --migration "${D}0097:one:plain" --migration "${D}0098:two:failupb" --hook "UserPromptSubmit||new-guard.py" >/dev/null; KIT="$KIT_WAS"
-reset_world; B="$HOME/agentB"; bash "$SB/kit1/install.sh" --agent-dir "$B" --no-chronos >/dev/null 2>&1; mkdir -p "$TALOS_APP_HOME/last-good/2"; printf '{"agent_dir":"%s"}' "$B" > "$TALOS_APP_HOME/last-good/2/meta.json"
+from_kit "$SB/kit-src2" "1.3.8-h" key1 "$SB/srch" --migration "${D}0097:one:plain" --migration "${D}0098:two:failupb" --hook "UserPromptSubmit||new-guard.py"
+behind_world
 runtty -- "$(BIN)" update --agent "$A" --source "$SB/srcw" >/dev/null 2>&1; runtty -- "$(BIN)" update --agent "$A" --source "$SB/srch" >/dev/null 2>&1
 cp "$V/releases/1.3.5-w/talos-kit/agent-files/wiki/README.md" "$B/wiki/README.md"
 out="$(runtty -- python3 "$FX/fail-at.py" "$V/current/talos-kit/scripts/talos-update.py" write_settings,drop_release:1.3.5-w -- folders 2>&1)"; rc=$?
 { [ "$rc" = 4 ] && <<<"$out" grep -q 'undoing it failed too: .*settings.json' && <<<"$out" grep -q 'that copy is missing or has changed'; } \
   && ok "folders: when one undo step fails, the message also carries what another step could not put back" || no "folders: the lines of the other steps are dropped (rc=$rc)" "$(tail -9 <<<"$out")"
 
+fi
+if part folders4; then
 # the disk is full from the swap of an update on: the rollback cannot write anything either. Exit 4 (HALF), no traceback, the record of the update stays,
 # and the next run, with the disk free again, finishes the update
-KIT_WAS="$KIT"; KIT="$SB/kit-src3"; publish "1.7.4-ok" key1 "$SB/src74" --migration "${D}0100:one:plain" --migration "${D}0101:two:plain" >/dev/null; KIT="$KIT_WAS"
+release_74
 reset_world
 out="$(runtty -- python3 "$FX/fail-at.py" "$V/current/talos-kit/scripts/talos-update.py" full_from_swap -- update --agent "$A" --source "$SB/src74" 2>&1)"; rc=$?
 { [ "$rc" = 4 ] && <<<"$out" grep -q 'THE ROLLBACK FAILED TOO' && ! <<<"$out" grep -q 'Traceback' && [ -e "$V/update-journal.json" ]; } \
@@ -247,8 +268,8 @@ out="$(runtty -- "$(BIN)" update --agent "$A" --source "$SB/src74" 2>&1)"; rc=$?
   && ok "...and the next run, with the disk free, finishes it" || no "update: the run after the full disk did not recover (rc=$rc)" "$(tail -9 <<<"$out")"
 
 # a migration's down fails while a folder is brought along (HALF): the Talos files still go back, and the closing lines name the backup of the owner's edit
-KIT_WAS="$KIT"; KIT="$SB/kit-src3"; publish "1.7.5-bd" key1 "$SB/src75" --migration "${D}0102:one:baddownb" --migration "${D}0103:two:failupb" >/dev/null; KIT="$KIT_WAS"
-reset_world; B="$HOME/agentB"; bash "$SB/kit1/install.sh" --agent-dir "$B" --no-chronos >/dev/null 2>&1; mkdir -p "$TALOS_APP_HOME/last-good/2"; printf '{"agent_dir":"%s"}' "$B" > "$TALOS_APP_HOME/last-good/2/meta.json"
+from_kit "$SB/kit-src3" "1.7.5-bd" key1 "$SB/src75" --migration "${D}0102:one:baddownb" --migration "${D}0103:two:failupb"
+behind_world
 runtty -- "$(BIN)" update --agent "$A" --source "$SB/src75" >/dev/null 2>&1; rm -f "$TALOS_APP_HOME/agent-request.json"
 echo "# owner edit" >> "$B/wiki/README.md"
 out="$(runtty -- "$(BIN)" folders 2>&1)"; rc=$?
@@ -256,7 +277,7 @@ out="$(runtty -- "$(BIN)" folders 2>&1)"; rc=$?
   && ok "folders: a migration's down that fails (HALF) still puts the owner's text back, and the lines name its backup" || no "folders: down failed, files not put back or backup not named (rc=$rc)" "$(tail -9 <<<"$out")"
 
 # a run that was killed, then one that succeeds: the owner's edit is only in the backup, and the good run says so in a line
-reset_world; B="$HOME/agentB"; bash "$SB/kit1/install.sh" --agent-dir "$B" --no-chronos >/dev/null 2>&1; mkdir -p "$TALOS_APP_HOME/last-good/2"; printf '{"agent_dir":"%s"}' "$B" > "$TALOS_APP_HOME/last-good/2/meta.json"
+behind_world
 runtty -- "$(BIN)" update --agent "$A" --source "$SB/src74" >/dev/null 2>&1; rm -f "$TALOS_APP_HOME/agent-request.json"
 echo "# owner edit" >> "$B/wiki/README.md"
 TALOS_UPDATE_DIE_AT=migrate-after-1 runtty -- "$(BIN)" folders >/dev/null 2>&1
@@ -267,8 +288,8 @@ out="$(runtty -- "$(BIN)" folders 2>&1)"; rc=$?
 # the start check fails after every migration is done, then the down of a finished migration fails before it undid anything (HALF): the Talos files are
 # back, so .talos-version must name the old release again (or no later run sees the folder is behind) and keep its migration line (the migration is still
 # applied, and the next good run must not run it again)
-KIT_WAS="$KIT"; KIT="$SB/kit-src3"; publish "1.7.6-cb" key1 "$SB/src76" --migration "${D}0104:one:baddownb" --check-fail-b >/dev/null; publish "1.7.7-ok2" key1 "$SB/src77" --migration "${D}0104:one:baddownb" >/dev/null; KIT="$KIT_WAS"
-reset_world; B="$HOME/agentB"; bash "$SB/kit1/install.sh" --agent-dir "$B" --no-chronos >/dev/null 2>&1; mkdir -p "$TALOS_APP_HOME/last-good/2"; printf '{"agent_dir":"%s"}' "$B" > "$TALOS_APP_HOME/last-good/2/meta.json"
+from_kit "$SB/kit-src3" "1.7.6-cb" key1 "$SB/src76" --migration "${D}0104:one:baddownb" --check-fail-b; from_kit "$SB/kit-src3" "1.7.7-ok2" key1 "$SB/src77" --migration "${D}0104:one:baddownb"
+behind_world
 runtty -- "$(BIN)" update --agent "$A" --source "$SB/src76" >/dev/null 2>&1; rm -f "$TALOS_APP_HOME/agent-request.json"
 out="$(runtty -- "$(BIN)" folders 2>&1)"; rc=$?
 { [ "$rc" = 4 ] && [ "$(mv_of "$B")" = "$V1" ] && grep -q '^migration=.*0104' "$B/.talos-version"; } \
@@ -286,3 +307,4 @@ TALOS_UPDATE_DIE_AT=migrate runtty -- "$(BIN)" update --agent "$A" --source "$SB
 out="$(runtty -- "$(BIN)" update --agent "$A" --source "$SB/src74" 2>&1)"; rc=$?
 { [ "$rc" = 0 ] && [ "$(cur)" = releases/1.7.4-ok ] && <<<"$out" grep -q 'an earlier version of yours is also kept as README.md.bak-update-1.7.4-ok'; } \
   && ok "update: a killed update that finishes names the backup that holds the owner's edit" || no "update: finished after a kill, backup not named (rc=$rc)" "$(tail -9 <<<"$out")"
+fi

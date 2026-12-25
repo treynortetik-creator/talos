@@ -16,7 +16,7 @@ NOW = "2026-10-05T09:00"          # a Monday; the jobs below fire at 08:30 with 
 def make(e, jid, **kw):
     kw.setdefault("when", {"type": "weekdays", "time": "08:30"})
     kw.setdefault("runner", "headless")
-    return apply_ok(e, create_change(jid, **kw))
+    return apply_ok(e, create_change(jid, **kw), now="2026-10-05T08:00")      # made before its time: one made after it first runs the next day
 
 
 def due_ids(e, now=NOW):
@@ -83,7 +83,7 @@ class ApprovedRecord(unittest.TestCase):
         edit_prompt(self.e, "alpha")
         r = self.e.run(["/bin/bash", TICK], CHRONOS_NOW=NOW)
         self.assertEqual(r.returncode, 0, r.stderr)
-        time.sleep(1.5)
+        self.e.idle()
         self.assertFalse(os.path.exists(self.e.fake_log) and open(self.e.fake_log).read().strip(), "claude was started for a held job")
         self.assertEqual([n for n in os.listdir(self.e.cfg["state_dir"]) if n.startswith(("claim-", "ran-", "failed-"))], [])
 
@@ -146,6 +146,18 @@ class ApprovedRecord(unittest.TestCase):
         s = sched(self.e, "alpha")
         apply_ok(self.e, {"op": "delete", "id": "alpha", "base_etag": s["etag"]})
         self.assertFalse(os.path.exists(approved_path(self.e, "alpha")))
+
+
+class MadeAfterItsTime(unittest.TestCase):
+    def test_a_repeating_job_first_runs_the_next_day(self):
+        e = Env([])
+        try:
+            apply_ok(e, create_change("late", when={"type": "daily", "time": "08:30"}, runner="headless"), now=NOW)
+            for now, due in ((NOW, []), ("2026-10-06T08:45", ["late|2026-10-06"])):
+                r, lines = e.due(now, TZ=NY)
+                self.assertEqual((r.returncode, lines), (0, due), r.stderr)
+        finally:
+            e.cleanup()
 
 
 class ApprovedRecordThroughTheUi(unittest.TestCase):

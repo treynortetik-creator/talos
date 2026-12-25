@@ -19,10 +19,9 @@ import {
 } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { runCli } from '../src/cli.ts'
-import { loadEnv, paths } from '../src/config.ts'
+import { paths } from '../src/config.ts'
 import { EnrollFiles } from '../src/enroll-files.ts'
 import { writeJsonAtomic } from '../src/fsutil.ts'
-import { SEEN_RETENTION_MS } from '../src/history-store.ts'
 import { loadKeyFile, newStoredKey } from '../src/keys.ts'
 import { MediaStore } from '../src/media.ts'
 import { RelayHttp } from '../src/relay-http.ts'
@@ -175,7 +174,6 @@ describe('PR7 review: media', () => {
       })
       return new Response(body, { status: 200 })
     }
-    const _env = loadEnv({ TALOS_APP_HOME: home, TALOS_APP_RELAY_URL: 'http://127.0.0.1:9' })
     const media = new MediaStore(paths(home), new RelayHttp('http://127.0.0.1:9', () => key, fetchFn))
     const ref: AttachmentRefT = {
       media_id: newId('md'),
@@ -214,11 +212,5 @@ describe('PR7 review: cards', () => {
     const err = await h.relay.expectFrame('error', (f) => f.ref === sent.id, { direction: 'from_bridge' })
     expect(err.code).toBe('card_edit_forbidden')
     expect(h.notes.some((n) => n.meta.kind === 'card_action')).toBe(false)
-  })
-})
-
-describe('PR7 review: seen ids', () => {
-  test('F7: seen ids are kept at least as long as a frame can still pass the ts window (8 days + 2 min future skew)', () => {
-    expect(SEEN_RETENTION_MS).toBeGreaterThanOrEqual(8 * 24 * 3600_000 + 2 * 60_000)
   })
 })

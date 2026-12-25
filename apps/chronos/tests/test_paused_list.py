@@ -7,7 +7,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from api_helpers import Env, api, job  # noqa: E402
-from test_review_pr5 import cli  # noqa: E402
+from test_review_pr5 import ask  # noqa: E402
 
 MON_0700 = "2026-10-05T07:00"
 
@@ -20,7 +20,7 @@ class PausedInTheList(unittest.TestCase):
         self.e.cleanup()
 
     def rows(self):
-        r = cli(self.e, ["list"])
+        r = ask(self.e, ["list"])
         self.assertEqual(r.returncode, 0, r.stderr)
         return dict((ln.split()[0], (ln[60:69].strip(), ln.split("next: ")[1])) for ln in r.stdout.splitlines())
 

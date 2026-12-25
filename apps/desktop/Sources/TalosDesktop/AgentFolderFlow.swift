@@ -603,7 +603,7 @@ final class AgentFolderFlow: ObservableObject {
       note =
         model.beginSession(model)
         ? "Set up, and the session is starting. The first time, Claude asks you to confirm a few things: connector and permission questions come as a Talos popup with buttons; for the folder question, open \(MacWords.agentScreenPath)."
-        : "Set up, but the session did not start (\(MacSettingsText.agentPath) says why). Choose Start your agent there when you are ready."
+        : "Set up, but the session did not start (\(MacSettingsText.agentPath) says why). Choose Start Talos there when you are ready."
     }
     if let f = FirstRun.protectedFolder(dir, home: NSHomeDirectory()) {
       note += " The folder is inside \(f), which macOS protects, so macOS asks Talos once."

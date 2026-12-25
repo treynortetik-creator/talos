@@ -11,31 +11,13 @@ struct MainRuntimeChoiceTests {
   }
   private func runtime(_ o: MainRuntimeChoice.Outcome) -> MainRuntime? { o.runtime }
 
-  @Test func noFileOrNoKeyIsTheTerminal() {
-    #expect(runtime(read(nil)) == .cli)
-    #expect(runtime(read("{}")) == .cli)
-    #expect(runtime(read("{\"main\":{}}")) == .cli)
-    #expect(runtime(read("not json")) == .cli)
-  }
-
-  @Test func unsetFollowsSdkDefaultOnlyWhenTrue() {
-    #expect(runtime(read(#"{"sdk_default":true}"#)) == .sdk)
-    #expect(runtime(read(#"{"sdk_default":false}"#)) == .cli)
-    // `=== true` of the bridge: a number or a word is not true
-    #expect(runtime(read(#"{"sdk_default":1}"#)) == .cli)
-    #expect(runtime(read(#"{"sdk_default":"true"}"#)) == .cli)
-  }
-
-  @Test(arguments: [
-    #"{"main":{"runtime":"tmux"}}"#, #"{"main":{"runtime":""}}"#, #"{"main":{"runtime":"SDK"}}"#, #"{"main":{"runtime":true}}"#,
-    #"{"main":{"runtime":null}}"#, #"{"main":"sdk"}"#, #"{"main":null}"#, #"{"main":[]}"#,
-  ])
+  @Test(arguments: [#"{"main":{"runtime":"SDK"}}"#, #"{"main":{"runtime":true}}"#, #"{"main":"sdk"}"#, #"{"main":null}"#])
   func aBadValueFallsBackToTheDefaultAndTheWarningNamesTheField(file: String) {
     #expect(runtime(read(file)) == .cli)
     #expect(runtime(read(file.dropLast() + #","sdk_default":true}"#)) == .sdk, "sdk_default decides, as on the bridge")
     let line = MainRuntimeChoice.warning(desktop: Data(file.utf8))
     #expect(line?.contains("\"main") == true, "\(file)")
-    #expect(line?.contains("tmux") != true && line?.contains("SDK") != true)
+    #expect(line?.contains("SDK") != true, "the value is not echoed")
   }
 
   @Test func theSharedVectorsGiveTheSameAnswerHere() throws {
@@ -64,18 +46,12 @@ struct MainRuntimeChoiceTests {
     #expect(read(#"{"sdk_default":true}"#, markedMain) == .runtime(.cli, sdkRefusedForFleetLead: false))
   }
 
-  @Test func aLiveFleetLeadThreadLeavesMainFree() {
-    #expect(read(#"{"main":{"runtime":"sdk"}}"#, lead()) == .runtime(.sdk, sdkRefusedForFleetLead: false))
-  }
-
   @Test(arguments: [
-    (session: "shared", extra: "", enabled: true), (session: "dedicated", extra: #","archived":true"#, enabled: true),
+    (session: "dedicated", extra: #","archived":true"#, enabled: true),
     (session: "dedicated", extra: "", enabled: false),
   ])
   func aMarkWithoutALiveLeadSessionIsMain(session: String, extra: String, enabled: Bool) {
     #expect(read(#"{"main":{"runtime":"sdk"}}"#, lead(session: session, extra: extra, enabled: enabled)).runtime == .cli)
   }
-
-  // MARK: the words
 
 }

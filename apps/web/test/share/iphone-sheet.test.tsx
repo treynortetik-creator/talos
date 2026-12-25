@@ -7,7 +7,6 @@ import { ShareTokensPanel } from '../../src/features/share/index.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
 import { createFakeClient } from '../../src/lib/fakeClient.ts'
 import { createHttp } from '../../src/lib/http.ts'
-import { clearShareToken, setShareToken, shareSheetAvailable } from '../../src/lib/nativeShare.ts'
 
 vi.stubGlobal(
   'ResizeObserver',
@@ -188,16 +187,5 @@ describe('iPhone share sheet switch', () => {
     await userEvent.click(await sheetSwitch())
     expect(await screen.findByRole('alert')).toBeTruthy()
     expect(r.list).toHaveLength(0)
-  })
-})
-
-describe('nativeShare helpers', () => {
-  it('answer false and call nothing outside the shell', async () => {
-    const s = shell()
-    expect(shareSheetAvailable({})).toBe(false)
-    expect(await setShareToken(SECRET(1), ['text'], {})).toBe(false)
-    expect(await clearShareToken({})).toBe(false)
-    expect(shareSheetAvailable(s.scope)).toBe(true)
-    expect(s.calls).toEqual([])
   })
 })

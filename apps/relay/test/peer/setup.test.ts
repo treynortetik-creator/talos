@@ -40,26 +40,6 @@ describe('POST /bridge/peers', () => {
     const dump = JSON.stringify(x.r.relay.services.db.prepare('select * from hooks_connections').all())
     expect(dump).not.toContain(c.secret)
   })
-
-  it('refuses a bad or reserved name and unknown keys', async () => {
-    const x = await world()
-    for (const body of [{ name: 'owner' }, { name: 'Work' }, { name: '' }, {}, { name: 'work', extra: 1 }, 'x'])
-      expect((await x.mac('POST', '/bridge/peers', body)).status, JSON.stringify(body)).toBe(400)
-    expect(x.count('hooks_connections')).toBe(0)
-  })
-
-  it('refuses a second create for the same name (409) and more than PEER_MAX', async () => {
-    const x = await world()
-    await x.create('work')
-    const again = await x.mac('POST', '/bridge/peers', { name: 'work' })
-    expect(again.status).toBe(409)
-    expect(await again.json()).toMatchObject({ error: 'peer_exists' })
-    for (let i = 1; i < PEER_MAX; i++) await x.create(`p${i}`)
-    const over = await x.mac('POST', '/bridge/peers', { name: 'one-more' })
-    expect(over.status).toBe(409)
-    expect(await over.json()).toMatchObject({ error: 'too_many_peers' })
-    expect(x.count('hooks_connections')).toBe(PEER_MAX)
-  })
 })
 
 describe('GET /bridge/peers', () => {
@@ -178,5 +158,27 @@ describe('the app API', () => {
       expect(res.status, `${method} ${path}`).toBe(403)
     }
     expect(x.count('hooks_connections')).toBe(1)
+  })
+})
+
+describe('names', () => {
+  it('refuses a bad or reserved name and unknown keys', async () => {
+    const x = await world()
+    for (const body of [{ name: 'owner' }, { name: 'Work' }, { name: '' }, {}, { name: 'work', extra: 1 }, 'x'])
+      expect((await x.mac('POST', '/bridge/peers', body)).status, JSON.stringify(body)).toBe(400)
+    expect(x.count('hooks_connections')).toBe(0)
+  })
+
+  it('refuses a second create for the same name (409) and more than PEER_MAX', async () => {
+    const x = await world()
+    await x.create('work')
+    const again = await x.mac('POST', '/bridge/peers', { name: 'work' })
+    expect(again.status).toBe(409)
+    expect(await again.json()).toMatchObject({ error: 'peer_exists' })
+    for (let i = 1; i < PEER_MAX; i++) await x.create(`p${i}`)
+    const over = await x.mac('POST', '/bridge/peers', { name: 'one-more' })
+    expect(over.status).toBe(409)
+    expect(await over.json()).toMatchObject({ error: 'too_many_peers' })
+    expect(x.count('hooks_connections')).toBe(PEER_MAX)
   })
 })

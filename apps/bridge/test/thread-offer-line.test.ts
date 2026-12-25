@@ -208,19 +208,4 @@ describe('main_take from the line', () => {
     expect(mainGot(A1)).toHaveLength(1)
     expect(mainGot(B1)).toHaveLength(0)
   })
-
-  test('the line and the card tapped together: Main gets each message once', async () => {
-    await hub()
-    await park(A1)
-    const c = cards()[0] as CardT
-    const w = await waiting()
-    const f = await (h as Harness).app.sendThreadSessionControl('trip', 'main_take', { ids_hash: w?.ids_hash ?? '' })
-    await (h as Harness).app.resolveCard(c, 'primary', c.payload_hash)
-    await pump(() => expect(results(f.control_id as string).length).toBeGreaterThan(0), 6_000)
-    await pump(() => expect(mainGot(A1)).toHaveLength(1), 6_000)
-    await idle()
-    expect(mainGot(A1)).toHaveLength(1)
-    expect(results(f.control_id as string)[0]?.ok).toBe(true)
-    expect(store().offer(A1)).toBeUndefined()
-  })
 })

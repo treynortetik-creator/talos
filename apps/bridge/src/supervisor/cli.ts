@@ -74,7 +74,7 @@ import { quitInOrder, startInOrder } from './supervise-order.ts'
 import { checkTakeover, listClaudeAgents, procOf, readBotPid, readBridgePid } from './takeover.ts'
 import { testSocket } from './tmux-commands.ts'
 import { TmuxPtyHost } from './tmux-host.ts'
-import { noOverlap, watchWakes } from './wake-watch.ts'
+import { gatedWake, noOverlap, watchWakes } from './wake-watch.ts'
 import { threadFolderReader, workerConfigReaders } from './worker-config.ts'
 import { kitVendor, releaseHook } from './worker-hook.ts'
 import { workerPortFor } from './worker-port-wiring.ts'
@@ -832,13 +832,11 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
   const wakeMain = noOverlap(async () => {
     if (!stopping && !main.startRuns) await main.tick()
   }, audit)
-  const wakeWatch = watchWakes({
-    home,
-    onWake: () => {
-      if (!stopping) sdk.tick() // never behind Main: its pass can take long, a thread's wake must not wait for it
-      wakeMain()
-    },
+  const onWake = gatedWake({ home, stopping: () => stopping, pollControl, audit }, () => {
+    sdk.tick() // never behind Main: its pass can take long, a thread's wake must not wait for it
+    wakeMain()
   })
+  const wakeWatch = watchWakes({ home, onWake })
   process.once('SIGTERM', () => void quit('SIGTERM', mac ? 143 : 0))
   process.once('SIGINT', () => void quit('SIGINT', mac ? 130 : 0))
   await finished

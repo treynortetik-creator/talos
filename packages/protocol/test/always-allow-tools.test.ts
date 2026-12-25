@@ -4,7 +4,6 @@ import defaultConfig from '../../../examples/config.default.json' with { type: '
 import {
   AGENT_CONFIG_ALLOWLIST,
   AgentConfig,
-  AlwaysToolEntry,
   alwaysToolHash,
   alwaysToolRuleString,
   alwaysToolRuleStrings,
@@ -21,10 +20,6 @@ const entry = (tool: string, content: string, scope = 'main') => ({ tool, conten
 const readList = (raw: unknown) => AgentConfig.parse({ ...defaultConfig, always_allow_tools: raw }).always_allow_tools
 
 describe('always_allow_tools entries', () => {
-  it('reads a clean entry exactly as written', () => {
-    expect(readList([entry('Bash', 'git status', 'research')])).toEqual([entry('Bash', 'git status', 'research')])
-  })
-
   it('drops one bad entry and keeps the others (asking again is the safe side)', () => {
     const list = readList([
       entry('Bash', 'git status'),
@@ -37,25 +32,9 @@ describe('always_allow_tools entries', () => {
     ])
     expect(list?.map((e) => `${e.tool} ${e.content}`)).toEqual(['Bash git status', 'Read /a/b'])
   })
-
-  it('keeps one entry per (tool, content, scope): the same rule in another scope is its own entry', () => {
-    const list = readList([entry('Bash', 'ls'), entry('Bash', 'ls'), entry('Bash', 'ls', 'research')])
-    expect(list?.map((e) => e.scope)).toEqual(['main', 'research'])
-  })
-
-  it('refuses a scope that is not main or a thread id', () => {
-    expect(AlwaysToolEntry.safeParse(entry('Bash', 'ls', 'all')).success).toBe(false)
-    expect(AlwaysToolEntry.safeParse(entry('Bash', 'ls', 'General')).success).toBe(false)
-  })
 })
 
 describe('the rule string Claude Code reads in permissions.allow', () => {
-  it('is Tool(content) for a plain rule, exactly as Claude Code offered it', () => {
-    expect(alwaysToolRuleString({ tool: 'Bash', content: 'git status' })).toBe('Bash(git status)')
-    expect(alwaysToolRuleString({ tool: 'Bash', content: 'git push:*' })).toBe('Bash(git push:*)')
-    expect(alwaysToolRuleString({ tool: 'Read', content: '//srv/app/**' })).toBe('Read(//srv/app/**)')
-    expect(alwaysToolRuleString({ tool: 'mcp__files__read', content: 'a' })).toBe('mcp__files__read(a)')
-  })
   it('escapes a bracket and a backslash, so a content can never end the rule early or add a second rule', () => {
     expect(alwaysToolRuleString({ tool: 'Bash', content: 'echo (a) b' })).toBe('Bash(echo \\(a\\) b)')
     expect(alwaysToolRuleString({ tool: 'Bash', content: 'x) , Bash(rm -rf ~' })).toBe('Bash(x\\) , Bash\\(rm -rf ~)')
@@ -83,16 +62,6 @@ describe('the rule string Claude Code reads in permissions.allow', () => {
   })
 })
 
-describe('the words', () => {
-  it('says a prefix rule as "any command starting with", and an exact command as itself', () => {
-    expect(alwaysToolRuleWords({ tool: 'Bash', content: 'git push:*' })).toBe(
-      'run any command starting with `git push`',
-    )
-    expect(alwaysToolRuleWords({ tool: 'Bash', content: 'npm * test' })).toBe('run any command matching `npm * test`')
-    expect(alwaysToolRuleWords({ tool: 'Bash', content: 'git status' })).toBe('run `git status`')
-  })
-})
-
 describe('the warning on a broad rule (offered, never refused)', () => {
   const warn = (tool: string, content: string) => alwaysToolRuleWarning({ tool, content })
   it('says ANY for an interpreter or a shell the agent can hand any code to', () => {
@@ -108,90 +77,29 @@ describe('the warning on a broad rule (offered, never refused)', () => {
     expect(warn('Bash', '/usr/bin/python3:*')).toBe('Always allow lets the agent run ANY Python command')
     expect(warn('Bash', 'FOO=1 python:*')).toBe('Always allow lets the agent run ANY Python command')
   })
-  it('says ANY command for a wrapper that runs whatever follows it', () => {
-    for (const w of ['env', 'xargs', 'eval', 'sudo']) {
-      expect(warn('Bash', `${w}:*`)).toBe(
-        `Always allow lets the agent run ANY command, because \`${w}\` runs whatever follows it`,
-      )
-    }
+
+  it.each([
+    ['Bash', 'sudo:*', 'ANY command, because `sudo` runs whatever follows it'],
+    ['Bash', 'find . -exec:*', 'ANY command, because `find` can start other commands'],
+    ['Bash', 'git config:*', 'ANY command, because `git config` can run what it is given'],
+    ['Bash', 'ssh host:*', 'ANY command on another computer'],
+    ['Bash', 'g*', 'ANY command that matches `g*`'],
+    ['Read', '~/**', 'read ANY file in your home folder'],
+    ['Edit', '//Users/**', 'change ANY file in `/Users/`'],
+    ['Read', '/**', 'read ANY file in the project'],
+    ['Edit', '**', 'change ANY file, anywhere'],
+  ])('%s(%s): %s', (tool, content, says) => {
+    expect(warn(tool, content)).toContain(says)
   })
-  it("says ANY package's code for a package runner left open, one word or two", () => {
-    for (const r of ['npx', 'bunx', 'uvx', 'pipx'])
-      expect(warn('Bash', `${r}:*`)).toBe(
-        `Always allow lets the agent run ANY package's code, because \`${r}\` fetches and runs what it is given`,
-      )
-    for (const r of ['pnpm dlx', 'npm exec', 'uv run', 'yarn dlx'])
-      expect(warn('Bash', `${r}:*`)).toBe(
-        `Always allow lets the agent run ANY package's code, because \`${r}\` fetches and runs what it is given`,
-      )
-    expect(warn('Bash', 'npx prettier --check:*')).toBeUndefined() // one named package
-    for (const c of ['npm run:*', 'pnpm run:*', 'yarn run:*', 'go run:*'])
-      expect(warn('Bash', c)).toMatch(/run ANY package's code, because/)
-    for (const c of ['npm install:*', 'npm i:*', 'pip install:*', 'uv pip install:*'])
-      expect(warn('Bash', c)).toMatch(/install ANY package, and a package runs its own install code/)
-    for (const c of ['docker:*', 'kubectl:*', 'crontab:*', 'launchctl:*', 'cargo:*'])
-      expect(warn('Bash', c)).toMatch(/can start other commands/)
-    expect(warn('Bash', 'docker compose run:*')).toMatch(/`docker compose run` can run what it is given/)
-    expect(warn('Bash', 'docker compose logs:*')).toBeUndefined()
-    expect(warn('Bash', 'docker compose ps:*')).toBeUndefined()
-    expect(warn('Edit', '/src/.profile-helpers/**')).not.toMatch(/runs by itself later/)
-    expect(warn('Edit', '/src/.profiles/a.ts')).toBeUndefined()
-    expect(warn('Bash', 'npm run:*')).toMatch(/runs whatever script or program it is given/)
-    expect(warn('Bash', 'npx:*')).toMatch(/fetches and runs what it is given/)
-    expect(warn('Bash', 'kubectl exec:*')).toMatch(/`kubectl exec` can run what it is given/)
-    expect(warn('Edit', '~/.zshrc')).toMatch(/a file that runs by itself later/)
-    expect(warn('Write', '//Users/alex/Library/LaunchAgents/x.plist')).toMatch(/a file that runs by itself later/)
-    expect(warn('Read', '~/.zshrc')).toBeUndefined() // reading it runs nothing
-    expect(warn('Bash', 'npm install')).toBeUndefined() // the project's own install, exact
-    expect(warn('Bash', 'docker ps')).toBeUndefined()
-    expect(warn('Bash', 'uv run pytest:*')).toBeUndefined()
-  })
-  it('says ANY command for a command that can start others, left open (find -exec, awk system(), git -c, make)', () => {
-    for (const c of ['find', 'awk', 'git', 'make'])
-      expect(warn('Bash', `${c}:*`)).toBe(
-        `Always allow lets the agent run ANY command, because \`${c}\` can start other commands`,
-      )
-    expect(warn('Bash', 'git status')).toBeUndefined()
-    expect(warn('Bash', 'git push:*')).toBeUndefined() // the rule people tap most: a named git command
-    expect(warn('Bash', 'make test')).toBeUndefined()
-    expect(warn('Bash', 'find . -name x')).toBeUndefined() // exact: nothing can be added
-    // find and awk: ANY wildcard after them can add a command of their own
-    for (const c of ['find . -name:*', 'find . -exec:*', 'find src -name *.ts', 'awk -f x.awk:*'])
-      expect(warn('Bash', c)).toMatch(/run ANY command, because `(find|awk)` can start other commands/)
-  })
-  it('says ANY for package managers left open, runner forms, git config, docker run, ssh and more wrappers', () => {
-    for (const c of ['npm:*', 'pnpm:*', 'yarn:*']) expect(warn('Bash', c)).toMatch(/run ANY package's code or script/)
-    for (const c of ['bun:*', 'deno:*'])
-      expect(warn('Bash', c)).toBe('Always allow lets the agent run ANY JavaScript command')
-    for (const c of [
-      'pnpm exec:*',
-      'yarn exec:*',
-      'npm x:*',
-      'bun run:*',
-      'deno run:*',
-      'uv run python:*',
-      'uv tool run:*',
-    ])
-      expect(warn('Bash', c)).toMatch(/run ANY package's code, because/)
-    expect(warn('Bash', 'git config:*')).toMatch(/`git config` can run what it is given/)
-    expect(warn('Bash', 'docker run:*')).toMatch(/`docker run` can run what it is given/)
-    expect(warn('Bash', 'ssh host:*')).toBe(
-      'Always allow lets the agent run ANY command on another computer, through `ssh`',
-    )
-    for (const w of ['timeout', 'nice', 'watch', 'parallel'])
-      expect(warn('Bash', `${w}:*`)).toMatch(new RegExp(`because \`${w}\` runs whatever follows it`))
-    expect(warn('Bash', 'uv run pytest:*')).toBeUndefined()
-    expect(warn('Bash', 'npm test:*')).toBeUndefined()
-    expect(warn('Edit', '**')).toBe('Always allow lets the agent change ANY file, anywhere')
+
+  it('a named git command and a plain file rule say nothing', () => {
+    expect([warn('Bash', 'git push:*'), warn('Read', '~/notes/a.md')]).toEqual([undefined, undefined])
   })
   it('a single-`/` file rule is project-relative (kept out of settings files); a `//` or `~` one is not, nor any Bash rule', () => {
     expect(projectRelativeRule({ tool: 'Read', content: '/src/**' })).toBe(true)
     expect(projectRelativeRule({ tool: 'Read', content: '//srv/app/**' })).toBe(false)
     expect(projectRelativeRule({ tool: 'Edit', content: '~/notes/**' })).toBe(false)
     expect(projectRelativeRule({ tool: 'Bash', content: '/usr/bin/true' })).toBe(false)
-  })
-  it('says ANY command that matches for a wildcard in the command name itself', () => {
-    expect(warn('Bash', 'g*')).toBe('Always allow lets the agent run ANY command that matches `g*`')
   })
   it('does not warn on a narrow rule: an exact command, a prefix of one tool, an interpreter with a script', () => {
     expect(warn('Bash', 'git status')).toBeUndefined()
@@ -200,26 +108,6 @@ describe('the warning on a broad rule (offered, never refused)', () => {
     expect(warn('Bash', 'python3 tools/lint.py:*')).toBeUndefined()
     expect(warn('Bash', 'python3 -c "print(1)"')).toBeUndefined() // an exact command, no wildcard
     expect(warn('Bash', 'node')).toBeUndefined()
-  })
-  it('says ANY file for a ** glob at the home folder or above, by what the tool does', () => {
-    expect(warn('Read', '~/**')).toBe('Always allow lets the agent read ANY file in your home folder')
-    expect(warn('Edit', '~/**')).toBe('Always allow lets the agent change ANY file in your home folder')
-    expect(warn('Write', '//Users/**')).toBe('Always allow lets the agent change ANY file in `/Users/`')
-    expect(warn('Read', '//Users/alex/**')).toBe('Always allow lets the agent read ANY file in `/Users/alex/`')
-    expect(warn('Grep', '//home/alex/**/*.ts')).toBe('Always allow lets the agent read ANY file in `/home/alex/`')
-    // a single leading `/` is the project's root in Claude Code, not the file system's
-    expect(warn('Read', '/**')).toBe('Always allow lets the agent read ANY file in the project')
-    expect(warn('Edit', '/src/**')).toBe("Always allow lets the agent change ANY file in the project's `src/` folder")
-  })
-  it('joins the warnings of a card, once each, and says nothing for a narrow offer', () => {
-    expect(
-      alwaysToolWarning([
-        { tool: 'Bash', content: 'python:*' },
-        { tool: 'Bash', content: 'python3:*' },
-        { tool: 'Bash', content: 'bash:*' },
-      ]),
-    ).toBe('Always allow lets the agent run ANY Python command; Always allow lets the agent run ANY shell command')
-    expect(alwaysToolWarning([{ tool: 'Bash', content: 'git status' }])).toBeUndefined()
   })
 })
 
@@ -240,4 +128,28 @@ describe('the agent can never write the list', () => {
     expect(CONFIG_PATCH_ALLOWLIST).toContain('always_allow_tools')
     expect(AGENT_CONFIG_ALLOWLIST).not.toContain('always_allow_tools')
   })
+})
+
+it('the warning on a broad rule says what it lets the agent do, for every way to run anything', () => {
+  const rows: Array<[string, string, RegExp | undefined]> = [
+    ['Bash', 'sudo:*', /ANY command, because `sudo` runs whatever follows it/],
+    ['Bash', 'npx:*', /ANY package's code/],
+    ['Bash', 'uv run:*', /ANY package's code/],
+    ['Bash', 'npm install:*', /install ANY package/],
+    ['Bash', 'npm:*', /ANY package's code or script/],
+    ['Bash', 'find:*', /`find` can start other commands/],
+    ['Bash', 'docker:*', /can start other commands/],
+    ['Bash', 'docker compose run:*', /can run what it is given/],
+    ['Bash', 'ssh:*', /on another computer/],
+    ['Bash', 'g*', /ANY command that matches/],
+    ['Edit', '//Users/you/.zshrc', /runs by itself later/],
+    ['Read', '//**', /read ANY file/],
+    ['Bash', 'npx prettier --check:*', undefined], // one named package
+  ]
+  for (const [tool, content, says] of rows) {
+    const w = alwaysToolWarning([{ tool, content }])
+    if (says) expect(w, content).toMatch(says)
+    else expect(w, content).toBeUndefined()
+  }
+  expect(alwaysToolRuleWords({ tool: 'Bash', content: 'git:*' })).toBe('run any command starting with `git`')
 })

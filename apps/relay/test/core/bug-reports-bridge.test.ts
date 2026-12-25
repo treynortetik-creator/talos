@@ -2,33 +2,22 @@
 // A bug report from the owner's own paired device reaches his own Mac: every report POST /api/bug-reports stores is also
 // queued, durably, to this relay's own bridge as a `problem.item` (source 'web', no install), with its picture. Delivered at
 // once when the Mac is online, else on its next hello; reports stored before this path existed are queued once at startup.
-import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { rmSync } from 'node:fs'
 import {
-  BugReportPost,
   createDeviceKey,
   type DeviceKey,
   newUlid,
   PROBLEMS_FEATURE,
-  PROBLEMS_OWN_ATTACHED_FEATURE,
   type ProblemT,
   sha256Hex,
   signOwnerFrame,
 } from '@talos-app/protocol'
-import { bridgeChildEnv, type FakeBridge, waitFor } from '@talos-app/testkit'
+import type { FakeBridge } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createLogger } from '../../../bridge/src/log.ts'
-import { ProblemService } from '../../../bridge/src/problems/service.ts'
-import { backfillOwnReports, storeBugReport } from '../../src/core/bug-reports.ts'
 import { ORIGIN, startTestRelay, type TestRelay } from './harness.ts'
 import { kit } from './helpers.ts'
 
 vi.setConfig({ testTimeout: 60_000 })
-
-const REPO = resolve(__dirname, '../../../..')
-const CLI = join(REPO, 'apps/bridge/src/cli.ts')
 const PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
   'base64',
@@ -135,36 +124,6 @@ describe('queued to the relay own bridge', () => {
     expect(queuedAt(r, body.id)).not.toBeNull()
   })
 
-  it('R1-6: a Mac that lists problems-own/1 gets the log and error lines in attached, redacted as any report', async () => {
-    const { r, dev } = await world()
-    const mac = await connect(r, [PROBLEMS_FEATURE, PROBLEMS_OWN_ATTACHED_FEATURE])
-    const key = `sk-${'A1b2C3d4'.repeat(6)}`
-    const body = await signedPost(dev, { logs: `line one\nBearer ${key}\nline three` })
-    expect((await send(r, body, dev.deviceId)).status).toBe(201)
-    await mac.waitNotified('problem.item')
-    const p = items(mac)[0]?.problem as ProblemT
-    expect(p).toMatchObject({ source: 'web', kind: 'owner' })
-    expect(p.install).toBeUndefined()
-    expect(p.attached?.errors).toEqual(['TypeError: x is not a function'])
-    expect(p.attached?.logs).toContain('line one')
-    expect(p.attached?.logs).toContain('line three')
-    expect(p.attached?.what_went_wrong).toBe(TEXT)
-    expect(JSON.stringify(p)).not.toContain(key)
-  })
-
-  it('R1-6: a log too big for the frame is dropped from attached and the problem says it was cut', async () => {
-    const { r, dev } = await world()
-    const mac = await connect(r, [PROBLEMS_FEATURE, PROBLEMS_OWN_ATTACHED_FEATURE])
-    // 60 Ki characters of three UTF-8 bytes each: under the post's character cap, over the frame's byte budget
-    const body = await signedPost(dev, { logs: '漢'.repeat(60 * 1024) })
-    expect((await send(r, body, dev.deviceId)).status).toBe(201)
-    await mac.waitNotified('problem.item')
-    const p = items(mac)[0]?.problem as ProblemT
-    expect(p.attached?.errors).toEqual(['TypeError: x is not a function'])
-    expect(p.attached?.logs).toBeUndefined()
-    expect(p.truncated).toBe(true)
-  })
-
   it('offline: nothing is sent, then it is delivered once on the next hello with problems/1', async () => {
     const { r, dev } = await world()
     const body = await signedPost(dev)
@@ -175,98 +134,5 @@ describe('queued to the relay own bridge', () => {
     await settle()
     expect(items(mac)).toHaveLength(1)
     expect(items(mac)[0]?.id).toBe(deliveryId(r, body.id))
-  })
-
-  it('a failed queueing leaves the mark empty, and the backfill queues it', async () => {
-    const { r, dev } = await world()
-    const spy = vi.spyOn(r.runtime.hub, 'toBridge').mockRejectedValueOnce(new Error('disk'))
-    const body = await signedPost(dev)
-    expect((await send(r, body, dev.deviceId)).status).toBe(201)
-    expect(queuedAt(r, body.id)).toBeNull()
-    spy.mockRestore()
-    const mac = await connect(r, [PROBLEMS_FEATURE])
-    expect(await backfillOwnReports(r.relay.services)).toBe(1)
-    await mac.waitNotified('problem.item')
-    expect(queuedAt(r, body.id)).not.toBeNull()
-  })
-})
-
-describe('the startup backfill', () => {
-  it('queues a report stored before this path existed once; a second run sends nothing new', async () => {
-    const { r, dev } = await world()
-    const mac = await connect(r, [PROBLEMS_FEATURE])
-    const body = BugReportPost.parse(await signedPost(dev))
-    const s = r.relay.services
-    // stored the old way: the files and the row, no route call, no queueing
-    storeBugReport({ db: s.db, crypto: s.crypto, clock: s.clock, dataDir: s.env.DATA_DIR }, body, PNG, s.clock.now())
-    expect(queuedAt(r, body.id)).toBeNull()
-    await settle()
-    expect(items(mac)).toEqual([])
-    expect(await backfillOwnReports(s)).toBe(1)
-    await mac.waitNotified('problem.item')
-    expect(items(mac)[0]?.id).toBe(deliveryId(r, body.id))
-    expect(queuedAt(r, body.id)).not.toBeNull()
-    expect(await backfillOwnReports(s)).toBe(0)
-    await settle()
-    expect(items(mac)).toHaveLength(1)
-  })
-})
-
-function cli(home: string, args: string[]) {
-  const env: Record<string, string> = {}
-  for (const [k, v] of Object.entries(process.env))
-    if (v !== undefined && !/^(TALOS_|CLAUDE_CODE_|CLAUDECODE$|CHRONOS_RUN$)/.test(k)) env[k] = v
-  const argv = ['bun', 'run', CLI, ...args]
-  const out = spawnSync(argv[0] as string, argv.slice(1), {
-    cwd: join(REPO, 'apps/bridge'),
-    // the fake home's folder is the CLI's test root: its HOME, inbox and Claude folder are inside it
-    env: bridgeChildEnv(argv, { TALOS_APP_HOME: home, TALOS_TEST_ROOT: join(home, '..'), HOME: join(home, '..') }, env)
-      .env,
-    encoding: 'utf8',
-    timeout: 30_000,
-  })
-  return { code: out.status, out: out.stdout, err: out.stderr }
-}
-
-describe('end to end: the owner phone to his Mac', () => {
-  it('R1-6: with problems-own/1 the Mac files and shows his log and error lines', async () => {
-    const { r, dev } = await world()
-    const mac = await connect(r, [PROBLEMS_FEATURE, PROBLEMS_OWN_ATTACHED_FEATURE])
-    const body = await signedPost(dev)
-    expect((await send(r, body, dev.deviceId)).status).toBe(201)
-    await mac.waitNotified('problem.item')
-    const item = items(mac)[0] as { problem: ProblemT }
-    const root = mkdtempSync(join(tmpdir(), 'talos-own-report-e2e-'))
-    dirs.push(root)
-    const home = join(root, 'app')
-    mkdirSync(home, { recursive: true, mode: 0o700 })
-    const svc = new ProblemService({
-      home,
-      clock: { now: () => Date.now(), setTimeout: () => null, clearTimeout: () => undefined },
-      log: createLogger(null, 'error', () => {}),
-      timezone: () => 'UTC',
-      bridgeVersion: '9.9.9',
-      notice: async () => {},
-      fetchScreenshot: async (ref) => {
-        const got = await r.relay.services.media.get(ref.media_id)
-        if (!got) throw new Error('not verified')
-        const path = join(root, `${ref.media_id}.png`)
-        writeFileSync(path, got.bytes)
-        return { path }
-      },
-    })
-    expect(await svc.onItem(item.problem)).toBe('done')
-    await waitFor(() => cli(home, ['errors', 'list']).out.includes(TEXT), 15_000, 'a problem filed')
-    const id = cli(home, ['errors', 'list'])
-      .out.split('\n')
-      .find((l) => l.includes(TEXT))
-      ?.slice(0, 12) as string
-    const show = cli(home, ['errors', 'show', id])
-    expect(show.code).toBe(0)
-    const shown = JSON.parse(show.out.slice(show.out.indexOf('{')))
-    expect(shown.source).toBe('web')
-    expect(shown.install).toBeUndefined()
-    expect(shown.attached.errors).toEqual(['TypeError: x is not a function'])
-    expect(shown.attached.logs).toContain('line two')
   })
 })

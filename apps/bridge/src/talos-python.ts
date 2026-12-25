@@ -44,7 +44,7 @@ const SHIM_CACHE = new Map<string, boolean>()
  * `p` is Apple's stub: /usr/bin/python3 or /usr/bin/git (or a link to either, or another spelling of it) on a Mac with no command line
  * tools. `xcode-select -p` is a real tool and never opens the dialog; a Mac with no xcode-select on PATH counts as having no tools.
  * TALOS_TEST_SHIM_PYTHON / TALOS_TEST_SHIM_GIT name the stub instead, for tests only, and stand for a Mac. Cached per path and PATH:
- * the answer does not change while the bridge runs, and the undo snapshot asks at every turn.
+ * the answer does not change while the bridge runs.
  */
 export function isShim(p: string, env: Env = process.env, platform: string = process.platform): boolean {
   const key = [p, env.PATH, env.TALOS_TEST_SHIM_PYTHON, env.TALOS_TEST_SHIM_GIT, platform].join('\0')

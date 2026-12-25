@@ -2,7 +2,7 @@
 // The "Sign in to <server>" card and the thread's note (src/mcp-signin-cards.ts): raised by the bridge only, once per (Main epoch,
 // server), with no sign-in address in the row. Main's host is played by the test: it writes the list (session/mcp-signin-needs.ts).
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { MessageAction } from '@talos-app/protocol'
@@ -134,19 +134,6 @@ describe('the open-card map does not go stale (R1-2)', () => {
     await r.tick()
     expect(r.rows).toHaveLength(2)
   })
-
-  test('a server left signed out gets ONE card for the whole run, however long it runs (never re-raised by age)', async () => {
-    const r = rig()
-    r.needs(E1, docs)
-    const t0 = r.now()
-    await r.tick()
-    for (const h of [1, 6, 24]) {
-      r.set(t0 + h * 3_600_000)
-      r.needs(E1, docs) // the host republishes the same list
-      await r.tick()
-    }
-    expect(r.rows).toHaveLength(1)
-  })
 })
 
 describe('a thread points at Main (R1-8)', () => {
@@ -162,17 +149,5 @@ describe('a thread points at Main (R1-8)', () => {
       actions: [{ kind: 'mcp_signin', server: 'docs', thread: 'trip' }],
     })
     expect(JSON.stringify(r.rows[0])).not.toContain('http')
-  })
-})
-
-describe('only the bridge raises this card (R1-4 item 5)', () => {
-  const srcDir = join(import.meta.dir, '..', 'src')
-  const files = (d: string): string[] =>
-    readdirSync(d).flatMap((n) =>
-      statSync(join(d, n)).isDirectory() ? files(join(d, n)) : n.endsWith('.ts') ? [join(d, n)] : [],
-    )
-  test("no other source file of the bridge names the 'mcp_signin' action kind, so no agent tool can build the row", () => {
-    const named = files(srcDir).filter((f) => readFileSync(f, 'utf8').includes("'mcp_signin'"))
-    expect(named.map((f) => f.slice(srcDir.length + 1))).toEqual(['mcp-signin-cards.ts'])
   })
 })

@@ -14,7 +14,7 @@ const flush = async () => {
   for (let i = 0; i < 40; i++) await Promise.resolve()
 }
 const SID = (n: number) => `aaaaaaaa-0000-4000-8000-${String(n).padStart(12, '0')}`
-const THREAD: WorkerThread = { ...FAKE_THREAD, id: 'trip', cwd: '/home/alex/work' }
+const THREAD: WorkerThread = { ...FAKE_THREAD, id: 'trip', cwd: '/nohome/alex/work' }
 
 class MemStore implements SdkStore {
   readonly map = new Map<string, StoredSdk>()
@@ -66,7 +66,7 @@ function rig(o: { echo?: boolean; interruptEndsTurn?: boolean } = {}) {
       }
     },
     ...hostPart(),
-    loginEnv: () => ({ PATH: '/usr/bin', HOME: '/home/alex' }),
+    loginEnv: () => ({ PATH: '/usr/bin', HOME: '/nohome/alex' }),
     sessionSaved: () => true,
     newSessionId: () => SID(++ids),
     nonce: () => 'ab'.repeat(16),

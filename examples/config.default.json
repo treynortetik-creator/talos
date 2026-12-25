@@ -50,6 +50,7 @@
   "permission_relay": true,
   "session_models": ["default", "opus", "sonnet", "haiku"],
   "media_keep_days": null,
+  "chat_keep_days": null,
   "library_pins": [],
   "memory": {},
   "dev": {

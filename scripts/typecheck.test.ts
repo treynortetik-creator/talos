@@ -2,7 +2,7 @@
 // scripts/typecheck.mjs: the one place that picks the compiler of every typecheck (the gate, CI, each package's `typecheck`).
 // Default tsgo (the native compiler); TALOS_TYPECHECK=tsc is the fallback. tsc exits 2 on type errors and tsgo exits 1: both are a failure.
 import { spawnSync } from 'node:child_process'
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -31,7 +31,7 @@ function bin(exits: { tsc?: number; tsgo?: number } = {}, bins = true) {
     writeFileSync(f, `#!/bin/sh\necho "${name} $*" >> "${log}"\nexit ${exits[name] ?? 0}\n`)
     chmodSync(f, 0o755)
   }
-  return { dir, calls: () => (readFileSync(log, 'utf8') || '').trim().split('\n') }
+  return { dir }
 }
 function run(b: { dir: string }, env: Record<string, string | undefined>, args: string[] = [], path?: string) {
   const e: Record<string, string | undefined> = {

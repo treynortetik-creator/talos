@@ -101,7 +101,7 @@ function trackRootTools(rec: Rec, m: SdkMessage, now: number): void {
   }
 }
 
-const rootBusy = (rec: Rec): boolean => (openTools.get(rec)?.open.size ?? 0) > 0 || rec.asks.pending().length > 0
+const rootBusy = (rec: Rec): boolean => (openTools.get(rec)?.open.size ?? 0) > 0 || rec.asks.ownPending() > 0
 
 type WatchKey = 'requestTimer' | 'requestRetryTimer'
 

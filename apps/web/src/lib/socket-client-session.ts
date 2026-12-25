@@ -1,7 +1,7 @@
 // The client methods that start, stop and re-enroll it.
 
 import { isArchivedVoice } from './archivedVoice.ts'
-import { type ClientState, NoAnswerError, TalosClientError } from './client.ts'
+import { type ClientState, initialClientState, NoAnswerError, TalosClientError } from './client.ts'
 import { deleteDeviceKey, loadDeviceKey } from './deviceKey.ts'
 import { linkSessionStarted } from './linkShown.ts'
 import { releaseAllAcks } from './reloadHold.ts'
@@ -34,6 +34,8 @@ export function createClientSession(
       }
       c.started = true
       c.closed = false
+      c.asking = o?.known !== undefined
+      const epoch = c.epoch
       linkSessionStarted(store)
       try {
         const snap = await storage.get<Partial<ClientState>>('cache', SNAPSHOT)
@@ -47,7 +49,12 @@ export function createClientSession(
         throw e
       }
       // close() ran while those awaits were pending (sign-out, 401): do not bring listeners or a socket back.
-      if (c.closed) return
+      // What they read is dropped as well: the wipe may have emptied the page before it came.
+      if (c.closed) {
+        c.outbox = []
+        store.setState(initialClientState(), true)
+        return
+      }
       set(() => ({ deviceId: c.key?.deviceId ?? null, ...(o?.pinned !== undefined ? { devicePinned: o.pinned } : {}) }))
       if (typeof window !== 'undefined') {
         window.addEventListener('online', c.onOnline)
@@ -64,6 +71,12 @@ export function createClientSession(
       }
       if (!isOnline()) setMeta({ networkOffline: true })
       c.connect()
+      const go = () => {
+        if (c.epoch !== epoch) return
+        c.asking = false
+        c.connect()
+      }
+      void o?.known?.then(go, go)
     },
     async ensureDevice(opts) {
       if (opts?.replace) {

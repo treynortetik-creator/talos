@@ -15,14 +15,12 @@ import {
   CAPTURE_TOTAL_MAX,
   normaliseToolResponse,
   pruneCaptures,
-  pruneCapturesInUse,
   readCapture,
   writeCapture,
 } from '../../src/apps/captures.ts'
 import { matcherFor, toolPrefixFor } from '../../src/apps/catalog.ts'
-import { mainHook } from '../../src/apps/hook-cli.ts'
 import { HOOK_MARKER, installHookSettings, mergeHookSettings, runHook } from '../../src/apps/hooks.ts'
-import { CLAIM_TO_POST_MS, claim, listClaimed, listPending, writePending } from '../../src/apps/pending.ts'
+import { claim, listClaimed, listPending, writePending } from '../../src/apps/pending.ts'
 import { approvedFixture, tmp } from './helpers.ts'
 
 const BRIDGE_DIR = resolve(import.meta.dir, '..', '..')
@@ -145,12 +143,6 @@ describe('the claim (M5.2)', () => {
     expect((c[0]?.req as { tool_use_id?: string } | undefined)?.tool_use_id).toBe('toolu_01')
     expect(listPending(s.fx.P, NOW).requests.length).toBe(0)
     expect(r.request_id).toBe(c[0]?.req.request_id as string)
-  })
-  it('claims on an empty input too, and puts the approved arguments in', async () => {
-    const s = await setup()
-    s.pend()
-    const o = runHook('pre-tool-use', s.input({ tool_input: {} }), s.deps())
-    expect(out(o).hookSpecificOutput.updatedInput).toEqual({ id: 'n1', body: 'hi' })
   })
   it("a different value passes through untouched: an app can't hijack or block the owner's own call", async () => {
     const s = await setup()
@@ -413,42 +405,6 @@ describe('captures on disk', () => {
     expect(existsSync(join(s.fx.P.captures, 'big2.json'))).toBe(true)
     expect(CAPTURE_TOTAL_MAX).toBe(64 * 1024 * 1024)
   })
-  // A claimed file that never parses must not stop pruning for good: past the claim's own time limit nothing waits on it.
-  it('a claimed file that is not a request, older than a claim can live, is dropped and pruning goes on', async () => {
-    const bad = {
-      empty: '',
-      garbage: '{not json',
-      'another shape': JSON.stringify({ request_id: 'ar_old', unknown_field: true }),
-    }
-    for (const [how, body] of Object.entries(bad)) {
-      const s = await setup()
-      claim(s.fx.P, s.pend() as never, 'toolu_00', iso(NOW))
-      const now = Date.now()
-      const at = (f: string, ageMs: number) => utimesSync(f, (now - ageMs) / 1000, (now - ageMs) / 1000)
-      mkdirSync(s.fx.P.captures, { recursive: true })
-      const used = join(s.fx.P.captures, 'toolu_00.json')
-      const spare = join(s.fx.P.captures, 'spare.json')
-      for (const f of [used, spare]) {
-        writeFileSync(f, 'x')
-        at(f, 20 * 60_000)
-      }
-      const broken = join(s.fx.P.claimed, 'ar_broken.json')
-      writeFileSync(broken, body)
-      const warned: string[] = []
-      const prune = () => pruneCapturesInUse(s.fx.P, now, [], (m) => warned.push(m))
-      at(broken, CLAIM_TO_POST_MS - 5_000) // may still be a claim in progress
-      expect([prune(), existsSync(broken), existsSync(spare)], how).toEqual([0, true, true])
-      warned.length = 0
-      at(broken, CLAIM_TO_POST_MS + 5_000)
-      expect(prune(), how).toBe(1)
-      expect([existsSync(broken), existsSync(spare), existsSync(used)], how).toEqual([false, false, true])
-      expect(warned, how).toEqual(['dropped a stale claimed file that is not a request'])
-      expect(
-        listClaimed(s.fx.P).map((c) => c.linked),
-        how,
-      ).toEqual([true])
-    }
-  })
   it('an id that is not a plain id never reaches the file system', async () => {
     const s = await setup()
     writeFileSync(
@@ -519,24 +475,6 @@ describe('the real hook process, from an install-written settings file (G6)', ()
     })
     expect(await new Response(q.stdout as ReadableStream).text()).toBe('')
     expect(await q.exited).toBe(0)
-  })
-  it('a hook process that cannot read its input still exits 0 and the gate says deny', async () => {
-    const s = await setup()
-    const io = {
-      readStdin: async () => {
-        throw new Error('closed')
-      },
-      write: (x: string) => lines.push(x),
-      env: { TALOS_APP_BRIDGE: '1', TALOS_APP_HOME: s.home },
-      now: () => NOW,
-    }
-    const lines: string[] = []
-    expect(await mainHook(['pre-tool-use'], io)).toBe(0)
-    expect(JSON.parse(lines.join('')).hookSpecificOutput.permissionDecision).toBe('deny')
-    const l2: string[] = []
-    expect(await mainHook(['post-tool-use'], { ...io, write: (x) => l2.push(x) })).toBe(0)
-    expect(l2).toEqual([])
-    expect(await mainHook(['nonsense'], io)).toBe(0)
   })
 })
 

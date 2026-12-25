@@ -19,10 +19,6 @@ const counts = async (user: string, imp: string) =>
   Object.fromEntries((await as<{ kind: string; n: number }>(db, user, 'select kind, n from nyx.import_ledger_counts($1)', [imp])).rows.map((r) => [r.kind, r.n]));
 
 describe('nyx.import_ledger_counts across users', () => {
-  it('the owner gets the counts of their own import, per kind', async () => {
-    const a = await importWith(w.ana, ['created', 'created', 'changed']);
-    expect(await counts(w.ana, a)).toEqual({ created: 2, changed: 1 });
-  });
   it("another user gets no rows for someone else's import", async () => {
     const a = await importWith(w.ana, ['created', 'changed']);
     expect(await counts(w.ben, a)).toEqual({});

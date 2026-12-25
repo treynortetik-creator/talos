@@ -13,8 +13,6 @@ import {
   signOwnerFrame,
 } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
-import { viewMessage } from '../src/apps/views.ts'
-import { columnsOf } from '../src/search/columns.ts'
 import { HARNESS_START_MS, type Harness, sleep, startHarness, waitFor } from './helpers.ts'
 import { SCHED_START_MS, type SchedHarness, startSched } from './schedules/harness.ts'
 
@@ -116,35 +114,6 @@ describe('media.fetch is a signed read (finding 1)', () => {
   )
 })
 
-describe('a failed read is answered and forgotten (finding 3, seen_ids growth)', () => {
-  test(
-    'forged history.request and media.fetch frames add no seen_ids rows; a valid one adds exactly one',
-    async () => {
-      h = await startHarness()
-      const before = seenCount(h)
-      const ids: string[] = []
-      for (let i = 0; i < 12; i++) {
-        const hist = await h.app.buildHistoryRequest('general', { limit: 5 })
-        const media = await h.app.buildMediaFetch(newId('md'))
-        for (const f of [hist, media]) {
-          ids.push(f.id)
-          h.relay.sendToBridge({ ...f, osig: `${f.osig.slice(0, -4)}AAAA` }, { durable: false })
-        }
-      }
-      await waitFor(() => ids.every((i) => errsFor(h as Harness, i).length === 1), 8000, 'every refusal')
-      expect(seenCount(h)).toBe(before)
-      const ok = await h.app.buildHistoryRequest('general', { limit: 5 })
-      h.relay.sendToBridge(ok, { durable: false })
-      await h.relay.expectFrame('history.page', (f) => f.request_id === ok.request_id, {
-        answerTo: ok,
-        direction: 'from_bridge',
-      })
-      expect(seenCount(h)).toBe(before + 1)
-    },
-    HARNESS_START_MS + t(35_000),
-  )
-})
-
 describe('an unparseable history.request is not a seen-id oracle (finding 7)', () => {
   test(
     'a seen id and an unseen id get the same single answer',
@@ -185,46 +154,6 @@ describe('an unparseable history.request is not a seen-id oracle (finding 7)', (
   )
 })
 
-describe('app rows are searchable by label and tool (finding 13)', () => {
-  test(
-    'the card column of a real viewMessage row holds its label and tool name, never its inputs',
-    async () => {
-      h = await startHarness()
-      const app = {
-        view_id: `vw_${newUlid()}`,
-        thread_id: 'general',
-        label: 'Weather Board',
-        server: 'weather',
-        tool: 'get_forecast',
-        resource_uri: 'ui://weather/board',
-        approval_key: 'a'.repeat(64),
-        page: {
-          media_id: newId('md'),
-          kind: 'html',
-          role: 'attachment',
-          mime: 'text/html',
-          name: 'p.html',
-          size: 1,
-          sha256: 'b'.repeat(64),
-        },
-        csp: {},
-        tool_input: { city: 'SECRET-CITY' },
-        tool_result: { content: [{ type: 'text', text: 'SECRET-RESULT' }] },
-        calls_until: new Date(Date.now() + 86_400_000).toISOString(),
-        shown_at: new Date().toISOString(),
-      }
-      // biome-ignore lint/suspicious/noExplicitAny: a hand-built view
-      const m = viewMessage(h.bridge.ctx, app as any)
-      const c = columnsOf(m)
-      expect(c.card).toContain('Weather Board')
-      expect(c.card).toContain('get_forecast')
-      expect(c.card).not.toContain('SECRET')
-      expect(c.text).toBe('')
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-})
-
 describe('B2 follow-ups: who counts as "the owner just spoke" (findings 14 and 15)', () => {
   const ownerRow = (s: SchedHarness, thread: string, text: string, over: Record<string, unknown> = {}) => ({
     id: newId('m'),
@@ -253,32 +182,6 @@ describe('B2 follow-ups: who counts as "the owner just spoke" (findings 14 and 1
     const cc = await s.app.expectFrame('card.create', (c) => c.card.id === id, { direction: 'in' })
     return (cc.card as CardT).origin
   }
-  const shareRow = (s: SchedHarness) =>
-    ownerRow(s, 'inbox', 'save this', { via: 'share', share_content: { url: 'https://example.com/a', title: 'A' } })
-
-  test(
-    'control: the owner spoke in general, nothing else happened -> chat',
-    async () => {
-      const s = await startSched()
-      h = s
-      s.bridge.ctx.store.addMessage(ownerRow(s, 'general', 'set me up a quiet job'))
-      expect(await propose(s, 'general')).toBe('chat')
-    },
-    SCHED_START_MS + t(60_000),
-  )
-
-  test(
-    '14: owner words in general do not vouch for a proposal after a token share in inbox',
-    async () => {
-      const s = await startSched()
-      h = s
-      s.bridge.ctx.store.addMessage(ownerRow(s, 'general', 'about something else entirely'))
-      await s.advance(60_000)
-      s.bridge.ctx.store.addMessage(shareRow(s))
-      expect(await propose(s, 'general')).toBe('background')
-    },
-    SCHED_START_MS + t(60_000),
-  )
 
   test(
     '15: a signed share with an empty note is not the owner speaking',

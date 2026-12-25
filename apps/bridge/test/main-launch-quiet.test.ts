@@ -34,7 +34,7 @@ describe('Main launch settings hide the harmless notices', () => {
     expect(r.args[1]).toBe(mainLaunchPath(h))
     const s = settingsOf(r.args)
     expect(s.tui).toBe('default')
-    expect(s.feedbackSurveyRate).toBe(0)
+    expect([s.feedbackSurveyRate, s.cleanupPeriodDays]).toEqual([0, 36_500])
     expect((s.permissions as { deny: string[] }).deny).toContain('Bash(rm:*)')
   })
 

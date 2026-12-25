@@ -29,7 +29,7 @@ function statements(src: string): string[] {
 describe("gate.sh and the land broker's seatbelt", () => {
   const st = statements(gate).map((x) => x.replace(/ # .*$/, ''))
   const runsCode = (s: string) =>
-    /((bun|node) -e |pnpm (-s )?(exec )?(vitest|typecheck|timing-lint)|bun (run|test)\b|playwright test|node_modules\/\.bin\/biome|node scripts\/(test-delta|size-report))/.test(
+    /((bun|node) -e |pnpm (-s )?(exec )?(vitest|typecheck|timing-lint)|bun (run|test)\b|playwright test|node_modules\/\.bin\/biome|node scripts\/test-delta)/.test(
       s,
     )
 
@@ -49,10 +49,8 @@ describe("gate.sh and the land broker's seatbelt", () => {
       'typecheck',
       'biome check',
       'notices:check',
-      'vitest run --project scripts scripts/size-budget',
       'timing-lint',
       'test-delta',
-      'size-report.ts --warn',
       'vitest related',
       'test-parallel',
       'bun test',

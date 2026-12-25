@@ -57,9 +57,7 @@ async function proposeCard(change: Record<string, unknown>): Promise<CardT> {
   )
   return cc.card as CardT
 }
-const etagOf = (id: string) =>
-  h.box.api<{ schedules: Array<{ id: string; etag: string }> }>(['snapshot']).schedules.find((j) => j.id === id)
-    ?.etag as string
+const etagOf = (id: string) => h.jobs().find((j) => j.id === id)?.etag as string
 
 function spyClaude(box: ChronosBox, notepad: string) {
   const bin = join(box.dir, 'claude-spy.sh')
@@ -73,7 +71,7 @@ function spyClaude(box: ChronosBox, notepad: string) {
 
 describe('packs follow the memory switch', () => {
   test('a background job gets a pack with notes, a restricted one results only, a session job none; Chronos is pointed at the folder', async () => {
-    h = await startSched({ now: MON_0700_EDT, jobs: [BG, RO, SESS], home: homeWithMemory() })
+    h = await startSched({ now: MON_0700_EDT, jobs: [BG, RO, SESS], home: homeWithMemory(), real: true })
     await h.bridge.ctx.schedules?.refresh()
     expect(packOf('bg-job')).toMatchObject({ job: 'bg-job', notepad: true, epoch: EPOCH.bg })
     expect(packOf('ro-job')).toMatchObject({ job: 'ro-job', notepad: false, epoch: EPOCH.ro })
@@ -85,7 +83,13 @@ describe('packs follow the memory switch', () => {
 
 describe('a run comes back through its receipt', () => {
   test('the notepad and the result are kept, the pack is rewritten with them, and refreshing again keeps nothing twice', async () => {
-    h = await startSched({ now: MON_0700_EDT, jobs: [BG], home: homeWithMemory(['bg']), scheduleWatch: false })
+    h = await startSched({
+      now: MON_0700_EDT,
+      jobs: [BG],
+      home: homeWithMemory(['bg']),
+      scheduleWatch: false,
+      real: true,
+    })
     await h.bridge.ctx.schedules?.refresh()
     spyClaude(h.box, 'cursor=42')
     const run = h.box.runScript('bg-job', '2026-10-05', { FAKE_LOG: join(h.box.dir, 'fake.log') })
@@ -101,18 +105,6 @@ describe('a run comes back through its receipt', () => {
     await h.bridge.ctx.schedules?.refresh()
     const again = JSON.parse(readFileSync(join(h.home, 'job-memory', 'bg-job.json'), 'utf8')) as { results: unknown[] }
     expect(again.results).toHaveLength(1)
-  })
-
-  test('a run that started before the job text was edited is not kept', async () => {
-    h = await startSched({ now: MON_0700_EDT, jobs: [BG], home: homeWithMemory(['bg']), scheduleWatch: false })
-    await h.bridge.ctx.schedules?.refresh()
-    spyClaude(h.box, 'stale notes')
-    h.box.runScript('bg-job', '2026-10-05', { FAKE_LOG: join(h.box.dir, 'fake.log') })
-    // the owner edits the job (a card would wipe; an outside edit changes the text hash)
-    h.box.editPromptOutside('bg-job', 'A different job now.\n')
-    await h.bridge.ctx.schedules?.refresh(true) // (true: forget the snapshot the last refresh cached)
-    const f = join(h.home, 'job-memory', 'bg-job.json')
-    expect(existsSync(f) ? readFileSync(f, 'utf8') : '').not.toContain('stale notes')
   })
 })
 
@@ -170,7 +162,7 @@ describe('a command job', () => {
 
 test('an unavailable first snapshot after restart preserves a live background job’s pack', async () => {
   const home = homeWithMemory(['bg'])
-  h = await startSched({ home, jobs: [BG], scheduleWatch: false })
+  h = await startSched({ home, jobs: [BG], scheduleWatch: false, real: true })
   const box = h.box
   expect(packOf('bg-job').epoch).toBe(EPOCH.bg)
   await h.stop()

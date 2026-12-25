@@ -69,9 +69,10 @@ public enum RestartProofCheck {
     "restart|" + SHA256.hash(data: p.signed).map { String(format: "%02x", $0) }.joined()
   }
 
+  /// `action`: what the owner must have signed for (the phone's Update Mac is checked here too, `PhoneUpdateRequest`).
   /// `launchedAtMs`: when this app started (wall clock); `markMs`: the newest signed time of a proof this app accepted (0 for none).
   public static func verify(
-    _ p: RestartProof, controlId: String, nowMs: Double, launchedAtMs: Double = 0, markMs: Double = 0,
+    _ p: RestartProof, controlId: String, action: String = "restart", nowMs: Double, launchedAtMs: Double = 0, markMs: Double = 0,
     pinnedKey: (String) -> P256.Signing.PublicKey?, isUsed: (String) -> Bool
   ) -> Verdict {
     switch OwnerSignature.check(signed: p.signed, osig: p.osig, deviceId: p.deviceId, pinnedKey: pinnedKey) {
@@ -82,7 +83,7 @@ public enum RestartProofCheck {
     guard let o = (try? JSONSerialization.jsonObject(with: p.signed)) as? [String: Any] else { return .no(.frame) }
     let form = canonical(o)
     if let form, form != p.signed { return .no(.frame) }
-    guard JSONValue.int(o["v"]) == 1, exact(o["type"], "agent.recover"), exact(o["action"], "restart"), exact(o["device_id"], p.deviceId)
+    guard JSONValue.int(o["v"]) == 1, exact(o["type"], "agent.recover"), exact(o["action"], action), exact(o["device_id"], p.deviceId)
     else { return .no(.frame) }
     guard exact(o["control_id"], controlId) else { return .no(.controlId) }
     let key = usedKey(p)

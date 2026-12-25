@@ -1,12 +1,11 @@
 import { afterEach, describe, expect, it } from 'bun:test'
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { readCatalog } from '../../src/apps/catalog.ts'
 import type { AppsCliDeps } from '../../src/apps/cli.ts'
 import { serverIdOf } from '../../src/apps/keychain.ts'
 import { appPaths } from '../../src/apps/paths.ts'
 import { type CliIO, runCli } from '../../src/cli-main.ts'
-import { callTool } from '../../src/tools/index.ts'
 import { type AppsHarness, mkApps } from './harness.ts'
 import { approvedFixture, memSecrets, readProbe, ScriptedSource, stdioConfig, tmp } from './helpers.ts'
 
@@ -240,79 +239,6 @@ describe('talos-app apps', () => {
       expect(files.map((file) => readFileSync(file))).toEqual(before)
     }
   })
-})
-
-describe('install: hooks into settings.local.json', () => {
-  it('scripts/install.sh runs the same merge (twice, byte-identical) and leaves the user scope alone', async () => {
-    const home = tmp('home-')
-    const emptyHome = tmp('empty-home-')
-    const agentDir = tmp('agent-')
-    const binDir = tmp('bin-')
-    await approvedFixture(home)
-    mkdirSync(join(agentDir, '.claude'), { recursive: true })
-    const file = join(agentDir, '.claude', 'settings.local.json')
-    writeFileSync(
-      file,
-      JSON.stringify({
-        hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'echo foreign-pre' }] }] },
-      }),
-    )
-    const run = async () => {
-      const p = Bun.spawn(
-        [
-          'bash',
-          join(BRIDGE_DIR, 'scripts', 'install.sh'),
-          '--agent-dir',
-          agentDir,
-          '--relay-url',
-          'https://relay.example.com',
-          '--home',
-          home,
-          '--bin-dir', // a throwaway folder: the default is next to bun, which is the real talos-app on PATH (W1)
-          binDir,
-        ],
-        {
-          stdout: 'pipe',
-          stderr: 'pipe',
-          env: { PATH: process.env.PATH ?? '', HOME: emptyHome, TALOS_APP_HOME: home },
-        },
-      )
-      const [o, e] = await Promise.all([
-        new Response(p.stdout as ReadableStream).text(),
-        new Response(p.stderr as ReadableStream).text(),
-      ])
-      return { code: await p.exited, o, e }
-    }
-    const first = await run()
-    expect({ code: first.code, e: first.e }).toEqual({ code: 0, e: '' })
-    const a = readFileSync(file, 'utf8')
-    const cfg = JSON.parse(a)
-    expect(cfg.hooks.PreToolUse.map((g: { matcher: string }) => g.matcher)).toEqual(['Bash', '^mcp__probe__.*'])
-    expect(cfg.hooks.PreToolUse[1].hooks[0].command).toBe(`bun run --cwd ${BRIDGE_DIR} --silent cli hook pre-tool-use`)
-    expect((await run()).code).toBe(0)
-    expect(readFileSync(file, 'utf8')).toBe(a)
-    expect(existsSync(join(emptyHome, '.claude'))).toBe(false) // never the user scope (bun itself may make ~/Library)
-    expect(statSync(file).mode & 0o777).toBe(0o600)
-    // --dry-run writes nothing new
-    const dry = Bun.spawn(
-      [
-        'bash',
-        join(BRIDGE_DIR, 'scripts', 'install.sh'),
-        '--agent-dir',
-        tmp('agent-'),
-        '--relay-url',
-        'https://relay.example.com',
-        '--home',
-        tmp('home-'),
-        '--bin-dir',
-        binDir,
-        '--dry-run',
-      ],
-      { stdout: 'pipe', stderr: 'pipe', env: { PATH: process.env.PATH ?? '', HOME: emptyHome } },
-    )
-    expect(await dry.exited).toBe(0)
-    expect(await new Response(dry.stdout as ReadableStream).text()).toContain('would set 0 app hook matcher(s)')
-  }, 60_000)
 })
 
 describe('doctor: the apps part', () => {

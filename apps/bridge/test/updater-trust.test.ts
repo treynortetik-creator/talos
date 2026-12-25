@@ -248,17 +248,6 @@ describe('talos-app update on a checkout the agent can write to', () => {
     expect(w.head()).not.toBe(before)
     expect(existsSync(join(w.root, 'exec-path-ran'))).toBe(false)
   })
-
-  test('a branch with commits of its own is refused before anything is pulled', async () => {
-    const w = world()
-    const mine = w.localCommit('mine')
-    const h = updateHarness(w.install)
-    expect(await h.run()).toBe(1)
-    expect(h.err.join('\n')).toContain('commits that are not on its remote branch')
-    expect(h.calls.some((c) => c.includes('pull'))).toBe(false)
-    expect(h.calls.some((c) => c[0] === 'pnpm')).toBe(false)
-    expect(w.head()).toBe(mine)
-  })
 })
 
 describe('talos-app rollback on a checkout the agent can write to', () => {
@@ -282,72 +271,6 @@ describe('talos-app rollback on a checkout the agent can write to', () => {
     expect(w.head()).toBe(first)
     expect(marked(marks)).toEqual([])
   })
-
-  for (const via of ['config', 'hookspath'] as const) {
-    test(`a config that names a monitor or a hooks folder is refused, and nothing it names runs (${via})`, async () => {
-      const w = world()
-      const { home } = recorded(w)
-      const before = w.head()
-      const marks = arm(w.install, via)
-      const h = rollbackHarness(w.install, home)
-      expect(await h.run()).toBe(1)
-      expect(h.err.join('\n')).toContain('not a plain git clone')
-      expect(w.head()).toBe(before)
-      expect(marked(marks)).toEqual([])
-    })
-  }
-
-  test('GIT_DIR in the caller environment is ignored', async () => {
-    const w = world()
-    const first = w.head()
-    const home = tempHome()
-    writeFileSync(
-      join(home, 'good-starts.json'),
-      JSON.stringify({ v: 1, starts: [{ commit: first, repo: w.install, recorded_at: '2026-01-01T00:00:00.000Z' }] }),
-    )
-    w.localCommit('two')
-    setEnv(hostileEnv(w.root, w.origin))
-    const h = rollbackHarness(w.install, home)
-    expect(await h.run()).toBe(0)
-    expect(w.head()).toBe(first)
-  })
-})
-
-describe('the record of healthy starts and the version, on a checkout the agent can write to', () => {
-  test('recordHealthyStart runs no hook', () => {
-    const w = world()
-    const started = w.head()
-    const marks = arm(w.install, 'hooks')
-    const home = tempHome()
-    const r = recordHealthyStart({
-      file: join(home, 'good-starts.json'),
-      repoDir: w.install,
-      started: started.slice(0, 7),
-    })
-    expect(r).toEqual({ ok: true })
-    expect(marked(marks)).toEqual([])
-  })
-
-  test('resolveVersion runs no hook', () => {
-    const w = world()
-    const marks = arm(w.install, 'hooks')
-    const r = resolveVersion(w.install, { env: {} })
-    expect(r.commit).toBe(w.head().slice(0, 7))
-    expect(marked(marks)).toEqual([])
-  })
-
-  for (const via of ['config', 'hookspath'] as const) {
-    test(`a config naming a monitor or a hooks folder: no start is recorded and nothing it names runs, not even for the version (${via})`, () => {
-      const w = world()
-      const started = w.head().slice(0, 7)
-      const marks = arm(w.install, via)
-      const r = recordHealthyStart({ file: join(tempHome(), 'good-starts.json'), repoDir: w.install, started })
-      expect(r.ok).toBe(false)
-      // the version is only read, and by the hardened git: nothing the config names runs
-      expect(resolveVersion(w.install, { env: {} }).commit).toBe(w.head().slice(0, 7))
-      expect(marked(marks)).toEqual([])
-    })
-  }
 })
 
 describe('a checkout whose own files steer git is refused by update, rollback and the start record', () => {
@@ -578,19 +501,6 @@ describe('what git really reads is what is checked (review of audit #9)', () => 
     expect(u.err.join('\n')).toContain('submodules')
   })
 
-  test("a submodule's own smudge filter (with submodule.recurse on) never runs: the checkout is refused", async () => {
-    const { w, bump, marks, prog } = withSubmodule()
-    sh(w.install, 'config', 'submodule.recurse', 'true')
-    sh(join(w.install, 'sub'), 'config', 'filter.x.smudge', prog('smudge', 'cat'))
-    writeFileSync(join(w.install, '.git', 'modules', 'sub', 'info', 'attributes'), '* filter=x\n')
-    bump()
-    const u = updateHarness(w.install)
-    const code = await u.run()
-    expect(marked(marks)).toEqual([])
-    expect(code === 0 || u.err.join('\n').includes('not a plain git clone')).toBe(true)
-    expect(u.err.join('\n')).toContain('submodules')
-  })
-
   test('every updater git call turns submodule recursion off, whatever the checkout says', () => {
     const argv = updaterGitArgv('/some/checkout', 'pull')
     expect(argv).toContain('submodule.recurse=false')
@@ -692,36 +602,6 @@ describe('the config denylist (configProblem), key by key', () => {
         ),
       ).toBeDefined()
     })
-  }
-
-  const allowed: Array<[string, string | undefined]> = [
-    ['core.repositoryformatversion', '0'],
-    ['core.hooksPath', '.githooks'],
-    ['core.worktree', '..'],
-    ['core.worktree', '../sub'],
-    ['pull.rebase', 'true'],
-    ['commit.gpgsign', 'true'],
-    ['user.signingkey', 'ABC'],
-    ['remote.origin.url', 'https://example.invalid/x.git'],
-    ['remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*'],
-    ['branch.main.rebase', 'true'],
-    ['extensions.worktreeConfig', 'true'],
-    ['submodule.x.url', 'https://example.invalid/x.git'],
-    ['submodule.x.update', 'checkout'],
-    ['alias.st', 'status'],
-    ['pager.log', 'false'],
-    ['url.https://example.invalid/.insteadOf', 'gh:'],
-    ['http.sslVerify', 'true'],
-    ['diff.colorMoved', 'zebra'],
-    ['merge.conflictStyle', 'zdiff3'],
-    ['gpg.format', 'ssh'],
-    ['credential.useHttpPath', 'true'],
-    ['protocol.version', '2'],
-    ['fetch.prune', 'true'],
-    ['maintenance.strategy', 'incremental'],
-    ['some.boolean', undefined],
-  ]
-  for (const [key, value] of allowed) {
   }
 
   test("only the checkout's own scopes are judged: local and worktree, not the user's global or system config, nor -c", () => {

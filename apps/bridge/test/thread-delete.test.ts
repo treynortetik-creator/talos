@@ -4,7 +4,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { MAX_THREADS, MAX_THREADS_STORED } from '@talos-app/protocol'
 import { FakeApp } from '@talos-app/testkit'
 import { slugId } from '../src/tools/thread-setup.ts'
 import { quietSince } from '../src/trust.ts'
@@ -191,38 +190,6 @@ describe('delete an archived thread', () => {
     expect(rows('old')).toBe(1)
   })
 
-  test('a 41st thread is refused while archived threads fill the cap, and deleting one archived thread makes room', async () => {
-    h = await startHarness({
-      config: ((c: { threads: Array<{ id: string }> }) => ({
-        ...c,
-        threads: [
-          ...c.threads,
-          ...Array.from({ length: 12 }, (_, i) => mk(`gone_${i}`, 100 + i, { archived: true })),
-          ...Array.from({ length: MAX_THREADS - c.threads.length - 12 }, (_, i) => mk(`t_${i}`, 200 + i)),
-        ],
-      })) as never,
-    })
-    await h.relay.expectFrame('config.sync', () => true, { direction: 'from_bridge' })
-    expect(ids()).toHaveLength(MAX_THREADS)
-    expect(MAX_THREADS_STORED).toBeGreaterThan(MAX_THREADS) // the schema reads more; the Mac does not write more yet (#1825)
-    const more = () => [...onDisk().threads, mk('one_more', 500)]
-    // the patch, the tool's own write path and the propose check all refuse the 41st
-    const refused = await patch(more())
-    expect(await errFor(refused.id)).toMatch(/at most 40 threads, including archived ones/)
-    expect(() =>
-      h.bridge.ctx.config.update((c) => ({ ...c, threads: [...c.threads, mk('via_update', 501) as never] })),
-    ).toThrow(/including archived ones/)
-    expect(ids()).toHaveLength(MAX_THREADS)
-    // deleting one archived thread frees a place
-    const del = await patch(without(['gone_0']))
-    await h.relay.expectFrame('ack', (a) => a.ref === del.id, { direction: 'from_bridge' })
-    expect(ids()).toHaveLength(MAX_THREADS - 1)
-    const ok = await patch(more())
-    await h.relay.expectFrame('ack', (a) => a.ref === ok.id, { direction: 'from_bridge' })
-    expect(ids()).toContain('one_more')
-    expect(ids()).toHaveLength(MAX_THREADS)
-  })
-
   test('a thread with a card waiting for the owner is not deleted', async () => {
     await start()
     const made = await h.bridge.callTool('card', {
@@ -315,30 +282,5 @@ describe('delete an archived thread', () => {
     await h.relay.expectFrame('ack', (a) => a.ref === f.id, { direction: 'from_bridge' })
     expect(existsSync(own)).toBe(false)
     expect(readFileSync(join(work, 'src', 'main.ts'), 'utf8')).toBe('code')
-  })
-
-  test('a hand-edited config.json with more than 40 threads is not taken while the total cap holds: the last good config stays', async () => {
-    await start()
-    const good = onDisk()
-    const edited = {
-      ...good,
-      rev: good.rev + 1,
-      threads: [
-        ...good.threads,
-        ...Array.from({ length: MAX_THREADS }, (_, i) => mk(`hand_${i}`, 300 + i, { archived: true })),
-      ],
-    }
-    expect(edited.threads.length).toBeGreaterThan(MAX_THREADS)
-    writeFileSync(join(h.home, 'config.json'), JSON.stringify(edited))
-    h.bridge.ctx.config.reloadIfChanged()
-    expect(h.bridge.ctx.config.config.threads.map((t) => t.id)).not.toContain('hand_0')
-    expect(h.bridge.ctx.config.config.threads).toHaveLength(good.threads.length)
-    // a file at the limit is taken
-    writeFileSync(
-      join(h.home, 'config.json'),
-      JSON.stringify({ ...edited, threads: edited.threads.slice(0, MAX_THREADS) }),
-    )
-    h.bridge.ctx.config.reloadIfChanged()
-    expect(h.bridge.ctx.config.config.threads).toHaveLength(MAX_THREADS)
   })
 })

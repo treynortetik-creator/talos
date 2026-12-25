@@ -184,7 +184,7 @@ struct ShellPaneGuiTests {
     r.page(r.slot("trip", x: 700))  // placing it again is all the page can do
     r.page(r.hidden("trip"))
     r.page(r.slot("trip"))
-    try? await Task.sleep(nanoseconds: 400_000_000)
+    try? await Task.sleep(nanoseconds: 200_000_000)
     #expect(r.allInput().isEmpty, "a page message reached a shell's input: \(r.allInput().debugDescription)")
     #expect(r.sent.allSatisfy { !$0.object.description.lowercased().contains("shell") }, "nothing about the shell went to the page")
     // the control: this harness does see input. The same view, fed the way AppKit feeds it a typed line.
@@ -244,7 +244,7 @@ struct ShellPaneGuiTests {
     r.signIn()
     r.page(r.slot("trip"))
     await waitFor { r.up("trip") }
-    try? await Task.sleep(nanoseconds: 500_000_000)
+    try? await Task.sleep(nanoseconds: 200_000_000)
     let changed = NSPasteboard.general.changeCount != before
     if changed, NSPasteboard.general.string(forType: .string) == "talos-pane-test-clip" {
       // broken code set the clipboard: put back what was there before failing
@@ -428,7 +428,7 @@ extension ShellPaneGuiTests {
       window.sendEvent(try guiKey(.keyDown, in: window, chars: c, code: code, pid: ownPid, token: t))
       window.sendEvent(try guiKey(.keyUp, in: window, chars: c, code: code, pid: ownPid, token: t))
     }
-    try? await Task.sleep(nanoseconds: 500_000_000)
+    try? await Task.sleep(nanoseconds: 200_000_000)
     #expect(r.allInput().isEmpty, "the owner's shell read \(r.allInput().debugDescription)")
     #expect(SyntheticInput.flight.wait([t], timeout: 0) == .dropped, "and the agent is told")
     SyntheticInput.flight.forget([t])

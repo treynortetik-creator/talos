@@ -5,7 +5,7 @@ import { describe, expect, test } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { bindingFrom, parseFrame, payloadHash } from '@talos-app/protocol'
-import { CAPTURE_DIR, FLOW_NAMES } from '../../scripts/capture-schedules.ts'
+import { CAPTURE_DIR } from '../../scripts/capture-schedules.ts'
 import { longTimeouts } from './harness.ts'
 
 longTimeouts()
@@ -51,21 +51,4 @@ describe('capture:schedules', () => {
       .join('\n')
     expect(all).not.toMatch(/\/Users\/|\/home\/|\/private\/var|\/tmp\//)
   })
-
-  test('capture:schedules --check --only <one scenario> exits 0 and says its file matches', () => {
-    const r = Bun.spawnSync(
-      [
-        'bun',
-        join(import.meta.dir, '../../scripts/capture-schedules.ts'),
-        '--check',
-        '--only',
-        FLOW_NAMES[0] as string,
-      ],
-      { stdout: 'pipe', stderr: 'pipe' },
-    )
-    expect({ code: r.exitCode, out: r.stdout.toString().trim() }).toEqual({
-      code: 0,
-      out: 'capture:schedules --check: 1 files match.',
-    })
-  }, 120_000)
 })

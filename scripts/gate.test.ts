@@ -79,7 +79,7 @@ function repo() {
   return { T, git, put, commit, gate, plan, base }
 }
 
-const CHECKS = ['typecheck', 'lint', 'notices', 'personal', 'size', 'retries', 'timing']
+const CHECKS = ['typecheck', 'lint', 'notices', 'personal', 'retries', 'timing']
 
 describe('gate.sh picks the suites from the changed paths', () => {
   it('every gate runs the four checks; a docs-only change runs no suite', () => {
@@ -92,7 +92,8 @@ describe('gate.sh picks the suites from the changed paths', () => {
   it('a module in a Vitest project goes to vitest related, one path per line, spaces and all', () => {
     const r = repo()
     r.commit({ 'apps/web/src/b.ts': 'y\n', 'apps/web/src/with space.ts': 'y\n' })
-    expect(r.plan()).toEqual([...CHECKS, 'vitest', '\tapps/web/src/b.ts', '\tapps/web/src/with space.ts'])
+    const whole = ['vitest-project', '\tprotocol', '\tweb'] // a web change also runs the web and protocol suites whole
+    expect(r.plan()).toEqual([...CHECKS, 'vitest', '\tapps/web/src/b.ts', '\tapps/web/src/with space.ts', ...whole])
   })
 
   it('anything under apps/bridge/ but a changed test file runs the whole bridge suite: its tests reach a file through others', () => {
@@ -101,6 +102,8 @@ describe('gate.sh picks the suites from the changed paths', () => {
       'apps/bridge/src/adopt.ts', // imported by name by none (it is reached through other modules)
       'apps/bridge/test/helpers/harness.ts', // a test helper
       'apps/bridge/src/data/table.json',
+      'apps/chronos/lib/chronos_api.py', // the bridge's schedule tests run Chronos
+      'third_party/chronos/lib/chronos_api.py', // the old copy, while it is there
     ]) {
       const r = repo()
       r.commit({ [f]: 'changed\n' })
@@ -149,7 +152,10 @@ describe('gate.sh picks the suites from the changed paths', () => {
       return { ...r, bin, run, stampOf, version }
     }
 
-    it("runs the broker's three pre-land test files in one vitest run, and each one failing refuses", () => {
+    // six whole gate runs: more than the default budget on a loaded machine
+    it("runs the broker's three pre-land test files in one vitest run, and each one failing refuses", {
+      timeout: scaled(120_000),
+    }, () => {
       const r = checksRepo()
       const ok = r.run()
       expect(ok.status, ok.stderr).toBe(0)
@@ -161,6 +167,18 @@ describe('gate.sh picks the suites from the changed paths', () => {
         expect(bad.status, f).toBe(1)
         expect(bad.stderr, f).toContain('REFUSED: pre-land failed')
       }
+      // over the test-line limit: a warning by hand, a refusal when a push follows (GATE_TEST_LINES, set by the pushing scripts)
+      cpSync(join(here, 'test-lines.sh'), join(r.T, 'scripts/test-lines.sh'))
+      r.commit({ 'scripts/test-lines.txt': '0\n' })
+      const over = r.run()
+      expect(over.status, over.stderr).toBe(0)
+      expect(over.stderr).toContain('gate: warning, test lines: this change makes')
+      const pushing = spawnSync('bash', ['scripts/gate.sh', '--checks-only', '--base', r.base], {
+        cwd: r.T,
+        env: { ...env, PATH: `${r.bin}:${process.env.PATH}`, FAIL_ON: '@@none@@', GATE_TEST_LINES: 'refuse' },
+        encoding: 'utf8',
+      })
+      expect(pushing.stderr).toContain('REFUSED: test lines failed')
     })
 
     it('a passed run on a clean tree writes a stamp for HEAD: its tip and the gate version; another tip has none', () => {

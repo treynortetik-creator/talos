@@ -15,17 +15,8 @@ import { ROOT } from './size-report.ts'
 const KIT_SCRIPTS = join(ROOT, 'kit/scripts')
 const TIMEOUT_MS = 300_000
 
-/**
- * Script name -> its own time cap (scaled by the time factor below). test-update.sh (about 155 s with other suites running) and test-install.sh (about 103 s) each
- * hit the 290 s kill of the 300 s default in a loaded gate at factor 1 (a Mac with more than 4 cores), while the scripts were fine.
- * test-hub-fence.sh runs test-action-rules.sh and test-permission-relay.sh one after the other: about 117 s on a quiet Mac, mostly the
- * waits those two test, and 257 s on a busy one.
- */
-const SLOW_MS: Record<string, number> = {
-  'test-update.sh': 600_000,
-  'test-install.sh': 600_000,
-  'test-hub-fence.sh': 600_000,
-}
+/** Script name -> its own time cap (scaled by the time factor below), for the two that run many parts side by side and nothing else gets done. */
+const SLOW_MS: Record<string, number> = { 'test-update.sh': 600_000, 'test-install.sh': 600_000 }
 
 /** Script name -> the platform it needs and why. Empty today: every kit test fakes `say`, `afplay` and `launchctl`, so all run anywhere. */
 const PLATFORM_ONLY: Record<string, { platform: NodeJS.Platform; reason: string }> = {}
@@ -53,9 +44,8 @@ function skipReason(name: string, platform: NodeJS.Platform): string | undefined
 }
 
 // every test-*.sh, and self-test.sh (a required member, see LANE_REQUIRED_EXTRA in kit-run.ts)
-// The update and hub-fence scripts each took over four minutes in the Linux baseline.
-// Start both while the other scripts can use the remaining slots.
-const longest = ['test-update.sh', 'test-hub-fence.sh']
+// the two longest start first, while the other scripts use the remaining slots
+const longest = Object.keys(SLOW_MS)
 const scripts = kitLaneScripts(KIT_SCRIPTS).sort((a, b) => Number(longest.includes(b)) - Number(longest.includes(a)))
 
 describe('kit test scripts', () => {
@@ -76,8 +66,7 @@ describe('kit test scripts', () => {
       it.skip(`${name} (${reason})`, () => {})
       continue
     }
-    // x TALOS_TEST_TIME_FACTOR like every test budget: a flat cap killed test-hub-fence.sh (163 s alone) and test-update.sh at
-    // 290 s in a loaded gate (factor 3), while the script itself was fine
+    // x TALOS_TEST_TIME_FACTOR like every test budget: a flat cap killed good scripts in a loaded gate
     const timeoutMs = scaled(SLOW_MS[name] ?? TIMEOUT_MS)
     it.concurrent(name, { timeout: timeoutMs }, async () => {
       // Kill the script a little before the test timeout, so a hang reports as a failure with its output.

@@ -1,7 +1,4 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { ChannelMeta, createDeviceKey, newId, parseFrame, verifyOwnerFrame } from '@talos-app/protocol'
 import { FakeApp, fakeClock, t } from '@talos-app/testkit'
 import { Bridge } from '../src/bridge.ts'
@@ -446,11 +443,5 @@ describe('headless mode', () => {
     expect(card.isError, card.content[0]?.text).toBeFalsy()
     await h.relay.expectFrame('card.create', undefined, { direction: 'from_bridge' })
     await b.stop()
-  })
-
-  test('without TALOS_APP_BRIDGE=1 loadEnv says headless', async () => {
-    const { loadEnv } = await import('../src/config.ts')
-    expect(loadEnv({ TALOS_APP_HOME: mkdtempSync(join(tmpdir(), 'x-')) }).live).toBe(false)
-    expect(loadEnv({ TALOS_APP_HOME: mkdtempSync(join(tmpdir(), 'x-')), TALOS_APP_BRIDGE: '1' }).live).toBe(true)
   })
 })

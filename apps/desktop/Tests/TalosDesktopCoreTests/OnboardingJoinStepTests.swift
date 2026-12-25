@@ -31,6 +31,8 @@ struct OnboardingJoinStepTests {
     #expect(f.step == .thisMac)
     f.apply(.macPaired)
     #expect(f.step == .phone && f.phoneLinkAvailable)
+    #expect(!f.offersJoinChoice)  // a server is joined: the phone step is two cards
+    #expect(atPhone().offersJoinChoice)
   }
 
   @Test func aRestartThatFailsOffersStartAgainLikeAnyStart() {

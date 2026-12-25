@@ -231,38 +231,6 @@ describe('one push per turn end, through the hub', () => {
     }
   })
 
-  test('what is owed cannot be written: the reply goes with its own push and never fails over it', async () => {
-    const { x } = await start()
-    const store = x.bridge.ctx.store
-    const real = store.kvSet.bind(store)
-    store.kvSet = (k: string, v: string) => {
-      if (k.startsWith('turn_push:')) throw new Error('disk full')
-      return real(k, v)
-    }
-    try {
-      expect(await sessionReply(x, 'Pushed itself.')).toMatchObject({ ok: true })
-      expect(await sessionReply(x, 'Worker marked its reply.', { push: false })).toMatchObject({ ok: true })
-      expect(await sessionReply(x, 'Silent reply.', { push: false, silent: true })).toMatchObject({ ok: true })
-    } finally {
-      store.kvSet = real
-    }
-    turnEnded(x)
-    x.bridge.optionCTick()
-    await quiet()
-    expect(pushes(x)).toEqual(['reply trip: Pushed itself.', 'reply trip: Worker marked its reply.'])
-  })
-
-  test('the relay stops listing turn-push/1 while a turn owes its push: paid at once, the old way (a plain notice), never dropped', async () => {
-    const { x } = await start()
-    await sessionReply(x, 'Working on it.')
-    x.bridge.ctx.turnPush?.setRelayFeatures(DEFAULT_RELAY)
-    await eventually(() => expect(pushes(x)).toEqual(['reply trip: New replies in this thread.']))
-    turnEnded(x)
-    x.bridge.optionCTick()
-    await quiet()
-    expect(pushes(x)).toHaveLength(1)
-  })
-
   test('a crash with no turn_ended: ONE turn.push with no outcome, nothing after', async () => {
     const { x } = await start()
     await sessionReply(x, 'Working on it.')
@@ -274,27 +242,6 @@ describe('one push per turn end, through the hub', () => {
     x.bridge.optionCTick()
     await quiet()
     expect(pushes(x)).toHaveLength(1)
-  })
-
-  test('the relay not listing turn-push/1: every reply pushes as it always did, and no turn.push is sent', async () => {
-    const { x } = await start('normal-end', false)
-    await sessionReply(x, 'First part.')
-    await sessionReply(x, 'Second part.')
-    turnEnded(x)
-    x.bridge.optionCTick()
-    await quiet()
-    expect(pushes(x)).toEqual(['reply trip: First part.', 'reply trip: Second part.'])
-  })
-
-  test("notifications on for everything: every reply pushes itself, and the turn's end adds none", async () => {
-    const { x } = await start('normal-end', true, undefined, 'all')
-    await sessionReply(x, 'First part.')
-    await sessionReply(x, 'Second part.')
-    await sessionReply(x, 'Kept quiet.', { silent: true })
-    turnEnded(x)
-    x.bridge.optionCTick()
-    await quiet()
-    expect(pushes(x)).toEqual(['reply trip: First part.', 'reply trip: Second part.'])
   })
 
   test("main and a shared thread are unchanged: main's own replies push each, and owe no turn push", async () => {

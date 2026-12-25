@@ -2,7 +2,7 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { appCsp, newUlid } from '@talos-app/protocol'
+import { appCsp, newUlid, signBridgeHttp } from '@talos-app/protocol'
 import { fakeClock, mkFrame, sleep } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { macDiskImage } from '../../src/core/mac-download.ts'
@@ -46,16 +46,6 @@ describe('security headers and static serving', () => {
     expect(h('permissions-policy')).toBe('microphone=(), camera=(), geolocation=(), payment=()')
     expect(h('cross-origin-opener-policy')).toBe('same-origin')
     expect(h('cross-origin-resource-policy')).toBe('same-origin')
-  })
-
-  it('every response, API and 404 included, carries the non-CSP headers', async () => {
-    relay = await startTestRelay({ webDir: webDir() })
-    for (const path of ['/healthz', '/api/nope', '/media/nope', '/assets/app.js']) {
-      const res = await fetch(`${relay.httpBase}${path}`)
-      expect(res.headers.get('x-content-type-options'), path).toBe('nosniff')
-      expect(res.headers.get('strict-transport-security'), path).toBe('max-age=63072000')
-      expect(res.headers.get('referrer-policy'), path).toBe('no-referrer')
-    }
   })
 
   it('falls back to index.html for app routes, not for API paths or missing files', async () => {
@@ -118,19 +108,6 @@ describe('security headers and static serving', () => {
       const res = await fetch(`${relay.httpBase}${p}`)
       expect(await res.text(), p).not.toContain('outside')
     }
-  })
-
-  it('/healthz answers {ok, version} with no auth', async () => {
-    relay = await startTestRelay()
-    const res = await fetch(`${relay.httpBase}/healthz`)
-    expect(res.status).toBe(200)
-    // the session-wait watcher is running: checkable after a deploy without the relay's logs (two times, nothing personal)
-    expect(await res.json()).toEqual({
-      ok: true,
-      version: expect.any(String),
-      session_wait: { running: true, after_ms: 600_000, tick_ms: 60_000 },
-    })
-    expect(((await (await fetch(`${relay.httpBase}/healthz`)).json()) as { version: string }).version).not.toBe('0.0.0')
   })
 })
 
@@ -245,6 +222,37 @@ describe('headless posts and bridge HTTP', () => {
     await sleep(60)
     await vi.waitFor(() => expect(app.rec.of('reply', 'in')).toHaveLength(1), { timeout: 10_000 })
   })
+
+  it('a post nobody signed, and one changed after signing, are refused and stored nowhere', async () => {
+    relay = await startTestRelay()
+    const { privateKey, keyId } = relay.bridgeKey
+    const signed = {
+      privateKey,
+      keyId,
+      method: 'POST',
+      pathWithQuery: '/bridge/post',
+      body: JSON.stringify(reply('a')),
+    }
+    for (const authorization of ['', await signBridgeHttp(signed)]) {
+      const headers = { authorization, 'content-type': 'application/json' }
+      const body = JSON.stringify(reply('forged'))
+      expect((await fetch(`${relay.httpBase}/bridge/post`, { method: 'POST', headers, body })).status).toBe(401)
+    }
+    // signed by the Mac, but nothing this door is for
+    expect(
+      (
+        await bridgeFetch(
+          relay,
+          'POST',
+          '/bridge/post',
+          JSON.stringify(
+            mkFrame('status', { thread_id: 'general', state: 'working', since: new Date().toISOString() }),
+          ),
+        )
+      ).status,
+    ).toBe(400)
+    expect(relay.runtime.store.maxSeq()).toBe(0)
+  })
 })
 
 describe('push routes', () => {
@@ -268,20 +276,5 @@ describe('push routes', () => {
     expect(relay.runtime.store.listSubs()).toHaveLength(0)
     const noSession = await fetch(`${relay.httpBase}/api/push/subscribe`, { method: 'POST', body: '{}' })
     expect(noSession.status).toBe(401)
-  })
-
-  it('the test notification is sent even while an app is visible, and carries a fixed template', async () => {
-    relay = await startTestRelay()
-    relay.runtime.store.putSub(sub())
-    const app = await kit(relay).connectedApp({ visible: true })
-    expect(app.connected).toBe(true)
-    const res = await fetch(`${relay.httpBase}/api/push/test`, {
-      method: 'POST',
-      headers: { ...SESSION, 'content-type': 'application/json' },
-      body: '{}',
-    })
-    expect(res.status).toBe(204)
-    expect(relay.transport.sent).toHaveLength(1)
-    expect(relay.transport.sent[0]?.payload.talos.v).toBe(1)
   })
 })

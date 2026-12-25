@@ -172,9 +172,9 @@ value is not (see below).
 
 `source` is a `[[wikilink]]`, a path, or a short plain origin ("Slack DM", "1:1, verbal") — write
 `unknown` rather than guessing. `@author` is who asserted it — `@me`, your agent's name, or a
-colleague slug; that field is the provenance record. Confidence maps from the claim types in your
-`CLAUDE.md`: a sourced FACT is `high`, someone's READ or a DECISION is `medium`, and anything you
-inferred is `low` — though if your config bans inferences from note bodies, an inference belongs in
+colleague slug; that field is the provenance record. Confidence follows the kind of
+claim: a sourced FACT is `high`, someone's READ or a DECISION is `medium`, and anything you
+inferred is `low` — though a guess usually belongs under
 `## Open questions`, not in the timeline at all.
 
 ⚠️ **One confidence value per entry.** `Confidence: medium (the date), high (the owner)` is not a

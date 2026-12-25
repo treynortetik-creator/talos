@@ -9,7 +9,7 @@
 // The cost, measured on a Mac (2026-11-13): one 600-byte insert per commit went from about 0.01 ms (the macOS default) to between
 // 0.3 ms (the average of 10,000 commits in a row) and 1.2 ms (the median of 300 timed one by one). So the bulk rebuilds commit in
 // batches: the search rebuild 500 rows per pass, the memory index 100 notes per commit. A few small loops still commit per row
-// (settling claims once per stopped thread, the undo-point prune, at most 20 search-file marks per tick, the card-row backfill).
+// (settling claims once per stopped thread, at most 20 search-file marks per tick, the card-row backfill).
 // The bridge's tests lower synchronous afterwards through their own seam (the seam module beside this file), which the product
 // never sets.
 import type { Database } from 'bun:sqlite'

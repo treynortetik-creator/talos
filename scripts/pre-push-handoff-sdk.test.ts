@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { t as scaled } from '../packages/testkit/src/time-factor.ts'
 import { gateTestEnv } from './gate-test-env'
+import { spawnAsync } from './run-async.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = join(here, '..')
@@ -103,63 +104,63 @@ function setup(o: { sdkMerge?: boolean } = {}) {
   const hook = { ...env, CHECK_EXTRA_RULES: list }
   /** push HEAD of `other` as a handoff through the installed hook */
   const handOff = () =>
-    spawnSync('git', ['push', '-q', 'origin', 'HEAD:refs/heads/handoff/hestia/h'], {
+    spawnAsync('git', ['push', '-q', 'origin', 'HEAD:refs/heads/handoff/hestia/h'], {
       cwd: other,
       env: hook,
       encoding: 'utf8',
     })
   /** the handoff branch at HEAD of `other`, pushed past the hook, landed with --from in the clone */
-  const land = (extra: Record<string, string> = {}) => {
+  const land = async (extra: Record<string, string> = {}) => {
     ok(other, 'push', '-q', '--no-verify', 'origin', 'HEAD:refs/heads/handoff/hestia/h')
-    return spawnSync('bash', ['scripts/gate.sh', '--push', '--from', 'origin/handoff/hestia/h'], {
+    return await spawnAsync('bash', ['scripts/gate.sh', '--push', '--from', 'origin/handoff/hestia/h'], {
       cwd: clone,
       env: { ...hook, ...extra },
       encoding: 'utf8',
     })
   }
   /** push HEAD of `other` as `ref` (and any `more` refspecs) through the hook, the gate replaced by a stub that prints its arguments */
-  const cloud = (ref = 'cloud/n', more: string[] = []) => {
+  const cloud = async (ref = 'cloud/n', more: string[] = []) => {
     writeFileSync(join(other, 'scripts/gate.sh'), '#!/bin/sh\necho "GATE-ARGS $*" >&2\nexit 0\n')
-    return spawnSync('git', ['push', '-q', 'origin', `HEAD:refs/heads/${ref}`, ...more], {
+    return await spawnAsync('git', ['push', '-q', 'origin', `HEAD:refs/heads/${ref}`, ...more], {
       cwd: other,
       env: hook,
       encoding: 'utf8',
     })
   }
-  return { T, other, clone, ok, commit, merged, handOff, land, cloud }
+  return { T, other, ok, commit, merged, handOff, land, cloud }
 }
 
-describe('a handoff built on sdk', () => {
-  it("is accepted with merge commits: sdk's own and a --no-ff merge of its own", () => {
+describe.concurrent('a handoff built on sdk', () => {
+  it("is accepted with merge commits: sdk's own and a --no-ff merge of its own", async () => {
     const r = setup()
     r.commit(r.other, { 'apps/web/src/h1.ts': 'h\n' })
     r.merged(r.other, 'h-side', 'apps/web/src/h2.ts')
-    const p = r.handOff()
+    const p = await r.handOff()
     expect(p.status, p.stderr).toBe(0)
     expect(p.stderr).toContain('an sdk handoff')
     expect(p.stderr).toContain('the personal-data check passed')
   })
 
-  it('is still refused when it touches a gate input', () => {
+  it('is still refused when it touches a gate input', async () => {
     const r = setup()
     r.commit(r.other, { '.githooks/post-commit': '#!/bin/sh\necho hi\n' })
     r.merged(r.other, 'h-side', 'apps/web/src/h2.ts')
-    const p = r.handOff()
+    const p = await r.handOff()
     expect(p.status, p.stderr).not.toBe(0)
     expect(p.stderr).toContain('a handoff may not change the push path (.githooks/post-commit, a gate input')
   })
 
-  it('is still refused for personal data', () => {
+  it('is still refused for personal data', async () => {
     const r = setup()
     r.commit(r.other, { 'docs/n.md': `mail ${['jo.smith', '@', 'gmail.com'].join('')}\n` })
-    const p = r.handOff()
+    const p = await r.handOff()
     expect(p.status, p.stderr).not.toBe(0)
     expect(p.stderr).toContain('the personal-data check failed')
   })
 })
 
-describe('gate-push --from and an sdk handoff', () => {
-  it('refuses when the remote sdk cannot be read, instead of taking the handoff for a main one', () => {
+describe.concurrent('gate-push --from and an sdk handoff', () => {
+  it('refuses when the remote sdk cannot be read, instead of taking the handoff for a main one', async () => {
     const r = setup()
     r.commit(r.other, { 'apps/web/src/h1.ts': 'h\n' })
     // a git that fails the fetch of sdk and is the real one otherwise
@@ -168,29 +169,29 @@ describe('gate-push --from and an sdk handoff', () => {
     mkdirSync(bin)
     writeFileSync(join(bin, 'git'), `#!/bin/sh\ncase "$*" in *refs/heads/sdk:*) exit 1 ;; esac\nexec '${real}' "$@"\n`)
     chmodSync(join(bin, 'git'), 0o755)
-    const p = r.land({ PATH: `${bin}:${process.env.PATH}` })
+    const p = await r.land({ PATH: `${bin}:${process.env.PATH}` })
     expect(p.status, p.stderr).not.toBe(0)
     expect(p.stderr).toContain('cannot read origin/sdk to tell an sdk handoff from a main one')
   })
 })
 
-describe('a plain cloud/* branch', () => {
-  it('built on sdk still fails closed on personal data in its own commits', () => {
+describe.concurrent('a plain cloud/* branch', () => {
+  it('built on sdk still fails closed on personal data in its own commits', async () => {
     const r = setup()
     r.commit(r.other, { 'docs/n.md': `mail ${['jo.smith', '@', 'gmail.com'].join('')}\n` })
-    const p = r.cloud()
+    const p = await r.cloud()
     expect(p.status, p.stderr).not.toBe(0)
     expect(p.stderr).toContain('a cloud branch built on sdk') // the new path was taken, then the scan refused
     expect(p.stderr).toContain('the personal-data check failed')
     expect(p.stderr).not.toContain('GATE-ARGS')
   })
 
-  it('built on sdk, when its sdk ref is stale, falls back to main (the remote is asked, not the local ref)', () => {
+  it('built on sdk, when its sdk ref is stale, falls back to main (the remote is asked, not the local ref)', async () => {
     const r = setup()
     r.commit(r.other, { 'apps/web/src/c1.ts': 'c\n' })
     const main = r.ok(r.other, 'rev-parse', 'origin/main')
     r.ok(r.other, 'update-ref', 'refs/remotes/origin/sdk', r.ok(r.other, 'rev-parse', 'origin/sdk^1')) // an older sdk than the remote's
-    const p = r.cloud()
+    const p = await r.cloud()
     expect(p.status, p.stderr).toBe(0)
     expect(p.stderr).not.toContain('a cloud branch built on sdk')
     expect(p.stderr).toContain(`GATE-ARGS --base ${main} --fast`)

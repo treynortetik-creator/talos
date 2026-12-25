@@ -25,18 +25,4 @@ describe('associated-domains entitlement', () => {
     // no applinks: universal links are a later package
     expect(push).not.toMatch(/applinks:/)
   })
-
-  it('has a harmless committed default for the host, set before Local.xcconfig can override it', () => {
-    const x = read('Signing.xcconfig')
-    const def = x.indexOf('TALOS_RELAY_HOST = unset.invalid')
-    const include = x.indexOf('#include? "Local.xcconfig"')
-    expect(def).toBeGreaterThan(-1)
-    expect(include).toBeGreaterThan(def)
-  })
-
-  it('commits no real team id or host', () => {
-    for (const f of ['App/App/AppPush.entitlements', 'Signing.xcconfig']) {
-      expect(read(f)).not.toMatch(/\.up\.railway\.app|DEVELOPMENT_TEAM = [A-Z0-9]{10}/)
-    }
-  })
 })

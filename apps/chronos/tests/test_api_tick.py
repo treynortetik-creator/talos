@@ -161,7 +161,6 @@ class LaunchStall(unittest.TestCase):
         self.assertTrue(self.e.wait_for(lambda: os.path.exists(self.e.cfg["runs_file"])))
         row = [json.loads(l) for l in open(self.e.cfg["runs_file"])][-1]
         self.assertEqual((row["job"], row["run_id"], row["status"], row["ok"]), ("alpha", b["run_id"], "launch_stalled", False))
-        self.assertEqual(self.leftover_sleepers(), [])
 
     @unittest.skipIf(os.geteuid() == 0, "root ignores the read-only folder")
     def test_a_failed_stall_write_is_logged_and_never_passes_as_a_pause(self):
@@ -197,21 +196,21 @@ class LaunchStall(unittest.TestCase):
         try:
             tick("T09:15")
             self.assertTrue(self.e.wait_for(lambda: held() == 1, 30), "no NEEDS-YOU line")
-            time.sleep(2)                                       # what is left of the run after its line
+            self.e.idle()                                       # what is left of the run after its line
             self.assertEqual(starts(), 1)
             assert_one_needs_you_line(self, open(chronos_log).read(), cp)
             self.assertFalse(os.path.exists(cp + ".owner.json"), "an owner file with a finished pid gets the claim swept as dead")
             assert_held_for_an_hour(self, cp)
             for at in ("T09:20", "T10:05"):
                 tick(at)
-            time.sleep(1.5)
+            self.e.idle()
             self.assertEqual(starts(), 1, "the stalled job was started again inside the hour")
             self.assertFalse(C.sweep_stale_claim(self.e.cfg, cp))
 
             the_hour_has_passed(cp)                             # writes still fail: one retry, held again, one more line
             tick("T10:20")
             self.assertTrue(self.e.wait_for(lambda: held() == 2, 30), "the retry after the hour did not run and hold again")
-            time.sleep(2)
+            self.e.idle()
             self.assertEqual(starts(), 2)
             assert_held_for_an_hour(self, cp)
 
@@ -243,7 +242,7 @@ class LaunchStall(unittest.TestCase):
         os.remove(self.e.cfg["blocked_file"])                                    # what a successful Retry does
         n = open(self.e.fake_log).read().count("TASK-BODY-alpha")
         self.e.run(["/bin/bash", TICK], CHRONOS_NOW=D + "T09:25", FAKE_MODE="hang")
-        time.sleep(1.5)
+        self.e.idle()
         self.assertEqual(open(self.e.fake_log).read().count("TASK-BODY-alpha"), n, "the stalled day ran again after Retry")
 
     def test_stall_run_writes_the_block_before_it_releases_the_claim(self):
@@ -261,15 +260,12 @@ class LaunchStall(unittest.TestCase):
         self.assertFalse(os.path.isdir(cp))
         self.assertIsNotNone(blocked(self.e))
 
-    def leftover_sleepers(self):
-        return []                                           # the hung child is `sleep 120` with a unique parent: Env.cleanup waits for any process holding the temp dir
-
     def test_the_next_tick_spawns_no_claude_job_but_runs_a_command_job(self):
         self.stall()
         n = open(self.e.fake_log).read().count("ARGS:")
         self.e.run(["/bin/bash", TICK], CHRONOS_NOW=D + "T09:35")
         self.assertTrue(self.e.wait_for(lambda: os.path.exists(self.p("ran-cmd-" + D))), "the command job did not run")
-        time.sleep(1.5)
+        self.e.idle()
         self.assertEqual(open(self.e.fake_log).read().count("ARGS:"), n, "a Claude job was spawned while headless was blocked")
         self.assertFalse([x for x in os.listdir(self.st) if x.startswith(("claim-beta", "ran-beta", "failed-beta"))])
 
@@ -286,7 +282,7 @@ class LaunchStall(unittest.TestCase):
         n = open(self.e.fake_log).read().count("ARGS:")
         for t in ("T09:20", "T09:25"):
             self.e.run(["/bin/bash", TICK], CHRONOS_NOW=D + t, FAKE_MODE="hang")
-        time.sleep(1.5)
+        self.e.idle()
         self.assertFalse(os.path.isdir(self.p("claim-alpha-" + D)))
         self.assertTrue(os.path.exists(self.p("stalled-alpha-" + D)))
         self.assertEqual([l for l in open(self.e.fake_log).read().splitlines() if l.startswith("ARGS:") and "TASK-BODY-alpha" in l][1:], [])
@@ -336,7 +332,7 @@ class SessionWaitNotify(unittest.TestCase):
         os.makedirs(self.e.cfg["home_dir"], exist_ok=True)
         open(self.e.cfg["beat_file"], "w").write(prev + "\n")
         r = self.e.run(["/bin/bash", TICK], CHRONOS_NOW=D + "T" + t, TZ=NY, **kw)
-        time.sleep(0.8)
+        self.e.idle()
         return r
 
     def lines(self):

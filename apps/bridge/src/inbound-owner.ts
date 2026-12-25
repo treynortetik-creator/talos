@@ -66,7 +66,9 @@ export const ownerFrames = {
     // true when the refusal is settled (sent, or an ephemeral read forgotten); false when it was held back for the relay's replay
     const refuse = (code: ErrorCodeT, message: string): boolean => {
       if (!EPHEMERAL_READ.has(it.frame.type)) return this.tryReject(it, code, message)
-      ctx.transport.sendEphemeral(errorFrame(ctx.clock.now(), code, message, it.frame.id))
+      // nobody asked a warm for an answer, and an error the relay cannot route back would become a line in a thread
+      if (it.frame.type !== 'thread.warm')
+        ctx.transport.sendEphemeral(errorFrame(ctx.clock.now(), code, message, it.frame.id))
       this.inflight.delete(it.frame.id)
       return true
     }

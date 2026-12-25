@@ -15,22 +15,15 @@ final class BridgeGuardTests: XCTestCase {
         XCTAssertTrue(allows())
         XCTAssertTrue(allows(page: "https://relay.example.test/"))
         XCTAssertTrue(allows(page: "https://relay.example.test/t/abc?x=1#y"))
-    }
-
-    func testExplicitDefaultPortEqualsImplicit() {
+        // an explicit default port and another letter case are the same origin
         XCTAssertTrue(allows(origin: Origin(scheme: "https", host: "relay.example.test", port: 443)))
         XCTAssertTrue(allows(page: "https://relay.example.test:443/x"))
-    }
-
-    func testHostCaseInsensitive() {
         XCTAssertTrue(allows(origin: Origin(scheme: "HTTPS", host: "Relay.Example.Test", port: nil)))
     }
 
-    func testDropsSubframes() {
+    func testDropsSubframesAndOtherOrigins() {
         XCTAssertFalse(allows(main: false))
-    }
-
-    func testDropsOtherOrigins() {
+        XCTAssertFalse(allows(origin: Origin(scheme: "https", host: "relay.example.test.", port: nil)))
         XCTAssertFalse(allows(origin: Origin(scheme: "https", host: "evil.test", port: nil)))
         XCTAssertFalse(allows(origin: Origin(scheme: "http", host: "relay.example.test", port: nil)))
         XCTAssertFalse(allows(origin: Origin(scheme: "https", host: "relay.example.test", port: 8443)))
@@ -58,12 +51,6 @@ final class BridgeGuardTests: XCTestCase {
         XCTAssertTrue(allows(page: "https://relay.example.test/settings/media"))
     }
 
-    func testCapacitorSchemeRelayDenied() {
-        // A build with no relay configured has the capacitor://localhost origin: still a valid, closed origin.
-        let g = BridgeGuard(relayURL: URL(string: "capacitor://localhost")!)!
-        XCTAssertFalse(g.allowsPluginCall(isMainFrame: true, frameOrigin: relay, pageURL: URL(string: "https://relay.example.test/"), trust: .pass))
-    }
-
     func testSafariRouting() {
         let media = URL(string: "https://relay.example.test/media/abc/page")!
         let app = URL(string: "https://relay.example.test/threads")!
@@ -78,6 +65,14 @@ final class BridgeGuardTests: XCTestCase {
         XCTAssertFalse(guardian.shouldOpenInSafari(url: URL(string: "javascript:alert(1)")!, isNewWindow: true, isMainFrameTarget: false))
     }
 
+    func testLookalikesAndOtherHostsLeaveTheShell() {
+        for s in ["https://relay.example.test.evil.test/login", "https://relay.example.test\u{40}evil.test/login", "https://relay.example.test:8443/",
+                  "http://relay.example.test/", "https://relay.example.test./media/abc/page", "https://example.org/",
+                  "https://RELAY.example.test/MEDIA/abc/page"] {
+            XCTAssertTrue(guardian.shouldOpenInSafari(url: URL(string: s)!, isNewWindow: false, isMainFrameTarget: true), s)
+        }
+    }
+
     func testUserinfoOnRelayIsNotRelay() {
         XCTAssertFalse(guardian.isRelayURL(URL(string: "https://user\u{40}relay.example.test/")!))
         XCTAssertFalse(guardian.isRelayURL(URL(string: "https://relay.example.test\u{40}evil.test/")!))
@@ -89,10 +84,6 @@ final class BridgeGuardTests: XCTestCase {
         XCTAssertTrue(guardian.isRelayMedia(URL(string: "https://relay.example.test/media/x/page")!))
         XCTAssertFalse(guardian.isRelayMedia(URL(string: "https://evil.test/media/x")!))
         XCTAssertFalse(guardian.isRelayMedia(URL(string: "https://relay.example.test/threads")!))
-    }
-
-    func testRelayInitRejectsHostless() {
-        XCTAssertNil(BridgeGuard(relayURL: URL(string: "file:///tmp/x")!))
     }
 
     // MARK: shareMedia (the "Share" action on an attachment)

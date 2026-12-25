@@ -35,7 +35,7 @@ const entry = (over: Record<string, unknown> = {}) => ({
   previous_ids: [],
   tmux: 't-trip',
   pane_pid: 0,
-  cwd: '/home/alex/trip',
+  cwd: '/nohome/alex/trip',
   model: 'inherit',
   started_at: null,
   last_turn_at: null,

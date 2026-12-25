@@ -114,56 +114,23 @@ export function ThreadSessionsSection({ readOnly }: SettingsSectionProps) {
   )
 }
 
-type LimitKey = 'max_live' | 'five_hour' | 'weekly' | 'park_all'
-const LIMITS: Array<{ key: LimitKey; label: string; hint: string; min: number; max: number }> = [
-  {
-    key: 'max_live',
-    label: 'Agents running at once',
-    hint: 'From 1 to 6. More use more of your plan.',
-    min: 1,
-    max: 6,
-  },
-  {
-    key: 'five_hour',
-    label: 'Stop starting new agents at (5-hour usage, %)',
-    hint: 'From 1 to 100.',
-    min: 1,
-    max: 100,
-  },
-  { key: 'weekly', label: 'Stop starting new agents at (weekly usage, %)', hint: 'From 1 to 100.', min: 1, max: 100 },
-  {
-    key: 'park_all',
-    label: 'Park every agent at (usage, %)',
-    hint: 'From 1 to 100. Each parks after its current turn.',
-    min: 1,
-    max: 100,
-  },
-]
-
-const limitValue = (c: ReturnType<typeof dedicatedSettings>, k: LimitKey): number =>
-  k === 'max_live' ? c.max_live : c.governor[k]
-const patchFor = (k: LimitKey, n: number) =>
-  k === 'max_live' ? { dedicated: { max_live: n } } : { dedicated: { governor: { [k]: n } } }
+const MAX_LIVE_LABEL = 'Agents running at once'
 
 /**
- * The worker cap and the usage limits (`dedicated.max_live`, `dedicated.governor`). Each saves at once. The value is checked
- * here with the same schema and rule the Mac uses (DedicatedConfigStrict, dedicatedPatchIssue) before anything is sent, and
- * whatever the Mac still refuses shows in its own words with the box back on the saved number.
+ * The worker cap (`dedicated.max_live`). It saves at once. The value is checked here with the same schema and rule the Mac uses
+ * (DedicatedConfigStrict, dedicatedPatchIssue) before anything is sent, and whatever the Mac still refuses shows in its own
+ * words with the box back on the saved number.
  */
 function Limits({ readOnly }: { readOnly: boolean }) {
   const client = useTalosClient()
   const config = useTalos((s) => s.config)
-  const [typed, setTyped] = useState<Partial<Record<LimitKey, string>>>({})
-  // each error under the box or switch it is about, not below them all
-  const [err, setErrAt] = useState<{ at: LimitKey | 'off'; said: Said } | null>(null)
-  const idBase = useId()
-  const offId = useId()
+  const [typed, setTyped] = useState<string>()
+  const [err, setErr] = useState<Said | null>(null)
+  const id = useId()
   if (!config) return null
   const cur = dedicatedSettings(config)
-  const clear = (k: LimitKey) => setTyped(({ [k]: _x, ...rest }) => rest)
 
-  const send = async (patch: Record<string, unknown>, at: LimitKey | 'off') => {
-    const setErr = (said: Said | null) => setErrAt(said === null ? null : { at, said })
+  const send = async (patch: Record<string, unknown>) => {
     setErr(null)
     const after = applyMergePatch(config, patch) as AgentConfigT
     const shape = DedicatedConfigStrict.safeParse(after.dedicated)
@@ -176,71 +143,38 @@ function Limits({ readOnly }: { readOnly: boolean }) {
       setErr(patchFailure(e))
     }
   }
-  const commit = async (l: (typeof LIMITS)[number]) => {
-    const raw = typed[l.key]
-    if (raw === undefined) return
-    const n = Number(raw)
-    if (
-      raw.trim() === '' ||
-      !Number.isFinite(n) ||
-      n < l.min ||
-      n > l.max ||
-      (l.key === 'max_live' && !Number.isInteger(n))
-    ) {
-      setErrAt({
-        at: l.key,
-        said: `${l.label}: use ${l.key === 'max_live' ? 'a whole number' : 'a number'} from ${l.min} to ${l.max}.`,
-      })
-      return clear(l.key)
+  const commit = async () => {
+    if (typed === undefined) return
+    const n = Number(typed)
+    if (typed.trim() === '' || !Number.isInteger(n) || n < 1 || n > 6) {
+      setErr(`${MAX_LIVE_LABEL}: use a whole number from 1 to 6.`)
+      return setTyped(undefined)
     }
-    if (n === limitValue(cur, l.key)) return clear(l.key)
-    await send(patchFor(l.key, n), l.key)
-    clear(l.key)
+    if (n !== cur.max_live) await send({ dedicated: { max_live: n } })
+    setTyped(undefined)
   }
   return (
     <div className="flex flex-col gap-2" data-testid="session-limits">
-      <h3 className="m-0 text-base font-medium">Thread agent limits</h3>
-      {LIMITS.map((l) => {
-        const id = `${idBase}-${l.key}`
-        return (
-          <div key={l.key} className="flex flex-col gap-1 text-sm">
-            <label htmlFor={id}>{l.label}</label>
-            <Input
-              id={id}
-              type="number"
-              inputMode="numeric"
-              min={l.min}
-              max={l.max}
-              disabled={readOnly || (l.key !== 'max_live' && cur.governor.off)}
-              value={typed[l.key] ?? String(limitValue(cur, l.key))}
-              onChange={(e) => setTyped((t) => ({ ...t, [l.key]: e.target.value }))}
-              onBlur={() => void commit(l)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') void commit(l)
-              }}
-            />
-            <span className="text-xs text-text-2">{l.hint}</span>
-            {err?.at === l.key && <LimitsError said={err.said} />}
-          </div>
-        )
-      })}
-      <div className="flex min-h-11 items-center justify-between gap-3">
-        <label htmlFor={offId} className="text-sm">
-          Ignore my usage limits
-          <span className="block text-xs text-text-2">Agents then start and run whatever the usage says.</span>
-        </label>
-        <Switch
-          id={offId}
-          checked={cur.governor.off}
+      <h3 className="m-0 text-base font-medium">Thread agent limit</h3>
+      <div className="flex flex-col gap-1 text-sm">
+        <label htmlFor={id}>{MAX_LIVE_LABEL}</label>
+        <Input
+          id={id}
+          type="number"
+          inputMode="numeric"
+          min={1}
+          max={6}
           disabled={readOnly}
-          onCheckedChange={(v) => void send({ dedicated: { governor: { off: v } } }, 'off')}
+          value={typed ?? String(cur.max_live)}
+          onChange={(e) => setTyped(e.target.value)}
+          onBlur={() => void commit()}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') void commit()
+          }}
         />
+        <span className="text-xs text-text-2">From 1 to 6. More use more of your plan.</span>
+        {err && <FailureNote said={err} className="m-0 text-sm text-danger" data-testid="limits-error" />}
       </div>
-      {err?.at === 'off' && <LimitsError said={err.said} />}
     </div>
   )
 }
-
-const LimitsError = ({ said }: { said: Said }) => (
-  <FailureNote said={said} className="m-0 text-sm text-danger" data-testid="limits-error" />
-)

@@ -5,7 +5,7 @@ Talos pre-tool guard — a tripwire on the obvious dangerous shell moves. Not a 
 WHY THIS EXISTS
 ---------------
 The settings template denies the agent's Read tool on `.env`. That rule does nothing about
-`cat .env` through Bash, and the kit says so honestly (CLAUDE.md section 9). This hook is the
+`cat .env` through Bash, and the kit says so honestly. This hook is the
 other half: it runs before every Bash command and refuses the handful of moves that are never
 right for an agent working on behalf of someone who is not an engineer:
 

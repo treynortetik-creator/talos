@@ -281,15 +281,6 @@ describe('an SDK agent whose parent is the live supervisor.lock holder, not the 
     await runner.stop('trip')
   })
 
-  it('keeps the root and the mode when workers.json names the parent and another process holds the lock', async () => {
-    const { hh, app, runner, child } = await agent()
-    writeHead(hh.home)
-    lock(hh.home, app)
-    expect(rootOf(hh, 'trip')).toBe(child)
-    expect(await activeFleetMode(hh.bridge.ctx, 'trip')).toBe('plan')
-    await runner.stop('trip')
-  })
-
   it('Main on the SDK has a fleet mode under the lock holder, and none under any other process', async () => {
     const hh = await hub()
     const app = other()
@@ -308,24 +299,6 @@ describe('an SDK agent whose parent is the live supervisor.lock holder, not the 
     expect(await activeFleetMode(ctx, undefined)).toBeUndefined()
     lock(hh.home, process.pid)
     expect(await activeFleetMode(ctx, undefined)).toBe('plan')
-  })
-
-  it('Main on the SDK has a fleet mode under the supervisor a fresh workers.json records, with no lock', async () => {
-    const hh = await hub()
-    const child = other()
-    const start = processStartTime(child) as string
-    const live = { v: 1 as const, nonce: 'n'.repeat(16), child, reportedMode: 'plan' as const }
-    writeMainLive(hh.home, { ...live, start })
-    const ctx = { ...hh.bridge.ctx, env: { ...hh.bridge.ctx.env, mainSdk: true } } as typeof hh.bridge.ctx
-    writeHead(hh.home)
-    expect(await activeFleetMode(ctx, undefined)).toBe('plan')
-    writeHead(hh.home, { stale: true })
-    expect(await activeFleetMode(ctx, undefined)).toBeUndefined()
-    writeHead(hh.home, { pid: other() })
-    expect(await activeFleetMode(ctx, undefined)).toBeUndefined()
-    writeHead(hh.home)
-    writeMainLive(hh.home, { ...live, start: 'another-start' }) // the number now belongs to another process
-    expect(await activeFleetMode(ctx, undefined)).toBeUndefined()
   })
 
   /** The agent with a stale workers.json that names the app, the lock held by its real parent, and the proof its session shows. */

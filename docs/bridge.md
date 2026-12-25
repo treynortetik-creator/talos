@@ -160,7 +160,7 @@ drive's own cache, which is what `fullfsync` turns on; other platforms ignore th
 (2026-11-13): one 600-byte insert per commit went from about 0.01 ms (the macOS default) to between 0.3 ms (the average of
 10,000 commits in a row) and 1.2 ms (the median of 300 timed one by one). So the bulk rebuilds commit in batches: the search
 rebuild 500 rows per pass, the memory index 100 notes per commit (a 10,000-note build about 1 s, against about 4.8 s one note
-per commit). A few small loops still commit per row: settling claims once per stopped thread, the undo-point prune, at most 20
+per commit). A few small loops still commit per row: settling claims once per stopped thread, at most 20
 search-file marks per tick, and the card-row backfill at start. The bridge's own
 tests lower `synchronous` to NORMAL for both files (`src/sqlite-test-seam.ts`, set only by `test/preload.ts`, after the
 product value): on a Linux builder whose home is on btrfs (2 cores) the per-commit syncs dominated, with one 8000-row search
@@ -190,34 +190,6 @@ second time. Owner controls do not repeat: the reset time (`history_reset_at`) i
 `session.control` or `thread.session.control` the owner signed before it (plus 2 minutes of phone clock) is refused with
 `control_stale` and run by nothing; the note says so. A file that is busy, locked, fails with an
 I/O error or cannot be opened is left alone and the bridge stops, including when the search drop finds it busy. Headless and thread-session processes never move it.
-
-### Undo to here
-
-Undo is switched off (`UNDO` in `packages/protocol/src/undo.ts`, one switch for the bridge and the app). While it is off the app
-does not offer it, no point is taken or pruned, and a request or an approved card is refused with one line. Points already saved
-stay on disk. Once it is on again, only points taken after that moment count. The rest of this section is how it works when on.
-
-Before an owner message's turn the bridge saves an undo point of the folder the turn runs in (`apps/bridge/src/undo`). In a
-git repo it is a commit under `refs/talos/undo/<thread>/<turn>`, built from a temporary index; anywhere else it is a copy.
-"Undo to here" on the message sends a signed `undo.request`; the bridge answers with an undo card listing what comes back and
-which new files may go, and restores only once you approve it. Its state (`ready`, `not_saved`, `too_large`) reaches the app
-on the message's `delivered` receipt and its history rows, only through a relay that says `undo/1`.
-
-Known gaps, by design:
-- The refs are ordinary refs: `git push --mirror` (or a fetch of `refs/*`) carries them, and `git log --all` lists them.
-- A question asked on a voice call gets no point.
-- Ignored files (`.env`) are never restored. Any change to an ignored file during the turn, or more ignored files than a
-  point keeps, means no new file is offered for deletion.
-- New files are offered for deletion only on apfs, btrfs and ext4 (`apps/bridge/src/undo/fs-type.ts`; ext4 probed on
-  WSL2 ext4); on any other file system (WSL's `/mnt/c` is 9p, which keeps no birth times), or one Talos can't name,
-  every new file is left in place and the card says why. The birth-time probe still runs on each. Another file system
-  joins only after a probe run: `bun apps/bridge/scripts/undo-fs-probe.ts <folder>` prints what the bridge reads there.
-- A copy point (a folder outside git) must hold exactly the folder's names; one that lost a name (`A.txt` and `a.txt`
-  on a case-insensitive disk) is not saved.
-- A Git repository inside a Git folder (a clone or a submodule, one the folder ignores included) is never undone: a point keeps
-  its commit id at most. The card, its result, the thread's line and the answer when nothing comes back all name it, and the
-  files the point could not save, and never say those match.
-- The chat is not rewound: the thread gets one line saying the files were put back.
 
 ### `agent-request.json`
 
@@ -349,6 +321,24 @@ the bridge is not connected and somebody at the Mac acts on the request file (fo
   stopped on the Mac (`owner_stopped`).
 - The phone hears one outcome, in the relay's fixed words (`HELPER_RESTART_TEXT`), and says the agent is back when its bridge connects.
 
+### `auto-update/phone-request.json` and `auto-update/phone-status.json`
+
+"Update Mac" on the phone's About page, and its Cancel (#1672). The phone sends a signed `agent.recover` with the action `update_mac` or
+`cancel_mac_update` and `update_version`, the one version it showed. The bridge writes `phone-request.json`
+(`{"v":1,"control_id","action","ts","proof"}`, `src/mac-update.ts`) into the updater's folder, which sessions cannot write to, and
+decides nothing. The Mac app (`AutoUpdaterPhone.swift`) checks the owner's signature itself with the restart's own check, and reads
+the version out of the signed bytes, never out of the file. It acts only when that version is ready there now and has never been put
+back by the health check. Then it is Update now, except that running work is waited for (at most 2 hours) and never cut off,
+and an open setup window on the Mac holds it. The health check and the way back are the same as for every update. A tap signed before
+the app started, more than 5 minutes ago, or no later than the newest one that verified (a Cancel too; its time is kept in
+`phone-request-mark.json`) is not taken, so an Update held back on its way cannot undo a later Cancel. Cancel holds
+the update for 30 minutes; after that it goes in by itself as before.
+
+`phone-status.json` is the app's answer: `installed`, `state`, `version` and what became of the newest request (`asked`). It is written
+at every change and at least every 30 seconds. The bridge copies the first three into the health beat (`mac_update`); a file older
+than 2 minutes (30 while an update runs) offers nothing. The first `agent.recover.result` says only "sent". For 15 seconds the bridge
+looks for the app's answer and sends a no as a second result. A request nobody took by then is deleted, so "nothing was changed" is true.
+
 ### `main-restart-check.json` (the Mac app's answer to "would Main come back?")
 
 Only the Mac app can tell whether a restarted Main would get past its startup warning by itself (it alone reads the launch
@@ -464,13 +454,18 @@ jobs are picked up without a restart.
 
 The bridge trims itself; there is nothing to schedule. At start and every 6 hours it deletes:
 
-- messages older than 90 days, and cards that are no longer pending and older than 30 days (pending cards are never cut);
+- messages older than the time the owner chose (config `chat_keep_days`; by default none, chats are kept for good), and cards that are no longer pending and older than 30 days (pending cards are never cut);
 - seen ids past the replay window (8 days plus a margin);
-- synthesized audio (`media/tts-*`) and the copies of files the agent sent (`media/up-*`) older than the history window
-  (90 days by default, `TALOS_APP_HISTORY_DAYS`), so an old attachment can still be asked back from the Mac. When `TALOS_APP_FFMPEG` is set, the uncompressed original is
+- synthesized audio (`media/tts-*`) and the copies of files the agent sent (`media/up-*`) older than the messages are kept. With
+  chats kept for good they stay too, whatever `media_keep_days` says, so an old attachment can still be asked back from the Mac. When `TALOS_APP_FFMPEG` is set, the uncompressed original is
   removed as soon as the `.m4a` exists.
 
-Attachments the Mac downloaded (`media/md_*`) are kept for good unless the owner chooses otherwise in Settings → Privacy & sharing → Message attachments
+Chats: the owner sets `chat_keep_days` (30, 90, 180 or 365 days in the app) in Settings → Privacy & sharing → Chats and attachments; the agent can't.
+Nothing is deleted in the hour after a change, and the owner is told how many messages will go. A `TALOS_APP_HISTORY_DAYS` in `bridge.env` is
+taken into the setting once per value (`0` = for good); after that the setting decides. Claude Code's own records are apart from this: every
+session Talos starts is given `cleanupPeriodDays` 36500 (Main unless the owner's own Claude Code settings name a number, or it runs with his own `--settings`).
+
+Attachments the Mac downloaded (`media/md_*`) are kept for good unless the owner chooses otherwise in Settings → Privacy & sharing → Chats and attachments
 (config `media_keep_days`: 30, 90, 180 or 365 days; the agent can never set it). With a time set, a downloaded file older
 than that is removed, except one still in use: named by an unsent row, an open card, an attachment retry, a thread route
 not yet read or an app page. Nothing is removed in the hour after the setting changes, and the owner is told in the default
@@ -588,18 +583,19 @@ Relay frames are processed strictly one at a time, in arrival order. `ack` stage
 `consumed`, in order, and the bridge dedupes on id at the moment it notifies.
 
 A bridge that has begun to stop (`Bridge.stop()` sets `ctx.closing` before its first await) takes up and hands over nothing
-more: a frame that arrives is neither acked nor marked, every undo-point hold that waits ends at once without a row, and the
-agent's channel, a thread's route row and a restore wait that ends all refuse (`BridgeStopping`, `src/stopping.ts`). A hand-over
+more: a frame that arrives is neither acked nor marked, and the
+agent's channel and a thread's route row refuse (`BridgeStopping`, `src/stopping.ts`). A hand-over
 that was already made finishes its books (seen, `consumed`) before the store closes, so the next bridge replays a held message
-once and never a delivered one. Without this, a stop that took longer than the 5 s undo hold delivered the held message into
-the dying session and acked it, and the restart skipped it.
+once and never a delivered one.
 
 ## Tools
 
 `reply`, `attach`, `card`, `card_result`, `set_status`, `list_threads`, `create_thread`,
-`archive_thread`, `read_thread`, `inbox_triage`, `inbox_raw`, `set_thread_instructions`, plus the four Schedules tools (below), `config_propose`
+`archive_thread`, `read_thread`, `search_messages`, `inbox_triage`, `inbox_raw`, `set_thread_instructions`, plus the four Schedules tools (below), `config_propose`
 (below), `retry_attachment`, and for the main session only `handoff` and `thread_session` ([OPTION-C.md](OPTION-C.md)).
-`restart_main` (below) is for the main session and a thread's lead. The schemas are in `src/tools/`. Notes:
+`restart_main` (below) is for the main session and a thread's lead. `talos_help` (main, thread sessions and scheduled jobs; read
+only) searches the words of the Help page (`apps/web/src/features/help/content.ts`, imported as it is) and needs no card. The
+schemas are in `src/tools/`. Notes:
 
 - `reply`, `attach` and `card` accept `chat_id` as an alias for `thread_id`. An unknown thread is an error that lists
   the valid ids.
@@ -865,6 +861,7 @@ At `expires_at` a pending card becomes `expired` and the agent gets `card_action
 
 ## Schedules
 
+`schedule_run_now` (Main only) runs a job now, after the owner's tap on its card.
 The Schedules tab and the four agent tools (`schedules_list`, `schedule_propose`, `schedule_run_start`,
 `schedule_run_done`) talk to **Chronos** (open source, macOS launchd) through `src/schedules/`. The spec is
 [SCHEDULES.md](SCHEDULES.md); this is how the bridge side behaves.
@@ -1061,9 +1058,22 @@ share: Chrome for Testing, headless, found under `~/Library/Application Support/
 port on loopback (`127.0.0.1:9333`) and the profile `~/.config/talos/browser/profile` (the saved logins). Code:
 `apps/bridge/src/browser`.
 
-- **Pointing other tools at it.** The agent's Playwright MCP must connect with `--cdp-endpoint http://127.0.0.1:9333`; a
-  Playwright that launches its own Chrome on the same profile locks the bridge out. While another Chrome holds the profile,
-  the bridge launches nothing, says why in `bridge.log` and looks again.
+- **The agent's browser tools.** The first time this browser is up, the bridge enters a tool named `browser` in the list of
+  added tools: the pinned `@playwright/mcp`, run by Talos's own bun behind Talos's lock
+  (`browser/tool-server.ts`), connected to `http://127.0.0.1:9333`. Switched off it
+  stays off and removed it stays removed (`browser-tool-added` in the Talos folder records that). It is not entered while
+  Claude's setup or that list already has a server on port 9333 or 8931, or Claude has a server of that name. Threads that run
+  in a terminal don't get it. The tools don't start the browser.
+  Page copies go to `~/.config/talos/browser/out`, where the tool deletes the oldest past 100 MB. The lock refuses, in every
+  permission mode, any tool not on its list (the one that runs programs on this Mac among them), and puts a file the agent
+  names into that folder. An upload reads only from the session's working folder or that folder, and never a file known to hold keys by its name or folder (`.env`, `.envrc`, `.netrc`, `.npmrc`, an SSH key, anything in `.ssh`, `.aws` or `.git`; `KEY_FILES` in `browser/tool-server.ts`), a folder or a relative
+  path. A tab that answers nothing (a crash, a message box whose session is gone) is closed, so that it keeps
+  nobody out. No tab may show a file, a page
+  of the browser itself or its control port: before and after every call each tab is looked at, and such a one is closed and
+  the result held back. Sessions share the tabs, so their calls take turns (`browser/calls.lock`; a call holds the others off for a minute at most). While the browser is down a call says so in a plain sentence.
+- **Connecting another tool by hand.** It must use `--cdp-endpoint http://127.0.0.1:9333`; one that launches its own Chrome on
+  the same profile locks the bridge out. While another Chrome holds the profile, the bridge launches nothing, says why in
+  `bridge.log` and looks again.
 - **Who can reach it.** Any program on this Mac can use that port, and so the browser's logged-in sites. The profile's cookies
   are stored without the macOS keychain, as the agent's browser tools stored them.
 - **Keeping it alive.** It is started again after it ends, waiting longer each time (1 s up to 30 s). A bridge that stops or

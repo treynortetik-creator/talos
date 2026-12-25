@@ -27,6 +27,8 @@
   "f=\"$CLAUDE_PROJECT_DIR/hooks/timeline-guard.py\"; u=0; { [ \"$CHRONOS_RUN\" = 1 ] || [ \"$TALOS_UNATTENDED\" = 1 ]; } && u=1; if [ ! -f \"$f\" ] || ! command -v python3 >/dev/null 2>&1; then [ \"$u\" = 1 ] && { echo \"Talos safety guard (timeline-guard.py) cannot run (script or python3 missing) and this run is unattended, so the action is blocked.\" >&2; exit 2; }; exit 0; fi; python3 \"$f\"; rc=$?; [ \"$u\" = 1 ] && [ \"$rc\" != 0 ] && [ \"$rc\" != 2 ] && { echo \"Talos safety guard (timeline-guard.py) crashed (exit $rc) in an unattended run, so the action is blocked.\" >&2; exit 2; }; exit $rc"
  ],
  "hooks_sha256": [
+  "712dc7de377be42bad06fd30823431a0998a15cb60d7221b8b1358a651cc62af",
+  "66cf1fc89152c6dea6a05bd0c4820f645aa4f627c332e69897b23399cf22389a",
   "075ac8cfd2a42250f1308e74075829e5efe101d76adef95cb44663e29196726c",
   "115491f143d80bcf753052f8f0e2ba92ec9693fcb3c94704ec75afe588aaf92d",
   "149ba5726bfcc1e391283d2b7ee4e94dc5978ca0789c359ed68764319e233b2a",

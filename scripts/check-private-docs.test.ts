@@ -1,7 +1,7 @@
 // check-no-personal.sh, private-document mode: no line of a private appendix (the "## Appendix P" section of a design
 // doc kept outside the repo) may appear anywhere in the repo. The docs are named by CHECK_PRIVATE_DOCS or by the
 // gitignored scripts/private-docs.txt, so their paths and contents never land in git.
-// gate-reads: scripts/check-no-personal.sh scripts/denylist.generic.txt docs/SCHEDULES.md docs/CLAUDE-CODE.md
+// gate-reads: scripts/check-no-personal.sh docs/SCHEDULES.md docs/CLAUDE-CODE.md
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -11,7 +11,8 @@ import { describe, expect, it } from 'vitest'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const script = join(here, 'check-no-personal.sh')
-const generic = join(here, 'denylist.generic.txt')
+// the public list's own 15 rules are check-no-personal.test.ts's business: here one that hits nothing
+const GENERIC = '.\t-\tzq-nothing-holds-this\n'
 
 // Sample private text, built at run time so this file holds nothing the scan would flag.
 const j = (...p: string[]) => p.join('')
@@ -40,7 +41,7 @@ function run(files: Record<string, string>, opts: { env?: boolean; listFile?: bo
   const scripts = join(root, 'scripts')
   mkdirSync(scripts, { recursive: true })
   writeFileSync(join(scripts, 'check-no-personal.sh'), readFileSync(script))
-  writeFileSync(join(scripts, 'denylist.generic.txt'), readFileSync(generic))
+  writeFileSync(join(scripts, 'denylist.generic.txt'), GENERIC)
   if (opts.listFile) writeFileSync(join(scripts, 'private-docs.txt'), `# private docs\n${doc}\n`)
   for (const [p, content] of Object.entries(files)) {
     mkdirSync(dirname(join(root, p)), { recursive: true })
@@ -61,15 +62,12 @@ describe('check-no-personal.sh: private appendix lines', () => {
     const r = run({ 'docs/X.md': `intro\n${SECRET_LINE}\n` }, { env: true })
     expect(r.code).toBe(1)
     expect(r.out).toContain('docs/X.md:2')
+    expect(r.out).not.toContain('forty minutes') // only file:line, never the private text
   })
   it('fails via the gitignored scripts/private-docs.txt too, and matches inside other markdown', () => {
     const r = run({ 'src/a.ts': `// ${SECRET_ROW.replace(/^\| /, '')}\n` }, { listFile: true })
     expect(r.code).toBe(1)
     expect(r.out).toContain('src/a.ts:1')
-  })
-  it('never prints the private text itself (only file:line)', () => {
-    const r = run({ 'docs/X.md': `${SECRET_LINE}\n` }, { env: true })
-    expect(r.out).not.toContain('forty minutes')
   })
   it('fails when a private doc is named but has no Appendix P (a renamed heading must not silently pass)', () => {
     const root = mkdtempSync(join(tmpdir(), 'cpd-'))
@@ -77,7 +75,7 @@ describe('check-no-personal.sh: private appendix lines', () => {
     writeFileSync(doc, '# nothing private here\n')
     mkdirSync(join(root, 'scripts'))
     writeFileSync(join(root, 'scripts', 'check-no-personal.sh'), readFileSync(script))
-    writeFileSync(join(root, 'scripts', 'denylist.generic.txt'), readFileSync(generic))
+    writeFileSync(join(root, 'scripts', 'denylist.generic.txt'), GENERIC)
     const r = spawnSync('bash', [join(root, 'scripts', 'check-no-personal.sh'), root], {
       encoding: 'utf8',
       env: { ...process.env, CHECK_PRIVATE_DOCS: doc },
@@ -99,7 +97,7 @@ describe('docs/CLAUDE-CODE.md (committed copy of the Claude Code design spec)', 
   const doc = readFileSync(join(here, '..', 'docs', 'CLAUDE-CODE.md'), 'utf8')
   // With the design spec named (CHECK_PRIVATE_DOCS, as the architect runs check:personal before every push), no line of
   // its private appendix may appear in the copy. CI has no private doc, so there this case is skipped and the generic
-  // checks above and in claude-code-doc.test.ts carry the load.
+  // checks above and in schedules-doc.test.ts carry the load.
   const named = (process.env.CHECK_PRIVATE_DOCS ?? '').split(':').filter((d) => d && existsSync(d))
   it.skipIf(named.length === 0)('contains no line of a named private appendix', () => {
     for (const d of named) {

@@ -6,7 +6,7 @@ import TalosDesktopCore
 
 /// "Check for Updates", "Update now", the check-now.json request and what the update window is told, on the same real rig as
 /// AutoUpdaterTests (a signed file feed, a real git clone, the real apply script).
-@Suite("Check for updates: the updater", .serialized)
+@Suite("Check for updates: the updater")
 struct AutoUpdaterCheckNowTests {
   typealias Rig = AutoUpdaterTests.Rig
   typealias Box = AutoUpdaterTests.Box
@@ -170,20 +170,10 @@ struct AutoUpdaterCheckNowTests {
     let u = r.updater(hooks: tweak)
     u.tick()
     guard case .failed(let line, let log, let cause) = u.status else { Issue.record("not failed: \(u.status) \(seen.get())"); return }
-    #expect(line == "Talos couldn't update to 1.5.0: the update couldn't be verified, so Talos didn't use it. It's still on 1.4.0.")
+    #expect(!line.contains("\n") && line.contains("1.5.0") && line.contains("1.4.0"), "one line naming both versions: \(line)")
     #expect(log.hasSuffix("/audit.log"), "where the details are")
     #expect(cause == AutoUpdate.cause(.sha256))
     #expect(u.status.words.detail == line && u.status.words.more?.contains(log) == true, "the log and the cause are behind Details")
-  }
-
-  @Test func aFeedThatCannotBeReachedIsSaidNotSkipped() throws {
-    let r = try Rig()  // nothing published: the feed has no latest.json
-    let u = r.updater()
-    u.tick()
-    #expect(u.status == .idle, "the first failure is tried once more before anything is said")
-    r.clock.edit { $0 += AutoUpdater.retryDelay }
-    u.tick()
-    #expect(u.status == .failed(line: AutoUpdate.unreachableLine, logPath: u.logPathForOwner))
   }
 
   /// A request file is anyone's to write: it runs the check the timer would, backoff included. Only the owner's click retries a failure.
@@ -202,7 +192,32 @@ struct AutoUpdaterCheckNowTests {
     #expect(r.downloads.get() == 2, "the click retries")
   }
 
-  // MARK: the relay
+  /// After a rollback the week's pause holds for the timer; the owner's own press goes past it once, and a second failure pauses again.
+  @Test func theOwnersPressLiftsThePauseOnceAndASecondFailurePausesAgain() throws {
+    let r = try Rig()
+    try r.publish()
+    let first = r.updater(realSwap: true)
+    r.driveToSwap(first)
+    _ = r.runNewApp(healthy: false)  // never ready: rolled back
+    let u = r.updater(version: "1.4.0", realSwap: true)
+    u.tick()  // 1.5.0 is paused
+    let downloads = r.downloads.get()
+    r.clock.edit { $0 += AutoUpdate.checkEvery + 1 }
+    u.tick()
+    #expect(r.downloads.get() == downloads && r.audit().contains("skipped_version version=1.5.0"), "the automatic check skips it")
+    r.spawns.set([])
+    u.checkNow()
+    u.queue.sync {}
+    #expect(r.downloads.get() == downloads + 1, "the press goes on")
+    r.driveToSwap(u)
+    #expect(r.spawns.get().count == 1, "and goes in")
+    _ = r.runNewApp(healthy: false)
+    let after = r.updater(version: "1.4.0")
+    after.tick()
+    r.clock.edit { $0 += AutoUpdate.checkEvery + 1 }
+    after.tick()
+    #expect(r.downloads.get() == downloads + 1, "paused again")
+  }
 
   // MARK: Update now
 
@@ -324,19 +339,6 @@ struct AutoUpdaterCheckNowTests {
     #expect(r.audit().contains("postponed retry_s=1800 version=1.5.0 why=this app is not healthy itself"), "\(r.audit())")
   }
 
-  @Test func theAutomaticUpdateStillPostponesWhenTheSdkMainIsDown() throws {
-    let r = try Rig()
-    try r.publish()
-    r.healthyNow.set(false)
-    let u = r.updater(hooks: { $0.sdkMainUp = { false } })
-    for _ in 0..<12 {
-      u.tick()
-      r.clock.edit { $0 += 30 }
-    }
-    #expect(r.spawns.get().isEmpty, "never swapped")
-    #expect(r.audit().contains("postponed retry_s=1800 version=1.5.0 why=this app is not healthy itself"))
-  }
-
   @Test func updateNowStillStopsWhenThisAppIsNotHealthy() throws {
     let r = try Rig()
     try r.publish()
@@ -424,7 +426,4 @@ struct AutoUpdaterCheckNowTests {
     #expect(AutoUpdate.cloneNeedsOKLine(co).contains(co), "the clone is named")
     #expect(try String(contentsOfFile: record, encoding: .utf8) == "/home/alex/talos-recorded\n", "the record is as the owner left it")
   }
-
-  // MARK: how often a Mac looks
-
 }

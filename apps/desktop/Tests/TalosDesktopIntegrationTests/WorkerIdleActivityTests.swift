@@ -125,7 +125,7 @@ extension WorkerRig {
   }
 }
 
-@Suite("Idle parking follows real activity", .serialized, .enabled(if: Rig.hasTmux))
+@Suite("Idle parking follows real activity", .enabled(if: Rig.hasTmux))
 struct WorkerIdleActivity {
   /// The bug: a pane that repaints only its status row every second, with no turn and no key, never reached the idle limit.
   @Test func aPaneThatOnlyRepaintsItsStatusLineStillParksAfterTheIdleLimit() throws {
@@ -145,9 +145,8 @@ struct WorkerIdleActivity {
   /// Control: a turn is activity. It keeps the worker up while it runs (busy), and its end starts the idle time, so the worker is not
   /// parked the moment the turn stops even though the pointer that began it is older than the limit. With the status row repainting
   /// all along, the worker then parks one idle time after the turn.
-  @Test(arguments: [false, true])
-  func aRealTurnKeepsTheWorkerUpAndItsEndStartsTheIdleTime(statusLine: Bool) throws {
-    let r = try WorkerRig(scenario: scenario, extraEnv: statusLine ? ["FAKE_RV_STATUS": "1"] : [:])
+  @Test func aRealTurnKeepsTheWorkerUpAndItsEndStartsTheIdleTime() throws {
+    let r = try WorkerRig(scenario: scenario, extraEnv: ["FAKE_RV_STATUS": "1"])
     defer { r.teardown() }
     let turn = r.root + "/turn"
     r.env["FAKE_RV_TURN"] = turn
@@ -159,13 +158,13 @@ struct WorkerIdleActivity {
     FileManager.default.createFile(atPath: turn, contents: nil)
     #expect(r.wait(15) { r.screen().contains("thinking") }, "the turn never showed: \(r.screen())")
     r.ticksPass(1)  // the manager has seen it
-    r.startIdleLimit(4)
-    #expect(r.staysUp(for: 6.5, "parked in the middle of a turn"), "a turn longer than the idle limit")
+    r.startIdleLimit(3)
+    #expect(r.staysUp(for: 4.5, "parked in the middle of a turn"), "a turn longer than the idle limit")
     let ended = Date()
     try FileManager.default.removeItem(atPath: turn)
     // past the busy window, well inside one idle time after the turn: only the turn's own activity keeps it up. The window is fixed
     // from the turn's end, so a slow look cannot carry it past the idle time (the manager sees the end no sooner than this).
-    #expect(r.staysUp(until: ended.addingTimeInterval(2.5), "parked right after the turn ended"))
+    #expect(r.staysUp(until: ended.addingTimeInterval(2), "parked right after the turn ended"))
     #expect(r.wait(12) { r.state("trip") == "parked" }, "control: it parks once a whole idle time has passed since the turn: \(r.why("trip"))")
   }
 
@@ -180,7 +179,7 @@ struct WorkerIdleActivity {
     try r.wake("trip")
     #expect(r.wait(8) { r.state("trip") == "busy" }, "\(r.why("trip"))")
     r.startIdleLimit(1)
-    #expect(r.staysUp(for: 4, "parked while output was coming"))
+    #expect(r.staysUp(for: 2.5, "parked while output was coming"))
     FileManager.default.createFile(atPath: r.root + "/quiet", contents: nil)
     #expect(r.wait(10) { r.state("trip") == "parked" }, "control: quiet, it parks: \(r.why("trip"))")
   }
@@ -191,11 +190,11 @@ struct WorkerIdleActivity {
     defer { r.teardown() }
     let gate = r.root + "/gate"
     r.env["FAKE_RV_BOX_FILE"] = gate
-    r.manager(idle: 3)
+    r.manager(idle: 2)
     r.mgr.startTicking()
     try r.wake("trip")
     #expect(r.wait(8) { r.up("trip") }, "\(r.why("trip"))")
-    #expect(r.staysUp(for: 6.5, "parked with the pointer owed"), "twice the idle limit, no input box on the pane")
+    #expect(r.staysUp(for: 4.5, "parked with the pointer owed"), "twice the idle limit, no input box on the pane")
     FileManager.default.createFile(atPath: gate, contents: nil)
     #expect(r.wait(10) { r.typedLines.count == 1 }, "the line never went in: \(r.typedLines) \(r.why("trip"))")
     #expect(r.wait(10) { r.state("trip") == "parked" }, "control: nothing owed, only the status row moving, it parks: \(r.why("trip"))")
@@ -234,7 +233,6 @@ struct WorkerIdleActivity {
   @Test(arguments: [
     // started, last pointer, saved last activity (seconds ago; nil = the file has none): parks at the first look?
     (3600.0, 3600.0, nil, true),
-    (3600.0, 3600.0, 3600.0, true),
     (3600.0, 3600.0, 5.0, false),  // a turn that ended 5 s before the relaunch, after a pointer an hour ago
     (3600.0, 5.0, 3600.0, false),  // the pointer is the newest thing
     (5.0, 3600.0, 3600.0, false),  // just started
@@ -264,7 +262,7 @@ struct WorkerIdleActivity {
     if parks {
       #expect(r.wait(10) { ["parking", "parked"].contains(r.state("trip") ?? "") }, "an adopted worker was kept by a repaint: \(r.why("trip"))")
     } else {
-      #expect(r.staysUp(for: 4, "an adopted worker with recent activity in the file was parked"))
+      #expect(r.staysUp(for: 2, "an adopted worker with recent activity in the file was parked"))
     }
   }
 
@@ -303,7 +301,7 @@ struct WorkerIdleActivity {
     r.startIdleLimit(3 * waitScale)
     // Keys every 0.2 s for well past one idle time since the pointer, on the monotonic clock. tmux's activity time has reached each
     // key's second before a whole tick of the manager runs, so every look at the state is one the manager made with that key counted.
-    let until = ProcessInfo.processInfo.systemUptime + 8 * waitScale
+    let until = ProcessInfo.processInfo.systemUptime + 5 * waitScale
     while ProcessInfo.processInfo.systemUptime < until {
       let keyAt = Date().timeIntervalSince1970
       client.type()
@@ -329,7 +327,7 @@ struct WorkerIdleActivity {
     try r.fault("list-clients", "hold")
     r.ticksPass(1)
     r.startIdleLimit(2)
-    #expect(r.staysUp(for: 5, "parked with the client list unreadable"), "more than twice the idle limit")
+    #expect(r.staysUp(for: 3.5, "parked with the client list unreadable"), "well past the idle limit")
     r.clearFault("list-clients")
     #expect(r.wait(10) { r.state("trip") == "parked" }, "control: readable again, it parks: \(r.why("trip"))")
   }

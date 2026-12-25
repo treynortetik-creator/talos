@@ -121,6 +121,8 @@ extension SupervisorController {
       why += main.notQuiet
       // the agent on the SDK is idle to the look above: its own turn files tell whether Main or an SDK thread is working
       if HelperRecord.sdkBusy(home: home), !why.contains(.mainBusy) { why.append(.mainBusy) }
+      // an SDK thread has no pane to look under: its own file says whether it runs background work, which the helper's restart would end
+      why += SdkWorkers.withBackgroundWork(talosHome: home).map(UpdateWaitReason.threadBackgroundWork)
       // background work is told apart by whose pane it runs under: an Update now waits for both (Main's and a thread's, up to the same 2 hours), and only Update now anyway skips a thread's
       why += ProcTable.waitReasons(mainPane: main.pane, threadPanes: threadPanes)
       // a person in the middle of setup: no swap under them (every look before the swap comes through here)

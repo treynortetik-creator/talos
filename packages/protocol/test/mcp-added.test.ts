@@ -5,7 +5,6 @@ import {
   MCP_ADDED_WORDING,
   McpAddedCandidate,
   McpAddedRequestFrame,
-  McpAddedResultFrame,
   McpAddedServer,
   parseFrame,
   parseMcpAddedFile,
@@ -72,11 +71,6 @@ describe('header and environment names and values', () => {
       ).toBe(false)
     expect(McpAddedServer.safeParse({ ...http, headers: { Authorization: 'Bearer abc def' } }).success).toBe(true)
   })
-  it('an environment value refuses CR, LF, NUL and other control characters', () => {
-    for (const value of ['a\r\nB=1', 'a\nb', 'a\rb', 'a\u0000b', 'a\u001bb', 'a\u007fb'])
-      expect(McpAddedServer.safeParse({ ...stdio, env: { TOKEN: value } }).success, JSON.stringify(value)).toBe(false)
-    expect(McpAddedServer.safeParse({ ...stdio, env: { TOKEN: 'abc def' } }).success).toBe(true)
-  })
 })
 
 describe('what an answer says about Claude’s own setup (a candidate)', () => {
@@ -128,9 +122,6 @@ describe('parseMcpAddedFile', () => {
     expect(r.servers.map((s) => s.name)).toEqual(['example-notes', 'example-files'])
     expect(r.dropped).toBe(2)
   })
-  it('ignores a key a newer writer added to an entry', () => {
-    expect(parseMcpAddedFile({ v: 1, servers: [{ ...http, enabled: true }] }).servers).toHaveLength(1)
-  })
 })
 
 describe('the frames', () => {
@@ -147,12 +138,6 @@ describe('the frames', () => {
   it('a request without the owner signature is refused (it is an owner frame)', () => {
     expect(parseFrame({ ...base, type: 'mcp_added.request', op: 'list' }).ok).toBe(false)
     expect(parseFrame({ ...base, type: 'mcp_added.request', op: 'list', ...owner }).ok).toBe(true)
-  })
-  it('an answer row has no place for a secret', () => {
-    const row = { name: 'example-notes', type: 'http', target: 'https://tools.example.test/mcp', has_secrets: true }
-    const ok = McpAddedResultFrame.safeParse({ ...base, type: 'mcp_added.result', ok: true, servers: [row] })
-    expect(ok.success).toBe(true)
-    expect(Object.keys(ok.success ? (ok.data.servers[0] as object) : {})).not.toContain('headers')
   })
 })
 

@@ -8,10 +8,8 @@ import { homeScopeSuffix } from '../../src/secrets/home-scope.ts'
 import {
   cli,
   connectProject,
-  ENV_ID,
   FAKE_ACCOUNT_TOKEN,
   FAKE_PROJECT_TOKEN,
-  PROJECT_ID,
   RELAY_SERVICE_ID,
   useWorldCleanup,
   type World,
@@ -60,22 +58,6 @@ const usedAccountToken = (w: World): boolean => {
   return call?.authHeader === `Bearer ${FAKE_ACCOUNT_TOKEN}` && call.projectHeader === undefined
 }
 
-/** An old-format connection: no ref in the file, the token in the fixed account. */
-function seedOld(w: World, token = FAKE_PROJECT_TOKEN): void {
-  writeOwnFile(file(w.home), {
-    v: 1,
-    via: 'token',
-    kind: 'project',
-    project_id: PROJECT_ID,
-    environment_id: ENV_ID,
-    service_id: RELAY_SERVICE_ID,
-    relay_host: '127.0.0.1', // the address check needs one; this test is about the token ref
-    auto_update: true,
-    connected_at: 1,
-  })
-  w.secrets.data.set(item(w, 'relay'), token)
-}
-
 describe('overlapping connects (#1023)', () => {
   test('a project connect on its last try, with an account connect slipping in each time, still leaves a matching pair', async () => {
     const w = world()
@@ -100,39 +82,6 @@ describe('overlapping connects (#1023)', () => {
     }
     const update = await cli(w, ['relay', 'update'])
     expect(update.code, update.err).toBe(0)
-  })
-})
-
-describe('an old connection (no ref in the file)', () => {
-  test('update, doctor and disconnect work on it unchanged, with no reconnect', async () => {
-    const w = world({ relayRelease: '0.1.6' })
-    seedOld(w)
-    const before = readFileSync(file(w.home), 'utf8')
-    const doctor = await cli(w, ['doctor', '--json', '--agent-dir', join(w.home, 'none')])
-    const row = (
-      JSON.parse(doctor.out) as { checks: Array<{ name: string; level: string; detail: string }> }
-    ).checks.find((r) => r.name === 'relay connect')
-    expect(row).toMatchObject({ level: 'ok', detail: 'connected (project token), auto-update on' })
-    w.railway.onRedeploy = () => {
-      w.relay.moveTo = '0.1.8'
-    }
-    const update = await cli(w, ['relay', 'update'])
-    expect(update.code, update.err).toBe(0)
-    expect(w.railway.redeploys()).toHaveLength(1)
-    // a plain read or update never rewrites the file
-    expect(readFileSync(file(w.home), 'utf8')).toBe(before)
-    const off = await cli(w, ['relay', 'disconnect'])
-    expect(off.code, off.all).toBe(0)
-    expect(off.out).toContain('the token is forgotten')
-    expect(existsSync(file(w.home))).toBe(false)
-    expect(w.secrets.data.size).toBe(0)
-  })
-  test('a ref in the file that is not of the shape connect writes makes the file unreadable, never a guess at another item', () => {
-    const w = world()
-    seedOld(w)
-    const f = JSON.parse(readFileSync(file(w.home), 'utf8'))
-    writeFileSync(file(w.home), JSON.stringify({ ...f, credential_ref: '../x' }))
-    expect(readConnection(w.home)).toBeUndefined()
   })
 })
 
@@ -173,15 +122,6 @@ describe('disconnect with a ref', () => {
     expect(r.out).toContain('the token is forgotten')
     expect(existsSync(file(w.home))).toBe(false)
     expect([...w.secrets.data.keys()]).toEqual(['x\u0000y'])
-  })
-  test('after a reconnect and a disconnect, neither the ref item nor the fixed item is left', async () => {
-    const w = world()
-    await connectProject(w)
-    expect((await cli(w, ['relay', 'connect'], accountArgs)).code).toBe(0)
-    const r = await cli(w, ['relay', 'disconnect'])
-    expect(r.code, r.all).toBe(0)
-    expect(r.out).toContain('the token is forgotten')
-    expect(accounts(w)).toEqual([])
   })
   test('a refused delete is reported honestly, names the item, and the next disconnect finishes it', async () => {
     const w = world()

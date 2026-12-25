@@ -127,7 +127,12 @@ async function restartMain(before: (old: SchedHarness) => void = () => {}, cfg =
   const old = h
   await old.stop()
   before(old)
-  h = await startSched({ box: old.box, home: old.home, now: new Date(old.clock.now()).toISOString(), config: cfg })
+  h = await startSched({
+    chronos: old.chronos,
+    home: old.home,
+    now: new Date(old.clock.now()).toISOString(),
+    config: cfg,
+  })
   await waitFor(() => existsSync(join(h.home, 'run', 'hub.sock')))
 }
 const reconnected = (trip: Bridge) =>
@@ -156,7 +161,6 @@ describe("Main's bridge restarts while a thread session works on a run", () => {
 
   for (const [what, entry] of [
     ['is parked', () => ({ state: 'parked' })],
-    ['failed', () => ({ state: 'failed' })],
     [
       'was started again since the claim',
       (x: SchedHarness) => ({ state: 'live', started_at: new Date(x.clock.now()).toISOString() }),

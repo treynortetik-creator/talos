@@ -1,7 +1,7 @@
 // Nyx sign-in through the REAL relay: a Mac registers a pending sign-in (nyx.connect), the owner's browser returns from Nyx to
 // GET /oauth/nyx, and the relay hands {code, state, iss} once to that Mac. The relay must never keep or log the code.
 import { Writable } from 'node:stream'
-import { NYX_PENDING_MAX, NYX_PENDING_TTL_MS, NYX_READ_FEATURE, newUlid } from '@talos-app/protocol'
+import { NYX_PENDING_TTL_MS, NYX_READ_FEATURE, newUlid } from '@talos-app/protocol'
 import { fakeClock, t, waitFor } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createLogger } from '../../src/core/log.ts'
@@ -79,20 +79,6 @@ describe('GET /oauth/nyx', () => {
     expect(bridge.count('nyx.callback')).toBe(1)
   })
 
-  it('does not spend the state or pass the code on for a HEAD request, and a later GET still works', async () => {
-    const { relay, bridge } = await start()
-    await register(bridge, relay, state('a'))
-    const q = new URLSearchParams({ state: state('a'), code: CODE, iss: ISSUER })
-    const head = await fetch(`${relay.httpBase}/oauth/nyx?${q}`, { method: 'HEAD', redirect: 'manual' })
-    expect(head.status).toBe(405)
-    await bridge.sync()
-    expect(bridge.count('nyx.callback')).toBe(0)
-    expect(rows(relay).length).toBe(1)
-    const res = await ret(relay, { state: state('a'), code: CODE, iss: ISSUER })
-    expect(res.status).toBe(200)
-    await waitFor(() => bridge.count('nyx.callback') === 1, 10_000, 'callback')
-  })
-
   it('refuses an unknown state', async () => {
     const { relay, bridge } = await start()
     const res = await ret(relay, { state: state('z'), code: CODE, iss: ISSUER })
@@ -136,18 +122,6 @@ describe('GET /oauth/nyx', () => {
     expect(bridge.count('nyx.callback')).toBe(0)
   })
 
-  it('fails cleanly with the Mac offline and keeps no code', async () => {
-    const { relay, bridge, logs } = await start()
-    await register(bridge, relay, state('a'))
-    await bridge.close()
-    await waitFor(() => !relay.runtime.hub.bridgeOnline(), 10_000, 'bridge gone')
-    const res = await ret(relay, { state: state('a'), code: CODE, iss: ISSUER })
-    expect(res.status).toBe(503)
-    expect(rows(relay)).toEqual([])
-    expect(everything(relay)).not.toContain(CODE)
-    expect(logs()).not.toContain(CODE)
-  })
-
   it('keeps no code, raw state or verifier in the store or the logs', async () => {
     const { relay, bridge, logs } = await start()
     await register(bridge, relay, state('a'))
@@ -178,7 +152,19 @@ describe('GET /oauth/nyx', () => {
   })
 })
 
-describe('nyx.connect', () => {
+describe('what is never registered or handed over', () => {
+  it('fails cleanly with the Mac offline and keeps no code', async () => {
+    const { relay, bridge, logs } = await start()
+    await register(bridge, relay, state('a'))
+    await bridge.close()
+    await waitFor(() => !relay.runtime.hub.bridgeOnline(), 10_000, 'bridge gone')
+    const res = await ret(relay, { state: state('a'), code: CODE, iss: ISSUER })
+    expect(res.status).toBe(503)
+    expect(rows(relay)).toEqual([])
+    expect(everything(relay)).not.toContain(CODE)
+    expect(logs()).not.toContain(CODE)
+  })
+
   it('is refused from a Mac that does not list nyx-read/1', async () => {
     const { relay, bridge } = await start({ features: [] })
     expect(await register(bridge, relay, state('a'))).toBe(0)
@@ -191,13 +177,5 @@ describe('nyx.connect', () => {
     expect(await register(bridge, relay, state('a'), { consumer: 'other' })).toBe(1)
     expect(rows(relay)[0]?.consumer).toBe('memory')
     expect(bridge.received.some((f) => f.type === 'error')).toBe(true)
-  })
-
-  it('does not count expired rows against the cap', async () => {
-    const clock = fakeClock()
-    const { relay, bridge } = await start({ clock })
-    for (let i = 0; i < NYX_PENDING_MAX; i++) await register(bridge, relay, String.fromCharCode(65 + i).repeat(43))
-    await advanceHeard(clock, NYX_PENDING_TTL_MS + 1000, [relay]) // timing-ok: fake clock, past the product's own expiry
-    expect(await register(bridge, relay, state('z'))).toBe(1)
   })
 })

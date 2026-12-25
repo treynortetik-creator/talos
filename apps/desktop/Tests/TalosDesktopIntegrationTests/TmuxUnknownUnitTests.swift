@@ -91,6 +91,20 @@ struct TmuxUnknownUnitTests {
     }
   }
 
+  /// The dead pane's respawn ran or not, nobody can say: nothing is sent again.
+  @Test func aTimedOutRespawnIsLaunchedUnknownNotAFailedRestart() {
+    let s = Script()
+    let dead = row(pid: 0, dead: true)
+    s.reply = { argv in
+      if argv.contains("respawn-pane") { return Script.timeout }
+      if argv.contains("show-option") || argv.contains("show-options") { return Script.ok("%1") }
+      return Script.ok(argv.contains("display-message") ? dead : "")
+    }
+    let (h, _) = host(s)
+    #expect(throws: PtyHostError.paneUnreadable(launched: true)) { try h.restart(executable: "/bin/true", args: [], env: [:], cwd: "/") }
+    #expect(s.count("respawn-pane") == 1 && s.count("new-window") == 0)
+  }
+
   // MARK: R1-2 not launched is not launched
 
   @Test func anUnansweredSessionBeforeAnyLaunchIsNotLaunchedAndSendsNothing() {
@@ -174,12 +188,6 @@ struct TmuxUnknownUnitTests {
     #expect(!has([]))
   }
 
-  // MARK: R1-6 an unconfirmed kill-session is not a stop
-
-  // MARK: R1-8 the start time is a number
-
-  // MARK: below the cap
-
   // MARK: R2-1 a new-window that did not answer
 
   /// The old pane is gone, the session lives on with another pane in it, and the new-window ran but did not answer: the look must not be made at
@@ -202,9 +210,6 @@ struct TmuxUnknownUnitTests {
 }
 
 extension TmuxUnknownUnitTests {
-}
-
-extension TmuxUnknownUnitTests {
   // MARK: R3-1 every live pane is refused
 
   /// An app attached to Main (nothing launched by this host), Main died, and somebody started another agent in the same pane before the
@@ -222,17 +227,4 @@ extension TmuxUnknownUnitTests {
     #expect(throws: PtyHostError.alreadyRunning) { try h2.restart(executable: "/bin/true", args: [], env: [:], cwd: "/") }
     #expect(s2.count("respawn-pane") == 0)
   }
-
-  // MARK: R3-2 a new-window that never ran
-
-  // MARK: R3-3 one look is capped
-
-  // MARK: R3-4 a dead pane's screen speaks only for a launch that ran
-
 }
-
-extension TmuxUnknownUnitTests {
-  // MARK: a spent look still counts as unanswered
-
-}
-

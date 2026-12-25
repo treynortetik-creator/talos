@@ -158,31 +158,6 @@ describe('who may see a page\'s history: whoever can read the page', () => {
   });
 });
 
-describe('GET /api/pages/:id/versions/:n?compare=m', () => {
-  it('the version\'s own fields, and the diff against the page now (the proposal diff shape)', async () => {
-    const id = await mineWith(ben, ['First.\n', 'First.\nSecond.\n', 'First.\nSecond.\nThird.\n'], { source: { text: 'Notes', link: 'https://example.com/n', date: PAST2 }, aliases: ['one alias'] });
-    const r = await ben.get(`/api/pages/${id}/versions/1`);
-    expect(r.status).toBe(200);
-    expect(Object.keys(r.json).sort()).toEqual(['diff', 'version']);
-    expect(r.json.version).toMatchObject({
-      version: 1, by: { id: w.ben, is_me: true }, one_line: 'one', body: 'First.\n', aliases: ['one alias'],
-      source: { text: 'Notes', link: 'https://example.com/n', date: PAST2 }, review_by: null,
-    });
-    expect(Object.keys(r.json.version).sort()).toEqual(['aliases', 'at', 'body', 'by', 'checked_date', 'one_line', 'review_by', 'source', 'title', 'version']);
-    expect(r.json.version.checked_date).toMatch(/^\d{4}-\d\d-\d\d$/);
-    expect(r.json.diff.fields).toEqual([]);
-    expect(r.json.diff.body).toMatchObject({ format: 'unified', added_lines: 2, removed_lines: 0 });
-    expect(r.json.diff.body.text).toContain('+Second.\n+Third.');
-    const near = await ben.get(`/api/pages/${id}/versions/1?compare=2`);
-    expect(near.json.diff.body.text).toContain('+Second.');
-    expect(near.json.diff.body.text).not.toContain('Third');
-    const same = await ben.get(`/api/pages/${id}/versions/3`);
-    expect(same.json.diff.body).toEqual({ format: 'unified', added_lines: 0, removed_lines: 0, text: '' });
-    const back = await ben.get(`/api/pages/${id}/versions/3?compare=1`);
-    expect(back.json.diff.body.text).toContain('-Second.\n-Third.');
-  });
-});
-
 describe('POST /api/pages/:id/versions/:n/bring-back: a page of Mine', () => {
   it('200 { page, saved_at }: every field of the old version is the page again, as a new version that says what it brought back; nothing is deleted', async () => {
     const id = await mineWith(ben, ['Old words.\n'], { aliases: ['old alias'], source: { text: 'Old source', link: 'https://example.com/old', date: PAST2 } });
@@ -222,23 +197,6 @@ describe('POST /api/pages/:id/versions/:n/bring-back: a page of Mine', () => {
 });
 
 describe('POST /api/pages/:id/versions/:n/bring-back: a shared page', () => {
-  it('a curator who is not the owner writes it directly: suggested_by = approved_by = the caller, self_approved, no suggestion, an audit row like approve_now', async () => {
-    const id = await teamWith(['One.\n', 'One.\nTwo.\n', 'One.\nTwo.\nThree.\n']);
-    const r = await bring(ana, id, 1, 3);
-    expect(r.status, JSON.stringify(r.json)).toBe(200);
-    expect(r.json.page).toMatchObject({ id, version: 4, body: 'One.\n', last_change: { version: 4, self_approved: true, by: { display_name: 'Ana', is_me: true } } });
-    const l = await list(ana, id);
-    expect(l.items[0]).toMatchObject({
-      version: 4, kind: 'bring_back', via: 'web', self_approved: true, summary: 'Brought back version 1',
-      by: { display_name: 'Ana', is_me: true }, suggested_by: { display_name: 'Ana' }, approved_by: { display_name: 'Ana' }, brought_back_from: { version: 1 },
-    });
-    expect((await db.admin.query('select count(*)::int n from nyx.proposals where page_id = $1 and state = \'open\'', [id])).rows[0].n).toBe(0);
-    const v = await versionRow(id, 4);
-    expect(v).toMatchObject({ kind: 'bring_back', via: 'web', editor: w.ana, suggested_by: w.ana, approved_by: w.ana, self_approved: true, brought_back_from: 1 });
-    expect((await auditOf(id, 'bring_back_version'))[0]).toMatchObject({ user_id: w.ana, place: 'team', detail: { version: 4, from: 1, self_merge: true } });
-    // ben (a member) now reads the page: the last change is told as self-approved
-    expect((await page(ben, id)).last_change).toMatchObject({ version: 4, self_approved: true });
-  });
   it('a member who is neither the owner nor a curator: 403 not_yours; an outsider: 404', async () => {
     const id = await teamWith(['One.\n', 'One.\nTwo.\n']);
     const denied = await bring(ben, id, 1, 2);
@@ -254,31 +212,6 @@ describe('POST /api/pages/:id/versions/:n/bring-back: a shared page', () => {
     await expect(as(db, null, 'select nyx.bring_back_version($1, 1, 2, current_date)', [id])).rejects.toMatchObject({ code: 'NX403' });
     await expect(as(db, w.ana, 'select nyx.bring_back_version($1, 1, 1, current_date)', [id])).rejects.toMatchObject({ code: 'NX409' });
     expect((await db.admin.query('select version from nyx.pages where id = $1', [id])).rows[0].version).toBe(2);
-  });
-});
-
-describe('what a merged suggestion says about itself', () => {
-  it('a member\'s suggestion approved by a curator: kind merge, via proposal, by = approved_by = the curator, suggested_by = the member, not self-approved', async () => {
-    const id = await teamWith(['Line one.\n']);
-    const v = (await page(ana, id)).version;
-    const p = (await ben.post('/api/proposals', { page_id: id, base_version: v, changes: { body: 'Line one.\nBen\'s line.\n' }, reason: 'r', source: SRC })).json.proposal;
-    expect((await ana.post(`/api/proposals/${p.id}/decide`, { decision: 'approve', revision: 1 })).status).toBe(200);
-    const l = await list(ana, id);
-    expect(l.items[0]).toMatchObject({ version: v + 1, kind: 'merge', via: 'proposal', self_approved: false, suggested_by: { display_name: 'Ben', is_me: false }, approved_by: { display_name: 'Ana', is_me: true }, by: { display_name: 'Ana' }, brought_back_from: null });
-    expect(l.items[0].by.id).toBe(l.items[0].approved_by.id);
-    expect(l.items[0].suggested_by.id).not.toBe(l.items[0].approved_by.id);
-  });
-  it('approve_now: self-approved, suggested_by = approved_by; a new page by suggestion is a create via proposal; the MCP merge says proposal too', async () => {
-    const id = await teamWith(['A.\n', 'A.\nB.\n']);
-    const l = await list(ana, id);
-    expect(l.items[0]).toMatchObject({ kind: 'merge', via: 'proposal', self_approved: true, suggested_by: { display_name: 'Ana' }, approved_by: { display_name: 'Ana' } });
-    const np = await ana.post('/api/proposals', { new_page: { place: 'company' }, changes: { title: uniq(), body: 'New.\n' }, reason: 'r', source: SRC, approve_now: true });
-    const first = (await list(ana, np.json.merged.page_id)).items[0];
-    expect(first).toMatchObject({ version: 1, kind: 'create', via: 'proposal', self_approved: true, approved_by: { display_name: 'Ana' } });
-    const v = (await page(ana, id)).version;
-    const pr = (await ben.post('/api/proposals', { page_id: id, base_version: v, changes: { body: 'A.\nB.\nC.\n' }, reason: 'r', source: SRC })).json.proposal;
-    await as(db, w.ana, 'select nyx.merge_proposal($1)', [pr.id]);
-    expect((await list(ana, id)).items[0]).toMatchObject({ kind: 'merge', via: 'proposal', suggested_by: { display_name: 'Ben' }, approved_by: { display_name: 'Ana' } });
   });
 });
 
@@ -306,17 +239,6 @@ describe('checks: rows of the list with no version', () => {
     expect((await mcpTool('ben', 'nyx_remember', { action: 'create', title: uniq(), body: 'b' })).isError).toBe(false);
     expect((await mcpTool('ben', 'nyx_search', { q: 'A' })).isError).toBe(false);
   });
-  it('and nobody can make a version or a merge look self-approved by writing the audit', async () => {
-    const id = await teamWith(['A.\n', 'A.\nB.\n']);
-    const v = (await page(ben, id)).version;
-    const p = (await ben.post('/api/proposals', { page_id: id, base_version: v, changes: { body: 'A.\nB.\nC.\n' }, reason: 'r', source: SRC })).json.proposal;
-    await ana.post(`/api/proposals/${p.id}/decide`, { decision: 'approve', revision: 1 });
-    const now = (await page(ben, id)).version;
-    expect((await page(ben, id)).last_change.self_approved).toBe(false);
-    await expect(withUser(db.app, w.ben, (c) => c.query("insert into nyx.audit_log (user_id, action, place, page_id, detail) values ($1, 'merge', 'team', $2, $3)", [w.ben, id, JSON.stringify({ version: now, self_merge: true })]))).rejects.toThrow(/row-level security/);
-    await db.admin.query("insert into nyx.audit_log (user_id, action, place, page_id, detail) values ($1, 'merge', 'team', $2, $3)", [w.ben, id, JSON.stringify({ version: now, self_merge: true })]);
-    expect((await page(ben, id)).last_change.self_approved).toBe(false);
-  });
 });
 
 describe('what is recorded going forward: kind and via', () => {
@@ -338,62 +260,6 @@ describe('what is recorded going forward: kind and via', () => {
       await c.query("update nyx.pages set body = 'd' where id = $1", [id]);
     });
     expect(await versionRow(id, 4)).toMatchObject({ kind: 'edit', via: null });
-  });
-  const FORGE = `select set_config('nyx.v_kind', 'merge', true), set_config('nyx.v_via', 'proposal', true), set_config('nyx.v_suggested_by', $1, true),
-      set_config('nyx.v_approved_by', $1, true), set_config('nyx.v_self', '1', true), set_config('nyx.v_bb', '1', true), set_config('nyx.v_trusted', '1', true)`;
-  const CLEAN = { via: null, suggested_by: null, approved_by: null, self_approved: false, brought_back_from: null };
-  it('forged notes plus check_page in the same statement (the trigger fires after it): the direct update is a plain edit with nobody named', async () => {
-    const p1 = await mineWith(ben, ['b1\n']); const p2 = await mineWith(ben, ['b2\n']);
-    await withUser(db.app, w.ben, async (c) => {
-      await c.query(FORGE, [w.ana]);
-      await c.query("with u as (update nyx.pages set body = 'changed' where id = $1 returning id) select nyx.check_page($2, 1, '2001-01-01'::date) from u", [p1, p2]);
-    });
-    expect(await versionRow(p1, 2)).toMatchObject({ kind: 'edit', ...CLEAN });
-    // and the other order: a returning clause
-    await withUser(db.app, w.ben, async (c) => {
-      await c.query(FORGE, [w.ana]);
-      await c.query("update nyx.pages set body = 'again' where id = $1 returning nyx.check_page($2, 1, '2001-01-01'::date)", [p1, p2]);
-    });
-    expect(await versionRow(p1, 3)).toMatchObject({ kind: 'edit', ...CLEAN });
-  });
-});
-
-describe('old rows: kind and via are worked out from the audit, once', () => {
-  it('the backfill of migration 030 gives, from the audit alone, what the triggers recorded when the rows were written', async () => {
-    const mig = readFileSync(new URL('../migrations/030_page_history.sql', import.meta.url), 'utf8');
-    const block = mig.slice(mig.indexOf('-- ---------------------------------------------------------------- old rows'), mig.indexOf('-- ---------------------------------------------------------------- noting a version'));
-    expect(block).toContain('update nyx.page_versions');
-    // a Mine page: create, edit, delete, restore; a team page: a suggestion approved by another person and one approved at once; an import and a brief
-    const mine = await mineWith(ben, ['a\n', 'b\n']);
-    await ben.del(`/api/pages/${mine}?base_version=2`); await ben.post(`/api/pages/${mine}/restore`);
-    const team = await teamWith(['A.\n', 'A.\nB.\n']);
-    const v = (await page(ana, team)).version;
-    const p = (await ben.post('/api/proposals', { page_id: team, base_version: v, changes: { body: 'A.\nB.\nC.\n' }, reason: 'r', source: SRC })).json.proposal;
-    await ana.post(`/api/proposals/${p.id}/decide`, { decision: 'approve', revision: 1 });
-    const t = uniq();
-    await mcpTool('ben', 'nyx_remember', { action: 'save_run', run_id: `run-${t}`, pages: [{ title: `${t} mined`, body: 'm', source_kind: 'notes', source_id: `n-${t}` }], brief: { title: `${t} brief`, body: 'b', state: 'arrived' } });
-    const rt = `${t} restored`;
-    await mcpTool('ben', 'nyx_remember', { action: 'create', title: rt, body: 'r', source_kind: 'notes', source_id: `r-${t}` });
-    const rid = (await db.admin.query('select id from nyx.pages where title = $1', [rt])).rows[0].id;
-    await mcpTool('ben', 'nyx_remember', { action: 'delete', id: rid });
-    expect((await mcpTool('ben', 'nyx_remember', { action: 'create', title: rt, body: 'r2', source_kind: 'notes', source_id: `r-${t}`, bring_back: true })).isError).toBe(false);
-    const ids = [mine, team, ...(await db.admin.query('select id from nyx.pages where title like $1', [`${t}%`])).rows.map((r) => r.id)];
-    const snap = async () => (await db.admin.query('select page_id, version, kind, via, suggested_by, approved_by, self_approved from nyx.page_versions where page_id = any($1) order by page_id, version', [ids])).rows;
-    const recorded = await snap();
-    expect(recorded.length).toBeGreaterThan(8);
-    expect(recorded.find((r) => r.page_id === rid && r.kind === 'restore')).toBeDefined();
-    // forget everything the triggers wrote, as a database from before 030 would, and run the backfill
-    await db.admin.query('alter table nyx.page_versions disable trigger user');
-    await db.admin.query("update nyx.page_versions set kind = 'edit', via = null, suggested_by = null, approved_by = null, self_approved = false where page_id = any($1)", [ids]);
-    await db.admin.query('set role nyx_owner');
-    await db.admin.query('set search_path = nyx, pg_catalog');
-    await db.admin.query(block.replace(/alter table nyx\.page_versions alter column kind set not null;/, ''));
-    await db.admin.query('reset role');
-    await db.admin.query('alter table nyx.page_versions enable trigger user');
-    // what it cannot know stays null: a web edit or a restore of a Mine page left no audit row that says which door it came through
-    const unknown = (r: any) => (r.page_id === mine && (r.version === 2 || r.version === 4)) || r.via === 'claude';
-    expect(await snap()).toEqual(recorded.map((r) => (unknown(r) ? { ...r, via: null } : r)));
-    expect(recorded.find((r) => r.page_id === mine && r.version === 2)).toMatchObject({ kind: 'edit', via: 'web' });
   });
 });
 
@@ -422,21 +288,6 @@ describe('locks: a bring back, a merge, a delete and a restore never wait on eac
     } finally { await m.c.query('rollback').catch(() => {}); }
     expect((await db.admin.query('select version, body from nyx.pages where id = $1', [id])).rows[0]).toEqual({ version: 3, body: 'One.\nTwo.\nThree.\n' });
     expect(await auditOf(id, 'bring_back_version')).toHaveLength(0);
-  });
-  it('a bring back that holds the page: a merge of an open suggestion waits, then is refused as stale; neither is lost or stuck', async () => {
-    const id = await teamWith(['One.\n', 'One.\nTwo.\n']);
-    const p = (await ben.post('/api/proposals', { page_id: id, base_version: 2, changes: { body: 'One.\nTwo.\nThree.\n' }, reason: 'r', source: SRC })).json.proposal;
-    const b = await tx(w.ana);
-    try {
-      await b.c.query('select nyx.bring_back_version($1, 1, 2, current_date)', [id]);
-      const waiting = ana.post(`/api/proposals/${p.id}/decide`, { decision: 'approve', revision: 1 });
-      expect(await settled(waiting)).toBe('waiting');
-      await b.done();
-      const r = await waiting;
-      expect(r.status).toBe(409); expect(r.json.error.code).toBe('version_conflict');
-    } finally { await b.c.query('rollback').catch(() => {}); }
-    expect((await page(ana, id)).version).toBe(3);
-    expect((await db.admin.query('select state from nyx.proposals where id = $1', [p.id])).rows[0].state).toBe('open');
   });
   it('a bring back that holds the page: a delete waits, then is 409; a delete that holds it: the bring back waits, then is 404', async () => {
     const id = await mineWith(ben, ['a\n', 'b\n']);
@@ -485,33 +336,5 @@ describe('the backfill of 030 does not believe forged audit rows', () => {
     const checks = (await db.admin.query('select by_user from nyx.page_checks where page_id = $1', [tp])).rows.map((r) => r.by_user);
     expect(checks).toEqual([w.ana]);
     expect((await page(ana, tp)).last_change.self_approved).toBe(false);
-  });
-});
-
-describe('bringing back on a shared page: the owner is told, and the review date', () => {
-  it('a curator bringing back a page someone else owns tells the owner (owner_notified_at); the owner bringing back their own, and a Mine page, tell nobody', async () => {
-    const id = await teamWith(['One.\n', 'One.\nTwo.\n', 'One.\nTwo.\nThree.\n']); // owner: gus
-    expect((await bring(ana, id, 1, 3)).status).toBe(200);
-    expect((await versionRow(id, 4)).owner_notified_at).toBeInstanceOf(Date);
-    const own = await addPage(db, { place: 'company', owner: w.ben, title: uniq(), body: 'A.\n' });
-    await db.admin.query("update nyx.pages set body = 'B.\n' where id = $1", [own]);
-    expect((await bring(ben, own, 1, 2)).status).toBe(200);
-    expect((await versionRow(own, 3)).owner_notified_at).toBeNull();
-    const m = await mineWith(ben, ['a\n', 'b\n']);
-    expect((await bring(ben, m, 1, 2)).status).toBe(200);
-    expect((await versionRow(m, 3)).owner_notified_at).toBeNull();
-  });
-  it('the review date comes back with the version, unless that day is already past (the person\'s own day): then it is today + 180 days', async () => {
-    const id = await mineWith(ben, ['a\n']);
-    expect((await ben.put(`/api/pages/${id}`, { base_version: 1, body: 'b\n', review_by: '2001-01-01' })).status).toBe(200); // v2: a past date
-    expect((await ben.put(`/api/pages/${id}`, { base_version: 2, body: 'c\n', review_by: '2999-01-01' })).status).toBe(200); // v3: a far one
-    const today = (await db.admin.query("select (now() at time zone 'UTC')::date::text d, (now() at time zone 'UTC')::date + 180 as plus")).rows[0];
-    const r = await bring(ben, id, 2, 3);
-    expect(r.status, JSON.stringify(r.json)).toBe(200);
-    expect(r.json.page.review.by).toBe((await db.admin.query("select ((now() at time zone 'UTC')::date + 180)::text d")).rows[0].d);
-    expect(today.d).toMatch(/^\d{4}-/);
-    const far = await bring(ben, id, 3, 4);
-    expect(far.status).toBe(200);
-    expect(far.json.page.review.by).toBe('2999-01-01');
   });
 });

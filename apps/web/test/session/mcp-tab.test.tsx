@@ -29,16 +29,6 @@ beforeEach(() => {
   startMcpSignIn.mockClear()
 })
 
-const inventory = (mcp: SessionInventoryT['mcp_servers']): SessionInventoryT =>
-  ({
-    commands: [],
-    models: [],
-    efforts: [],
-    mcp_servers: mcp,
-    plugins: [],
-    at: '2026-11-26T15:00:00.000Z',
-  }) as SessionInventoryT
-
 function mount(
   opts: { servers?: McpServerEntryT[]; inventory?: SessionInventoryT; thread?: string; worker?: boolean } = {},
 ) {

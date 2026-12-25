@@ -54,6 +54,7 @@ describe('phone path: checkConfigPatch result for every field', () => {
     ['session_models', ['default'], PLAIN],
     ['memory_browser', false, PLAIN],
     ['media_keep_days', 30, PLAIN],
+    ['chat_keep_days', 30, PLAIN],
     ['always_allow', [], PLAIN],
     ['dev', {}, PLAIN],
     ['dev.thread_fence', false, PLAIN],
@@ -92,9 +93,16 @@ describe('phone path: checkConfigPatch result for every field', () => {
 
 describe('agent path: config_propose result for every field', () => {
   const ALLOWED_LIST =
-    'agent.name, owner.display_name, threads.<id>.<field>, default_thread, timezone, quiet_window, notifications.master, notifications.show_thread_names, voice_notes.reply_with_voice, voice_notes.driving_until, work.thread, work.label, work.ask_note, session_models, memory_browser, media_keep_days, always_allow, dev.thread_fence, dev.note_lookup, os_sandbox, auto_continue_at_limit, settings_lock, dedicated, theme, sdk_default, auto_update, unstick_main, keep_awake_on_ac'
+    'agent.name, owner.display_name, threads.<id>.<field>, default_thread, timezone, quiet_window, notifications.master, notifications.show_thread_names, voice_notes.reply_with_voice, voice_notes.driving_until, work.thread, work.label, work.ask_note, session_models, memory_browser, media_keep_days, always_allow, dev.thread_fence, dev.note_lookup, os_sandbox, auto_continue_at_limit, settings_lock, dedicated, dedicated.governor, theme, sdk_default, auto_update, unstick_main, keep_awake_on_ac'
   // owner ruling 2026-11-14: the agent changes the rest when he asks; these stay the owner's
-  const NAMED = new Set(['permission_relay', 'work.enabled', 'work.retention', 'trust_mode', 'bug_webhook_url'])
+  const NAMED = new Set([
+    'permission_relay',
+    'work.enabled',
+    'work.retention',
+    'trust_mode',
+    'bug_webhook_url',
+    'chat_keep_days',
+  ])
   const named = (p: string) => NAMED.has(p)
   const refusal = (p: string) =>
     named(p)
@@ -159,6 +167,7 @@ describe('agent path: config_propose result for every field', () => {
     'trust_mode',
     'bug_webhook_url',
     'bug_webhook_host',
+    'chat_keep_days', // only the owner shortens how long his chats are kept
     'no_such_setting',
   ]
   it.each(notAllowed)('%s is refused with its exact words', (path) => {

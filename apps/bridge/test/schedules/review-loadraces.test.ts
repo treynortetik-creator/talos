@@ -25,7 +25,7 @@ afterEach(async () => {
   h = undefined as unknown as SchedHarness
 })
 
-const BUDGET_MS = 3000 // comfortably above a real `api version`; the stalled call sleeps 30 s, so it still times out
+const BUDGET_MS = 1500 // `version` is answered by a one-line script; the stalled call sleeps 30 s, so it still times out
 
 async function snapshotOf(x: SchedHarness) {
   const f = await x.app.listSchedules()
@@ -64,13 +64,17 @@ async function startedWith(x: SchedHarness) {
 const note = (x: SchedHarness) => x.bridge.ctx.schedules?.discoveryNote() ?? 'no schedule service'
 
 describe('a Chronos that is merely slow (finding H1, H2, H3)', () => {
-  // timing-ok: longTimeouts() above gives every test here its time, and only the injected clock moves
+  // timing-ok: the file sets longTimeouts() (60 s) for every test here
   test('H1: one slow periodic re-discovery keeps the working adapter, the job list, and sends no `removed`', async () => {
     const box = new ChronosBox(MON_0700_EDT)
-    box.configure({ sessionRunner: 'talos', approvalRequired: true })
-    box.create(draft())
     const s = stallable(box)
-    h = await startSched({ box, env: { TALOS_APP_CHRONOS_BIN: s.bin }, discoveryTimeoutMs: BUDGET_MS })
+    h = await startSched({
+      box,
+      real: false,
+      jobs: [draft()],
+      env: { TALOS_APP_CHRONOS_BIN: s.bin },
+      discoveryTimeoutMs: BUDGET_MS,
+    })
     expect((await startedWith(h)).schedules.map((j) => j.id)).toEqual(['daily-digest'])
     s.arm()
     utimesSync(s.bin, 1, 1) // only a changed program is asked again
@@ -86,11 +90,15 @@ describe('a Chronos that is merely slow (finding H1, H2, H3)', () => {
 
   test('H2: a Chronos that did not answer is not reported as not_installed (the install screen)', async () => {
     const box = new ChronosBox(MON_0700_EDT)
-    box.configure({ sessionRunner: 'talos', approvalRequired: true })
-    box.create(draft())
     const s = stallable(box)
     s.arm()
-    h = await startSched({ box, env: { TALOS_APP_CHRONOS_BIN: s.bin }, discoveryTimeoutMs: BUDGET_MS })
+    h = await startSched({
+      box,
+      real: false,
+      jobs: [draft()],
+      env: { TALOS_APP_CHRONOS_BIN: s.bin },
+      discoveryTimeoutMs: BUDGET_MS,
+    })
     const snap = await startedWith(h)
     expect(snap.health.issues.map((i) => i.code)).toContain('adapter_timeout')
     // emptyKind (apps/web/src/features/schedules/logic.ts) keys on this field: not_installed is the Chronos install screen

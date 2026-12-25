@@ -268,8 +268,8 @@ export const card: ToolRecord = {
       // this moment, so a kind he removed a second ago is a card again
       const always = alwaysAllowedNow(ctx, c.kind) && cardOffersAlways(c, ctx.config.config)
       // except where a restart left it unknown whether this went out already (a card's outcome, or a job's step): the owner is asked
-      const unsure = always && (again.ask || stepCutOff(ctx, threadId))
-      if (unsure) c.summary = ASKED_AGAIN
+      const unsure = always ? (again.ask ? ASKED_AGAIN : stepCutOff(ctx, threadId)) : undefined
+      if (unsure) c.summary = unsure
       c.payload_hash = payloadHash(bindingFrom(c))
       // From here to `ledger.create` (or to the close of the old card, for a pass without a card) there is no await: the supersede
       // check, the count of pending cards and the card itself are one step, so two cards made at the same moment cannot both pass

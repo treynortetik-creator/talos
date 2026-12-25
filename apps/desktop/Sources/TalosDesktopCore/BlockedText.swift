@@ -7,9 +7,8 @@ public enum BlockedText {
   /// The button that starts Adopt, worded exactly as the screen shows it.
   public static let adoptButton = "Take over an agent that's already running"
 
-  /// Settings' line while nothing is set up yet; it names the button by its own constant.
-  public static let notSetUpLine =
-    "Not set up yet. \(MacWords.finishSetup) Nothing starts before then, and changes you make here are kept until you do."
+  /// Settings' line while nothing is set up yet; the button beside it opens setup.
+  public static let notSetUpLine = "Talos isn\u{2019}t set up yet."
 
   /// The one-shot button on the Blocked screen, and what it risks.
   public static let startAnywayButton = "Start anyway"

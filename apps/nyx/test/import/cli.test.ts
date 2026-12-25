@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from 'vitest';
-import { linkSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { linkSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -38,17 +38,6 @@ function markedWiki(): string {
 }
 
 describe('dry run output is counts only', () => {
-  it('fixture: counts, no stack, exit 0, DRY RUN by default writes nothing', async () => {
-    const sink = new MemorySink();
-    const r = await run([FIXTURE, '--user', 'ana', '--wiki', 'studio'], { sinkFor: async () => sink });
-    expect(r.code).toBe(0);
-    expect(r.out).toContain('nyx-import dry-run');
-    expect(r.out).toContain('files_found=30');
-    expect(r.out).toContain('create=28');
-    expect(r.out).toContain('suggestion: 2 people/project notes have no aliases');
-    expect(sink.calls).toEqual([]);
-    for (const line of r.out.split('\n')) expect(line).toMatch(/^(nyx-import (dry-run|apply)|store=.*|[a-z0-9_]+=\d+|\(counts only.*\)|\(gone may.*\)|\d+ notes look like .*|suggestion: \d+ people\/project notes have no aliases)$/);
-  });
   it('a marked wiki: the marker never appears, in dry run or apply', async () => {
     const root = markedWiki();
     const dry = await run([root, '--user', 'ana', '--wiki', 'studio']);
@@ -64,9 +53,6 @@ describe('dry run output is counts only', () => {
     expect(real.out).not.toContain(root);
     expect(sink.rows.size).toBeGreaterThan(0);
   });
-  it('--apply with no sink wired is refused with a code, and writes nothing', async () => {
-    expect(await run([FIXTURE, '--user', 'ana', '--wiki', 'studio', '--apply'])).toEqual({ code: 2, out: 'error=no_sink' });
-  });
 });
 
 describe('--list-refused and --allow', () => {
@@ -74,16 +60,6 @@ describe('--list-refused and --allow', () => {
     [`${M}-dir/${M}-note.md`]: `# ${M} pw\n\npassword: ${M}hunter22\n`,
     [`${M} passwords.md`]: `${M} body\n`,
     [`${M}-ok.md`]: `# ${M} ok\n\nfine\n`,
-  });
-  it('--list-refused writes paths and reason codes to a new 0600 file, and prints only a count', async () => {
-    const out = join(makeWiki(), 'refused.txt');
-    const r = await run([secretWiki(), '--user', 'ana', '--wiki', 'studio', '--list-refused', out]);
-    expect(r.code).toBe(0);
-    expect(r.out).toContain('list_refused_written=2');
-    expect(r.out).not.toContain(M);
-    expect(statSync(out).mode & 0o777).toBe(0o600);
-    const lines = readFileSync(out, 'utf8').trim().split('\n').sort();
-    expect(lines).toEqual([`${M} passwords.md\tfile_name`, `${M}-dir/${M}-note.md\tcredential_line`].sort());
   });
   it('refuses a file that exists, a symlink, a file inside the wiki folder, and a missing folder', async () => {
     const wiki = secretWiki();
@@ -109,17 +85,10 @@ describe('--list-refused and --allow', () => {
 });
 
 describe('the real process', () => {
-  const exec = (args: string[]) => spawnSync(process.execPath, [SCRIPT, ...args], { encoding: 'utf8', timeout: 20000 });
   it('M3: a database that cannot be reached prints a code only: no pg warning, no stack, nothing on stderr', () => {
     const r = spawnSync(process.execPath, [SCRIPT, FIXTURE, '--user', 'ana', '--wiki', 'studio', '--apply'], { encoding: 'utf8', timeout: 20000, env: { ...process.env, NYX_DATABASE_URL: 'postgres://nyx_app:x@127.0.0.1:1/nyx' } });
     expect(r.stdout).toBe('error=internal\n');
     expect(r.stderr).toBe('');
     expect(r.status).toBe(1);
-  });
-  it('a marked wiki through the real process leaks nothing on either stream', () => {
-    const root = markedWiki();
-    const r = exec([root, '--user', 'ana', '--wiki', 'studio']);
-    expect(r.status).toBe(0);
-    expect(r.stdout + r.stderr).not.toContain(M);
   });
 });

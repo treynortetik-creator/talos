@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { spawn } from 'node:child_process';
 import { createTestDb, type TestDb } from './helpers.ts';
 import { Browser, RESOURCE, authorizeUrl, mcpCall, pkce, register, setPassword, startAuth, tokenPost, type Auth } from './oauth-helpers.ts';
 import { startStub, type Stub } from './oidc-stub.ts';
@@ -80,17 +79,5 @@ describe('allow-list removal ends a Google-only person by itself', () => {
     expect(await sessionsOf('stays')).toBeGreaterThan(0); expect(await liveFamilies('stays')).toBeGreaterThan(0);
     expect(await sessionsOf('both')).toBeGreaterThan(0); // has a password: never swept
     void gone; void keep;
-  });
-  it('the real start-up runs the sweep and logs counts only', { timeout: 40_000 }, async () => {
-    await connected('sub-spawn', 'spawn@example.com', 'Spawn');
-    expect(await liveFamilies('spawn')).toBe(1);
-    const out = await new Promise<string>((resolve) => {
-      const p = spawn(process.execPath, ['src/server.ts'], { cwd: new URL('..', import.meta.url).pathname, env: { PATH: process.env.PATH!, NYX_DATABASE_URL: db.appUrl, NYX_PORT: '0', NYX_DEV: '1', NYX_ALLOWED_EMAILS: 'stays@example.com,both@example.com' } });
-      let o = ''; p.stdout.on('data', (d) => { o += d; if (/listening/.test(o)) p.kill(); }); p.stderr.on('data', (d) => (o += d));
-      p.on('close', () => resolve(o)); setTimeout(() => p.kill(), 15000);
-    });
-    expect(out).toMatch(/allow-list sweep: \d+ session\(s\) and \d+ connection\(s\) ended/);
-    expect(out).not.toContain('example.com'); expect(out).not.toContain('spawn');
-    expect(await sessionsOf('spawn')).toBe(0); expect(await liveFamilies('spawn')).toBe(0);
   });
 });

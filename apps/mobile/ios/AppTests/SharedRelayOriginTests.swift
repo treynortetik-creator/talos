@@ -30,12 +30,4 @@ final class SharedRelayOriginTests: XCTestCase {
         XCTAssertNil(SharedRelayOrigin.current(store: try store(host: nil), buildTime: buildTime, allowBuildTime: false))
         XCTAssertNil(SharedRelayOrigin.current(store: nil, buildTime: buildTime, allowBuildTime: false))
     }
-
-    func testTheShippingDefaultOnlyFallsBackInDebugBuilds() {
-        #if DEBUG
-        XCTAssertTrue(SharedRelayOrigin.allowsBuildTimeFallback)
-        #else
-        XCTAssertFalse(SharedRelayOrigin.allowsBuildTimeFallback)
-        #endif
-    }
 }

@@ -2,6 +2,7 @@
 import { existsSync } from 'node:fs'
 import type { AccountInfo, Options, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
 import { accountProblemSentence } from './sdk-thread/checks.ts'
+import { CLAUDE_KEEP_DAYS } from './supervisor/worker-quiet-settings.ts'
 
 function toTitleCaseWords(value: string): string {
   const parts: Array<string> = []
@@ -125,7 +126,7 @@ export async function probeAccount(path: string, env: NodeJS.ProcessEnv, query?:
         abortController: abort,
         persistSession: false,
         settingSources: ['user', 'project', 'local'],
-        settings: { disableAllHooks: true },
+        settings: { disableAllHooks: true, cleanupPeriodDays: CLAUDE_KEEP_DAYS },
         allowedTools: [],
         mcpServers: {},
         ...(existsSync(managedMcp) ? {} : { strictMcpConfig: true }),

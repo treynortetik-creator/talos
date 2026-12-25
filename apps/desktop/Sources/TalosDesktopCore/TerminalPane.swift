@@ -11,7 +11,7 @@ public enum TerminalPane {
 
   public static func choose(configured: Bool, hasLiveChild: Bool, sessionExists: Bool) -> Choice {
     if hasLiveChild || sessionExists { return .attach }
-    return .note(configured ? "No agent session yet. Menu → Start my agent." : "Talos isn't set up yet. Menu → Set up Talos…")
+    return .note(configured ? "No agent session yet. Menu → Start Talos." : "Talos isn't set up yet. Menu → Set up Talos…")
   }
 }
 
@@ -106,8 +106,9 @@ public enum ThreadSessions {
     guard let home = talosHome, WorkerFence.isSafe(talosHome: home) else { return nil }
     // the optional guards ride in the same inline settings, since Claude Code takes one --settings; the Talos-home deny goes in after
     // them, as a union, exactly as a worker's does
-    guard let base = (try? JSONSerialization.jsonObject(with: Data(pluginsOffSettings.utf8))) as? [String: Any],
-      let merged = GuardsSettings.merged(InstructionFiles.merged(base), talosHome: home),
+    guard var base = (try? JSONSerialization.jsonObject(with: Data(pluginsOffSettings.utf8))) as? [String: Any] else { return nil }
+    base["cleanupPeriodDays"] = WorkerSpec.claudeKeepDays  // this session sweeps every conversation's record too
+    guard let merged = GuardsSettings.merged(InstructionFiles.merged(base), talosHome: home),
       let fenced = WorkerFence.applying(merged, talosHome: home),
       // and Claude Code's own computer use off, as for every other Talos session (Talos's screen tools replace it)
       let data = try? JSONSerialization.data(withJSONObject: GuardsSettings.denyingComputerUse(fenced), options: [.sortedKeys])

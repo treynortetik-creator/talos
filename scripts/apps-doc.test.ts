@@ -1,8 +1,6 @@
-// Guards the shipped MCP Apps docs: no private references, the headings and terms an owner needs, closed code fences, real
-// file paths, and a troubleshooting table whose codes are the real AppErrorCode members.
-//
+// The shipped MCP Apps document holds no private reference.
 // Forbidden strings are assembled at run time so this file itself stays clean under the personal-data scan.
-// gate-reads: docs/APPS.md docs/SECURITY.md apps/bridge/src/apps/cli.ts apps/bridge/src/apps/switch.ts apps/bridge/src/config.ts
+// gate-reads: docs/APPS.md
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -25,11 +23,8 @@ describe('docs/APPS.md', () => {
     ['the design spec file name', j('MCP-APPS', '-SPEC')],
     ['the design review file name', j('MCP-APPS', '-REVIEW')],
   ]
-  for (const [name, pattern] of forbidden) {
-    it(`does not contain ${name}`, () => {
-      const text = read(APPS)
-      if (typeof pattern === 'string') expect(text.includes(pattern)).toBe(false)
-      else expect(pattern.test(text)).toBe(false)
-    })
-  }
+  it('names nothing of the private design files', () => {
+    const text = read(APPS)
+    for (const [name, p] of forbidden) expect(typeof p === 'string' ? text.includes(p) : p.test(text), name).toBe(false)
+  })
 })

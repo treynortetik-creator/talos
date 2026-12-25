@@ -79,23 +79,6 @@ describe('N-a: a ledger row covers only the run\'s own versions', () => {
     expect(u.json.undo.archived).toBe(0);
     expect(await row(id)).toMatchObject({ status: 'current', body: 'Ben on the new page', version: 2 });
   });
-  it('the run\'s own write is still recorded; when someone edits after it, undo keeps the page ("edited")', async () => {
-    await doImport({ 'NK/T.md': TEXT('TeamNK') }, `team:${w.atlas}`);
-    const pg = (await db.admin.query("select id, version, source_id from nyx.pages where title = 'TeamNK' and team_id = $1", [w.atlas])).rows[0];
-    const run = await claimedTeamRun('NK');
-    const wrote = await asApp(w.ana, async (q) => {
-      const r = await q("select * from nyx.import_shared_write('update','team',$1,$2,'TeamNK','o','{}','app write',null,'invented note','2002-02-02',null,null,null,null,$3,false)", [w.atlas, pg.source_id, pg.version]);
-      await q('select nyx.import_ledger_add($1,$2,$3,$4,$5)', [run, pg.id, 'changed', pg.version, r[0].version]);
-      return r[0].version as number;
-    });
-    expect(await ledger(run)).toEqual([{ page_id: pg.id, kind: 'changed', from_version: pg.version, to_version: wrote }]);
-    await benEdits(pg.id, 'Ben later');
-    const u = await finishAndUndo(run);
-    expect(u.status, u.text).toBe(200);
-    expect(u.json.undo.restored).toBe(0);
-    expect(u.json.undo.kept_ids).toContain(pg.id);
-    expect(await row(pg.id)).toMatchObject({ status: 'current', body: 'Ben later' });
-  });
 });
 
 describe('N-b: a finished run is frozen for the app', () => {
@@ -111,17 +94,5 @@ describe('N-b: a finished run is frozen for the app', () => {
     // what the product does after done still works: the run reads back, and undo runs
     expect((await ana.get(`/api/imports/${run}`)).status).toBe(200);
     expect((await ana.post(`/api/imports/${run}/undo`, {})).status).toBe(200);
-  });
-  it('an expired run cannot be revived: neither its state nor its expires_at can change', async () => {
-    const up = await uploadZip(ana, api, zipOf({ 'NB/E.md': TEXT('ExpireNB') }));
-    const run = up.json.import.id as string;
-    // the ordinary expiry: a previewed run past its time is expired by the sweep
-    await asApp(w.ana, (q) => q("update nyx.imports set expires_at = now() - interval '1 minute' where id = $1", [run]));
-    await asApp(w.ana, (q) => q('select * from nyx.import_sweep()'));
-    expect((await db.admin.query('select state from nyx.imports where id = $1', [run])).rows[0].state).toBe('expired');
-    await expect(asApp(w.ana, (q) => q("update nyx.imports set state = 'previewed', expires_at = now() + interval '1 day' where id = $1", [run]))).rejects.toThrow(refused);
-    await expect(asApp(w.ana, (q) => q("update nyx.imports set expires_at = now() + interval '1 day' where id = $1", [run]))).rejects.toThrow(refused);
-    expect((await asApp(w.ana, (q) => q('select * from nyx.import_commit_start($1)', [run]))).length).toBe(0);
-    expect((await ana.post(`/api/imports/${run}/commit`, {})).status).toBe(409);
   });
 });

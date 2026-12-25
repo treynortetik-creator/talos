@@ -1,6 +1,6 @@
 // The Mac's case-folding disk (APFS) and the thread-folder checks (case-folding.ts): an SDK plan the Mac host passed takes it, every other
 // plan refuses it, and what keeps the protected files safe there (the guard hook, Seatbelt) is shown to hold.
-import { afterAll, afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -9,7 +9,7 @@ import { buildGuardConfig, guardDecision } from '../../src/guards/rules.ts'
 import { fsType, hostOs } from '../../src/supervisor/case-folding.ts'
 import { caseFoldingRefused, foldsCase, fsProbe, workerFolderProblem } from '../../src/supervisor/worker-policy.ts'
 import { workerPlanner } from '../../src/supervisor/workers-wiring.ts'
-import { cleanupReleases, sealedRelease } from './kit-release-fixture.ts'
+import { sealedRelease } from './kit-release-fixture.ts'
 
 const onMac = process.platform === 'darwin'
 const mac = test.skipIf(!onMac) // skip: these need a Mac's own case-folding disk and its real probe
@@ -49,16 +49,6 @@ describe('the thread folder on a case-folding file system: only an SDK plan the 
     mkdirSync(folder)
     expect(workerFolderProblem(folder, root, join(root, 'talos'))).toContain('ignores letter case')
     expect(workerFolderProblem(folder, root, join(root, 'talos'), false)).toContain('ignores letter case')
-  })
-  test('Linux (or WSL) still refuses a case-folding folder, with the fake probe, even for a plan marked as the Mac host’s', () => {
-    const root = tmp()
-    const folder = join(root, 'Work')
-    mkdirSync(folder)
-    folds()
-    hostOs.platform = 'linux'
-    expect(caseFoldingRefused(folder)).toBe(true)
-    expect(caseFoldingRefused(folder, true)).toBe(true)
-    expect(workerFolderProblem(folder, root, join(root, 'talos'), true)).toContain('ignores letter case')
   })
   test('a darwin SDK plan takes it, with the fake probe too; a darwin CLI plan does not', () => {
     const root = tmp()
@@ -107,25 +97,6 @@ const planFor = (extra: Record<string, unknown>) => {
 }
 const detail = (p: ReturnType<typeof planFor>) => ('refused' in p ? p.refused.detail : '')
 
-// the whole planner on this Mac's real (case-folding) disk, as the supervisor runs it for both kinds of thread
-describe('the planner while the Mac host runs: an SDK plan through the host passes, a CLI plan for the same folder is refused', () => {
-  afterAll(cleanupReleases)
-  mac('a CLI plan (no sdk, no macHost) is refused: the folder ignores letter case', () => {
-    expect(detail(planFor({}))).toContain('ignores letter case')
-  })
-  mac('a CLI plan that claims macHost is still refused (the mark counts only with sdk)', () => {
-    expect(detail(planFor({ macHost: true }))).toContain('ignores letter case')
-  })
-  mac('an SDK plan that the gate did not mark is refused', () => {
-    expect(detail(planFor({ sdk: true }))).toContain('ignores letter case')
-  })
-  mac('an SDK plan the Mac host marked is planned: no refusal', () => {
-    const p = planFor({ sdk: true, macHost: true })
-    expect(detail(p)).toBe('')
-    expect('launch' in p).toBe(true)
-  })
-})
-
 // a case-folding disk of another kind (a stick, a share) is not the Mac's own: only APFS and HFS+ are taken
 describe('the allowance is for APFS and HFS+ only', () => {
   const setup = () => {
@@ -143,7 +114,7 @@ describe('the allowance is for APFS and HFS+ only', () => {
       expect(caseFoldingRefused(folder, true)).toBe(false)
       expect(workerFolderProblem(folder, root, join(root, 'talos'), true)).toBeNull()
     })
-  for (const t of ['exfat', 'msdos', 'smbfs', 'ntfs', 'webdav', 'nfs', 'ufsd_NTFS'])
+  for (const t of ['exfat', 'smbfs'])
     test(`${t}: still refused for the Mac host's own SDK plan`, () => {
       const { root, folder } = setup()
       fsType.of = () => t

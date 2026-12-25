@@ -62,53 +62,18 @@ struct ReviewD2ViewerTests {
     let v = attach(r, d)
     defer { v.terminate() }
     #expect(r.wait(5) { v.running })
-    usleep(600_000)
+    usleep(UInt32(400_000 * waitScale))
     _ = tmux(r, "set-buffer", "--", "anything\r")
     #expect(v.typeDirectly(sgr(1, 10, 10)))
     usleep(60_000)
     #expect(v.typeDirectly(sgr(1, 10, 10, press: false)))
-    usleep(1_500_000)
+    usleep(1_000_000)  // timing-ok: a negative window, nothing may come in it
     #expect(r.config.session.confirmedAt == nil, "a pasted Return answered the dev-channel dialog")
     #expect(r.screenContains(DialogMatcher.Strings.devTitle), "the dialog is still up")
   }
 
-  /// A wheel-up in the viewer puts the pane in copy mode. `send-keys -H` then goes to copy mode, not to the agent, so the
-  /// supervisor's one restart Enter is swallowed. OBSERVED: `auto_confirm`, the dialog stays up, `needs_you why=twice`, 15 s
-  /// later `auto_confirm_no_notice` and the session is SIGTERMed. Scrolling back to see why it crashed kills the restart.
-  @Test func theAutoConfirmEnterIsNotSwallowedByCopyMode() throws {
-    var t = Supervisor.Timings()
-    t.tick = 0.2
-    t.agentsPoll = 0.5
-    // The crash waits for the file below: a timed crash (FAKE_CRASH_SECONDS) starts when the agent does, and a loaded Mac can take
-    // longer than that to attach the viewer, so the whole restart ran before any wheel-up and the test proved nothing.
-    let r = try Rig(.tmux, scenario: "crash-after.sh", env: ["FAKE_CRASH_ON_FILE": "1"], timings: t)
-    defer { r.teardown() }
-    try coldStartConfirmed(r)
-    let d = Viewer()
-    let v = attach(r, d)
-    defer { v.terminate() }
-    #expect(r.wait(5) { v.running })
-    func wheelUp() -> Bool {
-      v.typeDirectly(sgr(64, 10, 10))  // the owner scrolling back to see what happened
-      return tmux(r, "display-message", "-p", "-t", "=agent:", "#{pane_in_mode}").hasPrefix("1")
-    }
-    // The premise first: the viewer is attached and a wheel-up really puts the pane in copy mode. Only then does the agent crash.
-    let sawMode = r.wait(30) { wheelUp() }
-    FileManager.default.createFile(atPath: r.stateDir + "/crash-now", contents: Data())
-    let end = Date().addingTimeInterval(12)
-    while Date() < end, r.starts.count < 2 || !isRunning(r.phase()) {
-      v.typeDirectly(sgr(64, 10, 10))  // and keeps scrolling through the crash and the restart
-      usleep(50_000)
-    }
-    usleep(800_000)
-    #expect(sawMode, "control: the pane did enter copy mode")
-    // 60 s is only a cap on a hang (the assertion is unchanged). It cannot rescue a swallowed Enter: that ends in
-    // `.stopped(.noNotice)` at noticeWait, which is terminal. The Enter reaching the agent is what theOneTmuxProcess… below pins.
-    #expect(r.wait(60) { isRunning(r.phase()) && r.sup.status.needsYou == nil }, "\(r.phase()) \(String(describing: r.sup.status.needsYou))")
-  }
-
-  /// The cause of the test above, pinned without any timing: `send` must be ONE tmux process. Two (cancel, then send-keys)
-  /// leave a gap in which a wheel-up re-enters copy mode and swallows the key. A shim counts the processes that carry
+  /// A wheel-up in the viewer puts the pane in copy mode, where a key is swallowed (it lost the one restart Enter): `send` must be
+  /// ONE tmux process. Two (cancel, then send-keys) leave a gap in which a wheel-up re-enters copy mode. A shim counts the processes that carry
   /// `send-keys`; the pane also really is in copy mode for the second send, and the key still reaches the program.
   @Test func aSendIsOneTmuxProcessAndReachesTheProgramEvenFromCopyMode() throws {
     let root = Rig.realPath((TestTemp.base as NSString).appendingPathComponent("talos-send-\(UUID().uuidString.prefix(8))"))
@@ -213,7 +178,7 @@ struct ReviewD2ViewerTests {
     try coldStartConfirmed(r)
     let pid = try #require(r.host.childPid)
     FileManager.default.createFile(atPath: flag, contents: nil)
-    usleep(1_500_000)  // several polls, every status query failing, the agent alive
+    usleep(1_000_000)  // timing-ok: several polls, every status query failing, the agent alive
     #expect(!r.audit.contains("host_lost=1"), "a live agent was reported lost: \(r.audit)")
     #expect(isRunning(r.phase()), "\(r.phase())")
     killpg(pid, SIGKILL)

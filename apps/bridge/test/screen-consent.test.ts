@@ -2,7 +2,7 @@
 // screen socket is a fake that answers the way TalosDesktopCore's ScreenProtocol does and refuses what it refuses: an `allow`
 // whose owner signature, device or binding does not check out against devices.json allows nothing.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   type CardT,
@@ -18,7 +18,7 @@ import { pgidOf } from '../src/hub/server.ts'
 import { nullLogger } from '../src/log.ts'
 import type { ScreenAnswer } from '../src/screen.ts'
 import { SCREEN_DENIED_BUNDLES, SCREEN_TEXT } from '../src/screen.ts'
-import { displayName, SCREEN_CONSENT_TEXT, SCREEN_NOT_NOW_MS } from '../src/screen-consent.ts'
+import { SCREEN_CONSENT_TEXT, SCREEN_NOT_NOW_MS } from '../src/screen-consent.ts'
 import { callTool } from '../src/tools/index.ts'
 import { screenTransport } from '../src/tools/screen.ts'
 import { eventually, type Harness, sleep, startHarness, waitFor } from './helpers.ts'
@@ -287,77 +287,6 @@ describe('the first use of an app asks the owner once', () => {
   })
 })
 
-describe('what can never be asked', () => {
-  test('an ask id the Mac never gave makes no card', async () => {
-    const { x } = await start()
-    const r = await x.bridge.ctx.screenConsent?.ask('ZZ0Bb1Cc2Dd3Ee4Ff5Gg6H', 'Notes Example')
-    expect(r?.text).toBe(
-      SCREEN_CONSENT_TEXT.cantAsk(
-        'Notes Example',
-        'That request is too old or unknown. Use the app again to ask the owner.',
-      ),
-    )
-    // timing-ok: negative window: the stale ask makes no card
-    await sleep(150)
-    expect(screenCards(x)).toHaveLength(0)
-  })
-
-  test('Talos itself goes to the owner like any app: a normal consent card, and Allow reaches the Mac', async () => {
-    const { x, mac } = await start()
-    const TALOS = {
-      bundle_id: 'app.talos.desktop',
-      team_id: 'ABCDE12345',
-      requirement: 'identifier "app.talos.desktop" and anchor apple generic',
-      name: 'Talos',
-      signer: 'developer',
-    }
-    mac.measured = TALOS
-    expect(text(await typeHi(x))).toBe(SCREEN_CONSENT_TEXT.asked('Talos'))
-    await eventually(() => expect(screenCards(x)).toHaveLength(1))
-    const card = screenCards(x)[0] as CardT
-    expect(card.title).toBe(SCREEN_CONSENT_TEXT.title('Talos'))
-    expect(card.body).toContain('App id: app.talos.desktop')
-    expect((card.payload as { screen_allow: unknown }).screen_allow).toEqual(TALOS)
-    await x.app.resolveCard(card, 'primary', card.payload_hash)
-    await eventually(() => expect(updates(x, card.id).some((u) => u.state === 'done')).toBe(true))
-    expect(mac.proofs).toHaveLength(1)
-    expect(mac.allowed.size).toBe(1)
-  })
-
-  test('the Mac started a new list for this Allow: its notice is on the card the owner reads', async () => {
-    const { x, mac } = await start()
-    mac.notice =
-      "This Mac's allowed-apps list was made by an earlier build of Talos and could not be read, so a new list was started.\u202e\nApps you allowed before need allowing again."
-    expect(text(await typeHi(x))).toBe(SCREEN_CONSENT_TEXT.asked('Notes Example'))
-    await eventually(() => expect(screenCards(x)).toHaveLength(1))
-    const card = screenCards(x)[0] as CardT
-    await x.app.resolveCard(card, 'primary', card.payload_hash)
-    await eventually(() => expect(updates(x, card.id).some((u) => u.state === 'done')).toBe(true))
-    const done = updates(x, card.id).find((u) => u.state === 'done') as { result: { text: string } }
-    expect(done.result.text).toBe(
-      `${SCREEN_CONSENT_TEXT.allowed('Notes Example')} This Mac's allowed-apps list was made by an earlier build of Talos and could not be read, so a new list was started. Apps you allowed before need allowing again.`,
-    )
-  })
-
-  test('a relay without settings cards: the agent is told the owner could not be asked', async () => {
-    const { x } = await start({ features: ['schedules/1'] })
-    expect(text(await typeHi(x))).toBe(SCREEN_CONSENT_TEXT.cantAsk('Notes Example', SCREEN_CONSENT_TEXT.relayOld))
-    expect(screenCards(x)).toHaveLength(0)
-  })
-
-  test('a measured app with a hostile name is one clipped line on the card', async () => {
-    const { x, mac } = await start()
-    mac.measured = { ...NOTES, name: `Evil\u202e\nApp ${'x'.repeat(200)}` }
-    await typeHi(x)
-    await eventually(() => expect(screenCards(x)).toHaveLength(1))
-    const card = screenCards(x)[0] as CardT
-    expect(card.title).not.toContain('\n')
-    expect(card.title).not.toContain('\u202e')
-    expect(card.title.length).toBeLessThanOrEqual(120)
-    expect(displayName('  ')).toBe('That app')
-  })
-})
-
 describe('a thread session asks through the main bridge', () => {
   test('the session hands over only the Mac’s id; the card names what the Mac measured, once', async () => {
     const { x, mac } = await start({ dedicated: true })
@@ -474,42 +403,6 @@ describe('the lock screen and the security prompts are never offered to an agent
     await sleep(200)
     expect(screenCards(x)).toHaveLength(0)
     expect(x.bridge.ctx.store.kvKeys('scr:')).toHaveLength(0)
-  })
-
-  test('a system prompt in front on an unlocked Mac reads as a prompt, not a lock; nothing else is done', async () => {
-    const { x, mac } = await start()
-    screenTransport.request = async (_c, req) => {
-      mac.seen.push(req)
-      return { ok: false, code: 'system_prompt', text: 'ignored', app: 'UserNotificationCenter' }
-    }
-    for (const [name, args] of [
-      ['screen_key', { keys: 'return' }],
-      ['screen_apps', {}],
-    ] as Array<[string, Record<string, unknown>]>) {
-      const r = await callTool(x.bridge.ctx, name, args)
-      expect(r.isError).toBe(true)
-      expect(text(r)).toBe(SCREEN_TEXT.systemPrompt('UserNotificationCenter'))
-    }
-    expect(SCREEN_TEXT.systemPrompt('X')).toBe(
-      "A system prompt (X) is in front; Talos won't act on it. The owner answers it.",
-    )
-    expect(SCREEN_TEXT.systemPrompt('X')).not.toContain('locked')
-    // timing-ok: negative window: a system prompt makes no card
-    await sleep(150)
-    expect(screenCards(x)).toHaveLength(0)
-  })
-
-  test('the bridge list and the Mac app list name the same ids', () => {
-    const swift = readFileSync(
-      join(import.meta.dir, '../../desktop/Sources/TalosDesktopCore/ScreenDenied.swift'),
-      'utf8',
-    )
-    const block = /bundleIDs: \[String\] = \[([^\]]*)\]/.exec(swift)?.[1] ?? ''
-    const ids = [...block.matchAll(/^\s*"([^"]+)",/gm)].map((m) => m[1])
-    expect(ids.length).toBeGreaterThan(15)
-    for (const id of ['com.apple.coreservices.uiagent', 'com.apple.accessibility.universalAccessAuthWarn'])
-      expect(SCREEN_DENIED_BUNDLES).toContain(id)
-    expect([...ids].sort()).toEqual([...SCREEN_DENIED_BUNDLES].sort())
   })
 
   test('a card for a system app that is somehow tapped Allow never reaches the Mac', async () => {

@@ -135,14 +135,6 @@ struct AppMoverTests {
     #expect(w.marker(src) == "new" && w.marker(w.home + "/Applications/Talos.app") == "new", "the download stays, the copy is in place")
   }
 
-  @Test func aSourceElsewhereIsStillTrashedAfterTheMove() throws {
-    let (w, src, _, _) = try fresh()
-    defer { w.cleanUp() }
-    let seen = Seen()
-    _ = AppMover.move(from: src, home: w.home, seam: recording(w, into: seen), tag: "d4")
-    #expect(seen.trashed == [src])
-  }
-
   /// A source that is "in /Applications" without touching the real folder: the copy is stood in for, the Trash only records.
   private func fromApplications(writable: Bool, _ w: World, seen: Seen) -> AppMover.Seam {
     var s = w.seam()

@@ -25,7 +25,7 @@ import {
   type MainStatus,
   SESSION_TURN_THREAD_FEATURE,
 } from '@talos-app/protocol'
-import { bridgeChildEnv, fakeSdkQuery, t, waitFor } from '@talos-app/testkit'
+import { bridgeChildEnv, fakeClock, fakeSdkQuery, t, waitFor } from '@talos-app/testkit'
 import { agentLockPath, desktopJsonPath } from '../../src/app-managed.ts'
 import { openHistory } from '../../src/history-store.ts'
 import { psInfo } from '../../src/lifecycle.ts'
@@ -63,6 +63,7 @@ import { MainRuntime } from '../../src/supervisor/main-runtime.ts'
 import { MainSdkHost } from '../../src/supervisor/main-sdk.ts'
 import { systemIdentity } from '../../src/supervisor/proc.ts'
 import type { AgentEntry } from '../../src/supervisor/takeover.ts'
+import { keepMainReset } from '../../src/wake-me/limit-reset.ts'
 import { WorkerStore } from '../../src/worker/store.ts'
 import { startHarness } from '../helpers.ts'
 import { cleanFakeMainHosts, FakeHost } from './fake-main-host.ts'
@@ -89,7 +90,7 @@ function appFacts(home: string, agent: string, seal = true) {
   const dir = join(home, 'sdk-host')
   mkdirSync(join(dir, 'sandbox'), { recursive: true })
   const env = join(dir, 'login-env.json')
-  writeFileSync(env, JSON.stringify({ HOME: '/home/alex', PATH: '/usr/bin:/bin' }))
+  writeFileSync(env, JSON.stringify({ HOME: '/nohome/alex', PATH: '/usr/bin:/bin' }))
   chmodSync(env, 0o600)
   if (seal) writeFileSync(join(dir, 'seal-ok'), `ok ${Math.floor(Date.now() / 1000)}\n`)
   const real = realpathSync(agent)
@@ -935,10 +936,14 @@ type Up = Awaited<ReturnType<typeof agentsUp>>
 const liveEpoch = (u: Up) =>
   (JSON.parse(readFileSync(join(u.w.home, MAIN_LIVE_FILE), 'utf8')) as { epoch: string }).epoch
 const SESSION_ID = '11111111-2222-3333-4444-555555555555' // the fake child's session
+/** The bridge hands Main one control at a time; a request the host dropped would hold the next one back for a minute. */
+const forgetPending = (u: Up) => {
+  ;(u.h.bridge.ctx.session as unknown as { mainPending?: string }).mainPending = undefined
+}
 const STOP_AGAIN = 'Background tasks still running · tap Stop again to stop them'
 
 /** A turn Stop on the host agentsUp built: wakes Main, waits for the busy state of the NEW turn, taps Stop on that turn. */
-async function stopTurn(u: Up) {
+async function stopTurn(u: Up, before?: () => Promise<void>) {
   const idle = liveEpoch(u)
   raiseMainWake(u.w.home)
   await u.host.tick()
@@ -946,9 +951,25 @@ async function stopTurn(u: Up) {
   const busy = await u.h.app.expectFrame('session.state', (f) => f.state.busy === true && f.state.turn_id !== idle)
   const f = await u.h.app.sendSessionControl('general', { action: 'stop', turn_id: busy.state.turn_id })
   await waitFor(() => existsSync(u.requestPath), 3000, 'the stop request')
+  await before?.()
   await u.host.tick()
   return u.result(f.control_id as string)
 }
+
+it('a Stop that comes after Main’s turn ended drops the reset kept for the limit', async () => {
+  const u = await agentsUp(undefined, false)
+  try {
+    const result = await stopTurn(u, async () => {
+      u.child.finishTurn()
+      await flush()
+      keepMainReset(u.w.home, '2030-01-01T00:00:00.000Z') // what the limit result of that turn keeps
+    })
+    expect(result).toMatchObject({ text: "Stopped. Talos won't go on by itself." })
+    expect(existsSync(join(u.w.home, 'main-limit-reset.json'))).toBe(false)
+  } finally {
+    await u.down()
+  }
+})
 
 /** The idle Stop: the state shows Main idle with `stop` listed; the app sends a signed stop naming the session id. */
 async function idleStop(u: Up, afterEpoch?: string, turnId?: string) {
@@ -988,7 +1009,7 @@ it('a turn Stop says background tasks still run when one does, and the next Stop
 })
 
 it(
-  'an idle Stop that is unsigned or tampered, or whose idle epoch moved, stops nothing',
+  'an idle Stop that is unsigned or tampered, or taken by a host whose turn, tasks or session moved, stops nothing',
   async () => {
     const cases: Record<string, (req: { epoch: string; frame: Record<string, unknown> }) => void> = {
       unsigned: (req) => {
@@ -1001,90 +1022,62 @@ it(
         req.frame.agent_id = 'bg1'
       },
     }
-    for (const [name, tamper] of Object.entries(cases)) {
-      const u = await agentsUp()
-      try {
-        const { id } = await idleStop(u)
-        await waitFor(() => existsSync(u.requestPath), 3000, 'the request file')
-        const req = JSON.parse(readFileSync(u.requestPath, 'utf8')) as { epoch: string; frame: Record<string, unknown> }
-        tamper(req)
-        writeFileSync(u.requestPath, JSON.stringify(req))
-        const asked: number[] = []
+    const u = await agentsUp()
+    try {
+      const take = async (seen: { epoch: string; busy: boolean; tasks: boolean; session?: string }) => {
+        let asked = 0
         await takeMainControl(
           u.w.home,
           Date.now,
-          () => ({ epoch: req.epoch, busy: false, session: SESSION_ID, tasks: true }),
+          () => ({ session: SESSION_ID, ...seen }),
           async () => {},
           () => false,
           async () => true,
           undefined,
           undefined,
           async () => {
-            asked.push(1)
+            asked++
             return { stopped: 1, failed: 0 }
           },
         )
-        expect(asked, name).toEqual([])
-        expect(u.child.stoppedTasks, name).toEqual([])
-        expect(u.h.bridge.ctx.store.kvGet(`ctd:${id}`), name).toBe(`main:${req.epoch}`)
-      } finally {
-        await u.down()
+        expect(asked).toBe(0)
+        expect(u.child.stoppedTasks).toEqual([])
       }
-    }
-    // a good signature, but a turn began (a new epoch) before the host took it
-    const u = await agentsUp()
-    try {
-      const { id } = await idleStop(u)
-      await waitFor(() => existsSync(u.requestPath), 3000, 'the request file')
-      const asked: number[] = []
-      await takeMainControl(
-        u.w.home,
-        Date.now,
-        () => ({ epoch: 'a-newer-epoch', busy: true, session: SESSION_ID, tasks: true }),
-        async () => {},
-        () => false,
-        async () => true,
-        undefined,
-        undefined,
-        async () => {
-          asked.push(1)
-          return { stopped: 1, failed: 0 }
-        },
-      )
-      expect(asked).toEqual([])
-      expect(JSON.parse(u.h.bridge.ctx.store.kvGet(`ctd:${id}`) ?? '')).toMatchObject({
-        ok: false,
-        code: 'turn_mismatch',
-      })
+      const requested = async () => {
+        forgetPending(u)
+        const { id } = await idleStop(u)
+        await waitFor(() => existsSync(u.requestPath), 3000, 'the request file')
+        const req = JSON.parse(readFileSync(u.requestPath, 'utf8')) as { epoch: string; frame: Record<string, unknown> }
+        return { req, said: () => u.h.bridge.ctx.store.kvGet(`ctd:${id}`) ?? '' }
+      }
+      for (const [name, tamper] of Object.entries(cases)) {
+        const { req, said } = await requested()
+        tamper(req)
+        writeFileSync(u.requestPath, JSON.stringify(req))
+        await take({ epoch: req.epoch, busy: false, tasks: true })
+        expect(said(), name).toBe(`main:${req.epoch}`)
+      }
+      // a good signature, but a turn began (a new epoch) before the host took it
+      const moved = await requested()
+      await take({ epoch: 'a-newer-epoch', busy: true, tasks: true })
+      expect(JSON.parse(moved.said())).toMatchObject({ ok: false, code: 'turn_mismatch' })
+      // and Main having no live task by the time the host looks: the host's own flag decides
+      const none = await requested()
+      await take({ epoch: none.req.epoch, busy: false, tasks: false })
+      expect(JSON.parse(none.said())).toMatchObject({ ok: false, code: 'turn_mismatch' })
+      // or its session not being the one the frame names
+      const other = await requested()
+      await take({ epoch: other.req.epoch, busy: false, tasks: true, session: 'another-session' })
+      expect(JSON.parse(other.said())).toMatchObject({ code: 'turn_mismatch' })
     } finally {
       await u.down()
-    }
-    // and Main having no live task by the time the host looks: the host's own flag decides, the stop is refused
-    const v = await agentsUp()
-    try {
-      const { id } = await idleStop(v)
-      await waitFor(() => existsSync(v.requestPath), 3000, 'the request file')
-      const epoch = (JSON.parse(readFileSync(v.requestPath, 'utf8')) as { epoch: string }).epoch
-      await takeMainControl(
-        v.w.home,
-        Date.now,
-        () => ({ epoch, busy: false, session: SESSION_ID, tasks: false }),
-        async () => {},
-        () => false,
-      )
-      expect(JSON.parse(v.h.bridge.ctx.store.kvGet(`ctd:${id}`) ?? '')).toMatchObject({
-        ok: false,
-        code: 'turn_mismatch',
-      })
-    } finally {
-      await v.down()
     }
   },
   t(90_000),
 )
 
 it(
-  'an idle Stop naming another session is refused, a replayed one runs nothing twice, and one taken by a host in another session stops nothing',
+  'an idle Stop naming another session is refused, and a replayed one runs nothing twice',
   async () => {
     const u = await agentsUp()
     try {
@@ -1108,32 +1101,6 @@ it(
     } finally {
       await u.down()
     }
-    // the host's own recheck: its session is not the one the frame names
-    const v = await agentsUp()
-    try {
-      const { id } = await idleStop(v)
-      await waitFor(() => existsSync(v.requestPath), 3000, 'the request file')
-      const epoch = (JSON.parse(readFileSync(v.requestPath, 'utf8')) as { epoch: string }).epoch
-      let asked = 0
-      await takeMainControl(
-        v.w.home,
-        Date.now,
-        () => ({ epoch, busy: false, session: 'another-session', tasks: true }),
-        async () => {},
-        () => false,
-        async () => true,
-        undefined,
-        undefined,
-        async () => {
-          asked++
-          return { stopped: 1, failed: 0 }
-        },
-      )
-      expect(asked).toBe(0)
-      expect(JSON.parse(v.h.bridge.ctx.store.kvGet(`ctd:${id}`) ?? '')).toMatchObject({ code: 'turn_mismatch' })
-    } finally {
-      await v.down()
-    }
   },
   t(60_000),
 )
@@ -1155,19 +1122,14 @@ it(
         req.frame.device_id = 'd_aaaaaaaaaaaaaaaaaaaa'
       },
     }
-    for (const [name, tamper] of Object.entries(cases)) {
-      const u = await agentsUp()
-      try {
-        const id = await u.stopFrame('bg1')
-        await waitFor(() => existsSync(u.requestPath), 3000, 'the request file')
-        const req = JSON.parse(readFileSync(u.requestPath, 'utf8')) as { epoch: string; frame: Record<string, unknown> }
-        tamper(req)
-        writeFileSync(u.requestPath, JSON.stringify(req))
+    const u = await agentsUp()
+    try {
+      const take = async (epoch: string) => {
         const asked: string[] = []
         await takeMainControl(
           u.w.home,
           Date.now,
-          () => ({ epoch: req.epoch, busy: false }),
+          () => ({ epoch, busy: false }),
           async () => {},
           () => false,
           async (task) => {
@@ -1175,38 +1137,28 @@ it(
             return true
           },
         )
-        expect(asked, name).toEqual([])
-        expect(u.child.stoppedTasks, name).toEqual([])
-        expect(existsSync(u.requestPath), name).toBe(false) // consumed: one try
-        expect(u.h.bridge.ctx.store.kvGet(`ctd:${id}`), name).toBe(`main:${req.epoch}`) // never marked running, no result
-      } finally {
-        await u.down()
+        expect(asked).toEqual([])
+        expect(u.child.stoppedTasks).toEqual([])
+        expect(existsSync(u.requestPath)).toBe(false) // consumed: one try
       }
-    }
-    // a good signature, but Main's turn changed while the signature was being checked: nothing is stopped
-    const u = await agentsUp()
-    try {
-      const id = await u.stopFrame('bg1')
-      await waitFor(() => existsSync(u.requestPath), 3000, 'the request file')
-      const epoch = (JSON.parse(readFileSync(u.requestPath, 'utf8')) as { epoch: string }).epoch
-      const asked: string[] = []
-      await takeMainControl(
-        u.w.home,
-        Date.now,
-        () => ({ epoch: 'a-newer-epoch', busy: false }),
-        async () => {},
-        () => false,
-        async (task) => {
-          asked.push(task)
-          return true
-        },
-      )
-      expect(asked).toEqual([])
-      expect(JSON.parse(u.h.bridge.ctx.store.kvGet(`ctd:${id}`) ?? '')).toMatchObject({
-        ok: false,
-        code: 'turn_mismatch',
-      })
-      expect(epoch).not.toBe('a-newer-epoch')
+      const requested = async () => {
+        forgetPending(u)
+        const id = await u.stopFrame('bg1')
+        await waitFor(() => existsSync(u.requestPath), 3000, 'the request file')
+        const req = JSON.parse(readFileSync(u.requestPath, 'utf8')) as { epoch: string; frame: Record<string, unknown> }
+        return { req, said: () => u.h.bridge.ctx.store.kvGet(`ctd:${id}`) ?? '' }
+      }
+      for (const [name, tamper] of Object.entries(cases)) {
+        const { req, said } = await requested()
+        tamper(req)
+        writeFileSync(u.requestPath, JSON.stringify(req))
+        await take(req.epoch)
+        expect(said(), name).toBe(`main:${req.epoch}`) // never marked running, no result
+      }
+      // a good signature, but Main's turn changed while the signature was being checked: nothing is stopped
+      const { said } = await requested()
+      await take('a-newer-epoch')
+      expect(JSON.parse(said())).toMatchObject({ ok: false, code: 'turn_mismatch' })
     } finally {
       await u.down()
     }
@@ -1233,6 +1185,8 @@ const levelOf = (...tasks: Array<{ task_id: string; task_type: string; descripti
  * the agent started itself runs beside it. A newer message makes the host move the command after 3 s; the turn ends with both read.
  */
 async function movedAndTurnOver(u: Up) {
+  const clock = fakeClock()
+  ;(u.host['steerMove'] as unknown as { d: { clock: typeof clock } }).d.clock = clock
   raiseMainWake(u.w.home)
   await u.host.tick() // the first message: a turn
   u.child.say({
@@ -1250,7 +1204,8 @@ async function movedAndTurnOver(u: Up) {
   noteMainTurnThread(u.w.home, 'general') // read_inbound handed Main the message of this thread
   raiseMainWake(u.w.home) // a newer message while the command runs: the host moves it after 3 s
   await u.host.tick()
-  await new Promise((r) => setTimeout(r, t(3_300))) // the host's own timer, on the real clock
+  clock.advance(3_000)
+  await flush()
   expect(u.child.moves).toEqual(['toolu_sleep'])
   await u.step(levelOf(MOVED_SLEEP, DEV_SERVER)) // the CLI lists the moved command beside the dev server
   u.setWall(Date.now())

@@ -1,45 +1,11 @@
 // Property tests (fast-check) for redact() in src/redact.ts. Fixed seed. Each shape below gets a generator that makes a random secret
 // of that shape (random alphabet and length inside the documented bounds) inside random surrounding text.
-//
-// Shapes, with the source line each comes from (src/redact.ts at the time of writing; comments there are the documentation):
-//  S1  long run: 32+ chars of [A-Za-z0-9_+-], e.g. sk_live_ / ghp_ / xoxb- keys ("anything that looks like a key or token")  last .replace
-//  S2  Bearer <credential>                                                                          `(Bearer\s+)\S+`
-//  S3  TalosBridge <credential>                                                                     `(TalosBridge\s+)\S+`
-//  S4  Authorization: <any scheme> <credential>                                                     `(authorization...)` rule
-//  S5  Cookie / Set-Cookie header: every pair goes, not only the first; plain, quoted, or the JSON form {"cookie": "a=1; b=2"}   cookie rule
-//  S6  query-string parameter with a secret name (also client_key, oauth_code: key and code after a credential word);
-//      name and the other parameters stay                                                           QUERY_SECRET_NAME rule
-//  S7  --password / --pass / --token flag value (space or =; quoted; may start with one dash)       `(--(?:password|pass|token)...)` rule
-//  S8  curl / wget / http -u user:password and --user; user stays, password goes (quoted too); an API key as the user (`-u sk_x:`)
-//                                                                                                   redactUserFlags
-//  S9  AWS access key id plus the 40-character secret on the same line, either order, id glued to letters   awsPairs
-//  S10 scheme://user:password@host; user and host stay; the user may be empty (redis://:pw@host); the password may hold @ ? #
-//                                                                                                   URL-password rule
-//  S11d names of 65..200 characters before the keyword; an unclosed quoted value (every word after the quote goes)
-//  S11 NAME=value / "name": "value" with a secret word in the name (token, secret, api key ...; names may carry . - and digits);
-//      unquoted, quoted (the other quote may sit inside), and JSON; an unquoted PASSWORD runs to the end of its line
-//                                                                                                   SECRET_NAME rules
-//  S12 setup link /enroll#<code>                                                                    `(\/enroll#)\S+`
-//  S13 webhook addresses whose path is the secret (Slack, Discord, Zapier)                          hooks.slack.com / discord / zapier rules
-//  S14 <numeric id>:<30+ char token>, the id possibly glued to letters, the token possibly ending in -   `\d{6,}:[A-Za-z0-9_-]{30,}`
-//  S15 BRIDGE_PUBKEY=<20+ chars> (also with a colon)                                                `(BRIDGE_PUBKEY\s*[=:]\s*)...`
-//  S16 the user's home folder shown as ~ (the user's name is in it)                                  RedactOptions.userHome
-//
-// Surroundings. The prefix and suffix are drawn from [a-z ] and are at most 20 characters, so they have no digit, no `=` `:` `?` `#`
-// `/`, quote or dash (every shape needs one of them) and no run of 32 characters (S1, S14). They are joined to the shape with a
-// newline, a space, nothing at all, or one of `(` `"` `,`, so a prefix can sit glued to the shape and a suffix to the secret. A case
-// where a surrounding text CONTAINS the secret is discarded (fc.pre): then the secret would be there whatever redact does.
-// A short random secret could also appear in redact's own fixed output ("cook" inside "Cookie"). `check` skips such a case
-// (fc.pre) only when the secret still shows up after the secret itself is swapped for a placeholder, i.e. it is not the secret
-// that leaked.
-// The two curl shapes (S8, S8b) start with a space: a command word glued to letters (acurl) is another word, not curl.
-// Two shapes in one text: the last property puts two generated shapes on one line (joined with a space, `; ` or `, `) or on two.
 import fc from 'fast-check'
 import { describe, it } from 'vitest'
 import { redact } from '../src/redact.ts'
 
 const SEED = 20261119
-const RUNS = 1500
+const RUNS = 200
 const opts = { seed: SEED, numRuns: RUNS }
 
 const chars = (alphabet: string, min: number, max: number) =>

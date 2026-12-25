@@ -42,9 +42,6 @@ struct OsSandboxMcpWrappersTests {
 
   func web(_ line: String) -> [String: Any] { ["type": "http", "url": "https://x.example/mcp", "headersHelper": line] }
 
-  static let wrappers: [(String, [String])] = [
-    ("caffeinate", ["-i"]), ("arch", ["-arm64"]), ("time", ["-p"]), ("script", ["-q", "/dev/null"]), ("find", ["/", "-xdev", "-exec"]), ("env", []),
-  ]
   @Test func aPlainHelperIsKeptThroughTheLauncher() throws {
     let t = try tree()
     defer { t.cleanup() }
@@ -73,8 +70,6 @@ struct OsSandboxMcpWrappersTests {
   }
 
   // MARK: review round 1 (#2042): non-ASCII, runner shell lines, a command line in one word, more names
-
-  static let longS = "\u{017F}"
 
   @Test(arguments: [
     ("npx", ["-c", "id"]), ("npx", ["--call", "id"]), ("npx", ["--call=id"]), ("npm", ["exec", "--call", "id"]), ("npm", ["exec", "-c", "id"]),

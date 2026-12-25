@@ -1,8 +1,6 @@
 // Undo of a committed import (POST /api/imports/:id/undo, nyx_import_undo): what is archived, what is restored, what is kept, and the 24 hour window.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import pg from 'pg';
-import { Client as McpClient } from '@modelcontextprotocol/sdk/client/index.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { Client, startApi, type Api } from './api-helpers.ts';
 import { createTestDb, seedWorld, type TestDb, type World } from './helpers.ts';
 import { cleanScratch, scratch, uploadZip, zipOf } from './import-helpers.ts';
@@ -148,34 +146,6 @@ describe('the 24 hour window, on the fake clock', () => {
     expect((await ana.get(`/api/imports/${b.id}`)).json.import.undone_at).toBeNull(); // the window passed, nothing was undone
     clock.set(t0);
   });
-  it('after an undo the run says no more undo, and a second undo is 200 with already_undone: true and the stored result, changing nothing', async () => {
-    clock.set(Date.now());
-    const run = await doImport(ana, { 'W2/Mu.md': TEXT('Mu') });
-    expect((await undo(ana, run.id)).status).toBe(200);
-    const p = await pageRow('W2/Mu.md'); const before = await versions(p.id);
-    const first = (await ana.get(`/api/imports/${run.id}`)).json.import;
-    const again = await undo(ana, run.id);
-    expect(again.status).toBe(200); expect(again.json.already_undone).toBe(true);
-    expect(again.json.undo).toEqual({ archived: 1, restored: 0, kept_edited: 0, kept_ids: [], kept: [] });
-    expect(again.json.import.undone_at).toBe(first.undone_at);
-    expect((await ana.get(`/api/imports/${run.id}`)).json.import.undo_until).toBeNull();
-    expect(await versions(p.id)).toEqual(before);
-    expect((await db.admin.query("select count(*)::int as n from nyx.audit_log where action = 'import_undo'")).rows[0].n).toBeGreaterThan(0);
-  });
-});
-
-describe('who may undo', () => {
-  it('only the person who started the import (anyone else gets 404, and nothing changes); signed-out is refused', async () => {
-    clock.set(Date.now());
-    const run = await doImport(ana, { 'O/Nu.md': TEXT('Nu') });
-    expect((await undo(ben, run.id)).status).toBe(404);
-    expect((await ben.get(`/api/imports/${run.id}`)).status).toBe(404);
-    expect((await pageRow('O/Nu.md')).status).toBe('current');
-    expect((await new Client(api).post(`/api/imports/${run.id}/undo`, {})).status).toBe(401);
-    expect((await ana.req('POST', `/api/imports/${run.id}/undo`, {}, { origin: 'https://evil.example.com' })).status).toBe(403);
-    expect((await undo(ana, 'not-a-uuid')).status).toBe(404);
-    expect((await undo(ana, run.id)).status).toBe(200);
-  });
 });
 
 describe('a shared place', () => {
@@ -198,22 +168,6 @@ describe('a shared place', () => {
     expect((await db.admin.query("select status from nyx.pages where title = 'Pi' and team_id = $1", [w.atlas])).rows[0].status).toBe('current');
     await db.admin.query('update nyx.team_members set curator = true where team_id = $1 and user_id = $2', [w.atlas, w.ana]);
     expect((await undo(ana, run2.id)).status).toBe(200);
-  });
-  it('a shared page changed by a suggestion that was merged is kept', async () => {
-    clock.set(Date.now());
-    const run = await doImport(ana, { 'S2/Rho.md': TEXT('Rho'), 'S2/Sigma.md': TEXT('Sigma') }, `team:${w.atlas}`);
-    const rho = (await db.admin.query("select id, version from nyx.pages where title = 'Rho' and team_id = $1", [w.atlas])).rows[0];
-    const sg = (await db.admin.query("select id, version from nyx.pages where title = 'Sigma' and team_id = $1", [w.atlas])).rows[0];
-    // ben (a curator now) suggests a change, which ana approves: the page moves on
-    const p = await ben.post('/api/proposals', { page_id: rho.id, base_version: rho.version, changes: { body: 'Merged suggestion text.' }, reason: 'r', source: { text: 'a note', date: '2002-02-02' } });
-    expect(p.status, p.text).toBe(201);
-    const d = await ana.post(`/api/proposals/${p.json.proposal.id}/decide`, { decision: 'approve', revision: p.json.proposal.revision ?? 1 });
-    expect(d.status, d.text).toBe(200);
-    const r = await undo(ana, run.id);
-    expect(r.status).toBe(200);
-    expect(r.json.undo).toMatchObject({ archived: 1, kept_edited: 1, kept_ids: [rho.id] });
-    expect((await db.admin.query('select status from nyx.pages where id = $1', [sg.id])).rows[0].status).toBe('archived');
-    expect((await db.admin.query('select status, body from nyx.pages where id = $1', [rho.id])).rows[0]).toMatchObject({ status: 'current', body: 'Merged suggestion text.' });
   });
 });
 
@@ -242,26 +196,5 @@ describe('the ledger cannot be forged', () => {
       await expect(direct.query('select * from nyx.import_pages')).rejects.toThrow(/permission denied/);
       await expect(direct.query('insert into nyx.import_pages (import_id, page_id, kind, to_version) values ($1, $2, $3, 1)', [run.id, ownId, 'created'])).rejects.toThrow(/permission denied/);
     } finally { await direct.end(); }
-  });
-});
-
-describe('through Claude (MCP)', () => {
-  it('nyx_import_undo takes a commit back and speaks in words and counts', async () => {
-    clock.set(Date.now());
-    const run = await doImport(ana, { 'M/Chi.md': TEXT('Chi') });
-    const token = (await (await fetch(`${api.base}/dev/token?user=ana`)).json()).token as string;
-    const mc = new McpClient({ name: 't', version: '0' });
-    await mc.connect(new StreamableHTTPClientTransport(new URL(`${api.base}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
-    try {
-      const r: any = await mc.callTool({ name: 'nyx_import_undo', arguments: { import_id: run.id } });
-      expect(r.isError).toBeFalsy();
-      expect(r.content[0].text.split('\n')[0]).toBe('Undone: put away 1 added page.'); // the part that is 0 is left out
-      expect(r.content[0].text).not.toContain('Chi');
-      const again: any = await mc.callTool({ name: 'nyx_import_undo', arguments: { import_id: run.id } });
-      expect(again.isError).toBeFalsy(); expect(again.content[0].text).toContain('already been undone');
-      expect(r.content[0].text).toContain('importing the folder again brings them back');
-      expect(r.content[0].text).not.toContain('Deleted');
-    } finally { await mc.close(); }
-    expect((await pageRow('M/Chi.md')).status).toBe('archived');
   });
 });

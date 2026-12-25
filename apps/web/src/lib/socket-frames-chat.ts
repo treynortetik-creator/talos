@@ -97,8 +97,7 @@ export function onReceipt(ctx: FrameContext, frame: FrameOf<'receipt'>): void {
   waitingIds.delete(frame.message_id)
   if (frame.state === 'not_delivered') lostIds.add(frame.message_id)
   else lostIds.delete(frame.message_id) // the Mac took it after all (its phone was paired again): a stored copy must not turn it back
-  // a receipt from a Mac that can undo carries the message's undo point (for "Undo to here"); one without keeps it
-  patchMessage(frame.message_id, (m) => ({ ...m, receipt: frame.state, ...(frame.undo ? { undo: frame.undo } : {}) }))
+  patchMessage(frame.message_id, (m) => ({ ...m, receipt: frame.state }))
   // A relay that stores receipts stamps them. One that is the newest stored frame must move `lastSeq`, or every later
   // hello asks for it again. A receipt from a relay that does not store them has no seq and moves nothing.
   bumpSeq(frame)

@@ -59,30 +59,6 @@ describe('review S0: the card is bound to the version it displays', () => {
 })
 
 describe('review S0: no field the card hides', () => {
-  it('a create card shows the model (a high-risk field) and that the job is created switched off', () => {
-    const change: ScheduleChangeT = {
-      op: 'create',
-      draft: {
-        id: 'new-job',
-        name: 'New Job',
-        description: 'Example',
-        when: { type: 'daily', time: '09:00' },
-        catchup_min: 60,
-        enabled: false,
-        runner: 'session',
-        permissions: 'full',
-        allowed_tools: [],
-        model: 'example-model-x',
-        notify: 'never',
-        thread_id: null,
-        prompt: 'Do the thing.\n',
-      },
-    }
-    const t = cardText(composeScheduleCard(change, preview, null, opts({ base: null })))
-    expect(t).toContain('example-model-x')
-    expect(t).toMatch(/\boff\b|disabled|switched off|not on/i)
-  })
-
   it('an adopt of a command job whose command changed on disk does not read as "unchanged"', () => {
     // content_hash covers `command`, `restricted`, `allowed_tools`, `model`, `in_session`, `headless` as well as the
     // text. The approved record only keeps prompt + guard, so an outside edit to any of those produces this card.

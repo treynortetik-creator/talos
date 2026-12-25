@@ -108,6 +108,11 @@ export const AgentConfig = z.object({
    */
   media_keep_days: z.number().int().min(1).max(3650).nullable().default(null),
   /**
+   * How long this Mac keeps chat messages, in days; null keeps them for good (the default). The owner's own setting, never the
+   * agent's. Nothing is deleted in the hour after it changes.
+   */
+  chat_keep_days: z.number().int().min(1).max(36_500).nullable().default(null),
+  /**
    * "Lock Talos settings" (owner ruling 2026-11-14). Off (the default): the agent changes a setting when the owner asks it to, and
    * tells him at once how to undo it. On: the agent changes nothing itself; a change it proposes is a card. The agent may turn it on
    * when asked; only the owner turns it off, from the app or at the computer.
@@ -158,7 +163,7 @@ export const AgentConfig = z.object({
    * "Continue at the usage limit": when a session hits a claude.ai usage limit, Claude Code itself waits for the reset and goes on
    * with the task (its own `autoContinueAtUsageLimit` setting, which only ever waits: it never picks usage credits, an upgrade or
    * a plan change). Talos writes this value into each thread session's settings at its start, `true` or `false`, never leaving the
-   * key out. Absent or anything but a boolean reads as AUTO_CONTINUE_AT_LIMIT_DEFAULT. Changed from the app or by the agent, no card.
+   * key out. On the SDK, where Claude Code does not wait, Talos sets a wake for after the reset instead (wake-me/limit-reset.ts). Absent or anything but a boolean reads as AUTO_CONTINUE_AT_LIMIT_DEFAULT. Changed from the app or by the agent, no card.
    */
   auto_continue_at_limit: z.boolean().default(AUTO_CONTINUE_AT_LIMIT_DEFAULT).catch(AUTO_CONTINUE_AT_LIMIT_DEFAULT),
   /**

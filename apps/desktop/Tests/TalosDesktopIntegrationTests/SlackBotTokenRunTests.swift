@@ -117,6 +117,12 @@ struct SlackBotTokenRunTests {
     #expect(res.line == "Saved: replies go out as @bot in Team.")
     #expect(w.read("got.txt") == Self.token, "the program read the token from the terminal")
     #expect(w.read("args.txt") == "slack\nbot-token\nc1\n")
+    #expect(!(w.read("args.txt") ?? "").contains(Self.token))
+    #expect(!(w.read("env.txt") ?? "").contains(Self.token))
+    #expect(!res.line.contains(Self.token))
+    var t = Array(Self.token.utf8)
+    _ = SlackBotTokenRun.save(cli: OwnerCli.resolve(w.inputs()), connection: "c1", token: &t)
+    #expect(t.allSatisfy { $0 == 0 }, "the buffer holding the token is zeroed")
   }
 
   @Test func anOwnersOwnTalosAppHomeIsTheOneTheChildGets() throws {
@@ -218,19 +224,10 @@ struct SlackBotTokenRunTests {
 
   // MARK: the run
 
-  @Test func theTokenIsNotInArgvEnvOrTheShownLine() throws {
-    let w = try world("ok")
-    defer { try? FileManager.default.removeItem(atPath: w.root) }
-    let res = save(w)
-    #expect(!(w.read("args.txt") ?? "").contains(Self.token))
-    #expect(!(w.read("env.txt") ?? "").contains(Self.token))
-    #expect(!res.line.contains(Self.token))
-  }
-
   @Test func aWrongPromptGetsNoTokenAndAClearError() throws {
     let w = try world("wrongprompt")
     defer { try? FileManager.default.removeItem(atPath: w.root) }
-    let res = save(w, promptTimeout: 1.5 * waitScale)
+    let res = save(w, promptTimeout: 1 * waitScale)
     #expect(!res.ok)
     #expect(res.line == SlackBots.noPrompt)
     #expect(w.read("got.txt") == nil)
@@ -259,14 +256,6 @@ struct SlackBotTokenRunTests {
     let res = save(w)
     #expect(!res.ok)
     #expect(res.line == "bad …")
-  }
-
-  @Test func theBufferHoldingTheTokenIsZeroedAfterwards() throws {
-    let w = try world("ok")
-    defer { try? FileManager.default.removeItem(atPath: w.root) }
-    var t = Array(Self.token.utf8)
-    _ = SlackBotTokenRun.save(cli: OwnerCli.resolve(w.inputs()), connection: "c1", token: &t)
-    #expect(t.allSatisfy { $0 == 0 })
   }
 
   @Test func anEmptyTokenRunsNothing() throws {

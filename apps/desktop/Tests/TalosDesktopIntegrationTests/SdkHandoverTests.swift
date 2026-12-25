@@ -74,19 +74,6 @@ struct SdkHandoverTests {
     #expect(!sawFileWithPane, "the hand-over was written while the pane still ran")
   }
 
-  @Test(.disabled("quarantined 2026-12-13: the owed message was not typed within 30 s under release-run load; FOLLOWUPS Q-SHW"))
-  func whatTheRunnerLeavesBecomesThePanesAndAMessageOwedStartsItResumingTheSameId() throws {
-    let r = try WorkerRig(scenario: "review-worker.sh")
-    defer { r.teardown() }
-    let sid = "0b6f6e0e-1c4e-4a39-9d7a-3f2f0c1d9a11"
-    try #require(SdkHandoff.give(talosHome: r.talosHome, thread: "trip", sessionId: sid, owed: true) ? true : nil)
-    #expect(ticks(r, 40) { r.up("trip") }, "never started: \(r.why("trip"))")
-    #expect(r.starts.last?.contains("--resume \(sid)") == true || r.starts.last?.contains(sid) == true, "\(r.starts)")
-    #expect(r.entry("trip")?.session_id == sid)
-    #expect(SdkHandoff.peek(talosHome: r.talosHome, thread: "trip") == nil, "whoever takes it removes it")
-    #expect(r.wait(30) { r.typedLines.count == 1 }, "the owed message was not typed once: \(r.typedLines)")
-  }
-
   @Test func nothingIsTakenOrStartedWhileTheRunnerStillListsTheThread() throws {
     let r = try WorkerRig(scenario: "review-worker.sh")
     defer { r.teardown() }

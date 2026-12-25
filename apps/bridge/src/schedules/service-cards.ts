@@ -520,10 +520,10 @@ const RESTARTED_SAVING = 'The bridge restarted while saving this. Check it in Sc
 /**
  * The card kinds this sweep ends: the ones no other service ends after a restart. A list of what to end, never of what to skip: every other card
  * the bridge makes belongs to the service that made it, which knows if its work is under way and what may be true (SlackReply,
- * ActionRuleAsks, UndoCards and ConfigProposals recover(), the dialog services). This sweep runs late, once the scheduler has answered,
+ * ActionRuleAsks and ConfigProposals recover(), the dialog services). This sweep runs late, once the scheduler has answered,
  * so failing one of those here could say "failed" over work that is being done right now (#2150).
  */
-const SWEPT_KINDS: ReadonlySet<CardKind> = new Set<CardKind>(['schedule', 'app_action'])
+const SWEPT_KINDS: ReadonlySet<CardKind> = new Set<CardKind>(['schedule', 'app_action', 'undo'])
 
 /** `result.text` of a card (CardT) holds this many characters. */
 const CARD_RESULT_MAX = 500
@@ -564,8 +564,10 @@ export async function failStuckCards(this: ScheduleService) {
             text:
               row.binding.kind === 'app_action'
                 ? 'Talos restarted before this finished. It may not have run. Check before asking again.'
-                : RESTARTED_SAVING,
-            ...(row.binding.kind === 'app_action' ? { ran: 'unknown' as const } : {}),
+                : row.binding.kind === 'undo'
+                  ? 'Undo was removed from Talos before this finished. Check the folder.'
+                  : RESTARTED_SAVING,
+            ...(row.binding.kind === 'schedule' ? {} : { ran: 'unknown' as const }),
             at: this.iso(),
           },
         }),

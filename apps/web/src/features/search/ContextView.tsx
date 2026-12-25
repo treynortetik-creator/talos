@@ -10,6 +10,7 @@ import { SearchFallbackError, TalosClientError, useTalos, useTalosClient } from 
 import { useConnectionMeta } from '../../lib/connectionMeta.ts'
 import { dayLabel } from '../../lib/format.ts'
 import { replyExcerpt } from '../../lib/replyExcerpt.ts'
+import { useShownThread } from '../../lib/threadWindow.ts'
 import { cn } from '../../ui/cn.ts'
 import { RowErrorBoundary, rowRevision } from '../../ui/ErrorBoundary.tsx'
 import { IconBack } from '../../ui/icons.tsx'
@@ -81,6 +82,7 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
   }
 
   // Messages cached on this device are the offline fallback: the context works only inside that range.
+  useShownThread(threadId)
   const cachedList = useTalos((s) => ownValue(s.messages, threadId))
   const pending = useConnectionMeta((s) => s.queuedIds.includes(messageId) || Boolean(ownValue(s.failed, messageId)))
 

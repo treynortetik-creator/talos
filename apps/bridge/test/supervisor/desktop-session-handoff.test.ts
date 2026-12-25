@@ -1,7 +1,7 @@
 // On the Mac app's own home Main's new session id and "conversation seen" are left for the app in desktop-session-handoff.json (the bridge
 // never edits desktop.json). Linux and a second home on a Mac write none.
 import { afterEach, describe, expect, it } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DESKTOP_SESSION_HANDOFF_FILE, DesktopSessionHandoff } from '@talos-app/protocol'
@@ -73,19 +73,6 @@ describe('the session hand-off to the Mac app', () => {
     // and the other way round: a new id after a seen mark drops the mark
     saveSessionId(x.home, NEWER, x.user)
     expect(handoff(x)).toMatchObject({ id: NEWER, previous_ids: [OLD_PREV, OLD, NEW], conversation_seen: null })
-  })
-
-  it('Linux and a second home on a Mac write supervisor.json only', () => {
-    for (const make of [() => world({ platform: 'linux' }), () => world({ appHome: false })]) {
-      const w = make() // the platform is set as each world is made
-      saveSessionId(w.home, NEW, w.user)
-      markConversationSeen(w.home, NEW, w.user)
-      expect(existsSync(w.file)).toBe(false)
-      expect(JSON.parse(readFileSync(join(w.home, 'supervisor.json'), 'utf8')).session).toMatchObject({
-        id: NEW,
-        conversation_seen: true,
-      })
-    }
   })
 
   it('reads the saved session while the desktop handoff is pending', async () => {

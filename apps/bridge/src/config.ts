@@ -53,10 +53,10 @@ export type BridgeEnv = {
   /** False only in tests: never probe PATH or ~/.local/share for a real Chronos. */
   chronosAutoDiscover: boolean
   /**
-   * How many days of message history the Mac keeps, and so how far back search reaches (docs/V2-FEATURES.md V3.1, V10
-   * Q1). Default 90; `0` = keep message text forever (TALOS_APP_HISTORY_DAYS).
+   * TALOS_APP_HISTORY_DAYS: how many days of messages the Mac keeps, 0 = for good, null = not set. A value here is taken into the
+   * setting `chat_keep_days` once (chat-keep.ts); that setting is what counts.
    */
-  historyDays: number
+  historyDays: number | null
   /** The environment names this process runs under (test builds say `test`). */
   nodeEnv: string | undefined
   /** Headless `claude -p` runs export CHRONOS_JOB (S3.6). */
@@ -123,11 +123,11 @@ function num(value: string | undefined, fallback: number): number {
   return Number.isFinite(n) && n > 0 ? n : fallback
 }
 
-/** 0 = forever; a positive whole number of days; anything else falls back to 90. */
-function historyDays(value: string | undefined): number {
-  if (value === undefined || value.trim() === '') return 90
+/** 0 = for good; a positive whole number of days; anything else reads as not set, which deletes nothing. */
+function historyDays(value: string | undefined): number | null {
+  if (value === undefined || value.trim() === '') return null
   const n = Number(value)
-  return Number.isInteger(n) && n >= 0 && n <= 36_500 ? n : 90
+  return Number.isInteger(n) && n >= 0 && n <= 36_500 ? n : null
 }
 
 /**
@@ -260,8 +260,6 @@ export function paths(home: string, inboxRoot: string = join(homedir(), '.talos-
     relayFeatures: join(home, 'relay-features.json'),
     /** The versions the live bridge started cleanly from, newest first; `talos-app rollback` reads it. */
     goodStarts: join(home, 'good-starts.json'),
-    /** Undo points' copies of folders that are not git (undo/snapshot.ts). */
-    undo: join(home, 'undo'),
   }
 }
 export type BridgePaths = ReturnType<typeof paths>

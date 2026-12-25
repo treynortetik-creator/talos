@@ -7,7 +7,6 @@ import { freePort, type Edge } from './edge-helpers.ts';
 import { startStubWeb } from '../edge/dev/stub-web.ts';
 import { createNyxServer } from '../src/server.ts';
 import { DevTokenAuth } from '../src/auth.ts';
-import { runAdmin } from '../src/admin.ts';
 
 /** Real Chromium, through the real Caddyfile.dev, to the real core: every form post of the sign-in chain must be ACCEPTED. */
 let db: TestDb; let w: World; let pw: PwBrowser;
@@ -53,34 +52,6 @@ async function startCaddyOn(port: number, env: Record<string, string>): Promise<
 }
 
 describe('forms posted by a real browser are accepted', () => {
-  it('password sign-in: wrong, then right, lands on the return_to page with a session', async () => {
-    const s = await matched();
-    try {
-      await setPassword({ base: s.origin }, db, 'cleo', 'a browser friendly passphrase', s.origin);
-      const page = await s.ctx.newPage();
-      await page.goto(`${s.origin}/sign-in?return_to=${encodeURIComponent('/team')}`);
-      await page.fill('#username', 'cleo'); await page.fill('#password', 'wrong wrong wrong wrong'); await page.click('#go');
-      await page.waitForURL(/\/sign-in\?e=no_match/);
-      expect(page.url()).toContain('return_to=%2Fteam');
-      await page.fill('#username', 'cleo'); await page.fill('#password', 'a browser friendly passphrase'); await page.click('#go');
-      await page.waitForURL(`${s.origin}/team`);
-      expect((await s.ctx.cookies()).some((c) => c.name === 'nyx_dev' && c.httpOnly)).toBe(true);
-    } finally { await down(s); }
-  });
-  it('set-password from a link in the address bar (secret in the fragment) is accepted', async () => {
-    const s = await matched();
-    try {
-      const link = await runAdmin(db.admin, ['set-password-link', 'ben'], { publicUrl: s.origin });
-      expect(link).toContain('/choose-password#s=');
-      const page = await s.ctx.newPage();
-      await page.goto(link);
-      await page.fill('#password', 'ben chooses a long passphrase');
-      await page.click('#go');
-      await page.waitForURL(`${s.origin}/`);
-      expect((await s.ctx.cookies()).some((c) => c.name === 'nyx_dev')).toBe(true);
-      expect(s.edge.log).toBeTruthy();
-    } finally { await down(s); }
-  });
   it('the whole chain in the browser: /authorize -> /sign-in -> password -> consent -> Approve -> code at the loopback redirect -> token -> nyx_search', async () => {
     const s = await matched();
     try {

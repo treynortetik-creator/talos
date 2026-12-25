@@ -10,9 +10,9 @@ import { writeAgentRequest } from '../../src/agent-recover.ts'
 import { restartActorWiring, restartInputs } from '../../src/supervisor/restart-wiring.ts'
 
 const BARE = { PATH: '/usr/bin:/bin' }
-const LOGIN = { PATH: '/home/alex/.local/bin:/usr/bin:/bin' }
+const LOGIN = { PATH: '/nohome/alex/.local/bin:/usr/bin:/bin' }
 const cfg = {
-  agentDir: '/home/alex/agent',
+  agentDir: '/nohome/alex/agent',
   claudePath: 'auto',
   args: [],
   env: {},
@@ -21,7 +21,7 @@ const cfg = {
 
 // a claude that is only in the login shell's PATH, as a user install is
 const resolveClaude = (_p: string, env: Record<string, string>) =>
-  (env.PATH ?? '').split(':').includes('/home/alex/.local/bin') ? '/home/alex/.local/bin/claude' : null
+  (env.PATH ?? '').split(':').includes('/nohome/alex/.local/bin') ? '/nohome/alex/.local/bin/claude' : null
 
 const base = {
   readCfg: () => cfg,
@@ -51,7 +51,7 @@ describe('who takes agent-request.json (#1415)', () => {
       firstStartRuns: () => false,
       startRuns: () => false,
       home,
-      userHome: '/home/alex',
+      userHome: '/nohome/alex',
       audit: () => {},
       main: {
         status: () => ({ sessionId: null, ...(paneRunBy ? { paneRunBy } : {}), restarts: [] }),
@@ -97,7 +97,7 @@ describe('is the app’s pane up after it took Main over (#2426)', () => {
         firstStartRuns: () => false,
         startRuns: () => false,
         home,
-        userHome: '/home/alex',
+        userHome: '/nohome/alex',
         audit: () => {},
         main: {
           status: () => ({ sessionId: null, phase, restarts: [] }),

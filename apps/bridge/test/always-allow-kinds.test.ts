@@ -84,7 +84,7 @@ describe('after a grant, the next card of that kind passes without a card', () =
         h = await start(grant(kind))
         const r = await h.bridge.callTool('card', agentCard(kind))
         expect(text(r)).toMatch(/approved without a card/)
-        await sleep(t(300)) // timing-ok: negative window, nothing is sent after the call returned
+        await sleep(50) // timing-ok: negative window, nothing is sent after the call returned
         expect(cardsOnWire(h).filter((c) => c.title === `A ${kind} thing`)).toHaveLength(0)
       },
       HARNESS_START_MS + t(20_000),
@@ -134,8 +134,8 @@ describe("the agent's card cannot carry the bridge's own payload marks", () => {
   )
 })
 
-describe('a card the bridge made (schedule, undo) is applied as his tap would be', () => {
-  const bridgeCard = (x: Harness, kind: 'schedule' | 'undo' | 'config') => {
+describe('a card the bridge made (schedule, config) is applied as his tap would be', () => {
+  const bridgeCard = (x: Harness, kind: 'schedule' | 'config') => {
     const now = x.bridge.ctx.clock.now()
     const c = Card.parse({
       id: newId('c'),
@@ -156,9 +156,7 @@ describe('a card the bridge made (schedule, undo) is applied as his tap would be
       payload:
         kind === 'config'
           ? { v: 1, base_rev: 1, reason: 'x', changes: [{ path: 'agent.name', old: 'Talos', new: 'Hal' }] }
-          : kind === 'schedule'
-            ? { v: 1, own_risk: 'low' }
-            : { v: 1 },
+          : { v: 1, own_risk: 'low' },
       payload_hash: `sha256:${'0'.repeat(64)}`,
       state: 'pending',
       created_at: new Date(now).toISOString(),
@@ -168,7 +166,7 @@ describe('a card the bridge made (schedule, undo) is applied as his tap would be
     x.bridge.ctx.ledger.create(c, 'bridge')
     return c
   }
-  for (const kind of ['schedule', 'undo'] as const)
+  for (const kind of ['schedule', 'config'] as const)
     test(
       `${kind}: granted, the handler gets the approved card and no card is shown; not granted, nothing happens`,
       async () => {
@@ -179,7 +177,7 @@ describe('a card the bridge made (schedule, undo) is applied as his tap would be
           await passBridgeCard(h.bridge.ctx, c, (row, approved) => void seen.push(`${row.state}:${approved.id}`)),
         ).toBe(true)
         expect(seen).toEqual([`resolved:${c.id}`])
-        const other = bridgeCard(h, kind === 'schedule' ? 'undo' : 'schedule')
+        const other = bridgeCard(h, kind === 'schedule' ? 'config' : 'schedule')
         expect(await passBridgeCard(h.bridge.ctx, other, () => void seen.push('wrong'))).toBe(false)
         expect(seen).toHaveLength(1)
         expect(h.bridge.ctx.ledger.get(other.id)?.state).toBe('pending')

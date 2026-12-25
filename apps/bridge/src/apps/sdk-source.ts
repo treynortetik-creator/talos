@@ -2,6 +2,7 @@
 // no model turn (M5.1 steps 1-3, gates G1-G2). The prompt stream never yields, so nothing is ever billed and no tool can
 // run; only control requests are used: initializationResult, mcpServerStatus, reconnectMcpServer, readMcpResource.
 import { type Options, type SDKUserMessage, query as sdkQuery } from '@anthropic-ai/claude-agent-sdk'
+import { CLAUDE_KEEP_DAYS } from '../supervisor/worker-quiet-settings.ts'
 import type { McpStatusSource, RawServer } from './scan.ts'
 import { ScanStop } from './scan.ts'
 
@@ -28,6 +29,7 @@ export function buildScanOptions(i: ScanOptionInput): Options {
     pathToClaudeCodeExecutable: i.claudePath,
     settings: {
       disableAllHooks: true,
+      cleanupPeriodDays: CLAUDE_KEEP_DAYS,
       ...(i.excludePlugins.length
         ? { enabledPlugins: Object.fromEntries(i.excludePlugins.map((n) => [n, false])) }
         : {}),

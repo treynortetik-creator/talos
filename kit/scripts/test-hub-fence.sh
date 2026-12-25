@@ -2,7 +2,7 @@
 # test-hub-fence.sh -- no kit test can reach a live Talos bridge, even run from inside a thread session.
 # On 2026-11-15 a kit test run from a thread session sent real cards to the owner's phone: the session's TALOS_APP_HOME and
 # worker proof were still set, so the hooks under test talked to the live hub. Here a decoy "live" hub sits OUTSIDE every test's
-# sandbox, the real test scripts run with a full thread-session environment pointing at it, and the decoy must get nothing.
+# sandbox, the hooks run with a full thread-session environment pointing at it, and the decoy must get nothing.
 export PYTHONDONTWRITEBYTECODE=1
 set -uo pipefail
 KIT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -57,15 +57,11 @@ got(){ [ -s "$APP/got.jsonl" ] && wc -l < "$APP/got.jsonl" | tr -d ' ' || echo 0
 # ---- a full thread-session environment, pointing at the decoy
 SESSION_ENV=(TALOS_APP_HOME="$APP" TALOS_SESSION_ROLE=worker TALOS_APP_WORKER_THREAD=t1 TALOS_APP_WORKER_NONCE=0123456789abcdef0123 CLAUDE_PID=$$)
 
-for s in test-action-rules.sh test-permission-relay.sh; do
-  rm -f "$APP/got.jsonl"
-  out="$(env "${SESSION_ENV[@]}" bash "$KIT/scripts/$s" 2>&1)"; rc=$?
-  # name the failing checks (and their detail lines), not just the last lines: a stray traceback there hid the real one
-  [ "$rc" = 0 ] && ok || no "$s exits 0 from a thread session (got $rc)" "$(printf '%s\n' "$out" | grep -E -A2 '^ *FAIL ' | head -30; printf '%s\n' "$out" | tail -2)"
-  [ "$(got)" = 0 ] && ok || no "$s sent the decoy hub $(got) request(s)"
-done
+# what every kit test does first (checked below): source _test-env.sh, seal a sandbox. From inside a thread session nothing of the session is left.
+left="$(env "${SESSION_ENV[@]}" HOME="$D" bash -c '. "$1/scripts/_test-env.sh"; export HOME="$2/fresh"; mkdir -p "$HOME"; talos_test_sandbox "$2/fresh"
+  env | grep -E "^(TALOS_APP_|TALOS_SESSION_ROLE=|CLAUDE_PID=)"; echo "box=$TALOS_TEST_SANDBOX"' x "$KIT" "$D" 2>&1)"
+[ "$left" = "box=$D/fresh" ] && ok || no "a kit test started in a thread session keeps none of that session's variables" "$left"
 
-rm -f "$APP/got.jsonl"
 # ---- hook level: a test-marked environment whose sandbox does not contain the app folder
 mkdir -p "$D/sb" "$D/agent/hooks" "$D/home" "$D/state"
 cp "$KIT"/hooks/*.py "$KIT"/hooks/action-rules.yaml "$D/agent/hooks/"

@@ -8,7 +8,7 @@ import TalosTestSupport
 /// Pane-prompts plan rows 8 and 9 on MAIN's pane: a tool permission and the agent's own question are a Mac popup (answered only by a real click, which
 /// reaches `popupAnswerMain` only from the popup button's action) and an offer for the phone card (`supervisor.main_dialog`, answered only by the owner's
 /// signed tap in `main-dialog-answer.json`). Real private tmux server; `pane-select.sh` draws the REAL captures and logs every key.
-@Suite("Tool permission and question on Main", .serialized, .enabled(if: Rig.hasTmux))
+@Suite("Tool permission and question on Main", .enabled(if: Rig.hasTmux))
 struct PaneSelectMainTests {
   private func make(_ pane: String, _ extra: [String: String] = [:], memory: Double? = nil, settle: Double = 0.6) throws -> (Rig, KeyLog) {
     let keys = KeyLog()
@@ -96,7 +96,7 @@ struct PaneSelectMainTests {
     #expect(c.subject == "Bash command \u{00B7} touch hello.txt && ls -l hello.txt" && c.buttons.map(\.text) == ["Allow once", "Deny"])
     #expect(o.kind == .toolPermission && !o.options.joined().lowercased().contains("always"))
     #expect(r.sup.status.paneDialog == o, "the offer the bridge's card is made from")
-    Thread.sleep(forTimeInterval: 2)
+    Thread.sleep(forTimeInterval: 0.8)  // timing-ok: a negative window, nothing may come in it
     #expect(keys.keys.isEmpty, "nothing is pressed by itself: \(keys.keys)")
     #expect(!r.allEvents.contains(.openTerminal))
     #expect(r.sup.status.paneDialog?.id == o.id, "the same prompt keeps its offer")
@@ -161,7 +161,7 @@ struct PaneSelectMainTests {
     // no bridge wants a card of tabs yet: several settle times pass with them up and no arrow goes
     #expect(r.wait(30) { r.sup.tickNow(); return r.audit.contains("main_ready") || r.sup.host.visibleRows()?.contains { $0.contains("Tab/Arrow keys") } == true })
     // timing-ok: a negative window of several settle times
-    Thread.sleep(forTimeInterval: 3)
+    Thread.sleep(forTimeInterval: 1.5)
     #expect(keys.keys.isEmpty && r.sup.status.paneDialog == nil, "\(keys.keys)")
     try FileManager.default.createDirectory(atPath: r.generalDir, withIntermediateDirectories: true)
     try PaneTabsThreadTests.bridgeWantsTabs(
@@ -210,7 +210,7 @@ struct PaneSelectMainTests {
     #expect(r.wait(30) { r.sup.tickNow(); return r.screenContains("Tab/Arrow keys") }, "control: the tabs are up")
     #expect(r.wait(20) { r.sup.tickNow(); return r.phonePosts.contains { $0.contains("Answer them at the Mac") } }, "\(r.posts) \(keys.keys)")
     // timing-ok: a negative window of several settle times with the tabs up
-    Thread.sleep(forTimeInterval: 3)
+    Thread.sleep(forTimeInterval: 1.5)
     #expect(keys.keys.isEmpty && r.sup.status.paneDialog == nil, "\(keys.keys)")
   }
 
@@ -250,7 +250,8 @@ struct PaneSelectMainTests {
     let (r, keys) = try make("garbled")
     defer { r.teardown(); keys.remove() }
     r.start()
-    Thread.sleep(forTimeInterval: 4)
+    #expect(r.wait(20) { r.screenContains("Do you want to proceed") }, "control: the prompt is up")
+    Thread.sleep(forTimeInterval: 2)  // timing-ok: a negative window, nothing may come in it
     #expect(r.sup.panePopupItem() == nil && r.sup.status.paneDialog == nil && keys.keys.isEmpty)
   }
 
@@ -307,7 +308,7 @@ struct PaneSelectMainTests {
     try tap(r, o, owner: TestOwner(), choice: 0, control: "ctl_forged")
     #expect(r.wait(20) { r.sup.tickNow(); return r.result?["control_id"] as? String == "ctl_forged" })
     #expect(r.result?["reason"] as? String == "unverified")
-    Thread.sleep(forTimeInterval: 2)
+    Thread.sleep(forTimeInterval: 1.0)  // timing-ok: a negative window, nothing may come in it
     #expect(r.sup.panePopupItem()?.dialog.id == o.id, "a forged answer ended the offer")
     // a client types: the owner's real tap presses nothing and ends the offer
     #expect(Rig.pinWindowSize(socket: r.socket, session: "agent"), "control: the window is pinned to its size")

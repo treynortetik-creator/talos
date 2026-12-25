@@ -21,7 +21,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const srcDir = join(root, 'apps', 'bridge', 'src')
 const MAIN = 'bridge.ts'
 const MOVED = ['instructions.ts', 'bridge-options.ts', 'outbox-drop.ts', 'bridge-housekeeping.ts']
-/** Declarations that may exist now without existing at the base: the alias bridge.ts keeps for the size-budget test. */
+/** Declarations that may exist now without existing at the base: the alias bridge.ts keeps. */
 const ALLOWED_NEW = new Set(['INSTRUCTIONS'])
 /** The only edits inside methods that stayed in bridge.ts: a call to a moved method now calls the function with the context. */
 const CALL_SITES: Array<[string, string]> = [

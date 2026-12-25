@@ -214,16 +214,6 @@
       "removeBy": null
     },
     {
-      "name": "TALOS_APP_UNDO_NO_CLONE",
-      "surface": "bridge",
-      "default": "off",
-      "readers": ["apps/bridge/src/undo/snapshot-copy.ts"],
-      "test": "flag:TALOS_APP_UNDO_NO_CLONE",
-      "owner": "bridge",
-      "added": "2026-12-21",
-      "removeBy": null
-    },
-    {
       "name": "TALOS_APP_JOIN_DEV",
       "surface": "bridge",
       "default": "off",

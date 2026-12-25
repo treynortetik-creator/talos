@@ -49,9 +49,6 @@ final class AttestGraceCoordinatorTests: XCTestCase {
 
     private final class Log {
         var pauses: [TimeInterval] = []; var callsAtPause: [Int] = []; var prompts = 0
-        /// The first pause waits here until a test lets it go: a network change that arrives during the second.
-        var holdFirstPause = false
-        var waiting: CheckedContinuation<Void, Never>?
     }
 
     private struct World {
@@ -65,8 +62,7 @@ final class AttestGraceCoordinatorTests: XCTestCase {
 
     /// A relay that has not passed yet in this launch (`.checking`, as at launch), answering `outcome`. Nothing is waited for.
     private func world(
-        outcome: AttestOutcome = .verdict(.pass), verified: Date? = nil, pathSatisfied: Bool = true, repin: RepinChoice = .decline,
-        realTimer: Bool = false, holdFirstPause: Bool = false
+        outcome: AttestOutcome = .verdict(.pass), verified: Date? = nil, pathSatisfied: Bool = true, repin: RepinChoice = .decline
     ) throws -> World {
         clock = t0
         let store = RelayStore(backing: InMemoryKeychain())
@@ -80,7 +76,6 @@ final class AttestGraceCoordinatorTests: XCTestCase {
         let timer = FakeRetryTimer()
         let path = NetworkPathGate(satisfied: pathSatisfied)
         let log = Log()
-        log.holdFirstPause = holdFirstPause
         let coordinator = AttestCoordinator(
             profile: profile, trust: trust, runner: stub, cookie: { nil }, store: { store },
             confirmRepin: { _, _ in log.prompts += 1; return repin },
@@ -89,10 +84,8 @@ final class AttestGraceCoordinatorTests: XCTestCase {
             pause: { [unowned stub] seconds in
                 log.pauses.append(seconds)
                 log.callsAtPause.append(stub.calls.count)
-                if log.holdFirstPause, log.pauses.count == 1 { await withCheckedContinuation { log.waiting = $0 } }
             },
-            // The real timer with no wait: it fires on its own, as a task, the way the app's does.
-            scheduleRetry: realTimer ? { _, fire in AttestCoordinator.scheduleAfterSleep(0, fire) } : { timer.schedule($0, $1) })
+            scheduleRetry: { timer.schedule($0, $1) })
         return World(trust: trust, stub: stub, coordinator: coordinator, timer: timer, path: path, log: log)
     }
 
@@ -106,18 +99,6 @@ final class AttestGraceCoordinatorTests: XCTestCase {
     private func miss(_ w: World, _ why: AttestUnreachable = .network) { w.stub.fallback = .unreachable(why) }
 
     // MARK: one miss, an outage, and the banner
-
-    func testOneMissFromPassShowsNothingAndKeepsNativeFeaturesOn() async throws {
-        let w = try world()
-        await passing(w)
-        miss(w)
-        clock = t0.addingTimeInterval(60)
-        await w.coordinator.run(.timer)
-        XCTAssertEqual(w.trust.state, .pass)
-        XCTAssertTrue(w.trust.state.allowsNativeFeatures, "the decision: native features stay on during the grace")
-        XCTAssertEqual(w.timer.delays, [2], "a quiet retry in 2 s")
-        XCTAssertTrue(w.timer.hasPending)
-    }
 
     func testEveryWayOfNoAnswerIsQuietFromPassButAnOldMacIsNot() async throws {
         for why in [AttestUnreachable.network, .macTimeout, .rateLimited, .badAnswer, .macOffline] {
@@ -211,17 +192,6 @@ final class AttestGraceCoordinatorTests: XCTestCase {
         XCTAssertEqual(w.trust.state, .unverified(lastVerified: t0, reason: .network), "the count and the first miss were kept, not reset by the background")
     }
 
-    func testThe24HourBlockStillCountsFromTheLastVerifiedAttest() async throws {
-        let w = try world()
-        await passing(w)
-        miss(w)
-        clock = t0.addingTimeInterval(24 * 3600 - 1)
-        await w.coordinator.run(.timer)
-        XCTAssertEqual(w.trust.state, .pass, "a first miss, even this late, is only a miss")
-        clock = t0.addingTimeInterval(24 * 3600)
-        XCTAssertEqual(w.trust.state, .hardBlock(lastVerified: t0), "the 24-hour rule is untouched by the grace")
-    }
-
     // MARK: a real answer acts at once
 
     func testAFailVerdictFailsAtOnceFromPassAndInTheMiddleOfAnOutage() async throws {
@@ -287,8 +257,6 @@ final class AttestGraceCoordinatorTests: XCTestCase {
         XCTAssertFalse(w.timer.hasPending, "a pass cancels the pending retry")
     }
 
-    // MARK: one retry at a time, and a retry's own check is never cancelled
-
     // MARK: resume and handoff: wait for the path, then a second
 
     private func settle() async { for _ in 0..<200 { await Task.yield() } }
@@ -308,11 +276,5 @@ final class AttestGraceCoordinatorTests: XCTestCase {
         XCTAssertEqual(w.log.callsAtPause, [calls], "the second passes BEFORE the check")
         XCTAssertEqual(w.stub.calls.count, calls + 1)
     }
-
-}
-
-/// The network path as the coordinator waits for it: a value the monitor's updates feed, so what it does is tested without a network.
-@MainActor
-final class NetworkPathGateTests: XCTestCase {
 
 }

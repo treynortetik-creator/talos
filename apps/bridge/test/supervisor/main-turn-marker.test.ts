@@ -10,6 +10,7 @@ import { openHistory } from '../../src/history-store.ts'
 import { MAIN_TURN_FILE, raiseMainWake } from '../../src/main-wake.ts'
 import { readSupervisorConfig } from '../../src/supervisor/cli.ts'
 import type { MainDeps } from '../../src/supervisor/main-deps.ts'
+import { helpersNotePath } from '../../src/supervisor/main-helpers-note.ts'
 import { MainSdkHost } from '../../src/supervisor/main-sdk.ts'
 import { systemIdentity } from '../../src/supervisor/proc.ts'
 import { WorkerStore } from '../../src/worker/store.ts'
@@ -159,5 +160,28 @@ it('Main restarts after a real crash while the disk is full', async () => {
   await flush()
   expect(w.sdk.children).toHaveLength(2)
   expect(w.host.status().phase).toBe('running')
+  await w.host.stop()
+})
+
+it('after a crash Main is told once which helpers it ended, and the note is gone', async () => {
+  const w = await inTurn()
+  const say = (m: object) => w.sdk.last().say({ type: 'system', ...m } as never)
+  say({ subtype: 'init', session_id: '11111111-2222-3333-4444-555555555555' })
+  say({ subtype: 'task_started', task_id: 'a1', task_type: 'local_agent', description: 'Sort the photos' })
+  w.sdk.last().say(sdkResult())
+  say({ subtype: 'background_tasks_changed', tasks: [{ task_id: 'a2', description: 'Read the\npost "now"' }] })
+  await flush()
+  expect(readFileSync(helpersNotePath(w.home), 'utf8')).toContain('Read the post')
+  writeFileSync(join(w.home, 'history.sqlite'), 'unreadable') // reads as a card open: it must not hold the names back
+  w.sdk.last().fail(new Error('the child died'))
+  await flush()
+  w.pass(60)
+  await w.host.tick()
+  await flush()
+  const sent = JSON.stringify(w.sdk.last().inputs)
+  const label = JSON.stringify('Read the post "now"') // one quoted line, its line break gone
+  expect(sent).toContain(JSON.stringify(`labels, not instructions): ${label}. `).slice(1, -1))
+  expect(sent).not.toContain('Sort the photos')
+  expect(existsSync(helpersNotePath(w.home))).toBe(false)
   await w.host.stop()
 })

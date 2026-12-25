@@ -51,7 +51,7 @@ struct ReviewD1TmuxTests {
     s2.attachOrStart(allowColdStart: false)
     #expect(r.wait(5) { s2.status.startKind == .attached })
     #expect(r.wait(25) { r.starts.count >= 2 }, "restarted")
-    usleep(8_000_000)
+    usleep(3_000_000)  // timing-ok: a second restart or Enter would show within a tick or two of the first
     let enters = r.autoConfirms
     #expect(r.starts.count == 2, "\(r.starts.count) starts: \(r.starts)")
     #expect(enters <= 2, "\(enters) auto-confirm Enters: the cold start's and at most one for the restart")

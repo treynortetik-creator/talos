@@ -16,7 +16,7 @@
             "state": "ok",
             "adapter": {
               "id": "chronos",
-              "version": "0.5.0",
+              "version": "0.5.1",
               "api": 1
             },
             "tz": "America/New_York",
@@ -119,7 +119,7 @@
               "state": "ok",
               "adapter": {
                 "id": "chronos",
-                "version": "0.5.0",
+                "version": "0.5.1",
                 "api": 1
               },
               "tz": "America/New_York",
@@ -246,7 +246,7 @@
               "state": "ok",
               "adapter": {
                 "id": "chronos",
-                "version": "0.5.0",
+                "version": "0.5.1",
                 "api": 1
               },
               "tz": "America/New_York",
@@ -373,7 +373,7 @@
               "state": "ok",
               "adapter": {
                 "id": "chronos",
-                "version": "0.5.0",
+                "version": "0.5.1",
                 "api": 1
               },
               "tz": "America/New_York",
@@ -503,7 +503,7 @@
             "state": "ok",
             "adapter": {
               "id": "chronos",
-              "version": "0.5.0",
+              "version": "0.5.1",
               "api": 1
             },
             "tz": "America/New_York",
@@ -516,7 +516,7 @@
               {
                 "code": "missed_recently",
                 "severity": "info",
-                "text": "Jobs were missed in the last day: Missed Job.",
+                "text": "Jobs were missed in the last day.",
                 "fix": "Missed jobs don't re-run on their own. Use Run now.",
                 "schedule_id": "missed-job",
                 "since": "2026-10-05T07:40:00-04:00"
@@ -592,7 +592,7 @@
               "state": "ok",
               "adapter": {
                 "id": "chronos",
-                "version": "0.5.0",
+                "version": "0.5.1",
                 "api": 1
               },
               "tz": "America/New_York",
@@ -722,7 +722,7 @@
             "state": "ok",
             "adapter": {
               "id": "chronos",
-              "version": "0.5.0",
+              "version": "0.5.1",
               "api": 1
             },
             "tz": "America/New_York",
@@ -735,7 +735,7 @@
               {
                 "code": "missed_recently",
                 "severity": "info",
-                "text": "Jobs were missed in the last day: Missed Job.",
+                "text": "Jobs were missed in the last day.",
                 "fix": "Missed jobs don't re-run on their own. Use Run now.",
                 "schedule_id": "missed-job",
                 "since": "2026-10-05T07:40:05-04:00"
@@ -822,7 +822,7 @@
               "state": "ok",
               "adapter": {
                 "id": "chronos",
-                "version": "0.5.0",
+                "version": "0.5.1",
                 "api": 1
               },
               "tz": "America/New_York",

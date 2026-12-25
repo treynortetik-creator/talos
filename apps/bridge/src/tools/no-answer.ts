@@ -41,7 +41,9 @@ export const noAnswer: ToolRecord = {
           ctx.log.warn('no_answer: claims not settled', { error: (e as Error).message })
         }
       }
-      ctx.seen.answered(thread) // the older record of unanswered messages is settled the way a reply settles it
+      // the older record of unanswered messages is settled the way a reply settles it. The same ids: without them the newer message
+      // settled just above would no longer hold back the card of an older one (reply-debt.ts `settle`)
+      ctx.seen.answered(thread, settles)
       confirmAnswered(ctx, settles)
       const said = `noted: no answer sent for ${n} message${n === 1 ? '' : 's'} in ${thread}`
       return ok([said, ...confirmedNote(ctx, settles)].join('\n'))

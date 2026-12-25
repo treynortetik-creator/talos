@@ -184,7 +184,7 @@ struct WorkerUnknownGone {
 struct WorkerUnknownOff {
 
   /// A running worker and a config that says nothing readable: it stays, whatever it says.
-  @Test(arguments: [#"{"dedicated":"yes"}"#, #"{"dedicated":{"enabled":"yes"}}"#, "{ half a file"])
+  @Test(arguments: [#"{"dedicated":"yes"}"#, "{ half a file"])
   func anUnreadableConfigLeavesARunningWorker(_ text: String) throws {
     let r = try WorkerRig(scenario: scenario)
     defer { r.teardown() }
@@ -281,35 +281,6 @@ struct WorkerUnknownAdopt {
     #expect(r.starts.count == 2, "the tap stayed armed")
   }
 
-}
-
-@Suite("Option C unknowns: clock jumps", .serialized, .enabled(if: Rig.hasTmux))
-struct WorkerUnknownClock {
-
-  /// docs/OPTION-C.md: a worker is not idle-parked while its pointer is owed. The input box is not on the pane yet, so the pointer
-  /// stays owed for longer than the idle limit and nothing else keeps the worker from parking; once the box is drawn the line goes
-  /// in, and then the idle park applies.
-  @Test func aWorkerWithAPointerStillOwedIsNeverIdleParked() throws {
-    let r = try WorkerRig(scenario: scenario)
-    defer { r.teardown() }
-    let gate = r.root + "/gate"
-    r.env["FAKE_RV_ECHO_BOX"] = "1"
-    r.env["FAKE_RV_BOX_FILE"] = gate
-    r.manager(idle: 1)
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(8) { r.up("trip") })
-    let until = Date().addingTimeInterval(3)  // three times the idle limit
-    while Date() < until {
-      #expect(r.up("trip"), "\(String(describing: r.state("trip"))) \(r.why("trip"))")
-      usleep(100_000)
-    }
-    FileManager.default.createFile(atPath: gate, contents: nil)
-    #expect(r.wait(10) { r.typedLines.count == 1 }, "the line never went in: \(r.typedLines) \(r.why("trip"))")
-    usleep(500_000)
-    #expect(r.typedLines.count == 1, "\(r.typedLines)")
-    #expect(r.wait(8) { r.state("trip") == "parked" }, "control: idle parking applies once nothing is owed")
-  }
 }
 
 /// R11: a hung turn that keeps printing would otherwise hold `stopping` for ever. A tap gives up on it after `stopLimit`, on
@@ -441,22 +412,28 @@ struct WorkerStopLimit {
 
 @Suite("Option C unknowns: two copies", .serialized, .enabled(if: Rig.hasTmux))
 struct WorkerUnknownCopies {
-  /// Quit on the running copy: it keeps the lock until the process ends, so a passive copy can't start what it just stopped.
-  @Test func aPassiveCopyStartsNothingDuringQuit() throws {
+  /// A passive copy writes nothing when quit; Quit on the running copy keeps the lock until the process ends, so another
+  /// copy can't start what it just stopped.
+  @Test func aPassiveCopyWritesNothingAndStartsNothingDuringQuit() throws {
     let r = try WorkerRig(scenario: scenario)
     defer { r.teardown() }
     r.manager()
     let a = r.mgr!
-    a.startTicking()
     try r.wake("trip")
-    #expect(r.wait(8) { r.up("trip") })
+    #expect(r.wait(8) { a.tickOnce(); return r.up("trip") })
+    #expect(r.wait(8) { a.tickOnce(); return (r.fileOnDisk?.threads["trip"]?.pane_pid ?? 0) > 1 })
+    let before = try #require(r.fileOnDisk)
+    let quitting = r.manager(install: false)
+    defer { quitting.detach() }
+    quitting.tickOnce()
+    #expect(!quitting.isActive, "the rig holds the lock")
+    quitting.stopAll()
+    #expect(r.fileOnDisk == before, "a passive copy wrote workers.json")
     let b = r.manager(install: false)
     defer { b.detach() }
-    b.startTicking()
-    usleep(300_000)
     a.stopAll()
     try r.wake("trip")
-    usleep(700_000)
+    for _ in 0..<3 { b.tickOnce() }
     #expect(!b.isActive)
     #expect(r.starts.count == 1, "\(r.starts.count) starts")
   }

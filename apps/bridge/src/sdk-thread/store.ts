@@ -11,6 +11,7 @@ import { readFileSync } from 'node:fs'
 import { ThreadId, Ulid, WorkerEntry } from '@talos-app/protocol'
 import { writeFileAtomic } from '../fsutil.ts'
 import { sdkWorkersPath } from '../worker/files.ts'
+import type { McpSkip } from './mcp-stall.ts'
 import type { RewindResult, SdkStore, StoredSdk } from './port.ts'
 import type { Conversation } from './rec.ts'
 import { readTurn } from './rerun.ts'
@@ -79,12 +80,20 @@ export function readRewindResult(home: string, threadId: string): RewindResult |
   return parseRewindResult(readSdkWorkersRaw(home).threads?.[threadId]?.sdk_rewind_result)
 }
 
+/** One that does not read whole is none: the next start tries every server. */
+function parseMcpSkip(value: unknown): McpSkip | null {
+  const v = value as Partial<McpSkip> | null | undefined
+  const whole = typeof v?.at === 'number' && typeof v.key === 'string' && Array.isArray(v.names)
+  return whole && (v.names as unknown[]).every((n) => typeof n === 'string') ? (v as McpSkip) : null
+}
+
 /** One entry as the runner keeps it; null when it does not parse. */
 function storedFrom(raw: Record<string, unknown>): StoredSdk | null {
   const entry = parses(raw)
   if (!entry.success) return null
   const rewindResult = parseRewindResult(raw.sdk_rewind_result)
   const movedFrom = parseMovedFrom(raw.sdk_moved_from)
+  const mcpSkip = parseMcpSkip(raw.sdk_mcp_skip)
   return {
     ...(rewindResult ? { rewindResult } : {}),
     entry: entry.data,
@@ -95,10 +104,15 @@ function storedFrom(raw: Record<string, unknown>): StoredSdk | null {
     ...(raw.sdk_start_cancelled === true ? { startCancelled: true as const } : {}),
     ...(typeof raw.sdk_message_at === 'number' ? { messageAt: raw.sdk_message_at } : {}),
     ...(raw.sdk_rerun_next === true ? { rerunNext: true } : {}),
+    ...(Array.isArray(raw.sdk_background)
+      ? { background: raw.sdk_background.filter((n): n is string => typeof n === 'string') }
+      : {}),
+    ...(typeof raw.sdk_work_woke_at === 'number' ? { workWokeAt: raw.sdk_work_woke_at } : {}),
     ...(raw.sdk_retryable === true ? { retryable: true as const } : {}),
     ...(raw.sdk_folder_unknown === true ? { folderUnknown: true as const } : {}),
     turn: readTurn(raw.sdk_turn),
     ...(movedFrom ? { movedFrom } : {}),
+    ...(mcpSkip ? { mcpSkip } : {}),
   }
 }
 
@@ -147,11 +161,15 @@ export function fileSdkStore(home: string): SdkStore {
           ...(s.switchingUntil ? { sdk_switching_until: s.switchingUntil } : {}),
           ...(s.startCancelled ? { sdk_start_cancelled: true } : {}),
           ...(s.rerunNext ? { sdk_rerun_next: true } : {}),
+          ...(s.background?.length ? { sdk_background: s.background } : {}),
+          ...(s.workWokeAt !== undefined ? { sdk_work_woke_at: s.workWokeAt } : {}),
           ...(s.retryable ? { sdk_retryable: true } : {}),
           ...(s.folderUnknown ? { sdk_folder_unknown: true } : {}),
           ...(s.turn ? { sdk_turn: s.turn } : {}),
           ...(s.movedFrom ? { sdk_moved_from: s.movedFrom } : {}),
           ...(s.start && s.entry.pane_pid > 0 ? { pane_start: s.start } : {}),
+          ...(s.warm ? { sdk_warm: true } : {}),
+          ...(s.mcpSkip ? { sdk_mcp_skip: s.mcpSkip } : {}),
           runtime: 'sdk',
         }
         writeFileAtomic(sdkWorkersPath(home), `${JSON.stringify({ v: 1, threads }, null, 2)}\n`, 0o600)

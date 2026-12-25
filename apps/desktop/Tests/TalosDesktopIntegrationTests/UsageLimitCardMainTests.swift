@@ -67,7 +67,7 @@ struct UsageLimitCardMainTests {
     return file
   }
 
-  @Test func theMenuOnMainIsAPopupAndAnOfferForThePhoneAndNothingIsPressedByItself() throws {
+  @Test func theMenuOnMainIsOfferedPressesNothingByItselfAndAClickOnWaitIsOneEscape() throws {
     let (r, keys) = try make()
     defer { r.teardown(); keys.remove() }
     let o = try offered(r)
@@ -75,16 +75,11 @@ struct UsageLimitCardMainTests {
     #expect(c.title == "Main's session hit its usage limit" && c.buttons.map(\.text) == ["Stop and wait", "Switch model"])
     #expect(c.subject == "Fable limit reached. It resets 4pm (Europe/Paris).")
     #expect(o.kind == .usageLimit && r.sup.status.paneDialog == o, "the offer the bridge's card is made from")
-    Thread.sleep(forTimeInterval: 2)
+    Thread.sleep(forTimeInterval: 1.5)  // timing-ok: a negative window, nothing may come in it
     #expect(keys.keys.isEmpty, "nothing is pressed by itself: \(keys.keys)")
     #expect(!r.allEvents.contains(.openTerminal))
     #expect(isRunning(r.phase()), "Main was not stopped for it")
-  }
-
-  @Test func aClickOnWaitForResetIsOneEscape() throws {
-    let (r, keys) = try make()
-    defer { r.teardown(); keys.remove() }
-    let o = try offered(r)
+    // a click on Stop and wait is one Escape
     #expect(click(r, o, 0, label: "Switch to usage credits") == .nothing(.screenChanged), "a click naming another label presses nothing")
     #expect(keys.keys.isEmpty)
     #expect(click(r, o, 0) == .pressed(choice: 0, label: "Stop and wait"), "audit: \(r.audit)")
@@ -126,7 +121,7 @@ struct UsageLimitCardMainTests {
     // (the fake reads a lone Escape for a second before it logs it)
     #expect(r.wait(10) { keys.keys == ["ESC"] }, "\(keys.keys)")
     #expect(click(r, o, 1, moveClock: true) != .pressed(choice: 1, label: "Switch model"))
-    Thread.sleep(forTimeInterval: 2.5)
+    Thread.sleep(forTimeInterval: 1.5)  // timing-ok: a negative window, nothing may come in it
     #expect(keys.keys == ["ESC"], "one key for one offer: \(keys.keys)")
   }
 }

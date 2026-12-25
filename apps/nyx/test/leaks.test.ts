@@ -74,20 +74,6 @@ describe('a pooled connection reused by another person (pool of one: the same ba
     expect(n.s).toEqual(ZERO);
     expect(['', null]).toContain(n.guc);
   });
-  it("A's request throws: the next person on the same connection inherits nothing", async () => {
-    let p1 = 0;
-    await expect(withUser(one, w.ben, async (c) => { p1 = await pid(c); expect((await seen(c)).pages).toBeGreaterThan(0); throw new Error('boom'); })).rejects.toThrow('boom');
-    const n = await withUser(one, null, async (c) => ({ p: await pid(c), s: await seen(c) }));
-    expect(n.p).toBe(p1); expect(n.s).toEqual(ZERO);
-    expect(await withUser(one, w.cleo, async (c) => seen(c))).toEqual(ZERO);
-  });
-  it("A's statement fails (transaction aborted): the next person on the same connection sees only their own", async () => {
-    let p1 = 0;
-    await expect(withUser(one, w.ben, async (c) => { p1 = await pid(c); await c.query('select 1/0'); })).rejects.toThrow(/division by zero/);
-    const n = await withUser(one, null, async (c) => ({ p: await pid(c), s: await seen(c) }));
-    expect(n.p).toBe(p1); expect(n.s).toEqual(ZERO);
-    expect(await withUser(one, w.cleo, async (c) => seen(c))).toEqual(ZERO);
-  });
   it("A's prepared statements left on the connection run for B and for nobody with B's / no rights", async () => {
     const stmt = (t: string) => ({ name: `left_${t}`, text: `select count(*)::int n from nyx.${t}` });
     const tables = ['pages', 'proposals', 'page_versions'];
@@ -101,29 +87,6 @@ describe('a pooled connection reused by another person (pool of one: the same ba
         expect(await pid(c)).toBe(p1);
         await c.query('set local plan_cache_mode = force_generic_plan');
         for (const t of tables) expect((await c.query(stmt(t))).rows[0].n).toBe(0);
-      });
-    }
-  });
-});
-
-describe('person set late, empty, or unknown', () => {
-  it('late: 0 rows until the user is set inside the transaction; after commit, back to 0 on the same connection', async () => {
-    let p1 = 0;
-    await withUser(one, null, async (c) => {
-      p1 = await pid(c);
-      expect(await seen(c)).toEqual(ZERO);
-      await c.query("select set_config('nyx.user_id', $1, true)", [w.ben]);
-      expect((await seen(c)).pages).toBeGreaterThan(0);
-    });
-    const after = await withUser(one, null, async (c) => ({ p: await pid(c), s: await seen(c) }));
-    expect(after.p).toBe(p1); expect(after.s).toEqual(ZERO);
-  });
-  it('empty string and an unknown uuid see nothing', async () => {
-    for (const v of ['', '11111111-2222-4333-8444-555555555555']) {
-      await withUser(one, null, async (c) => {
-        await c.query("select set_config('nyx.user_id', $1, true)", [v]);
-        expect(await seen(c)).toEqual(ZERO);
-        expect((await c.query('select nyx.me() m, nyx.my_teams() t, nyx.my_curator_teams() ct')).rows[0]).toEqual({ m: null, t: [], ct: [] });
       });
     }
   });

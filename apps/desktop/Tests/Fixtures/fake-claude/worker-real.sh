@@ -39,7 +39,7 @@ case "$start" in
 esac
 switched=; switched2=; buf=""; tick=
 # The loop ends by itself: a runner that was killed never tears its tmux server down, and this loop (repainting forever with FAKE_REAL_TICK)
-# would keep that server alive. FAKE_MAX_LIFETIME seconds at most (the rig sets 120).
+# would keep that server alive. FAKE_MAX_LIFETIME seconds at most (the rig sets 900).
 started=$SECONDS
 # FAKE_REAL_TICK=1: a row above the box (the 35th) changes every second (a sub-agent's row ticking), so the pane is always being repainted
 while true; do

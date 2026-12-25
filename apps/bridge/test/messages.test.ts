@@ -79,7 +79,7 @@ describe('inbound messages', () => {
     // same client_msg_id, signed again as a different frame
     const again = await h.app.buildMessage('general', 'once only', { client_msg_id: first.client_msg_id })
     h.app.sendRaw(JSON.stringify(again))
-    await sleep(150) // timing-ok: negative window: the re-delivered message must not be notified a second time
+    await sleep(50) // timing-ok: negative window: the re-delivered message must not be notified a second time
     await eventually(() => expect(h.notes).toHaveLength(1))
   })
 

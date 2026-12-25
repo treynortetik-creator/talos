@@ -69,6 +69,7 @@ const TALOS_TOOLS: Record<string, string> = {
   publish_page: 'Handling a shared page',
   read_inbound: MESSAGES,
   read_thread: MESSAGES,
+  search_messages: MESSAGES,
   reply: 'Writing the reply',
   request_secret: 'Asking you for a password or key',
   restart_main: 'Looking at a restart',
@@ -76,6 +77,7 @@ const TALOS_TOOLS: Record<string, string> = {
   schedule_propose: 'Suggesting a schedule change',
   schedule_rerun: 'Running a scheduled job again',
   schedule_run_done: SCHEDULED_JOB,
+  schedule_run_now: 'Running a scheduled job now',
   schedule_run_start: SCHEDULED_JOB,
   schedules_list: 'Checking your schedules',
   screen_apps: USING_MAC,
@@ -89,6 +91,7 @@ const TALOS_TOOLS: Record<string, string> = {
   settings_read: 'Checking your settings',
   slack_reply: 'Writing a Slack reply',
   slack_whoami: 'Using a connected app',
+  talos_help: 'Looking in Talos Help',
   thread_session: 'Looking after a thread',
   wake_me: 'Handling a reminder',
 }

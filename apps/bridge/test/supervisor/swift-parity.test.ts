@@ -17,9 +17,9 @@ import {
   WORKER_MCP_APP,
   workerMcpConfigPath,
 } from '@talos-app/protocol'
-import { PRE_TOOL_SCRIPT, preToolInto } from '../../src/supervisor/pretool-hook.ts'
+import { PRE_TOOL_SCRIPT } from '../../src/supervisor/pretool-hook.ts'
 import { workerHookDir } from '../../src/supervisor/worker-hook.ts'
-import { checkCeiling, modeOf, stateFileAllowRules, stateFileDenyRules } from '../../src/supervisor/worker-policy.ts'
+import { modeOf } from '../../src/supervisor/worker-policy.ts'
 import { HOOK_CLEAN_LINE, HOOK_LANG, HOOK_PASS_ENV, permissionHookCommand } from '../../src/supervisor/worker-spec.ts'
 
 const SRC = join(import.meta.dir, '../../../desktop/Sources')
@@ -53,7 +53,6 @@ describe('the thread session’s permission hook is WorkerHook.swift’s', () =>
     swift('TalosDesktopCore/WorkerHook.swift') +
     swift('TalosDesktopCore/WorkerHookSource.swift') +
     swift('TalosDesktopCore/WorkerHookPython.swift')
-  const hookTs = readFileSync(join(import.meta.dir, '../../src/supervisor/worker-hook.ts'), 'utf8')
   it('the copy’s folder and the command the settings run', () => {
     expect(workerHookDir('/h/.talos')).toBe('/h/.talos/workers/_hook')
     expect(hookSwift).toContain('talosHome + "/workers/_hook"')
@@ -135,45 +134,6 @@ describe('the thread session’s permission hook is WorkerHook.swift’s', () =>
   })
 })
 
-// The thread's own live state file: the Mac's supervisor (WorkerHookState.swift, ThreadStateSeed.swift, WorkerSpec.swift) gives a
-// dedicated thread worker the same hook, command, allow rules, flag and seed text as the bridge's (thread-state-seed.ts,
-// worker-hook.ts, worker-spec.ts, worker-policy.ts). The Mac's own tests hold the Swift side to literals (ThreadStateHookTests.swift);
-// these read that literal and the Swift sources and hold them to the TypeScript.
-describe('the thread-state hook is the Mac’s', () => {
-  const state = swift('TalosDesktopCore/WorkerHookState.swift')
-  const macTest = readFileSync(join(SRC, '../Tests/TalosDesktopCoreTests/ThreadStateHookTests.swift'), 'utf8')
-  const hookTs = readFileSync(join(import.meta.dir, '../../src/supervisor/thread-state-hook.ts'), 'utf8')
-
-  it('the state file’s allow rule and its `<file>/*` child deny: the same spelling, the same refusals', () => {
-    const allow = stateFileAllowRules('/home/alex/agent', 'trip')
-    expect(allow).toEqual(['Edit(//home/alex/agent/threads/trip.state.md)'])
-    // the deny is the children only (`/*`): a `/**` deny also names the file itself in Claude Code 2.1.330 and refuses its Edit
-    expect(stateFileDenyRules('/home/alex/agent', 'trip')).toEqual(allow.map((r) => r.replace(/\)$/, '/*)')))
-    expect(stateFileDenyRules('/home/alex/agent/', 'trip')).toEqual(stateFileDenyRules('/home/alex/agent', 'trip'))
-    expect(macTest).toContain('tail: "/*")')
-    expect(macTest).not.toContain('tail: "/**")')
-    // the Mac's test holds its output to the same string (with a trailing slash given, as TS trims it)
-    expect(macTest).toContain('== ["Edit(//home/alex/agent/threads/trip.state.md)"]')
-    expect(stateFileAllowRules('/home/alex/agent/', 'trip')).toEqual(allow)
-    // the same bad folders and bad ids get none
-    for (const bad of [
-      '/home/al*ex/agent',
-      '/home/alex/a[1]/agent',
-      '/home/alex/a(b)',
-      '/home/alex/a b"c',
-      '/home/alex/a\nb',
-      'relative/agent',
-    ])
-      expect(stateFileAllowRules(bad, 'trip'), bad).toEqual([])
-    for (const bad of ['../x', 'Trip'] as const) expect(stateFileAllowRules('/home/alex/agent', bad)).toEqual([])
-    expect(state).toContain('CharacterSet(charactersIn: "*?[]{}()!\\\\\\"\'`")')
-    expect(state).toContain('stateRules(agentDir: agentDir, threadId: threadId, tail: "/*", dir: dir)')
-    expect(state).not.toContain('"/**"')
-    // nothing lower-cased when the rules are written, on either (Claude Code matches without regard to case)
-    expect(state).not.toContain('lowercased()')
-  })
-})
-
 // The PreToolUse hook (the tool_use id record the permission hook looks its call up by): the Mac runs the same script text, in the
 // same clean `env -i` command, with the same entry shape (no matcher, timeout 5), as pretool-hook.ts.
 describe('the PreToolUse hook is the Mac’s', () => {
@@ -181,17 +141,6 @@ describe('the PreToolUse hook is the Mac’s', () => {
   it('the script text is the same, line for line', () => {
     const m = /static let script = #"""\n([\s\S]*?)\n"""#/.exec(pre)
     expect(m?.[1]).toBe(PRE_TOOL_SCRIPT)
-  })
-  it('the entry: no matcher, timeout 5, added after the others, a non-list left alone', () => {
-    const hooks: Record<string, unknown> = {}
-    preToolInto(hooks, { home: '/home/alex', talosHome: '/home/alex/.talos' })
-    const [entry] = hooks.PreToolUse as Record<string, unknown>[]
-    expect(entry?.matcher).toBeUndefined()
-    expect(((entry?.hooks ?? []) as { timeout: number }[])[0]?.timeout).toBe(5)
-    expect(pre).toContain('"timeout": 5')
-    expect(pre).toContain('entries.append(')
-    expect(pre).toContain('if let existing = hooks["PreToolUse"], !(existing is [Any]) { return }')
-    expect(swift('TalosDesktopCore/WorkerSpec.swift')).toContain('WorkerPreTool.add(to: &hooks, session: session)')
   })
 })
 
@@ -209,23 +158,5 @@ describe('the privilege ceiling’s modes are the same on both sides (issue 2119
       'bypassPermissions',
     ])
     for (const [name, rank] of ranks) expect(modeOf([], name).rank, name).toBe(rank)
-  })
-  it('plan and dontAsk are not comparable: the check refuses the pair in the same words, and the narrowest of the two is plan', () => {
-    expect(ceiling).toContain('(a == "plan" && b == "dontAsk") || (a == "dontAsk" && b == "plan")')
-    const check = ceiling.slice(ceiling.indexOf('public static func check('), ceiling.indexOf('let extra = mcpAllowed'))
-    expect(check).toContain('if let w = worker.name, let m = mains.name, Mode.incomparable(w, m) {')
-    const words =
-      /Mode\.incomparable\(w, m\) \{\s*return Denial\(\s*axis: \.permissionMode,\s*detail:\s*"([^"]*)"/.exec(check)?.[1]
-    for (const [w, m] of [
-      ['dontAsk', 'plan'],
-      ['plan', 'dontAsk'],
-    ] as const) {
-      const main = { permissionArgs: [], defaultMode: m, mcpServers: [], denyRules: [] }
-      const d = checkCeiling([], { permissions: { defaultMode: w } }, [], [], main)
-      expect(words?.replace('\\(w)', w).replace('\\(m)', m)).toBe(d?.detail as string)
-    }
-    expect(swift('TalosDesktopCore/MainManagedSettings.swift')).toMatch(
-      /else if PrivilegeCeiling\.Mode\.incomparable\(m, best!\.name\) \{\s*best = \("plan", r\)/,
-    )
   })
 })

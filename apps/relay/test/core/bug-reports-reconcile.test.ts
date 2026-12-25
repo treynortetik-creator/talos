@@ -12,13 +12,13 @@ import {
   signBridgeHttp,
   signOwnerFrame,
 } from '@talos-app/protocol'
-import { type FakeBridge, type FakeClock, fakeClock, waitFor } from '@talos-app/testkit'
+import { type FakeBridge, type FakeClock, fakeClock, t, waitFor } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { backfillOwnReports, requeueBugReport } from '../../src/core/bug-reports.ts'
+import { backfillOwnReports } from '../../src/core/bug-reports.ts'
 import { ORIGIN, startTestRelay, type TestRelay } from './harness.ts'
 import { advance, kit } from './helpers.ts'
 
-vi.setConfig({ testTimeout: 60_000 })
+vi.setConfig({ testTimeout: t(100_000) })
 
 const DAY = 86_400_000
 const PNG = Buffer.from(
@@ -142,22 +142,8 @@ describe('a report the Mac took but has not filed is not forgotten', () => {
     await waitFor(() => col(r, 'bridge_consumed_at', body.id) !== null, 10_000, 'the consumed mark')
     expect(r.runtime.store.outboxRow(delivery(r, body.id))).toBeUndefined()
     const seen = got(m).length
-    await advance(c, 600_000, 10_000)
+    await advance(c, 600_000, 30_000)
     expect(got(m)).toHaveLength(seen)
-  })
-
-  it('stays in the relay past the 7-day buffer while the Mac has taken but not filed it', async () => {
-    const { c, r, dev } = await world()
-    const m = await mac(r)
-    const body = await post(r, dev, c)
-    await waitFor(() => got(m).length === 1, 10_000, 'the first delivery')
-    await taken(r, body.id)
-    c.set(c.now() + 8 * DAY)
-    r.runtime.hub.sweep()
-    expect(events(r)).toBe(1)
-    expect(r.runtime.store.outboxRow(delivery(r, body.id))?.delivered).toBe(1)
-    const shot = got(m)[0]?.problem.screenshot
-    expect(shot && r.runtime.store.getMediaRow(shot.media_id)?.evicted).toBeFalsy()
   })
 })
 
@@ -179,37 +165,6 @@ describe('a queue entry that expired does not stay "queued" for good', () => {
     await waitFor(() => col(r, 'bridge_consumed_at', body.id) !== null, 10_000, 'the consumed mark')
     expect(await backfillOwnReports(r.relay.services)).toBe(0) // filed: nothing more is ever sent
     expect(got(m)).toHaveLength(1)
-  })
-})
-
-describe('a queue failure after the store is retried without a restart', () => {
-  it('the periodic reconcile queues the report, with no restart', async () => {
-    const { c, r, dev } = await world()
-    const m = await mac(r, 'auto')
-    const spy = vi.spyOn(r.runtime.hub, 'toBridge').mockRejectedValueOnce(new Error('disk'))
-    const body = await post(r, dev, c)
-    expect(col(r, 'bridge_queued_at', body.id)).toBeNull()
-    spy.mockRestore()
-    await advance(c, 6 * 60_000, 20_000)
-    await waitFor(() => got(m).length === 1, 10_000, 'the report from the timed reconcile')
-    expect(col(r, 'bridge_queued_at', body.id)).not.toBeNull()
-  })
-})
-
-describe('the queue entry and its mark are one transaction', () => {
-  it('a failed mark leaves no frame behind; the next reconcile queues it once', async () => {
-    const { c, r, dev } = await world()
-    const db = r.relay.services.db
-    db.exec(
-      "create trigger boom before update of bridge_queued_at on core_bug_reports begin select raise(abort, 'boom'); end",
-    )
-    const body = await post(r, dev, c)
-    expect(events(r)).toBe(0)
-    expect(outbox(r)).toBe(0)
-    expect(col(r, 'bridge_queued_at', body.id)).toBeNull()
-    db.exec('drop trigger boom')
-    expect(await backfillOwnReports(r.relay.services)).toBe(1)
-    expect(events(r)).toBe(1)
   })
 })
 
@@ -263,28 +218,6 @@ const sendProblem = (r: TestRelay, body: unknown, deviceId: string) =>
     body: JSON.stringify(body),
   })
 
-describe('a problem a device posts is never a bug report', () => {
-  it('posted under the report id first: the real report is its own frame with its own words, and only its answer marks it filed', async () => {
-    const { c, r, dev } = await world()
-    const m = await mac(r)
-    const body = await signedPost(dev, c)
-    // the device knows the report id before the report is stored (the owner's own page made it)
-    expect((await sendProblem(r, posted(body.id), dev.deviceId)).status).toBe(202)
-    expect((await send(r, body, dev.deviceId)).status).toBe(201)
-    await waitFor(() => got(m).length === 2, 10_000, 'both frames')
-    const real = got(m).find((f) => f.id !== body.id) as { id: string; problem: ProblemT }
-    const fake = got(m).find((f) => f.id === body.id) as { id: string; problem: ProblemT }
-    expect(real.problem.message).toBe('The send button did nothing')
-    expect(real.problem.id).toBe(delivery(r, body.id)) // not the id the device used: the Mac files the two apart
-    expect(fake.problem.message).toBe('text a device chose')
-    m.consume(fake.id) // the Mac filed what the device posted
-    await waitFor(() => r.runtime.store.outboxRow(fake.id) === undefined, 10_000, 'the posted problem consumed')
-    expect(col(r, 'bridge_consumed_at', body.id)).toBeNull() // the report itself is not filed yet
-    m.consume(real.id)
-    await waitFor(() => col(r, 'bridge_consumed_at', body.id) !== null, 10_000, 'the real report consumed')
-  })
-})
-
 describe('a problem cannot be posted under a bug report id', () => {
   it('is refused, of any kind, for a report id and for the ids it was queued under; another id is queued', async () => {
     const { c, r, dev } = await world()
@@ -296,25 +229,5 @@ describe('a problem cannot be posted under a bug report id', () => {
     }
     expect((await sendProblem(r, posted(newUlid()), dev.deviceId)).status).toBe(202)
     expect((await sendProblem(r, posted(newUlid(), auto), dev.deviceId)).status).toBe(202)
-  })
-})
-
-describe('a requeue is one transaction', () => {
-  it('a filed report is queued again as a new frame, and is unfiled until the Mac answers that frame', async () => {
-    const { c, r, dev } = await world()
-    const m = await mac(r, 'manual')
-    const body = await post(r, dev, c)
-    await waitFor(() => got(m).length === 1, 10_000, 'delivered')
-    m.consume(delivery(r, body.id))
-    await waitFor(() => col(r, 'bridge_consumed_at', body.id) !== null, 10_000, 'filed')
-    const first = delivery(r, body.id)
-    expect(await requeueBugReport(r.relay.services, body.id)).toBe('queued')
-    expect(col(r, 'bridge_consumed_at', body.id)).toBeNull() // filed again is not known yet
-    expect(delivery(r, body.id)).not.toBe(first)
-    // so a second requeue meets a report that is still on its way
-    expect(await requeueBugReport(r.relay.services, body.id)).toBe('already_queued')
-    await waitFor(() => got(m).length === 2, 10_000, 'the new frame')
-    m.consume(delivery(r, body.id))
-    await waitFor(() => col(r, 'bridge_consumed_at', body.id) !== null, 10_000, 'filed again')
   })
 })

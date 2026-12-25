@@ -2,6 +2,7 @@
 // Handlers of the frame switch in socketClient.ts, which dispatches to them. Each reads the closure through ctx.
 import { type FrameOf, hostOf, ownValue, THREAD_SESSIONS_FEATURE, type ThreadT } from '@talos-app/protocol'
 import { rememberHost } from './hostWords.ts'
+import { withSleep } from './lastUsed.ts'
 import type { FrameContext } from './socket-frames-context.ts'
 import { quietUnread, withoutDeleted } from './unreadUpdate.ts'
 
@@ -99,6 +100,10 @@ export function onThreadUnread(ctx: FrameContext, frame: FrameOf<'thread.unread'
       : {}),
   }))
   return
+}
+
+export function onThreadSleep(ctx: FrameContext, frame: FrameOf<'thread.sleep'>): void {
+  ctx.set((s) => (s.threadUse ? { threadUse: withSleep(s.threadUse, frame) } : {}))
 }
 
 /**

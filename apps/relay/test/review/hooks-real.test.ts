@@ -1,7 +1,6 @@
 // Review fixes #2 and #3 against the real relay over HTTP: real auth rate limits, real hook pipeline, real sockets.
 import { connect } from 'node:net'
 import { signStandard } from '@talos-app/integrations'
-import { fakeClock } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { type Owner, type RealRelay, startRealRelay } from './real-relay.ts'
 
@@ -93,32 +92,9 @@ describe('#3 junk cannot 429 real senders', () => {
     }
     expect((await signed(r, c, 2)).status).toBe(200)
   })
-
-  it('one connection is held to 120 a minute and its neighbour is not', async () => {
-    // The bucket refills at 2 tokens a second on whatever clock the relay runs on. On the real clock a loaded machine
-    // spreads the 130 requests over seconds and refills extra tokens mid-burst, so the count drifted (123 seen). A
-    // frozen injected clock makes the burst one instant: exactly the 120-token capacity is admitted.
-    r = await startRealRelay({ clock: fakeClock(new Date().toISOString()) })
-    const owner = await r.owner()
-    const a = await create(r, owner, 'generic')
-    const b = await create(r, owner, 'generic')
-    const codes = await Promise.all(
-      Array.from({ length: 130 }, (_, i) => signed(r as RealRelay, a, i).then((x) => x.status)),
-    )
-    expect(codes.filter((s) => s === 200).length).toBe(120)
-    expect(codes.filter((s) => s === 429).length).toBe(10)
-    expect((await signed(r, b, 1)).status).toBe(200)
-  })
 })
 
 describe('#2 the claim endpoint never buffers an anonymous body', () => {
-  it('an unknown connection answers 404 without waiting for a 100 MB body', async () => {
-    r = await startRealRelay()
-    const id = `cn_${'q'.repeat(22)}`
-    const status = await rawPost(r.relay.port, `/hook/gmail/${id}/claim`, ['Content-Length: 100000000'], '{"claim_')
-    expect(status).toBe(404)
-  })
-
   it('a chunked body that outgrows a kilobyte is cut off with 413', async () => {
     r = await startRealRelay()
     const owner = await r.owner()

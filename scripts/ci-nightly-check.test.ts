@@ -64,11 +64,6 @@ esac
     d.setHours(h, m, s, 0)
     return d
   }
-  const yesterday = (h: number, m: number) => {
-    const d = at7(h, m)
-    d.setDate(d.getDate() - 1)
-    return d
-  }
   const log = (...lines: string[]) => writeFileSync(join(cache, 'logs/ci-nightly.log'), `${lines.join('\n')}\n`)
   const runRow = (id: number, head: string, status: string, conclusion = 'success') =>
     writeFileSync(join(T, 'runs', String(id)), `${head}\t${status}\t${conclusion}\n`)
@@ -87,41 +82,22 @@ esac
       },
       encoding: 'utf8',
     })
-    return { code: r.status, out: r.stdout, err: r.stderr }
+    return { code: r.status, err: r.stderr }
   }
   const alerts = () => {
     const d = join(cache, 'alerts')
     return existsSync(d) ? readdirSync(d).filter((f) => f.endsWith('-unreported.txt')) : []
   }
   const alertText = (f: string) => readFileSync(join(cache, 'alerts', f), 'utf8')
-  const calls = () => (existsSync(join(T, 'calls')) ? readFileSync(join(T, 'calls'), 'utf8') : '')
-  const variable = (v: string) => writeFileSync(join(T, 'var'), `${v}\n`)
-  // the runs ci-runner.yml lists: createdAt, event, displayTitle (a run's kind is in its title, "CI runner nightly=<kind>")
-  const listed = (...rows: Array<[Date, string, string?]>) =>
-    writeFileSync(
-      join(T, 'runs.tsv'),
-      `${rows.map(([d, e, t]) => `${d.toISOString().replace(/\.\d+Z$/, 'Z')}\t${e}\t${t ?? 'CI runner'}`).join('\n')}\n`,
-    )
-  const noRunAlerts = () => {
-    const d = join(cache, 'alerts')
-    return existsSync(d) ? readdirSync(d).filter((f) => f.endsWith('-norun.txt')) : []
-  }
   return {
     T,
-    cache,
-    morning,
     log,
-    listed,
-    noRunAlerts,
     runRow,
     statuses,
     check,
     alerts,
     alertText,
-    calls,
     at7,
-    yesterday,
-    variable,
   }
 }
 const HEAD = 'c'.repeat(40)

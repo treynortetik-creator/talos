@@ -166,7 +166,7 @@ struct WorkerHookSourceTests {
     }
     var ok = 0, wrong = 0
     var refusals: [String: Int] = [:]
-    let until = Date().addingTimeInterval(3)
+    let until = Date().addingTimeInterval(1)
     var looks = 0
     while looks < 20000, Date() < until || ok == 0, Date() < until.addingTimeInterval(20) {
       looks += 1

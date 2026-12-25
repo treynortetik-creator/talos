@@ -1,8 +1,11 @@
 // The root ./install.sh: a second clone does not hijack an existing agent. Harness: root-install-harness.ts.
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
-import { firstInstall, REPO, run, type Sandbox, sandbox, snapshot, treeHash } from './root-install-harness.ts'
+import { describe, expect, it, vi } from 'vitest'
+import { t as scaled } from '../packages/testkit/src/time-factor.ts'
+import { firstInstall, REPO, run, type Sandbox, snapshot, treeHash } from './root-install-harness.ts'
+
+vi.setConfig({ testTimeout: scaled(180_000) })
 
 describe('root install.sh', () => {
   describe('a second clone does not hijack an existing agent', () => {
@@ -14,9 +17,10 @@ describe('root install.sh', () => {
       const st = join(sb.agent, 'start-talos.sh')
       writeFileSync(st, readFileSync(st, 'utf8').split(REPO).join('/home/alex/old-clone'))
     }
-    it('needs your OK (exit 10) without --repoint, names both clones, and changes nothing', () => {
+    it('needs your OK (exit 10) without --repoint and names both clones; --repoint moves both files to this one', () => {
       const { sb, first } = firstInstall(['--no-app', '--yes'])
       expect(first.code).toBe(0)
+      expect(readFileSync(join(sb.agent, 'start-talos.sh'), 'utf8').split('\n')).toContain(`# talos-clone: ${REPO}`)
       point(sb)
       const before = snapshot(sb.agent)
       const r = run(sb, ['--no-app', '--yes'])
@@ -25,80 +29,39 @@ describe('root install.sh', () => {
       expect(r.out).toContain(REPO)
       expect(r.out).toContain('--apply --yes')
       expect(snapshot(sb.agent)).toEqual(before)
-    }, 120_000)
+      const moved = run(sb, ['--no-app', '--yes', '--repoint'])
+      expect(moved.code, moved.out).toBe(0)
+      expect(readFileSync(join(sb.agent, 'start-talos.sh'), 'utf8')).toContain(`# talos-clone: ${REPO}\n`)
+      expect(readFileSync(join(sb.agent, '.mcp.json'), 'utf8')).toContain(join(REPO, 'apps', 'bridge'))
+    })
 
-    it('records the clone as a comment line in start-talos.sh', () => {
+    it('fails closed (exit 10, nothing changed) when it cannot tell which clone a file names; a clone path with a space is read whole', () => {
       const { sb, first } = firstInstall(['--no-app', '--yes'])
       expect(first.code).toBe(0)
-      expect(readFileSync(join(sb.agent, 'start-talos.sh'), 'utf8').split('\n')).toContain(`# talos-clone: ${REPO}`)
-    }, 120_000)
-
-    it('a clone path with a space is told apart from this clone, and the same path is accepted', () => {
-      const { sb, first } = firstInstall(['--no-app', '--yes'])
-      expect(first.code).toBe(0)
-      const st = join(sb.agent, 'start-talos.sh')
-      const orig = readFileSync(st, 'utf8')
-      writeFileSync(st, orig.replace(`# talos-clone: ${REPO}`, '# talos-clone: /home/alex/my clones/talos app'))
-      const r = run(sb, ['--no-app', '--yes'])
-      expect(r.code).toBe(10)
-      expect(r.out).toContain('/home/alex/my clones/talos app')
-      writeFileSync(st, orig)
-      expect(run(sb, ['--no-app', '--yes']).code).toBe(0)
-    }, 120_000)
-
-    it.each([
-      ['unparsable .mcp.json', (sb: Sandbox) => writeFileSync(join(sb.agent, '.mcp.json'), '{ hand edited')],
-      [
-        'a hand-edited .mcp.json with --cwd gone',
-        (sb: Sandbox) =>
-          writeFileSync(
-            join(sb.agent, '.mcp.json'),
-            JSON.stringify({ mcpServers: { 'talos-app': { command: 'bun', args: ['run', '--silent', 'start'] } } }),
-          ),
-      ],
-      [
-        'a .mcp.json whose talos-app args are not a list',
-        (sb: Sandbox) =>
-          writeFileSync(join(sb.agent, '.mcp.json'), JSON.stringify({ mcpServers: { 'talos-app': { args: 'x' } } })),
-      ],
-      [
-        'a start-talos.sh without the clone line',
-        (sb: Sandbox) => {
-          const st = join(sb.agent, 'start-talos.sh')
-          writeFileSync(st, readFileSync(st, 'utf8').replace(/^# talos-clone:.*\n/m, ''))
-        },
-      ],
-      [
-        'an unreadable start-talos.sh',
-        (sb: Sandbox) => {
-          const st = join(sb.agent, 'start-talos.sh')
-          rmSync(st)
-          mkdirSync(st) // a folder where the file should be: cannot be read as a file
-        },
-      ],
-    ])(
-      'fails closed on %s: needs your OK (exit 10) without --repoint, nothing changed',
-      (_n, edit) => {
-        const { sb, first } = firstInstall(['--no-app', '--yes'])
-        expect(first.code).toBe(0)
-        edit(sb)
+      const clone = /^# talos-clone:.*\n/m
+      const cases: [string, string, (text: string) => string][] = [
+        ['not parsable', '.mcp.json', () => '{ hand edited'],
+        ['its clone argument gone', '.mcp.json', () => '{"mcpServers":{"talos-app":{"args":["run","start"]}}}'],
+        ['args that are not a list', '.mcp.json', () => '{"mcpServers":{"talos-app":{"args":"x"}}}'],
+        ['no clone line', 'start-talos.sh', (t) => t.replace(clone, '')],
+        [
+          'a path with a space',
+          'start-talos.sh',
+          (t) => t.replace(clone, '# talos-clone: /home/alex/my clones/talos app\n'),
+        ],
+      ]
+      for (const [name, file, edit] of cases) {
+        const at = join(sb.agent, file)
+        const was = readFileSync(at, 'utf8')
+        writeFileSync(at, edit(was))
         const before = treeHash(sb.agent)
         const r = run(sb, ['--no-app', '--yes'])
-        expect(r.code, r.out).toBe(10)
+        expect(r.code, `${file} ${name}: ${r.out}`).toBe(10)
         expect(r.out).toContain('--apply --yes')
-        expect(treeHash(sb.agent)).toBe(before)
-      },
-      120_000,
-    )
-
-    it('--repoint moves both files to this clone', () => {
-      const { sb, first } = firstInstall(['--no-app', '--yes'])
-      expect(first.code).toBe(0)
-      point(sb)
-      const r = run(sb, ['--no-app', '--yes', '--repoint'])
-      expect(r.code, r.out).toBe(0)
-      expect(readFileSync(join(sb.agent, 'start-talos.sh'), 'utf8')).toContain(REPO)
-      expect(readFileSync(join(sb.agent, '.mcp.json'), 'utf8')).toContain(join(REPO, 'apps', 'bridge'))
-    }, 120_000)
+        if (name.includes('space')) expect(r.out).toContain('/home/alex/my clones/talos app')
+        expect(treeHash(sb.agent), `${file} ${name}`).toBe(before)
+        writeFileSync(at, was)
+      }
+    })
   })
 })

@@ -8,6 +8,7 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { FAKE_THREAD, fakeClock, fakeSdkQuery } from '@talos-app/testkit'
+import { readLiveReply, threadLiveReplyOwners } from '../../src/sdk-thread/live-reply.ts'
 import type { SdkQueryFn } from '../../src/sdk-thread/port.ts'
 import { createSdkRunner } from '../../src/sdk-thread/wiring.ts'
 import { sdkSwitchingUntil, writeWake } from '../../src/worker/files.ts'
@@ -52,7 +53,7 @@ function rig() {
         settingsJSON: '{}',
         cwd: r.thread.cwd,
       }),
-      loginEnv: () => ({ PATH: '/usr/bin', HOME: '/home/alex' }),
+      loginEnv: () => ({ PATH: '/usr/bin', HOME: '/nohome/alex' }),
       sessionSaved: () => true,
       newSessionId: () => 'aaaaaaaa-0000-4000-8000-000000000001',
       maxLive: () => 1,
@@ -175,5 +176,23 @@ describe('#2274: a pane that lets go while every slot is taken', () => {
     x.fillSlots(false)
     await pass(x, 60_000)
     expect(b.sdk.children.length).toBe(0)
+  })
+})
+
+describe("a thread's reply while it is written (#1720)", () => {
+  it('is in the thread’s own file while its session writes, and gone when the session is stopped', async () => {
+    const x = rig()
+    const b = x.bridge()
+    x.wake('trip')
+    await b.w.tick()
+    const say = (event: unknown) => b.sdk.last().say({ type: 'stream_event', parent_tool_use_id: null, event })
+    const content_block = { type: 'tool_use', id: 'toolu_1', name: 'mcp__talos-app__reply' }
+    say({ type: 'content_block_start', index: 0, content_block })
+    const partial_json = '{"thread_id":"trip","text":"Half'
+    say({ type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json } })
+    await flush()
+    expect(readLiveReply(x.home, 'trip')).toMatchObject({ text: 'Half', pid: process.pid })
+    await b.w.runner.stop('trip')
+    expect(threadLiveReplyOwners(x.home)).toEqual([])
   })
 })

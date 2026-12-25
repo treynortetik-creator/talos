@@ -454,6 +454,7 @@ build_env() {
   CLEAN_ENV=("HOME=$HOME" "USER=${USER:-$(id -un)}" "LOGNAME=${LOGNAME:-$(id -un)}" SHELL=/bin/bash TERM=dumb LANG=en_US.UTF-8
     "PATH=$(gate_path)" "TALOS_CI_CACHE=${TALOS_CI_CACHE:-$HOME/.cache/talos-ci-lane1}" TALOS_TEST_TIME_FACTOR=2
     "TALOS_MACHINE=$MACHINE" "TMPDIR=${TMPDIR:-/tmp}" GIT_TERMINAL_PROMPT=0
+    GATE_CARRY=0 # every branch it lands is tested whole: no result carried over (scripts/gate/carry.sh)
     GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null "GATE_GIT=$GIT_BIN"
     "BROKER_PIN=$PIN" "BROKER_STATE=$STATE" "BROKER_LOG=$LOG")
   [ -z "${PNPM_BIN:-}" ] || CLEAN_ENV+=("PNPM=$PNPM_BIN")

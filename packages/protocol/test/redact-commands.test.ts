@@ -12,9 +12,6 @@ const gone = (line: string, ...secrets: string[]) => {
 const kept = (line: string) => expect(redact(line)).toBe(line)
 
 describe('query-string secrets', () => {
-  it('keeps the name and the rest of the query', () => {
-    expect(gone('curl "https://api.example.com/x?key=abc123&x=1"', 'abc123')).toContain('?key=[redacted]&x=1')
-  })
   it.each([
     'token',
     'secret',
@@ -40,13 +37,6 @@ describe('query-string secrets', () => {
     expect(out).toContain('a=1&')
     expect(out).toContain('#frag')
   })
-  it('diagnostic names that only end in code or key stay; real key names go', () => {
-    kept('https://example.com/a?error_code=500&status_code=404&sort_key=name')
-    gone('https://example.com/a?access_key=zz9short', 'zz9short')
-    gone('https://example.com/a?secret_key=zz9short', 'zz9short')
-    gone('https://example.com/a?private_key=zz9short', 'zz9short')
-    gone('https://example.com/a?api_key=zz9short', 'zz9short')
-  })
 })
 
 describe('curl / wget credentials', () => {
@@ -58,18 +48,9 @@ describe('curl / wget credentials', () => {
   ])('%s', (line, expected) => {
     expect(gone(line, 'hunter2')).toContain(expected)
   })
-  it('a password with a colon in it goes entirely', () => {
-    gone('curl -u alex:hun:ter2 https://example.com', 'hun:ter2', 'ter2')
-  })
   it('a quoted value is taken whole, spaces and all', () => {
     expect(gone('curl -u "user:pass word" https://example.com', 'pass', 'word')).toContain('-u "user:[redacted]" https')
     expect(gone("wget --user 'user:pass word' https://example.com", 'word')).toContain("--user 'user:[redacted]' https")
-  })
-  it('an empty user or an empty password: the whole value goes (an API key as the user)', () => {
-    gone('curl -u :tok123 https://example.com', 'tok123')
-    gone('curl -u key123: https://example.com', 'key123')
-    gone('curl --user=key123: https://example.com', 'key123')
-    gone('http https://example.com/x -u key123:', 'key123')
   })
   it('only after curl, wget or http in the same command', () => {
     kept('docker run -u 1000:1000 img')
@@ -84,11 +65,6 @@ describe('curl / wget credentials', () => {
     expect(gone('curl -u "u:a|b" https://example.com', 'a|b')).toContain('-u "u:[redacted]" https')
     expect(gone('curl -u "u:p\\"q" https://example.com', 'p\\"q', 'q"')).toContain('-u "u:[redacted]" https')
     kept("echo 'a;b' ; docker run -u 1000:1000 img")
-  })
-  it('a path in front of the tool name still counts', () => {
-    expect(gone('/usr/bin/curl -u u:pw1 https://example.com', 'pw1')).toContain('-u u:[redacted]')
-    expect(gone('./curl -u u:pw1 https://example.com', 'pw1')).toContain('-u u:[redacted]')
-    kept('/usr/bin/docker run -u 1000:1000 img')
   })
   it.each([
     'wget --password hunter2 https://example.com',

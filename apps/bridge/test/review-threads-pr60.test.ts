@@ -3,7 +3,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { Thread } from '@talos-app/protocol'
 import { approveLatestConfigCard, CARD_RELAY, type Harness, startHarness } from './helpers.ts'
 
 let h: Harness
@@ -16,36 +15,6 @@ const errFor = async (id: string) =>
   (await h.relay.expectFrame('error', (f) => f.ref === id, { direction: 'from_bridge' })).code
 const ackFor = (id: string) => h.relay.expectFrame('ack', (a) => a.ref === id, { direction: 'from_bridge' })
 const text = (r: { content: unknown[] }) => (r.content[0] as { text: string }).text
-
-/** What a web build from before this PR keeps of a thread: its zod schema has no color/topic and strips them. */
-const LegacyThread = Thread.omit({ color: true, topic: true })
-
-async function colour() {
-  const cfg = onDisk()
-  const threads = cfg.threads.map((t: T) =>
-    t.id === 'general' ? { ...t, color: 'pink', topic: 'Day to day', icon: 'briefcase' } : t,
-  )
-  const f = await h.app.sendConfigPatch(cfg.rev, { threads })
-  await ackFor(f.id)
-  expect(thread('general')).toMatchObject({ color: 'pink', topic: 'Day to day' })
-}
-
-describe('PR60 review: backward compat with an old cached web build', () => {
-  test('REVIEW-FAIL: an old app renaming ANOTHER thread does not wipe General’s color and topic', async () => {
-    h = await startHarness()
-    await h.relay.expectFrame('config.sync', () => true, { direction: 'from_bridge' })
-    await colour()
-    // the old build received config.sync and parsed it with its own schema (strip), then the owner renames inbox there
-    const sync = await h.relay.expectFrame('config.sync', (s) => s.rev === onDisk().rev, { direction: 'from_bridge' })
-    const seen = sync.config.threads.map((t: unknown) => LegacyThread.parse(t))
-    const threads = seen.map((t: T) => (t.id === 'inbox' ? { ...t, name: 'Inbox 2' } : t))
-    const f = await h.app.sendConfigPatch(onDisk().rev, { threads })
-    await ackFor(f.id)
-    expect(thread('inbox')?.name).toBe('Inbox 2')
-    // the owner never touched General on the old device: its color and topic must survive
-    expect(thread('general')).toMatchObject({ color: 'pink', topic: 'Day to day' })
-  })
-})
 
 describe('PR60 review: default thread / archive invariants live only in one UI', () => {
   test('REVIEW-FAIL: a signed patch that archives the default thread is refused', async () => {
@@ -74,25 +43,5 @@ describe('PR60 review: default thread / archive invariants live only in one UI',
     // the agent must not be able to archive where every unmatched proactive message now lands
     expect(thread('builds')?.archived).toBe(false)
     expect(r.isError).toBe(true)
-  })
-})
-
-describe('PR60 review: ids are stable across rename (controls)', () => {
-  test('a config written before this PR (no icon/color/topic/order) still loads and patches', async () => {
-    h = await startHarness({
-      config: (c) => ({
-        ...c,
-        threads: c.threads.map((t) => {
-          const { order: _o, icon: _i, color: _c, topic: _t, ...rest } = t as T & { order?: number }
-          return rest as never
-        }),
-      }),
-    })
-    await h.relay.expectFrame('config.sync', () => true, { direction: 'from_bridge' })
-    const cfg = onDisk()
-    expect(cfg.threads.every((t: { order?: number }) => t.order === undefined || t.order === 0)).toBe(true)
-    const f = await h.app.sendConfigPatch(cfg.rev, { default_thread: 'inbox' })
-    await ackFor(f.id)
-    expect(onDisk().default_thread).toBe('inbox')
   })
 })

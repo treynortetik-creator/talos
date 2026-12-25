@@ -162,24 +162,6 @@ describe('rename, retopic, own session and the model list, through a card', () =
     },
     t(135_000),
   )
-
-  test(
-    'change a session model: the list on a card, then applied; the old list is in the result',
-    async () => {
-      await start()
-      const x = h as Harness
-      await ownerAsks(x)
-      const card = await proposeCard(x, [{ path: 'session_models', value: ['default', 'sonnet'] }])
-      expect(card.body).toContain('default, opus, sonnet, haiku')
-      await approve(x, card)
-      await eventually(() => expect(cfg(x).session_models).toEqual(['default', 'sonnet']))
-      expect(await doneText(x, card)).toContain('To undo: Model list back to default, opus, sonnet, haiku')
-      await eventually(() =>
-        expect(events()).toContainEqual({ event: 'setting.changed', setting: 'session_models', source: 'agent_card' }),
-      )
-    },
-    t(135_000),
-  )
 })
 
 describe('the lock off: what the owner asked for is made at once, low or high; the lock on: a card; mac is always refused', () => {

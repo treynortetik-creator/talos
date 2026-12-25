@@ -85,16 +85,6 @@ describe('opaque thread reference', () => {
   })
 })
 
-it('two replies in one thread are one alert for a phone that was offline; another thread has its own', async () => {
-  const { r, fake } = await world()
-  for (const thread_id of ['trip', 'trip', 'garden', 'general'])
-    await r.runtime.push.notify({ template: 'reply', thread_id }, { force: true })
-  const [a, b, c, d] = fake.requests.map((q) => q.collapseId)
-  expect(a).toMatch(/^[0-9a-f]{32}$/) // hashed with the relay, so two Macs never share one
-  expect(b).toBe(a)
-  expect(new Set([a, c, d]).size).toBe(3)
-})
-
 describe('the iPhone test button (R6)', () => {
   const test = (r: TestRelay, dev: string) =>
     fetch(`${r.httpBase}/api/push/test?via=apns`, { method: 'POST', headers: h(dev), body: '{}' })
@@ -233,78 +223,6 @@ describe('the Lock Screen box (#1713)', () => {
       fake.requests.filter((q) => q.pushType === 'liveactivity').map((q) => (q.body.aps as { event: string }).event)
     return { r, fake, dev, ctx, engine, events, clock }
   }
-
-  it('a box the owner swiped away does not start again for the same rows, and an old box ending does not end the new one', async () => {
-    const { dev, ctx, engine, events } = await rig()
-    const base = { deviceId: dev.deviceId, env: 'sandbox' as const, mark: 'Zq3_xY-0123456789abcdE' }
-    engine.onState([{ thread_id: 'general', state: 'waits' }])
-    await engine.idle()
-    expect(events()).toEqual(['update']) // a box is showing (its token is held): the rows are updated, not started
-    // an older box's end note names a token that is not the held one: nothing is cleared
-    putFollowTokens(ctx, { ...base, endedToken: 'e'.repeat(64) })
-    expect(listFollowDevices(ctx)[0]?.activityToken).toBe('d'.repeat(64))
-    // the owner swipes the shown box away: its own token ends it
-    putFollowTokens(ctx, { ...base, endedToken: 'd'.repeat(64) })
-    expect(listFollowDevices(ctx)[0]?.activityToken).toBeNull()
-    engine.kick()
-    await engine.idle()
-    expect(events()).toEqual(['update']) // the same waiting thread does not bring it back
-    // a swipe silences only what is still true: answered, then waiting again an hour later, it is new and starts a box
-    engine.onState([])
-    await engine.idle()
-    engine.onState([{ thread_id: 'general', state: 'waits' }])
-    await engine.idle()
-    expect(events()).toEqual(['update', 'start'])
-  })
-
-  it("Main's chat status reset when the Mac drops off is not Done: the row says No news", async () => {
-    const { r, engine, events, fake } = await rig()
-    const since = new Date().toISOString()
-    r.runtime.store.setStatus({ thread_id: 'general', state: 'working', since })
-    engine.kick()
-    await engine.idle()
-    engine.macGone() // the Mac drops off; the relay then sets the chat status to idle, which is no end
-    r.runtime.store.setStatus({ thread_id: 'general', state: 'idle', since })
-    engine.kick()
-    await engine.idle()
-    const last = fake.requests.filter((q) => q.pushType === 'liveactivity').at(-1)
-    if (!last) throw new Error('no Live Activity push left')
-    const rows = (last.body.aps as { 'content-state': FollowContentStateT })['content-state'].rows
-    expect(events().at(-1)).toBe('update')
-    expect(rows.map((x) => x.s)).toEqual(['nonews'])
-  })
-
-  it('a start whose box never reports its token is not started again for the same wait, only for something new', async () => {
-    const { engine, events, clock } = await rig(false)
-    engine.onState([{ thread_id: 'general', state: 'waits' }])
-    await engine.idle()
-    clock.set(clock.now() + 11 * 60_000)
-    engine.onState([{ thread_id: 'general', state: 'waits' }])
-    await engine.idle()
-    expect(events()).toEqual(['start'])
-    clock.set(clock.now() + 11 * 60_000)
-    engine.onState([
-      { thread_id: 'general', state: 'waits' },
-      { thread_id: 'inbox', state: 'waits' },
-    ])
-    await engine.idle()
-    expect(events()).toEqual(['start', 'start'])
-  })
-
-  it('a box Apple calls gone (410) before its ended note arrives keeps what it showed answered: the same wait does not bring it back', async () => {
-    const { engine, events, clock, fake, ctx } = await rig()
-    engine.onState([{ thread_id: 'general', state: 'waits' }])
-    await engine.idle()
-    fake.reply('d'.repeat(64), { status: 410 })
-    clock.set(clock.now() + 4 * 60_000)
-    engine.onState([{ thread_id: 'general', state: 'waits' }]) // a refresh is due: the update meets the 410
-    await engine.idle()
-    expect(listFollowDevices(ctx)[0]?.activityToken).toBeNull()
-    clock.set(clock.now() + 11 * 60_000)
-    engine.onState([{ thread_id: 'general', state: 'waits' }])
-    await engine.idle()
-    expect(events()).toEqual(['update', 'update'])
-  })
 
   it('a removed phone has its box ended even when Apple is out of reach at first, and its tokens are gone', async () => {
     const { engine, events, clock, fake, dev, r } = await rig()

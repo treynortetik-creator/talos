@@ -5,9 +5,7 @@ import { createHash, generateKeyPairSync, type KeyObject, sign } from 'node:cryp
 import { isoCBOR } from '@simplewebauthn/server/helpers'
 import {
   b64urlEncode,
-  bindingMac,
   deriveEnrollAuth,
-  deriveEnrollBind,
   enrollAuthHash,
   enrollCodeId,
   generateBridgeKey,
@@ -190,22 +188,6 @@ describe('PR2 review: bridge key rotation', () => {
 })
 
 describe('PR2 review: device registry', () => {
-  it('F4: device.enrolled stays queued for the 24 h the bridge keeps the pending code (spec 4.10)', async () => {
-    const h = await makeHarness()
-    const c = await newCode(h)
-    const cookie = h.login('cred-1')
-    const d = await newDevice()
-    const binding = bindingMac(deriveEnrollBind(c.code), d.id, d.jwk)
-    const res = await h.post(
-      '/api/auth/device/verify',
-      { code_auth: c.codeAuth, device: { id: d.id, name: 'Phone', pubkey_jwk: d.jwk }, binding },
-      cookie,
-    )
-    expect(res.status).toBe(202)
-    const sent = h.fake.bus.toBridgeLog.find((s) => s.frame.type === 'device.enrolled')
-    expect((sent?.opts as { ttl_s?: number } | undefined)?.ttl_s ?? 0).toBeGreaterThanOrEqual(24 * 3600)
-  })
-
   it("F5 (PR15 F4): a different passkey cannot claim the owner phone's device id at sign-in", async () => {
     const h = await makeHarness()
     const ownerAuth = softAuthenticator()
@@ -252,5 +234,50 @@ describe('PR2 review: sessions', () => {
     }
     // The browser dropped the Max-Age=30d cookie at day 30 unless something re-issued it.
     expect(refreshed).toBe(true)
+  })
+})
+
+describe('what the sign-in rows allow once, and for whom', () => {
+  it('of two calls at once with one code only one gets it, for a passkey and for a device, and none after it ran out', async () => {
+    const h = await makeHarness()
+    const { core } = h.state
+    const a = (await newCode(h)).codeId
+    const b = (await newCode(h)).codeId
+    expect([core.claimCodeForRegistration(a, 'cred-a'), core.claimCodeForRegistration(a, 'cred-b')]).toEqual([
+      true,
+      false,
+    ])
+    expect([core.claimCode(a), core.claimCode(a), core.codeStillClaimed(a)]).toEqual([true, false, true])
+    h.fake.clock.jump(601_000)
+    expect([core.codeStillClaimed(a), core.claimCodeForRegistration(b, 'cred-b')]).toEqual([false, false])
+  })
+
+  it('a challenge is good for its own step and its own device only', async () => {
+    const { core } = (await makeHarness()).state
+    core.putChallenge('device', 'nonce', 'session', 'device-a')
+    expect(core.consumeChallenge('device', 'nonce', 'session', 'device-b')).toBe(false)
+    expect(core.consumeChallenge('login', 'nonce', 'session', 'device-a')).toBe(false)
+    expect(core.consumeChallenge('device', 'nonce', 'session', 'device-a')).toBe(true)
+  })
+
+  it('proving a device again signs out none of its other tabs', async () => {
+    const h = await makeHarness()
+    const { core } = h.state
+    const id = core.lookupSession((await h.loginPinned()).split('=')[1] ?? '')?.deviceId as string
+    core.markLoginProven(id)
+    core.createSession('cred-1', id)
+    expect(core.markLoginProven(id, 'another tab')).toBe(0)
+  })
+
+  it('a session unused past its limit is over at once, and why is still known 100 days later', async () => {
+    const h = await makeHarness()
+    const { core } = h.state
+    const s = core.lookupSession((await h.loginPinned()).split('=')[1] ?? '')?.id as string
+    h.fake.clock.jump(91 * 86_400_000)
+    expect(core.sessionExists(s)).toBe(false) // before any clean-up
+    core.purge()
+    h.fake.clock.jump(100 * 86_400_000)
+    core.purge()
+    expect(core.endedReason(s)).toBe('expired')
   })
 })

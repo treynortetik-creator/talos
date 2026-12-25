@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
 // The capture step (docs/SCHEDULES.md S9, WP-S1, N4): `bun run capture:schedules [--check]`.
 //
-// It runs the REAL bridge (live, in process, on an injected clock) against the REAL vendored Chronos CLI
-// (third_party/chronos, v0.5.0) in a temp HOME, with testkit's FakeRelay and FakeApp as the far ends and a scripted
+// It runs the REAL bridge (live, in process, on an injected clock) against the REAL Chronos CLI
+// (apps/chronos) in a temp HOME, with testkit's FakeRelay and FakeApp as the far ends and a scripted
 // stand-in for the Claude session, drives the flow of S9 and writes every frame that crosses the bridge socket, plus every
 // channel notification and agent tool call, as JSON in packages/testkit/fixtures/captured/ with ids, timestamps,
 // signatures and the machine name normalized (and every card hash recomputed, so a captured card still verifies).
@@ -319,8 +319,16 @@ function checkCardEquation(box: ChronosBox, h: SchedHarness, card: CardT, now: s
       guard_truncated: d.guard_truncated,
     }
     if (change.op === 'adopt') {
-      const a = box.api<{ prompt: string; guard: string | null } | null>(['approved', change.id], undefined, now)
-      approved = a ? { prompt: a.prompt, guard: a.guard } : null
+      type Approved = NonNullable<typeof approved>
+      const a = box.api<(Approved & NonNullable<Approved['tools']>) | null>(['approved', change.id], undefined, now)
+      approved = a
+        ? {
+            prompt: a.prompt,
+            guard: a.guard,
+            ...(a.allowed_tools ? { tools: { permissions: a.permissions, allowed_tools: a.allowed_tools } } : {}),
+            ...(a.triggers_count ? { triggers_count: a.triggers_count } : {}),
+          }
+        : null
     }
   }
   const cfg = h.bridge.ctx.config

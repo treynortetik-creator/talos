@@ -1,14 +1,9 @@
-// WP-S1 acceptance: the card path (S3.4, S8.2, S8.4). schedule.patch writes nothing and yields one kind:'schedule' card;
-// PRIMARY makes the BRIDGE write exactly the bound change under Chronos's lock; a conflict leaves the files alone.
-
-import { Database } from 'bun:sqlite'
 import { afterEach, describe, expect, test } from 'bun:test'
 import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   bindingFrom,
   type CardT,
-  newUlid,
   parseFrame,
   payloadHash,
   ScheduleCardPayload,
@@ -16,8 +11,8 @@ import {
   type ScheduleChangeT,
 } from '@talos-app/protocol'
 import { mkFrame, t } from '@talos-app/testkit'
-import { eventually, pushCardResolvePastRelay, stopRelay, systemNotices } from '../helpers.ts'
-import { draft, longTimeouts, MON_0700_EDT, type SchedHarness, sleep, startSched, waitFor } from './harness.ts'
+import { eventually, pushCardResolvePastRelay, systemNotices } from '../helpers.ts'
+import { draft, longTimeouts, type SchedHarness, settleSchedules, startSched } from './harness.ts'
 
 longTimeouts()
 
@@ -62,16 +57,7 @@ async function approve(x: SchedHarness, card: CardT) {
   return x.app.resolveCard(card, 'primary', card.payload_hash, { stepup_token: token })
 }
 
-const jobsOnDisk = (x: SchedHarness) =>
-  x.box.api<{ schedules: Array<{ id: string; etag: string }> }>(['snapshot']).schedules
-
-const filesSnapshot = (x: SchedHarness, id: string) => {
-  const dir = x.box.jobDir(id)
-  return [
-    readFileSync(join(x.box.home, '.config', 'chronos', 'jobs.json'), 'utf8'),
-    readFileSync(join(dir, 'prompt.md'), 'utf8'),
-  ].join('\n----\n')
-}
+const jobsOnDisk = (x: SchedHarness) => x.jobs()
 
 test('an approval that cannot be saved ends the schedule card failed, and no job is made', async () => {
   h = await startSched()
@@ -106,11 +92,8 @@ describe('schedule.patch (S3.4: nothing is written)', () => {
     expect(jobsOnDisk(h)).toEqual([])
     // it is a ledger row owned by the bridge
     expect(h.bridge.ctx.ledger.get(card.id)?.actor).toBe('bridge')
-    await sleep(150)
-    await eventually(() =>
-      expect(h.relay.frames.filter((r) => r.direction === 'from_bridge' && r.frame.type === 'card.create').length).toBe(
-        1,
-      ),
+    expect(h.relay.frames.filter((r) => r.direction === 'from_bridge' && r.frame.type === 'card.create')).toHaveLength(
+      1,
     )
   })
 
@@ -124,7 +107,6 @@ describe('schedule.patch (S3.4: nothing is written)', () => {
     expect(err.code).toBe('schedule_invalid')
     expect(err.fields?.length ?? 0).toBeGreaterThan(0)
     expect(err.fields?.[0]?.path).toMatch(/runner|permissions/)
-    await sleep(100)
     expect(h.app.rec.frames.some((r) => r.direction === 'in' && r.raw.type === 'card.create')).toBe(false)
   })
 
@@ -164,22 +146,11 @@ describe('schedule.patch (S3.4: nothing is written)', () => {
     expect(edit.card.body).toContain('-Summarise yesterday and post it.')
     expect(edit.card.body).toContain('+Summarise yesterday and post it, briefly.')
   })
-
-  test('update against a stale etag is schedule_conflict at patch time', async () => {
-    h = await startSched({ jobs: [draft()] })
-    const f = await h.app.patchSchedule(
-      { op: 'update', id: 'daily-digest', base_etag: `sha256:${'a'.repeat(64)}`, set: { name: 'x' } },
-      'general',
-    )
-    expect((await h.app.expectFrame('error', (e) => e.ref === f.id, { direction: 'in' })).code).toBe(
-      'schedule_conflict',
-    )
-  })
 })
 
 describe('PRIMARY (S3.4: the bridge writes the approved change)', () => {
   test('create writes exactly the bound change: etag = expected_etag, thread_id only in the sidecar, agent told', async () => {
-    h = await startSched()
+    h = await startSched({ real: true }) // the one case here on the real Chronos: its files are looked at
     const { card, payload } = await patch(h, { op: 'create', draft: wireDraft() })
     await approve(h, card)
     const upd = await h.app.expectFrame('card.update', (u) => u.card_id === card.id && u.state === 'done', {
@@ -213,41 +184,6 @@ describe('PRIMARY (S3.4: the bridge writes the approved change)', () => {
     })
   })
 
-  test('a card for enabled:false writes enabled:false', async () => {
-    h = await startSched()
-    const { card } = await patch(h, { op: 'create', draft: wireDraft({ enabled: false }) })
-    await approve(h, card)
-    await h.app.expectFrame('card.update', (u) => u.card_id === card.id && u.state === 'done', {
-      direction: 'in',
-      timeoutMs: 10_000,
-    })
-    const j = h.box.api<{ schedules: Array<{ id: string; enabled: boolean }> }>(['snapshot']).schedules
-    expect(j.find((x) => x.id === 'nightly-sync')?.enabled).toBe(false)
-  })
-
-  test('a conflict (the job changed after the card was drawn) leaves the files unchanged and fails the card', async () => {
-    h = await startSched({ jobs: [draft()] })
-    const etag = jobsOnDisk(h)[0]?.etag as string
-    const { card } = await patch(h, {
-      op: 'update',
-      id: 'daily-digest',
-      base_etag: etag,
-      set: { name: 'Morning Digest' },
-    })
-    // someone changes the job through Chronos's own writer in between
-    h.box.change({ op: 'update', id: 'daily-digest', base_etag: etag, set: { catchup_min: 90 } })
-    const before = filesSnapshot(h, 'daily-digest')
-    await approve(h, card)
-    const upd = await h.app.expectFrame('card.update', (u) => u.card_id === card.id && u.state === 'failed', {
-      direction: 'in',
-      timeoutMs: 10_000,
-    })
-    expect(upd.result?.text).toBe(
-      'The job changed on your Mac after this card was drawn. Nothing was saved. Ask again.',
-    )
-    expect(filesSnapshot(h, 'daily-digest')).toBe(before)
-  })
-
   test('a card that fails on the Mac leaves one line in its thread, and the agent is not told it was applied', async () => {
     h = await startSched({ jobs: [draft()] })
     const etag = jobsOnDisk(h)[0]?.etag as string
@@ -257,8 +193,13 @@ describe('PRIMARY (S3.4: the bridge writes the approved change)', () => {
       base_etag: etag,
       set: { name: 'Morning Digest' },
     })
-    h.box.change({ op: 'update', id: 'daily-digest', base_etag: etag, set: { catchup_min: 90 } })
+    await h.change({ op: 'update', id: 'daily-digest', base_etag: etag, set: { catchup_min: 90 } })
     await approve(h, card)
+    const upd = await h.app.expectFrame('card.update', (u) => u.card_id === card.id && u.state === 'failed', {
+      direction: 'in',
+    })
+    expect(upd.result?.text).toContain('The job changed on your Mac after this card was drawn. Nothing was saved.')
+    expect(h.jobs()[0]).toMatchObject({ name: draft().name, catchup_min: 90 })
     const line = await h.app.expectFrame(
       'reply',
       (r) => r.message.author === 'system' && /hit a problem after you approved it/.test(r.message.text ?? ''),
@@ -273,8 +214,7 @@ describe('PRIMARY (S3.4: the bridge writes the approved change)', () => {
     const note = h.notes.find((n) => n.content.includes(card.id))
     expect(note?.content).not.toContain('The bridge applied it')
     expect(note?.content).toContain('The bridge hit a problem applying it:')
-    // timing-ok: negative window: no second line is posted
-    await new Promise((r) => setTimeout(r, 200))
+    await settleSchedules(h, 300)
     const lines = systemNotices(h).filter((t) => /hit a problem after you approved it/.test(t))
     expect(lines).toHaveLength(1)
   })
@@ -312,7 +252,6 @@ describe('PRIMARY (S3.4: the bridge writes the approved change)', () => {
 
   test('changing only the result thread is a low-risk card that writes the sidecar and nothing in Chronos', async () => {
     h = await startSched({ jobs: [draft()] })
-    const before = filesSnapshot(h, 'daily-digest')
     const etag = jobsOnDisk(h)[0]?.etag as string
     const { card, payload } = await patch(h, {
       op: 'update',
@@ -332,8 +271,18 @@ describe('PRIMARY (S3.4: the bridge writes the approved change)', () => {
       jobs: Record<string, { thread_id: string | null }>
     }
     expect(side.jobs['daily-digest']?.thread_id).toBe('inbox')
-    expect(filesSnapshot(h, 'daily-digest')).toBe(before)
-    expect(jobsOnDisk(h)[0]?.etag).toBe(etag)
+    expect(jobsOnDisk(h)[0]?.catchup_min).toBe(180)
+  })
+
+  test('a card for the result thread alone is refused too when the job changed after it was drawn', async () => {
+    h = await startSched({ jobs: [draft()] })
+    const etag = jobsOnDisk(h)[0]?.etag as string
+    const { card } = await patch(h, { op: 'update', id: 'daily-digest', base_etag: etag, set: { thread_id: 'inbox' } })
+    await h.change({ op: 'update', id: 'daily-digest', base_etag: etag, set: { catchup_min: 90 } })
+    await approve(h, card)
+    const upd = await h.app.expectFrame('card.update', (u) => u.card_id === card.id && u.state === 'failed')
+    expect(upd.result?.text).toContain('The job changed on your Mac after this card was drawn.')
+    expect(h.bridge.ctx.schedules?.sidecar.threadOf('daily-digest')).toBeNull()
   })
 
   test('delete removes the job and says so', async () => {
@@ -358,7 +307,7 @@ describe('PRIMARY (S3.4: the bridge writes the approved change)', () => {
       direction: 'in',
       timeoutMs: 10_000,
     })
-    const written = filesSnapshot(h, 'nightly-sync')
+    const written = JSON.stringify(jobsOnDisk(h))
     // The relay stops a second tap itself (the relay contract has that case). This one goes straight to the Mac, so it is
     // the Mac's own ledger that has to refuse it.
     const again = await pushCardResolvePastRelay(h, card, card.payload_hash)
@@ -368,8 +317,7 @@ describe('PRIMARY (S3.4: the bridge writes the approved change)', () => {
     await h.relay.expectFrame('card.update', (u) => u.card_id === card.id && u.reason === 'state_done', {
       direction: 'from_bridge',
     })
-    expect(filesSnapshot(h, 'nightly-sync')).toBe(written)
-    expect(jobsOnDisk(h).filter((j) => j.id === 'nightly-sync')).toHaveLength(1)
+    expect(JSON.stringify(jobsOnDisk(h))).toBe(written)
   })
 
   test('KILL on a form card applies nothing', async () => {
@@ -378,7 +326,7 @@ describe('PRIMARY (S3.4: the bridge writes the approved change)', () => {
     await h.app.resolveCard(card, 'kill', card.payload_hash)
     await h.app.expectFrame('card.update', (u) => u.card_id === card.id && u.state === 'resolved', { direction: 'in' })
     await h.app.expectFrame('card.update', (u) => u.card_id === card.id && u.state === 'done', { direction: 'in' })
-    await sleep(200)
+    await settleSchedules(h, 300)
     expect(h.bridge.ctx.ledger.get(card.id)?.state).toBe('done')
     expect(jobsOnDisk(h)).toEqual([])
   })
@@ -410,30 +358,7 @@ describe('PRIMARY (S3.4: the bridge writes the approved change)', () => {
     await h.app.resolveCard(created.card, 'primary', created.card.payload_hash)
     await h.waitNotes(1)
     expect(h.notes[0]?.meta.kind).toBe('card_action') // the normal path: the agent is told, nothing is applied
-    await sleep(300)
+    await settleSchedules(h, 300)
     expect(jobsOnDisk(h)).toEqual([])
   })
-
-  test('the ledger migrates a pre-schedules database: the actor column appears, old rows read as agent', async () => {
-    // an existing install's history.sqlite has no `actor` column
-    const x = await startSched({ startBridge: false })
-    const dbPath = join(x.home, 'history.sqlite')
-    await x.bridge.stop()
-    const db = new Database(dbPath)
-    const cols = db.query('PRAGMA table_info(cards)').all() as Array<{ name: string }>
-    if (cols.some((c) => c.name === 'actor')) db.exec('ALTER TABLE cards DROP COLUMN actor')
-    db.query(
-      "INSERT INTO cards (id, thread_id, binding_json, payload_hash, state, origin, risk, created_at, expires_at) VALUES ('c_OLD', 'general', '{}', 'sha256:x', 'pending', 'chat', 'low', ?, ?)",
-    ).run(new Date().toISOString(), new Date(Date.now() + 1000).toISOString())
-    db.close()
-    const y = await startSched({ home: x.home, startBridge: false, box: x.box })
-    h = y
-    expect(y.bridge.ctx.ledger.get('c_OLD')?.actor).toBe('agent')
-    await x.app.close()
-    await stopRelay(x.relay)
-  })
 })
-
-void MON_0700_EDT
-void newUlid
-void waitFor

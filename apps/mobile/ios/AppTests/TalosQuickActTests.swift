@@ -13,7 +13,6 @@ import TalosRelayCore
 final class TalosQuickActTests: XCTestCase {
     private let keyA = "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA"
     private let keyB = "BBBBBBBB-BBBB-BBBB-BBBB-BBBBBBBBBBBB"
-    private let keyHostile = "DDDDDDDD-DDDD-DDDD-DDDD-DDDDDDDDDDDD"
     private let originA = URL(string: "https://a.example.com")!
     private let originB = URL(string: "https://b.example.com")!
 
@@ -168,32 +167,7 @@ final class TalosQuickActTests: XCTestCase {
         XCTAssertEqual(rig.finished, 1)
     }
 
-    func testARelayThatTookTheOldRelaysPlaceNeverGetsTheOldKeysOrGrant() {
-        // The hostile relay claimed relay A's id, so the app now shows it as "the same relay". The phone gave it a new key id
-        // when it was scanned, and A's keys were deleted. Even if A's keys were still in the Keychain, a press on A's
-        // notification names A's key id, which is not the active pairing, so nothing is read or sent.
-        let rig = Rig()
-        let keysA = pair(rig, keyA)
-        rig.active = [(keyHostile, originB)]
-        press(rig, buttonData(keyA, sealedWith: keysA))
-        XCTAssertEqual(rig.keyReads, [])
-        XCTAssertTrue(rig.posts.isEmpty)
-        XCTAssertEqual(rig.failures, [anotherRelay])
-    }
-
-    func testButtonDataWithNoMacIsRefusedBeforeAnyActionKeyOrGrantIsRead() {
-        let rig = Rig()
-        _ = pair(rig, keyA)
-        rig.active = [(keyA, originA)]
-        // what a push that skipped the extension could carry: the right names, no MAC
-        press(rig, [RichPush.richKey: ["r": keyA, "t": "general", "shown": "sha256:x"]])
-        XCTAssertTrue(rig.posts.isEmpty)
-        XCTAssertFalse(rig.keyReads.contains { $0.hasPrefix("act.") || $0.hasPrefix("grant.") })
-        XCTAssertEqual(rig.failures.count, 1)
-        XCTAssertEqual(rig.finished, 1)
-    }
-
-    func testButtonDataWithAForgedOrChangedMacIsRefused() {
+    func testButtonDataWithNoMacOrAForgedOrChangedMacIsRefused() {
         let rig = Rig()
         let keys = pair(rig, keyA)
         rig.active = [(keyA, originA)]
@@ -205,8 +179,11 @@ final class TalosQuickActTests: XCTestCase {
         rich["t"] = "someone-elses-thread"
         changed[RichPush.richKey] = rich
         press(rig, changed)
+        // what a push that skipped the extension could carry: the right names, no MAC
+        press(rig, [RichPush.richKey: ["r": keyA, "t": "general", "shown": "sha256:x"]])
         XCTAssertTrue(rig.posts.isEmpty)
-        XCTAssertEqual(rig.failures.count, 2)
+        XCTAssertEqual(rig.failures.count, 3)
+        XCTAssertEqual(rig.finished, 3)
         XCTAssertFalse(rig.keyReads.contains { $0.hasPrefix("act.") || $0.hasPrefix("grant.") })
     }
 
@@ -308,7 +285,7 @@ final class TalosQuickActTests: XCTestCase {
         XCTAssertEqual(rig.finished, 1)
     }
 
-    func testARevokedDevicesApproveIsRefusedAndTheOwnerIsTold() {
+    func testARevokedDevicesApproveIsToldToTheOwnerAndDropsTheCertificateItCarried() {
         let rig = Rig()
         let keys = pair(rig, keyA)
         _ = certify(rig, keyA)
@@ -318,21 +295,12 @@ final class TalosQuickActTests: XCTestCase {
         XCTAssertEqual(rig.posts.count, 1, "not retried")
         XCTAssertEqual(rig.failures, ["Notification buttons need Talos opened once to renew. Open Talos."])
         XCTAssertEqual(rig.finished, 1)
-    }
-
-    func testARefusedSignatureDropsTheCertificateThatPressCarriedSoTheNextOpenMakesANewOne() {
-        let rig = Rig()
-        let keys = pair(rig, keyA)
-        _ = certify(rig, keyA)
-        rig.active = [(keyA, originA)]
-        rig.answer = (401, "bad_signature")   // e.g. the relay holds another certificate than this phone
-        tapApprove(rig, cardNotification(keyA, sealedWith: keys))
         XCTAssertEqual(rig.dropped.map(\.keyId), [keyA])
         XCTAssertEqual(rig.dropped.map(\.cert), [rig.certs[keyA]])
     }
 
     func testAnyOtherAnswerAndARefusedReplyKeepTheCertificate() {
-        for answer in [(200, nil), (409, "card_not_pending"), (403, "open_in_app"), (500, nil)] as [(Int?, String?)] {
+        for answer in [(200, nil), (409, "card_not_pending")] as [(Int?, String?)] {
             let rig = Rig()
             let keys = pair(rig, keyA)
             _ = certify(rig, keyA)

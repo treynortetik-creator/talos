@@ -1,8 +1,10 @@
 // peer_send: the checks, in the order the plan gives them. The loop guard and the chain come from what THIS bridge recorded.
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { PEER_CHAIN_MAX } from '@talos-app/protocol'
 import { t, waitFor } from '@talos-app/testkit'
 import { deliver, type Install, install, link, linkBoth, memorySecrets, ownerSays, rowsOf, text } from './helpers.ts'
+
+setDefaultTimeout(t(60_000))
 
 let a: Install | undefined
 let b: Install | undefined
@@ -176,10 +178,10 @@ describe('peer_send: the sender daily cap and the receiver 429', () => {
     await send(x, { peer: 'work', text: 'second' })
     await waitFor(() => x.calls.length === 2, 4000, 'second')
     expect(x.calls[1]?.status).toBe(429)
-    x.clock.advance(3600_000) // 23:00: still the same UTC day
+    x.clock.jump(3600_000) // 23:00: still the same UTC day
     await new Promise((r) => setTimeout(r, 200))
     expect(x.calls).toHaveLength(2)
-    x.clock.advance(61 * 60_000) // past midnight
+    x.clock.jump(61 * 60_000) // past midnight
     await waitFor(() => x.calls.length === 3, 4000, 'the retry')
     expect(x.calls[2]?.status).toBe(200)
     expect(x.calls[2]?.id).toBe(x.calls[1]?.id)

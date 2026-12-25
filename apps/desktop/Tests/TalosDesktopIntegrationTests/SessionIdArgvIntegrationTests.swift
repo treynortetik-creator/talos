@@ -18,8 +18,8 @@ struct SessionIdArgvIntegrationTests {
     ((try? String(contentsOfFile: "\(dump).\(n)", encoding: .utf8)) ?? "").split(separator: "\n").map { String($0.dropFirst().dropLast()) }
   }
 
-  @Test(arguments: ["--some-flag", "--settings=/x", "11111111-2222-4333-8444-555555555555 --dangerously-skip-permissions"])
-  func aSavedIdThatIsNotAUUIDStartsNothingAndSaysWhy(_ id: String) throws {
+  @Test func aSavedIdThatIsNotAUUIDStartsNothingAndSaysWhy() throws {
+    let id = "\(Rig.sessionId) --dangerously-skip-permissions"  // the closest to a real id
     let (r, dump) = try rig(id)
     defer {
       r.teardown()
@@ -64,5 +64,4 @@ struct SessionIdArgvIntegrationTests {
     #expect(a.last == "--session-id=\(newId)", "\(a)")
     #expect(!a.contains("--some-flag"))
   }
-
 }

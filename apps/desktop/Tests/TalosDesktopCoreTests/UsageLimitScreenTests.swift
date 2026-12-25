@@ -9,8 +9,6 @@ import Testing
 struct UsageLimitScreenTests {
   func rows(_ name: String) throws -> [String] { try RealScreens.rows(name, in: "synthetic") }
 
-  static let neverSaid = ["answer", "approve", "accept", "confirm", "terminals"]
-
   /// Every known form (the 2.1.323 binary's strings): other paying or waiting options, other headlines, rows under the menu, a narrow pane.
   static let all = [
     "usage-limit", "usage-limit-cursor3", "usage-limit-session", "usage-limit-weekly-model", "usage-limit-add-funds", "usage-limit-admin",
@@ -104,5 +102,4 @@ struct UsageLimitScreenTests {
   }
 
   // MARK: the watch: once per appearance, a settled miss, at most one line an hour
-
 }

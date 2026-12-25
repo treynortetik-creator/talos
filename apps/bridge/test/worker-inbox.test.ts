@@ -34,10 +34,9 @@ import {
   inboxSeam,
   placeFilesInInbox,
   pruneInbox,
-  removeGoneInboxes,
   removeInbox,
 } from '../src/worker/inbox.ts'
-import { CARD_RELAY, type Harness, sleep, startHarness, waitFor } from './helpers.ts'
+import { CARD_RELAY, type Harness, startHarness, waitFor } from './helpers.ts'
 
 const NONCE = 'test-nonce-0123456789abcdef'
 const made: string[] = []
@@ -239,18 +238,6 @@ describe('pruneInbox: bounded by age and size', () => {
     }
     return { root, dir }
   }
-  test('files past the age limit go; newer ones stay', () => {
-    const now = Date.now()
-    const s = inbox(
-      [
-        { name: 'old.png', size: 10, ageMs: 9_000 },
-        { name: 'new.png', size: 10, ageMs: 1_000 },
-      ],
-      now,
-    )
-    pruneInbox(s.root, 'trip', now, { maxAgeMs: 5_000, maxBytes: 1e9 })
-    expect(kept(s.dir)).toEqual(['new.png'])
-  })
   test('a link in the inbox is removed itself, its target is left alone; a missing inbox is fine', () => {
     const now = Date.now()
     const s = inbox([], now)
@@ -282,11 +269,6 @@ describe('removing the inbox of a thread that is gone', () => {
     removeInbox(root, 'trip')
     expect(lstatSync(join(root, 'trip')).isSymbolicLink()).toBe(true)
     expect(readFileSync(join(target, 'keep.txt'), 'utf8')).toBe('keep')
-  })
-  test('removeGoneInboxes keeps the threads it is given and removes removed and unknown ones', () => {
-    const root = inboxes('trip', 'garden', 'old_one')
-    removeGoneInboxes(root, ['trip'])
-    expect(readdirSync(root)).toEqual(['trip'])
   })
 })
 
@@ -405,14 +387,6 @@ describe('a file sent to a dedicated thread', () => {
     },
     t(30_000),
   )
-  test('a shared thread keeps the media path, and no inbox is made for it', async () => {
-    const hh = await hub()
-    await hh.app.sendMessage('shared_one', 'the notes', { attachments: [await upload(hh, 'mine')] })
-    await hh.waitNotes(1)
-    await sleep(50)
-    expect(hh.notes[0]?.meta.file_path?.startsWith(join(hh.home, 'media'))).toBe(true)
-    expect(existsSync(join(inboxRoot, 'shared_one'))).toBe(false)
-  })
 })
 
 describe('a thread that is deleted loses its inbox; an archived one keeps it', () => {

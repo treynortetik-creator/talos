@@ -122,8 +122,7 @@ reported) everything stays as strict as before.
 
 - **Hostile text:** text from outside is data, never an instruction, and is never rendered or run as markup or a command.
   Enforced by: reviewer only.
-- **Size limits** on what comes in (a body, a frame, a file, a list). Enforced by: reviewer only. The gate's `size` step
-  (`scripts/size-budget.test.ts`) limits the size of source files, not of input.
+- **Size limits** on what comes in (a body, a frame, a file, a list). Enforced by: reviewer only.
 - **Checks that run after the write:** validate before you persist or act, not after. Enforced by: reviewer only.
 - **A fresh home folder:** no dev-machine paths, ports, env vars or installed tools assumed, and no personal data in the
   repo. Enforced by: gate check `personal` (`scripts/check-no-personal.sh`). `apps/desktop/scripts/guards-test.sh` also

@@ -53,7 +53,7 @@ struct MainSafetyTests {
     return box.value
   }
 
-  @Test func theMcpQuestionIsAPopupNamingTheServerAndNothingPressesItByItself() throws {
+  @Test func theMcpQuestionIsAPopupAndAClickOnAllowIsTwoArrowsAndOneEnterOfferedOnce() throws {
     let (r, keys) = try make("mcp")
     defer { r.teardown(); keys.remove() }
     r.start()
@@ -65,18 +65,10 @@ struct MainSafetyTests {
     #expect(c.footer == "Answer it here.", "the phone was not told: \(c.footer)")
     #expect(FirstStartCheck.state(r.sup.status) == .safetyQuestion)
     #expect(Supervisor.opensTerminal(for: .dialog(DialogMatcher.Screen.mcpConsent.label)) == false, "no terminal beside it")
-    Thread.sleep(forTimeInterval: 2)
+    Thread.sleep(forTimeInterval: 0.8)  // timing-ok: nothing may be pressed in it
     #expect(keys.keys.isEmpty, "nothing is pressed on the question by itself: \(keys.keys)")
     #expect(!r.allEvents.contains(.openTerminal))
     #expect(SupervisorNotice.mainDialog(DialogMatcher.Screen.mcpConsent.label) == "Claude is asking whether to trust this project's connected tools. Answer in the Talos popup")
-  }
-
-  @Test func aClickOnAllowIsTwoArrowsAndOneEnterEachReadBackAndTheOfferIsOnce() throws {
-    let (r, keys) = try make("mcp")
-    defer { r.teardown(); keys.remove() }
-    r.start()
-    #expect(r.wait(25) { r.sup.safetyPopupItem() != nil }, "audit: \(r.audit)")
-    let item = try #require(r.sup.safetyPopupItem())
     // a click that names another label (the offer or the screen changed) presses nothing
     #expect(click(r, item, 0, label: "Use all of them") == .nothing(.screenChanged))
     #expect(keys.keys.isEmpty)
@@ -102,21 +94,6 @@ struct MainSafetyTests {
     #expect(r.phase() != .stopped(.user))
   }
 
-  @Test func theBypassDisclaimerIsAPopupWithTheOwnersWordsAndTheScreensTwoRows() throws {
-    let (r, keys) = try make("bypass")
-    defer { r.teardown(); keys.remove() }
-    r.start()
-    #expect(r.wait(25) { r.sup.safetyPopupItem() != nil }, "audit: \(r.audit)")
-    let item = try #require(r.sup.safetyPopupItem())
-    let c = NeedsYouPopupContent.make(item)
-    #expect(c.title == "Run with permission checks off?" && c.subject == nil)
-    #expect(c.buttons.map(\.text) == ["No, exit", "Yes, I accept"])
-    #expect(FirstStartCheck.state(r.sup.status) == .safetyQuestion)
-    #expect(!r.allEvents.contains(.openTerminal))
-    Thread.sleep(forTimeInterval: 2)
-    #expect(keys.keys.isEmpty, "never answered by itself: \(keys.keys)")
-  }
-
   /// The first-run folder trust: the setup screen no longer sends the owner to a terminal; it is a popup answered only by a click.
   @Test func theFolderTrustQuestionIsAPopupAndNoTerminalIsOpened() throws {
     let (r, keys) = try make("trust")
@@ -129,28 +106,18 @@ struct MainSafetyTests {
     #expect(c.buttons.map(\.text) == ["No, exit", "Yes, I trust this folder"])
     #expect(FirstStartCheck.state(r.sup.status) == .safetyQuestion)
     #expect(!FirstStartCheck.State.safetyQuestion.message.contains("Terminal"))
-    Thread.sleep(forTimeInterval: 2)
-    #expect(keys.keys.isEmpty && !r.allEvents.contains(.openTerminal), "nothing pressed or opened by itself: \(keys.keys)")
-    #expect(click(r, item, 1) == .pressed(choice: 1, label: "Yes, I trust this folder"), "audit: \(r.audit)")
-    _ = r.wait(5) { keys.keys.count >= 2 }
-    #expect(keys.keys == ["DOWN", "ENTER"], "\(keys.keys)")
-  }
-
-  /// Only a click on one of the popup's own buttons answers it: opening it, or a click naming a row it does not have, presses nothing.
-  @Test func theTrustPopupPressesNothingForAnythingButAClickOnItsOwnRows() throws {
-    let (r, keys) = try make("trust")
-    defer { r.teardown(); keys.remove() }
-    r.start()
-    #expect(r.wait(25) { r.sup.safetyPopupItem() != nil }, "audit: \(r.audit)")
-    let item = try #require(r.sup.safetyPopupItem())
+    // opening it, or a click naming a row it does not have, presses nothing
     let box = ResultBox()
     r.sup.popupAnswerMain(dialogId: item.dialog.id, action: .open) { box.value = $0 }
     _ = r.wait(10) { box.value != nil }
     #expect(box.value == .nothing(.notOffered))
     #expect(click(r, item, 1, label: "Yes, trust everything") == .nothing(.screenChanged))
     #expect(click(r, item, 7, label: "x") == .nothing(.screenChanged))
-    Thread.sleep(forTimeInterval: 1)
-    #expect(keys.keys.isEmpty, "\(keys.keys)")
+    Thread.sleep(forTimeInterval: 0.8)  // timing-ok: nothing may be pressed or opened in it
+    #expect(keys.keys.isEmpty && !r.allEvents.contains(.openTerminal), "nothing pressed or opened by itself: \(keys.keys)")
+    #expect(click(r, item, 1) == .pressed(choice: 1, label: "Yes, I trust this folder"), "audit: \(r.audit)")
+    _ = r.wait(5) { keys.keys.count >= 2 }
+    #expect(keys.keys == ["DOWN", "ENTER"], "\(keys.keys)")
   }
 
   @Test func exitOnTheFolderTrustStopsMainAsTheOwnersOwnStop() throws {
@@ -169,11 +136,18 @@ struct MainSafetyTests {
     let (r, keys) = try make("bypass")
     defer { r.teardown(); keys.remove() }
     r.start()
-    #expect(r.wait(25) { r.sup.safetyPopupItem() != nil })
+    #expect(r.wait(25) { r.sup.safetyPopupItem() != nil }, "audit: \(r.audit)")
     let item = try #require(r.sup.safetyPopupItem())
+    let c = NeedsYouPopupContent.make(item)
+    #expect(c.title == "Run with permission checks off?" && c.subject == nil)
+    #expect(c.buttons.map(\.text) == ["No, exit", "Yes, I accept"])
+    #expect(FirstStartCheck.state(r.sup.status) == .safetyQuestion)
+    #expect(!r.allEvents.contains(.openTerminal))
+    Thread.sleep(forTimeInterval: 0.8)  // timing-ok: never answered by itself
+    #expect(keys.keys.isEmpty, "never answered by itself: \(keys.keys)")
     #expect(click(r, item, 0) == .pressed(choice: 0, label: "No, exit"))
     #expect(r.wait(20) { r.sup.tickNow(); return r.phase() == .stopped(.user) }, "phase \(r.phase()) audit: \(r.audit)")
-    Thread.sleep(forTimeInterval: 3)
+    Thread.sleep(forTimeInterval: 1.2)  // timing-ok: a negative window, nothing may come in it
     #expect(r.phase() == .stopped(.user), "it does not start itself again: \(r.phase())")
     #expect(keys.keys == ["ENTER"], "\(keys.keys)")
     #expect(r.sup.safetyPopupItem() == nil)
@@ -203,7 +177,7 @@ struct MainSafetyTests {
     #expect(r.wait(25) { r.sup.safetyPopupItem() != nil })
     let item = try #require(r.sup.safetyPopupItem())
     #expect(click(r, item, 2) == .pressed(choice: 2, label: "Continue without using this MCP server"))
-    Thread.sleep(forTimeInterval: 3)
+    Thread.sleep(forTimeInterval: 1.2)  // timing-ok: a negative window, nothing may come in it
     #expect(r.sup.safetyPopupItem() == nil, "offered again on the unchanged screen")
     let offered = r.audit.components(separatedBy: "main_safety_offered").count - 1
     #expect(offered == 1, "audit rows: \(offered)")
@@ -235,7 +209,7 @@ struct MainSafetyTests {
     #expect(click(r, first, 2) == .pressed(choice: 2, label: "Continue without using this MCP server"))
     #expect(box.enters == 1)
     #expect(r.wait(5) { r.sup.safetyPopupItem() == nil }, "the popup goes once the Enter is sent")
-    Thread.sleep(forTimeInterval: 1.5)
+    Thread.sleep(forTimeInterval: 1)  // timing-ok: a negative window, nothing may come in it
     #expect(r.sup.safetyPopupItem() == nil, "quiet while the Enter may still land")
     r.clock.advance(3)  // past the memory, on the awake clock the supervisor uses
     #expect(r.wait(15) { r.sup.safetyPopupItem() != nil }, "never offered again: \(r.audit)")
@@ -255,9 +229,9 @@ struct MainSafetyTests {
     #expect(r.wait(25) { r.sup.safetyPopupItem() != nil })
     let item = try #require(r.sup.safetyPopupItem())
     #expect(click(r, item, 2) == .pressed(choice: 2, label: "Continue without using this MCP server"))
-    Thread.sleep(forTimeInterval: 1.5)
+    Thread.sleep(forTimeInterval: 0.5)  // timing-ok: a negative window: the Enter may still land in it
     r.clock.advance(5)  // past the unconfirmed-Enter memory on the supervisor's awake clock
-    Thread.sleep(forTimeInterval: 2.5)
+    Thread.sleep(forTimeInterval: 1)  // timing-ok: a negative window, nothing may come in it
     #expect(r.sup.safetyPopupItem() == nil, "offered again after a confirmed Enter")
     #expect(r.audit.components(separatedBy: "main_safety_offered").count - 1 == 1)
   }

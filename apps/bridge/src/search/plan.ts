@@ -1,6 +1,6 @@
 // How a typed query becomes SQL over msg_fts_v2. Ordinary words go to MATCH, exactly as buildFtsQuery writes them. A term with
 // Chinese, Japanese or emoji (literalRuns) is looked for in the text the index stores, which is what the owner wrote: a LIKE
-// over the rows the other terms leave, or over all of them. History is kept for 90 days, so that scan stays small. What the
+// over the rows the other terms leave, or over all of them. That scan grows with the history, which is kept for good. What the
 // index itself finds for such a term (the start of a run, its accents folded) counts too, so nothing it found is lost.
 import { hasWord, joinMatch, literalRuns, parseQueryTerms, type QueryTerm, termLiterals } from '@talos-app/protocol'
 import { FTS_COLUMNS } from './schema.ts'

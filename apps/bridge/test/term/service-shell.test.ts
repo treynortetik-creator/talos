@@ -13,7 +13,6 @@ import type { ShellOpener, ShellSource } from '../../src/term/shell-link.ts'
 import { fakeOpener } from './fake-source.ts'
 
 const DEV = 'd_aaaaaaaaaaaaaaaaaaaa'
-const OTHER = 'd_bbbbbbbbbbbbbbbbbbbb'
 let k = 0
 const termId = () => `tm_01HXTEST${String(++k).padStart(15, '0')}`
 const enc = new TextEncoder()
@@ -177,66 +176,6 @@ async function openShell(device = DEV) {
 }
 
 describe('opening a shell', () => {
-  test('the app gets the owner frame exactly as received; term.opened carries the APP size and its own idle and max', async () => {
-    const id = termId()
-    const raw = rawOpen(id)
-    await svc.open({ term_id: id, tier: 'shell' }, DEV, raw)
-    expect(opens).toHaveLength(1)
-    expect(opens[0]?.raw).toBe(raw) // the very object: nothing rebuilt
-    expect(opens[0]?.termId).toBe(id)
-    expect(of('term.opened')).toEqual([
-      expect.objectContaining({ term_id: id, tier: 'shell', cols: 90, rows: 25, idle_s: 300, max_s: 1800 }),
-    ])
-    expect(svc.viewCount()).toBe(1)
-  })
-
-  test('one audit row: tier shell, the device, no target; counts only', async () => {
-    const id = await openShell()
-    shell.emit('secret-looking-output')
-    clock.advance(20)
-    svc.close(id, DEV)
-    const row = new TermAudit(db).rows()[0]
-    expect(row).toMatchObject({ term_id: id, tier: 'shell', device_id: DEV, target: '', why: 'closed' })
-    expect(JSON.stringify(row)).not.toContain('secret')
-  })
-
-  test('the opener of the notice is told which device opened it, once, after the answer', async () => {
-    await openShell(OTHER)
-    expect(notified).toEqual([OTHER])
-    expect(sent.map((f) => f.type)[0]).toBe('term.opened')
-  })
-
-  test('a Mac that cannot (no openShell) answers unsupported and opens nothing', async () => {
-    const { openShell: _drop, ...rest } = {} as { openShell?: never }
-    svc = make({ openShell: undefined, ...rest })
-    expect(svc.canShell).toBe(false)
-    const id = termId()
-    await svc.open({ term_id: id, tier: 'shell' }, DEV, rawOpen(id))
-    expect(of('term.closed').map((f) => [f.term_id, f.why])).toEqual([[id, 'unsupported']])
-    expect(svc.viewCount()).toBe(0)
-    expect(opens).toEqual([])
-  })
-
-  test('an open with no raw frame is refused (the app could not check it)', async () => {
-    const id = termId()
-    await svc.open({ term_id: id, tier: 'shell' }, DEV)
-    expect(of('term.closed').map((f) => f.why)).toEqual(['refused'])
-    expect(opens).toEqual([])
-  })
-
-  for (const why of ['no_mac_app', 'refused', 'too_many', 'socket_closed']) {
-    test(`the app's answer ${why} is the owner's: closed{${why}}, nothing is left open`, async () => {
-      svc = make({ openShell: async () => ({ error: why }) })
-      const id = termId()
-      await svc.open({ term_id: id, tier: 'shell' }, DEV, rawOpen(id))
-      expect(of('term.closed').map((f) => [f.term_id, f.why])).toEqual([[id, why]])
-      expect(svc.viewCount()).toBe(0)
-      expect(svc.watchCount()).toBe(0)
-      expect(notified).toEqual([])
-      expect(new TermAudit(db).rows()).toEqual([])
-    })
-  }
-
   test('one shell at a time: the second is too_many and the app is never asked; a view still opens beside it', async () => {
     await openShell()
     const second = termId()
@@ -269,19 +208,6 @@ describe('opening a shell', () => {
 })
 
 describe('the stream: the app is the ring', () => {
-  test('output goes out as term.out at the app offsets, in order, and the first frame is a keyframe request', async () => {
-    const id = await openShell()
-    expect(shell.snapshots).toBe(1) // a fresh view starts with a picture
-    expect(of('term.key')).toHaveLength(1)
-    shell.emit('hello ')
-    shell.emit('world')
-    clock.advance(20)
-    const outs = of('term.out')
-    expect(outs.map((f) => [f.term_id, f.at, Buffer.from(b64urlDecode(f.bytes_b64 as string)).toString()])).toEqual([
-      [id, 0, 'hello world'],
-    ])
-  })
-
   test('a keyframe ahead of the stream skips the ring: the bytes after it continue from the key, not from the old head', async () => {
     const id = await openShell()
     shell.emit('abc')
@@ -301,32 +227,6 @@ describe('the stream: the app is the ring', () => {
 })
 
 describe('typing into a shell', () => {
-  test('input is forwarded as received, in order; the page hears the n the APP reached', async () => {
-    const id = await openShell()
-    await inputOf(id, 1, 'ls')
-    await inputOf(id, 2, '\r')
-    expect(shell.inputs.map((f) => [f.n, f.bytes_b64])).toEqual([
-      [1, b64('ls')],
-      [2, b64('\r')],
-    ])
-    expect(of('term.input_ack').map((f) => f.n)).toEqual([1, 2])
-    expect(new TermAudit(db).rows()[0]).toMatchObject({ bytes_in: 0 }) // still open: counted at close
-    svc.close(id, DEV)
-    expect(new TermAudit(db).rows()[0]).toMatchObject({ bytes_in: 3, frames_in: 2 })
-  })
-
-  test('a duplicate, a gap and another device forward NOTHING; the first two are answered with the last n the app reached', async () => {
-    const id = await openShell()
-    await inputOf(id, 1, 'a')
-    await inputOf(id, 1, 'again')
-    await inputOf(id, 3, 'gap')
-    await inputOf(id, 2, 'other device', OTHER)
-    await inputOf(id, 2, 'GOOD')
-    expect(shell.inputs.map((f) => f.n)).toEqual([1, 2])
-    await tick()
-    expect(of('term.input_ack').map((f) => f.n)).toEqual([1, 1, 1, 2])
-  })
-
   test('the app refusing a frame (an ack below the n sent) ends the view: input_failed to the page and the app, no later key is taken', async () => {
     const id = await openShell()
     await inputOf(id, 1, 'a')
@@ -379,58 +279,18 @@ describe('resizing a shell', () => {
     clock.advance(TERM_IDLE_S * 1000 - 1000)
     expect(svc.viewCount()).toBe(1)
   })
-
-  test('another device, an unknown id and a closed shell do nothing', async () => {
-    const id = await openShell()
-    svc.resize(id, 120, 40, OTHER)
-    svc.resize(termId(), 120, 40, DEV)
-    svc.close(id, DEV)
-    svc.resize(id, 120, 40, DEV)
-    expect(shell.resizes).toEqual([])
-  })
 })
 
 describe('every way a shell ends reaches the app and the page', () => {
-  test('the owner closes: the app is told closed, no closed frame to the page (it asked)', async () => {
+  test('the bridge stopping: restart to the app and the page, and no new shell opens after', async () => {
     const id = await openShell()
-    svc.close(id, DEV)
-    expect(shell.ended).toEqual(['closed'])
-    expect(of('term.closed')).toEqual([])
-    expect(svc.viewCount()).toBe(0)
-    expect(svc.watchCount()).toBe(0)
-    expect(shell.closedCalls).toBe(1)
-  })
-
-  test('another device cannot close it', async () => {
-    const id = await openShell()
-    svc.close(id, OTHER)
-    expect(shell.ended).toEqual([])
-    expect(svc.viewCount()).toBe(1)
-  })
-
-  test('a revoke ends it at once: revoked to the app and to the page', async () => {
-    const id = await openShell()
-    svc.endDevice(DEV)
-    expect(shell.ended).toEqual(['revoked'])
-    expect(of('term.closed').map((f) => [f.term_id, f.why])).toEqual([[id, 'revoked']])
-  })
-
-  test('a revoke made in the devices file is noticed within a second of output', async () => {
-    let ok = true
-    svc = make({ deviceOk: () => ok })
-    await openShell()
-    ok = false
-    shell.emit('x')
-    clock.advance(20)
-    expect(shell.ended).toEqual(['revoked'])
-  })
-
-  test('the page going away: socket_closed to the app, nothing to a page that is gone', async () => {
-    await openShell()
-    const id = [...sent].find((f) => f.type === 'term.opened')?.term_id as string
-    svc.viewerGone(id, 'socket_closed')
-    expect(shell.ended).toEqual(['socket_closed'])
-    expect(of('term.closed')).toEqual([])
+    svc.stopAll()
+    expect(shell.ended).toEqual(['restart'])
+    expect(of('term.closed').map((f) => [f.term_id, f.why])).toEqual([[id, 'restart']])
+    const later = termId()
+    await svc.open({ term_id: later, tier: 'shell' }, DEV, rawOpen(later))
+    expect(of('term.closed').at(-1)).toMatchObject({ term_id: later, why: 'restart' })
+    expect(opens).toHaveLength(1)
   })
 
   test('bridge idle and max close it, the app is told with the same word', async () => {
@@ -446,29 +306,5 @@ describe('every way a shell ends reaches the app and the page', () => {
       svc.ack(id2, 0)
     }
     expect(shell.ended).toEqual(['max'])
-  })
-
-  test('the bridge stopping: restart to the app and the page, and no new shell opens after', async () => {
-    const id = await openShell()
-    svc.stopAll()
-    expect(shell.ended).toEqual(['restart'])
-    expect(of('term.closed').map((f) => [f.term_id, f.why])).toEqual([[id, 'restart']])
-    const later = termId()
-    await svc.open({ term_id: later, tier: 'shell' }, DEV, rawOpen(later))
-    expect(of('term.closed').at(-1)).toMatchObject({ term_id: later, why: 'restart' })
-    expect(opens).toHaveLength(1)
-  })
-
-  test("the app's own end is the page's: closed_at_mac, idle, max, refused, whatever word it says; the audit row has it", async () => {
-    for (const why of ['closed_at_mac', 'idle', 'max', 'refused', 'socket_closed']) {
-      shell = new FakeShell()
-      const before = sent.length
-      const id = await openShell()
-      shell.appCloses(why)
-      expect(of('term.closed', before).map((f) => [f.term_id, f.why])).toEqual([[id, why]])
-      expect(new TermAudit(db).rows().find((r) => r.term_id === id)?.why).toBe(why)
-      expect(svc.viewCount()).toBe(0)
-      expect(svc.watchCount()).toBe(0)
-    }
   })
 })

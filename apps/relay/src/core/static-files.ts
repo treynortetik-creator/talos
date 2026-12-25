@@ -1,4 +1,5 @@
 // The built web app's static files: content types, and byte ranges for the clips WebKit plays.
+import { createHash } from 'node:crypto'
 import { readFileSync, statSync } from 'node:fs'
 import { extname, normalize, resolve, sep } from 'node:path'
 import { parseRange } from './media.ts'
@@ -31,7 +32,14 @@ const TYPES: Record<string, string> = {
   '.bcmap': 'application/octet-stream',
 }
 
-export function fileResponse(root: string, rel: string, rangeHeader?: string): Response | null {
+/** What the browser said it wants: a part of the file (`range`, only while it is still `ifRange`), or nothing if it has `ifNoneMatch`. */
+export type FileAsk = { range?: string; ifRange?: string; ifNoneMatch?: string }
+
+/** A proxy that packs an answer marks its tag weak (`W/`): it is still the same file. */
+const hasTag = (header: string | undefined, tag: string) =>
+  !!header && header.split(',').some((t) => t.trim().replace(/^W\//, '') === tag)
+
+export function fileResponse(root: string, rel: string, ask: FileAsk = {}): Response | null {
   const abs = resolve(root, `.${sep}${normalize(rel).replace(/^([/\\]|\.\.[/\\]?)+/, '')}`)
   if (abs !== root && !abs.startsWith(root + sep)) return null
   try {
@@ -46,8 +54,13 @@ export function fileResponse(root: string, rel: string, rangeHeader?: string): R
       'Cache-Control': hashed ? 'public, max-age=31536000, immutable' : 'no-cache',
       'Accept-Ranges': 'bytes',
     }
+    // Files without a hash in their name are asked for at every start. With a tag, one that has not changed is not sent again.
+    // The tag is the content's: a deploy gives every file a new time, and two builds can give a file the same size.
+    if (!hashed) headers.ETag = `"${createHash('sha256').update(bytes).digest('base64url').slice(0, 27)}"`
+    if (headers.ETag && !ask.range && hasTag(ask.ifNoneMatch, headers.ETag))
+      return new Response(null, { status: 304, headers })
     // WebKit's media loader probes video with a byte range and expects 206 + Content-Range.
-    const range = parseRange(rangeHeader, bytes.length)
+    const range = parseRange(ask.ifRange && ask.ifRange !== headers.ETag ? undefined : ask.range, bytes.length)
     if (range === 'unsatisfiable')
       return new Response(null, { status: 416, headers: { ...headers, 'Content-Range': `bytes */${bytes.length}` } })
     if (range) {

@@ -72,12 +72,6 @@ describe('two homes on one keychain-wide store', () => {
     expect(await B.get(SVC, ACC)).toBeUndefined()
     expect(await A.get(SVC, ACC)).toBe(S1)
   })
-  test('a home that is not there is refused, not hashed', async () => {
-    const t = setup(false)
-    const A = scoped(sharedKeychain(), join(t.a, 'gone'), t.account)
-    await expect(A.set(SVC, ACC, S1)).rejects.toMatchObject({ code: 'unavailable' })
-    await expect(A.get(SVC, ACC)).rejects.toMatchObject({ code: 'unavailable' })
-  })
 })
 
 describe('moving a legacy item', () => {
@@ -109,13 +103,6 @@ describe('moving a legacy item', () => {
     expect(await scoped(kc, def, t.account).get(SVC, ACC)).toBe(S1)
     expect(kc.data.has(`${SVC}\u0000${ACC}`)).toBe(false)
   })
-  test('no account home known: nothing is moved', async () => {
-    const t = setup(true)
-    const kc = sharedKeychain()
-    kc.data.set(`${SVC}\u0000${ACC}`, S1)
-    expect(await scoped(kc, t.def as string, null).get(SVC, ACC)).toBeUndefined()
-    expect(kc.data.size).toBe(1)
-  })
   test('a secret that appears just before the write is not overwritten, and the legacy item stays', async () => {
     const t = setup(true)
     const kc = sharedKeychain()
@@ -133,6 +120,17 @@ describe('moving a legacy item', () => {
     expect(kc.data.get(ns)).toBe(S2)
     expect(kc.data.get(`${SVC}\u0000${ACC}`)).toBe(S1)
   })
+  test('a delete that fails after the write loses nothing', async () => {
+    const t = setup(true)
+    const kc = sharedKeychain()
+    kc.data.set(`${SVC}\u0000${ACC}`, S1)
+    kc.failDelete = true
+    const A = scoped(kc, t.def as string, t.account)
+    expect(await A.get(SVC, ACC)).toBe(S1)
+    expect(kc.data.size).toBe(2) // in both places
+    expect(await A.get(SVC, ACC)).toBe(S1)
+  })
+
   test('both homes exist: the non-default home never sees or touches the default home legacy secret', async () => {
     const t = setup(true)
     const kc = sharedKeychain()
@@ -145,16 +143,6 @@ describe('moving a legacy item', () => {
     expect(kc.data.get(`${SVC}\u0000${ACC}`)).toBe(S1) // B's delete left it
     const D = scoped(kc, t.def as string, t.account)
     expect(await D.get(SVC, ACC)).toBe(S1) // the default home still gets its own
-  })
-  test('a delete that fails after the write loses nothing', async () => {
-    const t = setup(true)
-    const kc = sharedKeychain()
-    kc.data.set(`${SVC}\u0000${ACC}`, S1)
-    kc.failDelete = true
-    const A = scoped(kc, t.def as string, t.account)
-    expect(await A.get(SVC, ACC)).toBe(S1)
-    expect(kc.data.size).toBe(2) // in both places
-    expect(await A.get(SVC, ACC)).toBe(S1)
   })
   test('removing on the default home also clears the legacy item, so it does not come back', async () => {
     const t = setup(true)

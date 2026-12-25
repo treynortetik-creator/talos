@@ -45,7 +45,7 @@ else bad "unrendered placeholders remain"; note "$(echo "$hits" | tr '\n' ' ')";
 # 2. the config exists, is not the shipped placeholder, and the tutor section is gone
 # 2026-09-02 (review lane A, reproduced): this used to test only for the tutor phrase, which the
 # shipped placeholder CLAUDE.md never contained -- so an install where BOOTSTRAP step 2 never
-# rendered the config (no persona, no NEVER_DO, no guardrails) printed ALL CHECKS PASSED.
+# rendered the config (no persona, nothing about the owner) printed ALL CHECKS PASSED.
 if [ ! -f CLAUDE.md ]; then bad "CLAUDE.md missing"
 elif grep -q '<!-- talos:placeholder -->' CLAUDE.md; then
   bad "CLAUDE.md is still the shipped placeholder -- BOOTSTRAP step 2 never rendered the config"
@@ -268,7 +268,7 @@ PYCHK2
 then :
 else note "the pre-tool guard is registered for Bash only: add Write|Edit|MultiEdit|NotebookEdit to its matcher (templates/dot-claude/settings.json) so it also protects the Mac app's folders"; fi
 
-# The enforcement hooks (claim gate, append-only guard, sub-agent log, statusline, channel debt) are extras:
+# The enforcement hooks (append-only guard, sub-agent log, statusline, channel debt) are extras:
 # reported as notes, never failures, so an older install is not told it is broken for lacking a nice-to-have.
 if [ -f .claude/settings.json ]; then
   HERE="$HERE" python3 - <<'PYHK' | while IFS= read -r _l; do note "$_l"; done
@@ -292,7 +292,7 @@ for ev, entries in merged_hooks(d).items():
                 reg.add(m.group(1))
 if "hooks/statusline.py" in json.dumps(d.get("statusLine") or {}):
     reg.add("statusline.py")
-extras = ["claim-gate.py", "append-only-guard.py", "agent-log.py", "statusline.py", "channel-debt.py", "hands-free.py", "check-vault.py", "timeline-guard.py"]
+extras = ["append-only-guard.py", "agent-log.py", "statusline.py", "channel-debt.py", "hands-free.py", "check-vault.py", "timeline-guard.py"]
 have = [x for x in extras if os.path.isfile("hooks/" + x)]
 on = [x for x in have if x in reg]
 off = [x for x in have if x not in reg]

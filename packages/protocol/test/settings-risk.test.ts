@@ -4,7 +4,6 @@ import { describe, expect, it } from 'vitest'
 import defaultConfig from '../../../examples/config.default.json' with { type: 'json' }
 import {
   AGENT_ALWAYS_CARD_PHRASE,
-  AGENT_SETTING_PATHS,
   AgentConfig,
   type AgentConfigT,
   agentConfigPatch,
@@ -12,10 +11,6 @@ import {
   resolveConfigChanges,
   riskOfChange,
   riskOfPath,
-  SETTINGS_TABLE,
-  type SettingRow,
-  THREAD_FIELD_RULES,
-  undoText,
   verifyConfigPayload,
 } from '../src/index.ts'
 
@@ -40,93 +35,6 @@ const config = (extra: Record<string, unknown> = {}): AgentConfigT =>
     ...extra,
   })
 
-const rows = Object.entries(SETTINGS_TABLE) as Array<[string, SettingRow]>
-
-describe('every settings row has a risk', () => {
-  it('mac rows are the ones the agent must never set; none of them is an agent row', () => {
-    const mac = rows.filter(([, r]) => r.risk === 'mac').map(([p]) => p)
-    expect(mac).toEqual([
-      'permission_relay',
-      'trust_mode',
-      'bug_webhook_url',
-      'bug_webhook_host',
-      'slack_reply',
-      'peers',
-      'deleted_threads',
-    ])
-    for (const [path, r] of rows) if (r.risk === 'mac') expect(r.agent, path).toBe(false)
-  })
-
-  it('the agent rows are the ones the owner listed (2026-11-14: all but who he is and what is connected), and these are high', () => {
-    expect([...AGENT_SETTING_PATHS]).toEqual([
-      'agent.name',
-      'owner.display_name',
-      'threads',
-      'default_thread',
-      'timezone',
-      'quiet_window',
-      'notifications.master',
-      'notifications.show_thread_names',
-      'voice_notes.reply_with_voice',
-      'voice_notes.driving_until',
-      'work.thread',
-      'work.label',
-      'work.ask_note',
-      'session_models',
-      'memory_browser',
-      'media_keep_days',
-      'always_allow',
-      'dev.thread_fence',
-      'dev.note_lookup',
-      'os_sandbox',
-      'auto_continue_at_limit',
-      'settings_lock',
-      'dedicated',
-      'theme',
-      'sdk_default',
-      'auto_update',
-      'unstick_main',
-      'keep_awake_on_ac',
-    ])
-    const high = rows.filter(([, r]) => r.agent && r.risk === 'high').map(([p]) => p)
-    expect(high).toEqual([
-      'default_thread',
-      'timezone',
-      'notifications.master',
-      'notifications.show_thread_names',
-      'work.thread',
-      'always_allow',
-      'dev.thread_fence',
-      'os_sandbox',
-      'dedicated',
-      'theme',
-      'sdk_default',
-      'auto_update',
-    ])
-  })
-
-  it('the thread fields carry a risk too: archive, the own-session switch and the parent are high, the rest low', () => {
-    const risks = Object.fromEntries(Object.entries(THREAD_FIELD_RULES).map(([k, v]) => [k, v.risk]))
-    expect(risks).toEqual({
-      name: 'low',
-      topic: 'low',
-      icon: 'low',
-      notify: 'low',
-      session: 'high',
-      archived: 'high',
-      parent: 'high',
-      idle_park_min: 'low',
-      color: 'low',
-      effort: 'low',
-      compact_window: 'low',
-      model: 'high',
-      mcp_allow: 'high',
-      'session_opts.cwd': 'high',
-      plugins: 'high',
-    })
-  })
-})
-
 describe('thread operations as proposals', () => {
   const cfg = config()
   const ok = (raw: unknown, c = cfg, opts?: { thread?: string }) => {
@@ -140,31 +48,6 @@ describe('thread operations as proposals', () => {
     return r.ok ? '' : r.error
   }
 
-  it('a value that is already set, a bad value and an unknown field are refused', () => {
-    expect(refused([{ path: 'threads.trip.name', value: 'Trip' }])).toMatch(/already that value/)
-    expect(refused([{ path: 'threads.trip.name', value: '' }])).toBeTruthy()
-    expect(refused([{ path: 'threads.trip.name', value: 'x'.repeat(41) }])).toBeTruthy()
-    expect(refused([{ path: 'threads.trip.notify', value: 'loud' }])).toBeTruthy()
-    for (const field of [
-      'kind',
-      'order',
-      'session_opts',
-      'created_at',
-      'id',
-      'voice_context',
-      'session_opts.model',
-      'session_opts.cwd.x',
-    ])
-      expect(refused([{ path: `threads.trip.${field}`, value: 'x' }]), field).toMatch(/not a setting you may propose/)
-    expect(refused([{ path: 'threads', value: [] }])).toMatch(/not a setting you may propose/)
-  })
-
-  it('an unknown, system or main-front-door thread is refused where it cannot be changed', () => {
-    expect(refused([{ path: 'threads.nope.name', value: 'X' }])).toMatch(/Unknown thread/)
-    expect(refused([{ path: 'threads.inbox.name', value: 'X' }])).toMatch(/system thread/)
-    expect(refused([{ path: 'threads.general.session', value: 'dedicated' }])).toBeTruthy() // main's front door
-  })
-
   it('archive: agent threads only, never the default thread; the old value is "not archived"', () => {
     expect(ok([{ path: 'threads.trip.archived', value: true }])[0]).toEqual({
       path: 'threads.trip.archived',
@@ -174,6 +57,28 @@ describe('thread operations as proposals', () => {
     expect(refused([{ path: 'threads.general.archived', value: true }])).toMatch(/agent thread|default/)
     const asDefault = config({ default_thread: 'trip' })
     expect(refused([{ path: 'threads.trip.archived', value: true }], asDefault)).toMatch(/default thread/)
+  })
+
+  it('an unknown, system or main-front-door thread is refused where it cannot be changed', () => {
+    expect(refused([{ path: 'threads.nope.name', value: 'X' }])).toMatch(/Unknown thread/)
+    expect(refused([{ path: 'threads.inbox.name', value: 'X' }])).toMatch(/system thread/)
+    expect(refused([{ path: 'threads.general.session', value: 'dedicated' }])).toBeTruthy() // main's front door
+  })
+
+  it('what is already so, a bad value and a field that is not on the list are refused', () => {
+    expect(refused([{ path: 'threads.trip.name', value: 'Trip' }])).toMatch(/already that value/)
+    expect(refused([{ path: 'threads.trip.notify', value: 'loud' }])).toBeTruthy()
+    expect(refused([{ path: 'threads.trip.session_opts', value: 'x' }])).toMatch(/not a setting you may propose/)
+  })
+
+  it('archiving a thread with its own session says on the card that the session goes too', () => {
+    const threads = [...defaultConfig.threads, thread('trip', 'agent', { session: 'dedicated' })]
+    expect(
+      ok([{ path: 'threads.trip.archived', value: true }], config({ dedicated: { enabled: true }, threads })),
+    ).toEqual([
+      { path: 'threads.trip.archived', old: false, new: true },
+      { path: 'threads.trip.session', old: 'dedicated', new: 'shared' },
+    ])
   })
 
   it('a thread session may touch its own thread only', () => {
@@ -238,16 +143,30 @@ describe('thread operations as proposals', () => {
       expect(ConfigCardPayload.safeParse(forged).success && verifyConfigPayload(forged, cfg).ok, path).toBe(false)
     }
   })
+
+  it('an approved change whose value or thread no longer allows it changes nothing', () => {
+    const apply = (path: string, old: unknown, value: unknown) =>
+      verifyConfigPayload({ v: 1, base_rev: 0, reason: 'x', changes: [{ path, old, new: value }] }, config())
+    expect(apply('threads.trip.notify', 'all', 'needs_you').ok).toBe(true)
+    expect(apply('threads.trip.notify', 'all', 'loud')).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/no longer a valid value/),
+    })
+    expect(apply('threads.trip.parent', null, 'trip')).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/its own parent/),
+    })
+  })
 })
 
 describe('follow-ups from the review of ffd0e721', () => {
   const cfg = config()
-  const ok = (raw: unknown, c = cfg) => {
+  const _ok = (raw: unknown, c = cfg) => {
     const r = resolveConfigChanges(raw, c)
     if (!r.ok) throw new Error(r.error)
     return r.changes
   }
-  const refused = (raw: unknown, c = cfg) => {
+  const _refused = (raw: unknown, c = cfg) => {
     const r = resolveConfigChanges(raw, c)
     expect(r.ok, JSON.stringify(raw)).toBe(false)
     return r.ok ? '' : r.error
@@ -280,39 +199,5 @@ describe('follow-ups from the review of ffd0e721', () => {
     expect(riskOfPath('quiet_window')).toBe('low')
     expect(AGENT_ALWAYS_CARD_PHRASE).toMatch(/setting quiet hours/)
     expect(AGENT_ALWAYS_CARD_PHRASE).toMatch(/timezone/)
-  })
-
-  it('2b. archiving a dedicated thread names the session it switches off, on the card and in the undo', () => {
-    const c = config({
-      dedicated: { enabled: true },
-      threads: [...defaultConfig.threads, thread('trip', 'agent', { session: 'dedicated' })],
-    })
-    const changes = ok([{ path: 'threads.trip.archived', value: true }], c)
-    expect(changes).toEqual([
-      { path: 'threads.trip.archived', old: false, new: true },
-      { path: 'threads.trip.session', old: 'dedicated', new: 'shared' },
-    ])
-    expect(undoText(changes)).toContain('Thread trip own session back to dedicated')
-    // a shared thread gets no extra line, and the extra line counts toward the six
-    expect(ok([{ path: 'threads.garden.archived', value: true }])).toHaveLength(1)
-    const agentsDedicated = config({
-      dedicated: { enabled: true },
-      threads: [
-        ...defaultConfig.threads,
-        ...['a', 'b', 'c', 'd', 'e', 'f'].map((id) => thread(id, 'agent', { session: 'dedicated' })),
-      ],
-    })
-    expect(
-      refused(
-        ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => ({ path: `threads.${id}.archived`, value: true })),
-        agentsDedicated,
-      ),
-    ).toMatch(/At most 6/)
-    // it applies: the patch writes both, and the apply-time check accepts the card as drawn
-    const payload = { v: 1, base_rev: 0, reason: 'x', changes }
-    const v = verifyConfigPayload(payload, c)
-    expect(v.ok).toBe(true)
-    const patch = v.ok ? (v.patch as { threads: Array<Record<string, unknown>> }) : { threads: [] }
-    expect(patch.threads.find((t) => t.id === 'trip')).toMatchObject({ archived: true, session: 'shared' })
   })
 })

@@ -89,7 +89,8 @@ export const REFUSED_TOOLS = [
 /** Where the test process finds `name` (its own PATH, never the harness's), or null. */
 function outer(name: string): string | null {
   for (const dir of (process.env.PATH ?? '').split(delimiter)) {
-    if (!dir) continue
+    // git puts its own folder first on a hook's PATH: a link to the git in there finds no git-upload-pack, so each fetch fails
+    if (!dir || dir.endsWith('/git-core')) continue
     const p = join(dir, name)
     try {
       if (!statSync(p).isFile()) continue

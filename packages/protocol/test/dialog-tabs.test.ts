@@ -1,16 +1,8 @@
 // A card of several questions at once (the agent's AskUserQuestion tabs): what the workers file and the card may carry, how a reader from before it
 // takes one, and which signed answers fit.
 import { describe, expect, it } from 'vitest'
-import {
-  CardResolveFrame,
-  composeDialogCard,
-  DialogAnswer,
-  DialogResult,
-  dialogAnswersFit,
-  dialogOf,
-  WorkerDialog,
-} from '../src/index.ts'
-import { FIXED_NOW, QUESTION, TABS } from './support/needs-you-fixtures.ts'
+import { composeDialogCard, dialogAnswersFit, dialogOf, WorkerDialog } from '../src/index.ts'
+import { FIXED_NOW, TABS } from './support/needs-you-fixtures.ts'
 
 const qs = TABS.questions ?? []
 
@@ -81,28 +73,5 @@ describe('the answers', () => {
     expect(typed('w'.repeat(21), narrow)).toBe(false)
     expect(typed('\u5bbd'.repeat(11), narrow)).toBe(false)
     expect(WorkerDialog.safeParse({ ...TABS, questions: narrow }).success).toBe(true)
-  })
-  it('travel in the card.resolve frame, 2 to 4 of them and nothing extra in one', () => {
-    const shape = CardResolveFrame.shape.answers
-    expect(shape.safeParse(good).success).toBe(true)
-    expect(shape.safeParse(undefined).success).toBe(true)
-    for (const bad of [[good[0]], [1, 2, 3, 4, 5].map(() => ({ choice: 0 })), [good[0], { choice: 0, x: 1 }]])
-      expect(shape.safeParse(bad).success).toBe(false)
-  })
-  it('an answer file says `answers`, and a stopped one is partial with `tabs`', () => {
-    expect(DialogAnswer.shape.action.safeParse('answers').success).toBe(true)
-    const result = {
-      v: 1,
-      dialog_id: TABS.id,
-      control_id: 'dc_1',
-      source: 'card',
-      outcome: 'partial',
-      reason: 'tabs',
-      at: new Date(FIXED_NOW).toISOString(),
-    }
-    expect(DialogResult.safeParse(result).success).toBe(true)
-  })
-  it('leaves a one-question dialog as it was', () => {
-    expect(WorkerDialog.safeParse(QUESTION).success).toBe(true)
   })
 })

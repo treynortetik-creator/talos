@@ -97,8 +97,9 @@
                 "trigger": "clock",
                 "status": "ok",
                 "duration_s": 0,
-                "summary": "Posted the digest (3 items).",
-                "has_report": true
+                "ended_at": "2026-10-05T07:30:30-04:00",
+                "has_report": true,
+                "summary": "Posted the digest (3 items)."
               }
             ]
           },

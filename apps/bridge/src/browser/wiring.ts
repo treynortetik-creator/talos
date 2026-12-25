@@ -3,13 +3,16 @@
 // TALOS_APP_BROWSER_CHROME names a binary, and then in a profile of its own folder, on a free port Chrome picks.
 // `TALOS_APP_BROWSER_CHROME=off` turns it off, and closes the browser an earlier bridge left running.
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { type BridgeEnv, defaultHome } from '../config.ts'
 import type { BridgeContext } from '../context.ts'
+import { agentDirFromEnv } from '../last-good.ts'
 import { connectCdp } from './cdp.ts'
 import { BROWSER_PORT, ChromeKeeper } from './chrome.ts'
 import { findChromeForTesting } from './find-chrome.ts'
 import { ChromeImportCards, type ChromeImportSeams } from './import-cards.ts'
 import { BrowserInstaller, installTarget } from './install.ts'
+import { addBrowserTool } from './tool.ts'
 import { type BrowserDeps, BrowserService } from './view.ts'
 
 /** What the wiring needs of the keeper (a test hands in its own). */
@@ -34,6 +37,8 @@ export type BrowserWiringOptions = {
   installer?: NonNullable<BrowserDeps['installer']>
   /** Test seam: another Chrome folder and a keychain of the test's own for the login import. */
   chromeImport?: ChromeImportSeams
+  /** Test seam: runs when the browser is up, in place of entering the agent's browser tools. */
+  whenUp?: () => void
 }
 
 /** Where Chrome is, which profile and which DevTools port it gets, or null when this bridge runs no browser. */
@@ -76,6 +81,7 @@ export function createBrowserService(
 ): BrowserService | undefined {
   let keeper = o?.keeper
   let installer = o?.installer
+  let whenUp = o?.whenUp
   if (!keeper) {
     const make = ({ browsersDir: _, ...at }: NonNullable<ReturnType<typeof browserPlace>>) =>
       new ChromeKeeper({ clock: ctx.clock, log: ctx.log, ...at })
@@ -85,6 +91,18 @@ export function createBrowserService(
       return undefined
     }
     keeper = make(place)
+    // only the browser on the fixed port: the tools connect there and nowhere else
+    if (place.port === BROWSER_PORT)
+      whenUp ??= () => {
+        const bridgeDir = fileURLToPath(new URL('../..', import.meta.url))
+        const at = { home: env.home, userHome: env.userHome, env: process.env, bridgeDir }
+        try {
+          const did = addBrowserTool({ ...at, agentDir: agentDirFromEnv(process.env) })
+          if (did !== 'skipped') ctx.log.info('browser tools', { result: did })
+        } catch {
+          ctx.log.warn('the browser tools could not be added')
+        }
+      }
     const target = installTarget(process.platform, process.arch)
     if (place.browsersDir && target)
       installer = new BrowserInstaller({ clock: ctx.clock, log: ctx.log, cacheDir: place.browsersDir, target })
@@ -104,7 +122,10 @@ export function createBrowserService(
     },
   })
   ctx.chromeImport = new ChromeImportCards(ctx, o?.chromeImport)
-  chrome.onChange(() => service.chromeChanged())
+  chrome.onChange(() => {
+    service.chromeChanged()
+    if (chrome.reachable) whenUp?.()
+  })
   chrome.start()
   return service
 }

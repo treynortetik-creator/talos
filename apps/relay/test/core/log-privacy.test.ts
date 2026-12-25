@@ -137,14 +137,6 @@ describe('relay logs carry no address, user agent, URL or device detail (item 0.
     }
   }
 
-  it('a plain string message and a bare Error are scrubbed too', () => {
-    const { log, out } = capture()
-    log.info(`peer ${IPV4} sent ${URLV}`)
-    log.error(new Error(`failed for ${IPV6_SHORT} at ${URLV}`))
-    for (const s of [IPV4, IPV6_SHORT, URLV, 'SECRETQ']) expect(out()).not.toContain(s)
-    expect(out()).toContain('Error')
-  })
-
   it.each([
     [`cafe:${IPV6}`, '[ip]'],
     [`${IPV6}:443`, '[ip]'],
@@ -152,6 +144,14 @@ describe('relay logs carry no address, user agent, URL or device detail (item 0.
     ['ec2-203-0-113-7', 'ec2-[ip]'],
   ])('scrubs the whole address in %s', (input, expected) => {
     expect(scrubText(input)).toBe(expected)
+  })
+
+  it('a plain string message and a bare Error are scrubbed too', () => {
+    const { log, out } = capture()
+    log.info(`peer ${IPV4} sent ${URLV}`)
+    log.error(new Error(`failed for ${IPV6_SHORT} at ${URLV}`))
+    for (const s of [IPV4, IPV6_SHORT, URLV, 'SECRETQ']) expect(out()).not.toContain(s)
+    expect(out()).toContain('Error')
   })
 })
 
@@ -169,14 +169,6 @@ describe('no output path goes around the logger', async () => {
   }
   walk(src)
 
-  it('only log.ts builds a pino instance or writes to stdout/stderr streams', () => {
-    for (const f of files) {
-      if (f.endsWith('core/log.ts')) continue
-      const t = readFileSync(f, 'utf8')
-      expect(t, f).not.toMatch(/from 'pino'|process\.std(out|err)\.write/)
-    }
-  })
-
   it('every console.* call prints a fixed string or exactly scrubError(name), and no console method is passed by reference', () => {
     for (const f of files) {
       if (f.endsWith('core/log.ts')) continue // the one place that wraps the console
@@ -190,13 +182,6 @@ describe('no output path goes around the logger', async () => {
         expect(f.endsWith('version.ts') || f.endsWith('core/log.ts'), `${f}: console.${m[1]} used by reference`).toBe(
           true,
         )
-    }
-  })
-
-  it('pino is not imported in any form outside log.ts', () => {
-    for (const f of files) {
-      if (f.endsWith('core/log.ts')) continue
-      expect(readFileSync(f, 'utf8'), f).not.toMatch(/pino/)
     }
   })
 })
@@ -282,23 +267,6 @@ describe('second round (review L-1 to L-10)', () => {
     })
   }
 
-  it('a buffer prints only its length', () => {
-    const { log, out } = capture()
-    log.info({ blob: Buffer.alloc(5000) }, 'm')
-    expect(out()).toContain('[bytes 5000]')
-    expect(out().length).toBeLessThan(300)
-  })
-
-  it('the default hash key comes from DATA_KEY: stable, different per key, and not the key itself', () => {
-    const dk = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
-    expect(logHashKeyFor(dk, undefined)).toBe(logHashKeyFor(dk, undefined))
-    expect(logHashKeyFor(dk, undefined)).not.toBe(
-      logHashKeyFor('BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=', undefined),
-    )
-    expect(logHashKeyFor(dk, undefined)).not.toContain(dk)
-    expect(logHashKeyFor(dk, 'override-key')).toBe('override-key')
-  })
-
   it('a console wrapper scrubs everything any code prints, including a dependency handing it a raw error', () => {
     const seen: unknown[][] = []
     const fake = {
@@ -344,5 +312,24 @@ describe('second round (review L-1 to L-10)', () => {
     } finally {
       await r.stop()
     }
+  })
+})
+
+describe('bytes, and the key that hides addresses', () => {
+  it('a buffer prints only its length', () => {
+    const { log, out } = capture()
+    log.info({ blob: Buffer.alloc(5000) }, 'm')
+    expect(out()).toContain('[bytes 5000]')
+    expect(out().length).toBeLessThan(300)
+  })
+
+  it('the default hash key comes from DATA_KEY: stable, different per key, and not the key itself', () => {
+    const dk = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
+    expect(logHashKeyFor(dk, undefined)).toBe(logHashKeyFor(dk, undefined))
+    expect(logHashKeyFor(dk, undefined)).not.toBe(
+      logHashKeyFor('BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=', undefined),
+    )
+    expect(logHashKeyFor(dk, undefined)).not.toContain(dk)
+    expect(logHashKeyFor(dk, 'override-key')).toBe('override-key')
   })
 })

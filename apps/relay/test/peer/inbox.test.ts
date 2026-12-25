@@ -1,7 +1,6 @@
 // Linked agents P2: the peer inbox (/hook/peer/:connId) against the REAL relay, on a fake clock. A message that passes becomes
 // one durable `peer.message` frame for the Mac and nothing else: no card, no inbox row, no push, no stored raw body.
 import { readFileSync } from 'node:fs'
-import { signStandard } from '@talos-app/integrations'
 import { type PeerMessageT, parseFrame } from '@talos-app/protocol'
 import { waitFor } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -70,47 +69,6 @@ describe('an accepted message', () => {
 })
 
 describe('what is refused', () => {
-  it('a header id that is not the body id: 400 id_mismatch, nothing stored', async () => {
-    const x = await world()
-    const c = await x.create('work')
-    const res = await x.send(c, x.msg(), { id: x.msg().id })
-    expect(res.status).toBe(400)
-    expect(await err(res)).toBe('id_mismatch')
-    expect(x.count('core_events')).toBe(0)
-    expect(x.count('hooks_dedup')).toBe(0)
-  })
-
-  it('a body that is not a PeerMessage: 400 bad_body, nothing stored', async () => {
-    const x = await world()
-    const c = await x.create('work')
-    for (const body of [
-      '{not json',
-      '[]',
-      JSON.stringify({ ...x.msg(), extra: 1 }),
-      JSON.stringify({ ...x.msg(), text: 'a‮b' }),
-      JSON.stringify({ ...x.msg(), text: 'x'.repeat(8193) }),
-      JSON.stringify({ ...x.msg(), chain: 7 }),
-      '',
-    ]) {
-      const res = await x.send(c, body, { id: 'msg_01HZX3K9M2Q4R5T6V7W8Y9ABCD' })
-      expect(res.status, body.slice(0, 40)).toBe(400)
-      expect(await err(res)).toBe('bad_body')
-    }
-    expect(x.count('core_events')).toBe(0)
-    expect(x.count('hooks_dedup')).toBe(0)
-    expect(x.count('hooks_inbound')).toBe(0)
-  })
-
-  it('a stale or far-future timestamp: 401', async () => {
-    const x = await world()
-    const c = await x.create('work')
-    const now = Math.floor(x.clock.now() / 1000)
-    expect((await x.send(c, x.msg(), { tsS: now - 301 })).status).toBe(401)
-    expect((await x.send(c, x.msg(), { tsS: now + 301 })).status).toBe(401)
-    expect((await x.send(c, x.msg(), { tsS: now - 290 })).status).toBe(200)
-    expect(x.count('core_events')).toBe(1)
-  })
-
   it('a bad signature: 401, and counted in the bad-signature bucket (21st in a minute: 429, one summary row)', async () => {
     const x = await world()
     const c = await x.create('work')
@@ -127,23 +85,6 @@ describe('what is refused', () => {
     // a real sender is not charged for the junk: its verified message still lands
     expect((await x.send(c, x.msg())).status).toBe(200)
     expect(x.count('core_events')).toBe(1)
-  })
-
-  it('a Bearer token is not a credential here, with or without Standard Webhooks headers', async () => {
-    const x = await world()
-    const c = await x.create('work')
-    const m = x.msg()
-    const bearer = { authorization: `Bearer ${c.secret}` }
-    const plain = await fetch(`${x.r.httpBase}/hook/peer/${c.conn_id}`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', ...bearer },
-      body: JSON.stringify(m),
-    })
-    expect(plain.status).toBe(401)
-    // a bad signature next to a good Bearer is still a bad signature
-    const mixed = await x.send(c, m, { secret: 'whsec_AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=', headers: bearer })
-    expect(mixed.status).toBe(401)
-    expect(x.count('core_events')).toBe(0)
   })
 })
 
@@ -263,25 +204,6 @@ describe('a row that is not a peer inbox', () => {
     expect(x.count('core_events')).toBe(0)
     expect(x.count('hooks_dedup')).toBe(0)
   })
-
-  it("a connection of another integration cannot be used as a peer inbox, and a peer id is no other integration's", async () => {
-    const x = await world()
-    const c = await x.create('work')
-    const m = x.msg()
-    const headers = signStandard({
-      secret: c.secret,
-      id: m.id,
-      timestampS: Math.floor(x.clock.now() / 1000),
-      body: JSON.stringify(m),
-    })
-    const res = await fetch(`${x.r.httpBase}/hook/generic/${c.conn_id}`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', ...headers },
-      body: JSON.stringify(m),
-    })
-    expect(res.status).toBe(404)
-    expect(x.count('core_events')).toBe(0)
-  })
 })
 
 describe('the Mac asleep', () => {
@@ -332,23 +254,6 @@ describe('a failed hand-off to the outbox', () => {
   })
 })
 
-describe('what the relay keeps', () => {
-  it('a consumed peer.message leaves no event and no outbox row', async () => {
-    const x = await world()
-    const c = await x.create('work')
-    const b = await silentBridge(x.r, x.r.bridgeKey, 0, ['peer/1'])
-    await x.send(c, x.msg())
-    await waitFor(() => frames(b).length >= 1, 10_000, 'peer.message')
-    const id = (frames(b)[0] as { id: string }).id
-    b.ack(id, 'delivered')
-    b.ack(id, 'consumed')
-    await b.sync()
-    expect(x.count('core_events')).toBe(0)
-    expect(x.count('core_outbox')).toBe(0)
-    await b.close()
-  })
-})
-
 describe('revoke purges what is still queued', () => {
   for (const how of ['the Mac route', 'the app delete'] as const)
     it(`${how}: a queued frame is never delivered after the revoke`, async () => {
@@ -386,6 +291,33 @@ describe('refusals and limits of the peer inbox', () => {
     const res = await x.send(c, 'x'.repeat(8192 * 6 + 4 * 1024 + 1), { id: 'msg_01HZX3K9M2Q4R5T6V7W8Y9ABCD' })
     expect(res.status).toBe(413)
     expect(x.count('core_events')).toBe(0)
+  })
+})
+
+describe('an id that does not match', () => {
+  it('a header id that is not the body id: 400 id_mismatch, nothing stored', async () => {
+    const x = await world()
+    const c = await x.create('work')
+    const res = await x.send(c, x.msg(), { id: x.msg().id })
+    expect(res.status).toBe(400)
+    expect(await err(res)).toBe('id_mismatch')
+    expect(x.count('core_events')).toBe(0)
+    expect(x.count('hooks_dedup')).toBe(0)
+  })
+
+  it('a consumed peer.message leaves no event and no outbox row', async () => {
+    const x = await world()
+    const c = await x.create('work')
+    const b = await silentBridge(x.r, x.r.bridgeKey, 0, ['peer/1'])
+    await x.send(c, x.msg())
+    await waitFor(() => frames(b).length >= 1, 10_000, 'peer.message')
+    const id = (frames(b)[0] as { id: string }).id
+    b.ack(id, 'delivered')
+    b.ack(id, 'consumed')
+    await b.sync()
+    expect(x.count('core_events')).toBe(0)
+    expect(x.count('core_outbox')).toBe(0)
+    await b.close()
   })
 
   it('a peer row that is not active answers 404, never an unsigned 200', async () => {

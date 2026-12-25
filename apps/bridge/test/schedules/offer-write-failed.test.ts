@@ -5,7 +5,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { RUNNER_EVERY_MS } from '../../src/schedules/service.ts'
-import { draft, longTimeouts, nextRun, readSidecar, type SchedHarness, sleep, startSched } from './harness.ts'
+import { draft, longTimeouts, nextRun, readSidecar, type SchedHarness, settleSchedules, startSched } from './harness.ts'
 
 longTimeouts()
 
@@ -33,7 +33,7 @@ describe('an offer whose write to schedules-meta.json failed', () => {
     const side = readSidecar(h) as { offers: Record<string, { run_id: string }> }
     expect(Object.values(side.offers).map((o) => o.run_id)).toEqual([n.meta.run_id as string])
     await h.advance(3 * RUNNER_EVERY_MS)
-    await sleep(200)
+    await settleSchedules(h, 300)
     expect(h.notesOf('schedule_run')).toHaveLength(1)
     expect(existsSync(blocker)).toBe(true)
   })

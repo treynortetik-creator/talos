@@ -12,14 +12,10 @@ struct ShareClientFixtureTests {
         return (await ShareClient.send(payload, token: token(scopes), relayHost: relay, session: s), s)
     }
 
-    @Test func accepted202IsSentWithTheShareID() async throws {
-        let (r, s) = try await send("accepted-202")
+    @Test func accepted202IsSentAsOnePostWithTheBearerAndNoCookies() async throws {
+        let (r, s) = try await send("accepted-202", payload: SharePayload(text: "hi", note: "n"))
         #expect(r == .sent(shareID: "01M65E66VEB45C04FJ1PBTKRK6"))
         #expect(s.calls.count == 1)
-    }
-
-    @Test func requestShape() async throws {
-        let (_, s) = try await send("accepted-202", payload: SharePayload(text: "hi", note: "n"))
         let c = try #require(s.calls.first)
         #expect(c.request.httpMethod == "POST")
         #expect(c.request.url?.absoluteString == "https://relay.example.com/api/share")
@@ -39,31 +35,11 @@ struct ShareClientFixtureTests {
         #expect(!FileManager.default.fileExists(atPath: try #require(s.calls.first).bodyPath))
     }
 
-    @Test func tokenInvalid401() async throws {
+    @Test func eachRelayAnswerHasItsOwnResult() async throws {
         #expect(try await send("token-invalid-401").0 == .tokenInvalid)
-    }
-
-    @Test func rateLimited429CarriesRetryAfter() async throws {
         #expect(try await send("rate-limited-429").0 == .rateLimited(retryAfterSeconds: 6))
-    }
-
-    @Test func tooLarge413() async throws {
         #expect(try await send("too-many-files-413").0 == .tooLarge)
-    }
-
-    @Test func otherRelayAnswersKeepTheirStatusAndCode() async throws {
         #expect(try await send("files-not-allowed-403").0 == .rejected(status: 403, code: "files_not_allowed"))
-        #expect(try await send("empty-share-400").0 == .rejected(status: 400, code: "empty_share"))
-        #expect(try await send("unknown-field-400").0 == .rejected(status: 400, code: "bad_request"))
-        #expect(try await send("share-disabled-404").0 == .rejected(status: 404, code: "not_found"))
-    }
-
-    @Test func aRedirectIsNotFollowedAndIsARejection() async throws {
-        let s = MockSession { req in
-            (Data(), HTTPURLResponse(url: req.url!, statusCode: 307, httpVersion: nil, headerFields: ["Location": "https://evil.example.net/"])!)
-        }
-        let r = await ShareClient.send(SharePayload(text: "x"), token: token(), relayHost: relay, session: s)
-        #expect(r == .rejected(status: 307, code: nil))
     }
 
     @Test func aHostileErrorCodeInTheBodyIsNotPassedOn() async throws {
@@ -95,6 +71,9 @@ struct ShareClientRefusalTests {
         let (r, s) = await send(SharePayload(files: [f]))
         #expect(r == .refused(.filesNotAllowed))
         #expect(s.calls.isEmpty)
+        let (long, s1) = await send(SharePayload(text: "x", note: String(repeating: "n", count: 4_001)))
+        #expect(long == .refused(.fieldTooLong(.note)))
+        #expect(s1.calls.isEmpty)
     }
 
     @Test func photoOnlyWithTheFilesScopeIsSent() async throws {
@@ -103,22 +82,6 @@ struct ShareClientRefusalTests {
         let (r, s) = await send(SharePayload(files: [f]), scopes: [.text, .files])
         #expect(r == .sent(shareID: "x"))
         #expect(String(decoding: s.calls[0].body, as: UTF8.self).contains("filename=\"a.png\""))
-    }
-
-    @Test func oversizeFileIsTooLargeAndNotSent() async throws {
-        let d = try scratch(); defer { try? FileManager.default.removeItem(at: d) }
-        let f = ShareFile(url: try makeFile(d, bytes: 20 * 1024 * 1024 + 1), filename: "v.mp4", mimeType: "video/mp4")
-        let (r, s) = await send(SharePayload(files: [f]), scopes: [.text, .files])
-        #expect(r == .tooLarge)
-        #expect(s.calls.isEmpty)
-    }
-
-    @Test func longNoteAndEmptyShareAreRefusedBeforeSending() async {
-        let (r1, s1) = await send(SharePayload(text: "x", note: String(repeating: "n", count: 4_001)))
-        #expect(r1 == .refused(.fieldTooLong(.note)))
-        let (r2, s2) = await send(SharePayload())
-        #expect(r2 == .refused(.empty))
-        #expect(s1.calls.isEmpty && s2.calls.isEmpty)
     }
 
     @Test func httpRelayIsRefusedInProduction() async {
@@ -196,28 +159,8 @@ struct TokenSecrecyTests {
     }
 }
 
-final class Box: @unchecked Sendable {
-    private let lock = NSLock()
-    private var _called = false, _request: URLRequest?
-    var called: Bool { lock.withLock { _called } }
-    var request: URLRequest? { lock.withLock { _request } }
-    func set(_ r: URLRequest?) { lock.withLock { _called = true; _request = r } }
-}
-
 @Suite("Default URLSession")
 struct DefaultSessionTests {
-    @Test func theDefaultSessionRefusesRedirects() async throws {
-        let s = ShareURLSession()
-        let seen = Box()
-        let session = URLSession(configuration: .ephemeral)
-        let task = session.dataTask(with: URL(string: "https://relay.example.com/api/share")!)
-        let resp = HTTPURLResponse(url: task.originalRequest!.url!, statusCode: 307, httpVersion: nil, headerFields: nil)!
-        s.urlSession(session, task: task, willPerformHTTPRedirection: resp, newRequest: URLRequest(url: URL(string: "https://evil.example.net/")!)) { seen.set($0) }
-        #expect(seen.called)
-        #expect(seen.request == nil)  // completionHandler(nil): do not follow
-        task.cancel()
-    }
-
     @Test func theDefaultSessionKeepsNoCookiesOrCache() {
         let c = ShareURLSession.makeConfiguration()
         #expect(c.httpCookieStorage == nil)

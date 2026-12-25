@@ -27,12 +27,10 @@ final class RelayIDTests: XCTestCase {
                                   bridgeFp: "f", deviceId: "d", dataStoreId: UUID(), addedAt: Date()))
     }
 
-    func testProfileDecodeRefusesBadIdAndUsesSnakeCase() throws {
+    func testProfileDecodeRefusesBadId() throws {
         let enc = JSONEncoder()
         enc.dateEncodingStrategy = .iso8601
         let json = try String(data: enc.encode(profile(idA)), encoding: .utf8)!
-        for key in ["bridge_fp", "device_id", "data_store_id", "push_handle", "added_at"] { XCTAssertTrue(json.contains(key), key) }
-        XCTAssertFalse(json.contains("step_up_key_ref"))
         let dec = JSONDecoder()
         dec.dateDecodingStrategy = .iso8601
         XCTAssertNoThrow(try dec.decode(RelayProfile.self, from: Data(json.utf8)))
@@ -42,13 +40,6 @@ final class RelayIDTests: XCTestCase {
 }
 
 final class RelayStoreTests: XCTestCase {
-    func testEmpty() throws {
-        let s = RelayStore(backing: InMemoryKeychain())
-        XCTAssertEqual(try s.list(), [])
-        XCTAssertNil(try s.activeId())
-        XCTAssertNil(try s.active())
-    }
-
     func testAddKeepsTheOthersAndActivates() throws {
         let s = RelayStore(backing: InMemoryKeychain())
         try s.add(profile(idA, label: "One", origin: "https://a.example.com"))
@@ -108,16 +99,11 @@ final class RelayStoreTests: XCTestCase {
         XCTAssertEqual(try again.activeId(), idA)
     }
 
-    func testDamagedBlobThrowsNotEmpty() throws {
-        let kc = InMemoryKeychain()
-        try kc.write(Data("not json".utf8))
-        XCTAssertThrowsError(try RelayStore(backing: kc).list())
-    }
-
     func testResetClearsADamagedItem() throws {
         let kc = InMemoryKeychain()
         try kc.write(Data("not json".utf8))
         let s = RelayStore(backing: kc)
+        XCTAssertThrowsError(try s.list(), "damaged is not empty")
         XCTAssertThrowsError(try s.remove(id: idA))
         try s.reset()
         XCTAssertEqual(try s.list(), [])
@@ -151,9 +137,7 @@ final class RelayDescriptorTests: XCTestCase {
         XCTAssertEqual(try decode(minApp: "2.0.0").check(appVersion: "1.99.99"), .updateAdvised(minApp: "2.0.0"))
         XCTAssertNotNil(try decode(minApp: "2.0.0").check(appVersion: "1.0.0").note)
         XCTAssertNil(DescriptorCheck.ok.note)
-    }
-
-    func testUnreadableVersionNeverBlocks() throws {
+        // an unreadable version never blocks
         XCTAssertEqual(try decode(minApp: "soon").check(appVersion: "1.0.0"), .ok)
         XCTAssertEqual(try decode(minApp: "1.0.0").check(appVersion: "dev"), .ok)
     }

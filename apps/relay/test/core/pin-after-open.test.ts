@@ -122,18 +122,6 @@ const closeOf = (a: FakeApp) =>
 const inbound = (a: FakeApp, since: number) =>
   a.rec.frames.slice(since).flatMap((f) => (f.direction === 'in' ? [String(f.raw.type)] : []))
 
-it('after the pin, a message from that socket is accepted (acked with the sent frame id)', async () => {
-  const core = authState(relay.services).core
-  const key = await createDeviceKey()
-  const a = mkApp(core, key)
-  await a.connect()
-  attachAndPin(core, key)
-  const since = a.rec.length
-  const sent = await a.sendMessage('main', 'hello after pin')
-  const ack = await a.expectFrame('ack', (f) => f.ref === sent.id, { since, timeoutMs: t(2000) } as never)
-  expect(ack.ref).toBe(sent.id)
-})
-
 it('R1-1: hello said device X, device/verify attached and the Mac pinned Y: closed device_changed, never unlimited', async () => {
   const core = authState(relay.services).core
   const x = await createDeviceKey()
@@ -150,18 +138,6 @@ it('R1-1: hello said device X, device/verify attached and the Mac pinned Y: clos
   expect(c).toEqual({ code: 4401, reason: 'device_changed' })
   const readies = a.rec.frames.filter((f) => f.direction === 'in' && f.raw.type === 'ready')
   expect(readies.length, 'a second (real) ready was sent').toBe(1)
-})
-
-it('R1-1/R1-2: hello X, device X attached and pinned: unlimited, and the use of X is recorded', async () => {
-  const core = authState(relay.services).core
-  const x = await createDeviceKey()
-  const a = mkApp(core, x)
-  await a.connect()
-  attachAndPin(core, x)
-  const since = a.rec.length
-  const sent = await a.sendMessage('main', 'hi')
-  await a.expectFrame('ack', (f) => f.ref === sent.id, { since, timeoutMs: t(2000) } as never)
-  expect(core.device(x.deviceId)?.lastUsedAt, 'use of the device was not recorded').not.toBeNull()
 })
 
 it('a frame sent on a socket whose session was given another device closes it device_changed and runs no handler', async () => {

@@ -72,21 +72,6 @@ describe('publish_page', () => {
     expect(String(call?.headers.authorization)).toMatch(/^TalosBridge /)
   })
 
-  test('a new page puts one agent message in the thread, carrying the page for the card', async () => {
-    h = await startHarness()
-    const out = json(await h.bridge.callTool('publish_page', { thread_id: 'general', title: 'Rota', html: HTML }))
-    const f = await h.relay.expectFrame('reply', (r) => r.message.page?.page_id === out.page_id, {
-      direction: 'from_bridge',
-    })
-    expect(f.message).toMatchObject({
-      thread_id: 'general',
-      author: 'agent',
-      kind: 'text',
-      text: 'Published a page: “Rota”.',
-      page: { page_id: out.page_id, title: 'Rota', version: out.version },
-    })
-  })
-
   test('page_id adds a version; the same bytes again are unchanged', async () => {
     h = await startHarness()
     const first = json(await h.bridge.callTool('publish_page', { thread_id: 'general', title: 'Rota', html: HTML }))
@@ -156,19 +141,6 @@ describe('publish_page', () => {
     expect(res.isError).toBe(true)
     expect(res.content[0]?.text).toContain('was published from this thread')
     expect(h.relay.pages.get('pg_01JBF3V7Q8K2M4N6P8R0S2T4V9')?.versions).toEqual(['a'])
-  })
-
-  test('file_path: the Mac reads the file and publishes its bytes, like inline html', async () => {
-    h = await startHarness()
-    const file = join(outside(), 'rota.html')
-    writeFileSync(file, HTML)
-    const res = await h.bridge.callTool('publish_page', { thread_id: 'general', title: 'Rota', file_path: file })
-    expect(res.isError, res.content[0]?.text).toBeFalsy()
-    expect(json(res).version).toBe(createHash('sha256').update(HTML).digest('hex'))
-    expect(pageCalls()[0]?.body.toString('utf8')).toBe(HTML)
-    await h.relay.expectFrame('reply', (r) => r.message.page?.page_id === json(res).page_id, {
-      direction: 'from_bridge',
-    })
   })
 
   test('file_path obeys the same path rules as reply files: nothing protected, relative or missing is sent', async () => {

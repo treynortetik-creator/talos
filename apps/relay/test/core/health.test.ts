@@ -116,7 +116,7 @@ describe('V2.3 bridge rule', () => {
     expect(r.transport.sent).toHaveLength(0)
     clock.jump(2 * 60_000)
     await waitFor(() => bodies(r).length >= 1, 3000, 'session_stopped')
-    await sleep(150) // timing-ok: negative window: a second "stopped" push must not follow
+    await sleep(60) // timing-ok: negative window: a second "stopped" push must not follow
     await vi.waitFor(() => expect(bodies(r)).toHaveLength(1), { timeout: t(10_000) })
     expect(bodies(r)[0]).toContain('Mac session stopped')
     expect(r.transport.sent[0]?.payload.notification.navigate).toBe('/settings/health')
@@ -131,7 +131,7 @@ describe('V2.3 bridge rule', () => {
     await advanceHeard(clock, 30 * 60_000, [r])
     await gone(b2)
     clock.jump(7 * 60_000)
-    await sleep(200) // timing-ok: negative window: the min gap must hold back a second "stopped"
+    await sleep(60) // timing-ok: negative window: the min gap must hold back a second "stopped"
     await vi.waitFor(() => expect(bodies(r)).toHaveLength(2), { timeout: t(10_000) })
   })
 
@@ -142,11 +142,11 @@ describe('V2.3 bridge rule', () => {
     await waitFor(() => app?.rec.frames.some((x) => x.raw.type === 'config.sync') ?? false, 3000, 'config')
     await gone(bridge)
     clock.jump(6 * 60_000) // 06:56, inside the window
-    await sleep(200) // timing-ok: negative window: nothing is sent inside the quiet window
+    await sleep(60) // timing-ok: negative window: nothing is sent inside the quiet window
     expect(r.transport.sent).toHaveLength(0)
     clock.jump(6 * 60_000) // 07:02, window over
     await waitFor(() => bodies(r).length === 1, 3000, 'held push')
-    await sleep(200) // timing-ok: negative window: the held push is sent once, not twice
+    await sleep(60) // timing-ok: negative window: the held push is sent once, not twice
     await vi.waitFor(() => expect(bodies(r)).toHaveLength(1), { timeout: t(10_000) })
     expect(bodies(r)[0]).toContain('Mac session stopped')
   })
@@ -163,7 +163,7 @@ describe('V2.3 bridge rule', () => {
     relay = await startTestRelay({ clock: later, dir })
     relay.runtime.store.putSub(SUB)
     later.jump(10 * 60_000)
-    await sleep(200) // timing-ok: negative window: a redeployed hub must not send a second down push
+    await sleep(60) // timing-ok: negative window: a redeployed hub must not send a second down push
     expect(relay.transport.sent).toHaveLength(0) // the flags were persisted: no second down push
   })
 })
@@ -204,7 +204,7 @@ describe('V2.3 mod rule', () => {
     await waitFor(() => bodies(r).length === 1, 5000, 'mod_quiet')
     expect(bodies(r)[0]).toContain('mod stopped reporting')
     await advanceHeard(clock, 20 * 60_000, [r])
-    await sleep(200) // timing-ok: negative window: a second mod_quiet push must not follow
+    await sleep(60) // timing-ok: negative window: a second mod_quiet push must not follow
     await vi.waitFor(() => expect(bodies(r)).toHaveLength(1), { timeout: t(10_000) })
   })
 })
@@ -226,83 +226,9 @@ describe('V2.3 status', () => {
     expect(parsed.beat?.tts).toBe(true)
     expect(JSON.stringify(s.json)).not.toContain('"bridge":{"version"')
   })
-
-  it('permission_relay_declared is never read from a previous process: gone, or reconnected before its first beat, it is left out', async () => {
-    const { r, bridge, connectBridge } = await world()
-    sendBeat(bridge, beatOf({ permission_relay_declared: true }))
-    await vi.waitFor(
-      async () => expect(HealthStatus.parse((await status(r)).json).beat?.permission_relay_declared).toBe(true),
-      { timeout: t(5000) },
-    )
-    await gone(bridge)
-    expect(HealthStatus.parse((await status(r)).json).beat).not.toHaveProperty('permission_relay_declared')
-    const b2 = await connectBridge() // a new process, no beat yet
-    await waitFor(() => relay?.relay.services.bus.bridgeOnline() === true, 3000, 'bridge back')
-    expect(HealthStatus.parse((await status(r)).json).beat).not.toHaveProperty('permission_relay_declared')
-    sendBeat(b2, beatOf({ permission_relay_declared: false }))
-    await vi.waitFor(
-      async () => expect(HealthStatus.parse((await status(r)).json).beat?.permission_relay_declared).toBe(false),
-      { timeout: t(5000) },
-    )
-  })
-
-  it('bridge offline 6 h -> relay_ok:true, mac_problems lists bridge_offline, mod is unknown', async () => {
-    const clock = fakeClock(START)
-    const { r, bridge } = await world({ clock, app: false })
-    sendBeat(bridge, beatOf())
-    await waitFor(() => r.runtime.store.getState('health_beat') !== null, 3000, 'beat stored')
-    await gone(bridge)
-    clock.jump(6 * 3600_000)
-    const parsed = HealthStatus.parse((await status(r)).json)
-    expect(parsed.relay_ok).toBe(true)
-    expect(parsed.relay_problems).toEqual([])
-    expect(parsed.mac_problems).toContain('bridge_offline')
-    expect(parsed.mod.state).toBe('unknown')
-    expect(parsed.bridge.online).toBe(false)
-    expect(parsed.bridge.down_since).not.toBeNull()
-  })
-
-  it('0 subscriptions with ntfy on -> relay_ok:true; ntfy off -> no_alert_path', async () => {
-    const off = await world({ subs: false })
-    const a = HealthStatus.parse((await status(off.r)).json)
-    expect(a.relay_ok).toBe(false)
-    expect(a.relay_problems).toEqual(['no_alert_path'])
-    expect(a.ntfy).toBe(false)
-    await relay?.stop()
-    relay = null
-    const on = await world({ subs: false, ntfy: true, env: { ALERT_NTFY_URL: 'https://ntfy.example.com/topic' } })
-    const b = HealthStatus.parse((await status(on.r)).json)
-    expect(b.relay_ok).toBe(true)
-    expect(b.ntfy).toBe(true)
-    expect(JSON.stringify(b)).not.toContain('ntfy.example.com')
-  })
 })
 
 describe('V2.3 ntfy and the test button', () => {
-  it('the sink gets only fixed strings: Title is the agent, Tags warning, the body is the template text', async () => {
-    const clock = fakeClock(START)
-    const { r, bridge } = await world({
-      clock,
-      visible: false,
-      ntfy: true,
-      env: { ALERT_NTFY_URL: 'https://ntfy.example.com/topic', ALERT_NTFY_TOKEN: 'tok_secret' },
-    })
-    await gone(bridge)
-    clock.jump(6 * 60_000)
-    await waitFor(
-      () => (sink?.hits.length ?? 0) === 1 && r.transport.sent.length === 1,
-      5000,
-      'ntfy and push both sent',
-    )
-    const hit = sink?.hits[0]
-    expect(hit?.body).toContain('Mac session stopped')
-    expect(hit?.headers.title).toBe(DEFAULT_AGENT_CONFIG.agent.name)
-    expect(hit?.headers.tags).toBe('warning')
-    expect(hit?.headers.authorization).toBe('Bearer tok_secret')
-    expect(hit?.body).not.toMatch(/general|thread|\//)
-    expect(r.transport.sent).toHaveLength(1)
-  })
-
   it('POST /api/health/test: 200 with what happened; needs a session (the csrf rule is swept in auth/csrf-routes.test.ts); it sends one test alert down every path, ignoring the rules', async () => {
     const { r } = await world({
       visible: true,

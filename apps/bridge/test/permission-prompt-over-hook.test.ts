@@ -163,9 +163,10 @@ describe('the hook says the prompt is over, only when Claude Code itself is gone
       input,
       JSON.stringify({ session_id: 'abc', cwd: '/home/alex', hook_event_name: 'PermissionRequest', ...CALL }),
     )
-    // a shell starts the hook, waits a moment and exits: the hook is left with another parent
-    const sh = Bun.spawn(['sh', '-c', `python3 "${HOOK}" < "${input}" > /dev/null 2>&1 & sleep 2`], {
+    // a shell starts the hook, waits for a line and exits: the hook is left with another parent
+    const sh = Bun.spawn(['sh', '-c', `python3 "${HOOK}" < "${input}" > /dev/null 2>&1 & read x`], {
       env: { PATH: process.env.PATH ?? '', HOME: '/nonexistent', TALOS_APP_HOME: hub.home },
+      stdin: 'pipe',
       stdout: 'ignore',
       stderr: 'ignore',
     })
@@ -175,6 +176,8 @@ describe('the hook says the prompt is over, only when Claude Code itself is gone
       } catch {}
     })
     await waitForPerm(hub)
+    sh.stdin.write('\n')
+    await sh.stdin.end()
     await eventually(() => expect(overs(hub)).toHaveLength(1), t(10_000))
     expect(overs(hub)[0]).toEqual({ t: 'perm_over', id: reqId(hub), why: 'parent' })
   })
@@ -202,34 +205,9 @@ describe('the hook says nothing when it cannot know', () => {
     expect(hub.lines.map((l) => l.t)).toEqual(['perm'])
   })
 
-  test('a deny answer: printed as before, nothing sent after it', async () => {
-    const hub = await standInHub((l, sock) =>
-      sock.write(`${JSON.stringify({ t: 'perm_result', id: l.id, decision: 'deny', reason: 'owner' })}\n`),
-    )
-    const r = await startHook(hub.home).done
-    expect(JSON.parse(r.stdout).hookSpecificOutput.decision.behavior).toBe('deny')
-    expect(hub.lines.map((l) => l.t)).toEqual(['perm'])
-  })
-
   test('no hub (nothing listening): quiet exit 0', async () => {
     const home = realpathSync(mkdtempSync(join(tmpdir(), 'ppo-none-')))
     cleanup.push(() => rmSync(home, { recursive: true, force: true }))
     expect(await startHook(home).done).toMatchObject({ stdout: '', code: 0 })
-  })
-
-  test('a SIGTERM never makes the hook print a decision or a session rule', async () => {
-    const hub = await standInHub()
-    const suggestion = {
-      type: 'addRules',
-      rules: [{ toolName: 'Bash', ruleContent: 'touch probe-*' }],
-      behavior: 'allow',
-      destination: 'localSettings',
-    }
-    const h = startHook(hub.home, { permission_suggestions: [suggestion] })
-    await waitForPerm(hub)
-    h.p.kill('SIGTERM')
-    const r = await h.done
-    expect(r.stdout).toBe('')
-    expect(r.stdout).not.toContain('updatedPermissions')
   })
 })

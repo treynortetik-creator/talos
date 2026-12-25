@@ -1,1 +1,0 @@
-{"name":"the review’s cases (P3d2) > a workers.json that is there but unreadable freezes the manager: nothing starts and nothing is written over it","events":[["audit","workers_file_unreadable",{"path":"<HOME>/workers.json"}],["file","unreadable"],["tick"],["audit","worker_start_refused",{"thread":"trip","why":"workers.json is unreadable"}]]}

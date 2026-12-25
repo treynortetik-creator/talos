@@ -1,7 +1,7 @@
 // The runner as the supervise command builds it (src/sdk-thread/wiring.ts): it takes the hub's wake and control files for the sdk threads
 // (the pane engine's reader skips those threads), keeps its own file and the trace, and leaves a thread that is not sdk alone.
 import { Database } from 'bun:sqlite'
-import { afterEach, describe, expect, it } from 'bun:test'
+import { afterEach, describe, expect, it, spyOn } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -10,9 +10,12 @@ import { FAKE_THREAD, fakeClock, fakeSdkQuery } from '@talos-app/testkit'
 import type { Notification } from '../../src/notify.ts'
 import { seenAll, setApproved } from '../../src/nyx-agents/files.ts'
 import type { ExpiryLine } from '../../src/sdk-thread/auth-expiry.ts'
+import { makeDescendantWatch } from '../../src/sdk-thread/descendants.ts'
 import type { SdkQueryFn } from '../../src/sdk-thread/port.ts'
 import { fileSdkStore, readRewindResult, sdkWorkersPath } from '../../src/sdk-thread/store.ts'
-import { createSdkRunner } from '../../src/sdk-thread/wiring.ts'
+import { createSdkRunner, type SdkWiringPieces } from '../../src/sdk-thread/wiring.ts'
+import { SUPERVISOR_FILES, takeLock } from '../../src/supervisor/lock.ts'
+import { gatedWake } from '../../src/supervisor/wake-watch.ts'
 import { writeControl, writeWake } from '../../src/worker/files.ts'
 import { WorkerStore } from '../../src/worker/store.ts'
 import { giveSession, takeSession } from '../../src/worker-lifecycle/index.ts'
@@ -26,15 +29,20 @@ afterEach(() => {
 })
 
 const SDK: WorkerThread = { ...FAKE_THREAD, id: 'trip', runtime: 'sdk' }
-const PANE: WorkerThread = { ...FAKE_THREAD, id: 'pane', cwd: '/home/alex/pane' }
+const PANE: WorkerThread = { ...FAKE_THREAD, id: 'pane', cwd: '/nohome/alex/pane' }
 
 function rig(
   threads: () => WorkerThread[],
-  loginEnv: () => Record<string, string> | null = () => ({ PATH: '/usr/bin', HOME: '/home/alex' }),
-  extra: { authExpired?: (thread: string) => ExpiryLine | null; posts?: Array<[string, string]> } = {},
+  loginEnv: () => Record<string, string> | null = () => ({ PATH: '/usr/bin', HOME: '/nohome/alex' }),
+  extra: {
+    authExpired?: (thread: string) => ExpiryLine | null
+    posts?: Array<[string, string]>
+    home?: string
+    proc?: SdkWiringPieces['proc']
+  } = {},
 ) {
-  const home = realpathSync(mkdtempSync(join(tmpdir(), 'talos-sdkwire-')))
-  dirs.push(home)
+  const home = extra.home ?? realpathSync(mkdtempSync(join(tmpdir(), 'talos-sdkwire-')))
+  if (!extra.home) dirs.push(home)
   const clock = fakeClock()
   const sdk = fakeSdkQuery()
   let sequence = 0
@@ -67,6 +75,7 @@ function rig(
     clock,
     queryFn: sdk.queryFn as unknown as SdkQueryFn,
     options: { realFile: (p) => p },
+    ...(extra.proc ? { proc: extra.proc } : {}),
   })
   const wake = (thread: string) =>
     writeWake(home, {
@@ -83,6 +92,69 @@ function rig(
 }
 
 describe('the runner beside the lifecycle', () => {
+  it('a wake the watch refuses stays in its file and the next pass delivers it once', async () => {
+    const x = rig(() => [SDK])
+    await x.w.runner.restore()
+    const lock = join(x.home, SUPERVISOR_FILES.lock)
+    let [stopping, standing, ran] = [false, false, 0]
+    const onWake = gatedWake(
+      { home: x.home, stopping: () => stopping, pollControl: async () => !standing, audit: () => {} },
+      () => void ran++,
+    )
+    const asked = async () => {
+      onWake()
+      await flush()
+      return ran
+    }
+    x.wake('trip')
+    expect(await asked()).toBe(0) // no lock
+    writeFileSync(lock, JSON.stringify({ pid: process.pid + 1, start: 'another' }))
+    expect(await asked()).toBe(0)
+    rmSync(lock)
+    expect(takeLock(x.home)).toBe(true)
+    standing = true
+    expect(await asked()).toBe(0)
+    standing = false
+    onWake()
+    stopping = true // told to quit while the control was being looked at
+    await flush()
+    expect([ran, await asked()]).toEqual([0, 0])
+    stopping = false
+    expect(await asked()).toBe(1)
+    expect(existsSync(join(x.home, 'workers', 'trip', 'wake'))).toBe(true)
+    await x.w.tick() // the timer's pass, or the next supervisor's
+    await x.w.tick()
+    await flush()
+    expect(x.sdk.children.flatMap((c) => c.inputs)).toHaveLength(1)
+  })
+
+  it('leaves a wake in its file when it stops while a warmed session is ended: the next supervisor delivers it once', async () => {
+    let thread = SDK
+    const old = rig(() => [thread])
+    await old.w.runner.notify('trip')
+    await flush()
+    old.sdk.last().finishTurn()
+    await flush()
+    await old.w.runner.park('trip', 'owner')
+    await old.w.runner.warm('trip')
+    const gone = Promise.withResolvers<boolean>() // the warmed process takes its time to go
+    const rec = (old.w.runner as unknown as { recs: Map<string, object> }).recs.get('trip')!
+    Object.assign(rec, { child: { pid: 1, start: 'S' }, reaping: gone.promise })
+    thread = { ...SDK, model: 'claude-haiku-4-5' } // the pass ends the warmed session for its changed settings
+    const pass = old.w.tick()
+    await flush()
+    old.wake('trip')
+    await old.w.stop(0)
+    await pass
+    expect(existsSync(join(old.home, 'workers', 'trip', 'wake'))).toBe(true)
+    const next = rig(() => [thread], undefined, { home: old.home })
+    await next.w.runner.restore()
+    await next.w.tick()
+    await flush()
+    await next.w.tick()
+    expect(next.sdk.children.flatMap((c) => c.inputs)).toHaveLength(1)
+  })
+
   it('takes the hub’s wake for an sdk thread, starts its session with the pointer, writes its own file, and takes the wake once', async () => {
     const x = rig(() => [SDK, PANE])
     await x.w.runner.restore()
@@ -103,6 +175,48 @@ describe('the runner beside the lifecycle', () => {
     x.sdk.last().exit(1)
     await flush()
     expect(existsSync(nonce)).toBe(false)
+  })
+
+  it('leaves a wake in its file when it stops while a late restore runs: the next supervisor delivers it once', async () => {
+    const ended = Promise.withResolvers<void>() // the old session's group takes its time to go
+    let alive = true
+    const probes = spyOn(process, 'kill').mockImplementation((_pid, signal) => {
+      if (signal !== 0) throw new Error('no real signal in this test')
+      if (!alive) throw Object.assign(new Error(), { code: 'ESRCH' })
+      return true
+    })
+    const x = rig(() => [SDK], undefined, {
+      proc: {
+        identity: { processStartTime: () => (alive ? 'S' : null), processGroup: () => (alive ? 4242 : null) },
+        signal: () => true,
+        sleep: () => ended.promise,
+        watch: makeDescendantWatch({ read: async () => [] }),
+      },
+    })
+    writeFileSync(sdkWorkersPath(x.home), 'torn')
+    await x.w.runner.restore()
+    const accept = x.w.runner.acceptHandoff.bind(x.w.runner)
+    x.w.runner.acceptHandoff = async (id) => {
+      await accept(id) // the file reads again only after the pass has waited for every restore it knew of
+      rmSync(sdkWorkersPath(x.home))
+      const entry = WorkerEntry.parse({ state: 'parked', tmux: 't-trip', cwd: SDK.cwd, runtime: 'sdk', pane_pid: 4242 })
+      fileSdkStore(x.home).save('trip', { entry, start: 'S', owed: false })
+    }
+    x.wake('trip')
+    const pass = x.w.tick()
+    await flush()
+    await x.w.stop(0)
+    alive = false
+    ended.resolve()
+    await pass
+    probes.mockRestore()
+    expect(existsSync(join(x.home, 'workers', 'trip', 'wake'))).toBe(true)
+    const next = rig(() => [SDK], undefined, { home: x.home })
+    await next.w.runner.restore()
+    await next.w.tick()
+    await flush()
+    await next.w.tick()
+    expect(next.sdk.children.flatMap((c) => c.inputs)).toHaveLength(1)
   })
 
   it('keeps a startup wake for the pane if ownership changes during recovery', async () => {
@@ -281,7 +395,7 @@ describe('the runner beside the lifecycle', () => {
 })
 
 describe('a registry file that cannot be read', () => {
-  const WORK: WorkerThread = { ...SDK, id: 'work', cwd: '/home/alex/work' }
+  const WORK: WorkerThread = { ...SDK, id: 'work', cwd: '/nohome/alex/work' }
 
   it('holds only the thread whose entry is unreadable (its bytes kept), while the other thread runs', async () => {
     const x = rig(() => [SDK, WORK])
@@ -293,7 +407,7 @@ describe('a registry file that cannot be read', () => {
     await x.w.tick()
     await flush()
     expect(x.sdk.children.length).toBe(1)
-    expect(x.sdk.last().options.cwd).toBe('/home/alex/work')
+    expect(x.sdk.last().options.cwd).toBe('/nohome/alex/work')
     expect(x.w.runner.stateOf('work')).toBe('running')
     expect(x.w.runner.stateOf('trip')).toBe('off')
     const after = JSON.parse(readFileSync(sdkWorkersPath(x.home), 'utf8'))
@@ -343,7 +457,7 @@ describe('a config that cannot be read, and a handed-over message', () => {
     let list: WorkerThread[] | null = null
     const x = rig(() => list as WorkerThread[])
     fileSdkStore(x.home).save('trip', {
-      entry: WorkerEntry.parse({ state: 'live', tmux: 't-trip', cwd: '/home/alex/trip', runtime: 'sdk' }),
+      entry: WorkerEntry.parse({ state: 'live', tmux: 't-trip', cwd: '/nohome/alex/trip', runtime: 'sdk' }),
       owed: false,
       start: null,
     })
@@ -381,7 +495,7 @@ describe('F-3: a message owed at a restart, before the first good thread list', 
       entry: WorkerEntry.parse({
         state: 'live',
         tmux: 't-trip',
-        cwd: '/home/alex/trip',
+        cwd: '/nohome/alex/trip',
         runtime: 'sdk',
         session_id: 'dddddddd-0000-4000-8000-000000000004',
       }),
@@ -411,7 +525,7 @@ describe('a turn that ends on authentication_failed, through the real wiring', (
     const { signInDriverFor } = await import('../../src/supervisor/signin-wiring.ts')
     const driver = signInDriverFor({
       home: dirs[0] ?? tmpdir(),
-      env: () => ({ HOME: '/home/alex', PATH: '/usr/bin' }),
+      env: () => ({ HOME: '/nohome/alex', PATH: '/usr/bin' }),
       claude: () => '/usr/bin/claude',
       main: {
         signedOut: () => false,
@@ -473,7 +587,7 @@ it('forks the native conversation at the selected owner message and keeps the so
   let configDir = ''
   const x = rig(
     () => [SDK],
-    () => ({ PATH: '/usr/bin', HOME: '/home/alex', CLAUDE_CONFIG_DIR: configDir }),
+    () => ({ PATH: '/usr/bin', HOME: '/nohome/alex', CLAUDE_CONFIG_DIR: configDir }),
   )
   configDir = join(x.home, 'claude')
   await x.w.runner.notify('trip')

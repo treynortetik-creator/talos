@@ -38,8 +38,8 @@ struct UsageLimitCardThreadTests {
 
   // MARK: the offer
 
-  @Test func theMenuIsACardWithTheResetInWordsAndOnlyWaitAndSwitchModel() throws {
-    let (r, keys, log, _) = try make()
+  @Test func theMenuIsACardThatPressesNothingUntilASignedTapThenOneEscape() throws {
+    let (r, keys, log, owner) = try make()
     defer { r.teardown(); keys.remove() }
     let o = try offered(r)
     #expect(o.kind == .usageLimit && o.free_text == nil && o.cursor == nil)
@@ -52,14 +52,13 @@ struct UsageLimitCardThreadTests {
     usleep(1_500_000)
     #expect(keys.keys.isEmpty && log.all.isEmpty, "\(keys.keys) \(log.all)")
     #expect(r.offer?.id == o.id, "the same screen, still there: the same card")
-  }
-
-  // MARK: a signed tap
-
-  @Test func waitForResetIsOneEscapeAndNothingElse() throws {
-    let (r, keys, _, owner) = try make()
-    defer { r.teardown(); keys.remove() }
-    let o = try offered(r)
+    // a popup click on a label the card does not have presses nothing
+    let got = Locked<PopupAnswerResult?>(nil)
+    r.mgr.popupAnswer(thread: "trip", dialogId: o.id, action: .choose(1, label: "Switch to usage credits")) { got.set($0) }
+    #expect(r.wait(15) { got.get() != nil })
+    #expect(keys.keys.isEmpty, "\(keys.keys)")
+    #expect(got.get() != .pressed(choice: 1, label: "Switch to usage credits"))
+    // a signed tap on Stop and wait is one Escape
     try r.writeAnswer(o, owner: owner, choice: 0, control: "ctl_1")
     #expect(r.wait(20) { r.resultControl() == "ctl_1" })
     let res = try #require(r.result)
@@ -147,19 +146,6 @@ struct UsageLimitCardThreadTests {
     #expect(keys.answers == ["ESC"], "\(keys.keys)")
   }
 
-  // MARK: a popup click
-
-  @Test func aPopupClickOnALabelTheCardDoesNotHavePressesNothing() throws {
-    let (r, keys, _, _) = try make()
-    defer { r.teardown(); keys.remove() }
-    let o = try offered(r)
-    let got = Locked<PopupAnswerResult?>(nil)
-    r.mgr.popupAnswer(thread: "trip", dialogId: o.id, action: .choose(1, label: "Switch to usage credits")) { got.set($0) }
-    #expect(r.wait(15) { got.get() != nil })
-    #expect(keys.keys.isEmpty, "\(keys.keys)")
-    #expect(got.get() != .pressed(choice: 1, label: "Switch to usage credits"))
-  }
-
   // MARK: the menu goes first
 
   @Test func aTapForAMenuThatWentPressesNothing() throws {
@@ -172,7 +158,7 @@ struct UsageLimitCardThreadTests {
     #expect(r.wait(20) { r.offer == nil }, "the offer ends with the menu")
     try r.writeAnswer(o, owner: owner, choice: 1, control: "ctl_1")
     // a tap for an offer that is gone is not answered with a key: no result that says pressed, and nothing reaches the pane
-    Thread.sleep(forTimeInterval: 4)
+    Thread.sleep(forTimeInterval: 2)  // timing-ok: a negative window, nothing may come in it
     #expect(r.result?["outcome"] as? String != "pressed", "\(String(describing: r.result))")
     // (the thread's own owed pointer may be typed into the idle box once the menu is gone: that is not this answer, and is never `/model`)
     #expect(!keys.keys.contains("ESC") && !keys.keys.contains("CHAR:/"), "\(keys.keys)")

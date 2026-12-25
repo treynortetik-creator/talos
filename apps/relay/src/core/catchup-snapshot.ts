@@ -142,9 +142,9 @@ function movedReceipts(store: Store, since: number): Snapshot['receipts'] {
     .all((at as { t: number } | undefined)?.t ?? 0) as Array<{ id: MessageT['id'] }>
   return rows.flatMap(({ id }) => {
     if ((store.seen(`cm:${id}`) ?? 0) > since) return []
-    const { receipt, undo } = store.getMeta(id)
+    const { receipt } = store.getMeta(id)
     // `waiting` is in `ready`, whole
-    return receipt && receipt !== 'waiting' ? [{ message_id: id, state: receipt, ...(undo ? { undo } : {}) }] : []
+    return receipt && receipt !== 'waiting' ? [{ message_id: id, state: receipt }] : []
   })
 }
 

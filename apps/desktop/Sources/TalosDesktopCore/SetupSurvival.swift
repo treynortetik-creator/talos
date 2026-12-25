@@ -77,13 +77,18 @@ public struct SetupResume: Codable, Equatable, Sendable {
   public var invite: String?
   /// When `invite` was first kept (seconds since 1970). Without `invite`: a link still in the box got too old and is not kept again.
   public var inviteAt: Double?
+  /// A phone was connected, kept so a restart at the last question still says so in the hello.
+  public var phoneConnected: Bool?
 
-  public init(step: OnboardingFlow.Step, inviteChoice: Bool, joined: Bool, invite: String? = nil, inviteAt: Double? = nil) {
+  public init(
+    step: OnboardingFlow.Step, inviteChoice: Bool, joined: Bool, invite: String? = nil, inviteAt: Double? = nil, phoneConnected: Bool? = nil
+  ) {
     self.step = step
     self.inviteChoice = inviteChoice
     self.joined = joined
     self.invite = invite
     self.inviteAt = inviteAt
+    self.phoneConnected = phoneConnected
   }
 
   public static func path(home: String) -> String { AutoSetup.appFolder(home: home) + "/setup-resume.json" }

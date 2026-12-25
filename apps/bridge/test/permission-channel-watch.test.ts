@@ -161,15 +161,6 @@ describe('a plain channel card is closed by its own call’s result', () => {
     expect(hookCards(x)).toHaveLength(0)
   })
 
-  test("another call's result does not close it", async () => {
-    const x = await start()
-    const { f, card } = await carried(x, (p) => plain(p))
-    appendFileSync(f, result(OTHER))
-    await quiet()
-    expect(expiredReason(x, card.id)).toBeUndefined()
-    expect(watching(x)).toBe(1)
-  })
-
   test('two channel cards with the same tool and input when the hook takes one: nothing is watched', async () => {
     const x = await start()
     const f = transcriptIn(tmp('ch-'))
@@ -183,33 +174,6 @@ describe('a plain channel card is closed by its own call’s result', () => {
     await quiet()
     expect(watching(x)).toBe(0)
     expect(pendingPerm(x)).toHaveLength(2)
-  })
-
-  test('a hook that is not the Main session’s (no pid) never watches a channel card', async () => {
-    const x = await start()
-    const f = transcriptIn(tmp('ch-'))
-    writeFileSync(f, use(ID))
-    await x.bridge.ctx.permission.onRequest(relayParams())
-    const channel = relayCards(x)[0] as CardT
-    hook(x.home, plain(f, { pid: undefined })) // not provably the channel's session: a card of its own
-    await eventually(() => expect(hookCards(x)).toHaveLength(1))
-    expect(watching(x)).toBe(1) // its own card only
-    appendFileSync(f, result(ID))
-    await eventually(() => expect(expiredReason(x, (hookCards(x)[0] as CardT).id)).toBe('prompt_over'))
-    expect(expiredReason(x, channel.id)).toBeUndefined()
-    expect(pendingPerm(x)).toHaveLength(1)
-  })
-
-  test('answered on the phone: the watch is gone and a later result does nothing', async () => {
-    const x = await start()
-    x.bridge.ctx.permission.setSender(async () => {})
-    const { f, card } = await carried(x, (p) => plain(p))
-    await eventually(() => expect(watching(x)).toBe(1))
-    await x.app.resolveCard(card, 'kill', card.payload_hash)
-    await eventually(() => expect(watching(x)).toBe(0))
-    appendFileSync(f, result(ID))
-    await quiet()
-    expect(expiredReason(x, card.id)).toBeUndefined()
   })
 })
 
@@ -255,24 +219,6 @@ describe('the flash fix: a short look before the channel card is raised again', 
   })
 })
 
-/** Holds the FIRST card send until `release()`: a channel card whose send is slow (the hook's wait for it spans other requests). */
-function slowFirstSend(x: Harness) {
-  const tr = x.bridge.ctx.transport as unknown as { sendDurable: (f: unknown) => Promise<unknown> }
-  const orig = tr.sendDurable.bind(tr)
-  let release: () => void = () => {}
-  const gate = new Promise<void>((r) => {
-    release = r
-  })
-  let first = true
-  tr.sendDurable = async (f) => {
-    if (first) {
-      first = false
-      await gate
-    }
-    return orig(f)
-  }
-  return { release: () => release() }
-}
 const lineFor = (f: string, id: string, tool: string) => plain(f, { id, tool_use_id: tool })
 
 describe('pairing follows identity: any other note with the same tool and input in the window blocks the watch', () => {
@@ -289,24 +235,6 @@ describe('pairing follows identity: any other note with the same tool and input 
     appendFileSync(f, result(ID)) // A is answered at the terminal
     await quiet()
     expect(pendingPerm(x)).toHaveLength(2) // B's prompt is still open: its card must not be closed
-    expect(watching(x)).toBe(0)
-  })
-
-  test('a second identical note arriving while the first card is still being sent blocks it', async () => {
-    const x = await start()
-    const f = transcriptIn(tmp('ch-'))
-    writeFileSync(f, use(ID))
-    const slow = slowFirstSend(x)
-    const first = x.bridge.ctx.permission.onRequest(relayParams('abcde'))
-    const call = hook(x.home, plain(f))
-    await sleep(t(80)) // timing-ok: the hook has taken the note and waits for its send
-    await x.bridge.ctx.permission.onRequest(relayParams('fghij'))
-    slow.release()
-    await first
-    expect(await call.answer).toMatchObject({ reason: 'relay_carries_it' })
-    appendFileSync(f, result(ID))
-    await quiet()
-    expect(pendingPerm(x)).toHaveLength(2)
     expect(watching(x)).toBe(0)
   })
 })

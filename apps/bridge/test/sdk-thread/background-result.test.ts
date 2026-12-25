@@ -42,7 +42,7 @@ async function rig() {
       settingsJSON: '{}',
       cwd: r.thread.cwd,
     }),
-    loginEnv: () => ({ PATH: '/usr/bin', HOME: '/home/alex' }),
+    loginEnv: () => ({ PATH: '/usr/bin', HOME: '/nohome/alex' }),
     sealOk: () => true,
     sessionSaved: () => true,
     newSessionId: () => SESSION,
@@ -221,8 +221,8 @@ describe('after a session ended in the middle of a turn, the next session’s ow
       },
     ],
   ]
-  for (const [how, end] of ends)
-    for (const [where, reach] of reached)
+  for (const [i, [how, end]] of ends.entries())
+    for (const [where, reach] of i === 0 ? reached : reached.slice(0, 1))
       it(`ends as its own: ${how}, when ${where}`, async () => {
         const x = await rig()
         await x.w.runner.notify('trip')

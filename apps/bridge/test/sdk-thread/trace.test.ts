@@ -27,7 +27,7 @@ describe('what the trace keeps', () => {
     const big = 'é'.repeat(TRACE_RESULT_MAX_BYTES) // two bytes each
     const parts = [
       ...traceParts(asst({ type: 'thinking', thinking: 'hmm' }, { type: 'text', text: 'Reading the inbox.' })),
-      ...traceParts(asst({ type: 'tool_use', id: 'tu1', name: 'Read', input: { file_path: '/home/alex/a.txt' } })),
+      ...traceParts(asst({ type: 'tool_use', id: 'tu1', name: 'Read', input: { file_path: '/nohome/alex/a.txt' } })),
       ...traceParts(user({ type: 'tool_result', tool_use_id: 'tu1', content: big })),
       ...traceParts(
         user({ type: 'tool_result', tool_use_id: 'tu2', is_error: true, content: [{ type: 'text', text: 'boom' }] }),
@@ -51,7 +51,7 @@ describe('what the trace keeps', () => {
       'turn_result',
       'session_init',
     ])
-    expect(parts[1]).toMatchObject({ toolName: 'Read', input: { file_path: '/home/alex/a.txt' } })
+    expect(parts[1]).toMatchObject({ toolName: 'Read', input: { file_path: '/nohome/alex/a.txt' } })
     const cut = parts[2] as unknown as { output: string; outputTruncated?: boolean }
     expect(Buffer.byteLength(cut.output)).toBeLessThanOrEqual(TRACE_RESULT_MAX_BYTES)
     expect(cut.outputTruncated).toBe(true)

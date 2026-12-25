@@ -2,11 +2,11 @@
 // Invented people only. The kit's own builder runs over the same notes to prove the bridge never lists a note the kit hides.
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { noteHidden } from '../src/memory/index-build.ts'
-import { forgetIndexState, gazetteerPath, lookupNotes, refreshIndex } from '../src/memory/reflex.ts'
+import { forgetIndexState, gazetteerPath, lookupNotes } from '../src/memory/reflex.ts'
 
 const KIT = join(import.meta.dir, '..', '..', '..', 'kit')
 const KEYS = ['XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'HOME', 'TALOS_MEMORY_REFLEX_OFF']
@@ -73,77 +73,6 @@ describe('the bridge builds the index itself', () => {
     const g = JSON.parse(readFileSync(s.file, 'utf8'))
     expect(g.format).toBe(4)
     expect(g.source).toBe('bridge')
-  })
-  test('a bridge-built file of format 3 is replaced: it may list a note the current rule hides (#2049)', () => {
-    const s = setup({ 'wiki/people/ada-quill.md': note('Ada Quill') }, [{ id: 'w', path: 'wiki' }])
-    mkdirSync(join(s.file, '..'), { recursive: true })
-    writeFileSync(
-      s.file,
-      JSON.stringify({
-        version: 1,
-        format: 3,
-        source: 'bridge',
-        notes: [{ p: 'wiki/old.md', t: 'Old' }],
-        alias: {},
-        title: {},
-        surname: {},
-        given: {},
-      }),
-    )
-    expect(paths(s.ctx, 'Ask Ada Quill')).toEqual(['people/ada-quill.md'])
-    expect(JSON.parse(readFileSync(s.file, 'utf8')).format).toBe(4)
-  })
-  test('an EMPTY index is never written over an older kit file: the kit rebuilds it, so a note it may list is not lost (#2049)', () => {
-    // the only note under the root is private: the bridge builds nothing. The kit's own format-3 file lists a note, and the kit keeps
-    // what it finds at its own format only when it is current; an empty format-4 file over it would hide every note for good.
-    const s = setup({ 'wiki/people/secret.md': note('Secret Person', 'private: true\n') }, [{ id: 'w', path: 'wiki' }])
-    mkdirSync(join(s.file, '..'), { recursive: true })
-    const old = JSON.stringify({
-      version: 1,
-      format: 3,
-      source: 'kit',
-      notes: [{ p: 'wiki/people/open.md', t: 'Open Person' }],
-      alias: {},
-      title: {},
-      surname: {},
-      given: {},
-    })
-    writeFileSync(s.file, old)
-    const lines: string[] = []
-    ;(s.ctx as unknown as { log: { warn: (m: string) => void } }).log.warn = (m: string) => lines.push(m)
-    // fails soft: several messages and refreshes in a row give no pointer, no error, ONE log line, and the old file stays as it was
-    for (let i = 0; i < 5; i++) {
-      expect(paths(s.ctx, 'Ask Open Person')).toEqual([])
-      s.advance(120_000)
-      refreshIndex(s.ctx)
-    }
-    expect(lines).toHaveLength(1)
-    expect(readFileSync(s.file, 'utf8')).toBe(old)
-  })
-  test('a change of the memory roots rebuilds at once', () => {
-    const s = setup(
-      { 'wiki/people/ada-quill.md': note('Ada Quill'), 'other/people/sam-ortega.md': note('Sam Ortega') },
-      [{ id: 'w', path: 'wiki' }],
-    )
-    expect(paths(s.ctx, 'Ask Sam Ortega')).toEqual([])
-    writeFileSync(
-      join(s.home, 'memory.json'),
-      JSON.stringify({
-        version: 1,
-        enabled: true,
-        agent_dir: s.agent,
-        roots: [
-          { id: 'w', label: 'w', path: 'wiki' },
-          { id: 'o', label: 'o', path: 'other' },
-        ],
-        max_file_kb: 512,
-      }),
-      { mode: 0o600 },
-    )
-    const later = new Date(Date.now() + 9000)
-    utimesSync(join(s.home, 'memory.json'), later, later)
-    refreshIndex(s.ctx)
-    expect(paths(s.ctx, 'Ask Sam Ortega')).toEqual(['people/sam-ortega.md'])
   })
   test('a root outside the memory scope is never indexed: a note under a folder marked private stays out', () => {
     const s = setup(

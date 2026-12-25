@@ -18,6 +18,7 @@ export const FOLDER_DROP_WORDS = {
 
 export async function dropFolder(threadId: string, folders: number): Promise<void> {
   const s = useComposerStore.getState()
+  s.setNotice(threadId, '') // what the box said about the drop before this one goes
   if (!canDropFolder()) return s.setNotice(threadId, FOLDER_WORDS)
   if (folders > 1) return s.setNotice(threadId, FOLDER_DROP_WORDS.one)
   if (s.folders[threadId]?.phase === 'copying') return s.setNotice(threadId, FILES_FOLDER_WORDING.busy)

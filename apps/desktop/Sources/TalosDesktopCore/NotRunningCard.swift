@@ -68,7 +68,7 @@ public struct NotRunningCard: Equatable, Sendable {
 /// The owner's words for a background window that does not answer. No engineer words (the menu guard checks them).
 public enum TmuxUnansweredText {
   public static let unanswered = "Talos can't reach its background window, so your agent can't start or stop."
-  public static let resetFailed = "Talos couldn't reset its background window. Restarting your Mac clears it, then choose Start your agent."
+  public static let resetFailed = "Talos couldn't reset its background window. Restarting your Mac clears it, then choose Start Talos."
   public static let waitingToStart = "Starting. Talos is waiting for its background window to answer, for up to half a minute."
   public static let waitingToStop = "Stopping. Talos is waiting for its background window to answer, for up to half a minute."
   public static let resetting = "Resetting Talos's background window, then starting your agent."

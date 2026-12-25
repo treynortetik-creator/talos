@@ -2,33 +2,14 @@ import Foundation
 import Testing
 @testable import TalosDesktopCore
 
-/// R4: the Mac half of D48 (notification permission), D62 (Open Log) and D63 (the Keep awake setting).
-@Suite("R4 settings and Mac app, core")
-struct R4SettingsCoreTests {
-
-  // D63: the setting is off by default, survives a round trip, and an old desktop.json without it still loads.
-  @Test func keepAwakeIsOffByDefaultAndRoundTrips() throws {
-    #expect(DesktopConfig.defaults.keepAwakeOnAC == false)
-    var c = DesktopConfig.defaults
-    c.keepAwakeOnAC = true
-    let back = try DesktopConfig.decode(try c.encoded())
-    #expect(back.keepAwakeOnAC)
-    let text = String(decoding: try c.encoded(), as: UTF8.self)
-    #expect(text.contains("\"keep_awake_on_ac\" : true"))
-  }
-
-}
-
-// "Open the Talos window at launch" (2026-11-02): the owner launched Talos and saw no window.
 @Suite("Open the Talos window at launch")
 struct OpenWindowAtLaunchTests {
-  @Test func onByDefaultAndRoundTrips() throws {
-    #expect(DesktopConfig.defaults.openWindowAtLaunch)
+  @Test func theOwnersSettingsSurviveARoundTrip() throws {
     var c = DesktopConfig.defaults
-    c.openWindowAtLaunch = false
+    c.keepAwakeOnAC.toggle()
+    c.openWindowAtLaunch.toggle()
     let back = try DesktopConfig.decode(try c.encoded())
-    #expect(!back.openWindowAtLaunch)
-    #expect(String(decoding: try c.encoded(), as: UTF8.self).contains("\"open_window_at_launch\" : false"))
+    #expect(back.keepAwakeOnAC == c.keepAwakeOnAC && back.openWindowAtLaunch == c.openWindowAtLaunch)
   }
 
   @Test func aChoiceMadeBeforeSetupIsHeldAndApplied() {

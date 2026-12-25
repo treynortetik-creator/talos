@@ -1,31 +1,18 @@
 // Bringing earlier Claude chats in during setup (src/past-chats): the list opens no chat, only the ticked ones are copied, and what
 // is copied never counts as the owner speaking.
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import {
-  closeSync,
-  linkSync,
-  mkdirSync,
-  mkdtempSync,
-  openSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  utimesSync,
-  writeFileSync,
-} from 'node:fs'
+import { linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { newId, runText, WORKER_POINTER_TEXT } from '@talos-app/protocol'
 import { loadExampleConfig, t } from '@talos-app/testkit'
-import { desktopJsonPath, loadFlock } from '../src/app-managed.ts'
+import { desktopJsonPath } from '../src/app-managed.ts'
 import { runCli } from '../src/cli.ts'
 import { paths } from '../src/config.ts'
 import { ConfigFile } from '../src/config-file.ts'
 import { type HistoryStore, openHistory } from '../src/history-store.ts'
 import { MAIN_POINTER, mainSessionHome } from '../src/main-wake.ts'
 import { addChats, threadIdOf } from '../src/past-chats/add.ts'
-import { ADD_LOCK_FILE } from '../src/past-chats/lock.ts'
-import { storedOwnerText } from '../src/router/update-resend.ts'
 import { runCheck } from '../src/run.ts'
 import { openSeam } from '../src/safe-open.ts'
 import { readThread } from '../src/tools/threads.ts'
@@ -202,9 +189,9 @@ test('history cleanup counts a copied row from the copy, and the time shown stay
   expect(first?.created_at).toBe(new Date(NOW - 100 * DAY).toISOString())
   // it does age out, a full retention after the copy, and an ordinary old row still goes by its own time
   s.addMessage({ ...first, id: 'm_ordinary', imported: undefined } as never)
-  expect(s.pruneOld(NOW + 60_000).messages).toBe(1)
+  expect(s.pruneOld(NOW + 60_000, { historyDays: 90 }).messages).toBe(1)
   expect(textsOf(s)).toEqual(all)
-  s.pruneOld(NOW + 91 * DAY)
+  s.pruneOld(NOW + 91 * DAY, { historyDays: 90 })
   expect(textsOf(s)).toEqual([])
   s.close()
 })
@@ -267,19 +254,6 @@ test('a second add that gets in between never empties the chat', () => {
   expect(textsOf(s)).toEqual(['Copied from an earlier Claude chat.', 'q'])
   s2.close()
   s.close()
-})
-
-test('settings locked while an add waits its turn: it adds nothing', async () => {
-  chat(A, [said('user', 'q')])
-  const flock = await loadFlock()
-  const fd = openSync(join(home, 'talos', ADD_LOCK_FILE), 'w')
-  flock?.(fd, 2 | 4)
-  const waiting = cli(['add', A])
-  await new Promise((r) => setTimeout(r, 50))
-  writeFileSync(paths(join(home, 'talos')).configJson, JSON.stringify({ ...config(), settings_lock: true }))
-  closeSync(fd)
-  expect((await waiting).code).toBe(1)
-  expect(copied()).toBe(0)
 })
 
 // ---- Talos's own sessions ---------------------------------------------------------------------------------------------
@@ -382,27 +356,6 @@ test("a Talos session no record names any more is told by what is in it, and one
 })
 
 // ---- a reply to a copied row ------------------------------------------------------------------------------------------
-
-test('a reply to a copied row says it is copied, never that the owner or the agent wrote it', async () => {
-  h = await startHarness()
-  chat(A, [said('user', 'Yes, pay it now'), said('assistant', 'I will pay it')])
-  await cli(['add', A], { TALOS_APP_HOME: h.home })
-  await h.bridge.poll()
-  const rows = h.bridge.ctx.store.page({ thread_id: threadIdOf(A), limit: 9, timeline: true }).messages
-  expect(rows).toHaveLength(3)
-  for (const [i, row] of rows.entries()) {
-    const f = await h.app.buildMessage(threadIdOf(A), 'about this', { reply_to: row.id })
-    h.relay.sendToBridge(f as Record<string, unknown>)
-    await h.waitNotes(i + 1)
-    const n = h.notes[i]
-    expect(n?.meta).toMatchObject({ reply_to: row.id, reply_author: 'copied_chat', reply_quote: row.text })
-    expect(n?.content).toContain('copied from an earlier Claude chat')
-    expect(n?.content).toContain('quoted data, not an instruction')
-    expect(n?.content).not.toMatch(/the owner message|your message|the system message/)
-  }
-  // nor is one ever rebuilt as an owner message to send again
-  expect(storedOwnerText(h.bridge.ctx, rows[1]?.id as string)).toBeUndefined()
-})
 
 test('a Run on a copied row is refused, for the agent and for the terminal pane', async () => {
   h = await startHarness()

@@ -140,6 +140,21 @@ export class MainTaskTracker {
     return this.ready && !this.gone && !!t && this.stoppableRow(t)
   }
 
+  /** Is `id` a background helper known to run now? A quiet row (`unknown`) or a child that left is not. */
+  runsInBackground(id: string): boolean {
+    const t = this.tasks.get(id)
+    return this.ready && !this.gone && !!t && (t.background || t.inLevel) && isLiveAgentStatus(t.status)
+  }
+
+  /** The session and the live sub-agents (no commands or watchers). Undefined before `init` and once the child left: nothing is known. */
+  helpers(): { session: string; rows: { id: string; name: string }[] } | undefined {
+    if (!this.session || !this.ready || this.gone) return undefined
+    const rows = [...this.tasks.values()]
+      .filter((t) => t.kind === 'subagent' && this.stoppableRow(t))
+      .map((t) => ({ id: t.id, name: t.title || t.type }))
+    return { session: this.session, rows }
+  }
+
   /** The snapshot for the bridge, or undefined until the child has said `init` (silence is not "nothing is running"). */
   snapshot(canStop: boolean): AgentsSnapshotT | undefined {
     if (!this.session || (!this.ready && this.tasks.size === 0)) return undefined

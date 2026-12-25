@@ -7,7 +7,7 @@ import TalosTestSupport
 
 /// The automatic update and a forgotten draft: it waits on unsent text in Main's box, but once the text has been the same for 2 hours it
 /// goes, after saving the signed copy that Update now saves. Any other blocker still holds it. Same real rig as ForcedUpdateWaitTests.
-@Suite("Automatic update: a draft unchanged for 2 hours", .serialized)
+@Suite("Automatic update: a draft unchanged for 2 hours")
 struct StaleDraftUpdateTests {
   typealias Rig = AutoUpdaterTests.Rig
   typealias Box = AutoUpdaterTests.Box

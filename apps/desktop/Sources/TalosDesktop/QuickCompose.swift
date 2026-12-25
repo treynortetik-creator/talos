@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import Foundation
+import SwiftUI
 import TalosDesktopCore
 
 /// The floating compose panel (DESKTOP-SPEC 6.3): a multi-line field (Wispr Flow lands in it), a thread picker with the
@@ -130,8 +131,32 @@ final class QuickCompose: NSObject, NSWindowDelegate, NSTextViewDelegate {
 
   /// Why there is no box to write in, nil when there is one.
   private var gate: ComposeGate? {
-    ComposeGate.resolve(hasServer: hasServerForTest ?? web.hasRelay, signedIn: web.signedIn, page: web.pageState)
+    ComposeGate.resolve(setUpNeeded: setUpNeeded, hasServer: hasServerForTest ?? web.hasRelay, signedIn: web.signedIn, page: web.pageState)
   }
+
+  private var setUpNeeded: Bool {
+    setUpNeededForTest
+      ?? OnboardingMarker.isNeeded(
+        configured: FileManager.default.fileExists(atPath: SupervisorController.configPath),
+        pending: OnboardingMarker.isPending(home: NSHomeDirectory()))
+  }
+  /// Tests: whether setup is unfinished, whatever this Mac says.
+  var setUpNeededForTest: Bool?
+
+  /// Before setup the window is only as big as its one line and button, on Talos's cream; else the usual box.
+  private func fit(_ why: ComposeGate?) {
+    guard let p = panel, let stack = signInStack else { return }
+    let small = why == .notSetUp
+    p.backgroundColor = small ? NSColor(OB.cream) : .windowBackgroundColor
+    if small {
+      stack.layoutSubtreeIfNeeded()
+      let s = stack.fittingSize
+      p.setContentSize(NSSize(width: s.width + 32, height: s.height + 26))
+    } else if p.contentLayoutRect.size.height < Self.boxSize.height {
+      p.setContentSize(Self.boxSize)
+    }
+  }
+  private static let boxSize = NSSize(width: 520, height: 260)
 
   private func world() -> ComposeRefresh.World { ComposeRefresh.World(threads: web.threads, gate: gate, page: web.pageState) }
 
@@ -159,6 +184,7 @@ final class QuickCompose: NSObject, NSWindowDelegate, NSTextViewDelegate {
       signInMessage?.stringValue = why.line
       signInButton?.title = why.button
     }
+    fit(why)
     let hasDraft = !(text?.string ?? "").isEmpty
     // A kept draft wins: the pick stays on the thread the draft was written for. `requestedThread` only applies to an empty field.
     let last = (hasDraft ? draftThread : nil) ?? (hasDraft ? nil : requestedThread) ?? UserDefaults.standard.string(forKey: Self.lastThreadKey)
@@ -248,7 +274,7 @@ final class QuickCompose: NSObject, NSWindowDelegate, NSTextViewDelegate {
 
   private func build() {
     let p = Panel(
-      contentRect: NSRect(x: 0, y: 0, width: 520, height: 260), styleMask: [.titled, .closable, .utilityWindow],
+      contentRect: NSRect(origin: .zero, size: Self.boxSize), styleMask: [.titled, .closable, .utilityWindow],
       backing: .buffered, defer: false)
     p.title = MacWords.quickMessageName
     p.level = .floating
@@ -326,7 +352,11 @@ final class QuickCompose: NSObject, NSWindowDelegate, NSTextViewDelegate {
   /// The button does what its title says: with no server it opens the Join a server sheet, else the Talos window.
   @objc private func signInPressed() {
     panel?.orderOut(nil)
-    if gate == .noServer, let join = web.openLocalJoin { join() } else { web.show() }
+    switch gate {
+    case .notSetUp: web.openSetup?()
+    case .noServer where web.openLocalJoin != nil: web.openLocalJoin?()
+    default: web.show()
+    }
   }
 
   private func selectedThreadId() -> String? { popup?.selectedItem?.representedObject as? String }

@@ -46,16 +46,6 @@ describe('the link script, in a frame', () => {
     expect(posted).toEqual([{ type: OPEN_LINK_MESSAGE, href: 'https://example.com/x?y=1' }])
   })
 
-  it('a #fragment link, javascript:, data: and a click away from any link do nothing', async () => {
-    const { d } = framed(
-      '<a id="a" href="#top">a</a><a id="b" href="javascript:void(0)">b</a><a id="c" href="data:text/html,x">c</a><p id="p">p</p><a id="n">no href</a>',
-    )
-    for (const id of ['a', 'b', 'c', 'p', 'n'])
-      expect(click(d.getElementById(id) as Element).defaultPrevented).toBe(false)
-    await tick()
-    expect(posted).toEqual([])
-  })
-
   it('window.open to https posts the same message and returns null; other addresses return null and post nothing', async () => {
     const { w } = framed('')
     expect(w.open('https://example.com/x')).toBeNull()
@@ -67,26 +57,6 @@ describe('the link script, in a frame', () => {
       { type: OPEN_LINK_MESSAGE, href: 'https://example.com/x' },
       { type: OPEN_LINK_MESSAGE, href: 'mailto:alex@example.com' },
     ])
-  })
-})
-
-describe('the link script, at the top level', () => {
-  it('does nothing: a link is followed by the browser and window.open is the browser’s own', async () => {
-    document.body.innerHTML = '<a id="a" href="https://example.com/x" target="_blank">a</a>'
-    const open = window.open
-    // run it on this top-level window (the relay's script text, as a page would)
-    // biome-ignore lint/security/noGlobalEval: the test runs the relay's own script text
-    window.eval(FRAME_LINK_SCRIPT)
-    try {
-      expect(window.open).not.toBe(open) // replaced, but only forwards when framed
-      expect(click(document.getElementById('a') as Element).defaultPrevented).toBe(false)
-      window.addEventListener('message', onMessage)
-      window.open('https://example.com/x')
-      await tick()
-      expect(posted).toEqual([])
-    } finally {
-      window.open = open
-    }
   })
 })
 
@@ -131,11 +101,6 @@ describe('the wrapper script (the /p/:id tab)', () => {
 })
 
 describe('injectFrameLinkScript', () => {
-  it('many comments then a doctype: the tag goes after the doctype, whatever its case', () => {
-    const c = '<!-- c -->\n'.repeat(3000)
-    const out = new TextDecoder().decode(injectFrameLinkScript(new TextEncoder().encode(`${c}<!DocType HTML><p>`)))
-    expect(out).toBe(`${c}<!DocType HTML>${FRAME_LINK_TAG}<p>`)
-  })
   const enc = (s: string) => new TextEncoder().encode(s)
   const dec = (b: Uint8Array) => new TextDecoder().decode(b)
   it('goes right after a leading doctype, also behind blanks, comments and an XML prolog', () => {

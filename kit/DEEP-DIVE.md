@@ -287,7 +287,7 @@ chat, meeting summaries) is narrative prose, where they catch nothing: "the clie
 a fall last night" sails straight through. A scrubber here would manufacture confidence the kit
 cannot back, and that is worse than none, especially in a regulated workplace.
 
-**The actual controls are the guardrails in `CLAUDE.md` section 8 and the `grunt` card's absolute
+**The actual controls are what the owner wrote in `CLAUDE.md` about data that must not be saved, and the `grunt` card's absolute
 rail** (it may never emit regulated data, and no task prompt can lift that). If you ever wire a
 scrubber in, call it a formatted-identifier scrubber, never a compliance gate.
 

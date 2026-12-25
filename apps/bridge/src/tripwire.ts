@@ -215,8 +215,8 @@ const entryOf = (cur: ReturnType<typeof securityState>, hist: string[]): Entry =
 
 const WHAT_TO_DO = `If that wasn't you, revoke it in Settings › ${SETTINGS_PLACES.devices[0]}.`
 
-/** One notice per device added, removed, revoked or given a new key. Label and id only, never a key. */
-function deviceNotices(was: Entry, now: Entry): string[] {
+/** One notice per device added, removed, revoked or given a new key. Label and id only, never a key. `said`: an add already told. */
+function deviceNotices(was: Entry, now: Entry, said: (field: string) => boolean): string[] {
   const out: string[] = []
   const ids = [...new Set([...Object.keys(was.fields), ...Object.keys(now.fields)])].sort()
   for (const k of ids) {
@@ -226,8 +226,9 @@ function deviceNotices(was: Entry, now: Entry): string[] {
     const id = k.replace(/^devices:/, '')
     const nm = now.meta?.[id] ?? was.meta?.[id]
     const who = `'${nm?.n ?? '(unknown)'}' (${id})`
-    if (was.fields[k] === undefined) out.push(`A device was added: ${who}. ${WHAT_TO_DO}`)
-    else if (now.fields[k] === undefined) out.push(`A device was removed: ${who}. ${WHAT_TO_DO}`)
+    if (was.fields[k] === undefined) {
+      if (!said(k)) out.push(`A device was added: ${who}. ${WHAT_TO_DO}`)
+    } else if (now.fields[k] === undefined) out.push(`A device was removed: ${who}. ${WHAT_TO_DO}`)
     else if (!was.meta?.[id]?.r && now.meta?.[id]?.r) out.push(`A device was revoked: ${who}.`)
     else out.push(`A device's key was changed: ${who}. ${WHAT_TO_DO}`)
   }
@@ -266,6 +267,16 @@ export class Tripwire {
   private mem: Baseline | undefined
   /** How many checks in a row have found a marker. A real write lasts milliseconds, so a marker that stays is not one. */
   private markerRuns = 0
+  /**
+   * Devices this very process pinned after the owner's yes and has told him of (enrollment.ts), by field name, with the hash of the
+   * pinned entry. In memory only: a file or the database could be written by the script this tripwire is there to catch.
+   */
+  private readonly announced = new Map<string, string>()
+
+  /** The line about this new device is stored: the next check need not say it was added, if the entry is still exactly this one. */
+  deviceAnnounced(id: string, jwk: unknown): void {
+    this.announced.set(`devices:${id}`, fieldHash({ key: jwk ?? null, revoked: null }))
+  }
 
   constructor(
     private readonly d: {
@@ -313,7 +324,9 @@ export class Tripwire {
         if (onDisk && onDisk.h === cur.h && onDisk.hist.includes(was.h)) {
           next[which] = onDisk
           // the app wrote this itself, but a script on this Mac can call the same store: every device change is told
-          if (which === 'devices') alerts.push(...deviceNotices(was, onDisk))
+          // compared with the hash of the file itself, never with what the baseline on disk claims
+          const said = (k: string) => this.announced.has(k) && this.announced.get(k) === cur.fields[k]
+          if (which === 'devices') alerts.push(...deviceNotices(was, onDisk, said))
         } else if (which === 'config' && beforeGrantFields(was, cur)) {
           next[which] = entryOf(cur, [...was.hist, was.h].slice(-HISTORY))
           rewrite = true
@@ -333,6 +346,7 @@ export class Tripwire {
       }
     }
     this.mem = next
+    this.announced.clear() // this check saw every pin told of before it: nothing is left out later
     if (rewrite) writeJsonAtomic(baselineFile(home), { ...next, ...keepGranted(home) }, 0o600)
     for (const text of alerts) await this.d.alert(text)
   }

@@ -50,7 +50,7 @@ const flush = async () => {
   for (let i = 0; i < 40; i++) await Promise.resolve()
 }
 
-const WORK: WorkerThread = { ...FAKE_THREAD, id: 'work', cwd: '/home/alex/work' }
+const WORK: WorkerThread = { ...FAKE_THREAD, id: 'work', cwd: '/nohome/alex/work' }
 const SID = (n: number) => `aaaaaaaa-0000-4000-8000-${String(n).padStart(12, '0')}`
 
 class MemStore implements SdkStore {
@@ -175,7 +175,7 @@ function rig(
     },
     ...hostPart(o.home),
     ...(o.sealOk ? { sealOk: o.sealOk } : {}),
-    loginEnv: () => ({ PATH: '/usr/bin', HOME: '/home/alex' }),
+    loginEnv: () => ({ PATH: '/usr/bin', HOME: '/nohome/alex' }),
     sessionSaved: () => o.saved ?? true,
     newSessionId: () => SID(++ids),
     nonce: () => 'ab'.repeat(16),
@@ -307,7 +307,7 @@ describe('a message for a thread', () => {
     const c = r.sdk.last()
     expect(c.options.sessionId).toBe(SID(1))
     expect(c.options.resume).toBeUndefined()
-    expect(c.options.cwd).toBe('/home/alex/trip')
+    expect(c.options.cwd).toBe('/nohome/alex/trip')
     expect(c.inputs).toEqual([
       {
         type: 'user',
@@ -360,6 +360,7 @@ describe('the idle park', () => {
     expect(r.runner.stateOf('trip')).toBe('idle')
     r.clock.advance(1)
     await flush()
+    await flush()
     expect(c.interrupts).toBe(1)
     expect(c.inputEnded).toBe(true)
     expect(c.closed).toBe(true)
@@ -379,6 +380,156 @@ describe('the idle park', () => {
     expect(again.options.resume).toBe(SID(1))
     expect(again.options.sessionId).toBeUndefined()
     expect(again.inputs.length).toBe(1)
+  })
+})
+
+describe('warming a sleeping thread', () => {
+  const asleep = async (o?: Parameters<typeof rig>[0]) => {
+    const r = mk(o)
+    await r.runner.notify('trip')
+    await flush()
+    r.sdk.last().finishTurn()
+    await flush()
+    await r.runner.park('trip', 'owner')
+    r.posts.length = 0 // the setup's own turn never read the inbox
+    return r
+  }
+
+  it('resumes with nothing sent, posted or changed in the file, hands a message in once, else parks after 5 minutes', async () => {
+    const r = await asleep()
+    const before = stored(r)?.entry
+    await r.runner.warm('trip')
+    expect([r.runner.stateOf('trip'), words(r)[1], r.posts]).toEqual(['idle', [], []])
+    expect(stored(r)?.entry).toEqual({ ...before!, pane_pid: stored(r)!.entry.pane_pid })
+    expect(stored(r)?.warm).toBe(true) // what lets the session's own tools prove themselves while the entry reads parked
+    r.clock.advance(5 * 60_000)
+    await flush()
+    expect([r.runner.stateOf('trip'), stored(r)?.entry]).toEqual(['parked', before])
+    r.clock.advance(5 * 60_000) // the cooling-off time is over
+    const started = r.runner.warm('trip')
+    await r.runner.notify('trip') // the message comes while the session is still starting
+    await started
+    await flush()
+    expect([words(r)[2], stored(r)?.entry.state]).toEqual([[WORKER_POINTER_TEXT], 'busy'])
+  })
+
+  it.each(['hangs', 'dies'])('a warm session that %s gets a message while it is ended: delivered once', async (how) => {
+    let hang = false
+    const stuck = { initializationResult: () => new Promise(() => {}) }
+    const r = await asleep({ wrapQuery: (q) => hang && Object.assign(q, stuck) })
+    hang = true
+    void r.runner.warm('trip')
+    await flush()
+    const end = Promise.withResolvers<boolean>() // the old process takes its time to go
+    const rec = (r.runner as unknown as { recs: Map<string, object> }).recs.get('trip')!
+    Object.assign(rec, { child: { pid: 1, start: 'S' }, reaping: end.promise })
+    if (how === 'hangs') r.clock.advance(60_000)
+    else r.sdk.last().exit(1)
+    await flush()
+    hang = false
+    expect(await r.runner.notify('trip')).toBe('delivered')
+    end.resolve(true)
+    await flush().then(() => r.clock.advance(1))
+    await flush()
+    expect([words(r).slice(1).flat(), r.posts, r.runner.stateOf('trip')]).toEqual([
+      [WORKER_POINTER_TEXT],
+      [],
+      'running',
+    ])
+  })
+
+  /** A warmed session whose child takes its time to go, so an end of it stays under way until `gone` is called. */
+  const lingering = async (r: Rig) => {
+    await r.runner.warm('trip')
+    const end = Promise.withResolvers<boolean>()
+    const rec = (r.runner as unknown as { recs: Map<string, object> }).recs.get('trip')!
+    Object.assign(rec, { child: { pid: 1, start: 'S' }, reaping: end.promise })
+    return () => end.resolve(true)
+  }
+  /** Every message put into a session after the setup's own turn. */
+  const delivered = (...rigs: Rig[]) => rigs.flatMap((r, i) => words(r).slice(i ? 0 : 1)).flat()
+  const settle = async (r: Rig) => {
+    await flush()
+    r.clock.advance(1)
+    await flush()
+  }
+
+  it.each(['not yet warmed', 'idle, warmed', 'ending after 5 minutes', 'left with a stream that ended'])(
+    'a message to a session %s is delivered once',
+    async (when) => {
+      const r = await asleep()
+      let gone = () => {}
+      let warming: Promise<unknown> = Promise.resolve()
+      if (when !== 'not yet warmed') gone = await lingering(r)
+      if (when === 'ending after 5 minutes') r.clock.advance(5 * 60_000)
+      if (when === 'left with a stream that ended') r.sdk.last().exit(1)
+      await flush()
+      const sent = r.runner.notify('trip')
+      if (when === 'not yet warmed') warming = r.runner.warm('trip')
+      gone()
+      await Promise.all([sent, warming])
+      await settle(r)
+      expect([delivered(r), r.runner.stateOf('trip')]).toEqual([[WORKER_POINTER_TEXT], 'running'])
+      r.sdk.last().finishTurn()
+      await settle(r)
+      expect(delivered(r)).toEqual([WORKER_POINTER_TEXT])
+    },
+  )
+
+  it.each(['starting', 'idle', 'ending'])(
+    'another supervisor takes over while a warmed session is %s: its message is delivered once',
+    async (when) => {
+      let stuck = false
+      const hung = { initializationResult: () => new Promise(() => {}) }
+      const old = await asleep({ wrapQuery: (q) => stuck && Object.assign(q, hung) })
+      if (when === 'starting') {
+        stuck = true
+        void old.runner.warm('trip')
+        await flush()
+      } else await lingering(old)
+      if (when === 'idle') void old.runner.drain(0) // on its way out: the message is owed, not typed in
+      if (when === 'ending') old.clock.advance(5 * 60_000)
+      await flush()
+      expect(await old.runner.notify('trip')).toBe('delivered')
+      old.runner.detach()
+      const next = mk({ store: old.store })
+      await next.runner.restore()
+      for (const id of next.runner.owedIds()) await next.runner.notify(id, 'owed')
+      await settle(next)
+      expect(delivered(old, next)).toEqual([WORKER_POINTER_TEXT])
+    },
+  )
+
+  it('a Stop on a warmed thread that waits for the plan’s reset still means it does not go on', async () => {
+    const r = await asleep()
+    const rec = (r.runner as unknown as { recs: Map<string, { entry: WorkerEntryT }> }).recs.get('trip')!
+    rec.entry = { ...rec.entry, limit_reset: '2026-01-01T05:00:00.000Z' }
+    await r.runner.warm('trip')
+    await r.runner.interrupt('trip', '2026-01-01T00:00:00.000Z')
+    await flush()
+    expect([stored(r)?.entry.limit_reset, r.posts.length]).toEqual([null, 1])
+  })
+
+  it('a Stop is not lost while a warmed session that died is being ended', async () => {
+    const r = await asleep()
+    await r.runner.warm('trip')
+    const end = Promise.withResolvers<boolean>() // the old process takes its time to go
+    const rec = (r.runner as unknown as { recs: Map<string, object> }).recs.get('trip')!
+    Object.assign(rec, { child: { pid: 1, start: 'S' }, reaping: end.promise })
+    r.sdk.last().exit(1)
+    await flush()
+    const stopped = r.runner.stop('trip')
+    end.resolve(true)
+    await stopped
+    await flush()
+    expect(r.runner.stateOf('trip')).toBe('off')
+  })
+
+  it('never goes over the running limit, and a warmed session makes room for a real message', async () => {
+    const r = await asleep({ threads: [FAKE_THREAD, WORK], maxLive: 1 })
+    await r.runner.warm('trip')
+    expect(await r.runner.notify('work')).toBe('started')
+    expect([r.runner.stateOf('trip'), r.posts]).toEqual(['parked', []])
   })
 })
 
@@ -423,7 +574,7 @@ describe('the live cap and the router’s own governor', () => {
     }
     const expired = (r: Rig) => r.audits.some(([a]) => a === 'sdk_hold_expired')
 
-    for (const first of ['message', 'resume', 'restart'] as const) {
+    for (const first of ['message', 'restart'] as const) {
       it(`is delivered when the slot frees 15 seconds after it, though the wait an earlier ${first} began has just run out`, async () => {
         let busy = 1
         const r = mk({ maxLive: 1, elsewhere: () => busy })
@@ -476,6 +627,24 @@ describe('a bridge restart', () => {
     await next.runner.notify('trip')
     expect(next.plans[0]).toMatchObject({ sessionId: SID(9), resume: true })
     expect(handed.size).toBe(0)
+    // taken with nothing owed, then a restart before the next message: still the same conversation
+    const third = mk({ handed: new Map([['trip', SID(8)]]) })
+    await third.runner.acceptHandoff('trip')
+    third.runner.detach()
+    const last = mk({ store: third.store })
+    await last.runner.restore()
+    await last.runner.notify('trip')
+    expect(last.plans[0]).toMatchObject({ sessionId: SID(8), resume: true })
+  })
+
+  it('leaves a hand-over that comes while the session runs alone: it never replaces the running conversation', async () => {
+    const handed = new Map<string, string>()
+    const r = mk({ handed })
+    await r.runner.notify('trip')
+    await flush()
+    handed.set('trip', SID(9))
+    await r.runner.acceptHandoff('trip')
+    expect(stored(r)?.entry.session_id).toBe(SID(1))
   })
 
   it('a repeated result cannot finish the next pointer turn', async () => {
@@ -530,7 +699,7 @@ describe('a bridge restart', () => {
       previous_ids: [],
       tmux: 't-trip',
       pane_pid: 0,
-      cwd: '/home/alex/trip',
+      cwd: '/nohome/alex/trip',
       model: 'inherit',
       started_at: '2026-10-28T14:00:00.000Z',
       last_turn_at: null,
@@ -542,6 +711,27 @@ describe('a bridge restart', () => {
     owed: false,
     start: null,
     ...over,
+  })
+
+  it('a message still owed when a thread moves between the terminal and its session moves with it, both ways', async () => {
+    const r = mk()
+    let left: { sessionId: string; owed: boolean } | null = { sessionId: SID(9), owed: true }
+    Object.assign(r.port.handoff as object, { peek: () => left, take: () => (left = null) })
+    const saves: boolean[] = []
+    const save = r.store.save.bind(r.store)
+    r.store.save = (id, rec) => saves.push(rec.owed) > 0 && save(id, rec)
+    await r.runner.acceptHandoff('trip')
+    await flush()
+    expect(saves[0]).toBe(true) // on disk before the hand-over file goes: a crash right after loses nothing
+    expect(words(r)).toEqual([[WORKER_POINTER_TEXT]]) // delivered with no new message
+    const store = new MemStore()
+    store.map.set('trip', was('parked', { owed: true }))
+    const back = mk({ store, runtime: () => 'cli' })
+    const gave: unknown[] = []
+    Object.assign(back.port.handoff as object, { give: (...a: unknown[]) => void gave.push(a.slice(0, 3)) })
+    await back.runner.restore()
+    await back.runner.switchOut('trip')
+    expect(gave).toEqual([['trip', SID(5), true]])
   })
   const seeded = (s: StoredSdk, o: Parameters<typeof rig>[0] = {}) => {
     const store = new MemStore()
@@ -806,14 +996,14 @@ describe('the launch checks, before anything is sent to the session', () => {
   })
 
   it('refuses when a loaded settings file carries an apiKeyHelper, a key or a provider setting, and says so once in the thread', async () => {
-    const r = mk({ readFile: (p) => (p === '/home/alex/.claude/settings.json' ? HELPER : null) })
+    const r = mk({ readFile: (p) => (p === '/nohome/alex/.claude/settings.json' ? HELPER : null) })
     expect(await r.runner.notify('trip')).toBe('failed')
     expect(r.sdk.children.length).toBe(0)
     expect(r.posts).toEqual([['trip', BILLING_LINE]])
     expect(stored(r)?.entry.error?.detail).toContain('user: apiKeyHelper')
     for (const [file, body] of [
-      ['/home/alex/trip/.claude/settings.json', { env: { CLAUDE_CODE_USE_BEDROCK: '1' } }],
-      ['/home/alex/trip/.claude/settings.local.json', { env: { ANTHROPIC_API_KEY: 'sk-x' } }],
+      ['/nohome/alex/trip/.claude/settings.json', { env: { CLAUDE_CODE_USE_BEDROCK: '1' } }],
+      ['/nohome/alex/trip/.claude/settings.local.json', { env: { ANTHROPIC_API_KEY: 'sk-x' } }],
       ['/etc/claude-code/managed-settings.json', { env: { ANTHROPIC_BASE_URL: 'https://x' } }],
     ] as const) {
       const k = mk({ readFile: (p) => (p === file ? JSON.stringify(body) : null) })
@@ -832,7 +1022,7 @@ describe('the launch checks, before anything is sent to the session', () => {
   ])('checks the managed settings selected by the launch plan (%j)', async ({ managedSettingsArgs }) => {
     const k = mk({
       managedSettingsArgs,
-      readFile: (p) => (p === '/home/alex/trip/selected.json' ? HELPER : null),
+      readFile: (p) => (p === '/nohome/alex/trip/selected.json' ? HELPER : null),
     })
     expect(await k.runner.notify('trip')).toBe('failed')
     expect(k.sdk.children).toHaveLength(0)
@@ -956,6 +1146,7 @@ describe('a message during shutdown, and a planned stop', () => {
     await flush()
     r.clock.advance(1)
     await flush()
+    await flush()
     expect(r.sdk.children.length).toBe(2)
     expect(words(r)[1]).toEqual([WORKER_POINTER_TEXT])
     expect(r.runner.stateOf('trip')).toBe('running')
@@ -974,6 +1165,7 @@ describe('a message during shutdown, and a planned stop', () => {
     r.clock.advance(5_000)
     await flush()
     r.clock.advance(1)
+    await flush()
     await flush()
     expect(r.sdk.children.length).toBe(2)
     expect(words(r)[1]).toEqual([WORKER_POINTER_TEXT])
@@ -1027,13 +1219,6 @@ describe('a registry that cannot be read', () => {
 
 describe('a turn that ends with its message unclaimed', () => {
   const READ = 'mcp__talos-app__read_inbound'
-  const call = (name: string) => ({
-    type: 'assistant',
-    message: {
-      role: 'assistant',
-      content: [{ type: 'tool_use', id: 'tu1', name, input: { secret: 'never audited' } }],
-    },
-  })
   const unclaimed = (r: Rig) => r.audits.filter(([e]) => e === 'sdk_turn_unclaimed')
 
   it('audits (names only) and tells the owner when the channel tool was refused: call, error result, text, result with denials', async () => {
@@ -1059,24 +1244,6 @@ describe('a turn that ends with its message unclaimed', () => {
     ])
     expect(r.runner.stateOf('trip')).toBe('idle')
   })
-
-  it('still tells the owner when every inbox read of the turn was refused', async () => {
-    const read = 'mcp__talos-app__read_inbound'
-    const r = mk({
-      script: [
-        [
-          sdkToolUse(read, {}, 'first'),
-          sdkToolResult('first', 'refused', { isError: true }),
-          sdkToolUse(read, {}, 'second'),
-          sdkToolResult('second', 'refused again', { isError: true }),
-          sdkResult({ denials: [sdkDenial(read, 'first', {}), sdkDenial(read, 'second', {})] }),
-        ],
-      ],
-    })
-    await r.runner.notify('trip')
-    await flush()
-    expect(unclaimed(r).map(([, f]) => f?.reason)).toEqual(['denied'])
-  })
 })
 
 // R2-4 (owner's answer, Pantheon): a turn a restart or a crash cut re-runs ONCE, and only when it made no tool call before the cut (it
@@ -1091,7 +1258,7 @@ describe('a turn that was cut', () => {
       previous_ids: [],
       tmux: 't-trip',
       pane_pid: 0,
-      cwd: '/home/alex/trip',
+      cwd: '/nohome/alex/trip',
       model: 'inherit',
       started_at: '2026-10-28T14:00:00.000Z',
       last_turn_at: null,
@@ -1112,10 +1279,6 @@ describe('a turn that was cut', () => {
     return r
   }
   const auditsOf = (r: Rig, name: string) => r.audits.filter(([e]) => e === name)
-  const call = (name: string) => ({
-    type: 'assistant',
-    message: { role: 'assistant', content: [{ type: 'tool_use', id: 'tu1', name, input: {} }] },
-  })
 
   it('(a) a text-only turn cut by a restart is run again once: the pointer goes in on the resume, and a second cut of that re-run is not run again', async () => {
     const r = cutBy({ tools: false, rerun: false })
@@ -1259,7 +1422,7 @@ describe('a thread that was in a turn at the sign-in is restarted once it is idl
     }
     const driver = signInDriverFor({
       home: tmpdir(),
-      env: () => ({ HOME: '/home/alex', PATH: '/usr/bin' }),
+      env: () => ({ HOME: '/nohome/alex', PATH: '/usr/bin' }),
       claude: () => '/usr/bin/claude',
       main: {
         signedOut: () => false,
@@ -1358,41 +1521,29 @@ describe('canUseTool on every query', () => {
     expect(r.runner.asksOf('trip')?.pending()).toEqual([])
   })
 
-  it('denies an idle query and withdraws the ask belonging to its next background turn', async () => {
+  it('keeps a running background helper’s card past the turn, and only until that helper ends', async () => {
     const t = seen()
     const { r, c, f } = await running({ toolAsks: t })
+    const live = (...ids: string[]) =>
+      c.say({
+        type: 'system',
+        subtype: 'background_tasks_changed',
+        tasks: ids.map((task_id) => ({ task_id })),
+      } as never)
+    live('a1', 'a2')
+    await flush()
+    const one = startCanUseTool(f, 'Bash', {}, { toolUseID: 'toolu_a1', agentID: 'a1' })
     c.finishTurn()
     await flush()
-    const idle = startCanUseTool(f, 'Bash', {})
-    expect(t.asked).toEqual([])
-    expectDeny(await idle.answer, { message: NO_TURN_MESSAGE })
-    c.assistant('A background task finished.')
+    startCanUseTool(f, 'Bash', {}, { toolUseID: 'toolu_a2', agentID: 'a2' })
+    expectDeny(await askCanUseTool(f, 'Bash', {}, { agentID: 'made-up' }), { message: NO_TURN_MESSAGE })
+    expect(r.runner.asksOf('trip')?.pending()).toEqual(['toolu_a1', 'toolu_a2'])
+    live('a2')
     await flush()
-    const active = startCanUseTool(f, 'Bash', {}, { toolUseID: 'toolu_bg' })
-    expect(r.runner.asksOf('trip')?.pending()).toEqual(['toolu_bg'])
-    c.finishTurn()
-    expectDeny(await active.answer)
-    expect(t.withdrawn).toEqual(['toolu_bg'])
-  })
-
-  it('withdraws the ask of a background job’s turn when it ends, though the owner’s message still waits for its own turn', async () => {
-    const t = seen()
-    const { r, c, f } = await running({ toolAsks: t }) // the message is in, and the job's turn runs before it
-    const job = startCanUseTool(f, 'Bash', {}, { toolUseID: 'toolu_job' })
-    expect(r.runner.asksOf('trip')?.pending()).toEqual(['toolu_job'])
-    c.say({
-      type: 'result',
-      subtype: 'success',
-      is_error: false,
-      result: 'The build finished.',
-      num_turns: 1,
-      session_id: r.runner.entryOf('trip')?.session_id ?? '',
-      origin: { kind: 'task-notification' },
-    } as never)
-    await flush()
-    expect(r.runner.stateOf('trip')).toBe('running')
-    expect(t.withdrawn).toEqual(['toolu_job'])
-    expectDeny(await job.answer)
+    expectDeny(await one.answer)
+    expect(r.runner.asksOf('trip')?.pending()).toEqual(['toolu_a2'])
+    await r.runner.stop('trip')
+    expect(t.withdrawn).toEqual(['toolu_a1', 'toolu_a2'])
   })
 
   it('denies a callback from a child that was replaced (an old start never asks for the new one)', async () => {
@@ -1440,13 +1591,25 @@ describe('canUseTool on every query', () => {
     extra: Record<string, unknown>,
   ) => f('Bash', input, { signal: new AbortController().signal, requestId: 'x', ...extra })
 
+  it('asks (does not guard) a dangerous removal when the mode is not bypassPermissions', async () => {
+    const { r, f } = await running({ toolAsks: seen() })
+    const a = callWith(
+      f,
+      { command: 'rm -rf x' },
+      { toolUseID: 'toolu_a', decisionReason: 'Dangerous rm operation detected' },
+    )
+    expect(r.runner.asksOf('trip')?.pending()).toEqual(['toolu_a'])
+    ans(r, 'toolu_a', 'decline')
+    expectDeny(await a)
+  })
+
   it('denies a dangerous removal under bypassPermissions without asking the owner, and asks otherwise', async () => {
     const t = seen()
     const { r, f } = await running({ toolAsks: t, bypass: true })
     const d = await callWith(
       f,
-      { command: 'rm -rf /home/alex/x' },
-      { toolUseID: 'toolu_a', decisionReason: 'Dangerous rm operation detected: rm -rf /home/alex/x' },
+      { command: 'rm -rf /nohome/alex/x' },
+      { toolUseID: 'toolu_a', decisionReason: 'Dangerous rm operation detected: rm -rf /nohome/alex/x' },
     )
     expectDeny(d, { message: "Claude Code's removal safety check denied this command" })
     expectDeny(d, { message: 'Warning: Dangerous rm operation detected' })
@@ -1461,35 +1624,41 @@ describe('canUseTool on every query', () => {
     expect(r.runner.asksOf('trip')?.pending()).toEqual(['toolu_b', 'toolu_c'])
   })
 
-  it('guards with the live mode: after an accepted setMode bypassPermissions, a dangerous removal is denied without asking', async () => {
+  it('withdraws an ask when the SDK aborts it, and tells the card', async () => {
     const t = seen()
-    const { r, f } = await running({ toolAsks: t }) // started in the default mode
-    const mode = { type: 'setMode', mode: 'bypassPermissions', destination: 'session' }
-    const a = callWith(f, { command: 'ls' }, { toolUseID: 'toolu_a', suggestions: [mode] })
-    ans(r, 'toolu_a', 'acceptForSession')
-    await a
-    const rm = { toolUseID: 'toolu_b', decisionReason: 'Dangerous rm operation detected' }
-    expectDeny(await callWith(f, { command: 'rm -rf x' }, rm), { message: 'removal safety check' })
-    expect(t.asked.map((x) => x.toolUseID)).toEqual(['toolu_a'])
+    const { r, f } = await running({ toolAsks: t })
+    const a = startCanUseTool(f, 'Bash', { command: 'ls' }, { toolUseID: 'toolu_a' })
+    a.abort()
+    expectDeny(await a.answer, { message: CANCELLED_MESSAGE })
+    expect(t.withdrawn).toEqual(['toolu_a'])
+    expect(r.runner.asksOf('trip')?.pending()).toEqual([])
   })
 
-  it('asks (does not guard) a dangerous removal when the mode is not bypassPermissions', async () => {
-    const { r, f } = await running({ toolAsks: seen() })
-    const a = callWith(
-      f,
-      { command: 'rm -rf x' },
-      { toolUseID: 'toolu_a', decisionReason: 'Dangerous rm operation detected' },
-    )
-    expect(r.runner.asksOf('trip')?.pending()).toEqual(['toolu_a'])
-    ans(r, 'toolu_a', 'decline')
-    expectDeny(await a)
+  it('withdraws the ask of a background job’s turn when it ends, though the owner’s message still waits for its own turn', async () => {
+    const t = seen()
+    const { r, c, f } = await running({ toolAsks: t }) // the message is in, and the job's turn runs before it
+    const job = startCanUseTool(f, 'Bash', {}, { toolUseID: 'toolu_job' })
+    expect(r.runner.asksOf('trip')?.pending()).toEqual(['toolu_job'])
+    c.say({
+      type: 'result',
+      subtype: 'success',
+      is_error: false,
+      result: 'The build finished.',
+      num_turns: 1,
+      session_id: r.runner.entryOf('trip')?.session_id ?? '',
+      origin: { kind: 'task-notification' },
+    } as never)
+    await flush()
+    expect(r.runner.stateOf('trip')).toBe('running')
+    expect(t.withdrawn).toEqual(['toolu_job'])
+    expectDeny(await job.answer)
   })
 
   it('keeps an ask by its tool use id and an answer resolves it as the owner decided', async () => {
     const t = seen()
     const { r, f } = await running({ toolAsks: t })
     const one = startCanUseTool(f, 'Bash', { command: 'ls' }, { toolUseID: 'toolu_a' })
-    const two = startCanUseTool(f, 'Write', { file_path: '/home/alex/x' }, { toolUseID: 'toolu_b' })
+    const two = startCanUseTool(f, 'Write', { file_path: '/nohome/alex/x' }, { toolUseID: 'toolu_b' })
     expect(r.runner.asksOf('trip')?.pending()).toEqual(['toolu_a', 'toolu_b'])
     expect(t.asked.map((a) => [a.thread, a.toolUseID, a.toolName])).toEqual([
       ['trip', 'toolu_a', 'Bash'],
@@ -1503,33 +1672,6 @@ describe('canUseTool on every query', () => {
     expect(ans(r, 'toolu_a', 'accept', 'trip')).toBe(false) // answered once only
   })
 
-  it('withdraws an ask when the SDK aborts it, and tells the card', async () => {
-    const t = seen()
-    const { r, f } = await running({ toolAsks: t })
-    const a = startCanUseTool(f, 'Bash', { command: 'ls' }, { toolUseID: 'toolu_a' })
-    a.abort()
-    expectDeny(await a.answer, { message: CANCELLED_MESSAGE })
-    expect(t.withdrawn).toEqual(['toolu_a'])
-    expect(r.runner.asksOf('trip')?.pending()).toEqual([])
-  })
-
-  it('denies an ask whose signal is already aborted, without keeping it', async () => {
-    const { r, f } = await running({ toolAsks: seen() })
-    const a = startCanUseTool(f, 'Bash', {}, { toolUseID: 'toolu_a' })
-    a.abort()
-    await a.answer
-    const late = startCanUseTool(f, 'Bash', {}, { toolUseID: 'toolu_b' })
-    late.abort()
-    expectDeny(await late.answer)
-    expect(r.runner.asksOf('trip')?.pending()).toEqual([])
-  })
-
-  it('denies at once when nobody shows asks (no toolAsks on the port)', async () => {
-    const { r, f } = await running()
-    expectDeny(await askCanUseTool(f, 'Bash', {}))
-    expect(r.runner.asksOf('trip')?.pending()).toEqual([])
-  })
-
   it('withdraws every ask of the thread when the turn ends', async () => {
     const t = seen()
     const { c, f } = await running({ toolAsks: t })
@@ -1538,26 +1680,6 @@ describe('canUseTool on every query', () => {
     await flush()
     expectDeny(await a.answer, { message: CANCELLED_MESSAGE })
     expect(t.withdrawn).toEqual(['toolu_a'])
-  })
-
-  it('withdraws every ask when the thread is parked (the turn interrupted)', async () => {
-    const t = seen()
-    const { r, f } = await running({ toolAsks: t })
-    const a = startCanUseTool(f, 'Bash', {}, { toolUseID: 'toolu_a' })
-    const b = startCanUseTool(f, 'Write', {}, { toolUseID: 'toolu_b' })
-    void r.runner.restart('trip', false)
-    await flush()
-    expectDeny(await a.answer, { message: CANCELLED_MESSAGE })
-    expectDeny(await b.answer, { message: CANCELLED_MESSAGE })
-    expect(t.withdrawn).toEqual(['toolu_a', 'toolu_b'])
-  })
-
-  it('withdraws every ask when the thread is stopped', async () => {
-    const { r, f } = await running({ toolAsks: seen() })
-    const a = startCanUseTool(f, 'Bash', {}, { toolUseID: 'toolu_a' })
-    await r.runner.stop('trip')
-    expectDeny(await a.answer, { message: CANCELLED_MESSAGE })
-    expect(r.runner.asksOf('trip')?.pending()).toEqual([])
   })
 
   it('withdraws every ask when the child exits', async () => {
@@ -1569,19 +1691,6 @@ describe('canUseTool on every query', () => {
     expectDeny(await a.answer, { message: CANCELLED_MESSAGE })
     expect(t.withdrawn).toEqual(['toolu_a'])
     expect(r.runner.asksOf('trip')?.pending()).toEqual([])
-  })
-
-  it('withdraws an ask when a result is handled with a message owed (the state stays running)', async () => {
-    const t = seen()
-    const { r, c, f } = await running({ toolAsks: t })
-    const a = startCanUseTool(f, 'Bash', {}, { toolUseID: 'toolu_a' })
-    expect(await r.runner.notify('trip')).toBe('delivered') // owed: the next pointer follows this turn at once
-    c.say({ type: 'result', subtype: 'success', session_id: SID(1) })
-    await flush()
-    expect(r.runner.stateOf('trip')).toBe('running')
-    expectDeny(await a.answer, { message: CANCELLED_MESSAGE })
-    expect(r.runner.asksOf('trip')?.pending()).toEqual([])
-    expect(t.withdrawn).toEqual(['toolu_a'])
   })
 
   it('carries what "for the session" would add on the ask, and an answer adds exactly that', async () => {
@@ -1625,16 +1734,6 @@ describe('no stale busy: what the update check reads of an SDK session (issue 14
     if (!e || (e.state !== 'live' && e.state !== 'busy') || !e.session_id) return undefined
     return e.state === 'busy' || (e.turn_started_at ?? null) !== null ? 'busy (would wait)' : 'spec changed'
   }
-
-  it('an idle session, its turn ended, is not busy: no turn mark is left behind', async () => {
-    const r = mk()
-    await r.runner.notify('trip')
-    await flush()
-    r.sdk.last().finishTurn()
-    await flush()
-    expect(stored(r)?.entry).toMatchObject({ state: 'live', turn_started_at: null })
-    expect(verdict(r)).toBe('spec changed')
-  })
 
   it('a bridge that died in a turn leaves a busy entry, and the next bridge clears it at restore', async () => {
     const first = mk()

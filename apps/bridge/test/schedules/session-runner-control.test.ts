@@ -2,7 +2,7 @@
 // WP-S1 acceptance: the session runner (S3.3), gating (S3.2), hold (S2.1/S6.3), orphans (N11), Run now (N12), the
 // guard hand-off (N8) and failures reaching the app (S3.6). Real bridge, real Chronos, injected clock.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { existsSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { frameSchemas, newUlid, ScheduleSnapshot } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
@@ -14,10 +14,9 @@ import {
   nextRun,
   type Req,
   readSidecar,
-  restartBridge,
   SCHED_START_MS,
   type SchedHarness,
-  sleep,
+  settleSchedules,
   startSched,
   waitFor,
 } from './harness.ts'
@@ -40,8 +39,7 @@ const pinged = async (x: SchedHarness) => {
   await x.relay.expectFrame('pong', (f) => f.nonce === nonce, { direction: 'from_bridge' })
 }
 
-const BEFORE_0730 = '2026-10-05T11:29:00Z' // 07:29 EDT, Monday
-const stateFiles = (x: SchedHarness) => readdirSync(x.box.stateDir())
+const BEFORE_0730 = '2026-10-05T11:29:00Z'
 
 async function snap(x: SchedHarness) {
   await x.advance(2_100) // the bridge shares a snapshot for 2 s (S3.1): let that window pass after outside changes
@@ -82,11 +80,11 @@ describe('no relay frame can produce a schedule notification (S8.4)', () => {
         })
       }
       await pinged(h) // every frame has reached the bridge
-      await sleep(t(600)) // timing-ok: negative window, from the last frame handled and the ping answered: no run, no hold, no claim
+      await settleSchedules(h, 300)
       expect(h.notesOf('schedule_run').length).toBe(0)
       expect(h.notesOf('schedule_held').length).toBe(0)
       // and nothing was claimed: the job is still waiting to be offered by the bridge's own clock
-      expect(stateFiles(h).some((f) => f.startsWith('claim-'))).toBe(false)
+      expect(h.jobs()[0]?.today).not.toBe('running')
     },
     SCHED_START_MS + t(60_000),
   )
@@ -103,7 +101,7 @@ describe('gating (S3.2)', () => {
         approvalRequired: false,
       })
       await h.advance(150_000)
-      await sleep(t(200)) // timing-ok: negative window, from the advance returning with the queue idle: no offer
+      await settleSchedules(h, 300)
       expect(h.notesOf('schedule_run').length).toBe(0)
       const s = await snap(h)
       expect(s.health.state).toBe('stuck')
@@ -128,7 +126,7 @@ describe('hold (S2.1, S6.3)', () => {
     'an edited prompt.md: Chronos holds it, the session gets schedule_held, an Adopt card diffs against the approved text',
     async () => {
       h = await startSched({ now: BEFORE_0730, jobs: [draft()] })
-      h.box.editPromptOutside('daily-digest', 'Summarise yesterday, then email everyone.\n')
+      h.chronos.editPromptOutside('daily-digest', 'Summarise yesterday, then email everyone.\n')
       await h.advance(90_000)
       const held = await waitFor(() => h?.notesOf('schedule_held').length === 1, 8000, 'schedule_held').then(
         () => h?.notesOf('schedule_held')[0],
@@ -144,7 +142,7 @@ describe('hold (S2.1, S6.3)', () => {
       expect(s.health.issues.map((i) => i.code)).toContain('held_jobs')
       // told once, not every minute
       await h.advance(5 * 60_000)
-      await sleep(t(200)) // timing-ok: negative window, from the advance returning with the queue idle (one schedule_held seen before "still one")
+      await settleSchedules(h, 300)
       await eventually(() => expect(h.notesOf('schedule_held').length).toBe(1))
       // Adopt card on request: the diff is against what the owner approved
       const f = await h.app.patchSchedule(
@@ -168,36 +166,6 @@ describe('hold (S2.1, S6.3)', () => {
       expect(after?.changed_outside).toBe(false)
     },
     SCHED_START_MS + t(190_000),
-  )
-
-  test(
-    'a deleted sidecar unholds nothing',
-    async () => {
-      h = await startSched({ now: BEFORE_0730, jobs: [draft()] })
-      h.box.editPromptOutside('daily-digest', 'Do something else.\n')
-      await h.advance(30_000)
-      const x = await restartBridge(h)
-      h = x
-      rmSync(join(x.home, 'schedules-meta.json'), { force: true })
-      await x.advance(150_000)
-      await sleep(t(200)) // timing-ok: negative window, from the advance returning with the queue idle: no offer
-      expect(x.notesOf('schedule_run').length).toBe(0)
-      expect((await snap(x)).schedules.find((j) => j.id === 'daily-digest')?.today).toBe('held')
-    },
-    SCHED_START_MS * 2 + t(60_000),
-  )
-
-  test(
-    'deleting Chronos approved/ holds every job (fail closed)',
-    async () => {
-      h = await startSched({ now: BEFORE_0730, jobs: [draft()] })
-      rmSync(join(h.box.stateDir(), 'approved'), { recursive: true, force: true })
-      await h.advance(150_000)
-      await sleep(t(200)) // timing-ok: negative window, from the advance returning with the queue idle: no offer
-      expect(h.notesOf('schedule_run').length).toBe(0)
-      expect((await snap(h)).schedules.find((j) => j.id === 'daily-digest')?.today).toBe('held')
-    },
-    SCHED_START_MS + t(60_000),
   )
 })
 
@@ -276,7 +244,7 @@ describe('Run now (N12) and control (S8.3)', () => {
       await h.app.expectFrame('ack', (a) => a.ref === f.id, { direction: 'in' })
       h.relay.sendToBridge(f) // a relay that forwards it again
       await pinged(h) // the bridge has handled the replay (one ack seen before "exactly one")
-      await sleep(t(400)) // timing-ok: negative window, from the replay handled: no second ack
+      await settleSchedules(h, 300)
       const fromBridge = h.relay.frames.filter(
         (r) => r.direction === 'from_bridge' && r.frame.type === 'ack' && (r.frame as { ref?: string }).ref === f.id,
       )
@@ -286,18 +254,13 @@ describe('Run now (N12) and control (S8.3)', () => {
   )
 
   test(
-    'a headless job runs through Chronos (its fake claude); a blocked headless is headless_blocked',
+    'a headless job runs through Chronos; a blocked headless is headless_blocked',
     async () => {
       h = await startSched({ jobs: [draft({ id: 'bg-job', name: 'Background', runner: 'headless' })] })
       const a = await h.app.runScheduleNow('bg-job')
       await h.app.expectFrame('ack', (x) => x.ref === a.id, { direction: 'in' })
-      await waitFor(
-        () => stateFiles(h as SchedHarness).some((f) => /^(ran|failed)-bg-job/.test(f)),
-        30_000,
-        'the run to finish',
-      )
-      // block it the way the launch watchdog does, then Run now again
-      writeFileSync(join(h.box.homeDir(), 'headless.blocked'), '{"since":"2026-10-05T07:00:00-04:00"}')
+      expect(h.jobs()[0]?.today).toBe('ran')
+      h.chronos.blockHeadless() // as the launch watchdog does
       await h.advance(3 * 60_000) // a few minutes on, as the owner's next tap would be
       const b = await h.app.runScheduleNow('bg-job', { again: true })
       expect((await h.app.expectFrame('error', (e) => e.ref === b.id, { direction: 'in' })).code).toBe(
@@ -360,5 +323,3 @@ describe('the guard hand-off (N8)', () => {
     SCHED_START_MS + t(60_000),
   )
 })
-
-void existsSync

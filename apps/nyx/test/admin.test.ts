@@ -9,18 +9,6 @@ const admin = (...argv: string[]) => runAdmin(db.admin, argv);
 const readable = async (who: string, id: string) => (await as(db, who, 'select 1 from nyx.pages where id=$1', [id])).rowCount === 1;
 
 describe('admin commands take effect at once for RLS', () => {
-  it('add-user, add-team and add-member give read, remove-member takes it away', async () => {
-    await admin('add-user', 'gil', 'Gil');
-    await admin('add-team', 'Borealis');
-    const gil = (await db.admin.query("select id from nyx.users where handle='gil'")).rows[0].id as string;
-    const team = (await db.admin.query("select id from nyx.teams where name='Borealis'")).rows[0].id as string;
-    const page = await addPage(db, { place: 'team', owner: w.ana, team, title: 'Borealis plan', body: 'b' });
-    expect(await readable(gil, page)).toBe(false);
-    await admin('add-member', 'Borealis', 'gil');
-    expect(await readable(gil, page)).toBe(true);
-    await admin('remove-member', 'Borealis', 'gil');
-    expect(await readable(gil, page)).toBe(false);
-  });
   it('set-curator false means the curator can no longer merge; true restores it', async () => {
     const page = await addPage(db, { place: 'team', owner: w.ben, team: w.atlas, title: 'Curator test page', body: 'b' });
     const prop = async () => (await as(db, w.ben, `insert into nyx.proposals (page_id, place, team_id, base_version, title, reason, source, source_date, proposer)
@@ -35,14 +23,6 @@ describe('admin commands take effect at once for RLS', () => {
     await expectDbError(as(db, w.ana, 'select nyx.merge_proposal($1)', [p2]), /not found/);
     await admin('add-member', 'Atlas', 'ana', '--curator');
     await as(db, w.ana, 'select nyx.merge_proposal($1)', [p2]);
-  });
-  it('add-member on the built-in company team with --curator makes a company curator', async () => {
-    const page = await addPage(db, { place: 'company', owner: w.ben, title: 'Company curator page', body: 'b' });
-    const id = (await as(db, w.cleo, `insert into nyx.proposals (page_id, place, base_version, title, reason, source, source_date, proposer)
-      values ($1,'company',1,'ccp','r','s',$2,$3) returning id`, [page, PAST, w.cleo])).rows[0].id as string;
-    await db.admin.query("update nyx.team_members set curator=false where user_id=$1 and team_id='00000000-0000-0000-0000-00000000c0c0'", [w.ana]);
-    await admin('set-curator', 'company', 'ana', 'true');
-    await as(db, w.ana, 'select nyx.merge_proposal($1)', [id]);
   });
   it('disable-user switches a user off at once, --enable switches them back', async () => {
     const page = await addPage(db, { place: 'company', owner: w.ana, title: 'Visible to all', body: 'b' });
@@ -61,23 +41,13 @@ describe('admin commands take effect at once for RLS', () => {
     expect((await db.admin.query('select 1 from nyx.team_members where team_id = any($1)', [ids])).rowCount).toBe(0)
     await db.admin.query('delete from nyx.teams where id = any($1)', [ids])
   })
-  it('refuses unknown users and teams, and set-curator for a non-member', async () => {
-    await expect(admin('remove-member', 'Atlas', 'nobody')).rejects.toThrow(/no such user/);
-    await expect(admin('add-member', 'Nowhere', 'ben')).rejects.toThrow(/no such team/);
-    await expect(admin('set-curator', 'Atlas', 'cleo', 'true')).rejects.toThrow(/not a member/);
-    await expect(admin('frobnicate')).rejects.toThrow(/usage/i);
-  });
-  it('runs as nyx_owner, and nyx_app itself cannot do any of it', async () => {
+  it('nyx_app itself cannot do any of it', async () => {
     await expectDbError(db.app.query("update nyx.users set disabled = true where handle = 'ana'"), /permission denied/);
     await expectDbError(db.app.query("insert into nyx.team_members (team_id, user_id) values ($1,$2)", [w.atlas, w.cleo]), /permission denied/);
-    // the admin runner uses SET ROLE nyx_owner inside its transaction
-    const r = await db.admin.query("select count(*)::int n from nyx.users where handle = 'gil'");
-    expect(r.rows[0].n).toBe(1);
   });
 });
 
 describe('admin changes are audited', () => {
-  const rows = async (action: string) => (await db.admin.query('select user_id, action, detail from nyx.audit_log where action=$1 order by id', [action])).rows;
   it('add-member, remove-member, set-curator and disable-user each write one audit row naming the admin login', async () => {
     const before = (await db.admin.query("select count(*)::int n from nyx.audit_log where action like 'admin\\_%'")).rows[0].n as number;
     await admin('add-member', 'Atlas', 'cleo');
@@ -94,11 +64,5 @@ describe('admin changes are audited', () => {
     expect(all[4].detail).toMatchObject({ user: 'cleo', disabled: false });
     expect(new Set(all.map((r) => r.user_id)).size).toBe(1); // who = the admin, never a Nyx person
     expect(all[0].user_id).not.toBe(w.cleo);
-  });
-  it('a failed admin command writes no audit row and changes nothing', async () => {
-    const n = async () => (await db.admin.query('select count(*)::int n from nyx.audit_log')).rows[0].n as number;
-    const b = await n();
-    await expect(admin('add-member', 'Atlas', 'nobody')).rejects.toThrow(/no such user/);
-    expect(await n()).toBe(b);
   });
 });

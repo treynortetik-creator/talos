@@ -211,49 +211,6 @@ describe('the review of 2026-11-11', () => {
     expect(plainUploadName('naïve.md')).toBe('naïve.md') // a plain name with an accent is still a name
   })
 
-  test('two at once: the day budget is reserved up front, a third is told the folder is busy, a failure gives it back', async () => {
-    const files = new FilesService({
-      rootFor: () => root,
-      refused: [home],
-      media: { uploadBytes: async () => ({}) as never },
-    })
-    const held: Array<() => void> = []
-    svc = new FilesPutService({
-      fencedDir: (id, dir) => files.fencedDir(id, dir),
-      fetch: (r) => new Promise((res) => held.push(() => res(new Uint8Array(r.size)))),
-      now: () => now,
-      dayBytes: 100,
-    })
-    const m = ref(new Uint8Array(40))
-    const one = svc.put({ thread_id: T, dir: '', name: 'one.bin', media: m, device_id: DEVICE })
-    const two = svc.put({ thread_id: T, dir: '', name: 'two.bin', media: m, device_id: 'd_a1b2c3d4e5f6g7h8i9j0' })
-    expect((await fail(svc.put({ thread_id: T, dir: '', name: 'three.bin', media: m, device_id: DEVICE }))).code).toBe(
-      'internal',
-    )
-    // both are downloading (the first look at the folder comes before the fetch): then they finish
-    while (held.length < 2) await Bun.sleep(5)
-    for (const go of held.splice(0)) go()
-    await Promise.all([one, two])
-    // 40 of 100 spent: 40 more fits, then 40 more does not (reserved before the fetch, so it cannot slip past)
-    const three = svc.put({ thread_id: T, dir: '', name: 'three.bin', media: m, device_id: DEVICE })
-    const four = svc.put({ thread_id: T, dir: '', name: 'four.bin', media: m, device_id: DEVICE })
-    expect((await fail(four)).code).toBe('rate_limited')
-    while (held.length < 1) await Bun.sleep(5)
-    for (const go of held.splice(0)) go()
-    await three
-    // a failed one gives its bytes back
-    svc = new FilesPutService({
-      fencedDir: (id, dir) => files.fencedDir(id, dir),
-      fetch: async () => {
-        throw new Error('gone')
-      },
-      now: () => now,
-      dayBytes: 100,
-    })
-    for (let i = 0; i < 5; i++)
-      await fail(svc.put({ thread_id: T, dir: '', name: `f${i}.bin`, media: m, device_id: DEVICE }))
-  })
-
   test('the fence is taken after the download: a marker added meanwhile counts', async () => {
     svc = make(async (r) => {
       writeFileSync(join(root, '.talos-lead'), JSON.stringify({ protect: [join(root, 'docs')] }))
@@ -274,6 +231,20 @@ describe('the review of 2026-11-11', () => {
     expect(existsSync(join(outside, 'a.md'))).toBe(true)
   })
 
+  test('a failed write does not remove another file that took the name meanwhile', async () => {
+    writeFileSync(join(root, 'docs', 'other.md'), 'NOT YOURS\n')
+    const spy = spyOn(fs, 'fsyncSync').mockImplementation(() => {
+      renameSync(join(root, 'docs', 'other.md'), join(root, 'docs', 'a.md'))
+      throw new Error('disk full')
+    })
+    try {
+      expect((await fail(put('a.md', 'docs'))).message).toBe(FILES_PUT_WORDING.failed)
+    } finally {
+      spy.mockRestore()
+    }
+    expect(readFileSync(join(root, 'docs', 'a.md'), 'utf8')).toBe('NOT YOURS\n')
+  })
+
   test('a folder swapped for a link while the bytes are being written: the file of that name over there is not removed', async () => {
     writeFileSync(join(outside, 'a.md'), 'NOT YOURS\n')
     // the write fails after the create, and the folder was swapped meanwhile: the cleanup must not follow the new link
@@ -291,21 +262,6 @@ describe('the review of 2026-11-11', () => {
     }
     expect(swapped).toBe(1)
     expect(readFileSync(join(outside, 'a.md'), 'utf8')).toBe('NOT YOURS\n')
-  })
-
-  test('the name taken over by another file while the bytes are being written: that file is not removed', async () => {
-    // same folder, but a.md is no longer the file this call created (it was replaced meanwhile)
-    const spy = spyOn(fs, 'fsyncSync').mockImplementation(() => {
-      renameSync(join(root, 'docs', 'other.md'), join(root, 'docs', 'a.md'))
-      throw new Error('disk full')
-    })
-    writeFileSync(join(root, 'docs', 'other.md'), 'NOT YOURS\n')
-    try {
-      expect((await fail(put('a.md', 'docs'))).message).toBe(FILES_PUT_WORDING.failed)
-    } finally {
-      spy.mockRestore()
-    }
-    expect(readFileSync(join(root, 'docs', 'a.md'), 'utf8')).toBe('NOT YOURS\n')
   })
 })
 

@@ -35,7 +35,7 @@ const answers = (x: Harness, key: string) => {
 }
 
 const seed = (x: Harness) => {
-  const entry = WorkerEntry.parse({ state: 'live', tmux: 't-general', cwd: '/home/alex/general', runtime: 'sdk' })
+  const entry = WorkerEntry.parse({ state: 'live', tmux: 't-general', cwd: '/nohome/alex/general', runtime: 'sdk' })
   fileSdkStore(x.home).save('general', { entry, owed: false, start: null })
   const s = new TraceStore({ home: x.home, now: () => Date.now() })
   for (let i = 1; i <= 3; i++)

@@ -1,7 +1,6 @@
 // Shared harness for the auth tests: real auth module over the fake services, driven through Hono's `request()`.
 import {
   type BridgeKeyPair,
-  b64urlEncode,
   createExtractableDeviceKeyForTests,
   deriveEnrollAuth,
   enrollAuthHash,
@@ -147,8 +146,6 @@ export async function newDevice() {
   const k = await createExtractableDeviceKeyForTests()
   return { id: k.deviceId, jwk: k.publicJwk, key: k }
 }
-
-export const randomB64 = (n = 16) => b64urlEncode(crypto.getRandomValues(new Uint8Array(n)))
 
 export function afterEachReset(): void {
   resetAuthImplementation()

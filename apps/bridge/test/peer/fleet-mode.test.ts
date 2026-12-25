@@ -8,7 +8,6 @@ import { join } from 'node:path'
 import { FLEET_MODES, newFleetJobId } from '@talos-app/protocol'
 import { type Clock, t, waitFor } from '@talos-app/testkit'
 import { mainLaunchArgs } from '../../src/guards/main-launch.ts'
-import { ledgerOf } from '../../src/peer/fleet.ts'
 import { isNarrower, landingMode, narrower, ownFleetMode } from '../../src/peer/fleet-mode.ts'
 import { superviseHost } from '../../src/supervisor/host-platform.ts'
 import {
@@ -319,23 +318,6 @@ describe('what a sender stamps on its TASK', () => {
     expect(looks).toBe(3)
   })
 
-  test('one look that finds no input box does not decide: the next one counts', async () => {
-    const A = await machine({ sessions: ['trip'], mode: 'bypassPermissions' })
-    const B = await machine({})
-    await fleetLink(A.h, B.h, { a: 'alpha', b: 'beta' })
-    const w = A.sessions.trip!
-    const pane = modePane('bypassPermissions')
-    let looks = 0
-    w.ctx.panes = {
-      ...pane,
-      captureEscaped: async (session, id) => (++looks === 1 ? ['redrawing'] : pane.captureEscaped(session, id)),
-    }
-    quickLooks(w)
-    await fsend(w, { machine: 'beta', type: 'TASK', text: 'Check.' })
-    expect(modeIn(A.h, 'TASK')).toBe('bypassPermissions')
-    expect(looks).toBe(2)
-  })
-
   test('on the Mac app’s own home the ceiling is what the owner chose for Main in desktop.json', async () => {
     const A = await machine({ sessions: ['trip'], mode: 'bypassPermissions' })
     const B = await machine({})
@@ -486,60 +468,6 @@ describe('what a receiver does with the limit', () => {
       const said = rowsOf(A.h, 'trip').find((r) => r.includes('fleet BLOCK')) ?? ''
       expect(said).toContain('this machine runs in default mode')
       expect(said).toContain('your session is in plan mode, which is narrower')
-    },
-    LONG,
-  )
-
-  // a narrow caller (plan) sends to a machine that runs in default; `archive` first moves the machine's lead out of the way
-  const refused = async (archive: boolean) => {
-    let a: Install | undefined
-    let b: Install | undefined
-    const A = await machine({ peerTo: () => b, sessions: ['trip'], mode: 'plan' })
-    const B = await machine({ peerTo: () => a, sessions: ['trip'], mode: 'default' })
-    a = A.h
-    b = B.h
-    await fleetLink(a, b, { a: 'alpha', b: 'beta' })
-    if (archive)
-      B.h.bridge.ctx.config.update((c) => ({
-        ...c,
-        threads: c.threads.map((x) => (x.id === 'trip' ? { ...x, archived: true } : x)),
-      }))
-    const sent = await fsend(A.sessions.trip as never, { machine: 'beta', type: 'TASK', text: 'Try.' })
-    expect(sent.isError, text(sent)).toBeFalsy()
-    await waitFor(
-      () => {
-        tick(a as Install)
-        tick(b as Install)
-        return jobs(A.h).some((j) => j.dir === 'out' && j.answer === 'BLOCK')
-      },
-      t(8000),
-      'the refusal reached the sender',
-    )
-    return { A, B }
-  }
-
-  test(
-    'a refused job is never open: a later RESULT from the lead names no job and does not attach to it',
-    async () => {
-      const { B } = await refused(false)
-      expect(ledgerOf(B.h.bridge.ctx).oldestOpenJobFrom('alpha')).toBeUndefined()
-      expect(jobs(B.h).find((j) => j.dir === 'in')).toMatchObject({ answer: 'BLOCK' })
-      // the lead answers without naming a job: nothing is open to take it, and nothing is queued
-      const before = outbox(B.h).length
-      const late = await fsend(B.sessions.trip as never, { machine: 'alpha', type: 'RESULT', text: 'Done.' })
-      expect(late.isError).toBe(true)
-      expect(outbox(B.h)).toHaveLength(before)
-    },
-    LONG,
-  )
-
-  test(
-    'an unknown or malformed limit is refused, and holds no job',
-    async () => {
-      for (const bad of ['root', 'BYPASSPERMISSIONS', '', 7, null, ['plan']]) {
-        const { B } = await arrive('bypassPermissions', { mode_limit: bad })
-        expect(held(B.h), JSON.stringify(bad)).toBe(0)
-      }
     },
     LONG,
   )

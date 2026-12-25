@@ -86,6 +86,15 @@ const shownCall = () => {
   return screen.getByTestId('permission-call').textContent
 }
 
+/** A command whose everyday finding is a warning line, because the explanation says it is not what the agent said. */
+const disputed = (command: string, ...more: string[]) => ({
+  input: JSON.stringify({ command }),
+  extra: {
+    seen: { finds: ['changes files', ...more] },
+    explain: { status: 'ready' as const, tag: 'Changes files' as const, sentence: 'Does more.', mismatch: true },
+  },
+})
+
 describe('a permission card on a phone', () => {
   it('has Deny and Details above Always Allow and Allow, with what Always Allow covers', () => {
     show(make())
@@ -94,7 +103,7 @@ describe('a permission card on a phone', () => {
       ['Always Allow', 'Allow'],
     ])
     const covers = screen.getByTestId('card-always-covers')
-    expect(covers.textContent).toBe('Always Allow says yes to this exact command from now on.')
+    expect(covers.textContent).toMatch(/this exact command from now on/)
     expect(screen.getByRole('button', { name: 'Always Allow' }).getAttribute('aria-describedby')).toBe(covers.id)
     expect(screen.queryByRole('button', { name: /until your agent restarts/ })).toBeNull()
   })
@@ -128,6 +137,11 @@ describe('a permission card on a phone', () => {
       { input: '{"command":"zip -r a.zip b"}', extra: { seen: { finds: ['reaches out over the internet'] } } },
       'Send something out?',
     ],
+    ['a copy the explanation disputes', disputed('cd ~/x/site && cp real.txt copy.txt'), 'Copy a file?'],
+    ['a move it disputes', disputed('mv a.txt b.txt'), 'Move something?'],
+    ['a folder copied', disputed('cp -R site backup'), 'Copy something?'],
+    ['a disputed copy that sends', disputed('cp a.txt b.txt', 'reaches out over the internet'), 'Send something out?'],
+    ['two disputed steps', disputed('cp a.txt b.txt && mkdir z'), 'Do something on your Mac?'],
     [
       'a file change',
       { tool: 'Write', input: '{"file_path":"/home/alex/a"}', rules: '/home/alex/a' },

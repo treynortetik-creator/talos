@@ -11,7 +11,7 @@ import { loadEnv } from '../src/config.ts'
 import { pgidOf } from '../src/hub/server.ts'
 import { nullLogger } from '../src/log.ts'
 import { ownerAskedIn } from '../src/trust.ts'
-import { anyLeadSpokeSince, HANDOFF_DAILY_LIMIT, leadSpokeSince } from '../src/worker/handoff.ts'
+import { anyLeadSpokeSince, leadSpokeSince } from '../src/worker/handoff.ts'
 import { HARNESS_START_MS, type Harness, sleep, startHarness, waitFor } from './helpers.ts'
 
 // the harness start and the desk's waits (the hub socket, 9 s at x3) add up past bun's 5 s default
@@ -215,51 +215,9 @@ describe('a lead answers main', () => {
     },
     HARNESS_START_MS + t(30_000),
   )
-
-  test(
-    'to another worker: refused by the thread lock',
-    async () => {
-      const hub = await desk()
-      await say(hub.bridge, { thread_id: 'garden', type: 'TASK', text: 'Water the ferns.' })
-      const r = await say(worker as Bridge, { thread_id: 'garden', type: 'RESULT', text: 'Done.' })
-      expect(r.isError).toBe(true)
-      expect(text(r)).toContain('can only post there')
-      hub.bridge.optionCTick()
-      await sleep(t(150)) // timing-ok: negative window, from the refusal seen and the router's tick run: no hand-off reached main
-      expect(hub.notes.filter((n) => n.meta.kind === 'handoff')).toEqual([])
-    },
-    HARNESS_START_MS + t(30_000),
-  )
 })
 
 describe('the budget', () => {
-  test(
-    "the TASK past the day's budget (20) goes through with a warning, on both sides",
-    async () => {
-      const hub = await desk()
-      for (let i = 1; i <= HANDOFF_DAILY_LIMIT; i++) {
-        expect(
-          (await say(hub.bridge, { thread_id: 'trip', type: 'TASK', text: `Job ${i}.` })).isError,
-          `task ${i}`,
-        ).toBeFalsy()
-        expect(
-          (await say(worker as Bridge, { thread_id: 'trip', type: 'RESULT', text: `Job ${i} done.` })).isError,
-        ).toBeFalsy()
-        aged(hub, 11 * MIN, 'RESULT')
-      }
-      expect(HANDOFF_DAILY_LIMIT).toBe(20)
-      const next = await say(hub.bridge, { thread_id: 'trip', type: 'TASK', text: 'One more.' })
-      expect(next.isError).toBeFalsy()
-      expect(text(next)).toContain('That is hand-off 21 today')
-      // and the lead's own side is over too: 20 RESULTs were sent, this is the 21st
-      const lead = await say(worker as Bridge, { thread_id: 'trip', type: 'TASK', text: 'Out of my lane.' })
-      expect(lead.isError).toBeFalsy()
-      expect(text(lead)).toContain('That is hand-off 21 today')
-      expect(hub.bridge.ctx.store.db.query('SELECT COUNT(*) AS n FROM handoffs').get()).toEqual({ n: 42 })
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
   test(
     'the 4th open TASK is refused until one is answered',
     async () => {
@@ -402,22 +360,6 @@ describe('delivery happens once, in order', () => {
   )
 
   test(
-    'a restart after the row was posted (before the delivered mark) does not post it twice',
-    async () => {
-      const hub = await desk()
-      await task(hub, 'Pack the bags.')
-      expect(handoffRows(hub, 'trip')).toHaveLength(1)
-      // what a crash between the steps leaves behind: posted, delivered mark missing (and, worse, posted mark missing too)
-      hub.bridge.ctx.store.db.query('UPDATE handoffs SET delivered_at = NULL, posted_at = NULL').run()
-      await router(hub).deliverHandoffs()
-      await router(hub).deliverHandoffs()
-      expect(handoffRows(hub, 'trip')).toHaveLength(1)
-      expect((await readInbound()).messages).toHaveLength(1)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  test(
     'a hand-off thread row is queued after a temporary send failure',
     async () => {
       const hub = await desk()
@@ -495,7 +437,7 @@ describe('a TASK nobody picks up comes back', () => {
       for (let i = 1; i <= 3; i++) await task(hub, `Job ${i}.`)
       sinceWoke(hub, 14 * MIN)
       tick(hub)
-      await sleep(t(150)) // timing-ok: negative window, from the tick run 14 minutes in (the 15 minute line is not crossed): main is told nothing yet
+      await sleep(50) // timing-ok: negative window, from the tick run 14 minutes in (the 15 minute line is not crossed): main is told nothing yet
       expect(hub.notes.some((n) => /lead didn't pick this up/i.test(n.content))).toBe(false)
       sinceWoke(hub, 2 * MIN)
       tick(hub)

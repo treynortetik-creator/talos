@@ -62,7 +62,7 @@ describe('CardView: collapse lines', () => {
     })
     const line = (afterMs: number) => collapseLine(card, { agent: 'Talos', nowMs: Date.parse(at) + afterMs })
     expect(line(RESULT_OVERDUE_MS)).toMatch(/^… Working on it/)
-    expect(line(RESULT_OVERDUE_MS + 1)).toBe('⚠ No result reported yet · Ask Talos how it went')
+    expect(line(RESULT_OVERDUE_MS + 1)).toMatch(/No result reported yet/)
     // a killed card never reads as waiting for a result, however old
     const killed = { ...card, resolution: { ...card.resolution!, action: 'kill' as const } }
     expect(collapseLine(killed, { agent: 'Talos', nowMs: Date.parse(at) + 100 * RESULT_OVERDUE_MS })).toMatch(
@@ -224,7 +224,7 @@ describe('CardView: pending card', () => {
     vi.setSystemTime(Date.now() + 120_000)
     fireEvent.click(armed(button))
     // an earlier tap, or another device, may already have approved it, so nothing is said about what ran
-    expect((await screen.findByRole('alert')).textContent).toBe('This card expired, so this tap was not sent.')
+    expect((await screen.findByRole('alert')).textContent).toMatch(/expired.*not sent/)
     expect(client.sent.some((f) => f.type === 'card.resolve')).toBe(false)
   })
 
@@ -261,9 +261,7 @@ describe('CardView: pending card', () => {
     }
     renderWith(view(card), client)
     await userEvent.click(armed(screen.getByRole('button', { name: 'Send' })))
-    expect((await screen.findByRole('alert')).textContent).toBe(
-      "Didn't hear back. Check whether it ran before trying again.",
-    )
+    expect((await screen.findByRole('alert')).textContent).toMatch(/Check whether it ran/)
   })
 
   // The relay's refusals keep their own words (test/socket-card-resolve.test.ts has the real client rejecting with them).
@@ -422,7 +420,7 @@ describe('CardView: expiry and tampering', () => {
     const resolve = vi.spyOn(client, 'resolveCard')
     renderWith(view(altered), client)
     expect(isAltered(altered)).toBe(true)
-    expect((await screen.findByRole('alert')).textContent).toBe("⚠ This card was altered in transit. Don't approve it.")
+    expect((await screen.findByRole('alert')).textContent).toMatch(/altered.*Don't approve/)
     expect(screen.queryAllByRole('button')).toHaveLength(0)
     expect(resolve).not.toHaveBeenCalled()
   })

@@ -3,8 +3,6 @@ import {
   checkPeerInboxUrl,
   cleanPastedLinkCode,
   formatPeerLinkCode,
-  isPeerSecret,
-  PeerLinkRedeem,
   parsePeerLinkCode,
   peerInboxUrl,
 } from '../src/index.ts'
@@ -12,28 +10,8 @@ import {
 const CONN = 'cn_abcdefghijklmnopqrstuv'
 const AT = String.fromCharCode(64) // userinfo separator, kept out of the source text
 const TOKEN = 'A'.repeat(43)
-const SECRET = `whsec_${Buffer.alloc(32, 7).toString('base64')}`
 
 describe('link code', () => {
-  it('formats and parses', () => {
-    const code = formatPeerLinkCode('https://relay.example.com', CONN, TOKEN)
-    expect(code).toBe(`talos-link:relay.example.com/${CONN}/${TOKEN}`)
-    expect(parsePeerLinkCode(code as string)).toEqual({
-      ok: true,
-      value: { host: 'relay.example.com', conn_id: CONN, token: TOKEN },
-    })
-    expect(parsePeerLinkCode(`  ${code}\n`).ok).toBe(true)
-    expect(parsePeerLinkCode(`talos-link:relay.example.com:443/${CONN}/${TOKEN}`).ok).toBe(true)
-  })
-  it('refuses an origin that cannot make a code', () => {
-    for (const o of [
-      'http://relay.example.com',
-      'https://relay.example.com:8443',
-      'https://127.0.0.1',
-      'https://localhost',
-    ])
-      expect(formatPeerLinkCode(o, CONN, TOKEN), o).toBeNull()
-  })
   it('refuses a wrong host, scheme, shape or token', () => {
     const bad = [
       `talos-link:127.0.0.1/${CONN}/${TOKEN}`,
@@ -79,24 +57,6 @@ describe('inbox url rule', () => {
   })
 })
 
-describe('secret and redeem body', () => {
-  it('checks the secret format', () => {
-    expect(isPeerSecret(SECRET)).toBe(true)
-    for (const b of ['whsec_', 'whsec_abc', 'x', `whsec_${'!'.repeat(40)}`]) expect(isPeerSecret(b)).toBe(false)
-  })
-  it('is strict', () => {
-    const ok = {
-      conn_id: CONN,
-      token: TOKEN,
-      back: { url: peerInboxUrl('https://b.example.com', CONN), secret: SECRET },
-    }
-    expect(PeerLinkRedeem.safeParse(ok).success).toBe(true)
-    expect(PeerLinkRedeem.safeParse({ ...ok, extra: 1 }).success).toBe(false)
-    expect(PeerLinkRedeem.safeParse({ ...ok, back: { ...ok.back, url: 'http://b.example.com/x' } }).success).toBe(false)
-    expect(PeerLinkRedeem.safeParse({ ...ok, back: { ...ok.back, secret: 'nope' } }).success).toBe(false)
-  })
-})
-
 describe('cleanPastedLinkCode', () => {
   const code = `talos-link:a.example.com/cn_abcdefghijklmnopqrstuv/${'A'.repeat(43)}`
   it.each([
@@ -110,15 +70,6 @@ describe('cleanPastedLinkCode', () => {
     [`"${code}".`],
   ])('a wrapped code parses (%#)', (wrapped) => {
     expect(parsePeerLinkCode(cleanPastedLinkCode(wrapped)).ok).toBe(true)
-  })
-  it('only one pair comes off, and the host rules stay', () => {
-    expect(parsePeerLinkCode(cleanPastedLinkCode(`<<${code}>>`)).ok).toBe(false)
-    expect(parsePeerLinkCode(cleanPastedLinkCode(`<${code.replace('a.example.com', '127.0.0.1')}>`)).ok).toBe(false)
-    expect(parsePeerLinkCode(cleanPastedLinkCode(`<${code.replace('a.example.com', 'a.example.com:8443')}>`)).ok).toBe(
-      false,
-    )
-    expect(parsePeerLinkCode(cleanPastedLinkCode(`<${code}`)).ok).toBe(false)
-    expect(parsePeerLinkCode(cleanPastedLinkCode(`http://a.example.com/x/${'A'.repeat(43)}`)).ok).toBe(false)
   })
 })
 

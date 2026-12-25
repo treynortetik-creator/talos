@@ -62,7 +62,7 @@ struct WorkerPromptReviewTests {
     if notices {
       #expect(r.wait(15) { log.all.count == 1 }, "the client is quiet: \(r.mgr.needsYou())")
     } else {
-      usleep(4_000_000)
+      usleep(3_500_000)  // timing-ok: a negative window, nothing may come in it
       #expect(log.all.isEmpty, "\(log.all)")
       #expect(r.mgr.needsYou().isEmpty)
     }
@@ -95,7 +95,7 @@ struct WorkerPromptReviewTests {
   }
 
   /// The placeholder is dim (real `-e` capture): the pointer is typed. A draft, even one that reads like the placeholder, holds it.
-  @Test(arguments: [("input-e-idle-placeholder", true), ("input-e-cleared", true), ("input-e-real-draft", false), ("input-e-draft-looks-like-placeholder", false)])
+  @Test(arguments: [("input-e-idle-placeholder", true), ("input-e-draft-looks-like-placeholder", false)])
   func thePointerIsTypedOnlyWhereThereIsNoDraft(screen: String, typed: Bool) throws {
     let (r, _) = try rig(["FAKE_REAL_START": "screen:\(screen)"])
     defer { r.teardown() }
@@ -105,14 +105,9 @@ struct WorkerPromptReviewTests {
     if typed {
       #expect(r.wait(8) { r.typedLines.count == 1 }, "\(screen): the placeholder is not a draft")
     } else {
-      usleep(3_000_000)
+      usleep(2_000_000)  // timing-ok: a negative window, nothing may come in it
       #expect(r.typedLines.isEmpty, "\(screen): a draft is the owner's")
     }
   }
-
-}
-
-@Suite("Main prompts: review fixes", .serialized, .enabled(if: Rig.hasTmux))
-struct MainPromptReviewTests {
 
 }

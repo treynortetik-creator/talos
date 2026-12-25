@@ -81,7 +81,6 @@ export function resetReviews(s = 'none'): void {
   scenario = s;
   checks = [];
 }
-export const reviewsScenario = (): string => scenario;
 
 const e = (status: number, code: string, extra: J = {}) => ({ status, body: { error: { code, message: 'secret detail', ...extra } } });
 const invalid = (fields: { field: string; code: string }[]) => e(422, 'validation_failed', { fields: fields.map((f) => ({ ...f, message: 'secret detail' })) });

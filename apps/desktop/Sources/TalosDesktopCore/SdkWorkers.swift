@@ -14,12 +14,17 @@ public enum SdkWorkers {
     public var lastActiveAt: String?
     /// End of the runner's switch hold (ms since 1970), while the thread changes runtime.
     public var switchingUntil: Double?
-    public init(id: String, state: String, errorCode: String? = nil, lastActiveAt: String? = nil, switchingUntil: Double? = nil) {
+    /// Its session is up and runs background work (`sdk_background` names it): a restart of the helper ends that work, in a turn or not.
+    public var background: Bool
+    public init(
+      id: String, state: String, errorCode: String? = nil, lastActiveAt: String? = nil, switchingUntil: Double? = nil, background: Bool = false
+    ) {
       self.id = id
       self.state = state
       self.errorCode = errorCode
       self.lastActiveAt = lastActiveAt
       self.switchingUntil = switchingUntil
+      self.background = background
     }
   }
 
@@ -40,6 +45,12 @@ public enum SdkWorkers {
     }
   }
 
+  /// The threads whose session runs background work now, by id. A file that cannot be read names none (`HelperRecord.sdkBusy` holds on it).
+  public static func withBackgroundWork(talosHome: String) -> [String] {
+    guard case .ok(let threads) = read(talosHome: talosHome) else { return [] }
+    return threads.values.filter(\.background).map(\.id).sorted()
+  }
+
   public static func parse(_ data: Data) -> Read {
     guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return .torn }
     guard let raw = root["threads"] else { return .ok([:]) }
@@ -49,9 +60,12 @@ public enum SdkWorkers {
       // an entry that is not an object still means the runner lists the thread: it holds it, state unknown
       let e = v as? [String: Any] ?? [:]
       let err = (e["error"] as? [String: Any])?["code"] as? String
+      let state = e["state"] as? String ?? "unknown"
+      let work = e["sdk_background"] as? [Any] ?? []
       out[id] = Thread(
-        id: id, state: e["state"] as? String ?? "unknown", errorCode: err, lastActiveAt: e["last_active_at"] as? String,
-        switchingUntil: (e["sdk_switching_until"] as? NSNumber)?.doubleValue)
+        id: id, state: state, errorCode: err, lastActiveAt: e["last_active_at"] as? String,
+        switchingUntil: (e["sdk_switching_until"] as? NSNumber)?.doubleValue,
+        background: !work.isEmpty && (state == "live" || state == "busy"))
     }
     return .ok(out)
   }

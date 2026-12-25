@@ -16,10 +16,11 @@ public enum MacWords {
 
   // MARK: the menu bar menu
 
-  public static let startAgent = "Start your agent"
+  /// Starting has one name, on every button, card and menu.
+  public static let startAgent = "Start Talos"
   public static let stopAgent = "Stop your agent"
   public static let restartAgent = "Restart your agent"
-  public static let startMyAgent = "Start my agent"
+  public static let startMyAgent = startAgent
   /// The menu under the Talos head speaks for the owner: "my agent".
   public static let restartMyAgent = "Restart my agent"
   public static let openTalos = "Open Talos"
@@ -124,7 +125,7 @@ public enum MacWords {
       SuperviseAgent.menuLine(.running(pid: 1)), SuperviseAgent.menuLine(.idle), SuperviseAgent.menuLine(.notLoaded),
       SuperviseAgent.problemLine("x\ny") ?? "", SuperviseAgent.problemLine("launchctl failed") ?? "",
       startAgent, stopAgent, restartAgent, startMyAgent, restartMyAgent, openTalos, sendQuickMessage, signInToClaude, installUpdate, settings, quitAndStopMyAgent, macWindow, macWindowItem, signOutWindow, signOutTitle, signOutBody, signOutButton, disconnectTitle, disconnectBody, disconnectButton, disconnectAllTitle, disconnectAllBody, disconnectAllButton, thisMacSignedIn, thisMacSignedOut, needsServerAddress, shortcutNotSet, setShortcut, changeShortcut, screenRowTitle, appsItMayUse(3), agentScreenPath, finishSetup, SetupText.launchNeedsSetup, BlockedText.notSetUpLine, SupervisorNotice.noLogNotice(path: "/x/y"), anotherAgentRunning, quitKeepsAgent, quitStopsAgent,
-      threadAgentsTab, threadAgentsEmpty, quickMessage, ComposeGate.noServer.line, ComposeGate.noServer.button, ComposeGate.connecting.line, ComposeGate.signedOut.line, privacyAndAccess, connectThisMac, connectAPhone, disconnectThisMac, phoneNeedsServerTitle, phoneNeedsServerDetail,
+      threadAgentsTab, threadAgentsEmpty, quickMessage, ComposeGate.notSetUp.line, ComposeGate.notSetUp.button, ComposeGate.noServer.line, ComposeGate.noServer.button, ComposeGate.connecting.line, ComposeGate.signedOut.line, privacyAndAccess, connectThisMac, connectAPhone, disconnectThisMac, phoneNeedsServerTitle, phoneNeedsServerDetail,
       quitHoldHint, quitTwiceHint, quitLetGoHint, MacSettingsText.quitShortcutTitle,
       MacSettingsText.quitShortcutChoice(.hold), MacSettingsText.quitShortcutChoice(.twice), MacSettingsText.quitShortcutChoice(.once),
       MacSettingsText.quitShortcutHelp(.hold), MacSettingsText.quitShortcutHelp(.twice), MacSettingsText.quitShortcutHelp(.once),

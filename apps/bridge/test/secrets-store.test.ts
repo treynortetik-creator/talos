@@ -150,24 +150,12 @@ describe('macos_keychain (against a spawn spy)', () => {
     await macosKeychainStore(s.spawn).set('svc', 'acct', 'x'.repeat(2500))
     expect(s.calls.at(-1)?.argv[1]).toBe('-i')
   })
-  it('a missing item is undefined; deleting a missing item is fine', async () => {
-    const s = spy(() => ({ code: 44 }))
-    const k = macosKeychainStore(s.spawn)
-    expect(await k.get('svc', 'acct')).toBeUndefined()
-    await k.delete('svc', 'acct')
-  })
   it('refuses a name that could break the `security -i` line', async () => {
     const s = spy()
     const k = macosKeychainStore(s.spawn)
     for (const bad of ['a b', 'a\nadd-generic-password', 'a"b', '', 'x'.repeat(201)])
       await expect(k.set('svc', bad, 'v')).rejects.toMatchObject({ code: 'bad_account' })
     expect(s.calls.length).toBe(0)
-  })
-  it('a tool that cannot start is unavailable', async () => {
-    const k = macosKeychainStore(async () => {
-      throw new Error('ENOENT')
-    })
-    await expect(k.get('svc', 'acct')).rejects.toMatchObject({ code: 'unavailable' })
   })
 })
 

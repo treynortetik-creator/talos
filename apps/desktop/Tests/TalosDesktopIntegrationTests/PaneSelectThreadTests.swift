@@ -13,7 +13,7 @@ extension KeyLog {
   var answers: [String] { keys.filter { $0 != "KEY" } }
 }
 
-@Suite("Tool permission and question cards on a thread", .serialized, .enabled(if: Rig.hasTmux))
+@Suite("Tool permission and question cards on a thread", .enabled(if: Rig.hasTmux))
 struct PaneSelectThreadTests {
   private func make(_ pane: String, _ extra: [String: String] = [:], ackWait: Double = 600, owner: TestOwner? = nil) throws -> (WorkerRig, KeyLog, NoticeLog, TestOwner) {
     let keys = KeyLog()
@@ -61,7 +61,7 @@ struct PaneSelectThreadTests {
     let item = try #require(r.mgr.popupOffers().first)
     let c = NeedsYouPopupContent.make(item)
     #expect(c.title == "Allow this tool request?" && c.buttons.map(\.text) == ["Allow once", "Deny"] && c.subject == o.subject)
-    usleep(1_500_000)
+    usleep(800_000)  // timing-ok: a negative window, nothing may come in it
     #expect(keys.keys.isEmpty && log.all.isEmpty, "\(keys.keys) \(log.all)")
     #expect(r.offer?.id == o.id, "the same prompt, still there: the same card")
   }
@@ -154,8 +154,9 @@ struct PaneSelectThreadTests {
 
   // MARK: a signed tap presses one number key
 
-  @Test(arguments: [(0, "DIGIT:1", "Allow once"), (1, "DIGIT:4", "Deny")])
-  func allowOnceAndDenyFeedTheNumberOfTheirRows(choice: Int, key: String, label: String) throws {
+  /// Allow once (the row `1. Yes`) is pressed by the popup click below and by the real owner's tap in the paired-device test.
+  @Test func denyFeedsTheNumberOfItsRow() throws {
+    let (choice, key, label) = (1, "DIGIT:4", "Deny")
     let (r, keys, _, owner) = try make("tool")
     defer { r.teardown(); keys.remove() }
     let o = try offered(r)
@@ -163,13 +164,11 @@ struct PaneSelectThreadTests {
     let res = try #require(result(r, "ctl_1"))
     #expect(res["outcome"] as? String == "pressed" && res["label"] as? String == label && res["choice"] as? Int == choice, "\(res)")
     #expect(r.wait(10) { keys.answers == [key] }, "\(keys.keys)")
-    // Allow once is the row `1. Yes`, never `2. Yes, and always allow…` or `3. … switch to auto mode`
-    #expect(!keys.answers.contains("DIGIT:2") && !keys.answers.contains("DIGIT:3"))
     #expect(r.wait(10) { r.offer == nil }, "the offer goes with the prompt")
   }
 
-  @Test(arguments: [(0, "DIGIT:1"), (1, "DIGIT:2")])
-  func aQuestionsOptionPickPressesItsNumber(choice: Int, key: String) throws {
+  @Test func aQuestionsOptionPickPressesItsNumber() throws {
+    let (choice, key) = (1, "DIGIT:2")
     let (r, keys, _, owner) = try make("question")
     defer { r.teardown(); keys.remove() }
     let o = try offered(r)

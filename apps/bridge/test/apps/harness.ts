@@ -168,7 +168,13 @@ export async function mkApps(
   }
   const writeCatalog = (c: unknown) => writeFileSync(fx.P.catalog, JSON.stringify(c))
   return {
-    advance: (ms: number) => advanceSteps(o.clock as FakeClock, ms),
+    /** Only the last 20 s of a long wait run step by step (each step is a real pause); nothing is due in between but pings. */
+    advance: (ms: number) => {
+      const clock = o.clock as FakeClock
+      const last = Math.min(ms, 20_000)
+      clock.set(clock.now() + ms - last)
+      return advanceSteps(clock, last)
+    },
     h,
     fx,
     svc,

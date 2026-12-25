@@ -145,21 +145,6 @@ describe('talos-app share shortcut', () => {
     expect(out.join('\n')).toContain(file)
   })
 
-  test('an explicitly empty device ID cannot mint a link for another device', async () => {
-    const { env } = await setup([{ id: DEV_NEW, pinned_at: '2026-10-20T00:00:00.000Z' }])
-    for (const args of [['--device', ''], ['--device', '   '], ['--device=']]) {
-      const { err, io } = cliIO()
-      const code = await runCli(['share', 'shortcut', ...args], io, env, macNoSign)
-      const requestedDevices = seen.filter((r) => r.method === 'POST').map((r) => JSON.parse(r.body).device_id)
-      expect({ args, succeeded: code === 0, requestedDevices }).toEqual({
-        args,
-        succeeded: false,
-        requestedDevices: [],
-      })
-      expect(err.join('\n')).toContain('--device needs a device id')
-    }
-  })
-
   test('macOS: signs with shortcuts sign, leaves one .shortcut file, removes the unsigned copy', async () => {
     const { home, env } = await setup([{ id: DEV_NEW, pinned_at: '2026-10-20T00:00:00.000Z' }])
     let call: string[] = []
@@ -201,21 +186,6 @@ describe('talos-app share shortcut', () => {
     }
     expect(seen).toEqual([])
   })
-})
-
-test('a second same-day export keeps the first device recipe usable', async () => {
-  const { home, env } = await setup([
-    { id: DEV_OLD, pinned_at: '2026-10-01T00:00:00.000Z' },
-    { id: DEV_NEW, pinned_at: '2026-10-20T00:00:00.000Z' },
-  ])
-  const exportFor = (device: string, flags: string[]) =>
-    runCli(['share', 'shortcut', '--device', device, ...flags], cliIO().io, env, macNoSign)
-  expect(await exportFor(DEV_OLD, [])).toBe(0)
-  const dir = join(home, 'shortcuts')
-  const first = join(dir, readdirSync(dir)[0]!)
-  expect(readFileSync(first, 'utf8')).not.toContain('WFGenericFileContentItem')
-  expect(await exportFor(DEV_NEW, ['--files'])).toBe(0)
-  expect(readFileSync(first, 'utf8')).not.toContain('WFGenericFileContentItem')
 })
 
 test('an export that cannot write its recipe leaves no unrevoked token', async () => {

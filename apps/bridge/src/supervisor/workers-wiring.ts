@@ -159,6 +159,7 @@ export function dedicatedThreads(
         ...(opts.success && opts.data.fleet_lead === true ? { fleetLead: true as const } : {}),
         ...(eff.mcpAllow !== undefined ? { mcpAllow: eff.mcpAllow } : {}),
         ...ownPlugins(t),
+        ...unreadOpts(t.session_opts, opts.success, ['compact_window']),
         sub: {
           parentId: sub.parentId,
           ownCwd: sub.ownCwd,

@@ -1,5 +1,193 @@
 # Changelog
 
+## The Mac app says version 0.1.53
+
+- The entries below, down to version 0.1.52, are new in this version.
+
+## A new app icon
+
+- The icon is now only the robot's head on plain orange, so you can see its face at every size.
+- It is the same on the iPhone, on the Mac, in the browser and on the launch screen.
+
+## An update that is cut off is put back completely
+
+- If your Mac loses power or its disk fills up in the middle of an update, Talos now puts all of its own files back to the version you had. Before, a mix of old and new could stay, and Try again could not repair it.
+
+## The old undo copies are deleted
+
+- After this update, Talos deletes once the copies of files that "Undo to here" saved in Talos's own folder. Nothing uses them any more, and they take up space. Files in your own folders are not touched.
+
+## One line when you connect a device
+
+- Connecting a device now leaves one line in your chat instead of two. A device that got in any other way is still announced.
+
+## Setup stops offering a server you already joined
+
+- Once your Mac is on a server, "Use Talos on your phone" shows two choices; "Join a server" is only there while you have none.
+
+## An update no longer leaves a thread's background work lying
+
+- An automatic update now also waits, for up to 3 minutes, for a thread that runs something in the background between two answers. If the update still stops that work, the thread wakes by itself, is told what was stopped and can start it again. The line in your main chat names the thread. A thread you parked or stopped stays that way.
+
+## A sleeping thread answers sooner
+
+- When you start typing into a thread that went to sleep, your Mac wakes it while you write. It costs nothing of your Claude plan.
+- A message you send just as a thread falls asleep now wakes it. Before, it could wait until you wrote again.
+
+## A broken tool server no longer slows every wake
+
+- When a tool server does not connect, a sleeping thread now starts without it after one minute instead of two, and for the next hour starts without that wait. The agent is told those tools are missing. Talos tries them again sooner if you change their settings, sign in to a server or restart the thread.
+
+## A long thread gets shorter while it sleeps
+
+- When a very long thread has been quiet for a while, your agent sums up its memory of it before it sleeps, so your next message there doesn't have to read the whole conversation again. Your chat stays as it is. It is not done if you switched compacting off in Claude Code. Your main agent and threads where you set your own limit are left alone.
+
+## Setup asks whether to keep your Mac awake
+
+- At the end of setup on the Mac, Talos asks once: "Keep this Mac awake while it's plugged in?" A sleeping Mac can't answer you. You can change your answer in Mac Permissions & Startup, General. A Mac that is already set up isn't asked.
+
+## Updates finish sooner
+
+- After "Update now", Talos no longer waits for its own 30-second timer: it restarts as soon as the new version is ready, and says "updated" once your agent has been running well for 20 seconds.
+
+## One broken side feature no longer keeps Talos offline
+
+- If the saved list of a job's steps cannot be read, jobs with steps switch off and the rest of Talos starts as usual. Until then a card comes even for things you always allow.
+- When an update is put back because the new version could not start, the Mac app's details and its log now say why.
+- After an update was put back, Try again and Check for Updates now try that version once more. Automatic checks still wait a week.
+
+## A dropped folder says why it doesn't fit
+
+- When your Mac has less than 5 GB free, Talos now says that it keeps that much free, instead of only "not enough space". The message goes away with your next drop.
+
+## "Didn't answer" goes away once it did
+
+- When your agent answers after all, the "read your message but didn't answer" card finishes by itself, and Ask again never sends an answered message a second time.
+
+## Your chats come along to another server
+
+- When you move Talos to another server, you can scroll back to your old messages and files again. Before, the app stopped showing most of them, although your computer still had them. If you have already moved, this update brings them back where it can tell the old server's messages from the new one's; it cannot always.
+
+## Approval cards say what they know, more simply
+
+- A card that copies one file is titled "Copy a file?", and a copy or move keeps its own title when the AI's reading disagrees with your agent. The warnings and buttons are as before.
+- The AI's reading now sets its sentence against your agent's words only when the command really does something else.
+- A card that has been standing still no longer answers "Too quick".
+
+## The iPhone app no longer waits for your Mac
+
+- When you open Talos on your iPhone, it shows your chats right away and checks your Mac at the same time. Before, it could wait up to 10 seconds if your Mac was asleep.
+
+## Talos opens faster on a weak connection
+
+- The iPhone app no longer downloads the Talos logo again each time you open it, so your chats are there sooner.
+
+## A scheduled job no longer stays on "running"
+
+- If Talos stopped just as a job began, the job could say it was running for a day and Run now was refused. Talos now marks that run as failed when it is back, and you can run it again.
+
+## A new scheduled job waits for its first time
+
+- When you made a daily job for 9:00 at 10:00, it ran right away, though the card said tomorrow. Now its first run is tomorrow at 9:00.
+
+## A long job in a thread is no longer called failed
+
+- A job that worked for more than about 40 minutes in a thread with its own session was said to have run out of time, and could then be done twice. It now shows "Running long" for as long as the session works on it.
+
+## Run now says what happens to a one-time job
+
+- Run now on a one-time job says that it runs now instead of at its time, and not again.
+
+## Undo to here is gone
+
+- "Undo to here" was switched off in 0.1.44. It is now taken out of Talos, along with "Undos" in the Always allowed list. The copies it saved in Talos's own folder are deleted once, after the update.
+
+## What the extra lock does not cover
+
+- Help for "Extra lock on protected files" now also names a hook inside a project's skill or agent file. Your agent's own notes name the same three limits.
+
+## Your agent knows Talos
+
+- Ask your agent how something in Talos works, where a setting is or what to try when something fails: it now looks it up in the same Help you read, without asking for your permission first.
+
+## The reminder about claims without evidence is gone
+
+- Your agent no longer gets a note after it says something flatly without saying how it knows. An update removes that check, also when you had changed its line in your settings; the update shows you the old line and keeps a copy of the file.
+
+## A new agent's own file is about you
+
+- A new agent's `CLAUDE.md` holds only what you told it about yourself and about it. Talos's own rules are two short files that updates replace; your existing agent's `CLAUDE.md` is not changed.
+- Setup no longer asks what your agent should never do. A scheduled job now says what it chose when it had to decide by itself.
+
+## Your agent hears which helpers a restart stopped
+
+- When your main agent is restarted while helpers are working for it, it is now told which ones were stopped, so it can start them again. Before, it went quiet. Nothing is said if you pressed Stop.
+
+## Background helpers can ask you too
+
+- When a helper working in the background needs your OK after your agent has finished answering, you now get the card. Before, the helper was refused. The card closes when you answer it or the helper ends, when you press Stop, at an update, or after about an hour.
+
+## You read a thread's reply while it is being written
+
+- A thread with its own session on the SDK now shows its reply as it grows, like your main chat. Before, it appeared only when it was finished. Threads that run in a terminal stay as before.
+- A half-written reply no longer stays on the screen after the Mac's helper crashes, in any chat.
+
+## "Run my morning brief now"
+
+- Say it to your agent and you get a card: tap Run and the job runs once, as with Run now in Schedules. The card says if the planned run still comes. A job that is on hold stays on hold until you approve it.
+
+## Your agent can search your chats
+
+- Ask for something said long ago, such as a name you sent in October, and your agent can search the chat messages for it. An agent in a thread with its own session searches only that thread.
+
+## Your agent goes on after the plan's limit
+
+- When work stops at your plan's usage limit and the reset is less than a day away, Talos now goes on by itself a minute after the reset, and says so. The waiting wake-up is in your list of schedules, where you can cancel it. Turn off "Continue at the usage limit" if you don't want this. A thread you parked yourself stays parked.
+
+## Your agent can use the Talos browser
+
+- When the Talos browser is installed, your agent now has the tools to use it: open pages, read them, click and fill in forms. You don't connect anything. It shows as "browser" in your agent's Tools list, where you can switch it off or remove it. Threads that run in a terminal don't get it.
+
+## Catching up uses less data
+
+- When you open Talos or come back after a while, your Talos server now packs what it sends, as it already does for a thread's messages. After a night away this is less than half the data, which you notice on a slow connection (#435).
+
+## Put a thread to sleep yourself
+
+- "Let it sleep" in a thread's menu puts it under the moon, on all your devices. A new message wakes it, or you choose "Wake it up". An archived thread stays away until you bring it back; a sleeping one comes back by itself.
+- The moon now holds the same threads on your phone and your Mac.
+
+## Update your Mac from your phone
+
+- When a new version is ready on your Mac, Settings, About on your phone says so, with the button "Update Mac". Your Mac waits until your agent has finished, updates, and your phone shows how it went. Until it starts you can cancel. If the new version doesn't start properly, your Mac goes back to the one before it by itself, and that version can then only be tried again on the Mac (#1672).
+
+## Your chats are kept for good
+
+- Your Mac now keeps your chats for good. Before, messages older than 90 days were deleted without a word. If you had set a number of days yourself, it stays.
+- Want old messages deleted? Choose 30, 90 or 180 days or 1 year in Settings, under Privacy & sharing, Chats and attachments, "Keep chats on your Mac". Talos asks first, and nothing is deleted for an hour.
+- Your agent remembers a thread you haven't used for a while. Claude deletes its own record of a conversation after 30 days, and every session Talos starts now tells it not to. If you also use Claude Code outside Talos, that can still delete those records; your messages in Talos stay.
+- Your Mac keeps its copies of files your agent sent you as long as your chats.
+
+## Talos no longer holds back near your plan limit
+
+- Your thread agents now start and keep running until Claude itself says your limit is reached. Before, Talos stopped waking them at 80% of the five-hour limit or 85% of the week, and put them all to sleep at 95%.
+- If you want that back, ask your agent to hold back near your plan limit. It works with the same numbers as before. The switch and the three percentage boxes are gone from Settings.
+- If you had changed those numbers, holding back stays on for you until you ask your agent to turn it off. If you had switched it off, it stays off. Otherwise it is now off.
+
+## Post a bug report on GitHub too
+
+- After "Report a bug" has sent your report, you can press "Also post it on GitHub". It opens a new issue with your words and the versions already filled in: no screenshot, no logs, no messages. Anyone can read it there, you need a GitHub account, and nothing is posted until you press the last button yourself. The button shows only when your report stays on your own Talos server and computer.
+- If setup stops, it now says to send its log to the person who gave you Talos.
+
+## The Mac app before setup is finished
+
+- "Open Talos", its "Start Talos" button and "Talos Help" now bring the setup window forward instead of an empty grey window or the Advanced settings. Quick message says "Finish setting up Talos first." with a button for it.
+- Settings says once that Talos isn't set up yet, with a button that sets it up.
+- Privacy & access says "Not allowed yet" unless macOS says you really said no, and the screen line shows once, in plain words.
+- The "Checking" line while setup looks for your Claude sign-in now says what it checks, and the page stays still when the button appears. Setup also says that macOS may show a few notes, and that you don't have to do anything.
+- Starting has one name everywhere: "Start Talos". The agent's card shows its technical lines only when something is wrong.
+- "Report a bug" in setup says who to send the log to, and its main button shows the file.
+
 ## The Mac app says version 0.1.52
 
 - The entries below, down to version 0.1.51, are new in this version.
@@ -11,6 +199,7 @@
 ## Updates keep coming if one Mac breaks
 
 - Every update is signed, and Talos installs only what is signed. Until now one single Mac could do that. Now a second one can too, so your Talos goes on getting updates by itself if the first Mac is ever lost.
+
 ## "Is working" ends sooner after an answer
 
 - Your main agent no longer takes an extra step after each answer to confirm that it got your message.

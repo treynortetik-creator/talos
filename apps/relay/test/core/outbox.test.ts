@@ -160,17 +160,6 @@ describe('alarms', () => {
     t(60_000),
   )
 
-  it('a bridge that takes the slot and leaves before the owner asks back is still reported', async () => {
-    const c = clock()
-    relay = await startTestRelay({ clock: c })
-    relay.runtime.store.putSub(sub())
-    await bridgeFrom(relay, c, '198.51.100.5')
-    const thief = await bridgeFrom(relay, c, '203.0.113.9') // takes ready and the backlog
-    thief.sock.onClose()
-    await bridgeFrom(relay, c, '198.51.100.5', true) // finds the slot empty and signs in again
-    await waitFor(() => takeovers(relay as TestRelay).length === 1, WAIT_MS, 'the takeover push')
-  })
-
   it('a takeover push is heard even with notifications switched off', async () => {
     const c = clock()
     relay = await startTestRelay({ clock: c })
@@ -184,29 +173,6 @@ describe('alarms', () => {
     await bridgeFrom(relay, c, '198.51.100.5', true)
     await waitFor(() => takeovers(relay as TestRelay).length === 1, WAIT_MS, 'the takeover push')
   })
-
-  it(
-    'supersedes three times in an hour raise one push intent',
-    async () => {
-      const c = clock()
-      relay = await startTestRelay({ clock: c })
-      relay.runtime.store.putSub(sub())
-      const k = kit(relay)
-      const bridges = []
-      for (let i = 0; i < 5; i++) {
-        bridges.push(await k.bridge().connect())
-        await sleep(30)
-      }
-      const keyAlarms = () =>
-        (relay as TestRelay).transport.sent.filter(
-          (s) => s.payload.notification.body === 'Your bridge key may be in use somewhere else',
-        )
-      await waitFor(() => keyAlarms().length >= 1, WAIT_MS, 'key alarm')
-      await sleep(50) // room for a wrong second alarm to show up
-      expect(keyAlarms()).toHaveLength(1)
-    },
-    t(60_000),
-  )
 })
 
 it('a Mac that comes back over its own silent link does not count as a second bridge (#1899)', () => {

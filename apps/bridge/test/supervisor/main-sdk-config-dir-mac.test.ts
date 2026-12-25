@@ -21,7 +21,7 @@ const beat = (w: ReturnType<typeof world>, kind: Beat) => {
 }
 
 it('a Mac: the app’s pane has X, the app lets go, and the SDK child started through MainRuntime gets X and resumes the session', async () => {
-  const login = { HOME: '/home/alex', CLAUDE_CONFIG_DIR: X }
+  const login = { HOME: '/nohome/alex', CLAUDE_CONFIG_DIR: X }
   const w = world({ login })
   w.deps.macSdk = macOf(login)
   const app = { paneUp: true }
@@ -38,15 +38,15 @@ it('a Mac: the app’s pane has X, the app lets go, and the SDK child started th
 })
 
 it('a Mac: the folder is the login environment’s, never supervisor.json’s env (the app’s pane does not see that)', async () => {
-  const login = { HOME: '/home/alex', CLAUDE_CONFIG_DIR: '/home/alex/B/.claude' }
-  const w = world({ login, env: { CLAUDE_CONFIG_DIR: '/home/alex/A/.claude' } })
+  const login = { HOME: '/nohome/alex', CLAUDE_CONFIG_DIR: '/nohome/alex/B/.claude' }
+  const w = world({ login, env: { CLAUDE_CONFIG_DIR: '/nohome/alex/A/.claude' } })
   w.deps.macSdk = macOf(login)
   const main = new MainRuntime(w.home, w.deps, w.sdk.queryFn, undefined, { paneGone: async () => true })
   await main.attachOrStart(true)
-  expect(childEnv(w).CLAUDE_CONFIG_DIR).toBe('/home/alex/B/.claude')
+  expect(childEnv(w).CLAUDE_CONFIG_DIR).toBe('/nohome/alex/B/.claude')
   await main.stop()
-  const bare = world({ login: { HOME: '/home/alex' }, env: { CLAUDE_CONFIG_DIR: '/home/alex/A/.claude' } })
-  bare.deps.macSdk = macOf({ HOME: '/home/alex' })
+  const bare = world({ login: { HOME: '/nohome/alex' }, env: { CLAUDE_CONFIG_DIR: '/nohome/alex/A/.claude' } })
+  bare.deps.macSdk = macOf({ HOME: '/nohome/alex' })
   const m2 = new MainRuntime(bare.home, bare.deps, bare.sdk.queryFn, undefined, { paneGone: async () => true })
   await m2.attachOrStart(true)
   expect('CLAUDE_CONFIG_DIR' in childEnv(bare)).toBe(false)
@@ -56,7 +56,7 @@ it('a Mac: the folder is the login environment’s, never supervisor.json’s en
 for (const kind of ['falls-back', 'no-field', 'stale', 'none'] as const) {
   it(`a Mac (app heartbeat: ${kind}): "No conversation found" stops the retries and keeps Main stopped, and the bridge speaks only if a live app said it will (no pane is started here)`, async () => {
     const w = world({ initFails: MISSING })
-    w.deps.macSdk = macOf({ HOME: '/home/alex' })
+    w.deps.macSdk = macOf({ HOME: '/nohome/alex' })
     const main = new MainRuntime(w.home, w.deps, w.sdk.queryFn, undefined, { paneGone: async () => true })
     beat(w, kind)
     await main.attachOrStart(true)

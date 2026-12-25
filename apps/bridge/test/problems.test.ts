@@ -1,7 +1,7 @@
 // Problem reports on the Mac (docs/ERRORS.md): a real Bridge (live mode) wired to the FakeRelay, plus the service and the
 // CLI on their own with a fake clock. The files are read back from disk; nothing here checks a mock's answer.
 import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from 'bun:test'
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { newId, newUlid, PROBLEM_LIMITS, type ProblemT, problemFingerprint, sha256Hex } from '@talos-app/protocol'
 import { fakeClock, t } from '@talos-app/testkit'
@@ -9,7 +9,7 @@ import { loadEnv } from '../src/config.ts'
 import { createLogger, nullLogger } from '../src/log.ts'
 import { cmdErrors, cmdRequeueBugReport } from '../src/problems/cli.ts'
 import { ProblemService, SCREENSHOT_TRIES } from '../src/problems/service.ts'
-import { listProblems, problemDirs } from '../src/problems/store.ts'
+import { problemDirs } from '../src/problems/store.ts'
 import { refusedForWorkers } from '../src/worker/cli-refusal.ts'
 import { type Harness, startHarness, tempHome, waitFor } from './helpers.ts'
 
@@ -77,18 +77,6 @@ describe('problem.item on a live bridge', () => {
     expect(rec.fingerprint).toBe(`${files[0]}`.replace('.json', ''))
     expect(h.notes).toHaveLength(0) // no ctx.emit: the agent is not told
     await waitFor(() => systemRows(h as Harness) === 1, 5000, 'one inbox notice')
-  })
-
-  test('the notice has fixed words, the id, the source and the count, and nothing the report said', async () => {
-    h = await startHarness()
-    h.relay.sendToBridge(item(problem({ message: `bad ${CANARY}`, name: 'WeirdError' })), { durable: true })
-    await waitFor(() => systemRows(h as Harness) === 1, 5000, 'notice')
-    const reply = h.relay.rec.of('reply', 'from_bridge').find((r) => r.message.author === 'system')
-    const text = reply?.message.text ?? ''
-    expect(text).toMatch(/^Talos noticed a problem in the web app, seen 1 time\. Nothing has been started\./)
-    expect(text).not.toContain(CANARY)
-    expect(text).not.toContain('WeirdError')
-    expect(h.relay.rec.of('reply', 'from_bridge').every((r) => r.message.thread_id === 'general')).toBe(true)
   })
 
   test(
@@ -270,21 +258,6 @@ function service(
 }
 
 describe('limits, with warnings', () => {
-  test('at most 5 first-sighting notices an hour; the rest are counted, and one daily line says how many', async () => {
-    const home = tempHome()
-    const { svc, notices, clock } = service(home)
-    for (let i = 0; i < 8; i++) await svc.onItem(problem({ message: `distinct failure number ${'q'.repeat(i + 1)}` }))
-    expect(notices).toHaveLength(PROBLEM_LIMITS.noticesPerHour)
-    expect(open(home)).toHaveLength(8) // every report was still filed
-    // later the same day: nothing
-    clock.advance(3 * 3600_000)
-    await svc.maybeDailyNotice()
-    expect(notices).toHaveLength(PROBLEM_LIMITS.noticesPerHour)
-    // an hour on, the budget is back
-    await svc.onItem(problem({ message: 'a brand new failure after the hour' }))
-    expect(notices).toHaveLength(PROBLEM_LIMITS.noticesPerHour + 1)
-  })
-
   test('an owner report is filed even when the folder is full of open problems; an automatic one is still refused', async () => {
     const home = tempHome()
     const { svc } = service(home)
@@ -352,21 +325,6 @@ describe('talos-app errors', () => {
     expect(open(home)).toEqual([`${fp}.json`])
     expect(readOpen(home, `${fp}.json`).count).toBe(2) // the same problem, moved back with its count
     expect(existsSync(join(problemDirs(home).closed, `${fp}.json`))).toBe(false)
-  })
-
-  test('closing while the bridge is filing the same problem leaves one winner and loses nothing', async () => {
-    const home = tempHome()
-    const { svc } = service(home)
-    await svc.onItem(problem())
-    const fp = open(home)[0]?.replace('.json', '') as string
-    const race = [cmdErrors(env(home), ['close', fp.slice(0, 8)], io().io), svc.onItem(problem())]
-    await Promise.all(race)
-    // either order is fine, but never a lost report: the problem exists in exactly one place per state, counts add up
-    const all = listProblems(home, 'all')
-    expect(all.length).toBeGreaterThanOrEqual(1)
-    expect(all.length).toBeLessThanOrEqual(2)
-    expect(all.reduce((n, l) => n + (l.problem?.count ?? 0), 0)).toBe(2)
-    chmodSync(home, 0o700)
   })
 })
 

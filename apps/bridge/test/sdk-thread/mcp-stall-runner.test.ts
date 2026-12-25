@@ -7,6 +7,7 @@ import type { WorkerPlanRequest } from '@talos-app/protocol'
 import { FAKE_THREAD, fakeClock, fakeSdkQuery } from '@talos-app/testkit'
 import type { DescendantWatch } from '../../src/sdk-thread/descendants.ts'
 import { DEFAULT_BOUNDS } from '../../src/sdk-thread/group.ts'
+import { MCP_SKIP_MS, type McpSkip, skipStands } from '../../src/sdk-thread/mcp-stall.ts'
 import type { SdkQueryFn, SdkStore, SdkThreadPort, StoredSdk } from '../../src/sdk-thread/port.ts'
 import { SdkThreadRunner } from '../../src/sdk-thread/runner.ts'
 import { hostPart } from './host-part.ts'
@@ -30,7 +31,7 @@ class MemStore implements SdkStore {
 }
 
 const ID = FAKE_THREAD.id
-const OTHER = { ...FAKE_THREAD, id: 'work', cwd: '/home/alex/work' }
+const OTHER = { ...FAKE_THREAD, id: 'work', cwd: '/nohome/alex/work' }
 const SESSION = 'aaaaaaaa-0000-4000-8000-000000000001'
 const FULL = (id: string) => `/h/workers/${id}/mcp.json`
 const TALOS_ONLY = (id: string) => `/h/workers/${id}/mcp-talos-only.json`
@@ -88,7 +89,7 @@ function rig(o: { servers?: string[]; hung?: string[]; max?: number | null; stuc
       }
     },
     ...hostPart(),
-    loginEnv: () => ({ PATH: '/usr/bin', HOME: '/home/alex' }),
+    loginEnv: () => ({ PATH: '/usr/bin', HOME: '/nohome/alex' }),
     sessionSaved: () => true,
     newSessionId: () => SESSION,
     nonce: () => 'ab'.repeat(16),
@@ -175,13 +176,13 @@ const sentences = (r: ReturnType<typeof rig>) => r.posts.filter(([t]) => t === I
 
 it('starts a resumed thread without the one server that never connects, and says so once', async () => {
   const r = await resumable({ hung: ['bad'] })
-  const { base, result } = await startThrough(r, 2)
+  const { base, result } = await startThrough(r, 1)
   expect(result).toBe('started')
-  expect(r.sdk.children.length - base).toBe(3)
-  // A and B carry the full file, C only talos-app (the plan's own flag, never an empty list on the thread)
-  expect(filesOf(r, base)).toEqual([['talos-app', 'bad'], ['talos-app', 'bad'], ['talos-app']])
-  expect(r.plans.slice(-3).map((p) => p.mcpOnlyTalos)).toEqual([undefined, undefined, true])
-  expect(r.plans.slice(-3).map((p) => p.thread)).toEqual([FAKE_THREAD, FAKE_THREAD, FAKE_THREAD])
+  expect(r.sdk.children.length - base).toBe(2)
+  // the first carries the full file, the second only talos-app (the plan's own flag, never an empty list on the thread)
+  expect(filesOf(r, base)).toEqual([['talos-app', 'bad'], ['talos-app']])
+  expect(r.plans.slice(-2).map((p) => p.mcpOnlyTalos)).toEqual([undefined, true])
+  expect(r.plans.slice(-2).map((p) => p.thread)).toEqual([FAKE_THREAD, FAKE_THREAD])
   expect(r.runner.stateOf(ID)).toBe('running')
   expect(r.sdk.last().inputs.length).toBe(1) // the pointer went into the third child
   expect(sentences(r)).toHaveLength(1)
@@ -191,9 +192,9 @@ it('starts a resumed thread without the one server that never connects, and says
 
 it('fails as before, and can be retried, when even the talos-app-only start does not come up', async () => {
   const r = await resumable({ hung: ['talos-app'] })
-  const { base, result } = await startThrough(r, 3)
+  const { base, result } = await startThrough(r, 2)
   expect(result).toBe('failed')
-  expect(r.sdk.children.length - base).toBe(3)
+  expect(r.sdk.children.length - base).toBe(2)
   expect(r.runner.stateOf(ID)).toBe('failed')
   expect(r.runner.entryOf(ID)?.error).toMatchObject({
     code: 'start_failed',
@@ -210,33 +211,40 @@ it('fails as before, and can be retried, when even the talos-app-only start does
   expect(r.sdk.last().mcpServersInFile).toEqual(['talos-app', 'bad'])
 })
 
-it('leaves no retry behind after a degraded start, and the next start asks for the full list again', async () => {
+it('starts straight without them for an hour, telling the agent, until their settings change', async () => {
   const r = await resumable({ hung: ['bad'] })
-  await startThrough(r, 2)
-  expect(r.rec().retryTries).toBe(0)
-  expect(r.rec().retryTimer).toBeNull()
-  expect(r.audits.filter(([e]) => e === 'sdk_start_retry')).toEqual([])
-  r.sdk.last().finishTurn()
-  await flush()
-  expect(r.runner.stateOf(ID)).toBe('idle') // the talos-only start is not a changed launch: no 'update' park
-  const kids = r.sdk.children.length
-  await r.tick(60 * 60_000) // the idle park
-  expect(r.runner.stateOf(ID)).toBe('parked')
-  expect(r.sdk.children.length).toBe(kids)
-  r.hung.length = 0 // the owner fixed the server
-  r.posts.length = 0
-  expect(await r.runner.notify(ID)).toBe('started')
-  expect(r.sdk.children.length).toBe(kids + 1)
-  expect(r.sdk.last().mcpServersInFile).toEqual(['talos-app', 'bad'])
-  expect(r.plans.at(-1)?.mcpOnlyTalos).toBeUndefined()
-  expect(sentences(r)).toEqual([])
+  await startThrough(r, 1)
+  expect([r.rec().retryTries, r.rec().retryTimer, r.audits.filter(([e]) => e === 'sdk_start_retry')]).toEqual([
+    0,
+    null,
+    [],
+  ])
+  const skip = (r.rec() as unknown as { mcpSkip: McpSkip }).mcpSkip
+  expect(skipStands(skip, skip.key, skip.at + MCP_SKIP_MS)).toBe(false) // after the hour every server is tried again
+  const next = async () => {
+    r.sdk.last().finishTurn()
+    await flush()
+    expect(r.runner.stateOf(ID)).toBe('idle') // the talos-only start is not a changed launch: no 'update' park
+    await r.runner.park(ID, 'owner')
+    r.posts.length = 0
+    const kids = r.sdk.children.length
+    expect(await r.runner.notify(ID)).toBe('started') // no wait at all
+    return r.sdk.children.length - kids
+  }
+  expect([await next(), r.sdk.last().mcpServersInFile]).toEqual([1, ['talos-app']])
+  expect(r.sdk.last().options.systemPrompt).toMatchObject({ append: expect.stringContaining('"bad"'), snapshot: false })
+  expect(sentences(r)).toEqual([]) // the owner was told the first time
+  r.state.servers = ['talos-app', 'bad', 'new'] // the settings changed
+  r.hung.length = 0
+  await next()
+  expect(r.sdk.last().mcpServersInFile).toEqual(['talos-app', 'bad', 'new'])
 })
 
 it('puts no definition value into a post, an audit or an error', async () => {
   const r = await resumable({ servers: ['talos-app', 'bad', 'urlsrv'], hung: ['bad'] })
-  await startThrough(r, 2)
+  await startThrough(r, 1)
   const bad = await resumable({ servers: ['talos-app', 'bad', 'urlsrv'], hung: ['talos-app'] })
-  await startThrough(bad, 3)
+  await startThrough(bad, 2)
   for (const x of [r, bad]) {
     const all = JSON.stringify([x.posts, x.audits, x.runner.entryOf(ID)?.error])
     for (const secret of ['sk-secret', 'token=abc', 'https://x', 'Bearer', 'talos.js'])

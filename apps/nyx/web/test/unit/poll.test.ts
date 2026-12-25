@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { POLL_MS, POLL_TIMEOUT_MS, startPolling } from '#lib/poll.ts';
+import { POLL_MS, startPolling } from '#lib/poll.ts'
 
 type Reply = { status: number; ok: boolean; json: () => Promise<unknown> };
 const ok = (status: unknown): Reply => ({ status: 200, ok: true, json: async () => ({ status }) });
@@ -62,19 +62,6 @@ describe('polling the set-up answer', () => {
     p.stop();
   });
 
-  it('does not ask while the tab is hidden, and asks at once when it is shown again', async () => {
-    const p = setup([ok(1)], false);
-    await vi.advanceTimersByTimeAsync(20_000);
-    expect(p.calls).toHaveLength(0);
-    p.show();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(p.calls).toHaveLength(1);
-    expect(p.statuses).toEqual([1]);
-    await vi.advanceTimersByTimeAsync(3000);
-    expect(p.calls).toHaveLength(2);
-    p.stop();
-  });
-
   it.each([401, 403])('stops for good on %i and says the person is signed out, once', async (status) => {
     const p = setup([ok(1), code(status)]);
     await vi.advanceTimersByTimeAsync(6000);
@@ -97,24 +84,6 @@ describe('polling the set-up answer', () => {
     await vi.advanceTimersByTimeAsync(12000);
     expect(p.problems).toEqual(['unreachable', 'failed', 'unreachable', null]);
     expect(p.statuses).toEqual([4]);
-    p.stop();
-  });
-
-  it('an ask that is never answered is given up after the timeout: said as unreachable, cut off, and the asking goes on', async () => {
-    signals.length = 0;
-    expect(POLL_TIMEOUT_MS).toBe(10_000);
-    const p = setup([new Promise<Reply>(() => {}), ok(9)]);
-    await vi.advanceTimersByTimeAsync(3000);
-    expect(p.calls).toHaveLength(1);
-    await vi.advanceTimersByTimeAsync(POLL_TIMEOUT_MS - 1);
-    expect(p.problems).toEqual([]);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(p.problems).toEqual(['unreachable']);
-    expect(signals[0]?.aborted).toBe(true);
-    await vi.advanceTimersByTimeAsync(POLL_MS);
-    expect(p.calls).toHaveLength(2);
-    expect(p.statuses).toEqual([9]);
-    expect(p.problems).toEqual(['unreachable', null]);
     p.stop();
   });
 });

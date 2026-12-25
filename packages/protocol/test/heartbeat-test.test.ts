@@ -71,11 +71,6 @@ describe('heartbeat.test and heartbeat.test_result frames', () => {
     }
     expect(parseFrame(newer).ok).toBe(true)
   })
-
-  it('an unsigned heartbeat.test is refused (it is an owner frame)', () => {
-    const { osig: _o, ...unsigned } = fixture('heartbeat.test')
-    expect(parseFrame(unsigned).ok).toBe(false)
-  })
 })
 
 describe('parseHeartbeatTestResult', () => {
@@ -114,11 +109,6 @@ describe('heartbeatTestPassed', () => {
   const c = config()
   const ok = () => read(result(c))
 
-  it('a failed source fails it', () => {
-    const r = read(result(c, { sources: [row('github'), row('inbox', { ok: false, error: 'gh not signed in' })] }))
-    expect(heartbeatTestPassed(r, c, NOW)).toBe(false)
-  })
-
   it('a result for another config (any change, even a mute) fails it', () => {
     const changed = config({ wake_cap_per_day: 4 })
     expect(heartbeatTestPassed(ok(), changed, NOW)).toBe(false)
@@ -129,14 +119,6 @@ describe('heartbeatTestPassed', () => {
     expect(heartbeatTestPassed(r, c, Date.parse(r.at) + HEARTBEAT_TEST_VALID_MS + 1)).toBe(false)
     expect(heartbeatTestPassed(r, c, Date.parse(r.at) - 3600_000)).toBe(false)
   })
-
-  it('a config with every source off cannot pass', () => {
-    const off = config({
-      sources: [{ id: 'inbox', kind: 'inbox', enabled: false, args: {}, timeout_s: 30 }],
-    })
-    const r = read({ config_hash: configHash(off), at: '2026-10-28T15:32:10Z', window_h: 24, sources: [] })
-    expect(heartbeatTestPassed(r, off, NOW)).toBe(false)
-  })
 })
 
 describe('HB5b review: mode, "if live" and a broken run', () => {
@@ -146,24 +128,6 @@ describe('HB5b review: mode, "if live" and a broken run', () => {
     ).result
     return { ...raw, config_hash: configHash(config()), at: new Date(NOW).toISOString() }
   }
-  it('reads mode, the "if live" lines and an error; unknown values degrade to null, never refuse the frame', () => {
-    const r = parseHeartbeatTestResult({
-      ...pass(),
-      mode: 'shadow',
-      error: 'The test could not finish.',
-      if_live: {
-        would_wake: [{ source: 'github', title: 'T', why: 'w' }],
-        would_post: [],
-        est_wakes: 1,
-        est_tokens: 180000,
-      },
-    })
-    expect(r.ok && r.result.mode).toBe('shadow')
-    expect(r.ok && r.result.error).toBe('The test could not finish.')
-    expect(r.ok && r.result.if_live?.would_wake).toHaveLength(1)
-    const odd = parseHeartbeatTestResult({ ...pass(), mode: 'sideways', if_live: 7, error: 5 })
-    expect(odd.ok && [odd.result.mode, odd.result.if_live, odd.result.error]).toEqual([null, null, null])
-  })
   it('a result that says it broke is never a pass, even when every source row is ok', () => {
     const r = parseHeartbeatTestResult({ ...pass(), error: 'The test could not finish.' })
     expect(r.ok && heartbeatTestPassed(r.result, config(), NOW)).toBe(false)

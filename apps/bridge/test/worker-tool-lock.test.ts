@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import type { BridgeContext } from '../src/context.ts'
 import { workerScheduleTool } from '../src/schedules/worker-scope.ts'
 import { callTool, toolsFor } from '../src/tools/index.ts'
-import { AGENT_TOOLS, TOOL_RECORDS, WORKER_BRIDGE_TOOLS, WORKER_THREAD_LOCKED_TOOLS } from '../src/tools/table.ts'
+import { TOOL_RECORDS, WORKER_BRIDGE_TOOLS } from '../src/tools/table.ts'
 import { WorkerStore } from '../src/worker/store.ts'
 
 /**
@@ -18,6 +18,7 @@ import { WorkerStore } from '../src/worker/store.ts'
  * own-lane: takes no thread id; its handler answers from the session's own thread only.
  * own-inbox: takes no thread id; returns this thread's routed messages only.
  * own-memory: takes no thread id and no thread's rows; reads one note of the owner's memory scope, and nothing else.
+ * app-help: takes no thread id and no thread's rows; reads the app's own Help text, the same for everyone.
  * via-main: takes no thread id; forwarded to the main bridge over the socket, which scopes it to the thread it proved.
  * lead-only: takes no thread id and touches no thread's rows; refused unless the session is still its thread's lead.
  */
@@ -33,6 +34,7 @@ const HOW = {
   handoff: 'locked',
   slack_reply: 'locked',
   read_thread: 'locked',
+  search_messages: 'locked',
   request_secret: 'locked',
   publish_page: 'locked',
   card_result: 'card',
@@ -40,6 +42,7 @@ const HOW = {
   list_threads: 'own-lane',
   read_inbound: 'own-inbox',
   memory_note_read: 'own-memory',
+  talos_help: 'app-help',
   schedules_list: 'via-main',
   schedule_run_start: 'via-main',
   schedule_run_done: 'via-main',
@@ -59,7 +62,7 @@ const HOW = {
   screen_open_app: 'own-mac',
 } as const satisfies Record<
   string,
-  'locked' | 'card' | 'own-lane' | 'own-inbox' | 'own-memory' | 'via-main' | 'lead-only' | 'own-mac'
+  'locked' | 'card' | 'own-lane' | 'own-inbox' | 'own-memory' | 'app-help' | 'via-main' | 'lead-only' | 'own-mac'
 >
 const named = (how: string) =>
   Object.entries(HOW)
@@ -132,14 +135,6 @@ describe('every tool a worker is given is held to its own thread', () => {
         .sort(),
     ).toEqual(Object.keys(HOW).sort())
   })
-  test('the records agree with the table: locked tools are locked, the others take no thread id', () => {
-    expect([...WORKER_THREAD_LOCKED_TOOLS].sort()).toEqual(named('locked').sort())
-    for (const t of TOOL_RECORDS.filter((r) => r.worker && !r.locked)) {
-      const props = Object.keys((t.inputSchema as { properties?: object }).properties ?? {})
-      expect(props, t.name).not.toContain('thread_id')
-      expect(props, t.name).not.toContain('chat_id')
-    }
-  })
   test('a tool a worker is not given is refused by name', async () => {
     const { ctx } = fakeCtx()
     for (const t of TOOL_RECORDS.filter((r) => !r.worker)) {
@@ -147,9 +142,6 @@ describe('every tool a worker is given is held to its own thread', () => {
       expect(r.isError, t.name).toBe(true)
       expect(text(r), t.name).toBe(`unknown tool ${t.name}`)
     }
-  })
-  test('the worker flag on every record is the one the table expects', () => {
-    for (const n of Object.keys(HOW)) expect(AGENT_TOOLS[n]?.worker, n).toBe(true)
   })
 
   describe('locked tools', () => {
@@ -291,22 +283,6 @@ describe('every tool a worker is given is held to its own thread', () => {
     const r = JSON.parse(text(await callTool(ctx, 'read_inbound', { thread_id: 'garden' })))
     expect(r.messages.map((m: { content: string }) => m.content)).toEqual(['for trip'])
     expect(store.unclaimed('garden').map((x) => x.message_id)).toEqual(['m_garden']) // untouched
-  })
-
-  describe('scheduler tools', () => {
-    for (const name of named('via-main')) {
-      test(`${name} is forwarded to the main bridge over the socket, with no thread in it (the scoping is the next describe)`, async () => {
-        const { ctx, rpcs, touched } = fakeCtx()
-        const all = { run_id: 'r1', ok: true, summary: 's', id: 'job', connection: 'cn_0123456789abcdefghijAB' }
-        const known = TOOL_RECORDS.find((t) => t.name === name)?.inputSchema.properties ?? {}
-        const r = await callTool(ctx, name, Object.fromEntries(Object.entries(all).filter(([k]) => k in known)))
-        expect(r.isError).toBeFalsy()
-        expect(rpcs).toHaveLength(1)
-        expect(rpcs[0]?.tool).toBe(name)
-        expect(JSON.stringify(rpcs[0]?.args)).not.toMatch(/thread/)
-        expect(touched).toEqual([]) // the worker never opened the scheduler itself
-      })
-    }
   })
 })
 

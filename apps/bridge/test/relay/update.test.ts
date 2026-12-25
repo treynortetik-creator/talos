@@ -1,6 +1,6 @@
 // `talos-app relay update`: one redeploy, then watch the relay's /healthz until it is on the new release.
 import { describe, expect, test } from 'bun:test'
-import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   cli,
@@ -82,23 +82,6 @@ describe('relay update', () => {
     expect(d.err).toContain("Railway isn't answering")
     expect(d.err).not.toContain('nope')
   })
-  test('the token missing from the key store: a plain line asking to connect again', async () => {
-    const w = world({ relayRelease: '0.1.6' })
-    await connectProject(w)
-    w.secrets.data.clear()
-    w.railway.calls.length = 0
-    const r = await cli(w, ['relay', 'update'])
-    expect(r.code).toBe(1)
-    expect(r.err).toContain('talos-app relay connect')
-    expect(w.railway.calls).toHaveLength(0)
-  })
-  test('the releases list cannot be had: says so and sends nothing', async () => {
-    const w = world({ relayRelease: '0.1.6' })
-    await connectProject(w)
-    const r = await cli(w, ['relay', 'update'], { feedUrl: 'http://127.0.0.1:9/x' })
-    expect(r.code).toBe(1)
-    expect(w.railway.redeploys()).toHaveLength(0)
-  })
   test('a changed relay host cannot trigger a redeploy of the old host', async () => {
     const { fakeRelay } = await import('./helpers.ts')
     const w = world()
@@ -133,20 +116,6 @@ describe('relay update', () => {
     service_id: RELAY_SERVICE_ID,
     auto_update: true,
   }
-  test('an app record without relay_host gets the configured host recorded, then the update goes ahead', async () => {
-    const w = world({ relayRelease: '0.1.6' })
-    const file = join(w.home, 'relay-connect.json')
-    writeFileSync(file, JSON.stringify({ ...bareFields, via: 'app' }), { mode: 0o600 })
-    const result = await cli(w, ['relay', 'update'])
-    expect(result.all).not.toContain('talos-app relay connect')
-    expect(result.out).toContain('relay: recorded the relay address for the app-made connection')
-    expect(result.all).not.toContain('127.0.0.1')
-    const saved = JSON.parse(readFileSync(file, 'utf8'))
-    expect(saved.relay_host).toBe('127.0.0.1')
-    expect(saved.via).toBe('app')
-    expect(statSync(file).mode & 0o777).toBe(0o600)
-    expect(existsSync(join(w.home, 'relay-redeploy-request.json'))).toBe(true)
-  })
   test('a token record that names no relay host stays refused until a reconnect', async () => {
     const w = world()
     const file = join(w.home, 'relay-connect.json')

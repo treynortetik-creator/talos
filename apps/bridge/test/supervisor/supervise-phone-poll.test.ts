@@ -63,7 +63,7 @@ it(
     const realSet = globalThis.setInterval
     const realClear = globalThis.clearInterval
     globalThis.setInterval = ((fn: () => void, ms?: number, ...a: unknown[]) => {
-      const h = realSet(fn, ms, ...a)
+      const h = realSet(fn, (ms ?? 0) / 20, ...a)
       if (ms === HELPER_POLL_MS) made.push(h as never)
       return h
     }) as typeof setInterval

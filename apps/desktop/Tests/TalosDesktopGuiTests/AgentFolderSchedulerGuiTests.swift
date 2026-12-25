@@ -14,23 +14,14 @@ private func runs(_ w: World) -> Int {
   ((try? String(contentsOfFile: w.clone + "/runs.log", encoding: .utf8)) ?? "").split(separator: "\n").count
 }
 
-/// What kind of thing the marker is, so each way "present" can look is one case.
-private enum Kind: CaseIterable { case file, empty, damaged, unreadable, folder, link, dangling }
+/// What kind of thing the marker is: one the app must not try to parse, and one that only an `lstat` sees.
+private enum Kind: CaseIterable { case damaged, dangling }
 
 private func plant(_ kind: Kind, at path: String) {
   let fm = FileManager.default
   try? fm.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
   switch kind {
-  case .file: fm.createFile(atPath: path, contents: Data(#"{"v":1,"reason":"launchctl","at":"2026-11-22T00:00:00Z"}"#.utf8))
-  case .empty: fm.createFile(atPath: path, contents: Data())
   case .damaged: fm.createFile(atPath: path, contents: Data("{\"v\":".utf8))
-  case .unreadable:
-    fm.createFile(atPath: path, contents: Data("{}".utf8))
-    chmod(path, 0o000)
-  case .folder: try? fm.createDirectory(atPath: path, withIntermediateDirectories: true)
-  case .link:
-    fm.createFile(atPath: path + ".target", contents: Data("{}".utf8))
-    try? fm.createSymbolicLink(atPath: path, withDestinationPath: path + ".target")
   case .dangling: try? fm.createSymbolicLink(atPath: path, withDestinationPath: path + ".nowhere")
   }
 }
@@ -39,18 +30,6 @@ private func plant(_ kind: Kind, at path: String) {
 @Suite("Agent folder: one installer run, the scheduler line", .serialized, .guiExclusive, .scratchWorld, .enabled(if: guiTestsEnabled))
 struct AgentFolderSchedulerGuiTests {
   func marker(_ w: World) -> String { w.cfgHome + "/.config/talos/chronos-not-added.json" }
-
-  @Test func createRunsTheInstallerExactlyOnceWhateverTheMarkerSays() async throws {
-    for present in [false, true] {
-      let w = try World()
-      defer { w.cleanUp() }
-      if present { plant(.file, at: marker(w)) }
-      w.flow.path = w.agent("new")
-      await w.flow.create()
-      #expect(runs(w) == 1, "marker \(present): one run, not two")
-      #expect(w.model.configured)
-    }
-  }
 
   @Test func anythingAtTheMarkerPathIsNotAddedAndTheFolderIsStillFine() async throws {
     for kind in Kind.allCases {
@@ -63,7 +42,7 @@ struct AgentFolderSchedulerGuiTests {
       #expect(w.flow.schedulerNote == AgentFolderSetup.chronosLater, "\(kind)")
       #expect(w.doneText?.contains(AgentFolderSetup.chronosLater) == true, "\(kind): said once in the card")
       #expect(w.doneText?.components(separatedBy: "scheduler").count == 2, "\(kind): once, not twice")
-      chmod(marker(w), 0o600)
+      #expect(runs(w) == 1, "\(kind): one installer run, not two")
     }
   }
 
@@ -80,7 +59,7 @@ struct AgentFolderSchedulerGuiTests {
     let w = try World(mode: "rerun")
     defer { w.cleanUp() }
     let dir = existing(w)
-    plant(.file, at: marker(w))
+    plant(.damaged, at: marker(w))
     w.flow.path = dir
     w.flow.holdStart = true  // the setup screens' way in: ensureAgentFolder, the scheduler line goes to schedulerNote
     let ok = await w.flow.ensureAgentFolder()
@@ -101,7 +80,7 @@ struct AgentFolderSchedulerGuiTests {
     // a half-made folder: no talos-app server in .mcp.json
     let b = try World(mode: "rerun")
     defer { b.cleanUp() }
-    plant(.file, at: marker(b))
+    plant(.damaged, at: marker(b))
     b.flow.path = existing(b, mcp: false)
     await b.flow.create()
     #expect(b.failedText != nil && !b.model.configured)
@@ -109,7 +88,7 @@ struct AgentFolderSchedulerGuiTests {
     // the scheduler's own exit code, not the root installer's words
     let c = try World(mode: "rerun12")
     defer { c.cleanUp() }
-    plant(.file, at: marker(c))
+    plant(.damaged, at: marker(c))
     c.flow.path = existing(c)
     await c.flow.create()
     #expect(c.failedText != nil && !c.model.configured)

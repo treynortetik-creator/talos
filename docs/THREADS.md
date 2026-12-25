@@ -24,11 +24,13 @@ you.
 The phone list and the sidebar show the same order. Agent-made threads carry a small "by Talos" tag.
 
 **Quiet threads.** A thread nobody has used for a week sleeps in a folded group, a moon and a number, at the end of the sidebar, the
-phone menu and the Threads tab (`quietThreads.ts`, `QuietGroup.tsx`). Each app works this out from the messages, cards and
-statuses it holds; nothing is saved to the config, and a new message brings the thread back. Never quiet: the default thread,
+phone menu and the Threads tab (`quietThreads.ts`, `QuietGroup.tsx`). The relay says in `ready` when each thread was last used (`thread_use`),
+so every device folds away the same ones; nothing is saved to the config, and a new message brings the thread back. Never quiet: the default thread,
 and a thread with an unread reply, a waiting card or session, work under way, or a message that did not go
-through, however old and whatever was said after it. A parent and its sub-threads go together. A thread this device never
-loaded stays in the list, because the app cannot tell when it was last used. After a long time away the relay's
+through, however old and whatever was said after it. A parent and its sub-threads go together. **Let it sleep** in a thread's menu puts it there by
+hand, with its side chats, on every device (`thread.sleep`, `sleep.tsx`); **Wake it up** or a new message or card brings it back.
+With an older relay each app works it out from what it holds: a thread this device never
+loaded then stays in the list, because the app cannot tell when it was last used. After a long time away the relay's
 `catchup.reset` takes a device's old rows; the app keeps when each thread was last used (`lastUsed.ts`), so quiet threads
 stay quiet. What the device missed for good is older than the oldest frame the relay still has, so until that frame is a week
 old no thread is quiet on this device (minutes to hours with the default `BUFFER_DAYS` and daily use, longer with a shorter
@@ -272,8 +274,8 @@ and its inbox copies and Always allow rules go with it as for any thread removed
 per-thread notes; a scheduled job that posted there is paused with a notice on its next refresh (its result thread counts as gone only when its id is in `deleted_threads`; one that is merely missing from the
 config pauses nothing). The id goes into `deleted_threads` in config.json, which only the Mac writes, and no thread is made
 under it again (the app, the agent's `create_thread` and the config check all refuse it), so nothing left behind is inherited. The
-per-thread folder is `<talos home>/workers/<id>`, the bridge's own state, never the thread's working folder. Undo points and the peer
-ledger keep their own retention. It never touches the thread's working
+per-thread folder is `<talos home>/workers/<id>`, the bridge's own state, never the thread's working folder. The peer
+ledger keeps its own retention. It never touches the thread's working
 folder, the owner's files, or Claude Code's own session store. An archived thread has no running session (archiving turns its own
 session off), so nothing live is left behind. The app offers Delete only when the config the Mac sends carries `deleted_threads` (an empty list
 when none): only a Mac that guards, cleans up and keeps the ids sends it, and an older Mac or relay leaves it out. The hello has no free

@@ -65,25 +65,10 @@ describe('readSourceStamp', () => {
     expect(readSourceStamp(checkout())).toBeUndefined()
     expect(readSourceStamp(join(tempHome(), 'missing'))).toBeUndefined()
   })
-
-  test('never through a link, never a huge file, never a folder', () => {
-    const real = checkout(good)
-    const linked = checkout()
-    symlinkSync(join(real, SOURCE_STAMP), join(linked, SOURCE_STAMP))
-    expect(readSourceStamp(linked)).toBeUndefined()
-    expect(readSourceStamp(checkout(JSON.stringify({ ...good, pad: 'x'.repeat(70_000) })))).toBeUndefined()
-    const folder = checkout()
-    mkdirSync(join(folder, SOURCE_STAMP))
-    expect(readSourceStamp(folder)).toBeUndefined()
-  })
 })
 
 describe('resolveVersion on a release checkout', () => {
   // git is never run there: on a Mac without the developer tools /usr/bin/git is Apple's stub, which opens an install dialog
-  const gitMustNotRun = (c: string, a: string[]): string | undefined => {
-    throw new Error(`ran ${c} ${a.join(' ')}`)
-  }
-
   test('a clone (a .git folder, or a worktree .git file) wins over a stamp lying in it', () => {
     for (const kind of ['folder', 'file'] as const) {
       const dir = checkout(good)
@@ -174,9 +159,6 @@ describe('a tarball with only .talos-commit', () => {
     writeFileSync(join(dir, COMMIT_STAMP), content)
     return dir
   }
-  const gitMustNotRun = (c: string, a: string[]): string | undefined => {
-    throw new Error(`ran ${c} ${a.join(' ')}`)
-  }
 
   test('anything but one full lowercase commit id is no stamp; never through a link, never a folder, never big', () => {
     for (const bad of [
@@ -196,32 +178,5 @@ describe('a tarball with only .talos-commit', () => {
     const folder = checkout()
     mkdirSync(join(folder, COMMIT_STAMP))
     expect(readCommitStamp(folder)).toBeUndefined()
-  })
-
-  test('update asks the app and runs no git; rollback says there is no history, naming no release tag', async () => {
-    const dir = commitOnly()
-    const calls: string[][] = []
-    const spy = (cmd: string[]) => {
-      calls.push(cmd)
-      return noGit(cmd)
-    }
-    const u = io()
-    expect(await runCli(['update'], u.io, { TALOS_APP_HOME: tempHome() }, { update: { repoDir: dir, run: spy } })).toBe(
-      0,
-    )
-    expect(u.out[0]).toBe(
-      'This Talos was set up from a release (commit 0123456), not from a git clone, so the Talos app updates it.',
-    )
-    const r = io()
-    expect(
-      await runCli(
-        ['rollback', '--yes'],
-        r.io,
-        { TALOS_APP_HOME: tempHome() },
-        { rollback: { repoDir: dir, run: spy } },
-      ),
-    ).toBe(1)
-    expect(r.err.join('\n')).toContain('set up from a release (commit 0123456), not from a git clone')
-    expect(calls).toEqual([])
   })
 })

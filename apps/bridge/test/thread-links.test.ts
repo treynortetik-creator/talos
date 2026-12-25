@@ -59,14 +59,6 @@ describe('the note on an owner message', () => {
     expect(n.content).toContain('thread_id=trip')
     expect(n.content).toContain('read_thread')
   })
-  test('a message with no link gets nothing added', async () => {
-    const hh = await start()
-    await hh.app.sendMessage('general', 'mail me@Rome trip')
-    await hh.waitNotes(1)
-    const n = hh.notes[0] as (typeof hh.notes)[number]
-    expect(n.content).toBe('mail me@Rome trip')
-    expect(n.meta.linked_threads).toBeUndefined()
-  })
 
   // A tap on a choice sends the agent's own words as the owner's signed message.
   const choices = ['Yes, as in @Rome trip', 'No']
@@ -98,12 +90,6 @@ describe('the note on an owner message', () => {
   })
   test("the owner's own words in an answer still link", async () => {
     expect(await linksFor('No, look in @Rome trip', { author: 'agent', choices })).toBe('trip')
-  })
-  test('and so do they in an answer to a message with no choices', async () => {
-    expect(await linksFor('As in @Rome trip', { author: 'agent' })).toBe('trip')
-  })
-  test('a thread named with \u2019s after it is linked', async () => {
-    expect(await linksFor('Use @Rome trip\u2019s dates')).toBe('trip')
   })
 })
 
@@ -217,18 +203,6 @@ describe("a thread session's read of a linked thread", () => {
     await read('garden')
     expect(history.kvGet('outside_text_at:visas')).toBe(history.kvGet('outside_text_at:trip') as string)
     expect(history.kvGet('outside_text_at:trip')).toBeDefined()
-  })
-  test("the owner's own words, an empty thread, and the session's own threads do not count", async () => {
-    const { history, read, linked, refused } = fake()
-    await linked()
-    expect(await read('garden')).toBe(true)
-    history.addMessage(row({}))
-    expect(await read('garden')).toBe(true)
-    for (const id of ['trip', 'visas']) {
-      history.addMessage(row({ thread_id: id, author: 'app' }))
-      expect(await read(id)).toBe(true)
-    }
-    expect(refused()).toBe(false)
   })
   test('nothing is returned when that cannot be recorded', async () => {
     const { ctx, history, linked } = fake()

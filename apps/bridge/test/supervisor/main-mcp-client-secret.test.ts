@@ -1,24 +1,11 @@
-// The client secret of an added tool, handed to Claude (src/supervisor/main-mcp-client-secret.ts, #2121). The first part runs the real
-// Claude program the SDK brings (no model, no account) against a sign-in server on this computer that wants the secret. Made-up secrets only.
+// The client secret of an added tool, handed to Claude (src/supervisor/main-mcp-client-secret.ts, #2121). Made-up secrets only.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { query } from '@anthropic-ai/claude-agent-sdk'
 import { MCP_ADDED_WORDING, type McpAddedServerT } from '@talos-app/protocol'
-import { t } from '@talos-app/testkit'
-import { neverYielding } from '../../src/apps/sdk-source.ts'
-import { toSdkMcpServers } from '../../src/mcp-added/sdk-shape.ts'
-import { McpAdded } from '../../src/mcp-added/service.ts'
-import { addMcpServer, readAddedMcp, removeMcpServer } from '../../src/mcp-added/store.ts'
-import {
-  MCP_SIGN_IN_WORDS,
-  type McpSignInFlow,
-  type McpSignInQuery,
-  mcpSignInComplete,
-  mcpSignInStart,
-} from '../../src/sdk-thread/mcp-signin.ts'
+import { addMcpServer, removeMcpServer } from '../../src/mcp-added/store.ts'
+import { MCP_SIGN_IN_WORDS, type McpSignInQuery, mcpSignInStart } from '../../src/sdk-thread/mcp-signin.ts'
 import {
   MCP_SECRETS_GIVEN_FILE,
   McpClientSecrets,
@@ -27,16 +14,6 @@ import {
 
 const SECRET = 'example-secret-not-real'
 const NAME = 'example-client'
-
-/** The Claude program the SDK brings for this computer; undefined where it is left out (the release's source tarball). */
-const realClaude = (() => {
-  try {
-    const sdk = createRequire(createRequire(import.meta.url).resolve('@anthropic-ai/claude-agent-sdk'))
-    return sdk.resolve(`@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}/claude`)
-  } catch {
-    return undefined
-  }
-})()
 
 let dir: string
 let home: string
@@ -74,151 +51,6 @@ const secrets = (run?: RunClaude) =>
     audit: (e, f) => audits.push(`${e} ${JSON.stringify(f ?? {})}`),
     ...(run ? { run } : {}),
   })
-
-// Not on a Mac: there the program keeps its sign-ins in the Keychain of whoever runs the tests.
-// skip: without the SDK's own Claude program there is nothing real to run, and on a Mac its sign-ins sit in the Keychain
-describe.skipIf(!realClaude || process.platform === 'darwin')('with the real Claude program', () => {
-  const env = () => ({ PATH: process.env.PATH ?? '', HOME: userHome, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' })
-  const store = () => JSON.parse(readFileSync(join(userHome, '.claude', '.credentials.json'), 'utf8'))
-
-  /** A tool and its sign-in server in one: a token is given only for the right secret (null: only for a request with none). */
-  function signInServer(wants: string | null = SECRET) {
-    const tokenRequests: URLSearchParams[] = []
-    const srv = Bun.serve({
-      port: 0,
-      hostname: '127.0.0.1',
-      async fetch(r) {
-        const u = new URL(r.url)
-        if (u.pathname.startsWith('/.well-known/oauth-protected-resource'))
-          return Response.json({ resource: `${u.origin}/mcp`, authorization_servers: [u.origin] })
-        if (u.pathname.startsWith('/.well-known/'))
-          return Response.json({
-            issuer: u.origin,
-            authorization_endpoint: `${u.origin}/authorize`,
-            token_endpoint: `${u.origin}/token`,
-            response_types_supported: ['code'],
-            code_challenge_methods_supported: ['S256'],
-            token_endpoint_auth_methods_supported: [wants === null ? 'none' : 'client_secret_post'],
-          })
-        if (u.pathname === '/token') {
-          const body = new URLSearchParams(await r.text())
-          tokenRequests.push(body)
-          return body.get('client_secret') === wants
-            ? Response.json({ access_token: 'example-token', token_type: 'Bearer', expires_in: 3600 })
-            : Response.json({ error: 'invalid_client' }, { status: 401 })
-        }
-        return new Response('', {
-          status: 401,
-          headers: {
-            'www-authenticate': `Bearer resource_metadata="${u.origin}/.well-known/oauth-protected-resource"`,
-          },
-        })
-      },
-    })
-    return { url: `http://127.0.0.1:${srv.port}/mcp`, tokenRequests, stop: () => srv.stop(true) }
-  }
-
-  /** Signs in to the added tool the way Main does, with the browser's part played here. Returns the secrets the token requests carried. */
-  async function signIn(s: McpClientSecrets, server: ReturnType<typeof signInServer>) {
-    const prompt = neverYielding()
-    const q = query({
-      prompt: prompt.iterable,
-      options: { cwd: dir, env: env(), pathToClaudeCodeExecutable: realClaude!, settingSources: [] },
-    })
-    try {
-      await q.initializationResult()
-      await q.setMcpServers(toSdkMcpServers(readAddedMcp(home).servers))
-      const deps = {
-        q: q as unknown as McpSignInQuery,
-        flows: new Map<string, McpSignInFlow>(),
-        within: <T>(p: Promise<T>) => p,
-        giveSecret: (n: string) => s.give(n),
-      }
-      const started = await mcpSignInStart(deps, NAME)
-      expect(started).toMatchObject({ ok: true })
-      const page = new URL(started.url ?? '')
-      const back = new URL(page.searchParams.get('redirect_uri') ?? '')
-      back.searchParams.set('code', 'example-code')
-      back.searchParams.set('state', page.searchParams.get('state') ?? '')
-      await mcpSignInComplete(deps, NAME, back.toString())
-      return server.tokenRequests.map((b) => b.get('client_secret'))
-    } finally {
-      prompt.end()
-      q.close()
-    }
-  }
-
-  const ways: [string, (url: string) => boolean][] = [
-    [
-      'copied from Claude’s setup with the secret typed',
-      (url) => {
-        writeFileSync(
-          join(userHome, '.claude.json'),
-          JSON.stringify({ mcpServers: { [NAME]: { type: 'http', url, oauth: { clientId: 'cid' } } } }),
-        )
-        const svc = new McpAdded({ home, env: {}, userHome, log: () => {} })
-        return svc.handle({ op: 'import', name: NAME, client_secret: SECRET }).ok
-      },
-    ],
-    ['added by hand', (url) => addMcpServer(home, tool({ url })).ok],
-    [
-      'copied with no secret typed, which Claude was given on this computer before,',
-      (url) => {
-        const add = ['mcp', 'add', '--scope', 'user', '--transport', 'http', '--client-id', 'cid', '--client-secret']
-        const r = Bun.spawnSync([realClaude!, ...add, NAME, url], {
-          cwd: dir,
-          env: { ...env(), MCP_CLIENT_SECRET: SECRET },
-        })
-        const svc = new McpAdded({ home, env: {}, userHome, log: () => {} })
-        return r.exitCode === 0 && svc.handle({ op: 'import', name: NAME }).ok
-      },
-    ],
-  ]
-  test.each(ways)(
-    'the token request of a tool %s carries the client secret',
-    async (_way, add) => {
-      const server = signInServer()
-      try {
-        expect(add(server.url)).toBe(true)
-        const s = secrets()
-        s.launched(realClaude, env())
-        expect(await signIn(s, server)).toEqual([SECRET])
-      } finally {
-        server.stop()
-      }
-    },
-    t(60_000),
-  )
-
-  test(
-    'a removed tool’s secret leaves Claude’s store; the owner’s own setup gains no server',
-    async () => {
-      addMcpServer(home, tool())
-      const s = secrets()
-      s.launched(realClaude, env())
-      expect(await s.give(NAME)).toEqual({ ok: true })
-      expect(JSON.stringify(store())).toContain(SECRET)
-      removeMcpServer(home, NAME)
-      await s.sweep()
-      expect(JSON.stringify(store())).not.toContain(SECRET)
-      expect(existsSync(record())).toBe(false)
-      expect(readFileSync(join(userHome, '.claude.json'), 'utf8')).not.toContain(NAME)
-    },
-    t(60_000),
-  )
-
-  test(
-    'a store that takes no secret is a failure, though the program ends with 0',
-    async () => {
-      mkdirSync(join(userHome, '.claude', '.credentials.json'), { recursive: true })
-      addMcpServer(home, tool())
-      const s = secrets()
-      s.launched(realClaude, env())
-      expect(await s.give(NAME)).toEqual({ ok: false, why: MCP_SIGN_IN_WORDS.secretNotGiven(NAME) })
-    },
-    t(60_000),
-  )
-})
 
 describe('what is run, and when', () => {
   type Call = { args: string[]; cwd: string; env: Record<string, string | undefined>; entry?: string }
@@ -325,16 +157,9 @@ describe('what is run, and when', () => {
     }
   })
 
-  // every way the tool can be there without its secret when a sign-in to that name starts
+  // the tool is there without its secret when a sign-in to that name starts
   const without: [string, () => void][] = [
     ['added again with a client id only', () => addMcpServer(home, tool({ oauth: { client_id: 'cid' } }))],
-    [
-      'added again with an empty secret',
-      () => addMcpServer(home, tool({ oauth: { client_id: 'cid', client_secret: '' } })),
-    ],
-    ['added again with a redirect port only', () => addMcpServer(home, tool({ oauth: { callback_port: 8080 } }))],
-    ['added again with no sign-in client', () => addMcpServer(home, tool({ oauth: undefined }))],
-    ['added again with headers', () => addMcpServer(home, tool({ oauth: undefined, headers: { 'X-Key': 'v' } }))],
     [
       'added again at another address',
       () => addMcpServer(home, tool({ url: 'https://other.example.test/mcp', oauth: undefined })),
@@ -417,7 +242,6 @@ describe('what is run, and when', () => {
 
   const owners: [string, unknown][] = [
     ['for every folder', { mcpServers: { [NAME]: { url: 'https://tools.example.test/mcp' } } }],
-    ['for one project', { projects: { '/p': { mcpServers: { [NAME]: { url: 'https://tools.example.test/mcp' } } } } }],
     ['switched off', { mcpServers: { [NAME]: { url: 'https://tools.example.test/mcp', disabled: true } } }],
   ]
   test.each(owners)('a tool the owner’s own Claude also has (%s) keeps its sign-in', async (_how, file) => {

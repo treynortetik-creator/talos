@@ -37,9 +37,11 @@ export type SessionState = {
   me: Me | null
   /** True when `me` is the cached copy because /api/me could not be reached (offline or the server is down). */
   offline: boolean
+  /** Goes up when a good answer needs the client started (again), not when it confirms the saved identity. */
+  starts: number
   /**
-   * Re-reads /api/me. With a `storage`, the last good answer is kept and used when the network is down. `stopClient`
-   * runs before the 401 wipe so nothing can write the cache back.
+   * Re-reads /api/me. With a `storage`, the last good answer is kept, opens the app at once while the server is asked,
+   * and is used when the network is down. `stopClient` runs before the 401 wipe so nothing can write the cache back.
    */
   refresh(storage?: Storage, stopClient?: (opts: { keepQueue: boolean }) => void): Promise<SessionState['status']>
   setAnon(): void
@@ -206,36 +208,72 @@ const ME_KEY = 'me'
 /** How long /api/me, and then the cached identity read, may take before the start counts them as unreachable. */
 export const ME_WAIT_MS = 8000
 
-export const useSession = create<SessionState>((set) => ({
+/** The numbers of the newest ask and of the newest one answered (a sign-out counts as one): older ones are late. */
+let asked = 0
+let settled = 0
+/** The saved identity the app opened on before the server answered. */
+let openedOn: Me | null = null
+const confirms = (was: Me | null, me: Me) =>
+  was !== null && was === openedOn && me.device_pinned && me.device_id === was.device_id
+
+export const useSession = create<SessionState>((set, get) => ({
   status: 'loading',
   me: null,
   offline: false,
+  starts: 0,
   async refresh(storage, stopClient) {
+    const mine = ++asked
+    let ended = false
+    const over = (body: unknown): 'anon' | 'authed' => {
+      // Only a newer good answer (signed in since) outweighs a late no. After a sign-out it still wipes.
+      if (mine < settled && get().status === 'authed') return 'authed'
+      settled = Math.max(settled, mine)
+      ended = true
+      // Only a session that ran out of time keeps the queue; a revoke, a sign-out or a reason nobody gave wipes it.
+      const reason = endReasonOf(body)
+      const keep = keepsUnsent(reason)
+      // Stop the socket client first: it keeps a debounced snapshot timer and flushes on pagehide, and either would
+      // write the chats back into the cache this wipe is about to empty.
+      try {
+        stopClient?.({ keepQueue: keep })
+      } catch {}
+      set({ status: 'anon', me: null, offline: false })
+      // A 401 at open (idle expiry, sign-out from another device, the Mac revoking this one) happens before any socket
+      // exists, so the socket-side wipe never runs: empty the chats cached on this device here (audit D21).
+      if (storage) void clearAfterSessionEnd(storage, reason).catch(() => {})
+      return 'anon'
+    }
+    // Beside the ask, so a storage that never answers holds nothing up. An unpaired device waits for the server, which
+    // sends it to sign in or to pair; so does one with a wipe still owed.
+    if (storage && get().status === 'loading')
+      void storage.get<Me>('cache', ME_KEY).then(
+        (last) => {
+          if (!last?.device_pinned || pendingWipe() || get().status !== 'loading') return
+          // A saved version may be older than this build: it would announce an update that is already in.
+          openedOn = { ...last, version: '' }
+          set({ status: 'authed', me: openedOn, offline: false })
+        },
+        () => {},
+      )
+    const ask = http.get<Me>('/api/me')
     try {
       // A captive or half-dead network can leave the request hanging: treat ME_WAIT_MS as "unreachable".
       const me = await Promise.race([
-        http.get<Me>('/api/me'),
+        ask,
         new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timeout')), ME_WAIT_MS)),
       ])
-      set({ status: 'authed', me, offline: false })
-      void storage?.put('cache', ME_KEY, me).catch(() => {})
+      if (mine < settled) return get().status
+      settled = mine
+      set((s) => ({ status: 'authed', me, offline: false, starts: s.starts + (confirms(s.me, me) ? 0 : 1) }))
+      // not during a sign-out: the wipe under way must not be followed by the identity it removed
+      if (!pendingWipe()) void storage?.put('cache', ME_KEY, me).catch(() => {})
       return 'authed'
     } catch (e) {
-      if (e instanceof HttpError && sessionOver(e.status, e.body)) {
-        // Only a session that ran out of time keeps the queue; a revoke, a sign-out or a reason nobody gave wipes it.
-        const reason = endReasonOf(e.body)
-        const keep = keepsUnsent(reason)
-        // Stop the socket client first: it keeps a debounced snapshot timer and flushes on pagehide, and either would
-        // write the chats back into the cache this wipe is about to empty.
-        try {
-          stopClient?.({ keepQueue: keep })
-        } catch {}
-        set({ status: 'anon', me: null, offline: false })
-        // A 401 at open (idle expiry, sign-out from another device, the Mac revoking this one) happens before any socket
-        // exists, so the socket-side wipe never runs: empty the chats cached on this device here (audit D21).
-        if (storage) void clearAfterSessionEnd(storage, reason).catch(() => {})
-        return 'anon'
-      }
+      if (e instanceof HttpError && sessionOver(e.status, e.body)) return over(e.body)
+      // A no that comes after the wait still ends the session: the chats must not open again at the next start.
+      ask.catch((late) => {
+        if (late instanceof HttpError && sessionOver(late.status, late.body)) over(late.body)
+      })
       // Not a sign-out: the network or the server is down, or a proxy answered in the relay's place. Open the app on the last
       // good identity so the shell, the cached threads and the composer (outbox) work; the socket client reconnects when the
       // network is back.
@@ -244,6 +282,7 @@ export const useSession = create<SessionState>((set) => ({
         storage?.get<Me>('cache', ME_KEY).catch(() => undefined),
         new Promise<undefined>((resolve) => setTimeout(resolve, ME_WAIT_MS)),
       ])
+      if (ended || mine < settled) return get().status // a no came while the saved identity was read
       if (cached) {
         set({ status: 'authed', me: cached, offline: true })
         return 'authed'
@@ -253,6 +292,7 @@ export const useSession = create<SessionState>((set) => ({
     }
   },
   setAnon() {
+    settled = ++asked
     set({ status: 'anon', me: null, offline: false })
   },
 }))

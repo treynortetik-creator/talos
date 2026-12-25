@@ -43,6 +43,7 @@ export const DEFAULT_AGENT_CONFIG: AgentConfigT = {
   session_models: ['default', 'opus', 'sonnet', 'haiku'],
   memory_browser: true,
   media_keep_days: null,
+  chat_keep_days: null,
   library_pins: [],
   memory: {},
   dev: { thread_fence: true, note_lookup: true },

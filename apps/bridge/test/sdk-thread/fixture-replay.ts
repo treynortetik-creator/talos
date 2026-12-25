@@ -22,11 +22,6 @@ export function parseFixture(text: string): SDKMessage[] {
   return out
 }
 
-/** A fixture's text from messages (the recorder writes this; a test can hand-write a small one). */
-export function serializeFixture(messages: readonly unknown[]): string {
-  return messages.map((m) => `${JSON.stringify(m)}\n`).join('')
-}
-
 /** A fixture file (an absolute path, or a name inside test/sdk-thread/fixtures) as an async stream of its messages. */
 export async function* replayFixture(fileOrName: string): AsyncGenerator<SDKMessage, void> {
   const file = fileOrName.startsWith('/')

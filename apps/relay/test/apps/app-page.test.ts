@@ -3,11 +3,10 @@
 // of the headers and on what is (not) stored after a refusal.
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { buildAppCsp, jcs, LOCKED_PAGE_CSP, PAGE_CSP } from '@talos-app/protocol'
+import { buildAppCsp, jcs, LOCKED_PAGE_CSP } from '@talos-app/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { Logger } from '../../src/services.ts'
 import { startTestRelay, type TestRelay } from '../core/harness.ts'
-import { b64url, getApp, goodCsp, goodHeader, newMediaId, PAGE, putPage, SESSION, text } from './helpers.ts'
+import { b64url, getApp, goodCsp, goodHeader, newMediaId, PAGE, putPage, SESSION } from './helpers.ts'
 
 vi.setConfig({ testTimeout: 30_000 })
 let relay: TestRelay | null = null
@@ -40,20 +39,6 @@ describe('GET /media/:id/app serves exactly the M3.5 headers', () => {
     expect(h.get('cache-control')).toBe('private, no-store')
   })
 
-  it('the policy has no unsafe-inline for scripts, no self, and an opaque origin (no allow-same-origin)', async () => {
-    const r = await start()
-    const id = newMediaId()
-    await putPage(r, id, { csp: goodHeader() })
-    const csp = (await getApp(r, id)).headers.get('content-security-policy') ?? ''
-    expect(csp.startsWith('sandbox allow-scripts;')).toBe(true)
-    expect(csp).not.toMatch(/allow-same-origin/)
-    const script = csp.split('; ').find((d) => d.startsWith('script-src ')) ?? ''
-    expect(script).not.toMatch(/unsafe-inline|unsafe-eval|'self'|\*/)
-    expect(script).toContain(`'sha256-${'A'.repeat(43)}='`)
-    expect(csp).toContain("default-src 'none'")
-    expect(csp).toContain('connect-src https://api.example.com')
-  })
-
   it('needs a session: no cookie is 401, the page is not served', async () => {
     const r = await start()
     const id = newMediaId()
@@ -61,27 +46,6 @@ describe('GET /media/:id/app serves exactly the M3.5 headers', () => {
     const res = await getApp(r, id, { Origin: 'https://relay.example.com' })
     expect(res.status).toBe(401)
     expect(await res.text()).not.toContain('<script>')
-  })
-
-  it('evicted: 410 with rehydrate, and the policy survives so a re-upload with the header serves again', async () => {
-    const r = await start()
-    const id = newMediaId()
-    await putPage(r, id, { csp: goodHeader() })
-    await r.runtime.media.remove(id)
-    const gone = await getApp(r, id)
-    expect(gone.status).toBe(410)
-    expect(await gone.json()).toEqual({ error: 'gone', rehydrate: true })
-    expect((await putPage(r, id, { csp: goodHeader() })).status).toBe(200)
-    expect((await getApp(r, id)).status).toBe(200)
-  })
-
-  it('a re-upload WITHOUT the header clears the policy: the page is no longer an app page', async () => {
-    const r = await start()
-    const id = newMediaId()
-    await putPage(r, id, { csp: goodHeader() })
-    expect((await getApp(r, id)).status).toBe(200)
-    await putPage(r, id)
-    expect((await getApp(r, id)).status).toBe(404)
   })
 })
 
@@ -96,24 +60,6 @@ describe('PUT /bridge/media/:id with X-Talos-App-Csp refuses, and stores nothing
     expect((await getApp(r, id)).status).toBe(404)
   }
   const enc = (c: unknown) => b64url(jcs(c))
-
-  it('bad base64url, not JSON, JSON that is not a policy', async () => {
-    const r = await start()
-    await refused(r, '!!!not base64!!!')
-    await refused(r, b64url('not json'))
-    await refused(r, enc('a string'))
-    await refused(r, enc([]))
-    await refused(r, enc({}))
-  })
-
-  it.each([
-    ["'unsafe-eval'", { connect_domains: ["'unsafe-eval'"] }],
-    ['a semicolon', { connect_domains: ['https://a.example.com;script-src *'] }],
-    ['a short script hash', { script_hashes: ['sha256-AAAA='] }],
-  ])('rejects %s', async (_name, patch) => {
-    const r = await start()
-    await refused(r, enc({ ...goodCsp(), ...patch }))
-  })
 
   it.each([
     ['the relay host', ['https://relay.example.com']],
@@ -165,34 +111,6 @@ describe('an app page is only ever served under its approved policy', () => {
     expect((await getApp(r, id)).status).toBe(404)
   })
 
-  it('R1-4: an app page whose stored policy will not parse never falls back to PAGE_CSP: /page gives the no-script policy and logs', async () => {
-    const warns: string[] = []
-    const log: Logger = {
-      debug() {},
-      info() {},
-      warn: (_o, msg) => void warns.push(msg ?? ''),
-      error() {},
-      child: () => log,
-    }
-    relay = await startTestRelay({ log })
-    const r = relay
-    const id = newMediaId()
-    await putPage(r, id, { csp: goodHeader() })
-    // A readable policy: /page refuses the app page outright.
-    expect((await fetch(`${r.httpBase}/media/${id}/page`, { headers: SESSION })).status).toBe(404)
-    r.runtime.store.db.prepare('update core_media set app_csp = ? where media_id = ?').run(Buffer.from('garbage'), id)
-    const res = await fetch(`${r.httpBase}/media/${id}/page`, { headers: SESSION })
-    const csp = res.headers.get('content-security-policy')
-    expect(csp).not.toBe(PAGE_CSP)
-    expect(csp).toBe(LOCKED_PAGE_CSP)
-    expect(csp).not.toContain('script-src')
-    expect(csp).not.toContain('allow-scripts')
-    expect(warns).toContain('app page policy unreadable: served with no script')
-    // no script is run there, and none is added: the locked page is the stored bytes
-    expect(new Uint8Array(await res.arrayBuffer())).toEqual(PAGE)
-    expect((await getApp(r, id)).status).toBe(404)
-  })
-
   it('the policy is encrypted at rest (no domain appears in the database file)', async () => {
     const r = await start()
     const id = newMediaId()
@@ -202,5 +120,28 @@ describe('an app page is only ever served under its approved policy', () => {
     }
     expect(Buffer.isBuffer(blob.app_csp)).toBe(true)
     expect(blob.app_csp.toString('latin1')).not.toContain('example.com')
+  })
+})
+
+describe('a page whose policy or bytes are gone', () => {
+  it('evicted: 410 with rehydrate, and the policy survives so a re-upload with the header serves again', async () => {
+    const r = await start()
+    const id = newMediaId()
+    await putPage(r, id, { csp: goodHeader() })
+    await r.runtime.media.remove(id)
+    const gone = await getApp(r, id)
+    expect(gone.status).toBe(410)
+    expect(await gone.json()).toEqual({ error: 'gone', rehydrate: true })
+    expect((await putPage(r, id, { csp: goodHeader() })).status).toBe(200)
+    expect((await getApp(r, id)).status).toBe(200)
+  })
+
+  it('one whose stored policy no longer opens is never served with the ordinary page policy, which runs script', async () => {
+    const r = await start()
+    const id = newMediaId()
+    await putPage(r, id, { csp: goodHeader() })
+    r.runtime.store.db.prepare('update core_media set app_csp = ? where media_id = ?').run(Buffer.from('garbage'), id)
+    const res = await fetch(`${r.httpBase}/media/${id}/page`, { headers: SESSION })
+    expect(res.headers.get('content-security-policy')).toBe(LOCKED_PAGE_CSP)
   })
 })

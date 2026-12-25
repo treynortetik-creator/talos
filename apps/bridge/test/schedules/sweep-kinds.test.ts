@@ -52,19 +52,22 @@ const updatesOf = (x: Harness, id: string) =>
     .filter((f) => f.direction === 'from_bridge' && f.raw.type === 'card.update' && f.raw.card_id === id)
     .map((f) => [f.raw.state, (f.raw.result as { text?: string } | undefined)?.text])
 
-test('of every card kind, only schedule and app_action cards are ended, each in its own words', async () => {
+test('of every card kind, only schedule, app_action and an old undo card are ended, each in its own words', async () => {
   h = await startHarness()
   const x = h
   const ids = new Map(CARD_KINDS.map((k) => [k, leftover(x, k)]))
   await x.bridge.ctx.schedules?.failStuckCards()
   const failed = [...ids].filter(([, id]) => x.bridge.ctx.ledger.get(id)?.state === 'failed').map(([k]) => k)
-  expect(failed.sort()).toEqual(['app_action', 'schedule'])
+  expect(failed.sort()).toEqual(['app_action', 'schedule', 'undo'])
   for (const [kind, id] of ids) if (!failed.includes(kind)) expect(updatesOf(x, id), kind).toEqual([])
   expect(updatesOf(x, ids.get('schedule') as string)).toEqual([
     ['failed', 'The bridge restarted while saving this. Check it in Schedules, then ask again.'],
   ])
   expect(updatesOf(x, ids.get('app_action') as string)).toEqual([
     ['failed', 'Talos restarted before this finished. It may not have run. Check before asking again.'],
+  ])
+  expect(updatesOf(x, ids.get('undo') as string)).toEqual([
+    ['failed', 'Undo was removed from Talos before this finished. Check the folder.'],
   ])
 })
 

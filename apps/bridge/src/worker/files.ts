@@ -381,3 +381,26 @@ export function writeReady(home: string, ready: WorkerReadyT): void {
   ensureDir(dir)
   writeFileAtomic(join(dir, WORKER_FILES.ready), `${JSON.stringify(WorkerReady.parse(ready))}\n`, 0o600)
 }
+
+/** A warm request older than this is left over (the supervisor was away, or an older one that never reads it): nothing starts for it. */
+export const WARM_FRESH_MS = 30_000
+
+/** "The owner is typing into this thread" (router/warm.ts), in a file of its own: it can never replace a wake or a control. */
+export function writeWarm(home: string, threadId: string, nowMs: number): void {
+  const dir = workerDir(home, threadId)
+  ensureDir(join(home, 'workers'))
+  ensureDir(dir)
+  writeFileAtomic(join(dir, 'warm'), `${nowMs}\n`, 0o600)
+}
+
+/** Takes the thread's warm request, once: true when there is one and it is still fresh. */
+export function takeWarm(home: string, threadId: string, nowMs: number): boolean {
+  const file = join(workerDir(home, threadId), 'warm')
+  try {
+    const at = Number(smallText(file, 32, true))
+    rmSync(file, { force: true })
+    return Math.abs(nowMs - at) < WARM_FRESH_MS
+  } catch {
+    return false // none
+  }
+}

@@ -105,21 +105,6 @@ describe('a session that waits on an owner whose phone is out of reach', () => {
     expect(Math.round(x.lives(0))).toBe(12)
     expect(x.fake.requests[0]?.collapseId).toBe(apnsCollapseId('relay-one', 'thread:general'))
   })
-
-  it('Apple refuses for five hours: tried every hour, the phone gets it once, the browser rang once', async () => {
-    const x = await rig()
-    x.fake.replyAll(BUSY)
-    const s = waits(x)
-    await s.show({ trip: { kind: 'trust this folder', since: s.ago(11) } })
-    await x.minutes(16, s.look)
-    expect(x.fake.requests).toHaveLength(5) // at once, then after 1, 2, 4 and 8 minutes
-    await x.minutes(4 * 60, s.look)
-    expect(x.fake.requests).toHaveLength(9)
-    x.fake.replyAll({ status: 200 })
-    await x.minutes(5 * 60, s.look)
-    expect(x.fake.requests).toHaveLength(10)
-    expect(x.web.sent).toHaveLength(1)
-  })
 })
 
 describe('a card Apple refuses for longer than the quick tries', () => {

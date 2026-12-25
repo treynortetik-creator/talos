@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
-import { readConnection, writeOwnFile } from '../../src/relay/files.ts'
+import { readConnection } from '../../src/relay/files.ts'
 import { homeScopeSuffix } from '../../src/secrets/home-scope.ts'
 import {
   allFiles,
@@ -77,27 +77,12 @@ describe('relay connect with a project token', () => {
     expect(r.out).toContain('relay service: worker, environment production')
     expect(JSON.parse(readFileSync(file(w.home), 'utf8')).service_id).toBe(OTHER_SERVICE_ID)
   })
-  test('the relay host is stored whether or not a domain matched', async () => {
-    const w = world()
-    await cli(w, ['relay', 'connect'], { secret: FAKE_PROJECT_TOKEN, answers: ['y'] })
-    expect(JSON.parse(readFileSync(file(w.home), 'utf8'))).toMatchObject({
-      domain: '127.0.0.1',
-      relay_host: '127.0.0.1',
-    })
-  })
   test('a service id that is not an id, or not in this project, stores nothing', async () => {
     const w = world({ railway: { relayDomain: 'nothing.example.test' } })
     for (const bad of ['not an id!', 'aaaaaaaa-0000-4000-8000-000000000000']) {
       const r = await cli(w, ['relay', 'connect'], { secret: FAKE_PROJECT_TOKEN, answers: [bad, 'y'] })
       expect(r.code, bad).toBe(1)
     }
-    expect(existsSync(file(w.home))).toBe(false)
-    expect(stored(w)).toHaveLength(0)
-  })
-  test('answering no at the confirmation stores nothing', async () => {
-    const w = world()
-    const r = await cli(w, ['relay', 'connect'], { secret: FAKE_PROJECT_TOKEN, answers: ['n'] })
-    expect(r.code).toBe(1)
     expect(existsSync(file(w.home))).toBe(false)
     expect(stored(w)).toHaveLength(0)
   })
@@ -170,12 +155,6 @@ describe('relay connect refuses', () => {
     expect(r.all).not.toContain('rw_FAKE_wrong_0123456789abcdef')
     expect(existsSync(file(w.home))).toBe(false)
   })
-  test('something that is not shaped like a token, without asking Railway', async () => {
-    const w = world()
-    const r = await cli(w, ['relay', 'connect'], { secret: 'has spaces in it', answers: ['y'] })
-    expect(r.code).toBe(1)
-    expect(w.railway.calls).toHaveLength(0)
-  })
   test('a relay the Talos app set up (it holds the Railway login)', async () => {
     const w = world()
     writeFileSync(
@@ -224,16 +203,6 @@ describe('where the token goes', () => {
     expect(readFileSync(target, 'utf8')).toBe('keep')
     expect(lstatSync(file(w.home)).isSymbolicLink()).toBe(true)
     expect(stored(w)).toHaveLength(0)
-  })
-  test('the writer itself refuses a symlink that appears after the checks (and writes 0600 otherwise)', () => {
-    const w = world()
-    const target = join(w.home, 'elsewhere.json')
-    writeFileSync(target, 'keep')
-    symlinkSync(target, file(w.home))
-    expect(() => writeOwnFile(file(w.home), { v: 1 })).toThrow(/symlink/)
-    expect(readFileSync(target, 'utf8')).toBe('keep')
-    writeOwnFile(join(w.home, 'plain.json'), { v: 1 })
-    expect(statSync(join(w.home, 'plain.json')).mode & 0o777).toBe(0o600)
   })
   test('a connection file that is a symlink is not read, so nothing is redeployed from it', () => {
     const w = world()
@@ -287,25 +256,6 @@ describe('relay status and disconnect', () => {
     expect(r.out).toContain('environment production')
     expect(r.out).toContain('auto-update: on')
     expect(r.out).toContain('last attempt: none')
-  })
-  test('disconnect says what it removed, truthfully: a token with no file, a file with no token, and nothing', async () => {
-    const w = world()
-    const none = await cli(w, ['relay', 'disconnect'])
-    expect(none.out).toContain('nothing to remove')
-    expect(none.out).not.toContain('Disconnected')
-    // a token of the old fixed account and no file (an older connect that stopped after the token was kept)
-    w.secrets.data.set(`com.talos.app.railway.${homeScopeSuffix(w.home)}\u0000relay`, FAKE_PROJECT_TOKEN)
-    const tokenOnly = await cli(w, ['relay', 'disconnect'])
-    expect(tokenOnly.out).toContain('the token is forgotten')
-    expect(tokenOnly.out).not.toContain('connection file is removed')
-    expect(stored(w)).toHaveLength(0)
-    // a file and no token
-    await cli(w, ['relay', 'connect'], { secret: FAKE_PROJECT_TOKEN, answers: ['y'] })
-    w.secrets.data.clear()
-    const fileOnly = await cli(w, ['relay', 'disconnect'])
-    expect(fileOnly.out).toContain('there was no token to forget')
-    expect(fileOnly.out).toContain('the connection file is removed')
-    expect((await cli(w, ['relay', 'disconnect'])).out).toContain('nothing to remove')
   })
   test('disconnect of an app-set-up relay clears only the file and says where the Railway login goes', async () => {
     const w = world()

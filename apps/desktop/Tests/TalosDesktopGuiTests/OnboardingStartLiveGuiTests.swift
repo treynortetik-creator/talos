@@ -55,22 +55,6 @@ struct OnboardingStartLiveGuiTests {
     #expect(sc.begins == 1, "right after Start the phase can still read idle: that is not a dropped start")
   }
 
-  /// #1256: a held supervisor never republishes, so on Try again (or a reopened setup) the seal hold is already on file, with the start id and
-  /// stamp this wait began with. While the app says the seal is bad it must still end the wait with the held sentence.
-  static let sealNote = "the host seal is not intact (the app says: the Talos app's code signature does not check out, -67054)"
-  func heldStatus() -> Data? {
-    try? JSONSerialization.data(withJSONObject: [
-      "phase": "starting", "startId": "same", "note": Self.sealNote, "supervisor": ["pid": 1, "updated": ISO8601DateFormatter().string(from: Date().addingTimeInterval(-3600))],
-    ])
-  }
-  func waitHeld(_ facts: SdkMainHold.SealFacts, bound: TimeInterval = 5) async -> String? {
-    let sc = Script([.starting])
-    let status = heldStatus()
-    return await OnboardingLive.waitForStart(
-      phase: { sc.phase() }, unreachable: { false }, begin: { sc.begins += 1; return true }, whyNot: { "" }, statusData: { nil },
-      needsServer: false, bound: bound, interval: 0.01, mainOnSdk: { true }, sdkUp: { false }, supervisorStatus: { status }, sealFacts: { facts })
-  }
-
   /// #1432 R1-3: a start the helper could not take (no helper, talos-app missing, an owner stop) says so at once, not after the bound.
   @Test func aStartTheHelperRefusedEndsTheWaitAtOnceWithItsSentence() async {
     let sc = Script([.starting])

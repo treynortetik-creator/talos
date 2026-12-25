@@ -31,7 +31,7 @@ export type PaneMain = {
 
 export const APP_PANE_WAIT_LINE = 'Main: waiting for the app to say its pane has ended, then it moves to the SDK'
 /** The SDK is wanted and a stop holds Main off it (#1555): stopped, so the app offers Restart (helperStopped), not a pane line. */
-export const SDK_HELD_STOPPED_LINE = 'Main is stopped. Choose Start my agent in the Talos menu to start it.'
+export const SDK_HELD_STOPPED_LINE = 'Main is stopped. Choose Start Talos in the Talos menu to start it.'
 
 type Deps = Pick<MainDeps, 'config' | 'publish' | 'audit'>
 

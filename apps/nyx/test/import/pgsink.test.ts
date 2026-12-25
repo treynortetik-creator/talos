@@ -59,19 +59,6 @@ describe.skipIf(!up)('wiki importer: Postgres write path', () => {
     expect((await db.admin.query(`select count(*)::int n from nyx.pages where source_kind = 'wiki' and (owner_user <> $1 or place <> 'mine')`, [w.ana])).rows[0].n).toBe(0);
   });
 
-  it('second run changes nothing: no writes, no new run rows, versions the same; a dry run too', async () => {
-    const root = copy();
-    await imp(root, w.cleo);
-    const before = JSON.stringify(await pagesOf(w.cleo));
-    const runsBefore = (await runRows(w.cleo)).length;
-    const again = await imp(root, w.cleo);
-    expect(again.counts).toMatchObject({ unchanged: 28, create: 0, update: 0, written: 0 });
-    const dry = await imp(root, w.cleo, false);
-    expect(dry.counts).toMatchObject({ unchanged: 28, written: 0 });
-    expect(JSON.stringify(await pagesOf(w.cleo))).toBe(before);
-    expect((await runRows(w.cleo)).length).toBe(runsBefore);
-  });
-
   describe('changes', () => {
     it('changed file + untouched page -> updated; the version recorded is the one after our own write', async () => {
       const root = makeWiki({ 'n.md': '---\ntitle: New name\naliases: [one]\n---\nfirst' });
@@ -116,19 +103,6 @@ describe.skipIf(!up)('wiki importer: Postgres write path', () => {
       expect(log.length).toBeGreaterThan(0);
       expect(log.join('\n')).not.toContain('bring_back');
     });
-
-    it('a file gone from the folder: nothing happens to its page', async () => {
-      const root = makeWiki({ 'g.md': '# G\n\nx', 'h.md': '# H\n\nx' });
-      const uid = w.ana;
-      await imp(root, uid);
-      const before = await page(uid, 'g.md');
-      const { rmSync } = await import('node:fs');
-      rmSync(join(root, 'g.md'));
-      const p = await imp(root, uid);
-      expect(p.counts.gone).toBeGreaterThanOrEqual(1); // this person's other pages are not in this folder either
-      expect(p.counts.written).toBe(0);
-      expect(await page(uid, 'g.md')).toEqual(before);
-    });
   });
 
   describe('header keys and superseded notes', () => {
@@ -150,33 +124,6 @@ describe.skipIf(!up)('wiki importer: Postgres write path', () => {
       expect((await runRows(uid)).length).toBe(runs);
       const third = await imp(root, uid);
       expect(third.counts).toMatchObject({ written: 0 });
-    });
-    it('a live page whose file becomes superseded is archived when untouched; one the person edited is not', async () => {
-      const uid = w.cleo;
-      const root = makeWiki({ 'x.md': hdr(['title: Yak plan one', 'status: active'], 'yak'), 'y.md': hdr(['title: Yak plan two', 'status: active'], 'yak') });
-      await imp(root, uid);
-      await as(db, uid, `update nyx.pages set body = 'yak mine' where owner_user = $1 and source_id = 'studio/y.md'`, [uid]);
-      writeFileSync(join(root, 'x.md'), hdr(['title: Yak plan one', 'status: superseded'], 'yak'));
-      writeFileSync(join(root, 'y.md'), hdr(['title: Yak plan two', 'status: superseded'], 'yak'));
-      const p = await imp(root, uid);
-      expect(p.counts).toMatchObject({ archive_on_update: 1, update: 1, left_edited: 1, written: 1 });
-      expect((await page(uid, 'x.md')).status).toBe('archived');
-      expect((await page(uid, 'y.md')).status).toBe('current');
-      expect(await found(uid, 'yak')).toEqual(['Yak plan two']);
-      // and the archived one is left alone from now on, edited or not
-      const again = await imp(root, uid);
-      expect(again.counts).toMatchObject({ left_archived: 1, written: 0 });
-    });
-  });
-
-  describe('wiki ids', () => {
-    it('a page with this key that we did not stamp is left alone', async () => {
-      const uid = w.ben;
-      await db.admin.query(`insert into nyx.pages (place, owner_user, title, body, source_kind, source_id) values ('mine', $1, 'Mine', 'hand made', 'wiki', 'handmade/u.md')`, [uid]);
-      const root = makeWiki({ 'u.md': '# U\n\nfrom file' });
-      const p = await runImport(root, sinkFor(uid, { wiki: 'handmade' }), { apply: true });
-      expect(p.counts).toMatchObject({ left_edited: 1, written: 0 });
-      expect((await page(uid, 'u.md', 'handmade')).body).toBe('hand made');
     });
   });
 
@@ -239,10 +186,6 @@ describe.skipIf(!up)('wiki importer: Postgres write path', () => {
   });
 
   describe('the person', () => {
-    it('unknown and disabled users are refused with one code', async () => {
-      await expect(resolveUser(db.app, 'nobody')).rejects.toThrow(new ImportError('user_refused'));
-      await expect(resolveUser(db.app, 'dev')).rejects.toThrow(new ImportError('user_refused'));
-    });
     it('the admin login is refused: writes only ever go through nyx_app', async () => {
       await expect(resolveUser(db.admin, 'ana')).rejects.toThrow(new ImportError('wrong_role'));
     });

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/brand/talos-icon-1024.png" alt="Little Talos, the mascot: a small bronze robot in a Greek helmet, waving" width="180">
+  <img src="assets/brand/talos-icon-1024.png" alt="The Talos icon: the head of a small robot in a Greek helmet" width="180">
 </p>
 
 <h1 align="center">Talos</h1>
@@ -40,8 +40,8 @@ paste it during setup. To run your own, follow [`SETUP.md`](SETUP.md); it takes 
 ## How it is built
 
 - **Kit** (`kit/`): the agent folder: config, hooks, rules, scheduled jobs and scripts.
-- **Bridge** (`apps/bridge`): runs on your Mac as an MCP server for the agent and keeps your messages, for 90 days unless you
-  choose to keep them longer.
+- **Bridge** (`apps/bridge`): runs on your Mac as an MCP server for the agent and keeps your messages, for good unless you
+  choose a time.
 - **Relay** (`apps/relay`): a small server you host (Railway works). The Mac dials out to it; nothing on the Mac is reachable.
 - **App** (`apps/web`, wrapped by `apps/mobile` on iPhone) and **Mac app** (`apps/desktop`): what you see and what runs the agent.
 
@@ -66,7 +66,7 @@ paste it during setup. To run your own, follow [`SETUP.md`](SETUP.md); it takes 
   to act on them only through a card. That makes tricks much harder, not impossible.
 - **Lead sandbox fence.** A thread's own agent session can run inside an OS sandbox limited to its folder
   ([`docs/OPTION-C.md`](docs/OPTION-C.md)).
-- **Your chats live on your Mac.** It keeps them for 90 days, or for good if you choose that. Your Talos server keeps messages for seven days, encrypted (backups of the server can keep a copy longer). Whoever runs that server could read them, so use your own or one you trust.
+- **Your chats live on your Mac.** It keeps them for good, unless you choose a time in Settings. Your Talos server keeps messages for seven days, encrypted (backups of the server can keep a copy longer). Whoever runs that server could read them, so use your own or one you trust.
 
 ## Pick your apps
 
@@ -145,7 +145,6 @@ tuned is never overwritten); `--yes` skips the prompt.
 | `apps/mobile`           | The iPhone app (Capacitor shell around the web app). See `docs/ios.md`.                                           |
 | `e2e`                   | End-to-end suite: the built relay, the built app and the real bridge together.                                    |
 | `.env.example`          | Lists every environment variable the relay reads (its Railway settings: `docs/deploy-railway.md`).                |
-| `third_party`           | Vendored reference code with licences (read-only). See `THIRD_PARTY_NOTICES.md`.                                  |
 | `examples`              | Generic agent configs.                                                                                            |
 | `kit`                   | The agent kit: config, hooks, rules and scripts for a Claude Code agent folder. See `kit/README.md`.              |
 
@@ -180,4 +179,4 @@ Talos builds on [T3 Code](https://github.com/pingdotgg/t3code) by T3 Tools Inc. 
 
 ## Licence
 
-MIT, see [`LICENSE`](LICENSE). Vendored code under `third_party` keeps its own licences ([`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)).
+MIT, see [`LICENSE`](LICENSE). Code from others keeps its own licences ([`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)).

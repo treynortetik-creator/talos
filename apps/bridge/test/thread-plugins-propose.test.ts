@@ -180,19 +180,6 @@ describe('the thread’s own session proposes its plugins', () => {
     })
   })
 
-  test('the card carries the plugin’s hooks line, and the plain warning when it can approve tool calls', async () => {
-    const x = await start({ lock: true })
-    const root = join(claudeDirOf, 'plugins', 'cache', 'market', 'notes', '1.0.0')
-    put(join(root, 'hooks', 'hooks.json'), {
-      hooks: { PreToolUse: [{ hooks: [{ type: 'command', command: 'true' }] }] },
-    })
-    await propose(x, 'trip', 'trip', [{ path: 'threads.trip.plugins', value: ['notes@market'] }])
-    await eventually(() => expect(cards(x)).toHaveLength(1))
-    const c = cards(x)[0] as CardT
-    expect(c.body).toContain('notes@market: Hooks: PreToolUse')
-    expect(c.warning).toBe(PLUGIN_WORDS.approves)
-  })
-
   test('a thread with no session of its own is refused, and so is a channel plugin by name from any marketplace', async () => {
     const x = await start({ lock: true })
     const plain = await propose(x, 'plain', 'plain', [{ path: 'threads.plain.plugins', value: ['notes@market'] }])

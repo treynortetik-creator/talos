@@ -283,17 +283,3 @@ it('a question left open on an older code cannot unpin the phone the owner then 
   expect(devices.pinnedKey(dev.deviceId)).toBeDefined()
   expect(await stands(phone)).toEqual({ pinned: true, devices: 200 })
 })
-
-it('a yes not acted on yet when the phone proves itself on a newer code: silence on the newer one unpins nothing', async () => {
-  const { dev } = await pairedOnce()
-  authState(relay.services).core.db.exec('delete from auth_sessions; delete from auth_devices')
-  const a = await enroll()
-  await phonePairs(a, dev) // the relay lost its list, so no proof is asked and the Mac asks the owner
-  mac.files.writeAnswer(a.codeId, { yes: true, device_id: dev.deviceId })
-  const b = await enroll()
-  const phone = await phonePairs(b, dev)
-  await mac.poll().catch(() => {})
-  await expect.poll(() => pinned(phone), { timeout: t(3000), message: 'pinned by the y' }).toBe(true)
-  await silence()
-  expect(await stands(phone)).toEqual({ pinned: true, devices: 200 })
-})

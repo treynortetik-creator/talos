@@ -15,6 +15,7 @@ function setup(
     reason?: StopReason
     card?: boolean | ((since: number) => boolean)
     kvFails?: boolean
+    every?: boolean
   } = {},
 ) {
   const clock = fakeClock('2031-03-10T12:00:00.000Z')
@@ -38,7 +39,7 @@ function setup(
     kvDelete: (k) => kv.delete(k),
     kvKeys: (p) => [...kv.keys()].filter((k) => k.startsWith(p)),
     dedicated: (t) => t === 'trip',
-    everyReply: () => false,
+    everyReply: () => o.every === true,
     file: () =>
       readable
         ? ({
@@ -111,6 +112,24 @@ const ended = (at = '2031-03-10T12:00:00.000Z'): StoppedEvent => ({
   transcriptPath: null,
 })
 
+test('a reply pushes itself when the owner wants every one, the relay takes no turn push or what is owed cannot be kept', () => {
+  expect(setup().reply('Done.')).toBe(true) // marked: the turn's one push tells it
+  for (const o of [{ every: true }, { features: [] }, { kvFails: true }]) expect(setup(o).reply('Done.')).toBe(false)
+})
+
+test("cardWaiting: a ledger card from before the turn is an earlier turn's; one made in it, or a permission/question card, waits", () => {
+  const now = Date.parse('2031-03-10T12:00:00.000Z')
+  const iso = (ms: number) => new Date(ms).toISOString()
+  const src = (created: number, perm = false): CardSources => ({
+    ledger: { list: () => [{ thread_id: 'trip', created_at: iso(created), expires_at: iso(now + MIN) }] },
+    permission: { pendingFor: () => perm },
+  })
+  expect(cardWaiting(src(now - MIN), 'trip', now - 1000, now)).toBe(false)
+  expect(cardWaiting(src(now - 1000), 'trip', now - 1000, now)).toBe(true)
+  expect(cardWaiting(src(now - MIN), 'other', now - 2 * MIN, now)).toBe(false)
+  expect(cardWaiting(src(now - MIN, true), 'trip', now, now)).toBe(true)
+})
+
 describe('the owner is always told, exactly once', () => {
   test('workers.json unreadable and nothing heard: one push after 10 minutes, not before', () => {
     const x = setup()
@@ -145,21 +164,6 @@ describe('the owner is always told, exactly once', () => {
     again.tp.onEvent(ended())
     again.tp.onEvent(ended())
     expect(again.sent).toEqual([{ thread: 'trip', text: 'Half way.', outcome: 'done' }])
-  })
-})
-
-describe('review round 1', () => {
-  test("cardWaiting: a ledger card from before the turn is an earlier turn's; one made in it, or a permission/question card, waits", () => {
-    const now = Date.parse('2031-03-10T12:00:00.000Z')
-    const iso = (ms: number) => new Date(ms).toISOString()
-    const src = (created: number, perm = false): CardSources => ({
-      ledger: { list: () => [{ thread_id: 'trip', created_at: iso(created), expires_at: iso(now + MIN) }] },
-      permission: { pendingFor: () => perm },
-    })
-    expect(cardWaiting(src(now - MIN), 'trip', now - 1000, now)).toBe(false)
-    expect(cardWaiting(src(now - 1000), 'trip', now - 1000, now)).toBe(true)
-    expect(cardWaiting(src(now - MIN), 'other', now - 2 * MIN, now)).toBe(false)
-    expect(cardWaiting(src(now - MIN, true), 'trip', now, now)).toBe(true)
   })
 })
 

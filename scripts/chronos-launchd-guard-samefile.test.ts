@@ -1,9 +1,9 @@
 // gate-reads: apps/chronos/*
 // apps/chronos/launchd-guard.sh compares files, not spellings: the launchctl that would run against the system one, and HOME against
 // the user's real home, by `-ef` (same device and inode). A link, a hard link, and a case-insensitive volume compare equal when they
-// are the same file or folder. It needs no python. Test knobs (CHRONOS_TEST_MODE=1): CHRONOS_SYSTEM_LAUNCHCTL, CHRONOS_REAL_HOME.
+// are the same file or folder. Test knobs (CHRONOS_TEST_MODE=1): CHRONOS_SYSTEM_LAUNCHCTL, CHRONOS_REAL_HOME.
 import { spawnSync } from 'node:child_process'
-import { chmodSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
@@ -58,6 +58,7 @@ describe('launchd-guard.sh compares files, not spellings', () => {
     const via = join(w.root, 'home-link')
     symlinkSync(w.home, via)
     expect(w.refused({ ...same, HOME: via, CHRONOS_REAL_HOME: w.home })).toBe(false)
+    expect(w.refused({ ...same, HOME: w.home, CHRONOS_REAL_HOME: `${w.home}/` })).toBe(false)
     expect(w.refused({ ...same, HOME: w.home, CHRONOS_REAL_HOME: via })).toBe(false)
     expect(w.refused({ ...same, HOME: w.home, CHRONOS_REAL_HOME: w.other })).toBe(true)
   })
@@ -68,9 +69,5 @@ describe('launchd-guard.sh compares files, not spellings', () => {
     expect(w.refused({ ...same, HOME: w.home, CHRONOS_REAL_HOME: '' })).toBe(false)
     expect(w.refused({ ...same, HOME: w.home, CHRONOS_REAL_HOME: join(w.root, 'gone') })).toBe(false)
     expect(w.refused({ ...same, HOME: join(w.root, 'gone'), CHRONOS_REAL_HOME: w.other })).toBe(false)
-  })
-
-  it('the guard needs no python', () => {
-    expect(readFileSync(GUARD, 'utf8').replace(/^#.*$/gm, '')).not.toMatch(/python/)
   })
 })

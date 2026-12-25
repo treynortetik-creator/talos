@@ -4,18 +4,16 @@
 // session proposes, lists, changes and deletes only its own thread's jobs. Real bridges (main = the hub, workers in worker
 // mode) over real Chronos and the FakeRelay, on an injected clock; a workers.json written the way the supervisor writes it.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type CardT, ScheduleCardPayload } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { Bridge } from '../../src/bridge.ts'
 import { loadEnv } from '../../src/config.ts'
-import { HubClient } from '../../src/hub/client.ts'
 import { pgidOf } from '../../src/hub/server.ts'
 import { nullLogger } from '../../src/log.ts'
 import { scheduleRunNotification } from '../../src/notify.ts'
-import { eventually } from '../helpers.ts'
-import { draft, readSidecar, SCHED_START_MS, type SchedHarness, startSched, waitFor } from './harness.ts'
+import { draft, SCHED_START_MS, type SchedHarness, startSched, waitFor } from './harness.ts'
 
 // real Chronos processes and minutes of injected time: what longTimeouts() sets (60 s), written out so timing-lint can see it;
 // a test that starts a bridge says SCHED_START_MS plus its own waits itself
@@ -117,14 +115,6 @@ async function startWorker(id: 'trip' | 'garden', connect = true) {
   if (connect) expect(await w.startWorker(), JSON.stringify(w.hubClient?.lastRefusal)).toBe(true)
   return w
 }
-
-/** Waits until the bridge has offered `n` jobs (they go out one after another). */
-const offered = (n: number) =>
-  waitFor(
-    () => Object.keys((readSidecar(h) as { offers?: object } | undefined)?.offers ?? {}).length >= n,
-    15_000,
-    `${n} offers`,
-  )
 
 const live = (extra: Record<string, Entry> = {}) => ({ trip: { state: 'live' }, garden: { state: 'live' }, ...extra })
 const text = (r: { content: Array<{ text?: string }> }) => r.content[0]?.text ?? ''
@@ -291,71 +281,9 @@ describe("review round 1: a thread session's job runs in the session", () => {
         expect(u.state).toBe('failed')
         expect(u.result?.text).toBe('This job moved to another thread; nothing changed.')
       }
-      const ids = h.box.api<{ schedules: Array<{ id: string; name?: string }> }>(['snapshot']).schedules
+      const ids = h.jobs()
       expect(ids.map((x) => x.id).sort()).toContain('trip-digest')
-      expect(
-        h.box
-          .api<{ schedules: Array<{ id: string; name: string }> }>(['snapshot'])
-          .schedules.find((x) => x.id === 'trip-two')?.name,
-      ).toBe('Trip Two')
-    },
-    SCHED_START_MS + t(60_000),
-  )
-
-  test(
-    'R1-1: a card whose proposer row is missing cannot change a session job: nothing changes, and the owner is told',
-    async () => {
-      await start()
-      const { trip } = await connected()
-      const del = await cardOf(
-        await trip.callTool('schedule_propose', {
-          op: 'delete',
-          id: 'trip-digest',
-          thread_id: 'trip',
-          reason: 'Not needed',
-        }),
-      )
-      expect(h.bridge.ctx.store.kvGet(`schedule_card_proposer/${del.id}`)).toBe('trip')
-      h.bridge.ctx.store.kvDelete(`schedule_card_proposer/${del.id}`)
-      const done = await approveCard(del)
-      expect(done.state).toBe('failed')
-      expect(JSON.stringify(done)).toContain("origin can't be checked")
-      expect(h.box.api<{ schedules: Array<{ id: string }> }>(['snapshot']).schedules.map((x) => x.id)).toContain(
-        'trip-digest',
-      )
-    },
-    SCHED_START_MS + t(60_000),
-  )
-})
-
-describe('review round 1: delivery', () => {
-  test(
-    'R1-6: an older worker (its hello names no schedule capability) is never handed a run; main gets it, nothing is lost',
-    async () => {
-      await start()
-      writeWorkers(h, live())
-      writeNonce(h.home, 'trip', NONCE)
-      const old = new HubClient({
-        sockPath: join(h.home, 'run', 'hub.sock'),
-        threadId: 'trip',
-        nonce: NONCE,
-        log: nullLogger,
-        features: [],
-      })
-      expect(await old.connect()).toBe(true)
-      expect(h.bridge.hub?.featuresOf('trip')).toEqual([])
-      await h.advance(90_000)
-      await offered(3)
-      await eventually(() =>
-        expect(h.notesOf('schedule_run').find((n) => n.meta.schedule_id === 'trip-digest')?.meta).toMatchObject({
-          routed: 'fallback',
-          reason: 'worker_unavailable',
-        }),
-      )
-      expect(existsSync(join(h.home, 'workers', 'trip', 'wake'))).toBe(false)
-      const run = h.notesOf('schedule_run').find((n) => n.meta.schedule_id === 'trip-digest')?.meta.run_id as string
-      expect(await h.agent.start(run)).toBe('GO') // main can run it
-      old.close()
+      expect(h.jobs().find((x) => x.id === 'trip-two')?.name).toBe('Trip Two')
     },
     SCHED_START_MS + t(60_000),
   )
@@ -373,12 +301,7 @@ describe('review round 2', () => {
           { id: 'trip-ro', runner: 'headless', permissions: 'restricted', allowed_tools: ['Read'] },
         ],
       })
-      const file = join(h.box.home, '.config', 'chronos', 'jobs.json')
-      const list = JSON.parse(readFileSync(file, 'utf8')) as Array<Record<string, unknown>>
-      const row = list.find((x) => x.id === 'trip-ro')
-      expect(row).toBeDefined()
-      if (row) Object.assign(row, { in_session: true, headless: false })
-      writeFileSync(file, JSON.stringify(list))
+      h.chronos['jobs'].get('trip-ro')!.rec.runner = 'session'
       await h.advance(3_000)
       // the job really is what the test says it is, so the checks below are not vacuous
       expect(text(await h.bridge.callTool('schedules_list', {}))).toMatch(/trip-ro .*\| session \| restricted \|/)

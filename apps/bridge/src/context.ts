@@ -272,9 +272,9 @@ export class SeenTracker {
    * stored copy goes. A read or a status line is not an answer: a session that marks "working" and dies mid-task is the
    * main case this exists for.
    */
-  answered(thread: string, ids?: ReadonlySet<string>) {
+  answered(thread: string, ids?: ReadonlySet<string>, named?: string) {
     if (ids?.size === 0) return
-    this.debt?.settle(thread, ids)
+    this.debt?.settle(thread, ids, 'answered', named)
     if (!this.persist) return
     const all = this.read()
     let changed = false
@@ -353,7 +353,7 @@ export type BridgeContext = {
   superseded?: boolean
   /**
    * Set at the very start of Bridge.stop(), before anything is awaited: nothing more is handed to the agent or a thread's
-   * session, no frame is taken up or acked, and every pending undo-point hold is given up (stopping.ts).
+   * session, and no frame is taken up or acked (stopping.ts).
    */
   closing?: boolean
   env: BridgeEnv
@@ -461,10 +461,8 @@ export type BridgeContext = {
   leads?: { unreachable(thread: string): string | undefined; deliver(): Promise<void> }
   /** Live bridge only: a thread's session said hello and the hub verified it; the router reads the supervisor's file again (router.ts). */
   workerHello?: (thread: string) => void
-  /** Undo points (undo/service.ts): the live main bridge only. Absent elsewhere, and no point is taken. */
-  undo?: import('./undo/route-point.ts').UndoSeam
-  /** The undo card (undo/card.ts): the live main bridge only. */
-  undoCards?: import('./undo/card.ts').UndoCards
+  /** Main's folder and recent hand-overs (session-activity.ts): the live main bridge only. */
+  mainSession?: import('./session-activity.ts').MainSession
   /** The private card for a password or key (secrets/service.ts): the live main bridge only. */
   secretCards?: import('./secrets/service.ts').SecretCards
   /** The "waiting on you" notice for the gaps with no card (the Notification hook; permission/needs-you-notice.ts). */
@@ -483,8 +481,6 @@ export type BridgeContext = {
   threadOffers?: import('./router/thread-offers.ts').ThreadOffers
   /** Linked agents (peer/address-ask.ts): the ask that holds waiting messages when an agent's address changes. Live main bridge only. */
   peerAddressAsk?: import('./peer/address-ask.ts').PeerAddressAsk
-  /** A message's undo point on its receipt and history rows (undo/marks.ts): the live main bridge only. */
-  undoMarks?: import('./undo/marks.ts').UndoMarks
   /** Pushes a channel notification into the Claude session. A no-op in headless mode. */
   emit: (n: Notification) => Promise<void>
 }

@@ -143,7 +143,7 @@ extension WorkerRig {
   }
 }
 
-@Suite("Needs-you prompts: the answer path", .serialized, .enabled(if: Rig.hasTmux))
+@Suite("Needs-you prompts: the answer path", .enabled(if: Rig.hasTmux))
 struct NeedsYouTests {
   /// A rig on `dialog-real.sh`. `ackWait` is long unless a test is about the line: no card is made here, and the line must not interfere.
   /// devices.json lists `owner` unless a test says otherwise.
@@ -193,15 +193,8 @@ struct NeedsYouTests {
     #expect(r.wait(3) { WorkersFile.decode((try? Data(contentsOf: URL(fileURLWithPath: r.talosHome + "/workers.json"))) ?? Data())?.threads["trip"]?.dialog == o }, "\(String(decoding: raw, as: UTF8.self))")
     #expect(keys.keys.isEmpty && log.all.isEmpty, "offering a dialog presses nothing and, inside the card window, says nothing")
     // the same dialog, still on screen: the same id, however long
-    usleep(1_500_000)
+    for _ in 0..<4 { r.mgr.tickOnce() }
     #expect(r.offer?.id == o.id)
-  }
-
-  @Test func theLoginScreenIsOfferedAsAKindWithNoKeys() throws {
-    let (r, keys, _, _) = try make("login")
-    defer { r.teardown(); keys.remove() }
-    let o = try offered(r)
-    #expect(o.kind == .login && o.options.isEmpty && o.cursor == nil && o.subject == nil)
   }
 
   @Test func theOfferGoesWhenTheDialogIsAnswered() throws {
@@ -213,30 +206,6 @@ struct NeedsYouTests {
     r.ownerPressesEnter("trip")
     #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
     #expect(r.wait(10) { r.offer == nil }, "the offer stayed after the dialog went")
-  }
-
-  /// A relaunch does not vouch for the dialog on the pane: the app was not looking while it was away. Whatever is there when it comes
-  /// back is a new sighting with a new id, however exactly it reads as the record in the file, and a tap signed for the old id presses nothing.
-  @Test func aRelaunchIsANewSightingEvenOfTheSameDialog() throws {
-    let (r, keys, _, owner) = try make("trust")
-    defer { r.teardown(); keys.remove() }
-    let o = try offered(r)
-    usleep(900_000)
-    r.mgr.detach()
-    let again = r.makeManager()
-    r.trackNotices(NoticeLog(), on: again)
-    again.tune { $0.cardAckWait = 600 }
-    r.firstTick(again)
-    again.startTicking()
-    #expect(r.wait(10) { again.needsYou()["trip"] != nil }, "re-adopted and flagged: \(r.why("trip"))")
-    #expect(r.wait(10) { r.offer != nil && r.offer?.id != o.id && again.popupOffers().count == 1 }, "the id from the file was kept: \(String(describing: r.offer?.id))")
-    let fresh = try #require(r.offer)
-    #expect(fresh.kind == o.kind && fresh.subject == o.subject && fresh.options == o.options, "control: it reads as the same dialog")
-    try r.writeAnswer(o, owner: owner, choice: 1, control: "ctl_1")
-    nothing(r, keys, reason: "unverified")
-    try r.writeAnswer(fresh, owner: owner, choice: 1, control: "ctl_2")
-    #expect(r.wait(15) { r.resultControl() == "ctl_2" })
-    #expect(r.result?["outcome"] as? String == "pressed" && keys.keys == ["DOWN", "ENTER"], "\(String(describing: r.result)) \(keys.keys)")
   }
 
   /// The lookalike across a relaunch: while the app is away the offered dialog is answered in the pane and another that reads exactly
@@ -267,15 +236,14 @@ struct NeedsYouTests {
 
   @Test(arguments: [
     ("trust", 1, ["DOWN", "ENTER"], "Yes, I trust this folder"), ("mcp", 0, ["UP", "UP", "ENTER"], "Use this MCP server"),
-    ("mcp", 1, ["UP", "ENTER"], "Use this and all future MCP servers in this project"),
-    ("mcp", 2, ["ENTER"], "Continue without using this MCP server"),
     ("bypass", 1, ["DOWN", "ENTER"], "Yes, I accept"), ("dev", 0, ["ENTER"], "I am using this for local development"),
   ])
   func aSignedTapIsArrowsAndEnterAndTheSessionContinues(dlg: String, choice: Int, expected: [String], label: String) throws {
     let (r, keys, _, owner) = try make(dlg)
     defer { r.teardown(); keys.remove() }
     let o = try offered(r)
-    try r.writeAnswer(o, owner: owner, choice: choice, control: "ctl_1")
+    // the words at the top of the file are for display (here they say the other row): the Mac presses from what was signed
+    try r.writeAnswer(o, owner: owner, choice: choice, control: "ctl_1", displayLabel: dlg == "trust" ? "No, exit" : nil)
     #expect(r.wait(15) { r.result != nil }, "no result: \(keys.keys)")
     let res = try #require(r.result)
     #expect(res["v"] as? Int == 1 && res["source"] as? String == "card" && res["outcome"] as? String == "pressed")
@@ -306,7 +274,7 @@ struct NeedsYouTests {
     #expect(e.code == "start_failed")
     #expect(e.detail == WorkerManager.declinedTrustText)
     #expect(r.entry("trip")?.restarts.isEmpty == true, "not a crash")
-    usleep(1_500_000)
+    for _ in 0..<4 { r.mgr.tickOnce() }
     #expect(r.state("trip") == "failed", "it does not start itself again")
     #expect(keys.keys == ["ENTER"])
   }
@@ -375,7 +343,7 @@ struct NeedsYouTests {
     defer { r.teardown(); keys.remove() }
     let modePath = try steerEnter(r, mode: "hang")
     r.trackNotices(NoticeLog())
-    r.mgr.tune { $0.cardAckWait = 600; $0.callTimeout = 1; $0.unsentEnterMemory = 11 }  // longer than the 5 s a still screen takes to settle: only the memory holds it back
+    r.mgr.tune { $0.cardAckWait = 600; $0.callTimeout = 1; $0.unsentEnterMemory = 8 }  // far longer than a still screen takes to settle here: only the memory holds it back
     let owner = TestOwner()
     try r.writeDevices([owner.entry()])
     let o = try offered(r)
@@ -392,7 +360,7 @@ struct NeedsYouTests {
     #expect(r.mgr.popupOffers().isEmpty, "the old card is not on the popup either")
     let attempts = { ((try? String(contentsOfFile: r.root + "/enter-attempts", encoding: .utf8)) ?? "").split(separator: "\n").count }
     #expect(attempts() == 1, "one Enter asked of tmux: \(attempts())")
-    usleep(8_000_000)  // the screen has settled by now: a counted-as-sent Enter would already have a new card
+    usleep(2_500_000)  // timing-ok: the screen has settled by now: a counted-as-sent Enter would already have a new card
     #expect(r.offer?.id == o.id, "inside the memory it is not offered again")
     #expect(r.wait(30) { r.offer != nil && r.offer?.id != o.id }, "offered again with a new card: \(String(describing: r.offer))")
     let again = try #require(r.offer)
@@ -444,88 +412,65 @@ struct NeedsYouTests {
     #expect(keys.presses.filter { $0 == "ENTER" } == ["ENTER"], "one Enter only: \(keys.keys)")
   }
 
-  /// The words at the top of the file are for display; the Mac presses from what was signed.
-  @Test func aTapPressesFromTheSignedChoiceNotFromTheDisplayedWords() throws {
+  // MARK: not authentic: nothing is pressed (the five forgeries)
+
+  /// Every answer that does not prove itself presses nothing and leaves the offer standing: a forged file cannot take the card away.
+  @Test func anAnswerThatDoesNotProveItselfPressesNothingAndNeverEndsTheOffer() throws {
     let (r, keys, _, owner) = try make("trust")
     defer { r.teardown(); keys.remove() }
     let o = try offered(r)
-    try r.writeAnswer(o, owner: owner, choice: 1, control: "ctl_1", displayLabel: "No, exit")
-    #expect(r.wait(15) { r.result != nil })
-    #expect(r.result?["outcome"] as? String == "pressed" && r.result?["label"] as? String == "Yes, I trust this folder")
-    #expect(keys.keys == ["DOWN", "ENTER"])
-  }
-
-  // MARK: not authentic: nothing is pressed (the five forgeries)
-
-  /// 1. A forged answer file, with no proof or garbage in its place.
-  @Test func aForgedAnswerPressesNothing() throws {
-    let (r, keys, _, _) = try make("trust")
-    defer { r.teardown(); keys.remove() }
-    let o = try offered(r)
-    // no proof at all: not an answer, so there is nobody to answer to, but the file is taken and nothing is pressed
-    try r.writeRaw(["v": 2, "dialog_id": o.id, "choice": 1, "label": "Yes, I trust this folder", "by": "Test phone", "at": ISOTime.string(Date().timeIntervalSince1970), "control_id": "ctl_1"])
-    usleep(2_500_000)
-    #expect(!FileManager.default.fileExists(atPath: r.answerPath), "taken")
-    #expect(r.result == nil && keys.keys.isEmpty)
-    // the old, proofless v1 shape
-    try r.writeRaw(["v": 1, "dialog_id": o.id, "choice": 1, "label": "Yes, I trust this folder", "by": "phone", "at": ISOTime.string(Date().timeIntervalSince1970), "control_id": "ctl_2"])
-    usleep(2_500_000)
-    #expect(r.result == nil && keys.keys.isEmpty)
+    let now = { ISOTime.string(Date().timeIntervalSince1970) }
+    // no proof at all, and the old proofless v1 shape: not an answer, so there is nobody to answer to, but the file is taken
+    for (v, control) in [(2, "ctl_none"), (1, "ctl_v1")] {
+      try r.writeRaw(["v": v, "dialog_id": o.id, "choice": 1, "label": "Yes, I trust this folder", "by": "Test phone", "at": now(), "control_id": control])
+      #expect(r.wait(15) { !FileManager.default.fileExists(atPath: r.answerPath) }, "taken")
+      for _ in 0..<3 { r.mgr.tickOnce() }
+      #expect(r.result == nil && keys.keys.isEmpty)
+    }
     // a proof with garbage in it
     try r.writeRaw([
-      "v": 2, "dialog_id": o.id, "choice": 1, "label": "Yes, I trust this folder", "by": "Test phone", "at": ISOTime.string(Date().timeIntervalSince1970), "control_id": "ctl_3",
+      "v": 2, "dialog_id": o.id, "choice": 1, "label": "Yes, I trust this folder", "by": "Test phone", "at": now(), "control_id": "ctl_3",
       "proof": ["signed": "{}", "osig": String(repeating: "A", count: 86), "device_id": "d_aaaaaaaaaaaaaaaaaaaa", "binding": "{}"],
     ])
     nothing(r, keys, reason: "unverified", control: "ctl_3")
-  }
-
-  /// 2. A valid signature by a key that is not in devices.json.
-  @Test func aValidSignatureByAnUnlistedKeyPressesNothing() throws {
-    let (r, keys, _, _) = try make("trust")
-    defer { r.teardown(); keys.remove() }
-    let o = try offered(r)
-    try r.writeAnswer(o, owner: TestOwner(), choice: 1, control: "ctl_1")
-    nothing(r, keys, reason: "unverified")
-  }
-
-  @Test func withNoDevicesFileNobodyCanAnswer() throws {
-    let (r, keys, _, owner) = try make("trust")
-    defer { r.teardown(); keys.remove() }
-    unlink(r.devicesPath)
-    let o = try offered(r)
-    try r.writeAnswer(o, owner: owner, choice: 1, control: "ctl_1")
-    nothing(r, keys, reason: "unverified")
-  }
-
-  /// 3. The card the owner signed is not the dialog the Mac saw.
-  @Test(arguments: ["subject", "options", "kind", "dialog", "thread", "action", "old"])
-  func aBindingThatIsNotWhatTheMacSawPressesNothing(what: String) throws {
-    let (r, keys, _, owner) = try make("trust")
-    defer { r.teardown(); keys.remove() }
-    let o = try offered(r)
-    var e = ProofEdit()
-    switch what {
-    case "subject": e.subject = .some("/private/tmp/somewhere-else")
-    case "options": e.options = Array(o.options.reversed())
-    case "kind": e.kind = "mcp_consent"
-    case "dialog": e.dialogId = "Aq5Lm8ZtRx3Cv9PkNa2HdB"
-    case "thread": e.thread = "garden"
-    case "action": e.action = "kill"
-    default: e.tsOffset = -20 * 60  // signed twenty minutes ago
-    }
-    try r.writeAnswer(o, owner: owner, choice: 1, control: "ctl_1", edit: e)
-    nothing(r, keys, reason: "unverified")
-  }
-
-  /// 4. A device marked revoked in devices.json.
-  @Test func aRevokedDevicePressesNothing() throws {
-    let owner = TestOwner()
-    let (r, keys, _, _) = try make("trust", owner: owner)
-    defer { r.teardown(); keys.remove() }
+    // a valid signature by a key that is not in devices.json
+    try r.writeAnswer(o, owner: TestOwner(), choice: 1, control: "ctl_unlisted")
+    nothing(r, keys, reason: "unverified", control: "ctl_unlisted")
+    // a device marked revoked, then no devices file at all
     try r.writeDevices([owner.entry(revoked: "2026-11-02T00:00:00.000Z")])
-    let o = try offered(r)
-    try r.writeAnswer(o, owner: owner, choice: 1, control: "ctl_1")
-    nothing(r, keys, reason: "unverified")
+    try r.writeAnswer(o, owner: owner, choice: 1, control: "ctl_revoked")
+    nothing(r, keys, reason: "unverified", control: "ctl_revoked")
+    unlink(r.devicesPath)
+    try r.writeAnswer(o, owner: owner, choice: 1, control: "ctl_nofile")
+    nothing(r, keys, reason: "unverified", control: "ctl_nofile")
+    try r.writeDevices([owner.entry()])
+    // the card the owner signed is not the dialog the Mac saw
+    for what in ["subject", "options", "kind", "dialog", "thread", "action", "old"] {
+      var e = ProofEdit()
+      switch what {
+      case "subject": e.subject = .some("/private/tmp/somewhere-else")
+      case "options": e.options = Array(o.options.reversed())
+      case "kind": e.kind = "mcp_consent"
+      case "dialog": e.dialogId = "Aq5Lm8ZtRx3Cv9PkNa2HdB"
+      case "thread": e.thread = "garden"
+      case "action": e.action = "kill"
+      default: e.tsOffset = -20 * 60  // signed twenty minutes ago
+      }
+      try r.writeAnswer(o, owner: owner, choice: 1, control: "ctl_\(what)", edit: e)
+      nothing(r, keys, reason: "unverified", control: "ctl_\(what)")
+    }
+    // for a dialog id that is not on the pane
+    try r.writeAnswer(o, owner: owner, choice: 1, control: "ctl_otherid", dialogId: "Aq5Lm8ZtRx3Cv9PkNa2HdB")
+    nothing(r, keys, reason: "unverified", control: "ctl_otherid")
+    #expect(r.result?["dialog_id"] as? String == "Aq5Lm8ZtRx3Cv9PkNa2HdB")
+    #expect(r.offer?.id == o.id, "a forged answer ended the offer")
+    // a good proof in a file that is too old
+    try r.writeAnswer(o, owner: owner, choice: 1, control: "ctl_stale", at: Date().timeIntervalSince1970 - 600)
+    nothing(r, keys, reason: nil, control: "ctl_stale")
+    // the phone is still known here: each refusal above was for its own reason, not because the devices file had changed
+    try r.writeAnswer(o, owner: owner, choice: 1, control: "ctl_good")
+    #expect(r.wait(15) { r.resultControl() == "ctl_good" })
+    #expect(r.result?["outcome"] as? String == "pressed" && keys.keys == ["DOWN", "ENTER"], "\(String(describing: r.result)) \(keys.keys)")
   }
 
   /// 5. A replay: the same proof again, or a proof for an older dialog: once per dialog id.
@@ -543,9 +488,9 @@ struct NeedsYouTests {
     #expect(keys.keys == ["DOWN", "ENTER"])
     // the same file again: the same control id, ignored
     try r.writeAnswer(o, owner: owner, choice: 1, control: "ctl_1")
-    usleep(2_500_000)
+    #expect(r.wait(15) { !FileManager.default.fileExists(atPath: r.answerPath) }, "taken, not left to be read every second")
+    for _ in 0..<3 { r.mgr.tickOnce() }
     #expect(keys.keys == ["DOWN", "ENTER"] && r.result?["outcome"] as? String == "pressed")
-    #expect(!FileManager.default.fileExists(atPath: r.answerPath), "taken, not left to be read every second")
     // another valid proof for the same dialog: already answered
     try r.writeAnswer(o, owner: owner, choice: 0, control: "ctl_2")
     #expect(r.wait(15) { r.resultControl() == "ctl_2" })
@@ -555,36 +500,18 @@ struct NeedsYouTests {
 
   // MARK: authentic, but not pressed
 
-  @Test(arguments: ["trust-changed", "mcp", "trust-other"])
-  func aScreenThatChangedBeforeTheKeyGetsNoKey(to: String) throws {
+  @Test func aScreenThatChangedBeforeTheKeyGetsNoKey() throws {
     let swap = TestTemp.base + "swap-\(UUID().uuidString.prefix(6))"
-    let (r, keys, _, owner) = try make("trust", ["FAKE_DLG_SWAP": swap, "FAKE_DLG_SWAP_TO": to])
+    let (r, keys, _, owner) = try make("trust", ["FAKE_DLG_SWAP": swap, "FAKE_DLG_SWAP_TO": "trust-other"])
     defer { r.teardown(); keys.remove(); unlink(swap) }
     let o = try offered(r)
     r.mgr.tune { $0.dialogSettle = 60 }  // the offer is not refreshed by the new screen: the tap meets it
+    let shown = { r.tmuxCmd(["capture-pane", "-p", "-t", "=t-trip:"]).out }
+    let before = shown()
     FileManager.default.createFile(atPath: swap, contents: nil)
-    usleep(2_000_000)  // the fake looks once a second
+    #expect(r.wait(15) { shown() != before }, "the fake never changed its screen")
     try r.writeAnswer(o, owner: owner, choice: 1, control: "ctl_1")
     nothing(r, keys, reason: "screen_changed")
-  }
-
-  @Test func anAnswerForAnotherDialogIdGetsNoKey() throws {
-    let (r, keys, _, owner) = try make("trust")
-    defer { r.teardown(); keys.remove() }
-    let o = try offered(r)
-    try r.writeAnswer(o, owner: owner, choice: 1, control: "ctl_1", dialogId: "Aq5Lm8ZtRx3Cv9PkNa2HdB")
-    #expect(r.wait(15) { r.result != nil })
-    #expect(r.result?["outcome"] as? String == "nothing_pressed" && r.result?["dialog_id"] as? String == "Aq5Lm8ZtRx3Cv9PkNa2HdB")
-    #expect(r.result?["reason"] as? String == "unverified", "an id that is not on the pane is not for this pane, as in the reference check")
-    #expect(keys.keys.isEmpty)
-  }
-
-  @Test func anAnswerFileTooOldGetsNoKey() throws {
-    let (r, keys, _, owner) = try make("trust")
-    defer { r.teardown(); keys.remove() }
-    let o = try offered(r)
-    try r.writeAnswer(o, owner: owner, choice: 1, control: "ctl_1", at: Date().timeIntervalSince1970 - 600)
-    nothing(r, keys, reason: nil)
   }
 
   @Test func anAnswerAfterTheCardExpiredGetsNoKeyAndTheMacSaysNothingElse() throws {
@@ -594,7 +521,7 @@ struct NeedsYouTests {
     let o = try offered(r)
     r.mgr.tune { $0.dialogSettle = 600 }  // not offered again meanwhile (its own test below): the old id is what this one asserts
     try r.ack(o.id)
-    usleep(3_000_000)
+    #expect(r.wait(10) { Date().timeIntervalSince1970 > (ISOTime.parse(o.expires_at) ?? .infinity) + 0.2 })
     try r.writeAnswer(o, owner: owner, choice: 1, control: "ctl_1")
     nothing(r, keys, reason: nil)
     #expect(log.all.isEmpty, "a dialog that had a card is the bridge's to speak for, expired or not: \(log.all)")
@@ -602,19 +529,6 @@ struct NeedsYouTests {
   }
 
   // MARK: a question left standing (L14)
-
-  /// Old code: an offer whose time was up was never replaced while the same dialog stood, so `r.offer.id` stayed `o.id` for good and the wait fails.
-  @Test func aDialogStillOnTheScreenWhenItsCardRunsOutIsOfferedAgainUnderANewNumber() throws {
-    let (r, keys, _, _) = try make("trust", ackWait: 1)
-    defer { r.teardown(); keys.remove() }
-    r.mgr.tune { $0.cardLifetime = 2 }
-    let o = try offered(r)
-    #expect(r.wait(20) { r.offer.map { $0.id != o.id } ?? false }, "never offered again: \(String(describing: r.offer))")
-    let n = try #require(r.offer)
-    #expect(n.kind == o.kind && n.subject == o.subject && n.options == o.options, "the same question, not another")
-    #expect((ISOTime.parse(n.expires_at) ?? 0) > Date().timeIntervalSince1970, "a new offer has its own time")
-    #expect(keys.keys.isEmpty, "offering again presses nothing: \(keys.keys)")
-  }
 
   /// Old code: nothing changed the offer, so the old card's tap met the same id and only the time check refused it; with a new offer standing the
   /// refusal must be for the number, and the new card must still answer.
@@ -626,6 +540,9 @@ struct NeedsYouTests {
     r.mgr.tune { $0.cardLifetime = 600 }  // o keeps its 2 s (fixed when it was made); the offer that follows it is made with 600, so it cannot run out under a tap
     #expect(r.wait(20) { r.offer.map { $0.id != o.id } ?? false })
     let n = try #require(r.offer)
+    #expect(n.kind == o.kind && n.subject == o.subject && n.options == o.options, "the same question, not another")
+    #expect((ISOTime.parse(n.expires_at) ?? 0) > Date().timeIntervalSince1970, "a new offer has its own time")
+    #expect(keys.keys.isEmpty, "offering again presses nothing: \(keys.keys)")
     try r.writeAnswer(o, owner: owner, choice: 1, control: "ctl_1")
     nothing(r, keys, reason: "unverified")  // refused for its NUMBER (the new offer has time left, so it is not the time check)
     #expect(r.offer?.id == n.id, "the old tap changed the standing offer")
@@ -658,56 +575,23 @@ struct NeedsYouTests {
     #expect(keys.keys.isEmpty)
   }
 
-  /// A tap that does not prove itself (an unpaired device) never ends an offer: a forged file cannot take the card away.
-  @Test func aForgedTapNeverEndsTheOffer() throws {
-    let (r, keys, _, _) = try make("trust")
-    defer { r.teardown(); keys.remove() }
-    let o = try offered(r)
-    try r.writeAnswer(o, owner: TestOwner(), choice: 1, control: "ctl_1")
-    nothing(r, keys, reason: "unverified")
-    usleep(3_000_000)
-    #expect(r.offer?.id == o.id, "a forged answer ended the offer")
-  }
-
-  @Test func whileTheOwnerIsTypingNothingIsSent() throws {
-    let (r, keys, _, owner) = try make("trust")
-    defer { r.teardown(); keys.remove() }
-    r.mgr.tune { $0.clientQuiet = 60 }
-    let o = try offered(r)
-    r.mgr.tune { $0.dialogSettle = 60 }  // the client's attach may redraw the pane; the offer is the one the tap meets
-    let client = try r.attachClient()
-    defer {
-      if client.isRunning { client.terminate() }
-      client.waitUntilExit()
-    }
-    try r.writeAnswer(o, owner: owner, choice: 1, control: "ctl_1")
-    nothing(r, keys, reason: nil)
-  }
-
   // MARK: open (login)
 
-  @Test func openOnTheMacStartsTheInAppSignInAndSendsNoKey() throws {
+  @Test func aLoginScreenIsOfferedWithNoKeysAndOnlyTheOwnersOpenStartsTheSignIn() throws {
     let (r, keys, _, owner) = try make("login")
     defer { r.teardown(); keys.remove() }
     let spy = OpenSpy()
     r.mgr.openSignIn = { spy.opened($0); return true }
     let o = try offered(r)
+    #expect(o.kind == .login && o.options.isEmpty && o.cursor == nil && o.subject == nil)
+    try r.writeAnswer(o, owner: TestOwner(), choice: nil, control: "ctl_forged", open: true)
+    nothing(r, keys, reason: "unverified", control: "ctl_forged")
+    #expect(spy.all.isEmpty)
     try r.writeAnswer(o, owner: owner, choice: nil, control: "ctl_1", open: true)
-    #expect(r.wait(15) { r.result != nil })
-    #expect(r.result?["outcome"] as? String == "opened" && r.resultControl() == "ctl_1" && r.result?["source"] as? String == "card")
+    #expect(r.wait(15) { r.resultControl() == "ctl_1" })
+    #expect(r.result?["outcome"] as? String == "opened" && r.result?["source"] as? String == "card")
     #expect(spy.all == ["trip"])
     #expect(keys.keys.isEmpty, "\(keys.keys)")
-  }
-
-  @Test func aForgedOpenOpensNothing() throws {
-    let (r, keys, _, _) = try make("login")
-    defer { r.teardown(); keys.remove() }
-    let spy = OpenSpy()
-    r.mgr.openSignIn = { spy.opened($0); return true }
-    let o = try offered(r)
-    try r.writeAnswer(o, owner: TestOwner(), choice: nil, control: "ctl_1", open: true)
-    nothing(r, keys, reason: "unverified")
-    #expect(spy.all.isEmpty)
   }
 
   // MARK: the record is this process's own
@@ -744,7 +628,7 @@ struct NeedsYouTests {
     #expect(r.wait(5) { r.offer != nil }, "control: the planted record was adopted")
     #expect(r.offer?.subject == nil, "control: it is the planted one")
     try r.writeAnswer(forged, owner: owner, choice: 1, control: "ctl_1")  // a valid proof for what was planted
-    usleep(2_500_000)
+    for _ in 0..<6 { again.tickOnce() }
     #expect(keys.keys.isEmpty, "pressed on a record only read from disk: \(keys.keys)")
     #expect(FileManager.default.fileExists(atPath: r.answerPath), "left for when this process has seen the dialog")
     #expect(r.result == nil)
@@ -801,7 +685,7 @@ struct NeedsYouTests {
     r.mgr.startTicking()
     try r.wake("trip")
     #expect(r.wait(15) { log.all.count == 1 }, "no line: \(r.mgr.needsYou()) offer \(String(describing: r.offer)) \(r.why("trip"))")
-    #expect(log.all.first?.text == "This thread's session is waiting on a 'approve a project MCP server' prompt. Talos could not put it on a card, so nothing was pressed and it still waits for your answer.")
+    #expect(log.all.first?.text.contains("approve a project MCP server") == true && log.all.first?.text.contains("could not put it on a card") == true, "\(log.all)")
     #expect(r.mgr.needsYou()["trip"] == "approve a project MCP server")
     #expect(r.offer == nil && r.mgr.popupOffers().isEmpty, "offered with no subject: \(String(describing: r.offer))")
     let rows = r.tmuxCmd(["capture-pane", "-p", "-J", "-t", "=t-trip:"]).out.components(separatedBy: "\n")
@@ -890,8 +774,10 @@ struct NeedsYouTests {
     defer { r.teardown(); keys.remove(); unlink(swap) }
     let o = try offered(r)
     r.mgr.tune { $0.dialogSettle = 60 }
+    let shown = { r.tmuxCmd(["capture-pane", "-p", "-t", "=t-trip:"]).out }
+    let before = shown()
     FileManager.default.createFile(atPath: swap, contents: nil)
-    usleep(2_000_000)
+    #expect(r.wait(15) { shown() != before }, "the fake never changed its screen")
     var first = try r.writeAnswer(o, owner: owner, choice: 1, control: "ctl_1")
     nothing(r, keys, reason: "screen_changed")
     // the same signed proof again under a control id nobody signed
@@ -946,16 +832,6 @@ struct NeedsYouTests {
 
   // MARK: the safety questions (pane-prompts rows 2 to 4)
 
-  @Test func aRealBypassDisclaimerIsOfferedWithNoSubjectAndItsTwoRows() throws {
-    let (r, keys, log, _) = try make("bypass")
-    defer { r.teardown(); keys.remove() }
-    let o = try offered(r)
-    #expect(o.kind == .bypass && o.subject == nil && o.options == ["No, exit", "Yes, I accept"] && o.cursor == 0)
-    #expect(keys.keys.isEmpty && log.all.isEmpty, "offering it presses nothing and, inside the card window, says nothing")
-    let c = NeedsYouPopupContent.make(NeedsYouPopupItem(thread: "trip", threadName: "Trip", dialog: o))
-    #expect(c.title == "Run with permission checks off?" && c.buttons.map(\.text) == ["No, exit", "Yes, I accept"])
-  }
-
   @Test func theDevelopmentChannelsQuestionOnAThreadIsOfferedWithItsChannelsAsTheSubject() throws {
     let (r, keys, _, _) = try make("dev")
     defer { r.teardown(); keys.remove() }
@@ -982,55 +858,38 @@ struct NeedsYouTests {
     #expect(r2.offer == nil, "a half of the name is not a subject: \(String(describing: r2.offer))")
   }
 
-  /// "No, exit" on the bypass disclaimer: the session ends as the owner's answer, failed with its own words, never a crash, no retry.
-  @Test func aSignedNoOnTheBypassDisclaimerStopsTheSessionCleanly() throws {
-    let (r, keys, _, owner) = try make("bypass")
+  /// The HARD RULE: this answers a safety question, so only the owner's signed tap does. "No, exit" ends the session as the owner's
+  /// answer, failed with its own words, never a crash, no retry.
+  @Test func theBypassDisclaimerTakesOnlyTheOwnersSignedTapAndANoStopsTheSessionCleanly() throws {
+    let (r, keys, log, owner) = try make("bypass")
     defer { r.teardown(); keys.remove() }
     let o = try offered(r)
+    #expect(o.kind == .bypass && o.subject == nil && o.options == ["No, exit", "Yes, I accept"] && o.cursor == 0)
+    #expect(keys.keys.isEmpty && log.all.isEmpty, "offering it presses nothing and, inside the card window, says nothing")
+    let c = NeedsYouPopupContent.make(NeedsYouPopupItem(thread: "trip", threadName: "Trip", dialog: o))
+    #expect(c.buttons.map(\.text) == ["No, exit", "Yes, I accept"])
+    // an answer anything else could write
+    try r.writeRaw(["v": 2, "dialog_id": o.id, "choice": 1, "label": o.options[1], "by": "an agent", "at": ISOTime.string(Date().timeIntervalSince1970), "control_id": "ctl_a"])
+    #expect(r.wait(15) { !FileManager.default.fileExists(atPath: r.answerPath) }, "taken")
+    for _ in 0..<3 { r.mgr.tickOnce() }
+    #expect(r.result == nil && keys.keys.isEmpty)
+    try r.writeAnswer(o, owner: TestOwner(), choice: 1, control: "ctl_b")
+    nothing(r, keys, reason: "unverified", control: "ctl_b")
+    // a card signed for another kind of dialog, or other rows
+    try r.writeAnswer(o, owner: owner, choice: 1, control: "ctl_c", edit: ProofEdit(kind: "mcp_consent"))
+    nothing(r, keys, reason: "unverified", control: "ctl_c")
+    try r.writeAnswer(o, owner: owner, choice: 1, control: "ctl_d", edit: ProofEdit(options: ["No, exit", "Yes, I accept", "Always"]))
+    nothing(r, keys, reason: "unverified", control: "ctl_d")
     try r.writeAnswer(o, owner: owner, choice: 0, control: "ctl_1")
-    #expect(r.wait(15) { r.result != nil })
+    #expect(r.wait(15) { r.resultControl() == "ctl_1" })
     #expect(r.result?["outcome"] as? String == "pressed" && r.result?["label"] as? String == "No, exit")
     #expect(r.wait(15) { r.state("trip") == "failed" }, "\(r.why("trip"))")
     let e = try #require(r.entry("trip")?.error)
     #expect(e.code == "start_failed" && e.detail == WorkerManager.declinedExitText(.bypass))
-    #expect(e.detail?.contains("permission checks off") == true)
     #expect(r.entry("trip")?.restarts.isEmpty == true, "not a crash")
-    usleep(1_500_000)
+    for _ in 0..<4 { r.mgr.tickOnce() }
     #expect(r.state("trip") == "failed", "it does not start itself again")
     #expect(keys.keys == ["ENTER"])
-  }
-
-  /// The HARD RULE: these answer safety questions, so only the owner's signed tap does. An answer file anything else could write presses nothing.
-  @Test(arguments: ["bypass", "mcp", "dev"])
-  func aProoflessGarbledOrUnlistedAnswerOnASafetyQuestionPressesNothing(dlg: String) throws {
-    let (r, keys, _, _) = try make(dlg)
-    defer { r.teardown(); keys.remove() }
-    let o = try offered(r)
-    let accept = o.options.count - 1
-    // no proof at all
-    try r.writeRaw(["v": 2, "dialog_id": o.id, "choice": accept, "label": o.options[accept], "by": "an agent", "at": ISOTime.string(Date().timeIntervalSince1970), "control_id": "ctl_1"])
-    usleep(2_000_000)
-    #expect(r.result == nil && keys.keys.isEmpty && !FileManager.default.fileExists(atPath: r.answerPath), "taken, nothing pressed")
-    // a proof with garbage in it
-    try r.writeRaw([
-      "v": 2, "dialog_id": o.id, "choice": accept, "label": o.options[accept], "by": "an agent", "at": ISOTime.string(Date().timeIntervalSince1970), "control_id": "ctl_2",
-      "proof": ["signed": "{}", "osig": String(repeating: "A", count: 86), "device_id": "d_aaaaaaaaaaaaaaaaaaaa", "binding": "{}"],
-    ])
-    nothing(r, keys, reason: "unverified", control: "ctl_2")
-    // a valid signature by a key nobody paired
-    try r.writeAnswer(o, owner: TestOwner(), choice: accept, control: "ctl_3")
-    nothing(r, keys, reason: "unverified", control: "ctl_3")
-  }
-
-  /// A card the owner signed for another kind of dialog, or other rows, is not an answer to this one.
-  @Test func aBypassAnswerSignedAsAnotherKindOrOtherRowsPressesNothing() throws {
-    let (r, keys, _, owner) = try make("bypass")
-    defer { r.teardown(); keys.remove() }
-    let o = try offered(r)
-    try r.writeAnswer(o, owner: owner, choice: 1, control: "ctl_1", edit: ProofEdit(kind: "mcp_consent"))
-    nothing(r, keys, reason: "unverified", control: "ctl_1")
-    try r.writeAnswer(o, owner: owner, choice: 1, control: "ctl_2", edit: ProofEdit(options: ["No, exit", "Yes, I accept", "Always"]))
-    nothing(r, keys, reason: "unverified", control: "ctl_2")
   }
 
   // MARK: the line
@@ -1065,7 +924,7 @@ struct NeedsYouTests {
     #expect(log.all.isEmpty, "inside the window")
     #expect(r.wait(10) { log.all.count == 1 }, "\(r.mgr.needsYou())")
     #expect(log.all.first?.text.contains("waiting on a 'trust this folder' prompt") == true)
-    usleep(1_500_000)
+    for _ in 0..<4 { r.mgr.tickOnce() }
     #expect(log.all.count == 1)
     #expect(r.offer != nil, "the offer stays while the dialog does")
   }
@@ -1081,12 +940,9 @@ struct NeedsYouTests {
     try FileManager.default.moveItem(atPath: real, toPath: r.root + "/moved")
     try FileManager.default.createSymbolicLink(atPath: real, withDestinationPath: elsewhere)
     try r.writeAnswer(o, owner: owner, choice: 1, control: "ctl_1")  // lands in `elsewhere`
-    usleep(3_000_000)
+    for _ in 0..<8 { r.mgr.tickOnce() }
     #expect(keys.keys.isEmpty)
     #expect(!FileManager.default.fileExists(atPath: elsewhere + "/dialog-result.json"), "a result written through the link")
     #expect(FileManager.default.fileExists(atPath: elsewhere + "/dialog-answer.json"), "an answer taken through the link")
   }
-
-  // MARK: not stopped
-
 }

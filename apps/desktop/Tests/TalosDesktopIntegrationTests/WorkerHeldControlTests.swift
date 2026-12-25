@@ -42,18 +42,13 @@ struct WorkerHeldControlTests {
     return (r, clock, posts)
   }
 
-  @Test(arguments: [
-    ("restart", "Talos did not restart this thread's session"),
-    ("fresh", "Talos did not start a fresh conversation for this thread"),
-    ("resume", "Talos did not resume this thread's session"),
-  ])
-  func aRestartThatNeverGotASlotSaysItDidNotRunAndOnlyOnce(action: String, said: String) throws {
-    let (r, clock, posts) = try held(action)
+  @Test func aRestartThatNeverGotASlotSaysItDidNotRunAndOnlyOnce() throws {
+    let (r, clock, posts) = try held("restart")
     defer { r.teardown() }
     #expect(posts.texts.isEmpty, "nothing is said while the hold waits: \(posts.texts)")
     clock.skip(2)  // past the 1 s hold
     for _ in 0..<6 { r.mgr.tickOnce() }
-    let said1 = posts.texts.filter { $0.hasPrefix("bb: ") && $0.contains(said) }
+    let said1 = posts.texts.filter { $0.hasPrefix("bb: ") && $0.contains("Talos did not restart this thread's session") }
     #expect(said1.count == 1, "the drop was not told once: \(posts.texts)")
     #expect(said1.first?.contains("every session slot stayed busy") == true, "\(said1)")
     #expect(!posts.texts.contains { $0.hasPrefix("aa: ") }, "the busy thread was told nothing")

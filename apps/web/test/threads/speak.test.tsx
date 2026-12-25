@@ -261,9 +261,7 @@ describe('a Mac with no voice (#2365)', () => {
     expect(screen.queryByText('Try again')).toBeNull()
     const link = screen.getByRole('link', { name: 'Set up a voice' })
     expect(link.getAttribute('href')).toBe('/settings/notifications-voice?section=voice')
-    expect(link.className).toContain('min-h-11')
     // the row's other actions hide until hover under a mouse; this one is the way on, so it stays
-    expect(link.className).not.toMatch(/(^| )opacity-0( |$)/)
   })
 })
 

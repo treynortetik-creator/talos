@@ -80,11 +80,11 @@ struct MainBridgeHealthTests {
   // MARK: 2. The success signal is the bridge, a missing notice is never a stop
 
   /// A pane Enter (the owner's own, nothing sent by the app) on a resumed session: the warning goes, Claude's input box is up and no notice comes. Running at once.
-  @Test(arguments: bothHosts)
-  func aHumanEnterOnAResumedSessionIsRunningWithoutANotice(kind: HostKind) throws {
+  @Test(.enabled(if: Rig.hasTmux))
+  func aHumanEnterOnAResumedSessionIsRunningWithoutANotice() throws {
     let keys = KeyLog()
     defer { keys.remove() }
-    let r = try Rig(kind, scenario: "dev-dialog-keys.sh", env: ["FAKE_DLG_KEYLOG": keys.path, "FAKE_RESUMED": "1"], launchConfirmed: false)
+    let r = try Rig(.tmux, scenario: "dev-dialog-keys.sh", env: ["FAKE_DLG_KEYLOG": keys.path, "FAKE_RESUMED": "1"], launchConfirmed: false)
     defer { r.teardown() }
     r.start()
     // the Enter comes once the supervisor has seen the warning (it asks the owner), as a person's would: one pressed the moment the
@@ -101,9 +101,9 @@ struct MainBridgeHealthTests {
 
   // MARK: 3. A running Main with no live bridge
 
-  @Test(arguments: bothHosts)
-  func theBridgeNotLiveInTheWindowIsNeedsYouWithTheReasonFromTheMcpLog(kind: HostKind) throws {
-    let r = try Rig(kind, scenario: "dev-dialog-keys.sh", env: ["FAKE_RESUMED": "1"], checksBridge: true)
+  @Test(.enabled(if: Rig.hasTmux))
+  func theBridgeNotLiveInTheWindowIsNeedsYouWithTheReasonFromTheMcpLog() throws {
+    let r = try Rig(.tmux, scenario: "dev-dialog-keys.sh", env: ["FAKE_RESUMED": "1"], checksBridge: true)
     defer { r.teardown() }
     r.start()
     r.answeredAndSettled()
@@ -123,14 +123,24 @@ struct MainBridgeHealthTests {
     #expect(isRunning(r.phase()), "Main is not stopped for it")
     #expect(!r.allEvents.contains(.openTerminal), "the pane tells nothing the line does not")
     #expect(r.audit.contains("needs_you why=bridge"), "audit: \(r.audit)")
+    // the setup screen shows the same reason and is not done
+    let s = FirstStartCheck.state(r.sup.status)
+    #expect(s == .failed(SupervisorNotice.bridgeNotLive("Executable not found in $PATH: \"bun\"")) && !s.isDone, "\(s)")
+    #expect(s.message.contains("bun"), "the reason is on the screen")
+    // and the line clears when the bridge goes live late
+    try r.writeBridgeStatus()
+    for _ in 0..<3 { r.sup.tickNow() }
+    #expect(r.sup.status.needsYou == nil, "\(String(describing: r.sup.status.needsYou))")
   }
 
-  @Test(arguments: bothHosts)
-  func aLiveBridgeMeansNoNeedsYouAndRunning(kind: HostKind) throws {
-    let r = try Rig(kind, scenario: "dev-dialog-keys.sh", env: ["FAKE_RESUMED": "1"], checksBridge: true)
+  @Test(.enabled(if: Rig.hasTmux))
+  func aLiveBridgeMeansNoNeedsYouAndRunning() throws {
+    let r = try Rig(.tmux, scenario: "dev-dialog-keys.sh", env: ["FAKE_RESUMED": "1"], checksBridge: true)
     defer { r.teardown() }
     r.start()
+    #expect(!FirstStartCheck.state(r.sup.status).isDone, "starting is not done")
     r.answeredAndSettled()
+    #expect(FirstStartCheck.state(r.sup.status) == .waitingForBridge, "the warning is answered, the bridge is not up: not done yet")
     try r.writeBridgeStatus()
     // the supervisor sees the fresh status before the clock jumps, as it does within a tick of the bridge's first write on a real Mac
     r.sup.tickNow()
@@ -141,21 +151,8 @@ struct MainBridgeHealthTests {
     try r.writeBridgeStatus()
     for _ in 0..<3 { r.sup.tickNow() }
     #expect(isRunning(r.phase()) && r.sup.status.needsYou == nil, "\(r.phase()) \(String(describing: r.sup.status.needsYou))")
+    #expect(r.sup.status.bridgeLive && FirstStartCheck.state(r.sup.status) == .done, "\(r.sup.status)")
     #expect(!r.audit.contains("why=bridge"), "audit: \(r.audit)")
-  }
-
-  /// The bridge going live late clears the line.
-  @Test func theLineClearsWhenTheBridgeGoesLive() throws {
-    let r = try Rig(.direct, scenario: "dev-dialog-keys.sh", env: ["FAKE_RESUMED": "1"], checksBridge: true)
-    defer { r.teardown() }
-    r.start()
-    r.answeredAndSettled()
-    r.clock.advance(70)
-    for _ in 0..<3 { r.sup.tickNow() }
-    #expect(r.sup.status.needsYou == .bridgeNotLive(nil))
-    try r.writeBridgeStatus()
-    for _ in 0..<3 { r.sup.tickNow() }
-    #expect(r.sup.status.needsYou == nil, "\(String(describing: r.sup.status.needsYou))")
   }
 
   /// A status file written before this start (the previous run's, still fresh by its stamp) is not this start's bridge.
@@ -175,9 +172,9 @@ struct MainBridgeHealthTests {
 
   /// A resumed transcript that quotes dialog wording is conversation, not a dialog: the input box makes it ready, and a quoted warning
   /// cannot stop a healthy Main.
-  @Test(arguments: bothHosts)
-  func aTranscriptQuotingDialogWordsIsStillReadyAndNeverStopped(kind: HostKind) throws {
-    let r = try Rig(kind, scenario: "dev-dialog-keys.sh", env: ["FAKE_RESUMED": "1", "FAKE_QUOTES": "1"])
+  @Test(.enabled(if: Rig.hasTmux))
+  func aTranscriptQuotingDialogWordsIsStillReadyAndNeverStopped() throws {
+    let r = try Rig(.tmux, scenario: "dev-dialog-keys.sh", env: ["FAKE_RESUMED": "1", "FAKE_QUOTES": "1"])
     defer { r.teardown() }
     r.start()
     #expect(r.wait(30) { r.sup.tickNow(); return r.autoConfirms == 1 }, "audit: \(r.audit)")

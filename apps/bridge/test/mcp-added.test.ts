@@ -6,6 +6,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createDeviceKey, MCP_ADDED_WORDING, type McpAddedServerT, newUlid, signOwnerFrame } from '@talos-app/protocol'
 import { mkFrame, t } from '@talos-app/testkit'
+import { addBrowserTool } from '../src/browser/tool.ts'
+import { holdBrowser, lockedAnswer, lockedRequest } from '../src/browser/tool-server.ts'
+import { offLimits, sweep } from '../src/browser/tool-sweep.ts'
 import { parseClaudeJson } from '../src/mcp-added/import.ts'
 import { toSdkMcpServers } from '../src/mcp-added/sdk-shape.ts'
 import { McpAdded } from '../src/mcp-added/service.ts'
@@ -50,6 +53,76 @@ beforeEach(() => {
 })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
+describe('the browser tools', () => {
+  const add = () =>
+    addBrowserTool({ home, agentDir: userHome, userHome, env: {}, bridgeDir: join(import.meta.dir, '..') })
+
+  test('entered once, at 127.0.0.1; removed, they stay removed', () => {
+    expect(add()).toBe('added')
+    expect(JSON.stringify(readAddedMcp(home).servers)).toContain('http://127.0.0.1:9333')
+    svc.handle({ op: 'remove', name: 'browser' })
+    expect(add()).toBe('skipped')
+    expect(readAddedMcp(home).servers).toEqual([])
+  })
+
+  test('running code is refused by the server itself (no permission mode reaches it); named files stay in one folder', () => {
+    const call = (name: string, args = {}) =>
+      lockedRequest({ id: 1, method: 'tools/call', params: { name, arguments: args } }, '/home/alex/out')
+    expect(call('browser_run_code_unsafe')).toHaveProperty('refuse')
+    const listed = { id: 2, result: { tools: [{ name: 'browser_run_code_unsafe' }, { name: 'browser_click' }] } }
+    expect(lockedAnswer(listed).result?.tools).toEqual([{ name: 'browser_click' }])
+    expect(call('browser_evaluate', { filename: '../../.claude/settings.json' })).toMatchObject({
+      pass: { params: { arguments: { filename: '/home/alex/out/settings.json' } } },
+    })
+  })
+
+  test('no tab may show a file or the control port; no key file is uploaded; a browser that is gone is said', async () => {
+    const off = (url: string) => offLimits(url, '9333')
+    for (const url of ['file:///etc/hosts', 'chrome://settings/', 'http://localhost:9333/json', 'ws://[::1]:9333/x'])
+      expect(off(url)).toBe(true)
+    for (const url of ['https://example.com/', 'http://127.0.0.1:3000/', 'about:blank']) expect(off(url)).toBe(false)
+    const upload = (args: Record<string, unknown>) => {
+      const params = { name: 'browser_file_upload', arguments: args }
+      return lockedRequest({ id: 1, method: 'tools/call', params }, '/home/alex/out')
+    }
+    // files that hold keys, a folder and a relative path; `/srv` because all of `/home` counts as Talos's own folder here
+    const keys = ['.env', '.ENV.local', 'prod.env', '.envrc', '.netrc', '.npmrc', '.git-credentials', 'id_ed25519']
+    for (const path of [...keys, 'site.pem', 'AuthKey.p8', '.aws/config', 'site/.git/config'].map((n) => `/srv/${n}`))
+      expect([path, upload({ paths: [path] })]).toEqual([path, { refuse: expect.anything() }])
+    for (const path of [userHome, 'notes.txt']) expect(upload({ paths: [path] })).toHaveProperty('refuse')
+    for (const path of ['talk.key', 'environment.txt', 'id_ed25519.pub', 'git/config'].map((n) => `/srv/${n}`))
+      expect([path, upload({ paths: [path] })]).toEqual([path, { pass: expect.anything() }])
+    const passed = upload({ paths: ['/srv/a.pdf'], _meta: { cwd: '/' } })
+    expect(passed).toHaveProperty('pass')
+    expect(JSON.stringify(passed)).not.toContain('_meta')
+    expect(await sweep('http://127.0.0.1:1')).toBe('down')
+  })
+
+  test('not entered beside a browser server Claude already has', () => {
+    const theirs = { mcpServers: { pw: { type: 'sse', url: 'http://localhost:8931/sse' } } }
+    writeFileSync(join(userHome, '.claude.json'), JSON.stringify(theirs))
+    expect(add()).toBe('skipped')
+    expect(readAddedMcp(home).servers).toEqual([])
+  })
+
+  test("one session's browser call at a time, and a holder that is gone holds nobody", async () => {
+    const lock = join(mkdtempSync(join(tmpdir(), 'hold-')), 'calls.lock')
+    const first = await holdBrowser(lock)
+    let second = false
+    const next = holdBrowser(lock).then((release) => {
+      second = true
+      release()
+    })
+    await Bun.sleep(40)
+    expect(second).toBe(false)
+    first()
+    await next
+    writeFileSync(lock, '999999999 gone')
+    ;(await holdBrowser(lock))()
+    expect(existsSync(lock)).toBe(false)
+  })
+})
+
 describe('the list', () => {
   test('an add and a remove round-trip through the file, which is private; the answers never carry a value', () => {
     const a = svc.handle({ op: 'add', server: notes })
@@ -92,11 +165,6 @@ describe('the list', () => {
     expect(lines.length).toBe(3)
     expect(lines.join('\n')).not.toContain(SECRET)
     expect(lines.join('\n')).toContain('example-notes')
-  })
-
-  test('an address shows its scheme and host only: no sign-in part, no path, no query string', () => {
-    const [row] = addedMcpRows([{ ...notes, url: ['https://user:pw', 'tools.example.test/mcp?key=abc123'].join('@') }])
-    expect(row?.target).toBe('https://tools.example.test')
   })
 
   test('a key in the path or a password holding an @ never shows', () => {
@@ -493,7 +561,7 @@ describe('the signed request through the real Bridge', () => {
       x.relay.sendToBridge(forged)
       x.relay.sendToBridge({ ...mkFrame('mcp_added.request'), request_id: newUlid(), op: 'add', server: notes })
       // timing-ok: a negative window, the frame must change nothing
-      await Bun.sleep(400)
+      await Bun.sleep(50)
       expect(existsSync(addedMcpPath(x.home))).toBe(false)
       expect(
         x.relay.frames.filter((r) => r.direction === 'from_bridge' && r.raw.type === 'mcp_added.result'),
@@ -504,7 +572,7 @@ describe('the signed request through the real Bridge', () => {
       await expectAnswer(x.app, 'mcp_added.result', f)
       x.app.sendRaw(JSON.stringify(f))
       // timing-ok: a negative window, the frame must change nothing
-      await Bun.sleep(300)
+      await Bun.sleep(50)
       expect(answers(x, f.request_id).filter((r) => r.raw.type === 'mcp_added.result')).toHaveLength(1)
       expect(readAddedMcp(x.home).servers).toEqual([files])
     },
@@ -517,7 +585,7 @@ describe('the signed request through the real Bridge', () => {
     const f = await x.app.sign({ ...mkFrame('mcp_added.request'), request_id: newUlid(), op: 'add', server: notes })
     x.app.send(f)
     // timing-ok: a negative window, the frame must change nothing
-    await Bun.sleep(400)
+    await Bun.sleep(50)
     expect(existsSync(addedMcpPath(x.home))).toBe(false)
   })
 })

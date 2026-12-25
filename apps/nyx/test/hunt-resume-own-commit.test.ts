@@ -25,7 +25,7 @@ it('a commit still running in this server is not taken over by its own stuck-com
     await db.admin.query("update nyx.imports set heartbeat_at = now() - interval '3 minutes' where id = $1", [imp.id]);
     // the 2-minute timer of the SAME server fires; it knows this run is in flight (inflight map) and must leave it alone
     const tookP = a.srv.imports.resumeStuck(120);
-    await new Promise((res) => setTimeout(res, 1500));
+    await new Promise((res) => setTimeout(res, 250));
     release();
     const r = await p;
     const took = await tookP;

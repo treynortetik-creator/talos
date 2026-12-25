@@ -25,7 +25,6 @@ AUDIT = {
     "channel-debt.py": ("covered", "the SDK prompt is a pointer line with no <channel> tag, so the hook never arms there; the bridge keeps its own record of the owner messages read "
                                     "and not answered and, at a real turn end, gives the session one more pass, then posts one row (#2058)",
                         ("apps/bridge/src/reply-debt-turn.ts", "debtAtTurnEnd")),
-    "claim-gate.py": ("no-owner-text", "hands a queued notice about the agent's own earlier claim to the next turn; it reads no owner text", None),
 }
 
 

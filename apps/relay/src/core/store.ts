@@ -1,5 +1,5 @@
 // Persistence for the relay core: the replay buffer (events), the bridge outbox, seen ids, cards, thread and status
-// rows, message meta (receipts, transcripts, undo points), read cursors, media rows, push subscriptions and small state.
+// rows, message meta (receipts, transcripts), read cursors, media rows, push subscriptions and small state.
 // Everything that can carry content is encrypted with the CryptoService (AAD = table:id).
 import { createHash, randomBytes } from 'node:crypto'
 import {
@@ -10,8 +10,6 @@ import {
   ownValue,
   type ThreadStatusT,
   type ThreadT,
-  UndoPointState,
-  type UndoPointStateT,
 } from '@talos-app/protocol'
 import type Database from 'better-sqlite3'
 import type { Clock, CryptoService, Logger } from '../services.ts'
@@ -560,35 +558,22 @@ export class Store {
       )
       .run(messageId, sealJson(this.crypto, transcript, `core_message_meta:${messageId}`), this.clock.now())
   }
-  /** A message's undo point, from the bridge's `delivered` receipt (undo.ts). Only a state this build knows is kept. */
-  setUndo(messageId: string, state: UndoPointStateT): void {
-    this.db
-      .prepare(
-        `insert into core_message_meta (message_id, undo, updated_at) values (?, ?, ?)
-         on conflict(message_id) do update set undo = excluded.undo, updated_at = excluded.updated_at`,
-      )
-      .run(messageId, state, this.clock.now())
-  }
   getMeta(messageId: string): {
     receipt?: 'waiting' | 'delivered' | 'seen' | 'not_delivered'
     transcript?: { text: string; engine: string; status: 'pending' | 'done' | 'failed' }
-    undo?: { state: UndoPointStateT }
   } {
     const r = this.db
-      .prepare('select receipt, transcript, undo from core_message_meta where message_id = ?')
+      .prepare('select receipt, transcript from core_message_meta where message_id = ?')
       .get(messageId) as
       | {
           receipt: 'waiting' | 'delivered' | 'seen' | 'not_delivered' | null
           transcript: Buffer | null
-          undo: string | null
         }
       | undefined
     if (!r) return {}
-    const undo = UndoPointState.safeParse(r.undo)
     return {
       ...(r.receipt ? { receipt: r.receipt } : {}),
       ...(r.transcript ? { transcript: openJson(this.crypto, r.transcript, `core_message_meta:${messageId}`) } : {}),
-      ...(undo.success ? { undo: { state: undo.data } } : {}),
     }
   }
 

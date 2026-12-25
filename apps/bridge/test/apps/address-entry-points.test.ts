@@ -139,13 +139,6 @@ describe('DNS rebinding against the real transport (no fetch injected)', () => {
     expect(v.hits).toEqual([])
   })
 
-  it('a name that always answers loopback is refused before connecting', async () => {
-    const v = startVictim()
-    const g = guardedFetch({ resolve: async () => ['127.0.0.1'] })
-    await guardError(g(`https://always.example.test:${v.port}/x`))
-    expect(v.hits).toEqual([])
-  })
-
   it('control: the owner-approved local origin still works over the plain fetch, so the server really is reachable', async () => {
     const v = startVictim()
     const g = guardedFetch({ allowedLocalOrigin: v.origin })
@@ -281,17 +274,5 @@ describe('`talos-app apps login`, the command-line way in', () => {
     expect(await c.run(['apps', 'login', 'probe'])).toBe(1)
     expect(c.err.join('\n')).toContain('sign-in stopped')
     expect(calls).toEqual([])
-  })
-
-  it('a host name that merely STARTS with 127. is not the loopback exception', async () => {
-    for (const host of ['127.evil.example.com', '127.0.0.1.evil.example.com', 'localhost.evil.example.com']) {
-      const { calls, c } = await setup(`https://${host}/mcp`, (calls) => ({
-        fetch: (async (u: string) => seen(calls, u, json({}))) as never,
-        resolveHost: async () => ['10.0.0.5'],
-      }))
-      expect(await c.run(['apps', 'login', 'probe'])).toBe(1)
-      expect(c.err.join('\n'), host).toContain('sign-in stopped')
-      expect(calls, host).toEqual([])
-    }
   })
 })

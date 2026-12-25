@@ -6,11 +6,12 @@ import { join } from 'node:path'
 import type { CardT } from '@talos-app/protocol'
 import { type FakeRelayOptions, t } from '@talos-app/testkit'
 import { Bridge } from '../src/bridge.ts'
+import type { Clock } from '../src/clock.ts'
 import { loadEnv } from '../src/config.ts'
 import { cardCreateFrame } from '../src/frames-out.ts'
 import { pgidOf } from '../src/hub/server.ts'
 import { nullLogger } from '../src/log.ts'
-import type { LiveTransport } from '../src/transport.ts'
+import { ACK_WAIT_MS, type LiveTransport } from '../src/transport.ts'
 import { type Harness, sleep, startHarness, waitFor } from './helpers.ts'
 import { draft, startSched } from './schedules/harness.ts'
 
@@ -32,6 +33,13 @@ const updates = (id: string) =>
   h.relay.frames.filter(
     (r) => r.direction === 'from_bridge' && r.frame?.type === 'card.update' && JSON.stringify(r.frame).includes(id),
   ).length
+
+/** The real clock, with the eight seconds a card waits for the relay's ack cut short. */
+const quickAck: Clock = {
+  now: () => Date.now(),
+  setTimeout: (fn, ms) => setTimeout(fn, ms === ACK_WAIT_MS ? 60 : ms),
+  clearTimeout: (x) => clearTimeout(x as ReturnType<typeof setTimeout>),
+}
 
 const post = (over: Record<string, unknown> = {}, b: Bridge = h.bridge) =>
   b.callTool('card', {
@@ -88,6 +96,7 @@ test('the accepted card is not a tool error, and the old one is closed and the a
 test('a queued replacement the relay refuses after the store recovers leaves the old card to the owner', async () => {
   let refuse = false
   h = await startHarness({
+    clock: quickAck,
     relay: {
       rejectBridgeFrame: (f) => {
         if (!refuse || f.type !== 'card.create') return undefined
@@ -215,7 +224,7 @@ test('a thread session, which has no poll, closes the old card by itself', async
   const old = idOf(await post({ thread_id: 'trip' }, worker))
   const recover = stopAllAfterCard(worker)
   const next = idOf(await post({ ...trip, supersedes: old }, worker))
-  await sleep(t(300))
+  await sleep(50)
   expect(state(old)).toBe('pending')
   recover() // and the live bridge has not polled yet
   await waitFor(() => state(old) === 'superseded', 3000, 'the old card to be closed')
@@ -274,6 +283,7 @@ test('the live bridge closes only a card the thread session itself may replace',
 async function queuedThenRefused() {
   let refuse = false
   h = await startHarness({
+    clock: quickAck,
     relay: {
       rejectBridgeFrame: (f) => {
         if (!refuse || f.type !== 'card.create') return undefined

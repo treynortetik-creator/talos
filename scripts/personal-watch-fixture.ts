@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect } from 'vitest'
+import { runAsync } from './run-async.ts'
 
 export const here = dirname(fileURLToPath(import.meta.url))
 export const FAKE = 'Quillmoor Ventures'
@@ -13,7 +14,9 @@ export const RULES = '# fake private list for the test\n.\ti\tquillmoor[ -]ventu
 export const RULE = '[personal-denylist.txt rule line 2]'
 const SCRIPTS = ['check-no-personal.sh', 'denylist.generic.txt', 'check-ref-personal.sh', 'personal-watch.sh']
 
-export function setup() {
+// The committed public list has 15 rules and the scan starts eight programs for each, once per commit it reads: most of what these tests
+// cost. A test that is about that list asks for it; every other one gets a public list of one rule that hits nothing.
+export function setup(publicList: 'one rule' | 'the committed one' = 'one rule') {
   const root = mkdtempSync(join(tmpdir(), 'pwatch-'))
   const tmp = join(root, 'tmp')
   const home = join(root, 'home')
@@ -66,6 +69,8 @@ export function setup() {
   git(root, 'clone', '-q', remote, owner)
   mkdirSync(join(owner, 'scripts'))
   for (const f of SCRIPTS) copyFileSync(join(here, f), join(owner, 'scripts', f))
+  if (publicList === 'one rule')
+    writeFileSync(join(owner, 'scripts', 'denylist.generic.txt'), '.\t-\tzq-nothing-holds-this\n')
   const rules = join(owner, 'scripts', 'personal-denylist.txt')
   writeFileSync(rules, RULES)
   writeFileSync(join(owner, '.git', 'info', 'exclude'), 'scripts/\n')
@@ -86,22 +91,33 @@ export function snapshot(e: Env) {
   }
 }
 
+/** A script of the owner's checkout, run beside the file's other tests: each has a remote and two clones of its own. */
+export const sh = (argv: string[], opts: { cwd: string; env: Record<string, string> }) =>
+  runAsync(['bash', ...argv], opts)
+
 export function checkRef(e: Env, args: string[], extra: Record<string, string> = {}, cwd = e.owner) {
   e.git(e.owner, 'fetch', '-q', '--prune', '--tags', 'origin')
-  const r = spawnSync('bash', [join(cwd, 'scripts', 'check-ref-personal.sh'), ...args], {
-    cwd,
-    env: { ...e.env, ...extra },
-    encoding: 'utf8',
-  })
-  return { code: r.status, out: r.stdout, err: r.stderr }
+  return sh([join(cwd, 'scripts', 'check-ref-personal.sh'), ...args], { cwd, env: { ...e.env, ...extra } })
 }
 
-export function watch(e: Env, extra: string[] = [], env: Record<string, string> = {}) {
-  const r = spawnSync(
-    'bash',
-    [join(e.owner, 'scripts', 'personal-watch.sh'), '--rules', e.rules, '--remote', e.remote, '--once', ...extra],
-    { cwd: e.root, env: { ...e.env, ...env }, encoding: 'utf8' },
-  )
+const watchArgs = (e: Env, rules: string, extra: string[]) => [
+  join(e.owner, 'scripts', 'personal-watch.sh'),
+  '--rules',
+  rules,
+  '--remote',
+  e.remote,
+  '--once',
+  ...extra,
+]
+export const pass = (e: Env, extra: string[] = [], env: Record<string, string> = {}, rules = e.rules) =>
+  sh(watchArgs(e, rules, extra), { cwd: e.root, env: { ...e.env, ...env } })
+/** pass, for a test that waits for it (gate-paths.test.ts) */
+export function watch(e: Env, extra: string[], env: Record<string, string>) {
+  const r = spawnSync('bash', watchArgs(e, e.rules, extra), {
+    cwd: e.root,
+    env: { ...e.env, ...env },
+    encoding: 'utf8',
+  })
   return { code: r.status, out: r.stdout, err: r.stderr }
 }
 

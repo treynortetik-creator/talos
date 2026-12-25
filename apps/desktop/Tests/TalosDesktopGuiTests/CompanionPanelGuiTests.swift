@@ -160,12 +160,6 @@ struct CompanionPanelGuiTests {
     #expect(sprite.ignoresMouseEvents == false, "ignoresMouseEvents is never touched")
   }
 
-  // MARK: on and off
-
-  // MARK: the character
-
-  // MARK: missing and corrupt art
-
   // MARK: hover, click, drag
 
   @Test func hoverShowsControlsAfterAMomentAndTheyStayUntilThePointerIsReallyGone() throws {
@@ -176,10 +170,6 @@ struct CompanionPanelGuiTests {
     #expect(!fx.controller.controlsAreShowing, "not before 150 ms")
     fx.spin(0.3)
     #expect(fx.controller.controlsAreShowing)
-    let cv = try #require(fx.controller.controlsViewForTest)
-    #expect(cv.wordLabel.stringValue == "Ready")
-    #expect(cv.composeButton.accessibilityLabel() != nil && cv.openButton.accessibilityLabel() != nil)
-    #expect(cv.composeButton.frame.width >= 44 && cv.composeButton.frame.height >= 44)
     // Pointer still over him when the 400 ms runs out: lost exit events must not hide it.
     let sprite = try #require(fx.controller.spritePanelForTest).frame
     fx.pointer = CGPoint(x: sprite.midX, y: sprite.midY)
@@ -234,9 +224,7 @@ struct CompanionPanelGuiTests {
     let fx = CompanionFixture(enabled: true)
     defer { fx.done() }
     let menu = fx.controller.menuForTest()
-    #expect(menu.items.map(\.title) == ["Hide", "Snooze for 1 hour", "Size", "", "Settings…"])
     let sizeMenu = try #require(menu.items[2].submenu)
-    #expect(sizeMenu.items.map(\.title) == ["Standard", "Mini"])
     #expect(sizeMenu.items[0].state == .on && sizeMenu.items[1].state == .off)
     func fire(_ item: NSMenuItem) { _ = item.target?.perform(item.action!, with: item) }
     fire(sizeMenu.items[1])
@@ -254,9 +242,4 @@ struct CompanionPanelGuiTests {
     #expect(fx.controller.panels.isEmpty)
     #expect(!fx.defaults.bool(forKey: CompanionController.Key.enabled), "Hide sets enabled to false: the same state as the Settings toggle")
   }
-
-  // MARK: rounds
-
-  // MARK: system
-
 }

@@ -88,16 +88,28 @@ extension AutoUpdater {
     return threads.values.filter { $0.state == "busy" }.map(\.id).sorted()
   }
 
-  /// Right before the swap starts: the threads this swap cuts, for the new app to tell once. A 0600 file in the updater's folder, tied to this
-  /// attempt (the version it is for, the app version it replaces, an id of its own). No threads: no file.
+  /// Right before the swap starts: the threads this swap cuts (in a turn, or with background work running: `background`), for the new app
+  /// to tell once. A 0600 file in the updater's folder, tied to this attempt (the version it is for, the app version it replaces, an id of its
+  /// own). No threads: no file.
   func writeRestartedList(_ version: String) {
-    let ids = sdkBusyThreads()
+    let background = SdkWorkers.withBackgroundWork(talosHome: options.talosHome)
+    let ids = Set(sdkBusyThreads() + background).sorted()
     guard !ids.isEmpty else { return clearRestartedList() }
     let o: [String: Any] = [
-      "v": 1, "version": version, "from": options.appVersion ?? "", "attempt": UUID().uuidString, "threads": ids, "tries": 0,
+      "v": 1, "version": version, "from": options.appVersion ?? "", "attempt": UUID().uuidString, "threads": ids,
+      "background": background, "tries": 0,
     ]
     guard let d = try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys]) else { return }
     try? AtomicFile.write(d, to: restartedPath, mode: 0o600)
+  }
+
+  /// The names of the threads whose background work the update `p` ended, from its own list, for the main chat's line.
+  func stoppedWork(_ p: AutoUpdate.Pending) -> [String] {
+    guard let data = FileManager.default.contents(atPath: restartedPath), data.count < 65_536,
+      let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], o["v"] as? Int == 1, o["version"] as? String == p.version,
+      o["from"] as? String == p.old_version
+    else { return [] }
+    return (o["background"] as? [String] ?? []).map(hooks.threadName)
   }
 
   /// The swap did not start, or was rolled back: no thread was restarted by it.

@@ -95,12 +95,6 @@ describe('what the controller hears', () => {
     return id
   }
 
-  test('the owner closing the view releases the thread', async () => {
-    const id = await opened()
-    svc.close(id, DEV)
-    expect(calls).toEqual(['released:trip'])
-  })
-
   test('with two views on the thread, only the last close releases it', async () => {
     const a = await opened()
     const b = termId()
@@ -127,18 +121,4 @@ describe('what the controller hears', () => {
     expect(svc.viewCount()).toBe(0)
     expect(calls).not.toContain('released:trip')
   })
-})
-
-test('Main keeps the pane until its last viewer closes', async () => {
-  paneUp = true
-  const first = termId(),
-    second = termId()
-  await svc.open({ term_id: first, target: 'main' }, DEV)
-  await svc.open({ term_id: second, target: 'main' }, DEV)
-  svc.ack(first, 0)
-  expect(calls).toContain('touch:main')
-  svc.close(first, DEV)
-  expect(calls).not.toContain('released:main')
-  svc.close(second, DEV)
-  expect(calls).toContain('released:main')
 })

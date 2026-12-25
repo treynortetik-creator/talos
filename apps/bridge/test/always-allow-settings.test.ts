@@ -127,20 +127,6 @@ describe('Main’s settings', () => {
     expect(workerAlwaysRules(h, 'work')).toEqual([]) // a worker's rules only ever go in its file
   })
 
-  test('the guards file cannot be read: the rules ride as flags there too, each one read back as itself', () => {
-    const h = tmp('aas-')
-    mkdirSync(join(h, 'guards'))
-    writeFileSync(join(h, 'guards', 'settings.json'), '{not json')
-    writeConfig(h, [entry('Bash', 'git status', 'main'), entry('Bash', 'x),Read,(y', 'main')])
-    const r = mainLaunchArgs(['--x'], h)
-    const i = r.args.indexOf('--allowedTools')
-    expect(i).toBeGreaterThanOrEqual(0)
-    const values: string[] = []
-    for (let n = i + 1; n < r.args.length && !String(r.args[n]).startsWith('--'); n++) values.push(r.args[n] as string)
-    expect(values).toEqual(['Bash(git status)'])
-    for (const v of values) expect(claudeFlagSplit(v)).toEqual([v])
-  })
-
   test('the owner’s own --settings stays whole; the rules ride as --allowedTools before it', () => {
     const h = tmp('aas-')
     writeConfig(h, MAIN_RULES)

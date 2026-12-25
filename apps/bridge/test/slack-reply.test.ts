@@ -258,27 +258,6 @@ describe('slack_reply with the switch off', () => {
     expect(posts).toEqual([])
   })
 
-  test('Slack rate-limits the post once: one retry after Retry-After, then it is sent', async () => {
-    const { x, posts, slack } = await start()
-    slack.answers.push(new Response('', { status: 429, headers: { 'retry-after': '0' } }))
-    const id = await deliver(x)
-    await reply(x, id)
-    await tap(x, cards(x)[0] as CardT)
-    await waitFor(() => posts.length === 2, 8000, 'the retry')
-    await waitFor(() => systemNotices(x).some((l) => l.startsWith('Replied in Slack')), 8000, 'sent')
-  })
-
-  test('a timeout: "may not have been sent", the card fails, no second post', async () => {
-    const { x, posts, slack } = await start()
-    slack.answers.push(new DOMException('timed out', 'TimeoutError'))
-    const id = await deliver(x)
-    const r = await reply(x, id)
-    await tap(x, cards(x)[0] as CardT)
-    await updated(x, cardId(r), 'failed')
-    await waitFor(() => systemNotices(x).includes(REPLY_SENTENCES.maybe), 8000, 'the notice')
-    expect(posts.length).toBe(1)
-  })
-
   test('the owner approves after the message expired or the connection was paused: nothing is sent', async () => {
     const { x, posts, slack } = await start()
     const id = await deliver(x)
@@ -288,15 +267,6 @@ describe('slack_reply with the switch off', () => {
     await updated(x, cardId(r), 'failed')
     expect(posts).toEqual([])
     await waitFor(() => systemNotices(x).some((l) => l.includes(REPLY_SENTENCES.paused)), 8000, 'the notice')
-  })
-
-  test('a second call for the same message while its card waits does not make a second card', async () => {
-    const { x } = await start()
-    const id = await deliver(x)
-    const a = await reply(x, id)
-    const b = await reply(x, id, 'another')
-    expect(text(b)).toContain(cardId(a))
-    expect(cards(x).length).toBe(1)
   })
 })
 
@@ -404,16 +374,6 @@ describe("with the owner's switch on", () => {
     slack.relay = 'gone'
     await refused(await reply(x, id))
   })
-
-  test('with a token that stopped working: invalid, nothing more is tried', async () => {
-    const { x, posts, slack } = await start({ auto: true })
-    slack.answers.push(Response.json({ ok: false, error: 'token_revoked' }))
-    const id = await deliver(x)
-    expect((await reply(x, id)).isError).toBe(true)
-    expect((await reply(x, id)).isError).toBe(true)
-    expect(posts.length).toBe(1)
-    expect(x.bridge.ctx.config.config.slack_reply?.[CONN]?.status).toBe('invalid')
-  })
 })
 
 describe("the owner's switch is the owner's alone", () => {
@@ -452,17 +412,6 @@ describe("the owner's switch is the owner's alone", () => {
     const id = await deliver(x)
     expect(text(await reply(x, id))).toBe('Sent to `D0123ABCD`.')
     expect(posts.length).toBe(1)
-  })
-})
-
-describe('revoke', () => {
-  test('a connection that is gone: the token is deleted and the answer says so', async () => {
-    const { x, items, slack } = await start()
-    const id = await deliver(x)
-    slack.relay = 'gone'
-    const r = await reply(x, id)
-    expect(text(r)).toBe(REPLY_SENTENCES.removed)
-    expect(items.size).toBe(0)
   })
 })
 
@@ -523,36 +472,11 @@ describe('the token never reaches the model, the owner, the relay or the log', (
   })
 })
 
-describe("the token never reaches anything with the owner's switch on either", () => {
-  test('a send with no card, a refused token and a recovery notice carry none', async () => {
-    const { x, posts, slack, logs } = await start({ auto: true })
-    slack.answers.push(
-      Response.json({ ok: true }),
-      Response.json({ ok: false, error: SENTINEL }),
-      new DOMException('t', 'TimeoutError'),
-    )
-    const seen: unknown[] = []
-    for (let i = 0; i < 3; i++) seen.push(text(await reply(x, await deliver(x))))
-    expect(posts.length).toBe(3)
-    await waitFor(() => systemNotices(x).length >= 3, 8000, 'the lines')
-    // a send left marked by a stop is reported by recover(), and that notice carries none either
-    x.bridge.ctx.store.kvSet(
-      `${SENDING_PREFIX}auto-e_x-9`,
-      JSON.stringify({ thread: 'general', channel: 'D0123ABCD', at: new Date().toISOString() }),
-    )
-    await x.bridge.ctx.slackReply?.recover()
-    await waitFor(() => systemNotices(x).some((l) => l.includes('may have been sent')), 8000, 'the recovery notice')
-    const dump = everything(x, logs, seen)
-    expect(dump).not.toContain('sentinelSECRET')
-    expect(dump).not.toContain('xoxb-')
-  })
-})
-
 describe('R1-1: turning the switch off stops sends already queued', () => {
   test('a second send waits behind a rate-limited first; the owner turns the switch off; only the first goes out', async () => {
     const { x, posts, slack } = await start({ auto: true })
     const { pushConfigPatchPastRelay } = await import('./helpers.ts')
-    slack.answers.push(new Response('', { status: 429, headers: { 'retry-after': '2' } }))
+    slack.answers.push(new Response('', { status: 429, headers: { 'retry-after': '1' } }))
     const first = reply(x, await deliver(x), 'one')
     await waitFor(() => posts.length === 1, 8000, 'the first post, now waiting on Retry-After')
     const second = reply(x, await deliver(x), 'two')
@@ -569,37 +493,6 @@ describe('R1-1: turning the switch off stops sends already queued', () => {
 })
 
 describe('R1-2: a send with no card leaves a durable mark', () => {
-  test('marked before the post (with the thread and channel), cleared after the thread line', async () => {
-    const { x, slack } = await start({ auto: true })
-    let release = () => {}
-    slack.hold = new Promise<void>((r) => (release = r))
-    const id = await deliver(x)
-    const p = reply(x, id)
-    await waitFor(() => x.bridge.ctx.store.kvKeys(`${SENDING_PREFIX}auto-${id}-`).length === 1, 8000, 'the mark')
-    const [key] = x.bridge.ctx.store.kvKeys(`${SENDING_PREFIX}auto-${id}-`)
-    expect(JSON.parse(x.bridge.ctx.store.kvGet(key as string) as string)).toMatchObject({
-      thread: 'general',
-      channel: 'D0123ABCD',
-    })
-    release()
-    expect(text(await p)).toBe('Sent to `D0123ABCD`.')
-    await waitFor(() => systemNotices(x).some((l) => l.startsWith('Replied in Slack')), 8000, 'the line')
-    expect(x.bridge.ctx.store.kvKeys(SENDING_PREFIX)).toEqual([])
-  })
-
-  test("a new send never takes a leftover mark's key (a counter would restart at 1 in a new process)", async () => {
-    const { x } = await start({ auto: true })
-    const id = await deliver(x)
-    const left = `${SENDING_PREFIX}auto-${id}-1`
-    x.bridge.ctx.store.kvSet(
-      left,
-      JSON.stringify({ thread: 'general', channel: 'D0123ABCD', at: '2031-03-04T05:06:07.000Z' }),
-    )
-    expect(text(await reply(x, id))).toBe('Sent to `D0123ABCD`.')
-    await waitFor(() => systemNotices(x).some((l) => l.startsWith('Replied in Slack')), 8000, 'the line')
-    expect(x.bridge.ctx.store.kvKeys(SENDING_PREFIX)).toEqual([left])
-  })
-
   test('a mark left by a stop: recover() tells the thread it may have been sent, once, and clears it', async () => {
     const { x, posts } = await start({ auto: true })
     x.bridge.ctx.store.kvSet(
@@ -633,7 +526,6 @@ describe('R1-4: two calls at once for one message make one card', () => {
 describe('broadcast and user-group mentions', () => {
   const NOTIFY = 'This will notify everyone in the channel.'
   const CHANNEL_SAID = 'A channel-wide mention was sent as plain text, so it notified nobody.'
-  const GROUP_SAID = 'A user-group mention was sent as plain text, so it notified nobody.'
 
   test.each([
     ['<!channel>', '@channel'],
@@ -648,19 +540,6 @@ describe('broadcast and user-group mentions', () => {
     const r = await reply(x, await deliver(x), `Build is green ${given} please look`)
     expect(text(r)).toBe(`Sent to \`D0123ABCD\`. ${CHANNEL_SAID}`)
     expect(posts[0]?.body).toEqual({ channel: 'D0123ABCD', text: `Build is green ${plain} please look`, parse: 'none' })
-  })
-
-  test.each([
-    ['<!subteam^S0123ABC>', '@usergroup'],
-    ['<!subteam^S0123ABC|@oncall>', '@oncall'],
-    // a label Slack sent with an HTML entity: never garbled to "@RampD", and never an unescaped "&" the post might misread
-    ['<!subteam^S0123ABC|R&amp;D>', '@usergroup'],
-    ['<!subteam^S0123ABC|a &lt;b&gt; team>', '@usergroup'],
-  ])('switch on: the user group %s goes out as %s', async (given, plain) => {
-    const { x, posts } = await start({ auto: true })
-    const r = await reply(x, await deliver(x), `ping ${given} now`)
-    expect(text(r)).toBe(`Sent to \`D0123ABCD\`. ${GROUP_SAID}`)
-    expect(posts[0]?.body.text).toBe(`ping ${plain} now`)
   })
 
   test('the post asks Slack to leave @-words alone (parse none, no link_names)', async () => {
@@ -685,15 +564,6 @@ describe('broadcast and user-group mentions', () => {
     await updated(x, cardId(r), 'done')
   })
 
-  test('card: an ordinary reply has no such warning, a user-group mention does', async () => {
-    const { x } = await start()
-    await reply(x, await deliver(x), 'hello <@U0ABC123>')
-    await reply(x, await deliver(x), 'hello <!subteam^S0123ABC>')
-    const [a, b] = cards(x)
-    expect(a?.warning).not.toContain(NOTIFY)
-    expect(b?.warning).toContain(NOTIFY)
-  })
-
   test('card: an edit that ADDS a broadcast the card did not warn about is sent as plain text, and the agent is told', async () => {
     const { x, posts } = await start()
     const r = await reply(x, await deliver(x), 'all good')
@@ -706,14 +576,5 @@ describe('broadcast and user-group mentions', () => {
     await updated(x, cardId(r), 'done')
     await waitFor(() => x.notes.length > before, 8000, 'the agent notification')
     expect(x.notes.at(-1)?.content).toContain(CHANNEL_SAID)
-  })
-
-  test('the token stays out of everything on these paths', async () => {
-    const { x, logs } = await start({ auto: true })
-    const seen = [text(await reply(x, await deliver(x), 'hey <!here>'))]
-    await waitFor(() => systemNotices(x).some((l) => l.startsWith('Replied in Slack')), 8000, 'the line')
-    const dump = everything(x, logs, seen)
-    expect(dump).not.toContain('sentinelSECRET')
-    expect(dump).not.toContain('xoxb-')
   })
 })

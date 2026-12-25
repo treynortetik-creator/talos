@@ -135,6 +135,8 @@ final class GuardedMessageHandler: NSObject, WKScriptMessageHandler {
     private var dropped = 0
     /// Listeners the page asked for before its Mac was checked (`BridgeGuard.waitsForMacCheck`). None reaches a plugin before the check passes.
     private var held: [WKScriptMessage] = []
+    /// What the page asked while it started beside the first check (`BridgeGuard.waitsForFirstCheck`). Counted apart from the listeners.
+    private var heldCalls: [WKScriptMessage] = []
     private static let mostHeld = 32
 
     init(inner: WKScriptMessageHandler, guardian: BridgeGuard, trust: RelayTrust) {
@@ -162,6 +164,11 @@ final class GuardedMessageHandler: NSObject, WKScriptMessageHandler {
                 held.append(message)
                 return
             }
+            if heldCalls.count < Self.mostHeld,
+               guardian.waitsForFirstCheck(body: message.body, isMainFrame: frame.isMainFrame, frameOrigin: origin, pageURL: page, trust: trust.state) {
+                heldCalls.append(message)
+                return
+            }
             dropped += 1
             let who = origin.map { "\($0.scheme)://\($0.host)" } ?? "unknown origin"
             CAPLog.print("Talos bridge guard: dropped call #\(dropped) from \(who)")
@@ -172,8 +179,8 @@ final class GuardedMessageHandler: NSObject, WKScriptMessageHandler {
 
     /// The Mac's check passed: what the page asked to hear goes through once, each past the same guard as a new call.
     func deliverHeld() {
-        let messages = held
-        held = []
+        let messages = held + heldCalls
+        forgetHeld()
         for message in messages {
             guard let controller = message.webView?.configuration.userContentController else { continue }
             userContentController(controller, didReceive: message)
@@ -181,7 +188,13 @@ final class GuardedMessageHandler: NSObject, WKScriptMessageHandler {
     }
 
     /// The page that asked is gone.
-    func forgetHeld() { held = [] }
+    func forgetHeld() {
+        held = []
+        heldCalls = []
+    }
+
+    /// The check has answered without a pass: what the page asked stays unanswered. Its listeners still wait.
+    func forgetHeldCalls() { heldCalls = [] }
 
     /// Answers a refused call with an error, so a page that waits for it goes on. The id is the page's own text: it travels as a value,
     /// never as script. A call that waits for nothing ("-1") gets no answer.
@@ -325,6 +338,18 @@ final class NavigationGate: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
         (inner as? WKNavigationDelegate)?.webView?(webView, decidePolicyFor: navigationResponse, decisionHandler: decisionHandler)
             ?? decisionHandler(.allow)
+    }
+
+    /// A load that ends because the page was cleared (a wrong key, 24 hours without a check) is no failed load: Capacitor would put the
+    /// offline page behind the full-screen block.
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        guard trust.state.loadsPage else { return }
+        (inner as? WKNavigationDelegate)?.webView?(webView, didFailProvisionalNavigation: navigation, withError: error)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        guard trust.state.loadsPage else { return }
+        (inner as? WKNavigationDelegate)?.webView?(webView, didFail: navigation, withError: error)
     }
 
     // MARK: The page went away: a new document committed (reload, navigation) or the web process died. Whatever audio it

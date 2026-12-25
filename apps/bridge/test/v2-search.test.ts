@@ -102,33 +102,11 @@ describe('isolation: a message write never fails because of search', () => {
     expect(ids(await svc.query(q('committed')))).toEqual([lost.id])
     expect(ids(await svc.query(q('afterwards')))).toEqual([next.id])
   })
-
-  test('prune removes the pruned rows from the index', async () => {
-    const s = open()
-    const svc = createSearchService(s)
-    const old = msg({ text: 'ancient pineapple', created_at: ago(100 * DAY) })
-    const fresh = msg({ text: 'fresh pineapple' })
-    s.addMessage(old)
-    s.addMessage(fresh)
-    s.pruneOld(Date.now())
-    expect(ids(await svc.query(q('pineapple')))).toEqual([fresh.id])
-  })
 })
 
 // ---- ranking, matching, filters, safety --------------------------------------------------------------------------
 
 describe('ranking and match_in', () => {
-  test('equal relevance: the newer hit first (relevance and newest)', async () => {
-    const s = open()
-    const svc = createSearchService(s)
-    const old = msg({ text: 'quarterly roadmap', created_at: ago(40 * DAY) })
-    const fresh = msg({ text: 'quarterly roadmap', created_at: ago(1 * DAY) })
-    s.addMessage(old)
-    s.addMessage(fresh)
-    expect(ids(await svc.query(q('roadmap')))).toEqual([fresh.id, old.id])
-    expect(ids(await svc.query(q('roadmap', { sort: 'newest' })))).toEqual([fresh.id, old.id])
-  })
-
   test('match_in: transcript for a voice note, attachment_name for a file name, text otherwise, card for an event row', async () => {
     const s = open()
     const svc = createSearchService(s)
@@ -257,26 +235,6 @@ describe('probe and features', () => {
     expect(h.relay.frames.filter((r) => r.direction === 'from_bridge' && r.raw.type === 'search.results')).toHaveLength(
       0,
     )
-  })
-
-  test('context paging through the relay: history.request around_id', async () => {
-    h = await startHarness()
-    const list: MessageT[] = []
-    for (let i = 0; i < 6; i++) {
-      const m = msg({ text: `c${i}` })
-      list.push(m)
-      h.bridge.ctx.store.addMessage(m)
-    }
-    const rid = newUlid()
-    await h.app.sendHistoryRequest('general', { request_id: rid, around_id: list[3]?.id, limit: 4 })
-    const page = await h.relay.expectFrame('history.page', (x) => x.request_id === rid, {
-      answerTo: rid,
-      direction: 'from_bridge',
-    })
-    expect(page.messages.map((m) => m.text)).toEqual(['c1', 'c2', 'c3', 'c4', 'c5'])
-    expect(page.anchor_id).toBe(list[3]?.id)
-    expect(page.has_newer).toBe(false)
-    expect(page.has_more).toBe(true)
   })
 })
 

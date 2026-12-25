@@ -4,6 +4,7 @@
 // schedules-meta.json, so a restart keeps both. Real bridge, real Chronos, injected clock (harness.ts).
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { t } from '@talos-app/testkit'
+import { outsideTextAt } from '../../src/trust.ts'
 import {
   draft,
   longTimeouts,
@@ -78,6 +79,8 @@ describe('the first failure of a job in a day', () => {
     await firstFailure(h)
     await waitFor(() => wakes(h).length === 1, 10_000, 'the job_failed wake')
     const w = wakes(h)[0]
+    // the report can quote a mail: it is outside text in the thread it arrives in
+    expect(outsideTextAt(h.bridge.ctx, w?.meta.thread_id ?? '')).toBeGreaterThan(0)
     expect(w?.meta).toMatchObject({
       kind: 'job_failed',
       trust: 'system',

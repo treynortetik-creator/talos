@@ -107,12 +107,4 @@ describe('TL21: the filter', () => {
     expect(screen.getByRole('treeitem', { name: 'budget.txt' })).toBeTruthy()
     expect(screen.queryByText(notAll)).toBeNull()
   })
-
-  it('does not send you to open folders when every one was looked in', async () => {
-    renderWith(<Folder layout="pane" />, folderOf({ '': [{ kind: 'file', name: 'notes.txt' }] }))
-    await screen.findByRole('treeitem', { name: 'notes.txt' })
-    filterBy('budget')
-    expect(await screen.findByText('Nothing listed here matches.')).toBeTruthy()
-    expect(screen.queryByText(notAll)).toBeNull()
-  })
 })

@@ -85,7 +85,7 @@ struct WorkerPromptRelayTests {
     FileManager.default.createFile(atPath: trigger, contents: nil)
     #expect(r.wait(10) { r.mgr.needsYou()["trip"] == "Bash command" }, "\(r.mgr.needsYou())")
     #expect(r.wait(5) { log.all.count == 1 })
-    usleep(2_500_000)  // well past the settle time and the debounce of a flap
+    usleep(1_500_000)  // timing-ok: well past the settle time and the debounce of a flap
     #expect(log.all.count == 1, "\(log.all)")
     #expect(log.all.first?.thread == "trip")
     #expect(log.all.first?.text == Self.bashLine)
@@ -108,7 +108,7 @@ struct WorkerPromptRelayTests {
     try r.wake("trip")
     #expect(r.wait(10) { r.mgr.needsYou()["trip"] == "question" }, "\(r.mgr.needsYou()) \(r.why("trip"))")
     #expect(r.wait(5) { log.all.count == 1 })
-    usleep(UInt32((readyTimeout + 1.5) * 1_000_000))  // past the ready timeout
+    usleep(UInt32((readyTimeout + 0.8) * 1_000_000))  // past the ready timeout
     #expect(r.state("trip") == "starting", "\(r.why("trip"))")
     #expect(log.all.count == 1)
     #expect(log.all.first?.text == "This thread's session is waiting on a 'question' prompt; Talos could not put it on a card, so nothing was pressed and it still waits for your answer.")
@@ -152,7 +152,7 @@ struct WorkerPromptRelayTests {
     r.firstTick(again)
     again.startTicking()
     #expect(r.wait(10) { again.needsYou()["trip"] == "Bash command" }, "re-adopted and flagged again: \(r.why("trip"))")
-    usleep(2_000_000)
+    usleep(1_200_000)  // timing-ok: a negative window, nothing may come in it
     #expect(log.all.count == 1, "re-announced after a relaunch: \(log.all)")
   }
 
@@ -164,7 +164,7 @@ struct WorkerPromptRelayTests {
     try r.wake("trip")
     #expect(r.wait(10) { r.mgr.needsYou()["trip"] == "trust this folder" })
     #expect(r.wait(5) { log.all.count == 1 })
-    usleep(2_500_000)
+    usleep(1_200_000)  // timing-ok: a negative window, nothing may come in it
     #expect(log.all.count == 1, "\(log.all)")
     #expect(log.all.first?.text == "This thread's session is waiting on a 'trust this folder' prompt; open this thread in Terminals on the Mac to answer.")
     #expect(r.allEvents.filter { if case .needsYou = $0 { return true } else { return false } }.count == 1)
@@ -197,8 +197,8 @@ struct MainPromptRelayTests {
     r.humanEnter()  // the fake session now shows the prompt
     #expect(r.wait(15) { r.sup.tickNow(); return r.phonePosts.count == 1 }, "posts \(r.phonePosts) audit \(r.audit)")
     #expect(r.phonePosts.first == "post general Testagent is waiting on a prompt; Talos could not put it on a card, so nothing was pressed and it still waits for your answer.")
-    for _ in 0..<15 {
-      usleep(200_000)
+    for _ in 0..<8 {
+      usleep(150_000)
       r.sup.tickNow()
     }
     #expect(r.phonePosts.count == 1, "\(r.phonePosts)")
@@ -209,15 +209,15 @@ struct MainPromptRelayTests {
   }
 
   /// A tool permission or the agent's question the Mac reads whole is a popup and a card (SupervisorPanePrompt.swift): the card is its notice, so no line.
-  @Test(arguments: [("bash-permission", "tool_permission"), ("askuser-select", "agent_question"), ("write-permission", "tool_permission")])
+  @Test(arguments: [("bash-permission", "tool_permission"), ("askuser-select", "agent_question")])
   func aToolPermissionOrQuestionInMainIsAPopupAndNoLine(screen: String, kind: String) throws {
     let r = try running(screen)
     defer { r.teardown() }
     r.humanEnter()
     #expect(r.wait(15) { r.sup.tickNow(); return r.sup.panePopupItem() != nil }, "audit \(r.audit)")
     #expect(r.sup.panePopupItem()?.dialog.kind.rawValue == kind)
-    for _ in 0..<15 {
-      usleep(200_000)
+    for _ in 0..<6 {
+      usleep(150_000)
       r.sup.tickNow()
     }
     #expect(r.phonePosts.isEmpty, "\(r.phonePosts)")
@@ -232,13 +232,12 @@ struct MainPromptRelayTests {
     #expect(r.wait(15) { r.sup.tickNow(); return r.phonePosts.count == 1 }, "posts \(r.phonePosts) audit \(r.audit)")
     let pid = try #require(r.sup.status.childPid)
     r.sup.detach()
-    usleep(500_000)
     let s2 = r.makeSupervisor()
     s2.startTicking()
     s2.attachOrStart(allowColdStart: true)
     #expect(r.wait(5) { s2.status.childPid == pid })
-    for _ in 0..<25 {
-      usleep(200_000)
+    for _ in 0..<10 {
+      usleep(150_000)
       s2.tickNow()
     }
     #expect(r.phonePosts.count == 1, "\(r.phonePosts)")

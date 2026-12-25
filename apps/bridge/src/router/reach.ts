@@ -87,7 +87,9 @@ export function reachThread(
   // 2105): a pointer would be refused, so the work does not wait out its claim deadline: it falls back now. An owner message is parked
   // and offered, a run goes to Main. Typing works again, the flag goes, and the next arrival is routed to the session as before.
   if (entry?.needs_you?.kind === NEEDS_YOU_UNTYPEABLE) return goneBecause('deaf_thread_flagged')
-  if (state === 'stopping') {
+  // An SDK session going to sleep (quiet, or to make room) is a cold start already: its runner starts it again for the message.
+  const toSleep = entry?.runtime === 'sdk' && (entry.stopped_why === 'idle' || entry.stopped_why === 'cap')
+  if (state === 'stopping' && !toSleep) {
     // The pane records a config switch as an owner stop. Its runtime and the new config identify the handover.
     if (entry?.runtime !== 'sdk') {
       const target = ctx.config.thread(thread)

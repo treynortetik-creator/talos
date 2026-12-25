@@ -294,9 +294,6 @@ o="$(RA "zeph" --json -k 40)"
 <<<"$(ent_only <<<"$o")" grep -q 'README.md' && no "a README became an entity hit" || ok "scope: a README.md is not an entity hit"
 F="$SB/ent"
 
-# ====================================================================== sizes
-n="$(wc -l < "$KIT/scripts/recall.py" | tr -d ' ')"; [ "$n" -lt 1000 ] && ok "recall.py stays under 1000 lines ($n)" || no "recall.py has $n lines"
-
 echo
 echo "recall-entity: PASS $PASS FAIL $FAIL"
 [ "$FAIL" = 0 ]

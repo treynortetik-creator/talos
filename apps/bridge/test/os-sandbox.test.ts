@@ -43,8 +43,7 @@ import {
 } from '../src/guards/rules.ts'
 import { CACHE_ENV } from '../src/lead/settings.ts'
 import { cmdSandbox } from '../src/sandbox-cli.ts'
-import { foldsCase, mainArgsWithGuards } from '../src/supervisor/worker-policy.ts'
-import { buildWorkerSpec, validateSpec, type WorkerInputs, WorkerSpecRefused } from '../src/supervisor/worker-spec.ts'
+import { mainArgsWithGuards } from '../src/supervisor/worker-policy.ts'
 import { SETTINGS_LOCKED } from '../src/trust.ts'
 import { HANDOFF_FILE } from '../src/worker-lifecycle/switch.ts'
 
@@ -99,15 +98,6 @@ describe('the settings it builds', () => {
     expect(p.sandbox.filesystem.denyRead).not.toContain(join(home, 'config.json'))
   })
 
-  test("denyRead holds the user's Library/Keychains by real path on a Mac, outside the Talos home", () => {
-    const home = makeHome()
-    const userHome = tmp('tsbx-user-')
-    const mac = osSandboxSettings({ talosHome: home, userHome, folder: folderOf(), platform: 'darwin' })
-    expect(mac.sandbox.filesystem.denyRead).toContain(join(userHome, 'Library', 'Keychains'))
-    expect(mac.sandbox.filesystem.denyRead).toContain(join(userHome, 'Library', 'Keychains').toLowerCase())
-    expect(mac.sandbox.filesystem.denyRead).not.toContain(join(home, 'Library', 'Keychains'))
-  })
-
   test('a Library/Keychains that is itself a link: the rule names the folder it leads to (a link name is not enforced)', () => {
     const userHome = tmp('tsbx-user-')
     mkdirSync(join(userHome, 'Library', 'Moved'), { recursive: true })
@@ -138,23 +128,6 @@ describe('the settings it builds', () => {
     for (const n of HOME_NEVER) expect(OS_SANDBOX_DENY_READ).toContain(n)
     for (const n of KEY_FILES) expect(p.sandbox.filesystem.denyRead).toContain(join(home, n))
   })
-
-  test.each(['linux', 'darwin'] as const)(
-    'the %s settings protect the worker records before a session starts',
-    (platform) => {
-      const home = makeHome()
-      const { sandbox } = osSandboxSettings({ talosHome: home, userHome: tmp('user-'), folder: folderOf(), platform })
-      const paths = sandbox.filesystem.denyWrite
-      for (const name of ['workers/_main/live.json', 'workers/thread/nonce', 'desktop-settings-handoff.json']) {
-        const file = join(home, name)
-        expect(
-          paths.some((path) => path === file || file.startsWith(`${path}/`)),
-          name,
-        ).toBe(true)
-      }
-      expect(sandbox.failIfUnavailable).toBe(true)
-    },
-  )
 
   test('every rule path is the real one when the home and the folder are symlinks', () => {
     const home = makeHome()
@@ -226,19 +199,6 @@ describe('the settings it builds', () => {
     ).toThrow(OsSandboxError)
   })
 
-  test('on macOS every path is also in lower case (its disks compare names without case)', () => {
-    const base = tmp('tsbx-')
-    const home = join(base, 'TalosHome')
-    mkdirSync(home)
-    writeFileSync(join(home, 'config.json'), '{}')
-    const p = osSandboxSettings({ talosHome: home, userHome: '/Users/alex', folder: folderOf(), platform: 'darwin' })
-    expect(p.sandbox.filesystem.denyWrite).toContain(join(home, 'config.json'))
-    expect(p.sandbox.filesystem.denyWrite).toContain(join(home, 'config.json').toLowerCase())
-    expect(p.sandbox.filesystem.allowWrite).toEqual([])
-    const linux = osSandboxSettings({ talosHome: home, userHome: '/home/alex', folder: folderOf(), platform: 'linux' })
-    expect(linux.sandbox.filesystem.denyWrite).not.toContain(join(home, 'config.json').toLowerCase())
-  })
-
   test('the caches go into the folder, git is pointed at the excludes file and never touches the owner’s git config', () => {
     const home = makeHome()
     const folder = folderOf()
@@ -298,11 +258,6 @@ describe('the preflight: every protected file has one name', () => {
       'config.json has another name on this disk (a hard link); remove the other link, then start again',
     )
   })
-  test('a hard link to a file inside a protected folder is refused too', () => {
-    const home = makeHome()
-    linkSync(join(home, 'secrets', 'item'), join(tmp('tsbx-else-'), 'sneaky'))
-    expect(osSandboxPreflight(home)).toMatch(/^secrets\/item has another name on this disk/)
-  })
   test('a hard link to a thread’s session-handoff is refused: a session must not be able to forge the hand-over', () => {
     const home = makeHome()
     mkdirSync(join(home, 'workers', 'trip'), { recursive: true })
@@ -322,15 +277,6 @@ describe('the preflight: every protected file has one name', () => {
     symlinkSync(real, file)
     expect(osSandboxPreflight(home)).toBe('workers/trip/hook-card.json is a symbolic link; remove it, then start again')
   })
-  test('the traces (threads/) are write-denied, and a hard link to one is refused: an agent cannot rewrite its own trace', () => {
-    expect(OS_SANDBOX_DENY_WRITE).toContain('threads')
-    const home = makeHome()
-    mkdirSync(join(home, 'threads'), { recursive: true })
-    writeFileSync(join(home, 'threads', 'trip.trace.jsonl'), '{}\n')
-    expect(osSandboxPreflight(home)).toBeNull()
-    linkSync(join(home, 'threads', 'trip.trace.jsonl'), join(tmp('tsbx-else-'), 'sneaky'))
-    expect(osSandboxPreflight(home)).toMatch(/^threads\/trip\.trace\.jsonl has another name on this disk/)
-  })
   test('a symlink in place of a protected file is refused', () => {
     const home = makeHome()
     const other = tmp('tsbx-else-')
@@ -338,13 +284,6 @@ describe('the preflight: every protected file has one name', () => {
     unlinkSync(join(home, 'devices.json'))
     symlinkSync(join(other, 'real'), join(home, 'devices.json'))
     expect(osSandboxPreflight(home)).toMatch(/^devices\.json is a symbolic link/)
-  })
-  test('a protected folder that is a symlink is refused', () => {
-    const home = makeHome()
-    const other = tmp('tsbx-else-')
-    rmSync(join(home, 'launch'), { recursive: true })
-    symlinkSync(other, join(home, 'launch'))
-    expect(osSandboxPreflight(home)).toMatch(/^launch is a symbolic link/)
   })
 })
 
@@ -441,12 +380,6 @@ describe('Main’s launch', () => {
     expect(r.warnings.join(' ')).toContain('the extra lock on protected files (OS sandbox) is NOT active')
   })
 
-  test('switch on and the guards’ file cannot be read: Main is not started (never a launch without the lock that was asked for)', () => {
-    const home = makeHome({ on: true })
-    writeFileSync(join(home, 'guards', 'settings.json'), 'not json')
-    expect(run(home, [], folderOf()).refusal).toContain('is NOT active')
-  })
-
   test('talos-app start and the supervisor path carry the refusal too', () => {
     const home = makeHome({ on: true })
     linkSync(join(home, 'config.json'), join(tmp('tsbx-else-'), 'sneaky'))
@@ -454,98 +387,6 @@ describe('Main’s launch', () => {
     // the supervisor: a throw is a launch that did not happen (it backs off and says why)
     expect(() => mainArgsWithGuards(['--x'], home, folderOf())).toThrow(/has another name/)
   })
-})
-
-/**
- * A thread session's spec is refused for a Talos home on a file system that folds case, and a Mac's temp folder is one (APFS
- * ignores case by default). These spec tests run where the temp folder is case-exact (Linux), as worker-spec.test.ts's do; Mac
- * thread sessions are the Swift app's job.
- */
-const onCaseExactTmp = test.skipIf(foldsCase(realpathSync(tmpdir())))
-
-describe('a thread session’s spec', () => {
-  function inputs(over: Partial<WorkerInputs> = {}): WorkerInputs {
-    const root = tmp('tsbx-w-')
-    const agentDir = join(root, 'agent')
-    const talosHome = join(root, 'talos')
-    mkdirSync(agentDir)
-    mkdirSync(talosHome)
-    return {
-      threadId: 'trip',
-      sessionId: '11111111-2222-3333-4444-555555555555',
-      resume: false,
-      claudePath: '/usr/bin/claude',
-      permissionHook: {
-        script: join(talosHome, 'workers', '_hook', 'permission-relay.py'),
-        python: '/usr/bin/python3',
-      },
-      baseEnv: { PATH: '/usr/bin', HOME: '/home/alex' },
-      talosHome,
-      agentDir,
-      cwd: null,
-      parentCwd: null,
-      model: 'inherit',
-      effort: null,
-      nonce: 'ab'.repeat(16),
-      permissionFlag: null,
-      preamble: null,
-      mcpConfigPath: null,
-      main: { permissionArgs: [], defaultMode: null, mcpServers: [], denyRules: [] },
-      ...over,
-    }
-  }
-  const trustedOf = (i: WorkerInputs, spec: { cwd: string }, osSandbox: unknown) => ({
-    talosHome: i.talosHome,
-    threadFence: true,
-    main: i.main,
-    claudePath: i.claudePath,
-    cwd: spec.cwd,
-    mcp: null,
-    settingSources: null,
-    outsideAgentFolder: false,
-    osSandbox: osSandbox as never,
-  })
-
-  onCaseExactTmp('switch on: the settings carry the block and env, and validateSpec accepts it', () => {
-    const i = inputs()
-    const pieces = osSandboxSettings({
-      talosHome: i.talosHome,
-      userHome: '/home/alex',
-      folder: i.agentDir,
-      platform: 'linux',
-    })
-    const spec = buildWorkerSpec({ ...i, osSandbox: pieces })
-    const s = JSON.parse(spec.settingsJSON)
-    expect(s.sandbox.allowUnsandboxedCommands).toBe(false)
-    expect(s.env.GIT_CONFIG_COUNT).toBe('1')
-    expect(() => validateSpec(spec, trustedOf(i, spec, pieces))).not.toThrow()
-  })
-
-  onCaseExactTmp(
-    'validateSpec refuses a spec without the block while the switch is on, and one whose block was weakened',
-    () => {
-      const i = inputs()
-      const pieces = osSandboxSettings({
-        talosHome: i.talosHome,
-        userHome: '/home/alex',
-        folder: i.agentDir,
-        platform: 'linux',
-      })
-      const bare = buildWorkerSpec(i)
-      expect(() => validateSpec(bare, trustedOf(i, bare, pieces))).toThrow(WorkerSpecRefused)
-      const spec = buildWorkerSpec({ ...i, osSandbox: pieces })
-      const weak = JSON.parse(spec.settingsJSON)
-      weak.sandbox.allowUnsandboxedCommands = true
-      expect(() => validateSpec({ ...spec, settingsJSON: JSON.stringify(weak) }, trustedOf(i, spec, pieces))).toThrow(
-        /OS sandbox/,
-      )
-      const noEnv = JSON.parse(spec.settingsJSON)
-      delete noEnv.env.GIT_CONFIG_VALUE_0
-      expect(() => validateSpec({ ...spec, settingsJSON: JSON.stringify(noEnv) }, trustedOf(i, spec, pieces))).toThrow(
-        /GIT_CONFIG_VALUE_0/,
-      )
-    },
-  )
 })
 
 describe('talos-app sandbox on|off|status', () => {

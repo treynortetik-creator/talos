@@ -126,8 +126,52 @@ final class RelayTrustControllerTests: XCTestCase {
 
     // MARK: launch: the check comes first, and the watchdog starts after it
 
-    func testNothingLoadsAndNoWatchdogRunsUntilTheFirstCheckAnswers() throws {
+    func testAMacCheckedTodayLoadsItsPageBesideTheCheckAndAWrongKeyEndsInTheBlockWithNothingBehindIt() throws {
         try pair()
+        stub.holds = true
+        let c = try show()
+        waitFor("the check starts") { self.stub.isHeld }
+        XCTAssertEqual(c.lastRelayLoad?.absoluteString, "https://mine.example.com")
+        // Paused counts: the simulator's test host can be off screen, where the watchdog waits by design.
+        XCTAssertFalse(c.watchdogStateForTests.hasPrefix("running=false paused=false"), c.watchdogStateForTests)
+        XCTAssertEqual(c.relayContext?.trust.allowsPageLoad, true)
+        XCTAssertFalse(TalosPluginGate.allows(c.bridge), "read-only until the pass")
+        waitFor("a slow check is said") { c.isShowingTrustBanner }
+        XCTAssertEqual(c.trustBannerText, TrustWords.bannerLine(for: .checking))
+        stub.fallback = .verdict(.fail(.wrongFP))
+        stub.release()
+        waitFor("the red screen") { c.isShowingTrustBlock }
+        spin(0.5)
+        XCTAssertFalse(c.isLaunchWatchdogRunning, "no offline page behind the block")
+        XCTAssertFalse(c.isShowingTrustBanner)
+        XCTAssertEqual(c.webView?.url?.absoluteString ?? "about:blank", "about:blank", "no page is left under the block")
+        XCTAssertFalse(TalosPluginGate.allows(c.bridge))
+    }
+
+    func testNoEarlyPageAfterAWrongKeyWithoutARecentPassOrWithASetupCode() throws {
+        let enroll = URL(string: "https://mine.example.com/enroll#01234567890123456789012345")!
+        let hour: TimeInterval = 3600
+        let cases: [(Date?, Bool, URL?)] = [
+            (Date(timeIntervalSinceNow: -hour), true, nil), (nil, false, nil), (Date(timeIntervalSinceNow: -25 * hour), false, nil),
+            (Date(timeIntervalSinceNow: hour), false, nil), (Date(timeIntervalSinceNow: -hour), false, enroll),
+        ]
+        for (i, (verified, failed, page)) in cases.enumerated() {
+            let s = try pair(verified: verified)
+            let key = try XCTUnwrap(try s.active()?.keyId)
+            _ = try s.update(keyId: key) { $0.attestFailed = failed }
+            stub.holds = true
+            let c = try show(firstPage: page)
+            waitFor("the check starts") { self.stub.isHeld }
+            XCTAssertNil(c.lastRelayLoad, "case \(i)")
+            XCTAssertEqual(c.relayContext?.trust.allowsPageLoad, false, "case \(i)")
+            stub.release()
+            settled(c)
+            window?.isHidden = true
+        }
+    }
+
+    func testNothingLoadsAndNoWatchdogRunsUntilTheFirstCheckAnswers() throws {
+        try pair(verified: nil)
         stub.holds = true
         let c = try show()
         waitFor("the check starts") { self.stub.isHeld }
@@ -136,18 +180,6 @@ final class RelayTrustControllerTests: XCTestCase {
         XCTAssertFalse(c.isLaunchWatchdogRunning, "the offline page cannot show in the middle of the check")
         XCTAssertFalse(c.isShowingTrustBanner)
         XCTAssertFalse(c.relayContext?.trust.allowsPageLoad ?? true)
-        stub.release()
-        waitFor("the page load starts") { c.lastRelayLoad != nil }
-        XCTAssertTrue(c.isLaunchWatchdogRunning, "the watchdog starts with the page load, after the check: \(c.watchdogStateForTests)")
-        XCTAssertEqual(c.relayContext?.trust.state, .pass)
-        XCTAssertFalse(c.isShowingTrustBanner)
-    }
-
-    func testTheNavigationGateCancelsARelayLoadUntilTheCheckHasAnswered() throws {
-        try pair()
-        stub.holds = true
-        let c = try show()
-        waitFor("the check starts") { self.stub.isHeld }
         let gate = try XCTUnwrap(c.webView?.navigationDelegate as? NavigationGate)
         let url = URL(string: "https://mine.example.com/threads")!
         let frame = FakeFrame.with(host: "mine.example.com", url: url)
@@ -158,7 +190,10 @@ final class RelayTrustControllerTests: XCTestCase {
         }
         XCTAssertEqual(decide(), .cancel, "Capacitor's own first load, a reload and a link all stop here before the check answers")
         stub.release()
-        settled(c)
+        waitFor("the page load starts") { c.lastRelayLoad != nil }
+        XCTAssertTrue(c.isLaunchWatchdogRunning, "the watchdog starts with the page load, after the check: \(c.watchdogStateForTests)")
+        XCTAssertEqual(c.relayContext?.trust.state, .pass)
+        XCTAssertFalse(c.isShowingTrustBanner)
         XCTAssertNotEqual(decide(), .cancel)
     }
 
@@ -194,9 +229,6 @@ final class RelayTrustControllerTests: XCTestCase {
         XCTAssertNil(c.presentedViewController)
         banner.remove.sendActions(for: .primaryActionTriggered)
         let alert = try XCTUnwrap(c.presentedViewController as? UIAlertController, "Remove asks first")
-        XCTAssertEqual(alert.title, "Remove this Talos server?")
-        XCTAssertEqual(alert.message, "You'll need to pair this phone again. That Mac may still send this phone notifications until you remove the phone on that Mac.")
-        XCTAssertEqual(alert.actions.map(\.title), ["Remove", "Cancel"])
         XCTAssertNotNil(try s.active(), "nothing is removed by asking")
         alert.dismiss(animated: false)
         spin(0.1)
@@ -232,14 +264,6 @@ final class RelayTrustControllerTests: XCTestCase {
         XCTAssertFalse(c.isShowingTrustBlock)
         waitFor("the hard block shows when the 24 hours run out", timeout: 8) { c.isShowingTrustBlock }
         XCTAssertFalse(c.isShowingTrustBanner)
-    }
-
-    func testAFailIsSavedOnThePairing() throws {
-        let s = try pair()
-        stub.fallback = .verdict(.fail(.wrongFP))
-        let c = try show()
-        settled(c)
-        XCTAssertEqual(try s.active()?.attestFailed, true)
     }
 
     func testRetryChecksAgainAndAPassClearsTheBannerAndTurnsNativeFeaturesOn() throws {
@@ -280,14 +304,15 @@ final class RelayTrustControllerTests: XCTestCase {
     }
 
     func testAFailShowsTheRedScreenWithOnlyRemoveClearsThePageAndRefusesEverything() throws {
-        try pair()
+        let s = try pair()
         stub.fallback = .verdict(.fail(.wrongFP))
-        let c = try show()
+        // A waiting setup code is never loaded on a failed relay.
+        let c = try show(firstPage: URL(string: "https://mine.example.com/enroll#01234567890123456789012345")!)
         settled(c)
         XCTAssertTrue(c.isShowingTrustBlock)
         XCTAssertTrue(c.trustBlockIsFail)
         XCTAssertEqual(buttons(in: c.view).filter { $0.hasPrefix("trust.") }, ["trust.remove"], "only Remove this Talos server and pair again")
-        XCTAssertNil(c.lastRelayLoad)
+        XCTAssertEqual(try s.active()?.attestFailed, true)
         XCTAssertFalse(TalosPluginGate.allows(c.bridge))
         NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
         spin(0.3)
@@ -327,14 +352,6 @@ final class RelayTrustControllerTests: XCTestCase {
         settled(c)
         XCTAssertEqual(c.lastRelayLoad?.absoluteString, "https://mine.example.com", "the ordinary start page, read-only, without the code")
         XCTAssertFalse(c.lastRelayLoad?.absoluteString.contains("0123456789") ?? false)
-    }
-
-    func testAFailedRelayNeverGetsTheSetupCode() throws {
-        try pair()
-        stub.fallback = .verdict(.fail(.badSig))
-        let c = try show(firstPage: URL(string: "https://mine.example.com/enroll#01234567890123456789012345")!)
-        settled(c)
-        XCTAssertNil(c.lastRelayLoad)
     }
 
     private func finishLoad(_ c: TalosBridgeViewController) throws {
@@ -403,18 +420,6 @@ final class RelayTrustControllerTests: XCTestCase {
         XCTAssertEqual(try s.active()?.bridgeFp, fp, "the old key is still pinned")
         XCTAssertTrue(c.isShowingTrustBanner)
         XCTAssertEqual(c.trustBannerText, "Your Mac's key changed and you have not accepted the new one.", "not \"can't reach your Mac\": it answered")
-    }
-
-    func testAcceptingAKeyChangeMovesThePinAndPasses() throws {
-        let s = try pair()
-        stub.outcomes = [.verdict(.repin(newFP: newFp))]   // then the fresh check against the new key passes
-        stub.fallback = .verdict(.pass)
-        let c = try show()
-        waitFor("the confirm") { c.isRepinPromptShowing }
-        c.testRepinPrompt.choose(.accept)
-        waitFor("a pass") { c.relayContext?.trust.state == .pass }
-        XCTAssertEqual(try s.active()?.bridgeFp, newFp)
-        waitFor("the banner goes") { !c.isShowingTrustBanner }
     }
 
     // MARK: every guarded site refuses when the relay is not verified

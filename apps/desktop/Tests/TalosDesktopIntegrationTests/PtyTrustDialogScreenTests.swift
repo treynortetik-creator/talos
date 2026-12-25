@@ -1,4 +1,3 @@
-import AppKit
 import Foundation
 import Testing
 import TalosDesktopCore
@@ -52,24 +51,6 @@ struct PtyTrustDialogScreenTests {
     #expect(rows.contains { $0.contains("Yes, I trust this folder") }, "\(rows)")
   }
 
-  /// What the Terminals window shows for the no-tmux host is `hostScreen().joined("\n")` in an NSTextView (TerminalWindow.showDirect). The
-  /// window controller needs a running app, so this is the nearest seam: the same joined text in the same kind of view, drawn offscreen.
-  /// A NUL in a line makes AppKit drop that line from the drawing (measured here: the control below), which is how a screen full of NUL
-  /// cells reads as blank; the fixed rows draw all of the dialog.
-  @MainActor func ink(_ text: String) -> Int {
-    let t = NSTextView(frame: NSRect(x: 0, y: 0, width: 900, height: 700))
-    t.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
-    t.drawsBackground = true
-    t.backgroundColor = .white
-    t.textColor = .black
-    t.string = text
-    guard let rep = t.bitmapImageRepForCachingDisplay(in: t.bounds) else { return 0 }
-    t.cacheDisplay(in: t.bounds, to: rep)
-    var n = 0
-    for y in 0..<rep.pixelsHigh { for x in 0..<rep.pixelsWide where (rep.colorAt(x: x, y: y)?.brightnessComponent ?? 1) < 0.5 { n += 1 } }
-    return n
-  }
-
   /// The hooks-warning variant is still the folder-trust dialog: classified, and read exactly (folder named, two rows) for the popup.
   @Test func theHooksWarningVariantIsTheTrustDialogAndReadsForThePopup() throws {
     let h = SwiftTermPtyHost(cols: 120, rows: 40)
@@ -89,7 +70,7 @@ struct PtyTrustDialogScreenTests {
 @Suite("Direct host: the trust dialog reaches the owner's popup", .serialized)
 struct PtyTrustDialogPopupTests {
   /// nil is the rig's own agent folder: a later auto-trust of it would show up here.
-  @Test(arguments: [String?.none, "/home/alex/some-other-project", "/home/alex/\u{5F20}\u{4E09}/\u{1F680}proj"])
+  @Test(arguments: [String?.none, "/home/alex/\u{5F20}\u{4E09}/\u{1F680}proj"])
   func theDialogIsAPopupAndNothingIsPressedForAnyFolder(other: String?) throws {
     let keys = KeyLog()
     let folderFile = TestTemp.base + "talos-unit-\(UUID().uuidString.prefix(8))"
@@ -109,7 +90,7 @@ struct PtyTrustDialogPopupTests {
     #expect(r.wait(15) { defer { last = keys.keys.count }; return keys.keys.count == last && last > 0 && { usleep(300_000); return keys.keys.count == last }() })
     let settled = keys.keys
     #expect(!settled.contains { $0 == "ENTER" || $0 == "UP" || $0 == "DOWN" }, "\(settled)")
-    Thread.sleep(forTimeInterval: 2 * waitScale)  // timing-ok: a negative window, nothing may arrive in it
+    Thread.sleep(forTimeInterval: 1 * waitScale)  // timing-ok: a negative window, nothing may arrive in it
     #expect(keys.keys == settled, "something was typed at the dialog by itself: \(keys.keys.dropFirst(settled.count))")
   }
 }

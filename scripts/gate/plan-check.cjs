@@ -115,7 +115,7 @@ const everyChanged = sorted(
 // plan_areas (a change too large to search): only the files outside an area were planned
 const inArea = glob(
   ...['apps/web/*', 'apps/relay/*', 'apps/mobile/*', 'apps/bridge/*', 'packages/*', 'package.json', 'pnpm-lock.yaml'],
-  ...['kit/*', 'apps/chronos/*', 'third_party/chronos/*', 'apps/desktop/*', 'docs/*', 'pnpm-workspace.yaml'],
+  ...['kit/*', 'apps/chronos/*', 'apps/desktop/*', 'docs/*', 'pnpm-workspace.yaml'],
   ...['tsconfig*.json', 'vitest.*', '.npmrc', 'patches/*'],
 )
 const changed = process.env.PLAN_AREAS === 'areas' ? everyChanged.filter((f) => !inArea(f)) : everyChanged
@@ -188,18 +188,25 @@ const BRIDGE_ALL = glob(
   'apps/desktop/Resources/*',
   'apps/desktop/Sources/*',
   'plugins/talos-app-mod/*',
-  'third_party/chronos/*',
+  'apps/chronos/*',
+  'third_party/chronos/*', // the old copy (plan.sh, reaches_bridge_suite)
   'kit/*',
   'examples/*',
   'docs/SETUP.md',
 )
 const CODE = glob('*.ts', '*.tsx', '*.mts', '*.js', '*.mjs', '*.json', '*.sh', '*.py')
+// a change to these runs the whole web and protocol suites (plan_suites)
+const WEB_READS = glob(
+  ...['apps/web/*', 'packages/protocol/*', 'packages/testkit/src/*', 'packages/testkit/fixtures/*'],
+  ...['packages/integrations/src/*', 'apps/relay/src/*', 'apps/relay/test/core/*', 'examples/*'],
+)
 const want = { VIT: [], BUN: [], VPROJ: [], BUN_ALL: ['0'] }
 const folder = []
 for (const f of changed) {
   if (BRIDGE_TEST(f)) {
     if (!exists(f)) want.BUN_ALL = ['1']
   } else if (BRIDGE_ALL(f)) want.BUN_ALL = ['1']
+  if (WEB_READS(f)) want.VPROJ.push('web', 'protocol')
   if (!exists(f)) {
     if (f.startsWith('apps/web/')) want.VPROJ.push('web')
     else if (f.startsWith('apps/relay/')) want.VPROJ.push('relay')

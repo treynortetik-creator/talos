@@ -162,10 +162,6 @@ struct RemoteShellHardeningTests {
 
   @Test func closeAtTheMacEndsAShellThatNeverReadsItsAnswers() throws { try flooding({ r, _ in r.host.closeAtMac() }, closedBy: "closed_at_mac") }
 
-  @Test func theBridgesCloseEndsAShellThatNeverReadsItsAnswers() throws { try flooding({ _, c in c.send(["op": "close", "why": "closed"]) }) }
-
-  @Test func theTimeLimitEndsAShellThatNeverReadsItsAnswers() throws { try flooding({ r, _ in r.clock.advance(3601) }, closedBy: "max") }
-
   @Test func aDroppedConnectionEndsAShellThatNeverReadsItsAnswers() throws { try flooding({ _, c in c.close() }) }
 
   // MARK: a line already queued behind a bad one

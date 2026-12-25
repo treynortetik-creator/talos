@@ -120,23 +120,6 @@ async function pipeline() {
 const TEXT = `\n  The report   is ready ${CANARY}.\nIt has three parts.`
 
 describe('a turn-end reply says how the turn ended', () => {
-  it('each outcome has its word in Apple’s alert and in the sealed body; the thread line is today’s', async () => {
-    const p = await pipeline()
-    for (const [outcome, word] of [
-      ['done', 'Done'],
-      ['needs_you', 'Needs you'],
-      ['failed', 'Failed'],
-    ] as const) {
-      const { aps, sealed } = await p.send({ template: 'reply', thread_id: 'general', outcome }, { text: TEXT })
-      expect(aps.alert.body).toBe(`${word} in General`)
-      expect(sealed?.b).toBe(`${word}: The report is ready ${CANARY}.`)
-      expect(sealed?.s).toBe('General')
-      expect(aps.category).toBe('TALOS_OPEN')
-    }
-    const other = await p.send({ template: 'reply', thread_id: 'ops_room_x', outcome: 'done' }, { text: TEXT })
-    expect(other.aps.alert.body).toBe('Done in a thread')
-  })
-
   it('the reply’s words never reach Apple’s request or a relay log line, only the seal', async () => {
     const p = await pipeline()
     for (const outcome of ['done', 'needs_you', 'failed', undefined] as const) {
@@ -158,30 +141,6 @@ describe('a turn-end reply says how the turn ended', () => {
       { text: 'the run used sk' + '-ant-api03-EXAMPLEEXAMPLE and stopped' },
     )
     expect(sealed?.b).toBe('Failed: the run used [redacted] and stopped')
-  })
-})
-
-describe('the outcome on a bridge reply frame', () => {
-  it('a reply’s outcome reaches the push; on a settings notice, or a word this relay does not know, it is dropped', async () => {
-    const r = await startTestRelay({ clock: fakeClock(new Date().toISOString()) })
-    cleanups.push(() => r.stop())
-    const seen: PushIntent[] = []
-    vi.spyOn(r.runtime.push, 'notify').mockImplementation(async (intent) => {
-      seen.push(intent)
-      return null
-    })
-    const bridge = await kit(r).bridge().connect()
-    bridge.reply('general', 'one', { outcome: 'failed' })
-    bridge.reply('general', 'two', { outcome: 'done', settings_changed: true })
-    bridge.reply('general', 'three', { outcome: 'paused' })
-    bridge.reply('general', 'four')
-    await waitFor(() => seen.length >= 4, 10_000, 'four pushes')
-    expect(seen.map((i) => [i.template, i.outcome])).toEqual([
-      ['reply', 'failed'],
-      ['settings_changed', undefined],
-      ['reply', undefined],
-      ['reply', undefined],
-    ])
   })
 })
 

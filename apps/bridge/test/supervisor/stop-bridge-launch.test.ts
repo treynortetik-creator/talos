@@ -1,5 +1,5 @@
 // #2436: the owner's Stop (and the stop inside a Restart) does not wait for a bridge that hangs before it answers its handshake. A real
-// MainRuntime and MainBridge with real processes: one that never answers (`sleep`), and one that answers like a bridge does.
+// MainRuntime and MainBridge with real processes: one that never answers, and one that answers like a bridge does.
 import { afterEach, expect, it } from 'bun:test'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -25,9 +25,9 @@ process.stdin.on('data', (d) => {
 })
 process.stdin.on('end', () => process.exit(0))
 `
-/** Never answers either, but ends as soon as its input does. */
-const MUTE = `process.stdin.resume(); process.stdin.on('end', () => process.exit(0))`
-type Kind = 'answers' | 'hangs' | 'mute' | 'fails'
+/** Never answers, and takes a moment to end once its input does. */
+const HANGS = `process.stdin.resume(); process.stdin.on('end', () => setTimeout(() => process.exit(0), 200))`
+type Kind = 'answers' | 'hangs' | 'fails'
 const cleanups: Array<() => Promise<void>> = []
 afterEach(async () => {
   for (const c of cleanups.splice(0)) await c()
@@ -66,8 +66,7 @@ function rig(kinds: Kind[], after: Kind = 'answers') {
         const kind = kinds[made.length] ?? after
         const run = {
           answers: { command: process.execPath, args: [script] },
-          hangs: { command: 'sleep', args: ['300'] },
-          mute: { command: process.execPath, args: ['-e', MUTE] },
+          hangs: { command: process.execPath, args: ['-e', HANGS] },
           fails: { command: 'false', args: [] },
         }[kind]
         const tr = new Watched({ ...p, ...run })
@@ -89,7 +88,7 @@ function rig(kinds: Kind[], after: Kind = 'answers') {
   return { w, main, bridge, made, up }
 }
 
-/** Far under the 60 s handshake limit and the ~4 s it takes to end a process that ignores its closed input. */
+/** Far under the 60 s handshake limit. */
 const atOnce = (p: Promise<unknown>) => Promise.race([p.then(() => 'done'), sleep(t(1500)).then(() => 'still waiting')]) // timing-ok: the wait itself is under test
 
 it(

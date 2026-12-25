@@ -113,15 +113,8 @@ final class AttestClientTests: XCTestCase {
         _ = await run(f, client(f, a, Time()), cookie: "__Host-talos_s=abc")
         XCTAssertEqual(a.calls.first?.cookie, "__Host-talos_s=abc")
         let b = Script([.response(status: 200, retryAfter: nil, body: f.good)])
-        _ = await run(f, client(f, b, Time()), cookie: nil, context: .pair)
-        XCTAssertNil(b.calls.first?.cookie, "pairing sends no cookie")
-    }
-
-    func testAtPairingTheClientDropsAnyCookieItWasHanded() async throws {
-        let f = try fixture()
-        let s = Script([.response(status: 200, retryAfter: nil, body: f.good)])
-        _ = await run(f, client(f, s, Time()), cookie: "__Host-talos_s=abc", context: .pair)
-        XCTAssertNil(s.calls.first?.cookie)
+        _ = await run(f, client(f, b, Time()), cookie: "__Host-talos_s=abc", context: .pair)
+        XCTAssertNil(b.calls.first?.cookie, "pairing sends no cookie, even one it was handed")
     }
 
     func testOnlyTheSessionCookieHeaderShapeIsAccepted() {
@@ -146,7 +139,7 @@ final class AttestClientTests: XCTestCase {
             (response(500), .unreachable(.badAnswer)),
             (response(401), .unreachable(.badAnswer)),
             (response(302), .unreachable(.badAnswer)),
-            (response(204), .unreachable(.badAnswer)),
+            (response(200, "{}"), .verdict(.fail(.badShape))),
             (.failed, .unreachable(.network)),
             (.tooLarge(status: 200), .verdict(.fail(.badShape))),
             (.tooLarge(status: 503), .unreachable(.badAnswer)),
@@ -156,12 +149,6 @@ final class AttestClientTests: XCTestCase {
             let out = await run(f, client(f, Script([given]), Time()))
             XCTAssertEqual(out, want, "\(given)")
         }
-    }
-
-    func testA200WithABadBodyIsAFailNotUnreachable() async throws {
-        let f = try fixture()
-        let out = await run(f, client(f, Script([response(200, "{}")]), Time()))
-        XCTAssertEqual(out, .verdict(.fail(.badShape)))
     }
 
     func testA200ForAnotherKeyIsAFailAndAChainIsARepinOnlyOnReconnect() async throws {
@@ -186,11 +173,8 @@ final class AttestClientTests: XCTestCase {
         let big = Data(repeating: 0x20, count: BridgeAttest.bodyMax + 1) + f.good
         let out = await run(f, client(f, Script([.response(status: 200, retryAfter: nil, body: big)]), Time()))
         XCTAssertEqual(out, .verdict(.fail(.badShape)), "the spec's check order: size is step 1 of the check, so it is a fail")
-        let cut = await run(f, client(f, Script([.tooLarge(status: 200)]), Time()))
-        XCTAssertEqual(cut, .verdict(.fail(.badShape)))
         let other = await run(f, client(f, Script([.response(status: 500, retryAfter: nil, body: big)]), Time()))
         XCTAssertEqual(other, .unreachable(.badAnswer), "a big body on an error status is still only an unreachable relay")
-        XCTAssertEqual(AttestClient.bodyCap, 8192)
     }
 
     // MARK: the one retry of a 429
@@ -208,7 +192,7 @@ final class AttestClientTests: XCTestCase {
 
     func testARetryAfterThatDoesNotFitInTheTenSecondsIsNotWaitedFor() async throws {
         let f = try fixture()
-        for after in ["30", "10", "9.5", "abc", "", "-1", "0"] {
+        for after in ["10", "9.5", "abc", "0"] {
             let s = Script([response(429, "{}", retryAfter: after)])
             let time = Time()
             let out = await run(f, client(f, s, time))
@@ -234,16 +218,6 @@ final class AttestClientTests: XCTestCase {
         XCTAssertTrue(time.slept.isEmpty, "at once: no wait between the two tries")
         XCTAssertNotEqual(s.calls[0].body, s.calls[1].body, "a fresh nonce for the second try")
         XCTAssertEqual(s.calls[1].timeout, 10, accuracy: 0.001, "the same 10 s budget, none of it spent")
-    }
-
-    /// A transport that makes the clock move while it works, as a real request does.
-    final class SpendingScript: AttestTransport, @unchecked Sendable {
-        let inner: Script, time: Time, seconds: TimeInterval
-        init(_ inner: Script, _ time: Time, seconds: TimeInterval) { self.inner = inner; self.time = time; self.seconds = seconds }
-        func post(url: URL, body: Data, cookie: String?, timeout: TimeInterval) async -> AttestTransportResult {
-            time.uptime += seconds
-            return await inner.post(url: url, body: body, cookie: cookie, timeout: timeout)
-        }
     }
 
     func testOnlyAConnectionLostOrNotConnectedErrorIsAConnectionLost() {

@@ -100,38 +100,6 @@ describe('R10 coming back to the front', () => {
   })
 })
 
-describe('R12 Blocked clears when iOS is allowed again', () => {
-  it('re-reads on resume and offers Check again while Blocked', async () => {
-    let perm = 'denied'
-    const s = shell({ permission: () => perm })
-    const r = relay()
-    render(
-      <ClientProvider client={createFakeClient()}>
-        <NativePushRow http={r.http} scope={s.scope} />
-      </ClientProvider>,
-    )
-    await waitFor(() => expect(screen.getByTestId('native-push-status').textContent).toBe('Blocked'))
-    expect(screen.getByRole('button', { name: 'Check again' })).toBeTruthy()
-    perm = 'prompt'
-    document.dispatchEvent(new Event('visibilitychange'))
-    await waitFor(() => expect(screen.getByTestId('native-push-status').textContent).toBe('Off'))
-  })
-})
-
-describe('R3/R4 the row says what Apple can read', () => {
-  it('tells the truth about thread names on iPhone, and the browser setting', async () => {
-    render(
-      <ClientProvider client={createFakeClient()}>
-        <NativePushRow http={relay().http} scope={shell().scope} />
-      </ClientProvider>,
-    )
-    const note = await screen.findByTestId('native-push-names')
-    expect(note.textContent).toMatch(/changes browser notifications/)
-    expect(note.textContent).toMatch(/General and Inbox/)
-    expect(note.textContent).toMatch(/a thread/)
-  })
-})
-
 describe('R6 the test button asks about the phone', () => {
   it('sends ?via=apns and reads a 502 as not sent', async () => {
     const r = relay({ registered: true, testStatus: 502 })

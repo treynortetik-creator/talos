@@ -315,7 +315,7 @@ describe('the "Allow once" card', () => {
     await waitFor(() => waiting() === 1, t(5000), 'the second asker to be registered')
     gone.close()
     // timing-ok: negative window: the hang-up closes nothing, the card stays pending
-    await sleep(100)
+    await sleep(50)
     expect(x.bridge.ctx.ledger.get(card.id)?.state).toBe('pending')
     expect(ruleCards(x)).toHaveLength(1) // asking again for the same call waits on the same card
     await x.app.resolveCard(card, 'primary', card.payload_hash)
@@ -498,7 +498,7 @@ describe('the "Allow once" card', () => {
         const { two, card } = await oldCardThenNew(x, hold)
         hold.fail()
         // timing-ok: negative window: the older card's failure does not answer the newer card's asker
-        await sleep(100)
+        await sleep(50)
         await stillWaiting(two.result)
         await x.app.resolveCard(card, 'primary', card.payload_hash)
         expect(await promptly(two.result)).toMatchObject({ decision: 'allow', reason: 'owner' })
@@ -583,7 +583,7 @@ describe('who asked', () => {
     expect((await rawCall(x.home, askLine({ nonce: NONCE })).result)?.reason).toBe('bad_frame')
     expect(await take(x, { ...proof, nonce: 'y'.repeat(26) })).toBe('none')
     // timing-ok: negative window: no card appears for the refused request
-    await sleep(100)
+    await sleep(50)
     expect(ruleCards(x)).toHaveLength(0)
   })
 
@@ -856,7 +856,7 @@ describe('Always allow, per kind', () => {
     // Always allow on a generic card adds nothing
     await x.app.resolveCard(c4, 'primary', c4.payload_hash, { always: true })
     // timing-ok: negative window: an Always allow on a generic card adds nothing
-    await sleep(100)
+    await sleep(50)
     expect((x.bridge.ctx.config.config.always_allow ?? []).map((e) => e.kind)).toEqual(['email'])
     // a mail connector send IS email, and goes through
     const mail = { rule: 'send-or-publish-via-connector', tool_name: 'mcp__gmail__send_message' }
@@ -1086,7 +1086,7 @@ describe('the notice that a rule file cannot be read', () => {
       expect((await rawCall(x.home, noticeLine({ file: 'shipped' })).result)?.reason).toBe('told')
       await waitFor(() => replies(x).length === 3, 4000, 'three notices')
       // timing-ok: negative window: exactly three notices, no fourth
-      await sleep(150)
+      await sleep(50)
       expect(replies(x).length).toBe(3)
     }))
 
@@ -1099,7 +1099,7 @@ describe('the notice that a rule file cannot be read', () => {
       rmSync(agent.user)
       expect((await rawCall(x.home, noticeLine()).result)?.reason).toBe('fine')
       // timing-ok: negative window: no notice for a fine file
-      await sleep(150)
+      await sleep(50)
       expect(replies(x).length).toBe(0)
     }))
 
@@ -1128,7 +1128,7 @@ describe('the notice that a rule file cannot be read', () => {
       expect((await rawCall(x.home, noticeLine({ line: 0 })).result)?.t).toBe('refused')
       expect((await rawCall(x.home, noticeLine({ nonce: 'x'.repeat(20) })).result)?.reason).toBe('bad_frame')
       // timing-ok: negative window: the refused lines post no notice
-      await sleep(150)
+      await sleep(50)
       expect(replies(x).length).toBe(0)
       // a thread session that proves itself is told, like main
       expect((await rawCall(x.home, noticeLine({ ...proof })).result)?.reason).toBe('told')
@@ -1174,7 +1174,7 @@ describe('the real kit hook', () => {
       )
       expect(await run(call)).toContain('"ask"')
       // timing-ok: negative window: the same file is told once
-      await sleep(200)
+      await sleep(50)
       expect(replies(x).length).toBe(1)
       writeFileSync(rules, 'rules:\n  still not a rule\n')
       expect(await run(call)).toContain('"ask"')

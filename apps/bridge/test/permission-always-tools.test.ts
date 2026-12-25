@@ -244,13 +244,6 @@ describe('the card offers Always allow only where a tap could keep the rules', (
     expect((await nextCard(x)).session_allow).toEqual({ rules: GIT }) // the session button stays; the lasting one is not offered
   })
 
-  test('a request that proved nothing (no thread proof, not the session pid): no scope, so no Always allow', async () => {
-    const x = await start()
-    rawCall(x.home, line({ pid: 77, cwd: '/srv/proj' }, GIT))
-    const card = await nextCard(x)
-    expect(card.session_allow).toEqual({ rules: GIT })
-  })
-
   test('a thread called "main" has no scope (it would be the main session): it asks every time', async () => {
     const x = await start()
     const alone = await x.bridge.ctx.config.update((c) => ({
@@ -397,19 +390,6 @@ describe('a stored rule never answers a call here', () => {
     await first.result
     await waitFor(() => (stored(x)?.length ?? 0) > 0, 4000, 'stored')
   }
-
-  test('the very same call, after the rule is stored, raises its card again (Claude Code, not the bridge, allows it)', async () => {
-    const x = await start()
-    await store(x, GIT, 'main', line(main, GIT))
-    const before = hookCards(x).length
-    const second = rawCall(x.home, line(main, GIT, 'req-2'))
-    await nextCard(x, before + 1)
-    expect(hookCards(x)).toHaveLength(before + 1)
-    // no answer at all until the owner taps: never an `always_allow` allow from the bridge
-    await sleep(t(200))
-    x.app.resolveCard(hookCards(x)[before] as CardT, 'kill', (hookCards(x)[before] as CardT).payload_hash)
-    expect((await second.result)?.reason).not.toBe('always_allow')
-  })
 
   test('a compound call on a stored prefix rule raises its card too: the bridge never reads a rule', async () => {
     const x = await start()

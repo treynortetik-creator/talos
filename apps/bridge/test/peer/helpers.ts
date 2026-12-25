@@ -1,7 +1,6 @@
 // Linked agents tests: two installs are two real bridges, each with its own FakeRelay (which holds the peer inbox like the real
 // relay: signature, body, id, dedupe, cap, one durable frame). The sender's network is a function that sends to the other
 // install's FakeRelay, so what crosses is what a real sender would put on the wire.
-import { join } from 'node:path'
 import type { SecretStore } from '@talos-app/protocol'
 import { type FakeClock, fakeClock } from '@talos-app/testkit'
 import type { Notification } from '../../src/notify.ts'
@@ -155,7 +154,6 @@ export async function linkBoth(a: Install, b: Install, o: { cap?: number; fleet?
 }
 
 export const text = (r: { content: Array<{ text?: string }> }): string => r.content[0]?.text ?? ''
-export const homeOf = (h: Harness): string => join(h.home)
 
 /** The system rows of a thread, newest last. */
 export const rowsOf = (h: Harness, thread = 'general'): string[] =>

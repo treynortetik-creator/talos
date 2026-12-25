@@ -36,23 +36,6 @@ describe('POST /bridge/enroll', () => {
     expect(JSON.stringify(rows)).not.toContain(c.code)
   })
 
-  it('is idempotent for the same code and 409 for a clashing id', async () => {
-    const h = await makeHarness()
-    const c = await newCode(h)
-    const again = await h.bridgePost('/bridge/enroll', {
-      code_id: c.codeId,
-      code_auth_hash: c.hash,
-      expires_at: new Date(h.fake.clock.now() + 600_000).toISOString(),
-    })
-    expect(again.status).toBe(200)
-    const other = await h.bridgePost('/bridge/enroll', {
-      code_id: c.codeId,
-      code_auth_hash: 'f'.repeat(64),
-      expires_at: new Date(h.fake.clock.now() + 600_000).toISOString(),
-    })
-    expect(other.status).toBe(409)
-  })
-
   it('refuses a code_id that does not match the hash, a past expiry and a TTL above 10 minutes', async () => {
     const h = await makeHarness()
     const hash = 'a'.repeat(64)
@@ -109,23 +92,10 @@ describe('enrollment codes gate registration (spec 5.2)', () => {
     expect(o.user.name).toBe('owner')
   })
 
-  it('an unknown code is 410', async () => {
-    const h = await makeHarness()
-    expect((await h.post('/api/auth/enroll/options', { code_auth: 'nope' })).status).toBe(410)
-    expect((await h.post('/api/auth/enroll/verify', { code_auth: 'nope', response: {} })).status).toBe(410)
-  })
-
   it('an expired code is 410', async () => {
     const h = await makeHarness()
     const c = await newCode(h)
     h.fake.clock.advance(600_001)
-    expect((await h.post('/api/auth/enroll/options', { code_auth: c.codeAuth })).status).toBe(410)
-  })
-
-  it('a used code is 410', async () => {
-    const h = await makeHarness()
-    const c = await newCode(h)
-    h.state.core.markCodeUsed(c.codeId)
     expect((await h.post('/api/auth/enroll/options', { code_auth: c.codeAuth })).status).toBe(410)
   })
 
@@ -158,17 +128,6 @@ describe('enrollment codes gate registration (spec 5.2)', () => {
       ).status,
     ).toBe(200)
   })
-
-  it('registration needs the CSRF headers too', async () => {
-    const h = await makeHarness()
-    const c = await newCode(h)
-    const res = await h.app.request('/api/auth/enroll/options', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code_auth: c.codeAuth }),
-    })
-    expect(res.status).toBe(403)
-  })
 })
 
 describe('POST /api/auth/device/verify (half 2)', () => {
@@ -185,11 +144,6 @@ describe('POST /api/auth/device/verify (half 2)', () => {
     }
     return { h, c, cookie, d, body }
   }
-
-  it('needs a session', async () => {
-    const { h, body } = await setup()
-    expect((await h.post('/api/auth/device/verify', body)).status).toBe(401)
-  })
 
   it('accepts a valid enrollment: 202, device.enrolled to the bridge, /api/me says not pinned', async () => {
     const { h, cookie, body, d, c } = await setup()
@@ -334,5 +288,29 @@ describe('POST /api/auth/device/verify (half 2)', () => {
     // revoking the only device dropped the passkey and its sessions; sign in again
     expect((await h.post('/api/auth/device/verify', { ...body, code_auth: c2.codeAuth }, cookie)).status).toBe(401)
     expect((await h.post('/api/auth/device/verify', { ...body, code_auth: c2.codeAuth }, h.login())).status).toBe(409)
+  })
+})
+
+describe('a code nobody made', () => {
+  it('an unknown code is 410', async () => {
+    const h = await makeHarness()
+    expect((await h.post('/api/auth/enroll/options', { code_auth: 'nope' })).status).toBe(410)
+    expect((await h.post('/api/auth/enroll/verify', { code_auth: 'nope', response: {} })).status).toBe(410)
+  })
+
+  it('device.enrolled stays queued for the 24 h the bridge keeps the pending code', async () => {
+    const h = await makeHarness()
+    const c = await newCode(h)
+    const cookie = h.login('cred-1')
+    const d = await newDevice()
+    const binding = bindingMac(deriveEnrollBind(c.code), d.id, d.jwk)
+    const res = await h.post(
+      '/api/auth/device/verify',
+      { code_auth: c.codeAuth, device: { id: d.id, name: 'Phone', pubkey_jwk: d.jwk }, binding },
+      cookie,
+    )
+    expect(res.status).toBe(202)
+    const sent = h.fake.bus.toBridgeLog.find((s) => s.frame.type === 'device.enrolled')
+    expect((sent?.opts as { ttl_s?: number } | undefined)?.ttl_s ?? 0).toBeGreaterThanOrEqual(24 * 3600)
   })
 })

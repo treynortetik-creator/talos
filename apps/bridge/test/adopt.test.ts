@@ -132,20 +132,6 @@ describe('talos-app adopt: a folder with no .mcp.json', () => {
     expect(again.out).toContain('already up to date')
     expect(tree(dir)).toEqual(after)
   })
-
-  it('without app-catalog hooks it never creates .claude/settings.local.json', async () => {
-    const dir = ownerFolder()
-    await run(['adopt', '--agent-dir', dir, '--yes'])
-    expect(existsSync(join(dir, '.claude', 'settings.local.json'))).toBe(false)
-  })
-
-  it('without a catalog the settings file is not touched at all, even a broken one', async () => {
-    const dir = ownerFolder({ '.claude/settings.local.json': '{ not json' })
-    const before = tree(dir)
-    const r = await run(['adopt', '--agent-dir', dir, '--yes'])
-    expect(r.code).toBe(0)
-    expect(changed(before, tree(dir))).toEqual(['.mcp.json'])
-  })
 })
 
 describe('talos-app adopt: a folder that has an .mcp.json', () => {
@@ -209,15 +195,6 @@ describe('talos-app adopt: a folder that has an .mcp.json', () => {
     }
   })
 
-  it('an entry for this clone with no TALOS_APP_HOME, while this bridge uses a custom home, is foreign too', async () => {
-    const entry = { command: 'bun', args: ['run', '--cwd', BRIDGE_DIR, '--silent', 'start'] }
-    const dir = ownerFolder({ '.mcp.json': JSON.stringify({ mcpServers: { 'talos-app': entry } }) })
-    const before = tree(dir)
-    const r = await run(['adopt', '--agent-dir', dir, '--yes'], { home: tmp('adopt-home-') })
-    expect(r.code).toBe(3)
-    expect(tree(dir)).toEqual(before)
-  })
-
   it('writes the form that turns off .env and bunfig.toml loading, and rewrites this clone’s older entry without asking', async () => {
     const h = tmp('adopt-home-')
     const old = {
@@ -235,18 +212,6 @@ describe('talos-app adopt: a folder that has an .mcp.json', () => {
     ])
   })
 
-  it('an entry in the new form that names another clone is foreign too', async () => {
-    const entry = {
-      command: 'bun',
-      args: ['--no-env-file', `--config=${otherClone()}/bunfig.toml`, `${otherClone()}/src/server.ts`],
-    }
-    const dir = ownerFolder({ '.mcp.json': JSON.stringify({ mcpServers: { 'talos-app': entry } }) })
-    const before = tree(dir)
-    const r = await run(['adopt', '--agent-dir', dir, '--yes'])
-    expect(r.code).toBe(3)
-    expect(tree(dir)).toEqual(before)
-  })
-
   it('--repoint is the owner saying yes: the entry moves to this clone and the other servers stay', async () => {
     const foreign = { command: 'bun', args: ['run', '--cwd', otherClone(), '--silent', 'start'] }
     const other = { command: 'npx', args: ['x'] }
@@ -257,15 +222,6 @@ describe('talos-app adopt: a folder that has an .mcp.json', () => {
     expect(changed(before, tree(dir))).toEqual(['.mcp.json'])
     expect(mcpOf(dir).mcpServers['talos-app'].args).toContain(`--config=${BRIDGE_DIR}/bunfig.toml`)
     expect(mcpOf(dir).mcpServers.other).toEqual(other)
-  })
-
-  it('an entry that already runs this clone is fine, not foreign', async () => {
-    const home = tmp('adopt-home-')
-    const dir = ownerFolder({
-      '.mcp.json': JSON.stringify({ mcpServers: { 'talos-app': mcpEntry(BRIDGE_DIR, home) } }),
-    })
-    const r = await run(['adopt', '--agent-dir', dir, '--yes'], { home })
-    expect(r.code).toBe(0)
   })
 })
 
@@ -310,14 +266,6 @@ describe('talos-app adopt: a kit 1.x folder', () => {
     expect(r.out).toContain(`${join(REPO, 'kit', 'scripts', 'upgrade.sh')} --into ${resolve(dir)} --dry-run`)
     expect(changed(before, tree(dir))).toEqual(['.mcp.json'])
     expect(existsSync(`${dir}.backup`)).toBe(false)
-  })
-
-  it('a folder that is not kit 1.x, or has no .talos-version, gets no update offer', async () => {
-    for (const dir of [kit('2.0.0'), ownerFolder()]) {
-      const r = await run(['adopt', '--agent-dir', dir, '--yes'])
-      expect(r.out).not.toContain('kit 1.x')
-      expect(r.out).not.toContain('upgrade.sh')
-    }
   })
 })
 

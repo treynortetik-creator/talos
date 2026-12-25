@@ -32,8 +32,12 @@ export function goneFolder(e: WorkerEntryT | undefined): string | null {
 }
 
 /** That start may be tried again: the folder the thread would start in now (its settings may have changed since) is there. */
-export function folderIsBack(ctx: Pick<BridgeContext, 'config' | 'undo'>, thread: string, e: WorkerEntryT): boolean {
+export function folderIsBack(
+  ctx: Pick<BridgeContext, 'config' | 'mainSession'>,
+  thread: string,
+  e: WorkerEntryT,
+): boolean {
   if (goneFolder(e) === null) return false
-  const cwd = effectiveSessionOpts(ctx.config.config, thread).cwd ?? ctx.undo?.mainFolder() ?? e.cwd
+  const cwd = effectiveSessionOpts(ctx.config.config, thread).cwd ?? ctx.mainSession?.folder() ?? e.cwd
   return realFileOrNull(cwd) !== null
 }

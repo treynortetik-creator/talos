@@ -372,14 +372,15 @@ class HeadlessRun(unittest.TestCase):
 
     def _run(self, move_to, fake_mode="ok", before_open=False):
         slow = tempfile.NamedTemporaryFile("w", suffix=".sh", delete=False)
-        slow.write('#!/bin/bash\nsleep 2\n%s\nexec "$REAL_FAKE" "$@"\n' % ("exit 3" if fake_mode == "fail" else ""))
+        slow.write('#!/bin/bash\nuntil [ -e "$GO" ]; do sleep 0.05; done\n%s\nexec "$REAL_FAKE" "$@"\n' % ("exit 3" if fake_mode == "fail" else ""))
         slow.close()
         os.chmod(slow.name, 0o755)
         self.addCleanup(os.unlink, slow.name)
         one = dict(time="15:00", days="daily")
         e = Env([job("remind", once=DAY + "T15:00", **one)], claude_bin=slow.name)
         self.addCleanup(e.cleanup)
-        env = dict(CHRONOS_NOW=DAY + "T15:15", REAL_FAKE=FAKE, CHRONOS_POLL_S="1")
+        go = os.path.join(e.tmp, "go")                       # the owner has made the edit: the run may end
+        env = dict(CHRONOS_NOW=DAY + "T15:15", REAL_FAKE=FAKE, GO=go)
         e.run([sys.executable, CLI, "claim", "remind", DAY], **env)
         if before_open:
             e.set_jobs([job("remind", once=move_to, **one)])
@@ -395,6 +396,7 @@ class HeadlessRun(unittest.TestCase):
         self.assertTrue(seen, "the run never wrote its owner file")
         if move_to and not before_open:
             e.set_jobs([job("remind", once=move_to, **one)])
+        open(go, "w").close()
         out, _ = p.communicate(timeout=60)
         left = [n for n in os.listdir(e.cfg["state_dir"]) if re.match(r"(ran|failed|stalled|claim)-remind-", n)]
         with open(e.cfg["jobs_file"]) as fh:

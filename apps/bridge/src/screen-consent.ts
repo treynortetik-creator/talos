@@ -308,6 +308,10 @@ export class ScreenConsent {
     void this.ctx.permissionModeConsent
       ?.recover()
       .catch((e) => this.ctx.log.warn('permission mode card recovery failed', { error: (e as Error).message }))
+    // ...and the "Run it now?" card's (schedules/run-card.ts)
+    void this.ctx.schedules
+      ?.recoverRunCards()
+      .catch((e) => this.ctx.log.warn('run now card recovery failed', { error: (e as Error).message }))
     void this.ctx.agentPlugins
       ?.recover()
       .catch((e) => this.ctx.log.warn('plugin card recovery failed', { error: (e as Error).message }))

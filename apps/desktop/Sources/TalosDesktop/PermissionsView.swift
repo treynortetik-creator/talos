@@ -46,6 +46,18 @@ enum PermissionChecks {
     }
   }
 
+  /// The rows where macOS tells a refusal apart from "not allowed": its own `denied` for the microphone, camera, contacts and photos.
+  /// Restricted (a rule on this Mac), a file that cannot be opened and the screen's two grants do not say who said no.
+  static func saidNo(_ k: PermissionsModel.Kind) -> Bool {
+    switch k {
+    case .microphone: return AVCaptureDevice.authorizationStatus(for: .audio) == .denied
+    case .camera: return AVCaptureDevice.authorizationStatus(for: .video) == .denied
+    case .contacts: return CNContactStore.authorizationStatus(for: .contacts) == .denied
+    case .photos: return PHPhotoLibrary.authorizationStatus(for: .readWrite) == .denied
+    default: return false
+    }
+  }
+
   static func av(_ m: AVMediaType) -> PermissionsModel.State {
     switch AVCaptureDevice.authorizationStatus(for: m) {
     case .authorized: return .granted
@@ -87,11 +99,12 @@ enum ScreenSetupShared {
   static let model = ScreenSetupModel(
     permissions: LiveScreenPermissions(), grants: LiveScreenGrants(), test: { await ScreenCore.live().liveTest() },
     serving: { ScreenHelperHost.notServingReason },
-    memory: FileScreenGrantMemory(path: SupervisorController.supportDir + "/screen-grant-pressed"))
+    memory: FileScreenGrantMemory(path: SupervisorController.supportDir + "/screen-grant-pressed"),
+    isSetUp: { [path = SupervisorController.configPath] in FileManager.default.fileExists(atPath: path) })
 }
 
-/// Mac settings, Privacy & access (mock "Settings: Privacy and access"): what your agent may use, in three groups: Allowed, You said
-/// no (with a button to allow it) and Not asked yet (folded away; macOS asks the first time a task needs it). Live checks where macOS
+/// Mac settings, Privacy & access (mock "Settings: Privacy and access"): what your agent may use, in three groups: Allowed, Not allowed
+/// yet (with a button to allow it) and Not asked yet (folded away; macOS asks the first time a task needs it). Live checks where macOS
 /// has a read-only one; folder and Automation prompts only when the owner presses Ask now. Every row is a warning; nothing blocks (D10).
 struct PermissionsView: View {
   @ObservedObject var model: SupervisorController
@@ -109,13 +122,14 @@ struct PermissionsView: View {
   /// Every permission, with the two screen ones folded into one "See and use the screen" row (`PermissionsModel.screenState`).
   var rows: [PermissionsModel.Row] {
     _ = tick
-    let all = PermissionsModel.rows { k in
-      switch k {
-      case .notifications: return PermissionsModel.state(forNotifications: notify)
-      case .accessibility, .screenRecording: return screen.state(k)
-      default: return PermissionChecks.check(k, asked: asked)
-      }
-    }
+    let all = PermissionsModel.rows(
+      check: { k in
+        switch k {
+        case .notifications: return PermissionsModel.state(forNotifications: notify)
+        case .accessibility, .screenRecording: return screen.state(k)
+        default: return PermissionChecks.check(k, asked: asked)
+        }
+      }, saidNo: PermissionChecks.saidNo)
     let combined = PermissionsModel.screenState(accessibility: screen.state(.accessibility), screenRecording: screen.state(.screenRecording))
     return all.compactMap { r in
       if r.kind == .accessibility { return nil }
@@ -141,9 +155,9 @@ struct PermissionsView: View {
     }
   }
 
-  private func screenStatus(_ k: PermissionsModel.Kind) -> String? {
+  private var screenStatusLines: [String] {
     _ = tick
-    return screen.rows.first { $0.kind == k }?.status
+    return screen.statusLines
   }
 
   private func reloadNotify() { Notifier.shared.currentPermission { notify = $0 } }
@@ -156,7 +170,7 @@ struct PermissionsView: View {
         SettingsCaption(MacSettingsText.screenshotNeedsScreen, color: SP.orange).accessibilityIdentifier("screenshot-needs-screen")
       }
       let allowed = rows(in: .allowed)
-      let no = rows(in: .saidNo)
+      let no = rows(in: .notAllowed)
       let notYet = rows(in: .notAskedYet)
       if !allowed.isEmpty {
         SettingsSection(title: "Allowed") {
@@ -169,7 +183,7 @@ struct PermissionsView: View {
         }
       }
       if !no.isEmpty {
-        SettingsSection(title: "You said no") {
+        SettingsSection(title: "Not allowed yet") {
           SettingsCard {
             ForEach(Array(no.enumerated()), id: \.element.id) { i, r in
               if i > 0 { SettingsDivider() }
@@ -243,8 +257,8 @@ struct PermissionsView: View {
         Text(r.title).font(OB.body(15)).foregroundStyle(SP.ink)
         Text(r.why).font(OB.body(13)).foregroundStyle(SP.muted).fixedSize(horizontal: false, vertical: true)
         if r.kind == .screenRecording {
-          ForEach([PermissionsModel.Kind.accessibility, .screenRecording], id: \.self) { k in
-            if let s = screenStatus(k), r.state != .granted {
+          if r.state != .granted {
+            ForEach(screenStatusLines, id: \.self) { s in
               Text(s).font(OB.body(12)).foregroundStyle(SP.orange).fixedSize(horizontal: false, vertical: true)
             }
           }

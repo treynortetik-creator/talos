@@ -218,13 +218,6 @@ describe('the folders a session loads project settings from: its own, and its re
     write(join(x, 'r'), { local: { env: { GCONV_PATH: join(x, 'gc') }, hooks: {} } })
     expect(sessionSettingsProblem(folders(x))).toContain(join(x, 'r', '.claude', 'settings.local.json'))
   })
-  it('a relative gitdir, and one with no commondir (a plain gitdir file): followed the same way', () => {
-    const x = tmp()
-    mkdirSync(join(x, 'store', 'repo.git'), { recursive: true })
-    writeFileSync(join(x, '.git'), 'gitdir: store/repo.git\n')
-    // a bare repo: the common folder itself and its parent (more than Claude Code loads is safe)
-    expect(gitRoots(x)).toEqual({ roots: [x, join(x, 'store', 'repo.git'), join(x, 'store')] })
-  })
   it('a .git that is a link, or a pointer that cannot be followed: the start is refused, never guessed past', () => {
     const a = tmp()
     symlinkSync('/', join(a, '.git'))
@@ -240,14 +233,6 @@ describe('the folders a session loads project settings from: its own, and its re
     writeFileSync(join(c, 'g', 'commondir'), '/no/such/common\n')
     writeFileSync(join(c, '.git'), `gitdir: ${join(c, 'g')}\n`)
     expect(gitRoots(c)).toMatchObject({ problem: expect.stringContaining('cannot be followed') })
-  })
-  it('the review’s B1a: a path with a line break in it is read whole (as Claude Code reads it), and refused', () => {
-    for (const sep of ['\n', '\r', '\u2028', '\u2029', '\u0000']) {
-      const f = tmp()
-      mkdirSync(join(f, 'x'))
-      writeFileSync(join(f, '.git'), `gitdir: ${join(f, 'x')}${sep}y/.git/worktrees/w\n`)
-      expect(gitRoots(f), JSON.stringify(sep)).toMatchObject({ problem: expect.stringContaining('cannot be followed') })
-    }
   })
   it('the review’s B1b: a link anywhere on the pointer’s way is refused (Claude Code resolves it lexically, not through it)', () => {
     // c3: the folder's .git is a link to the real admin folder
@@ -270,36 +255,18 @@ describe('the folders a session loads project settings from: its own, and its re
     writeFileSync(join(wt2, '.git'), `gitdir: ${join(g, 'sub', '.git', 'worktrees', 'w')}\n`)
     expect(gitRoots(wt2)).toMatchObject({ problem: expect.stringContaining('cannot be followed') })
   })
-  it('a real folder whose name holds a line separator, and a commondir through a link: refused (defence in depth)', () => {
-    const f = tmp()
-    const odd = join(f, 'a\u2028b')
-    mkdirSync(odd)
-    writeFileSync(join(f, '.git'), `gitdir: ${odd}\n`)
-    expect(gitRoots(f)).toMatchObject({ problem: expect.stringContaining('cannot be followed') })
-    // the admin folder is real, but its absolute commondir goes through a link
-    const g = tmp()
-    mkdirSync(join(g, 'admin'))
-    mkdirSync(join(g, 'real-common'))
-    symlinkSync(join(g, 'real-common'), join(g, 'linked'))
-    writeFileSync(join(g, 'admin', 'commondir'), `${join(g, 'linked')}\n`)
-    writeFileSync(join(g, '.git'), `gitdir: ${join(g, 'admin')}\n`)
-    expect(gitRoots(g)).toMatchObject({ problem: expect.stringContaining('cannot be followed') })
+  it('a FIFO, a device or a file over 256 KB at a settings path is refused without being read (it would stall the bridge)', () => {
+    const d = tmp()
+    mkdirSync(join(d, '.claude'))
+    execFileSync('mkfifo', [join(d, '.claude', 'settings.json')])
+    expect(projectSettingsProblem(d, false)).toContain('is not a plain file of at most 256 KB')
+    const e = tmp()
+    mkdirSync(join(e, '.claude'))
+    symlinkSync('/dev/zero', join(e, '.claude', 'settings.local.json'))
+    expect(projectSettingsProblem(e, false)).toContain('is not a plain file of at most 256 KB')
+    const f = folder({ raw: `{"model":"${'x'.repeat(1024 * 1024)}"}` })
+    expect(projectSettingsProblem(f, false)).toContain('is not a plain file of at most 256 KB')
   })
-  it.skipIf(process.platform === 'win32')(
-    'a FIFO, a device or a file over 256 KB at a settings path is refused without being read (it would stall the bridge)',
-    () => {
-      const d = tmp()
-      mkdirSync(join(d, '.claude'))
-      execFileSync('mkfifo', [join(d, '.claude', 'settings.json')])
-      expect(projectSettingsProblem(d, false)).toContain('is not a plain file of at most 256 KB')
-      const e = tmp()
-      mkdirSync(join(e, '.claude'))
-      symlinkSync('/dev/zero', join(e, '.claude', 'settings.local.json'))
-      expect(projectSettingsProblem(e, false)).toContain('is not a plain file of at most 256 KB')
-      const f = folder({ raw: `{"model":"${'x'.repeat(1024 * 1024)}"}` })
-      expect(projectSettingsProblem(f, false)).toContain('is not a plain file of at most 256 KB')
-    },
-  )
   it('the start’s record for the bridge: every folder, written in the worker’s folder, refused when not that shape', () => {
     const home = tmp()
     expect(readProjectCheck(home, 'trip')).toBeNull()

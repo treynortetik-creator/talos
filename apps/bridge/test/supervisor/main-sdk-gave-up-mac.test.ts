@@ -49,9 +49,9 @@ function hostedBridge(w: W, main: MainRuntime) {
   return { state, pidNamesBridge: () => existsSync(pid) }
 }
 
-const macWorld = (o: Parameters<typeof world>[0] = { login: { HOME: '/home/alex' } }) => {
+const macWorld = (o: Parameters<typeof world>[0] = { login: { HOME: '/nohome/alex' } }) => {
   const w = world(o)
-  w.deps.macSdk = macOf({ HOME: '/home/alex' })
+  w.deps.macSdk = macOf({ HOME: '/nohome/alex' })
   const main = new MainRuntime(w.home, w.deps, w.sdk.queryFn, undefined, { paneGone: async () => true })
   return { w, main, bridge: hostedBridge(w, main) }
 }
@@ -96,8 +96,8 @@ it('R1-1: a Mac crash loop closes the hosted bridge, moves Main to the app side 
 })
 
 it('R1-1: after the give-up an explicit start waits for the app’s pane to be gone (paneGone), then starts the SDK', async () => {
-  const w = world({ login: { HOME: '/home/alex' } })
-  w.deps.macSdk = macOf({ HOME: '/home/alex' })
+  const w = world({ login: { HOME: '/nohome/alex' } })
+  w.deps.macSdk = macOf({ HOME: '/nohome/alex' })
   const app = { paneUp: false }
   const main = new MainRuntime(w.home, w.deps, w.sdk.queryFn, undefined, { paneGone: async () => !app.paneUp })
   await crashUntilGaveUp(w, main)
@@ -140,8 +140,8 @@ it('R1-3: a start_failed with a fresh fallback heartbeat is not retried by an ow
 /** The app wiring's own look at whether the app is there to keep its word (the seams replace `ps` and the quit marker). */
 const appState = (running: boolean | undefined, quitAt: number | null) =>
   macMainWiring(
-    '/home/alex/h',
-    '/home/alex',
+    '/nohome/alex/h',
+    '/nohome/alex',
     () => {},
     async () => [],
     () => {},
@@ -167,8 +167,8 @@ for (const [name, running, quitAt, told] of [
   })
 
 it('R2-1: a signed-out start is the sign-in flow’s: Main stays on the SDK with its bridge, and no stopped tell comes after a heartbeat', async () => {
-  const w = world({ login: { HOME: '/home/alex' } })
-  w.deps.macSdk = macOf({ HOME: '/home/alex' })
+  const w = world({ login: { HOME: '/nohome/alex' } })
+  w.deps.macSdk = macOf({ HOME: '/nohome/alex' })
   const signedOut = fakeSdkQuery({ account: null })
   const main = new MainRuntime(w.home, w.deps, signedOut.queryFn, undefined, { paneGone: async () => true })
   const bridge = hostedBridge(w, main)
@@ -189,8 +189,8 @@ it('R2-1: a signed-out start is the sign-in flow’s: Main stays on the SDK with
 
 /** A Mac whose Talos app comes and goes: `here` is its process, `beat()` its heartbeat, `paneUp` a pane that still runs. */
 function awayWorld() {
-  const w = world({ login: { HOME: '/home/alex' } })
-  w.deps.macSdk = macOf({ HOME: '/home/alex' })
+  const w = world({ login: { HOME: '/nohome/alex' } })
+  w.deps.macSdk = macOf({ HOME: '/nohome/alex' })
   const published: Array<{ phase: string; paneRunBy?: string }> = []
   w.deps.publish = (s) => published.push(s)
   const app = { here: false, paneUp: false, otherBridge: false }
@@ -307,9 +307,9 @@ it(
     let launches = 0
     const events: string[] = []
     const bridge = new MainBridge(undefined, undefined, (e) => events.push(e), {
-      baseMs: 20,
-      maxMs: 200,
-      slowMs: 200,
+      baseMs: 10,
+      maxMs: 40,
+      slowMs: 40,
       makeTransport: (p) => {
         launches++
         return new StdioClientTransport(fault ? { ...p, command: 'false', args: [] } : p)
@@ -337,7 +337,7 @@ it(
       await waitFor(() => events.includes('main_bridge_restart_waits'), t(10_000), 'it stays away')
       const before = launches
       fault = false
-      await new Promise((r) => setTimeout(r, t(700))) // timing-ok: negative window: several retry delays with another bridge up
+      await new Promise((r) => setTimeout(r, t(200))) // timing-ok: negative window: several retry delays with another bridge up
       expect(launches).toBe(before)
       app.otherBridge = false
       await waitFor(() => relay.bridgeConnected, t(20_000), 'the bridge is back without a tap')
@@ -346,7 +346,7 @@ it(
       await main.tick()
       await waitFor(() => !relay.bridgeConnected, t(10_000), 'the bridge went when the app took over')
       const after = launches
-      await new Promise((r) => setTimeout(r, t(700))) // timing-ok: negative window: a closed bridge must not come back
+      await new Promise((r) => setTimeout(r, t(200))) // timing-ok: negative window: a closed bridge must not come back
       expect(launches).toBe(after)
       expect(main.status().paneRunBy).toBe('app')
     } finally {

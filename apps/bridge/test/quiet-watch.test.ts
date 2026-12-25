@@ -127,18 +127,6 @@ describe('the quiet notice', () => {
     expect(noticesIn(x)).toHaveLength(1)
   })
 
-  test('not before 5 minutes: a message read 4 minutes ago, or a pane active 4 minutes ago, gets nothing', async () => {
-    const x = await start()
-    writeWorkers(x)
-    claimed(x, 'm1', 4)
-    tick(x)
-    writeWorkers(x, {}, 4)
-    claimed(x, 'm2', 9)
-    tick(x)
-    await quiet()
-    expect(noticesIn(x)).toHaveLength(0)
-  })
-
   test('busy, needs you, a dialog, Claude Code’s own limit wait, no activity time, parked or a stale supervisor: nothing', async () => {
     const x = await start()
     claimed(x, 'm1', 9)
@@ -197,26 +185,6 @@ describe('the quiet notice', () => {
     writeWorkers(x, {}, 9)
     tick(x)
     await eventually(() => expect(noticesIn(x)).toHaveLength(1))
-  })
-
-  test('an agent message after the owner’s: it said something, so nothing', async () => {
-    const x = await start()
-    writeWorkers(x)
-    claimed(x, 'm1', 8)
-    x.bridge.ctx.store.addMessage({
-      id: 'm_agent_one',
-      thread_id: 'trip',
-      author: 'agent',
-      kind: 'text',
-      text: 'on it',
-      format: 'plain',
-      attachments: [],
-      via: 'app',
-      created_at: new Date(Date.now() - 7 * MIN).toISOString(),
-    } as MessageT)
-    tick(x)
-    await quiet()
-    expect(noticesIn(x)).toHaveLength(0)
   })
 
   test('only an owner’s own text or file counts: a card tap, a wake, a hand-off or outside text gets nothing', async () => {

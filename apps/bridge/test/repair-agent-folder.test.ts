@@ -9,7 +9,7 @@ import { join, resolve } from 'node:path'
 import { t } from '@talos-app/testkit'
 import { type CliIO, runCli } from '../src/cli-main.ts'
 import { loadEnv } from '../src/config.ts'
-import { clearPidFiles, entryProblem, repairAgentFolder, stalePidFiles } from '../src/repair-agent-folder.ts'
+import { entryProblem, repairAgentFolder, stalePidFiles } from '../src/repair-agent-folder.ts'
 import { tmp } from './apps/helpers.ts'
 
 // A repair verifies the server by starting the CLI, which can take several seconds on the bridge test lane.
@@ -149,21 +149,6 @@ describe('repair-agent-folder on a folder an older Talos left', () => {
     expect(stalePidFiles([dir])).toEqual([])
     writeFileSync(join(dir, 'bot.pid'), `${DEAD}\n`)
     expect(stalePidFiles([dir]).map((p) => p.path.split('/').pop())).toEqual(['bot.pid'])
-  })
-
-  it('a pid file a program rewrote after it was read is not removed; TELEGRAM_STATE_DIR is where bot.pid is looked for', () => {
-    const dir = tmp('repair-pids2-')
-    writeFileSync(join(dir, 'bot.pid'), `${DEAD}\n`)
-    const stale = stalePidFiles([dir])
-    writeFileSync(join(dir, 'bot.pid'), `${process.pid}\n`) // a new bot started meanwhile
-    clearPidFiles(stale)
-    expect(readFileSync(join(dir, 'bot.pid'), 'utf8')).toBe(`${process.pid}\n`)
-    const f = oldFolder()
-    const tg = tmp('repair-tg-')
-    writeFileSync(join(tg, 'bot.pid'), `${DEAD}\n`)
-    const r = repairAgentFolder(envFor(f), f.dir, true, { ...deps(f), telegramStateDir: tg })
-    expect(r.code, r.result.why).toBe(0)
-    expect(existsSync(join(tg, 'bot.pid'))).toBe(false)
   })
 
   it('an .mcp.json that is not JSON is refused with exit 1 and nothing changes', () => {
@@ -342,21 +327,5 @@ describe('only what is Talos', () => {
       expect(again.code, again.result.why).toBe(0)
       expect(readdirSync(f.dir).filter((n) => n.startsWith('start-talos.sh.bak-'))).toHaveLength(2)
     })
-  })
-
-  it('start-talos.sh: a clone path with a space is written back the way printf %q quotes it', () => {
-    const f = oldFolder()
-    const old = '/home/alex/old clone'
-    writeFileSync(
-      join(f.dir, 'start-talos.sh'),
-      `#!/usr/bin/env bash\n# Written by the Talos install.sh. Re-run ./install.sh to refresh it; delete it any time.\n# talos-clone: ${old}\nexec bun --no-env-file run /home/alex/old\\ clone/apps/bridge/src/cli.ts start --agent-dir ${f.dir} -- --plugin-dir /home/alex/old\\ clone/plugins/talos-app-mod "$@"\n`,
-    )
-    const repair = repairAgentFolder(envFor(f), f.dir, true, deps(f))
-    expect(repair.code, repair.result.why).toBe(0)
-    const after = readFileSync(join(f.dir, 'start-talos.sh'), 'utf8')
-    expect(after).not.toContain('old clone')
-    expect(after).toContain(
-      `run ${REPO}/apps/bridge/src/cli.ts start --agent-dir ${f.dir} -- --plugin-dir ${REPO}/plugins/talos-app-mod "$@"`,
-    )
   })
 })

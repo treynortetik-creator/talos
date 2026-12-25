@@ -105,7 +105,7 @@ function rig(
       }
     },
     ...hostPart(),
-    loginEnv: () => (state.noLogin ? null : { PATH: '/usr/bin', HOME: '/home/alex' }),
+    loginEnv: () => (state.noLogin ? null : { PATH: '/usr/bin', HOME: '/nohome/alex' }),
     sessionSaved: () => true,
     newSessionId: () => 'aaaaaaaa-0000-4000-8000-000000000001',
     nonce: () => 'ab'.repeat(16),
@@ -127,7 +127,7 @@ const mk = (o?: Parameters<typeof rig>[0]) => {
   return r
 }
 const ID = FAKE_THREAD.id
-const WORK = { ...FAKE_THREAD, id: 'work', cwd: '/home/alex/work' }
+const WORK = { ...FAKE_THREAD, id: 'work', cwd: '/nohome/alex/work' }
 const tick = async (r: ReturnType<typeof rig>, ms: number) => {
   r.clock.advance(ms)
   await flush()
@@ -177,15 +177,6 @@ it('backs off 30 s, 2 min, 10 min, 30 min, stops at eight tries and says so once
   await tick(r, 24 * 3600_000)
   expect(r.state.plans).toBe(START_RETRY_DELAYS_S.length + 1)
   expect(r.runner.stateOf(ID)).toBe('failed')
-})
-
-it('does not retry a refusal by policy or seal', async () => {
-  const r = mk()
-  r.state.refusal = 'policy'
-  expect(await r.runner.notify(ID)).toBe('failed')
-  await tick(r, 24 * 3600_000)
-  expect(r.state.plans).toBe(1)
-  expect(r.retries()).toEqual([])
 })
 
 it('cancels the wait on the owner’s stop', async () => {

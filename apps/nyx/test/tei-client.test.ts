@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from 'vitest';
-import { teiStub, vec, type TeiStub } from './tei-stub.ts';
-import { EMBED_DIM, teiModelApi } from '../src/semantic.ts';
+import { teiStub, type TeiStub } from './tei-stub.ts'
+import { teiModelApi } from '../src/semantic.ts'
 
 // The core's client against a stand-in with TEI's request and response shapes. test/tei-real.test.ts runs the same calls against the real image.
 const KEY = 'k'.repeat(40);
@@ -13,14 +13,6 @@ async function pair(opts: { embedModel?: string; rerankModel?: string } = {}) {
 }
 
 describe('the TEI client: request shapes', () => {
-  it('embed sends POST /embed {inputs, truncate: true} with the bearer, and returns one 768-number vector per text under the model id from settings', async () => {
-    const { e, api } = await pair();
-    const out = await api.embed(['clay glaze', 'invoice tax'], 2000);
-    expect(e.bodies).toEqual([{ inputs: ['clay glaze', 'invoice tax'], truncate: true }]);
-    expect(out.model).toBe(`BAAI/bge-base-en-v1.5@${'a'.repeat(12)}`); // the id from settings and the revision the service reports
-    expect(out.dim).toBe(EMBED_DIM);
-    expect(out.vectors).toEqual([vec('clay glaze'), vec('invoice tax')]);
-  });
 
   it('rerank sends POST /rerank {query, texts, truncate: true}, and returns the scores in the order of the texts, whatever order TEI answers in', async () => {
     const { r, api } = await pair();

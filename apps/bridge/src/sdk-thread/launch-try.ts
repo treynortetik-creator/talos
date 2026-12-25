@@ -1,5 +1,5 @@
 // One try at a session's child, taken out of runner.ts (which stays within its size): the plan, the last check, the query, the pump and the
-// wait for the child's init. The runner's start calls it up to three times for one start (mcp-stall.ts: the same plan again, then talos-app
+// wait for the child's init. The runner's start calls it up to twice for one start (mcp-stall.ts: the plan, then talos-app
 // alone); the holds, the cap, the crash check and the session's own entry are settled once, before the first try.
 import type { WorkerThread } from '@talos-app/protocol'
 import { launchOffOf } from '../mcp-off-list.ts'
@@ -8,20 +8,20 @@ import { accountSentence, initProblem } from './checks.ts'
 import { withCronWatch } from './cron-hook.ts'
 import type { GroupBounds } from './group.ts'
 import { sdkInput } from './input.ts'
-import { sayLaunchNotices } from './launch-notices.ts'
-import { type StallMode, stallStep, userMcpServers } from './mcp-stall.ts'
+import { mcpKey, mcpMissingNote, type StallMode, skipStands, stallStep, userMcpServers } from './mcp-stall.ts'
 import { SdkOptionsRefused } from './options.ts'
 import type { SdkQuery, SdkThreadPort } from './port.ts'
-import type { Rec } from './rec.ts'
+import { forgetChild, type Rec } from './rec.ts'
 import { applySavedResumeBoundary } from './resume-at.ts'
 import { bounded, type NotifyResult, TimedOut } from './runner-util.ts'
-import { spawnChild } from './session-child.ts'
+import { reapChild, sayStartFailed, spawnChild } from './session-child.ts'
 import { checkedSessionOptions } from './session-launch.ts'
 import type { StartFailCause } from './start-retry.ts'
 import { noSteer } from './steer.ts'
+import { tellLaunch, tellSkipped } from './warm.ts'
 
 /** What one try came to: a finished start, an init that did not answer while the chain may go on, or a session that is up (its generation). */
-export type Launch = { result: NotifyResult } | { stalled: string[] } | { up: number; mode: StallMode }
+export type Launch = { result: NotifyResult } | { stalled: string[]; key: string } | { up: number; mode: StallMode }
 
 /** What a try needs of the runner (its private steps, handed over as plain functions). */
 export type TryHost = {
@@ -30,10 +30,56 @@ export type TryHost = {
   /** Is this runner still the one that may go on with this start (not shutting down, not draining, still an sdk thread, still this record)? */
   mine(rec: Rec): boolean
   detached(): boolean
+  draining(): boolean
+  /** Is the start of generation `gen` no longer this runner's to go on with? The result to give then, else null. */
+  stale(rec: Rec, gen: number): NotifyResult | null
   fail(rec: Rec, code: string, detail: string, cause?: StartFailCause): void
   failStart(rec: Rec, detail: string, cause?: StartFailCause): Promise<void>
   say(thread: string, text: string): void
   pump(rec: Rec, q: SdkQuery, gen: number): void
+}
+
+/**
+ * The try, and when a resume's init waited on an MCP server that never connected, one more with talos-app alone (mcp-stall.ts).
+ * `dropped`: the servers this start found hanging.
+ */
+export async function launchPastStall(h: TryHost, rec: Rec, thread: WorkerThread, s: Parameters<typeof launchTry>[3]) {
+  const first = await launchTry(h, rec, thread, s, 'a')
+  if (!('stalled' in first)) return { out: first, dropped: [] as string[] }
+  const skip = () => ({ at: h.p.clock.now(), key: first.key, names: first.stalled })
+  // a warm start waits once and says nothing: what hung it is left out of the message's start, and told there
+  if (rec.warm) {
+    rec.mcpSkip = { ...skip(), untold: true }
+    return { out: first, dropped: [] as string[] }
+  }
+  const ended = await endTry(h, rec)
+  if (ended) return { out: { result: ended }, dropped: [] as string[] }
+  rec.mcpSkip = skip()
+  const out = await launchTry(h, rec, thread, s, 'c')
+  if (!('up' in out)) rec.mcpSkip = null // it was not those servers: nothing is left out next time
+  return { out, dropped: first.stalled }
+}
+
+/**
+ * Between two tries: the child that never answered is let go as OUR end (the generation moves first, so its exit is no crash and no crash
+ * loop), its group is ended and proved gone, and the thread stays `starting`. A result when the start is no longer ours to go on with.
+ */
+async function endTry(h: TryHost, rec: Rec): Promise<NotifyResult | null> {
+  sayStartFailed(h.p, rec, 'the session did not finish starting in time')
+  const gen = rec.gen
+  const gone = await reapChild(rec, h.p, h.bounds)
+  const lost =
+    (h.draining() && rec.gen === gen ? null : h.stale(rec, gen)) ?? (rec.state === 'starting' ? null : 'delivered')
+  if (lost) return lost
+  if (!gone) {
+    // as the hung start was before the chain: a start that did not come up, retried (each try ends the old group first)
+    h.fail(rec, 'start_failed', 'the session ended, but some of its processes did not', 'init_timeout')
+    return 'failed'
+  }
+  forgetChild(rec)
+  if (!h.draining()) return null
+  h.fail(rec, 'start_failed', 'the session did not finish starting in time', 'init_timeout') // a planned stop: no new child
+  return 'failed'
 }
 
 /** `mode` `c` plans with talos-app alone. `stalled` names the user servers of the file, for the first try only. */
@@ -45,15 +91,30 @@ export async function launchTry(
   mode: StallMode,
 ): Promise<Launch> {
   const p = h.p
-  const plan = p.plan({
-    thread,
-    sessionId: s.sessionId,
-    resume: s.resume,
-    nonce: p.nonce(rec.id),
-    baseEnv: s.env,
-    sdk: true,
-    ...(mode === 'c' ? { mcpOnlyTalos: true as const } : {}),
-  })
+  const planFor = (onlyTalos: boolean) =>
+    p.plan({
+      thread,
+      sessionId: s.sessionId,
+      resume: s.resume,
+      nonce: p.nonce(rec.id),
+      baseEnv: s.env,
+      sdk: true,
+      ...(onlyTalos ? { mcpOnlyTalos: true as const } : {}),
+    })
+  let plan = planFor(mode === 'c')
+  // servers that hung a start of this thread less than an hour ago are left out at once, while their settings are the same
+  let without = mode === 'c' ? rec.mcpSkip : null
+  if (mode === 'a' && s.resume && rec.mcpSkip && !('refused' in plan)) {
+    const file = plan.launch.argv.find((a) => a.startsWith('--mcp-config='))?.slice('--mcp-config='.length)
+    if (skipStands(rec.mcpSkip, mcpKey(file, p.options?.readFile), p.clock.now())) {
+      without = rec.mcpSkip
+      const lock = plan.lockNote // given once per run
+      plan = planFor(true)
+      if (lock && !('refused' in plan)) plan = { ...plan, lockNote: plan.lockNote ?? lock }
+      p.audit('sdk_mcp_skipped', { thread: rec.id })
+      tellSkipped(rec, p)
+    } else rec.mcpSkip = null
+  }
   if ('refused' in plan) {
     const { code, detail, hookAbsent } = plan.refused
     h.fail(rec, code, detail, hookAbsent ? 'hook_missing' : undefined)
@@ -61,12 +122,18 @@ export async function launchTry(
   }
   // the planner gives some lock lines once per run, so the line is said now: this try may still end before a session is up
   const { lockNote, ...told } = plan
-  if (lockNote) sayLaunchNotices(p, rec.id, { lockNote })
+  if (lockNote) tellLaunch(rec, p, { lockNote })
   let options: ReturnType<typeof checkedSessionOptions>
   const input = sdkInput()
   const gen = ++rec.gen
   try {
     options = checkedSessionOptions(plan, thread, rec, p)
+    const prompt = options.systemPrompt
+    if (without && prompt && typeof prompt === 'object' && 'preset' in prompt) {
+      const append = [prompt.append, mcpMissingNote(without.names)].filter(Boolean).join('\n\n')
+      // never recorded: a resumed session would otherwise keep the prompt it was first given
+      options = { ...options, systemPrompt: { ...prompt, append, snapshot: false } }
+    }
     // the child is spawned detached by this hook, and its pid is stored before it can say hello (spawn.ts)
     delete rec.reportedMode
     rec.mode = options.permissionMode
@@ -107,7 +174,7 @@ export async function launchTry(
   rec.q = q
   launchOffOf(q, p.homePaths.home) // what this session starts denied, pinned now (mcp-off-list.ts)
   h.pump(rec, q, gen)
-  sayLaunchNotices(p, rec.id, told) // what this session started without: every plan carries these, so only a session that runs says them
+  tellLaunch(rec, p, told) // what this session started without: every plan carries these, so only a session that runs says them
   // the account is read BEFORE the first pointer (or a replayed turn): only the owner's own paid login goes on
   try {
     const init = (await bounded(p.clock, q.initializationResult(), h.bounds.initMs)) as
@@ -138,7 +205,7 @@ export async function launchTry(
       rec.gen === gen &&
       rec.state === 'starting'
     )
-      return { stalled: names }
+      return { stalled: names, key: mcpKey(options.extraArgs?.['mcp-config'], p.options?.readFile) }
     if (rec.gen === gen && (rec.state === 'starting' || rec.state === 'running'))
       await h.failStart(
         rec,

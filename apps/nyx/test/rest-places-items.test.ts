@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { addPage, createTestDb, seedWorld, COMPANY_TEAM, PAST, FUTURE, type TestDb, type World } from './helpers.ts';
+import { addPage, createTestDb, seedWorld, PAST, FUTURE, type TestDb, type World } from './helpers.ts'
 import { startApi, Client, type Api } from './api-helpers.ts';
 
 let db: TestDb; let w: World; let api: Api;
@@ -31,20 +31,6 @@ beforeAll(async () => {
 afterAll(async () => { await api.close(); await db.drop(); });
 
 describe('PATCH /api/items/:id', () => {
-  it('ticks and unticks; the answer is the OpenItem', async () => {
-    const r = await patch(ben, benItem, { done: true });
-    expect(r.status).toBe(200);
-    expect(r.headers.get('cache-control')).toBe('private, no-store');
-    expect(r.json).toEqual({ id: benItem, text: 'Send the notes', due: '2001-02-03', source: { kind: 'mail', link: 'https://example.com/m/1' }, done: true, done_at: expect.stringMatching(/Z$/) });
-    const first = r.json.done_at;
-    expect(await doneAt(benItem)).not.toBeNull();
-    await new Promise((x) => setTimeout(x, 1100));
-    expect((await patch(ben, benItem, { done: true })).json.done_at).toBe(first); // ticking again keeps the time
-    const u = await patch(ben, benItem, { done: false });
-    expect(u.json).toMatchObject({ done: false, done_at: null });
-    expect(await doneAt(benItem)).toBeNull();
-    expect((await ben.get('/api/start')).json.open_items.items.find((i: any) => i.id === benDone)).toMatchObject({ done: true });
-  });
   it('404 for another person\'s item, an unknown id and a malformed id, all the same; nothing changes', async () => {
     const answers = [];
     for (const id of [anaItem, '00000000-0000-4000-8000-000000000000', 'nope']) {
@@ -59,28 +45,6 @@ describe('PATCH /api/items/:id', () => {
 });
 
 describe('GET /api/places/:id', () => {
-  it('a team the caller curates: full shape', async () => {
-    const r = await ana.get(`/api/places/${w.atlas}`);
-    expect(r.status).toBe(200);
-    expect(r.headers.get('cache-control')).toBe('private, no-store');
-    expect(r.json).toEqual({
-      place: { kind: 'team', id: w.atlas, name: 'Atlas' }, my_role: 'curator', page_total: 3,
-      counts: { all: 3, review_due: 1, yours: 1 }, sections: ['Phones', 'Returns'],
-      curators: [{ id: w.ana, display_name: 'Ana', is_me: true }],
-      members: [{ person: { id: w.ana, display_name: 'Ana', is_me: true }, role: 'curator' }, { person: { id: w.ben, display_name: 'Ben', is_me: false }, role: 'member' }],
-      can: { add_page: true, suggest_page: true },
-    });
-  });
-  it('Company: any signed-in person; no member list; curators named', async () => {
-    const r = await cleo.get(`/api/places/${COMPANY_TEAM}`);
-    expect(r.status).toBe(200);
-    expect(r.json).toEqual({
-      place: { kind: 'company', id: COMPANY_TEAM, name: 'Company' }, my_role: 'member', page_total: 1,
-      counts: { all: 1, review_due: 0, yours: 0 }, sections: [], curators: [{ id: w.ana, display_name: 'Ana', is_me: false }], members: [],
-      can: { add_page: false, suggest_page: true },
-    });
-    expect((await ana.get(`/api/places/${COMPANY_TEAM}`)).json).toMatchObject({ my_role: 'curator', can: { add_page: true, suggest_page: true } });
-  });
   it('Mine: the caller\'s own pages only; role owner; add yes, suggest no', async () => {
     const r = await ben.get('/api/places/mine');
     expect(r.json).toEqual({

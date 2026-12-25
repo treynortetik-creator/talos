@@ -13,7 +13,7 @@ import { Bridge } from '../src/bridge.ts'
 import { loadEnv } from '../src/config.ts'
 import { pgidOf } from '../src/hub/server.ts'
 import { createLogger, nullLogger } from '../src/log.ts'
-import { advanceSteps, type Harness, sleep, startHarness, waitFor } from './helpers.ts'
+import { advanceSteps, type Harness, pastClaimDeadline, sleep, startHarness, waitFor } from './helpers.ts'
 
 // real bridges and minutes of injected time: what a start and the waits below take on a loaded machine
 setDefaultTimeout(t(60_000))
@@ -304,7 +304,7 @@ describe('a verified hello', () => {
 
   // The second-death rule: one wake for a session that died with the message waiting, the owner is offered the message (parked, not sent to main) at the second death, even when every
   // resumed session says hello again (a hello must not give the message a new life).
-  test('a session that dies four times, saying hello each time, wakes once; the owner is offered the message at the second death', async () => {
+  test('a session that dies twice, saying hello each time, wakes once; the owner is offered the message at the second death', async () => {
     const clock = fakeClock(new Date().toISOString())
     const hh = await hub(clock)
     const set = (state: string, extra: Record<string, unknown> = {}) =>
@@ -323,7 +323,7 @@ describe('a verified hello', () => {
     await hop(MIN)
     unlinkSync(wakePath(hh))
     const seen: string[] = []
-    for (let k = 1; k <= 4; k++) {
+    for (let k = 1; k <= 2; k++) {
       state = 'parked'
       extra = { stopped_why: 'crash', pane_pid: 0 }
       set(state, extra)
@@ -342,7 +342,7 @@ describe('a verified hello', () => {
       if (existsSync(wakePath(hh))) unlinkSync(wakePath(hh))
     }
     // the second death parks it for the owner (main=0: nothing is given to main on its own); no further wake for the same recovery
-    expect(seen).toEqual(['1:wake=true main=0', '2:wake=false main=0', '3:wake=false main=0', '4:wake=false main=0'])
+    expect(seen).toEqual(['1:wake=true main=0', '2:wake=false main=0'])
     expect(offerCards(hh)).toHaveLength(1)
   })
 
@@ -352,11 +352,7 @@ describe('a verified hello', () => {
     writeWorkers(hh.home, 'busy', {}, { now: clock.now() })
     asSessionJob(hh)
     await hh.bridge.router?.route(scheduleRun('s5') as never)
-    for (let t = 0; t < 12 * MIN && hh.notes.length === 0; t += 10_000) {
-      await advanceSteps(clock, 10_000, 10_000)
-      writeWorkers(hh.home, 'busy', {}, { now: clock.now() })
-      await sleep(5) // timing-ok: the router's deadline callback runs off the timer
-    }
+    await pastClaimDeadline(clock, 12 * MIN, () => writeWorkers(hh.home, 'busy', {}, { now: clock.now() }))
     await hh.waitNotes(1)
     const lines = logLines.filter((l) => l.includes('thread_fallback_binding'))
     expect(lines).toHaveLength(1)

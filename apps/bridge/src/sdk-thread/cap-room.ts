@@ -54,6 +54,8 @@ export function roomFor(
   const all = [...recs]
   const held = slotsHeld(all) + elsewhere
   if (max === null || held < max) return 'free'
+  const warmed = all.find((r) => r.warm && r.state !== 'stopping') // nothing was ever sent into it: it goes first
+  if (warmed) return warmed
   const quiet = all.filter((r) => r.state === 'idle')
   const free = quiet.filter((r) => !works(r, now))
   if (held - free.length >= max) return free.length < quiet.length ? 'over' : 'hold'

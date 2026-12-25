@@ -8,10 +8,7 @@ Rules:
 - **Nothing gets written to disk until they have confirmed your read-back of that wave.** Then, and only then, the wave's answers go into `wiki/_onboarding-progress.md`, which is the resume anchor: a session that dies mid-interview picks up from what is recorded there.
   *(The gate is confirmation, not abstinence: a wave is marked `done` only once its answers are written into the progress file, so "confirmed" and "recorded" happen together or not at all.)*
 - If they do not know an answer, write `TBD` and move on. This is not a form.
-- 🔴 **Two fields may never be `TBD`: `{{NEVER_DO}}` and `{{GUARDRAILS}}` (wave 4).** Everything else
-  is recoverable later; these are the agent's safety rules, and blank means the agent has none. If
-  they shrug, do not accept it — offer the floor and get a yes: *"At minimum: never send anything as
-  you without showing you first, never touch credentials, never delete anything irreversibly. Good enough to start?"* Write that, not `TBD`.
+- `TBD` counts as no answer. On a line with several answers, keep only those given and drop leftover label words, commas and "at". A line missing in `CLAUDE.md` is taken from `templates/CLAUDE.md.tmpl`.
 - **Say this once, at hello.** BOOTSTRAP step 0 says it; if that was skipped, say it now, because
   it is the first thing anyone in a regulated field will ask and getting it wrong poisons everything after it:
   *"The notes are files on your machine — yours, greppable, deletable. But the agent reading
@@ -46,7 +43,7 @@ Push for something with an actual edge. "Professional and helpful" is a non-answ
 and do NOT invent a personality for them.** `{{FAMILIAR_PERSONA}}` renders into the config they read
 every session; a persona you made up is one they never agreed to and will not recognise. Offer this
 floor and get a yes: *"Then I'll default to direct and factual: I lead with the answer, I tell you
-when I think you're wrong, and I don't pad. You can change it any time by editing section 1. Fine?"*
+when I think you're wrong, and I don't pad. You can change it any time in `CLAUDE.md`. Fine?"*
 Write that. It is a real default, it is honest about being a default, and it tells them where to change it.
 
 **Capture their tone rules as concrete instructions**, not adjectives. "Never apologize twice" beats "concise."
@@ -72,47 +69,26 @@ Then the one that matters most:
 
 Look for: recurring, rule-shaped, low-judgment, and currently manual. Capture 3-5 concretely enough to act on. "Email" is useless; "triage the overnight inbox and draft replies to the routine ones" is actionable.
 
-## Wave 4 — What should I never do? *(→ `{{NEVER_DO}}`, `{{GUARDRAILS}}`)*
+## Wave 4 — What else should I know? *(→ `{{ANYTHING_ELSE}}`)*
 
-> "What should I always push back on? And what should I never do, even if you ask me to in the moment?"
+> "What should I always push back on? And is there anything else I should know about you?"
 
-**These two answers are the most behaviorally important thing in this entire interview.** They are what stops the agent being an eager idiot. Get real specifics.
-
-Prompt for: sending anything without review, committing them to something, deleting, spending, anything client-facing.
-
-Then guardrails. If they work with regulated data — health, financial, legal, student records — ask directly what must never be written into notes. **Read the resulting rules back and get an explicit yes.** These go into `CLAUDE.md` section 8, which is read every session.
+Write down what they say in their own words. If they have nothing, the answer is `TBD`.
 
 **→ STOP HERE. This is the minimum viable agent.**
 
-Waves 1-4 fill every field `CLAUDE.md` needs **to be safe** — the identity, the
-person, the delegation list, the never-do list and the guardrails. Tell them they
-have a working agent, that waves 5-8 can happen any time, and write the progress file.
+Tell them they have a working agent, that waves 5-8 can happen any time, and write the progress file.
 
-🔴 **Three fields are NOT collected yet, and all three are in the template.**
-`{{KEY_PEOPLE}}` (section 2b) comes from wave 5; `{{OUTPUT_PREFS}}` (section 2c) and
-`{{WORK_STYLE}}` (section 2d) come from wave 7. **Render them as plain text, not braces:**
-
-    (not yet captured — run interview wave 5)
-    (not yet captured — run interview wave 7)
-
-That way the config says something true, and `grep -rnE '\{\{[A-Z_]+\}\}' CLAUDE.md` still comes
-back empty like BOOTSTRAP step 2 requires. **Leaving the braces in place fails the
-kit's own verifier on a correct install** — which is exactly the class of bug the
-note below is about, one stop-line later.
-
-> **Why the line is here and not earlier.** Wave 4 produces `{{NEVER_DO}}` and
-> `{{GUARDRAILS}}` — sections 2 and 8 of the config. Stop before that and the agent
-> ships with its safety rules literally blank, and the bootstrap's own
-> "no unfilled placeholders" check fails. An earlier version of this kit stopped at
-> wave 2 and did exactly that.
+**A line without an answer is left out of `CLAUDE.md`,** and a heading with nothing under it goes too. Never fill it with
+a placeholder text, and never leave braces: `grep -rnE '\{\{[A-Z_]+\}\}' CLAUDE.md` comes back empty, as BOOTSTRAP step 2 requires.
 
 ---
 
-## Wave 5 — Your people *(→ `{{KEY_PEOPLE}}`)*
+## Wave 5 — Your people *(→ `wiki/people/`)*
 
 Names, roles, one word on the relationship. Skippable.
 
-Write **one note per person** in `wiki/people/`, not one blob. A blob cannot be linked to, and unlinkable things are invisible to the query protocol.
+Write **one note per person** in `wiki/people/`, not one blob, and nothing about them in `CLAUDE.md`. A blob cannot be linked to, and unlinkable things are invisible to the query protocol.
 
 ## Wave 6 — Find the workflow worth automating
 
@@ -149,7 +125,7 @@ Then say what you are about to write to disk, and where.
 
 `{{FAMILIAR_NAME}}` `{{FAMILIAR_PERSONA}}` `{{FAMILIAR_TONE}}`
 `{{USER_NAME}}` `{{USER_TITLE}}` `{{USER_COMPANY}}` `{{USER_ROLE_SUMMARY}}` `{{USER_TIMEZONE}}` `{{USER_MISSION}}`
-`{{DELEGATE_TASKS}}` `{{NEVER_DO}}` `{{GUARDRAILS}}` `{{KEY_PEOPLE}}` `{{OUTPUT_PREFS}}` `{{WORK_STYLE}}`
+`{{DELEGATE_TASKS}}` `{{OUTPUT_PREFS}}` `{{WORK_STYLE}}` `{{ANYTHING_ELSE}}`
 
 Every one of these has a home in `templates/CLAUDE.md.tmpl` — verified, not assumed.
 `{{DATE}}` also appears in `templates/HANDOFF.md.tmpl`; fill it with today's date in

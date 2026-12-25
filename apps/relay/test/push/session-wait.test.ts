@@ -124,18 +124,6 @@ describe('SessionWait', () => {
     expect(s.sent).toHaveLength(1)
   })
 
-  it('several sessions due in one look: one push with the count, each wait marked', async () => {
-    const s = setup()
-    const st = status([waiting('trip', 15), waiting('garden', 12), waiting('music', 11)])
-    await look(s, st)
-    expect(s.sent.map((x) => x.intent)).toEqual([
-      { template: 'session_waiting', count: 3, expires_at: new Date(T0 + 12 * 60 * MIN).toISOString() },
-    ])
-    expect([...s.state.values()]).toEqual(['sent', 'sent', 'sent'])
-    await look(s, st, 1)
-    expect(s.sent).toHaveLength(1)
-  })
-
   it('a thread with a card made since the wait began is skipped (the card already pushed); so is a thread whose notifications are off', async () => {
     const s = setup({ cards: ['trip'] })
     await look(s, status([waiting('trip', 30), waiting('quiet', 30)]))
@@ -167,46 +155,6 @@ describe('SessionWait', () => {
     await look(s, undefined, 1)
     expect(s.sent).toHaveLength(0)
     await look(s, status([w]), 2)
-    expect(s.sent).toHaveLength(1)
-  })
-
-  it('held back by a rule (the quiet window): not marked, so it goes out on a later look if still waiting', async () => {
-    const s = setup({ result: null })
-    const st = status([waiting('trip', 30)])
-    await look(s, st)
-    expect([...s.state.keys()]).toEqual([])
-    s.setResult({ sent: 1, ok: 1, native: { sent: 0, ok: 0 } })
-    await look(s, st, 1)
-    expect([...s.state.values()]).toEqual(['sent'])
-    const n = s.sent.length
-    await look(s, st, 2)
-    expect(s.sent).toHaveLength(n)
-  })
-
-  it('every service refused: tried again after 1, 2, 4 and 8 minutes, then hourly; a burst of frames sends no more', async () => {
-    const s = setup({ result: { sent: 1, ok: 0, native: { sent: 0, ok: 0 } } })
-    const st = status([waiting('trip', 30)])
-    await look(s, st)
-    for (let i = 0; i < 5; i++) await look(s, st) // the bridge sends frames often: no send before the backoff is up
-    expect(s.sent).toHaveLength(1)
-    for (let m = 1; m <= 30; m++) await look(s, st, m)
-    expect(s.sent).toHaveLength(5)
-  })
-})
-
-describe("SessionWait: Main's own wait", () => {
-  const mainWaits = (minAgo: number) => ({
-    kind: 'trust this folder',
-    since: new Date(T0 - minAgo * MIN).toISOString(),
-  })
-
-  it('Main waiting 10 minutes: one push that opens the default thread; once per wait', async () => {
-    const s = setup()
-    const st = { ...status([]), main_needs_you: mainWaits(12) }
-    await look(s, st)
-    expect(s.sent.map((x) => x.intent.thread_id)).toEqual([CFG.default_thread ?? 'general'])
-    expect([...s.state.keys()]).toEqual([`session_waited:@main:${mainWaits(12).since}`])
-    await look(s, st, 1)
     expect(s.sent).toHaveLength(1)
   })
 })

@@ -198,7 +198,7 @@ final class Rig: @unchecked Sendable {
     c.env = [
       "FAKE_SCENARIO": scenario, "FAKE_AGENTS_DIR": agentsDir, "FAKE_STATE_DIR": stateDir, "FAKE_LOG": log,
       "FAKE_BRIDGE_PID_FILE": bridgePidPath, "FAKE_HOLDER_LOG": holderLog, "FAKE_POST_LOG": postLog,
-      "FAKE_MAX_LIFETIME": "120", "TALOS_APP_HOME": talosHome, "FAKE_TRANSCRIPTS": "1",
+      "FAKE_MAX_LIFETIME": fakeMaxLifetime, "TALOS_APP_HOME": talosHome, "FAKE_TRANSCRIPTS": "1",
     ].merging(extra) { _, b in b }
     c.talosAppCommand = [Rig.fixtures + "/talos-app"]
     if let session { c.session = session }
@@ -368,7 +368,7 @@ final class Rig: @unchecked Sendable {
     let p = Process()
     p.executableURL = URL(fileURLWithPath: argv[0])
     p.arguments = Array(argv.dropFirst())
-    p.environment = loginEnv.merging(["FAKE_MAX_LIFETIME": "120"]) { _, b in b }
+    p.environment = loginEnv.merging(["FAKE_MAX_LIFETIME": fakeMaxLifetime]) { _, b in b }
     if let cwd { p.currentDirectoryURL = URL(fileURLWithPath: cwd) }
     p.standardInput = FileHandle.nullDevice
     p.standardOutput = FileHandle.nullDevice

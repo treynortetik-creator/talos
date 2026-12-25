@@ -7,7 +7,7 @@ import TalosTestSupport
 
 /// #1872: a Mac whose setup never finished (Main has never come up) could never update: every gate asked for a healthy Main. The three gates
 /// before the swap skip the Main questions there, the pending record says so, and the new app proves itself by being up on the version.
-@Suite("Update: a Mac whose setup never finished can update", .serialized)
+@Suite("Update: a Mac whose setup never finished can update")
 struct AutoUpdaterSetupTests {
   typealias Rig = AutoUpdaterTests.Rig
 
@@ -35,27 +35,6 @@ struct AutoUpdaterSetupTests {
   }
 
   // MARK: the three gates
-
-  @Test func theFinalAndPrepareGatesSkipMainWhenSetupNeverFinishedAndTheRecordSaysSo() throws {
-    let r = try Rig()
-    let asked = AutoUpdaterTests.Box(0)
-    _ = try Self.unfinishedSwap(r, asked: asked)
-    #expect(r.spawns.get().count == 1, "it swapped with Main down: \(r.audit())")
-    #expect(asked.get() == 0, "no Main question was asked")
-    #expect(try Self.pending(r).setup_unfinished == true)
-    #expect(!FileManager.default.fileExists(atPath: Self.marker(r)), "setup has not finished, so nothing is recorded")
-  }
-
-  @Test func aFinishedSetupWithMainDownIsStillPostponedAndWritesNoFlag() throws {
-    let r = try Rig()
-    try r.publish()
-    r.healthyNow.set(false)
-    let u = r.updater(realSwap: true)
-    r.driveToSwap(u)
-    #expect(r.spawns.get().isEmpty)
-    #expect(r.audit().contains("postponed retry_s=1800 version=1.5.0 why=this app is not healthy itself"), "\(r.audit())")
-    #expect(FileManager.default.fileExists(atPath: Self.marker(r)), "setup was finished, and that is now on record")
-  }
 
   @Test func theOtherGatesStayForAnUnfinishedSetup() throws {
     let r = try Rig()
@@ -92,9 +71,14 @@ struct AutoUpdaterSetupTests {
 
   // MARK: after the swap
 
-  @Test func theNewAppWithNoMainIsHealthyOnceItIsUpOnTheVersion() throws {
+  @Test func theGatesSkipMainWhenSetupNeverFinishedAndTheNewAppIsHealthyOnceItIsUpOnTheVersion() throws {
     let r = try Rig()
-    _ = try Self.unfinishedSwap(r)
+    let asked = AutoUpdaterTests.Box(0)
+    _ = try Self.unfinishedSwap(r, asked: asked)
+    #expect(r.spawns.get().count == 1, "it swapped with Main down: \(r.audit())")
+    #expect(asked.get() == 0, "no Main question was asked")
+    #expect(try Self.pending(r).setup_unfinished == true)
+    #expect(!FileManager.default.fileExists(atPath: Self.marker(r)), "setup has not finished, so nothing is recorded")
     let next = r.runNewApp(healthy: false, hooks: { $0.setupDone = { false } })
     #expect(r.audit().contains("auto_update healthy version=1.5.0"), "\(r.audit())")
     #expect(r.head() == r.b && !r.log().contains("--rollback"))
@@ -134,29 +118,20 @@ struct AutoUpdaterSetupTests {
 
   static func pendingGone(_ r: Rig) -> Bool { !FileManager.default.fileExists(atPath: r.home + "/auto-update/pending.json") }
 
-  @Test func aNeverStartedNewAppReportsHealthAtLaunchWhenSetupWasUnfinished() throws {
-    let r = try Rig()
-    let app = try Self.newAppNeverTicking(r, flagged: true)
-    defer { app.stop() }  // a re-look must not outlive the rig (its env is unowned)
-    #expect(try Self.pending(r).setup_unfinished == true)
-    app.launchLook()
-    #expect(waitUntil(timeout: 20, poll: 0.1) { r.audit().contains("auto_update healthy version=1.5.0") }, "\(r.audit())")
-    #expect(FileManager.default.fileExists(atPath: r.home + "/auto-update/healthy-1.5.0.json"))
-    _ = waitUntil(timeout: 30, poll: 0.2) { !r.swapRunning }
-    #expect(r.head() == r.b && !r.log().contains("--rollback"), "the update stayed: \(r.head()) \(r.b) \(r.log()) \(r.audit())")
-  }
-
   /// R1-1: the swap helper is still alive at launch (it polls for the health file), so the first look only says "restarting". With no tick on
   /// this Mac, the launch look looks again until the swap has ended: then the line is posted and the records go.
   @Test func theLaunchLookLooksAgainUntilTheSwapHasEndedAndSettlesTheUpdate() throws {
     let r = try Rig()
     let app = try Self.newAppNeverTicking(r, flagged: true)
-    defer { app.stop() }
+    defer { app.stop() }  // a re-look must not outlive the rig (its env is unowned)
+    #expect(try Self.pending(r).setup_unfinished == true)
     app.launchLook()  // no tick is ever called on app
     #expect(waitUntil(timeout: 40, poll: 0.1) { app.status == .done(version: "1.5.0") }, "\(app.status) \(r.audit())")
     #expect(waitUntil(timeout: 10, poll: 0.1) { Self.pendingGone(r) }, "the pending record went: \(r.audit())")
     #expect(r.audit().contains("auto_update updated from=1.4.0 version=1.5.0"), "\(r.audit())")
     #expect(r.posts.get().contains { $0.contains("1.5.0") }, "the updated line was posted: \(r.posts.get())")
+    #expect(r.audit().contains("auto_update healthy version=1.5.0"), "reported at launch, with no tick: \(r.audit())")
+    #expect(r.head() == r.b && !r.log().contains("--rollback"), "the update stayed: \(r.head()) \(r.b) \(r.log()) \(r.audit())")
   }
 
   @Test func aNeverStartedNewAppWithAnUnflaggedRecordWaitsForMainsProof() throws {

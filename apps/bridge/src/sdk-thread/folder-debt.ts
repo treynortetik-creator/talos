@@ -32,7 +32,9 @@ export function debtPaid(rec: Rec, p: Pick<SdkThreadPort, 'messageWaits'>, save:
 /**
  * A restored thread that owes a start (a message, and no park that cancelled the start: held-start.ts) and has no session up: also one
  * whose folder was missing, unless this runner has tried that start already (a failed try moves `gen`), so a folder still missing is
- * tried once.
+ * tried once. Or a parked one that was not told yet which work a restart ended (lost-work.ts).
  */
 export const owedStart = (rec: Rec): boolean =>
-  owesStart(rec) && (rec.state === 'off' || rec.state === 'parked' || (rec.gen === 0 && goneFolder(rec.entry) !== null))
+  (rec.lostWork.length > 0 && rec.state === 'parked' && rec.holdTimer === null) ||
+  (owesStart(rec) &&
+    (rec.state === 'off' || rec.state === 'parked' || (rec.gen === 0 && goneFolder(rec.entry) !== null)))

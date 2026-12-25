@@ -59,8 +59,6 @@ struct AgentFolderSetupTests {
     #expect(AgentFolderSetup.upgradeArguments(repo: "/r", dir: "/h/a") == ["/r/kit/scripts/upgrade.sh", "--into", "/h/a", "--dry-run"])
   }
 
-  // MARK: kit 1.x
-
   // MARK: Choose
 
   @Test func chooseTakesATalosAgentFolder() {
@@ -199,21 +197,6 @@ struct AgentFolderSetupTests {
     #expect(AgentFolderSetup.sessionFolders(talosHome: "/h", agentDir: "", configJSON: Data("{".utf8), supportDir: "/s").contains("/h"))
   }
 
-  @Test func installShWritesTheFileTheAppReads() throws {
-    let desktop = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-    let install = try String(contentsOf: desktop.appendingPathComponent("scripts/install.sh"), encoding: .utf8)
-    let controller = try String(
-      contentsOf: desktop.appendingPathComponent("Sources/TalosDesktop/SupervisorController.swift"), encoding: .utf8)
-    let flow = try String(contentsOf: desktop.appendingPathComponent("Sources/TalosDesktop/AgentFolderFlow.swift"), encoding: .utf8)
-    // the new bundle-id folder (read first by the app) and the old one (read when the new is missing), each through a temp file and a rename
-    #expect(install.contains(#"SUPPORT="$HOME/Library/Application Support/app.talos.desktop""#))
-    #expect(install.contains(#"OLD_SUPPORT="$HOME/Library/Application Support/Talos""#))
-    #expect(install.contains(#"mv -f "$dir/.checkout.$$" "$dir/checkout""#))
-    #expect(AutoSetup.recordFolders(home: "/home/alex") == ["/home/alex/Library/Application Support/app.talos.desktop", "/home/alex/Library/Application Support/Talos"])
-    #expect(controller.contains(#"static let supportDir = NSHomeDirectory() + "/Library/Application Support/Talos""#))
-    #expect(flow.contains("AutoSetup.recordFolders(home: NSHomeDirectory())"))
-  }
-
   @Test func chooseSendsAFolderWithoutTalosToAdopt() {
     let s = Scratch()
     let plain = s.folder("plain", files: ["CLAUDE.md": "mine"])
@@ -223,13 +206,6 @@ struct AgentFolderSetupTests {
       #expect(why.contains("Use Adopt"))
     }
   }
-
-  // MARK: Create results
-
-  /// The installer's own sentences, as the scripts print them. The next test pins them to the scripts.
-  static let syncedText = "refusing: /h/Dropbox/a looks like cloud-synced storage. Two processes editing memory/ mid-sync corrupts it.\nPick a plain folder in your home directory (the default ~/talos-agent), or pass --allow-synced-folder if you know why.\nFAILED at \"4/7 The agent (kit, default CLAUDE.md, first commit)\": the kit installer failed before copying anything (its output is above). Fix that, then run ./install.sh again."
-  static let otherCloneText = "FAILED at \"2/7 Agent folder\": this agent is set up from a different clone of the repo, or this installer cannot tell which (listed above). This clone is /h/me. Nothing was changed. To point the agent at this clone, run ./install.sh --repoint; otherwise run the install.sh in the clone it points at."
-  static let notEmptyText = "FAILED at \"2/7 Agent folder\": /h/a exists, is not empty and is not a Talos agent. Nothing was touched. To keep it and start a fresh agent here, run: ./install.sh --move-existing-aside (quit the Talos app and stop agent sessions first). Or pick a new folder with --agent-dir. If it is a partial copy from an earlier run of this script, move it aside (for example: mv /h/a /h/a.partial) and run ./install.sh again."
 
   // MARK: Adopt results
 

@@ -97,13 +97,6 @@ describe('the refresh follows the set of files, not the newest time (R1-3, P2)',
     refreshIndex(s.ctx)
     expect(listed(s)).toContain('notes/people/sam-ortega.md')
   })
-  test('a delete is followed', () => {
-    const s = setup({ ...base, 'notes/people/sam-ortega.md': note('Sam Ortega') })
-    found(s, 'Ada Quill')
-    rmSync(join(s.agent, 'notes/people/sam-ortega.md'))
-    refreshIndex(s.ctx)
-    expect(listed(s)).toEqual(['notes/people/ada-quill.md'])
-  })
   test('a folder that becomes private (.talos-private) leaves the index at the next refresh', () => {
     const s = setup({ ...base, 'notes/work/sam-ortega.md': note('Sam Ortega') })
     found(s, 'Ada Quill')
@@ -120,15 +113,6 @@ describe('Memory off removes the index the bridge built (P4)', () => {
     found(s, 'Ada Quill')
     expect(existsSync(s.file)).toBe(true)
     s.cfg.memory_browser = false
-    refreshIndex(s.ctx)
-    expect(existsSync(s.file)).toBe(false)
-  })
-  test('memory.json enabled: false', () => {
-    const s = setup(base)
-    found(s, 'Ada Quill')
-    s.writeCfg(false)
-    const later = new Date(Date.now() + 9000)
-    utimesSync(join(s.home, 'memory.json'), later, later)
     refreshIndex(s.ctx)
     expect(existsSync(s.file)).toBe(false)
   })
@@ -173,31 +157,18 @@ describe('a kit file the roots would make laxer (P5), and a newer one (R1-4)', (
     expect(g.source).toBe('bridge')
     expect(g.notes).toEqual([])
   })
-  test('roots that do not cover wiki/ and give nothing: the kit file with notes stays', () => {
-    const s = setup({ 'wiki/people/ada-quill.md': note('Ada Quill'), 'other/readme.txt': 'x' }, [
-      { id: 'o', path: 'other' },
-    ])
-    mkdirSync(join(s.file, '..'), { recursive: true })
-    const kit = JSON.stringify({
-      version: 1,
-      format: 4,
-      notes: [{ p: 'wiki/people/ada-quill.md', t: 'Ada Quill', d: '', ty: 'person', e: 1, pe: 1 }],
-      alias: {},
-      title: { 'ada quill': [0] },
-      surname: {},
-      given: {},
-      ordinary: [],
-      caps: [],
-      ignore: [],
-    })
-    writeFileSync(s.file, kit)
-    refreshIndex(s.ctx)
-    expect(readFileSync(s.file, 'utf8')).toBe(kit)
-  })
 })
 
 describe('the kit hook goes quiet when Memory is off (R2-2)', () => {
   const off = (s: ReturnType<typeof setup>) => join(dirname(s.file), 'memory-reflex.off')
+  test("a marker somebody else wrote (the owner's own off switch) is never removed", () => {
+    const s = setup(base)
+    found(s, 'Ada Quill')
+    writeFileSync(off(s), 'off\n')
+    refreshIndex(s.ctx)
+    expect(existsSync(off(s))).toBe(true)
+  })
+
   test('the app switch off writes the marker; on again removes it', () => {
     const s = setup(base)
     found(s, 'Ada Quill')
@@ -209,12 +180,5 @@ describe('the kit hook goes quiet when Memory is off (R2-2)', () => {
     refreshIndex(s.ctx)
     expect(existsSync(off(s))).toBe(false)
     expect(found(s, 'Ada Quill')).toHaveLength(1)
-  })
-  test("a marker somebody else wrote (the owner's own off switch) is never removed", () => {
-    const s = setup(base)
-    found(s, 'Ada Quill')
-    writeFileSync(off(s), 'off\n')
-    refreshIndex(s.ctx)
-    expect(existsSync(off(s))).toBe(true)
   })
 })

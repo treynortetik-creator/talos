@@ -22,10 +22,6 @@ struct PaneRunTests {
 
   // MARK: the text that goes to the shell
 
-  @Test func aScriptIsOneBracketedPasteThenExactlyOneReturnAndThereIsNoOtherWay() {
-    #expect(PaneRun.bytes(script: SCRIPT) == Array("\u{1b}[200~echo hello\nls -la\u{1b}[201~\r".utf8))
-  }
-
   @Test func theScriptsOwnFinalLineBreakIsDroppedOnceAndTheReturnIsNeverDoubled() {
     let one = [0x1b] + Array("[200~ls".utf8) + [0x1b] + Array("[201~".utf8) + [0x0d]
     #expect(PaneRun.bytes(script: "ls\n") == one)
@@ -59,11 +55,6 @@ struct PaneRunTests {
     // both ways to end a bracketed paste early
     #expect(PaneRun.scriptProblem("echo a\u{1b}[201~\ntouch pwned\n") != nil)
     #expect(PaneRun.scriptProblem("echo a\u{9b}201~\ntouch pwned\n") != nil)
-  }
-
-  @Test func aPastedEndMarkerCannotEndTheBracketedPasteEarly() {
-    // the one way a paste could carry a second command is an escape sequence in the text; it never gets that far
-    #expect(PaneRun.scriptProblem("echo a\u{1b}[201~\ntouch pwned\n") != nil)
   }
 
   // MARK: the Run's budget and the bridge's patience

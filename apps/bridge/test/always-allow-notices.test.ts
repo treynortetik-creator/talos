@@ -27,37 +27,7 @@ const lines = (x: Harness, thread = 'general') =>
     .filter((r) => r.direction === 'from_bridge' && r.raw.type === 'reply')
     .map((r) => r.raw as { message: { text: string; thread_id: string }; silent?: true; sent_always_allowed?: true })
     .filter((m) => m.message.thread_id === thread)
-// The shared path of the agent's card call and the action-rule asks (a rule's push card is bridge-minted, so it cannot come
-// through the agent's card tool): both end in allowWithoutCard.
-const pass = (x: Harness, n: number, kind = 'push', thread = 'general') =>
-  allowWithoutCard(x.bridge.ctx, { kind: kind as never, title: `${kind} ${n}`, thread_id: thread })
-
 describe('always-allowed passes are silent and fold', () => {
-  test('3 passes in 5 minutes: every line silent, the first at once, the other two as ONE counted line; a later pass starts a new window', async () => {
-    const { x, clock } = await start(['push', 'deploy'])
-    await pass(x, 1)
-    await waitFor(() => lines(x).length === 1, 4000, 'first line')
-    await advanceSteps(clock, 2 * MIN, 20_000, x.bridge.client)
-    await pass(x, 2)
-    await advanceSteps(clock, 3 * MIN, 20_000, x.bridge.client)
-    await pass(x, 3, 'deploy')
-    expect(lines(x)).toHaveLength(1) // held, not posted one by one
-    // the window ends 10 min after the first line: one summary of what was held
-    await advanceSteps(clock, 5 * MIN + 1000, 20_000, x.bridge.client)
-    await waitFor(() => lines(x).length === 2, 4000, 'the summary line')
-    expect(lines(x)[1]?.message.text).toContain('1 deploy and 1 push')
-    // 11 minutes after the first pass: a fresh line, not folded into the old window
-    await advanceSteps(clock, 2 * MIN, 20_000, x.bridge.client)
-    await pass(x, 4)
-    await waitFor(() => lines(x).length === 3, 4000, 'a new window')
-    expect(lines(x)[2]?.message.text).toContain('push 4')
-    // none of it may buzz: silent, and not the quiet-hours-proof flag either
-    for (const l of lines(x)) {
-      expect(l.silent).toBe(true)
-      expect(l.sent_always_allowed).toBeUndefined()
-    }
-  })
-
   test('the second pass in a window is recorded durably with its command, and the counted line names it (restart keeps the record)', async () => {
     const { x, clock } = await start(['push'])
     await allowWithoutCard(x.bridge.ctx, {

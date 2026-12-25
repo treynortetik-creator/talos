@@ -10,7 +10,6 @@ tool broker-sandbox.test.ts
 tool check-relay-image*.test.ts
 tool ci-*.test.ts
 tool companion-art.test.ts
-tool cpu-burn.test.ts
 tool desktop-ci-steps.test.ts
 tool fleet-rollcall.test.ts
 tool gate*.test.ts
@@ -23,11 +22,9 @@ tool live-guard.test.ts
 tool nyx-mirror.test.ts
 tool pre-push*.test.ts
 tool publish-public.test.ts
-tool push-latency.test.ts
 tool red-triage*.test.ts
 tool relay-image-*.test.ts
 tool release-*.test.ts
-tool reliability-select.test.ts
 tool silent-ci.test.ts
 tool test-*.test.ts
 tool testflight.test.ts
@@ -38,7 +35,6 @@ tool verified-trailer.test.ts
 tool verify/*.test.ts
 tool workflow-runners.test.ts
 kit chronos-*.test.ts
-kit hunt-install-first-run.test.ts
 kit install-*.test.ts
 kit kit-*.test.ts
 kit launchctl-reach-scan.test.ts
@@ -54,5 +50,4 @@ kit-source kit/*
 kit-source !kit/VERSION
 kit-source !kit/CHANGELOG.md
 kit-source apps/chronos/*
-kit-source third_party/chronos/*
 kit-source scripts/install-*.sh

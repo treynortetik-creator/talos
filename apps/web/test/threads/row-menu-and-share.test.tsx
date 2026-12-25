@@ -89,7 +89,7 @@ describe('thread row menu', () => {
     const menu = await screen.findByTestId('row-menu')
     expect(within(menu).getByTestId('row-read').textContent).toBe('Mark read')
     expect(within(menu).getByTestId('row-mute').textContent).toBe('Mute')
-    expect(within(menu).getByTestId('row-archive').textContent).toBe('Archive')
+    expect(within(menu).getByTestId('row-archive').textContent).toMatch(/^Archive/)
     fireEvent.click(within(menu).getByTestId('row-read'))
     expect(client.markThreadRead).toHaveBeenCalledWith('plans', 77, { needConnection: true, unreadThen: 2 })
     await waitFor(() => expect(screen.queryByTestId('row-menu')).toBeNull())

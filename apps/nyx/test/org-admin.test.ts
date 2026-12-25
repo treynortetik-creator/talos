@@ -122,4 +122,4 @@ it('requires an explicit opt-in to listen for admin HTTP outside loopback', asyn
     listen.mockRestore();
     vi.unstubAllEnvs();
   }
-});
+})

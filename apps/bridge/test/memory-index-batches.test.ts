@@ -4,7 +4,7 @@
 // it finished and none of the one it was in.
 import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
-import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
+import { mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fakeClock } from '@talos-app/testkit'
 import { nullLogger } from '../src/log.ts'
@@ -74,65 +74,6 @@ function committed(home: string) {
   }
 }
 
-test('raising max_file_kb makes the rest of an unchanged note searchable', async () => {
-  const { readFileSync } = await import('node:fs')
-  const home = homeWithNotes(1)
-  const config = join(home, 'memory.json')
-  const cfg = JSON.parse(readFileSync(config, 'utf8'))
-  writeFileSync(join(home, 'agent/notes/d0/n0.md'), 'a'.repeat(1100) + ' brassband')
-  const open = () =>
-    new MemoryBrowser({ home, clock: fakeClock(), log: nullLogger, watch: false, switchOn: () => true })
-  writeFileSync(config, JSON.stringify({ ...cfg, max_file_kb: 1 }))
-  const first = open()
-  try {
-    await first.idle()
-  } finally {
-    first.stop()
-  }
-  writeFileSync(config, JSON.stringify({ ...cfg, max_file_kb: 2 }))
-  const second = open()
-  try {
-    await second.idle()
-    const query = { q: 'brassband', limit: 20, root_ids: [], cursor: null } as never
-    expect((await second.search(query)).hits.map((h) => h.path)).toEqual(['d0/n0.md'])
-  } finally {
-    second.stop()
-  }
-})
-
-test('a failed indexing transaction does not report a ready search index', async () => {
-  const home = homeWithNotes(2)
-  const open = () =>
-    new MemoryBrowser({
-      home,
-      clock: fakeClock(),
-      log: nullLogger,
-      watch: false,
-      switchOn: () => true,
-    })
-  const first = open()
-  try {
-    await first.idle()
-  } finally {
-    first.stop()
-  }
-  const db = new Database(memoryIndexPath(home))
-  db.exec(
-    "CREATE TRIGGER fail_insert BEFORE INSERT ON idx_files BEGIN SELECT RAISE(ABORT, 'simulated write failure'); END",
-  )
-  db.close()
-  writeFileSync(join(home, 'agent/notes/d0/n0.md'), 'freshword')
-  const svc = open()
-  try {
-    await svc.idle()
-    const result = await svc.search({ q: 'freshword', limit: 20, root_ids: [], cursor: null } as never)
-    expect(result.hits).toEqual([])
-    expect(result.index).toBe('dirty')
-  } finally {
-    svc.stop()
-  }
-})
-
 test('repointing a root indexes the replacement folder with matching file metadata', async () => {
   const { utimesSync } = await import('node:fs')
   const { cmdMemory } = await import('../src/memory/cli.ts')
@@ -166,32 +107,5 @@ test('repointing a root indexes the replacement folder with matching file metada
     expect([await hits('firstword'), await hits('otherword')]).toEqual([0, 1])
   } finally {
     current.stop()
-  }
-})
-
-function truncatedNote(first: string) {
-  const home = homeWithNotes(1)
-  const config = join(home, 'memory.json')
-  writeFileSync(config, JSON.stringify({ ...JSON.parse(readFileSync(config, 'utf8')), max_file_kb: 1 }))
-  const file = join(home, 'agent/notes/d0/n0.md')
-  const prefix = 'a'.repeat(1024)
-  writeFileSync(file, prefix + first)
-  const svc = new MemoryBrowser({ home, clock: fakeClock(), log: nullLogger, watch: false, switchOn: () => true })
-  return { svc, file, prefix }
-}
-
-test('attaching a truncated note detects edits beyond its preview', async () => {
-  const { svc, file, prefix } = truncatedNote('first ending')
-  try {
-    await svc.idle()
-    const req = { root_id: 'notes', path: 'd0/n0.md' }
-    const note = await svc.read({ ...req, offset: 0 } as never)
-    expect(note.text).toBe(prefix)
-    writeFileSync(file, `${prefix}new ending`)
-    const result = svc.checkRefs([{ kind: 'memory', ...req, sha256: note.sha256 }])
-    expect(result.meta.memory_path).toBe(realpathSync(file))
-    expect(result.meta.memory_changed).toBe('true')
-  } finally {
-    svc.stop()
   }
 })

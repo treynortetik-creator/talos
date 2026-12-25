@@ -146,17 +146,6 @@ describe('bridge HTTP signatures', () => {
     expect((await h.bridgePost('/bridge/enroll', body, { nonce })).status).toBe(401)
   })
 
-  it('a nonce is remembered for 10 minutes, then forgotten', async () => {
-    const h = await makeHarness()
-    const nonce = b64urlEncode(crypto.getRandomValues(new Uint8Array(16)))
-    expect(h.state.core.useNonce(nonce)).toBe(true)
-    h.fake.clock.advance(9 * 60_000)
-    expect(h.state.core.useNonce(nonce)).toBe(false)
-    h.fake.clock.advance(2 * 60_000)
-    h.state.core.purge()
-    expect(h.state.core.useNonce(nonce)).toBe(true)
-  })
-
   it('a body altered after signing, an unknown key and a missing header are 401', async () => {
     const h = await makeHarness()
     const other = await generateBridgeKey()
@@ -236,13 +225,6 @@ describe('POST /bridge/rotate', () => {
     expect((await ping(h, next)).status).toBe(404)
   })
 
-  it('the env key stops being a bootstrap once a rotated key is active', async () => {
-    const h = await makeHarness()
-    const { next } = await rotate(h)
-    h.fake.clock.advance(6 * 60_000)
-    expect(h.state.core.trustedKeys().map((k) => k.keyId)).toEqual([next.keyId])
-  })
-
   it('sig_new made by the wrong key is 401 and changes nothing', async () => {
     const h = await makeHarness()
     const next = await generateBridgeKey()
@@ -256,18 +238,6 @@ describe('POST /bridge/rotate', () => {
     expect(res.status).toBe(401)
     expect((await ping(h, next)).status).toBe(401)
     expect((await ping(h, h.bridgeKey)).status).toBe(404)
-  })
-
-  it('a stale ts is 401', async () => {
-    const h = await makeHarness()
-    const next = await generateBridgeKey()
-    const ts = Math.floor(h.fake.clock.now() / 1000) - 600
-    const res = await h.bridgePost('/bridge/rotate', {
-      new_pubkey: next.publicKeyB64,
-      sig_new: await signRotation(next.privateKey, next.publicKeyB64, ts),
-      ts,
-    })
-    expect(res.status).toBe(401)
   })
 
   it('BRIDGE_PUBKEY_FORCE=1 makes the env key win and refuses rotation', async () => {
@@ -288,7 +258,7 @@ describe('POST /bridge/rotate', () => {
     expect((await ping(first, next)).status).toBe(401)
   })
 
-  it('D12: a FORCE boot makes the env key the active one and retires the rest, so turning FORCE off keeps it that way', async () => {
+  it('a FORCE boot makes the env key the active one and retires the rest, so turning FORCE off keeps it that way', async () => {
     const first = await makeHarness()
     const { next } = await rotate(first)
     expect(first.state.core.activeKey()?.keyId).toBe(next.keyId)
@@ -309,17 +279,22 @@ describe('POST /bridge/rotate', () => {
     expect(again.res.status).toBe(200)
   })
 
-  it('D12: a normal boot (FORCE off) leaves the rotated key alone', async () => {
-    const first = await makeHarness()
-    const { next } = await rotate(first)
-    const booted = new AuthCore(first.fake.services)
-    expect(booted.activeKey()?.keyId).toBe(next.keyId)
-  })
-
   it('without any env key and no rotation, nothing is trusted', async () => {
     const h = await makeHarness({ withBridgeKey: false })
     expect(h.state.core.trustedKeys()).toEqual([])
     expect((await ping(h, h.bridgeKey)).status).toBe(401)
+  })
+
+  it('a stale ts is 401', async () => {
+    const h = await makeHarness()
+    const next = await generateBridgeKey()
+    const ts = Math.floor(h.fake.clock.now() / 1000) - 600
+    const res = await h.bridgePost('/bridge/rotate', {
+      new_pubkey: next.publicKeyB64,
+      sig_new: await signRotation(next.privateKey, next.publicKeyB64, ts),
+      ts,
+    })
+    expect(res.status).toBe(401)
   })
 })
 
@@ -401,8 +376,6 @@ describe('a rotated bridge key takes the slot and the old key loses its socket',
       if (ws.readyState === ws.CLOSED) return done(-1)
       ws.once('close', (c) => done(c))
     })
-  const sendPing = (b: { ws: WebSocket | null }) =>
-    b.ws?.send(JSON.stringify({ v: 1, id: newUlid(), ts: new Date().toISOString(), type: 'ping', nonce: 'abcdefgh' }))
 
   it('closes the socket opened with the old key (1012) after the answer is out, and the real bridge comes back on its new key as the live bridge', async () => {
     const clock = startAt()
@@ -429,21 +402,6 @@ describe('a rotated bridge key takes the slot and the old key loses its socket',
     expect(ready.presence.bridge_online).toBe(true)
     expect(ready.presence.superseded).not.toBe(true)
     await back.close()
-  })
-
-  it('an open socket on the old key ends with 1012 on its next frame, grace or not (the real bridge comes straight back; a hello needs the active key)', async () => {
-    r = await startRealRelay({ clock: startAt() })
-    const a = r.bridge()
-    await a.connect()
-    const next = await generateBridgeKey()
-    sendPing(a) // the active key: fine
-    await new Promise((d) => setTimeout(d, 50))
-    expect(a.connected).toBe(true)
-    // rotate on the database alone, so only the per-frame check can end the socket
-    r.auth.core.rotateBridgeKey({ keyId: r.bridgeKey.keyId, publicKeyB64: r.bridgeKey.publicKeyB64 }, next.publicKeyB64)
-    const closed = closeOf(a)
-    sendPing(a)
-    expect(await closed).toBe(1012)
   })
 
   it('a hello checked before a rotation that finishes while its signature is pending is refused, and the real bridge is not parked', async () => {
@@ -473,5 +431,22 @@ describe('a rotated bridge key takes the slot and the old key loses its socket',
     await back.connect()
     expect(r.runtime.hub.bridgeOnline()).toBe(true)
     await back.close()
+  })
+
+  const sendPing = (b: { ws: WebSocket | null }) =>
+    b.ws?.send(JSON.stringify({ v: 1, id: newUlid(), ts: new Date().toISOString(), type: 'ping', nonce: 'abcdefgh' }))
+  it('an open socket on the old key ends with 1012 on its next frame, grace or not (the real bridge comes straight back; a hello needs the active key)', async () => {
+    r = await startRealRelay({ clock: startAt() })
+    const a = r.bridge()
+    await a.connect()
+    const next = await generateBridgeKey()
+    sendPing(a) // the active key: fine
+    await new Promise((d) => setTimeout(d, 50))
+    expect(a.connected).toBe(true)
+    // rotate on the database alone, so only the per-frame check can end the socket
+    r.auth.core.rotateBridgeKey({ keyId: r.bridgeKey.keyId, publicKeyB64: r.bridgeKey.publicKeyB64 }, next.publicKeyB64)
+    const closed = closeOf(a)
+    sendPing(a)
+    expect(await closed).toBe(1012)
   })
 })

@@ -61,8 +61,8 @@ beforeEach(() => {
     request,
     staging,
     freeBytes: async () => 1e12,
-    takeMs: 1000,
-    stillMs: 2000,
+    takeMs: 300,
+    stillMs: 1300,
   })
   known = {}
   wait = 0
@@ -166,7 +166,7 @@ test(
     const good = answer
     let late: unknown
     answer = (ask) => {
-      late = Bun.sleep(t(3000)).then(() => good(ask))
+      late = Bun.sleep(t(1500)).then(() => good(ask))
     }
     expect(await said(run('copy'))).toBe(FILES_FOLDER_WORDING.noAccess)
     await late
@@ -183,7 +183,7 @@ test(
   async () => {
     drop()
     await run('count')
-    wait = 4000
+    wait = 1800
     expect(await run('copy')).toMatchObject({ op: 'copy', files: 2 })
   },
   t(15_000),

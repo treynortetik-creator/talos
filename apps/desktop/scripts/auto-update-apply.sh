@@ -258,20 +258,54 @@ in_release() {
   g merge-base --is-ancestor "$c" "$COMMIT" || release_sibling "$c"
 }
 
+# A git that was cut off (power lost, killed) leaves its lock file, and every later checkout then refuses. It goes only when no git process works in
+# this checkout: one whose folder cannot be read counts as working here. Non-zero: a lock is there and stays.
+clear_locks() {
+  local co pids p args cwd
+  { [ -e "$CHECKOUT/.git/index.lock" ] || [ -e "$CHECKOUT/.git/HEAD.lock" ]; } || return 0
+  co="$(cd "$CHECKOUT" && pwd -P)" || return 1
+  pids="$("$PS" -axo pid=,comm= 2>/dev/null | "$AWK" '{ p = $1; sub(/^[ \t]*[0-9]+[ \t]+/, ""); n = split($0, a, "/"); if (a[n] == "git") print p }')" || return 1
+  for p in $pids; do
+    cwd="$("$(tool lsof)" -a -p "$p" -d cwd -Fn 2>/dev/null | "$SED" -n 's/^n//p')"
+    args="$("$PS" -ww -o command= -p "$p" 2>/dev/null)" || continue   # it ended meanwhile
+    case "$args" in *"$CHECKOUT"*|*"$co"*) return 1 ;; esac
+    case "$cwd/" in /|"$co"/*) return 1 ;; esac
+  done
+  say "removing the lock file a stopped git left"
+  "$RM" -f "$CHECKOUT/.git/index.lock" "$CHECKOUT/.git/HEAD.lock"
+}
+# The way back overwrites changed files. One that is neither the release's nor REF's (somebody's edit, or half written by the cut) is first
+# copied beside the result, in changed-files-<time>. The index is the release's here; without the release every file that is not REF's is copied.
+set_aside() {  # set_aside <ref> [<ref> again, when the release is not here]
+  local d f; d="$("$DIRNAME" "$RESULT")/changed-files-$("$(tool date)" +%Y%m%d-%H%M%S)"
+  { g diff --name-only -z ${2:+"$2"} -- && g diff --name-only -z "$1" --; } | "$TR" '\0' '\n' | "$AWK" 'seen[$0]++' | while IFS= read -r f; do
+    [ -f "$CHECKOUT/$f" ] || continue
+    ( umask 077; "$MKDIR" -p "$d/$("$DIRNAME" "$f")" && "$CP" -pP "$CHECKOUT/$f" "$d/$f" ) || exit 1
+  done
+}
 # Back to REF: a branch name is checked out as that branch, anything else as a detached commit. Never to a REF outside the release's history.
+# Forced: a git cut off in the middle leaves files of both versions, whichever commit HEAD names, and a plain checkout keeps or refuses them. With
+# the release's list of files as the index, the checkout also removes the files only the release has. 0 only when every tracked file is REF's; a
+# file git does not know (somebody's own) stays and does not count.
 move_back() {
-  local ref="$1"
+  local ref="$1" to="$1" how=--detach left
   preflight || return 1
   in_release "$ref" || return 1
+  clear_locks || return 1
   # cut short before the packages are in: the old commit is there and its packages may not be, so the app runs --restore again (restoreCheckout)
   : 2>/dev/null > "$("$DIRNAME" "$RESULT")/packages-due" || true
-  if g show-ref --verify --quiet "refs/heads/$ref"; then g checkout --quiet "$ref" || return 1
-  else g checkout --quiet --detach "$ref" || return 1; fi
+  if g show-ref --verify --quiet "refs/heads/$ref"; then to="refs/heads/$ref" how=""; fi
+  if [ -n "$COMMIT" ] && g cat-file -e "$COMMIT^{commit}" 2>/dev/null; then
+    g read-tree "$COMMIT" || return 1
+    g update-index -q --refresh >/dev/null 2>&1 || true
+    set_aside "$to" || return 1
+  else set_aside "$to" "$to" || return 1; fi
+  g checkout --quiet --force $how "$ref" || return 1
+  left="$(g -c core.untrackedCache=false status --porcelain --untracked-files=no --ignore-submodules=all 2>/dev/null)" && [ -z "$left" ] || return 1
   deps >/dev/null 2>&1 || say "warning: the packages of $ref could not be installed again"
   "$RM" -f "$("$DIRNAME" "$RESULT")/packages-due"
   return 0
 }
-
 
 # ---- the archive checkout: no git on any of this ----
 NEXT="$CHECKOUT.next" PREV="$CHECKOUT.previous" FAILED="$CHECKOUT.failed.$$"

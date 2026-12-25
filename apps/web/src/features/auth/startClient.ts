@@ -10,7 +10,7 @@ export type StartResult = 'started' | 'no-key' | 'key' | 'storage' | 'wipe' | 'g
 
 export interface StartableClient {
   deviceKey(): Promise<unknown>
-  start(opts: { pinned: boolean }): Promise<unknown>
+  start(opts: { pinned: boolean; known?: Promise<unknown> }): Promise<unknown>
 }
 
 /** How long to wait before each further read of a key that did not come back. */
@@ -49,6 +49,8 @@ export async function startOwnerClient(args: {
   client: StartableClient
   storage: Storage
   pinned: boolean
+  /** The server's answer to who is signed in: the client connects after it. */
+  known?: Promise<unknown>
   isGone: () => boolean
   /** Tests replace the wait between two reads of the key. */
   pause?: Pause
@@ -60,7 +62,7 @@ export async function startOwnerClient(args: {
   if (pendingWipe() && !(await retryPendingWipe(storage))) return isGone() ? 'gone' : 'wipe'
   if (isGone()) return 'gone'
   try {
-    await client.start({ pinned })
+    await client.start({ pinned, ...(args.known ? { known: args.known } : {}) })
   } catch {
     return isGone() ? 'gone' : 'storage'
   }

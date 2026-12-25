@@ -22,6 +22,7 @@ import {
   onStatus,
   onThreadArchive,
   onThreadRead,
+  onThreadSleep,
   onThreadUnread,
   onThreadUpsert,
 } from './socket-frames-threads.ts'
@@ -83,6 +84,8 @@ export function createSocketDispatch(c: SocketCtx) {
         return onThreadRead(frameCtx, frame)
       case 'thread.unread':
         return onThreadUnread(frameCtx, frame)
+      case 'thread.sleep':
+        return onThreadSleep(frameCtx, frame)
       case 'config.sync':
         return onConfigSync(frameCtx, frame, isCatchup)
       case 'catchup.batch':

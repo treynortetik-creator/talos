@@ -194,7 +194,7 @@ class TickGates(unittest.TestCase):
         self.assertIn("DRYRUN would claim alpha (%s)" % D, r.stdout)
         self.assertEqual([n for n in os.listdir(e.cfg["state_dir"]) if n.startswith("claim-")], [])
         self.assertFalse(os.path.exists(os.path.join(e.cfg["home_dir"], "chronos.beat")))
-        time.sleep(1)
+        e.idle()
         self.assertFalse(os.path.exists(e.fake_log))
 
     def test_an_unparseable_jobs_file_logs_a_tick_error_and_exits_0(self):

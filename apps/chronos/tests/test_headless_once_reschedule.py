@@ -32,12 +32,12 @@ class HeadlessOnceReschedule(unittest.TestCase):
 
     def _run(self, reschedule_to, before_open=False):
         slow = tempfile.NamedTemporaryFile("w", suffix=".sh", delete=False)
-        slow.write('#!/bin/bash\nsleep 3\nexec "$REAL_FAKE" "$@"\n')
+        slow.write('#!/bin/bash\nuntil [ -e "$GO" ]; do sleep 0.05; done\nexec "$REAL_FAKE" "$@"\n')
         slow.close()
         os.chmod(slow.name, 0o755)
         e = Env([job("remind", once="2026-10-05T15:00", time="15:00", days="daily")], claude_bin=slow.name)
         try:
-            env = dict(CHRONOS_NOW="2026-10-05T15:15", REAL_FAKE=FAKE)
+            env = dict(CHRONOS_NOW="2026-10-05T15:15", REAL_FAKE=FAKE, GO=os.path.join(e.tmp, "go"))
             e.run([sys.executable, CLI, "claim", "remind", "2026-10-05"], **env)
             if before_open:
                 e.set_jobs([job("remind", once=reschedule_to, time="15:00", days="daily")])
@@ -46,6 +46,7 @@ class HeadlessOnceReschedule(unittest.TestCase):
             self._wait_opened(e, p)
             if reschedule_to and not before_open:
                 e.set_jobs([job("remind", once=reschedule_to, time="15:00", days="daily")])
+            open(env["GO"], "w").close()
             out, _ = p.communicate(timeout=60)
             with open(e.cfg["jobs_file"]) as fh:
                 return [(j["once"], j["enabled"]) for j in json.load(fh)], out

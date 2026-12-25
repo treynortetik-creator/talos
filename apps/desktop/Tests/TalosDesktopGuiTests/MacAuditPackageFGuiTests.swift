@@ -65,26 +65,6 @@ struct MacAuditPackageFGuiTests {
     return c
   }
 
-  @Test func anAttachmentIsSavedInsideTheAppNotHandedToTheBrowser() async throws {
-    let relay = try FakeRelay { r in
-      switch r.path {
-      case "/media/m_01FILE":
-        return .init(headers: ["Content-Type": "application/zip", "Content-Disposition": "attachment; filename=\"pack.zip\""], body: "ZIPBYTES")
-      default: return .init(body: "<html>app</html>")
-      }
-    }
-    defer { relay.stop() }
-    let spy = Spy()
-    let dest = URL(fileURLWithPath: TestTemp.base + "/talos-dl-\(UUID().uuidString.prefix(8)).zip")
-    defer { try? FileManager.default.removeItem(at: dest) }
-    let c = controller(relay, saveTo: dest, spy)
-    #expect(await pumpUntil(3) { relay.saw("/") })
-    c.routeExternal(URL(string: relay.origin + "/media/m_01FILE")!)
-    #expect(await pumpUntil(8) { !spy.saved.isEmpty }, "never saved; problems \(spy.problems)")
-    #expect((try? String(contentsOf: dest, encoding: .utf8)) == "ZIPBYTES")
-    #expect(spy.opened.isEmpty, "the browser got a link that answers 401: \(spy.opened)")
-  }
-
   @Test func theWebsOpenExternalMessageSendsAnotherHostToTheBrowserAndNeverLoadsItHere() async throws {
     let relay = try FakeRelay { _ in .init(body: "<html>app</html>") }
     defer { relay.stop() }
@@ -161,7 +141,7 @@ struct MacAuditPackageFGuiTests {
     #expect((try FileManager.default.contentsOfDirectory(atPath: dir.path)) == ["pack.zip"], "a half-written file was left behind")
   }
 
-  @Test func savingOverAFileReplacesItWhenTheDownloadCompletes() async throws {
+  @Test func anAttachmentIsSavedInsideTheAppAndReplacesTheOldFileOnlyWhenComplete() async throws {
     let relay = try FakeRelay { r in
       r.path == "/media/m_01OK"
         ? .init(headers: ["Content-Type": "application/zip", "Content-Disposition": "attachment; filename=\"pack.zip\""], body: "NEWBYTES")
@@ -180,6 +160,7 @@ struct MacAuditPackageFGuiTests {
     #expect(await pumpUntil(8) { !spy.saved.isEmpty }, "never saved; problems \(spy.problems)")
     #expect((try? String(contentsOf: dest, encoding: .utf8)) == "NEWBYTES")
     #expect((try FileManager.default.contentsOfDirectory(atPath: dir.path)) == ["pack.zip"])
+    #expect(spy.opened.isEmpty, "the browser got a link that answers 401: \(spy.opened)")
   }
 
   @Test(.enabled(if: realTmuxInstalled, realTmuxMissingReason)) func theNeedsYouPaneStaysAwayInsideTheQuietWindow() async throws {

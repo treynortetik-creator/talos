@@ -143,7 +143,7 @@ export async function deliverAgentFrame(
   // D39: only a post in the thread settles what the owner sent; a read or a status line does not. A voice follow-up settles nothing: its
   // text went out first and settled what came before it; whatever the owner sent since is still waiting for an answer.
   if (settles) {
-    ctx.seen.answered(message.thread_id, settles)
+    ctx.seen.answered(message.thread_id, settles, message.reply_to)
     confirmAnswered(ctx, settles)
   }
   return r.state === 'acked'

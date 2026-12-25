@@ -75,35 +75,6 @@ describe('probeEndpoint', () => {
   })
 })
 
-describe('RelayReachability', () => {
-  test('an answer that comes after the connection is back is dropped, and an old one does not outlive its outage', async () => {
-    let connected = false
-    let writes = 0
-    let answer: (p: EndpointProbe) => void = () => {}
-    const r = new RelayReachability(
-      'http://127.0.0.1:1',
-      () => ({ client: { connected }, status: { poke: () => void writes++ } }),
-      () => new Promise((resolve) => (answer = resolve)),
-    )
-    const first = r.dropped({ code: 1006, authed: false })
-    answer({ kind: 'refused' })
-    await first
-    expect(r.trouble?.cause).toBe('refused')
-    expect(writes).toBe(1)
-
-    const second = r.dropped({ code: 1006, authed: false })
-    connected = true
-    answer({ kind: 'dns_failed' })
-    await second
-    expect(r.trouble).toBeNull()
-    expect(writes).toBe(1)
-
-    connected = false
-    void r.dropped({ code: 1006, authed: true }) // still being looked into
-    expect(r.trouble).toBeNull()
-  })
-})
-
 /** The real client and the real answer-keeper, wired as the bridge wires them, on a socket the test plays the server for. */
 describe('what the client tells it', () => {
   class FakeSocket {

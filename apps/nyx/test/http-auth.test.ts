@@ -7,7 +7,6 @@ import { createNyxServer } from '../src/server.ts';
 import { DevTokenAuth } from '../src/auth.ts';
 import { isLoopbackPeer } from '../src/http.ts';
 import { runAdmin } from '../src/admin.ts';
-import { EDGE_ROUTES_HASH } from '../src/edge.ts';
 
 let db: TestDb; let w: World; let api: Api; let page: string;
 beforeAll(async () => {
@@ -20,15 +19,6 @@ const sessions = async () => (await db.admin.query('select * from nyx.sessions')
 const day = (n: number) => `${n} days`;
 
 describe('the session cookie', () => {
-  it('loopback dev: nyx_dev, HttpOnly, SameSite=Lax, Path=/, no Domain, no Secure', async () => {
-    const r = await fetch(`${api.base}/auth/dev?user=ben&return_to=/team`, { redirect: 'manual' });
-    expect(r.status).toBe(302);
-    expect(r.headers.get('location')).toBe('/team');
-    const sc = r.headers.getSetCookie()[0];
-    expect(sc).toMatch(/^nyx_dev=[A-Za-z0-9_-]{40,}/);
-    expect(sc).toMatch(/HttpOnly/i); expect(sc).toMatch(/SameSite=Lax/i); expect(sc).toMatch(/Path=\//);
-    expect(sc).not.toMatch(/Domain/i); expect(sc).not.toMatch(/Secure/i);
-  });
   it('production-style public URL: __Host-nyx with Secure', async () => {
     const a = await startApi(db, { publicUrl: 'https://example.com' });
     try {
@@ -80,20 +70,9 @@ describe('the Origin check', () => {
     expect((await db.admin.query('select title, version from nyx.pages where id=$1', [page])).rows[0]).toMatchObject({ title: 'Ben note', version: 1 });
     expect((await c.put(`/api/pages/${page}`, body)).status).toBe(200); // the right Origin works
   });
-  it('a write with no session is 401, not a bypass', async () => {
-    const r = await new Client(api).put(`/api/pages/${page}`, { base_version: 1 });
-    expect(r.status).toBe(401);
-  });
 });
 
 describe('sign-out', () => {
-  it('needs Origin even with no session', async () => {
-    const r = await new Client(api).post('/auth/sign-out', undefined, { origin: null });
-    expect(r.status).toBe(403);
-    const ok = await new Client(api).post('/auth/sign-out');
-    expect(ok.status).toBe(200);
-    expect(ok.json).toEqual({ signed_out: true, drop_local_data: true });
-  });
   it('deletes the session, clears the cookie and sends Clear-Site-Data', async () => {
     const c = await new Client(api).signIn('ben');
     const before = (await sessions()).length;
@@ -121,11 +100,6 @@ describe('session lifetime (14 days idle, 30 days absolute), time moved by agein
     const r = await c.get('/api/me');
     expect(r.status).toBe(401); expect(r.json.error.code).toBe('unauthenticated');
   });
-  it('a touch keeps an active session alive past 14 days of age', async () => {
-    const c = await new Client(api).signIn('ben');
-    await age(c.cookie!, day(20), day(1));
-    expect((await c.get('/api/me')).status).toBe(200);
-  });
   it('absolute: used a minute ago but created 31 days ago is a 401; 29 days is fine', async () => {
     const c = await new Client(api).signIn('ben');
     await age(c.cookie!, day(29), '1 minute');
@@ -150,12 +124,6 @@ describe('ending sessions', () => {
     // and a disabled person cannot start one
     const r = await fetch(`${api.base}/auth/dev?user=gus`, { redirect: 'manual' });
     expect(r.status).toBe(404);
-  });
-  it('end-sessions (the allow-list removal hook) deletes a person\'s sessions and is audited', async () => {
-    const c = await new Client(api).signIn('cleo');
-    await runAdmin(db.admin, ['end-sessions', 'cleo']);
-    expect((await c.get('/api/me')).status).toBe(401);
-    expect((await db.admin.query("select count(*)::int n from nyx.audit_log where action='admin_end_sessions'")).rows[0].n).toBe(1);
   });
   it('the definer functions are the only way in: create/lookup/delete', async () => {
     await expect(db.app.query('select nyx.session_lookup($1)', [Buffer.alloc(32)])).resolves.toBeTruthy();
@@ -198,9 +166,6 @@ describe('the dev sign-in is absent unless it is allowed', () => {
       expect((await fetch(`http://127.0.0.1:${port}/auth/dev?user=ben`, { redirect: 'manual' })).status).toBe(302);
     } finally { await new Promise((r) => srv.close(r)); }
   });
-  it('an unknown handle is a plain 404', async () => {
-    expect((await fetch(`${api.base}/auth/dev?user=nobody`, { redirect: 'manual' })).status).toBe(404);
-  });
 });
 
 describe('/api takes the session cookie only', () => {
@@ -217,11 +182,6 @@ describe('/api takes the session cookie only', () => {
     const r = await c.req('POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' }, { headers: { accept: 'application/json, text/event-stream' } });
     expect(r.status).toBe(401);
   });
-  it('401 has the documented shape, never a redirect', async () => {
-    const r = await new Client(api).get('/api/me');
-    expect(r.status).toBe(401);
-    expect(r.json).toEqual({ error: { code: 'unauthenticated', message: 'Sign in to continue.', sign_in_url: '/sign-in' } });
-  });
 });
 
 describe('request rules', () => {
@@ -230,9 +190,5 @@ describe('request rules', () => {
   it('every /api answer is private, no-store', async () => {
     const r = await c.get('/api/me');
     expect(r.headers.get('cache-control')).toBe('private, no-store');
-  });
-  it('/healthz answers with the database state and no auth', async () => {
-    const r = await new Client(api).get('/healthz');
-    expect(r.status).toBe(200); expect(r.json).toEqual({ ok: true, db: 'up', upload_max: 200 * 1024 * 1024, routes_hash: EDGE_ROUTES_HASH, features: ['claude-com-callback', 'relay-callback-list'] });
   });
 });

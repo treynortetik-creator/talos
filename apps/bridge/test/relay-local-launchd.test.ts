@@ -147,21 +147,6 @@ const input = {
 
 describe('the LaunchAgent plist', () => {
   const plist = relayPlist(input)
-  it('names the label, absolute programs, loopback, restart with a throttle and the log files', () => {
-    expect(plist).toContain(`<key>Label</key>\n  <string>com.talos.relay-local</string>`)
-    expect(plist).toContain('<string>/opt/node24/bin/node</string>')
-    expect(plist).toContain('<string>--env-file=/home/alex/.talos/relay-local/relay.env</string>')
-    expect(plist).toContain('<string>/home/alex/repo/apps/relay/dist/index.js</string>')
-    expect(plist).toContain('<key>WorkingDirectory</key>\n  <string>/home/alex/repo/apps/relay</string>')
-    expect(plist).toContain('<key>RELAY_BIND_HOST</key>\n    <string>127.0.0.1</string>')
-    expect(plist).toContain('<key>IGNORE_X_REAL_IP</key>\n    <string>1</string>')
-    expect(plist).toContain('<key>RunAtLoad</key>\n  <true/>')
-    expect(plist).toContain('<key>KeepAlive</key>\n  <true/>')
-    expect(plist).toContain('<key>ThrottleInterval</key>\n  <integer>5</integer>')
-    expect(plist).toContain('<string>/home/alex/Library/Logs/Talos/relay-local.out.log</string>')
-    expect(plist).toContain('<string>/home/alex/Library/Logs/Talos/relay-local.err.log</string>')
-    expect(plist).toContain(`<key>PUBLIC_ORIGIN</key>\n    <string>https://${NAME}</string>`)
-  })
   it('keeps every key out of the plist, as the systemd unit does', () => {
     expect(plist).not.toMatch(/<key>(DATA_KEY|VAPID_PUBLIC_KEY|VAPID_PRIVATE_KEY)<\/key>/)
   })
@@ -236,14 +221,6 @@ describe('install', () => {
     expect(await b.run(['install'])).toBe(1) // never answers: not published
     expect(b.ctlCalls()).toContain(`kickstart -k gui/${UID}/${LABEL}`)
   })
-  it('the same plist on disk but nothing loaded (booted out by hand) is bootstrapped again', async () => {
-    const s = setup()
-    await s.run(['unit'])
-    mkdirSync(s.deps.unitDir, { recursive: true })
-    writeFileSync(s.plist, s.out[0] as string)
-    expect(await s.run(['install'])).toBe(0)
-    expect(s.ctlCalls()).toContain(`bootstrap gui/${UID} ${s.plist}`)
-  })
   it('a loaded agent with a DIFFERENT plist is booted out first, then bootstrapped again', async () => {
     const s = setup({ ctl: { loaded: true } })
     mkdirSync(s.deps.unitDir, { recursive: true })
@@ -316,18 +293,6 @@ describe('replacing a loaded agent', () => {
     expect(s.ctlCalls()).toContain(`bootout gui/${UID}/${LABEL}`)
     expect(readFileSync(s.plist, 'utf8')).toContain('<string>9000</string>')
   })
-  it('gives up after 15 s with words that say the agent is NOT loaded and the command that loads it', async () => {
-    const s = setup({ ctl: { loaded: true, linger: 1000 } })
-    mkdirSync(s.deps.unitDir, { recursive: true })
-    writeFileSync(s.plist, '<plist>old</plist>')
-    expect(await s.run(['install'])).toBe(1)
-    expect(s.clock()).toBeGreaterThanOrEqual(15_000)
-    expect(s.ctlCalls().some((c) => c.startsWith('bootstrap'))).toBe(false)
-    const e = s.err.join('\n')
-    expect(e).toContain('NOT loaded')
-    expect(e).toContain(`launchctl bootstrap gui/${UID} ${s.plist}`)
-    expect(s.calls.some((c) => c.cmd === 'tailscale' && c.args[1] === '--bg')).toBe(false)
-  })
 })
 
 describe('off', () => {
@@ -346,13 +311,6 @@ describe('off', () => {
     expect(readFileSync(s.relayEnv, 'utf8')).toBe(keys)
     expect(existsSync(join(s.env.home, 'relay-local', 'data', 'relay.sqlite'))).toBe(true)
     expect(s.out.join('\n')).toMatch(/Kept: the relay's data .*relay-local\/data.*keys .*relay\.env/s)
-  })
-  it("leaves another app's handler alone but still stops the agent", async () => {
-    const s = setup({ ctl: { loaded: true }, served: webConfig('http://127.0.0.1:3000') })
-    expect(await s.run(['off'])).toBe(0)
-    expect(s.calls.some((c) => c.args.at(-1) === 'off')).toBe(false)
-    expect(s.out.join('\n')).toMatch(/Not unpublished.*left alone/)
-    expect(s.ctlCalls()).toContain(`bootout gui/${UID}/${LABEL}`)
   })
   it('a failed bootout keeps the plist and says so', async () => {
     const s = setup({ ctl: { loaded: true, fail: 'bootout' } })

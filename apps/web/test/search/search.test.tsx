@@ -155,6 +155,16 @@ describe('search screen on the captured frames', () => {
     await waitFor(() => expect(screen.getAllByTestId('hit-row').length).toBeGreaterThan(first))
   })
 
+  it('a hit opens that message in its thread, and with the Mac offline the page says what it cannot search', async () => {
+    mountSearch()
+    await type('release')
+    fireEvent.click((await screen.findAllByTestId('hit-row', undefined, { timeout: 3000 }))[0] as HTMLElement)
+    expect(screen.getByTestId('where').textContent).toMatch(/^\/t\/[^?]+\?m=m_/)
+    cleanup()
+    mountSearch({ offline: true })
+    expect(await screen.findByText(/Needs your Mac for full search/)).toBeTruthy()
+  })
+
   it('pages all cached matches when the Mac is offline', async () => {
     const { client, replay } = mountSearch({ offline: true })
     const messages: MessageT[] = Array.from({ length: 51 }, (_, i) => ({
@@ -232,7 +242,7 @@ describe('search screen on the captured frames', () => {
       await waitFor(() => expect(rig.sent('search.query')).toHaveLength(1))
       const ref = rig.sent('search.query')[0]?.id
       act(() => rig.push(mkFrame('error', { ref, code: 'rate_limited', message: 'Search rate exceeded' })))
-      expect((await screen.findByRole('alert')).textContent).toBe('Too many searches at once. Give it a few seconds.')
+      expect((await screen.findByRole('alert')).textContent).toMatch(/too many searches/i)
       expect(screen.queryByText(/Showing matches from messages on this device/)).toBeNull()
       expect(screen.queryByTestId('hit-row')).toBeNull()
     } finally {

@@ -153,6 +153,7 @@ struct OnboardingJoinGuiTests {
     #expect(c.agentStarts == 2 && c.startNeedsServer == [false, true])
     #expect(c.shown == 0 && c.closed == 0, "setup is not over: the phone step is still to come")
     co.actions.chooseThisMacOnly()
+    co.actions.keepAwake(false)
     #expect(co.flow.step == .hello && c.shown == 1 && c.hellos == [false])
   }
 

@@ -43,7 +43,7 @@ struct PointerHoldTests {
     let since = try #require(r.hold().flatMap { ISOTime.parse($0.since) })
     #expect(since >= before - 1 && since <= Date().timeIntervalSince1970 + 1, "since is when the hold began: \(since)")
     #expect(r.mgr.needsYou()["trip"] == nil, "the hold is written before any Needs you: \(r.mgr.needsYou())")
-    usleep(2_500_000)
+    usleep(1_200_000)  // timing-ok: `since` is written to the second
     r.ticksPass()
     #expect(r.hold()?.since == ISOTime.string(since), "the time moved while the reason went on: \(String(describing: r.hold()))")
     FileManager.default.createFile(atPath: clear, contents: nil)
@@ -86,11 +86,5 @@ struct PointerHoldTests {
     r.ticksPass(4)
     #expect(r.hold()?.since == first && r.typedLines.isEmpty, "\(String(describing: r.hold())) \(r.typedLines)")
   }
-
-}
-
-/// When a hold reason may be written at all (`WorkerManager.holdApplies`). No tmux: the rule alone.
-@Suite("pointer_hold: when a reason is written")
-struct PointerHoldRuleTests {
 
 }

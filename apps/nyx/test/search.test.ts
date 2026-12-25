@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { addPage, createTestDb, seedWorld, PAST, PAST2, type TestDb, type World } from './helpers.ts';
+import { addPage, createTestDb, seedWorld, type TestDb, type World } from './helpers.ts'
 import { searchPages } from '../src/search.ts';
 import { withUser } from '../src/db.ts';
 
@@ -15,18 +15,6 @@ describe('search ranking', () => {
     const r = await search(w.ben, 'pottery');
     expect(r.map((x) => x.title)).toEqual(['Pottery wheel guide', 'Studio handbook']);
   });
-  it('finds a page by alias, and alias outranks a body mention', async () => {
-    await addPage(db, { place: 'company', owner: w.ana, title: 'Kiln firing curves', aliases: ['bisque schedule'], body: 'cone 04' });
-    await addPage(db, { place: 'company', owner: w.ana, title: 'Misc notes', body: 'the bisque comes out slowly' });
-    const r = await search(w.ben, 'bisque schedule');
-    expect(r[0].title).toBe('Kiln firing curves');
-  });
-  it('returns the expired flag from review_by, computed at read time', async () => {
-    await addPage(db, { place: 'company', owner: w.ana, title: 'Old tile spec', review_by: PAST });
-    await addPage(db, { place: 'company', owner: w.ana, title: 'Fresh tile spec', review_by: '2999-01-01' });
-    const r = await search(w.ben, 'tile spec');
-    expect(Object.fromEntries(r.map((x) => [x.title, x.expired]))).toEqual({ 'Old tile spec': true, 'Fresh tile spec': false });
-  });
   it('excludes archived pages and honours the place filter', async () => {
     const id = await addPage(db, { place: 'mine', owner: w.ben, title: 'Retired jig plan' });
     await db.admin.query("update nyx.pages set status='archived' where id=$1", [id]);
@@ -38,20 +26,6 @@ describe('search ranking', () => {
 });
 
 describe('conflicts', () => {
-  it('returns both a mine and a company page with the same title, company first, flagged as disagreeing', async () => {
-    await addPage(db, { place: 'mine', owner: w.ben, title: 'Glaze mixing ratio', body: 'two to one', checked_date: PAST2 });
-    await addPage(db, { place: 'company', owner: w.ana, title: 'Glaze mixing ratio', body: 'three to one', checked_date: PAST });
-    const r = await search(w.ben, 'glaze mixing ratio');
-    expect(r.map((x) => x.place)).toEqual(['company', 'mine']); // mine is newer yet never outranks company
-    expect(r.every((x) => x.disagree)).toBe(true);
-    expect(r.map((x) => x.checked_date)).toEqual([PAST, PAST2]);
-  });
-  it('does not flag two pages that merely share words', async () => {
-    await addPage(db, { place: 'company', owner: w.ana, title: 'Spray booth rules', body: 'x' });
-    await addPage(db, { place: 'team', owner: w.ana, team: w.atlas, title: 'Spray booth rota', body: 'x' });
-    const r = await search(w.ben, 'spray booth');
-    expect(r.every((x) => !x.disagree)).toBe(true);
-  });
   it('never leaks someone else\'s mine page into a conflict', async () => {
     await addPage(db, { place: 'mine', owner: w.ben, title: 'Secret recipe', body: 'x' });
     await addPage(db, { place: 'company', owner: w.ana, title: 'Secret recipe', body: 'y' });

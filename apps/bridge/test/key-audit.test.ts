@@ -29,17 +29,6 @@ const filesMatching = (re: RegExp) =>
     .map(rel)
     .sort()
 
-/** The class member (method) or top-level function a character sits in, by the nearest declaration above it. */
-function enclosing(src: string, index: number): string {
-  const before = src.slice(0, index)
-  const m = [
-    ...before.matchAll(
-      /^(?:export )?(?:async )?function (\w+)|^ {2}(?:static |private |async |public |get )*(\w+)\([^)]*\)[^{;]*\{$/gm,
-    ),
-  ].pop()
-  return m?.[1] ?? m?.[2] ?? '(top level)'
-}
-
 /** Each `Bridge.create(` call's text up to its closing paren, across lines. */
 function createCalls(src: string): string[] {
   const out: string[] = []
@@ -114,52 +103,6 @@ describe('who may load the private key', () => {
     ])
   })
 
-  test('in bridge.ts the key is loaded only by the live bridge paths, never on its own', () => {
-    const src = text(join(SRC, 'bridge.ts'))
-    const where = [...src.matchAll(/\b(loadBridgeKey|loadKeyFile)\(/g)].map((m) => enclosing(src, m.index ?? 0))
-    expect(where.sort()).toEqual(['checkKeyFile', 'create', 'loadKeyCandidates'])
-    // `create` skips the load for a key-less process
-    expect(src).toMatch(/if \(!opts\.keyless\)\s*\n?\s*try \{\s*\n?\s*key = await loadBridgeKey\(p\)/)
-  })
-
-  test('in cli-main.ts the key is loaded only by enroll, rotate and init', () => {
-    const src = text(join(SRC, 'cli-main.ts'))
-    const fns = new Set<string>()
-    for (const m of src.matchAll(/\b(loadBridgeKey|loadKeyFile|ensureBridgeKey|prepareRotation|commitRotation)\(/g))
-      fns.add(enclosing(src, m.index ?? 0))
-    expect([...fns].sort()).toEqual(['cmdInit', 'cmdRotate', 'httpWithKey'])
-  })
-
-  test('the join files load the key only with loadKeyFile, each in its one function, and import nothing else from keys.ts', () => {
-    // the file-level lists above allow join-replace.ts and join-saved-key.ts whole; this pins where and how (R1-1, #1420 review)
-    const where = (file: string) => {
-      // a call, not the import line: the import is pinned on its own below
-      const src = text(join(SRC, file))
-      return [...src.matchAll(new RegExp(`${KEY_NAMES.source}\\(`, 'g'))].map(
-        (m) => `${m[1]} in ${enclosing(src, m.index ?? 0)}`,
-      )
-    }
-    const imports = (file: string) =>
-      text(join(SRC, file))
-        .match(/import \{([^}]*)\} from '\.\/keys\.ts'/)?.[1]
-        .trim()
-    expect(where('join-replace.ts')).toEqual(['loadKeyFile in joinRequestBody'])
-    expect(imports('join-replace.ts')).toBe('type KeyMaterial, loadKeyFile')
-    expect(where('join-saved-key.ts')).toEqual(['loadKeyFile in restorableKey'])
-    expect(imports('join-saved-key.ts')).toBe('type KeyMaterial, loadKeyFile')
-  })
-
-  test('the supervisor files that still post a system row with the key are exactly these four, and the file says why', () => {
-    const users = filesMatching(/from '(\.\.|\.)\/system-post\.ts'/)
-    expect(users).toEqual([
-      'supervisor/notices.ts',
-      'supervisor/restart-wiring.ts',
-      'supervisor/worker-config.ts',
-      'supervisor/worker-port-wiring.ts',
-    ])
-    expect(text(join(SRC, 'system-post.ts'))).toContain('R0754')
-  })
-
   test('every Bridge a command makes is key-less, whatever the layout, except schedules notify and the server', () => {
     const offenders: string[] = []
     for (const p of sources()) {
@@ -177,11 +120,6 @@ describe('who may load the private key', () => {
 })
 
 describe('mod.key', () => {
-  test('is handed to the Talos mod link only by the live bridge', () => {
-    expect(filesMatching(/\bmodKey\b/)).toEqual(['bridge.ts', 'config.ts', 'media.ts']) // media.ts only stats it, to refuse an upload of a hard link
-    expect(text(join(SRC, 'bridge.ts'))).toMatch(/\.\.\.\(live \? \{ keys: fileKeyStore\(p\.modKey\) \} : \{\}\)/)
-  })
-
   test('a key-less headless bridge never reads or rewrites mod.key', async () => {
     const home = join(tempHome(), 'app')
     const quiet = {

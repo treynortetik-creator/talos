@@ -35,7 +35,7 @@ struct MainUsageLimitTests {
       (check(r)?["needs_you"] as? [String: Any])?["resets_at"] as? String, readAfter: shownAt,
       readBy: Date(timeIntervalSince1970: r.clock.wallMs() / 1000))
     #expect(r.audit.contains("usage_limit_seen"), "\(r.audit)")
-    Thread.sleep(forTimeInterval: 3)
+    Thread.sleep(forTimeInterval: 1)  // timing-ok: a negative window, nothing may come in it
     #expect(keys.keys.isEmpty, "no Enter, no digit, no arrow, no Escape: \(keys.keys)")
     #expect(!r.allEvents.contains(.openTerminal), "Terminals is never raised onto it: \(r.allEvents)")
     #expect(r.posts.filter { $0.contains(line) }.count == 1, "one line: \(r.posts)")
@@ -55,9 +55,9 @@ struct MainUsageLimitTests {
     r.start()
     #expect(r.wait(15) { r.screenContains("Switch to usage credits") }, "drawn")
     #expect(r.wait(15) { r.sup.tickNow(); return r.sup.status.needsYou == .dialog("usage limit") }, "\(String(describing: r.sup.status.needsYou)) audit: \(r.audit)")
-    for _ in 0..<10 {
+    for _ in 0..<4 {
       r.sup.tickNow()
-      Thread.sleep(forTimeInterval: 0.3)
+      Thread.sleep(forTimeInterval: 0.25)  // timing-ok: a negative window, nothing may come in it
     }
     #expect(keys.keys.isEmpty, "no key at all: \(keys.keys) audit: \(r.audit)")
     #expect(!r.audit.contains(" auto_confirm "), "\(r.audit)")

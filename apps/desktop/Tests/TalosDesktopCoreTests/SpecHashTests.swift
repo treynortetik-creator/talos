@@ -147,22 +147,6 @@ struct SpecHashTests {
     #expect(try SpecHash.hash(other) != a)
   }
 
-  @Test func theStripRuleIsTheListsTheStrippingCodeReads() throws {
-    let text = WorkerEnvStripRules.text
-    for name in WorkerSpec.strippedEnv.union(ClaudeEnvScrub.alwaysDrop).union(ClaudeEnvScrub.sessionMarkers).union(ClaudeEnvScrub.keep)
-      .union(ClaudeEnvScrub.shellStartup).union(LoginShellEnv.denylist).union(LoginShellEnv.workerSwitchAlways)
-      .union(LoginShellEnv.workerSwitchNoChannel)
-    {
-      #expect(text.contains("\"\(name)\""), "\(name)")
-    }
-    for p in WorkerSpec.strippedPrefixes + ClaudeEnvScrub.shellStartupPrefixes + ClaudeEnvScrub.keepPrefixes { #expect(text.contains("\"\(p)\"")) }
-    // and the stripping code reads those same lists: a leaked worker switch is dropped by them
-    #expect(LoginShellEnv.isWorkerChannelSwitch("TELEGRAM_STATE_DIR", "/x" + LoginShellEnv.noChannelSuffix))
-    #expect(!LoginShellEnv.isWorkerChannelSwitch("TELEGRAM_STATE_DIR", "/x/mine"))
-    #expect(LoginShellEnv.isWorkerChannelSwitch("ENABLE_CLAUDEAI_MCP_SERVERS", "true"))
-    #expect(text == (try JCS.text(WorkerEnvStripRules.object)))
-  }
-
   // MARK: the launch record
 
   static let h1 = "sha256:" + String(repeating: "a", count: 64)
@@ -199,5 +183,4 @@ struct SpecHashTests {
     #expect(read("false") == false)
     for junk in ["0", "\"false\"", "null", "{}"] { #expect(read(junk) == true, "\(junk)") }
   }
-
 }

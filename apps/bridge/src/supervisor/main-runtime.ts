@@ -6,9 +6,11 @@ import type { ExpiryLine } from '../sdk-thread/auth-expiry.ts'
 import type { MainAskCards } from '../sdk-thread/main-asks.ts'
 import type { SdkMessage, SdkQueryFn } from '../sdk-thread/port.ts'
 import { holdMainTerminalHandover, mainTerminalRequested } from '../sdk-thread/terminal-flip.ts'
+import { keepMainReset } from '../wake-me/limit-reset.ts'
 import { escHintShown } from '../worker-lifecycle/index.ts'
 import { APP_PANE_WAIT_LINE, AppPaneMain, type PaneMain } from './app-pane-main.ts'
 import { type MainDeps, MainSupervisor } from './main.ts'
+import { dropHelpersNote } from './main-helpers-note.ts'
 import { followMainMode, restoredPaneArgs } from './main-permission-state.ts'
 import { MainSdkHost } from './main-sdk.ts'
 import { switchRefusal } from './main-sdk-config-dir.ts'
@@ -99,7 +101,10 @@ export class MainRuntime {
   private clearCutMarkerOnPane() {
     // a Mac: the app runs the pane and this side never has its pid, so the app's own word counts
     const onPane = this.mac ? this.mac.paneUp?.() === true : this.cli.status().panePid !== null
-    if (onPane) this.dropCutMarker()
+    if (!onPane) return // only waiting for the app's pane: what was cut still counts
+    this.dropCutMarker()
+    dropHelpersNote(this.bridgeHome())
+    keepMainReset(this.bridgeHome(), undefined) // Claude Code in a terminal waits for a limit itself: no wake of ours
   }
   private dropCutMarker() {
     removeFile(join(this.bridgeHome(), MAIN_TURN_FILE))
@@ -357,6 +362,10 @@ export class MainRuntime {
       this.switching = false
       this.releaseHold()
       this.dropCutMarker() // also while Main waits for the app's pane, when the SDK host that clears its own marker does not run
+      if (!opts.quiet) {
+        dropHelpersNote(this.bridgeHome())
+        keepMainReset(this.bridgeHome(), undefined) // he stopped Main: it does not go on by itself at the reset
+      }
       await this.active.stop(opts)
     }).finally(applied)
   }

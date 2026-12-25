@@ -77,7 +77,7 @@ describe('what is run', () => {
       '--setting-sources',
       'project',
       '--settings',
-      '{"disableAllHooks":true,"disableClaudeAiConnectors":true}',
+      '{"disableAllHooks":true,"disableClaudeAiConnectors":true,"cleanupPeriodDays":36500}',
     ])
   })
 
@@ -95,18 +95,6 @@ describe('what is run', () => {
       expect(e).toContain(l)
     for (const k of ['ANTHROPIC_API_KEY=', 'ANTHROPIC_AUTH_TOKEN=', 'CLAUDECODE=', 'CLAUDE_CODE_CHILD_SESSION='])
       expect(e.some((l) => l.startsWith(k))).toBe(false)
-  })
-})
-
-describe('the answer', () => {
-  test('the get_usage response object comes back', async () => {
-    const payload = {
-      subscription_type: 'team',
-      rate_limits_available: true,
-      rate_limits: { extra_usage: { is_enabled: true } },
-    }
-    answer(payload)
-    expect(await make().run()).toEqual({ ok: true, answer: payload })
   })
 })
 

@@ -7,7 +7,7 @@
 // "Can't reach Claude" row (QueuedLine), and, for the gap before that or any status exists, "Waiting for <agent> to pick this up…"
 // (PickupLine) from the message's own receipt. The header folds the status words into a tooltip below 56rem, so these lines carry them.
 import { API_UNREACHABLE_LABEL, isSpokenFollowUp, type MessageT, ownValue } from '@talos-app/protocol'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { usePlaceWords } from '../../lib/hostWords.ts'
 import { WORKING } from '../../lib/plainWords.ts'
@@ -16,10 +16,13 @@ import { liveActivity } from '../curtain/logic.ts'
 import { useCurtain, useCurtainListed } from '../curtain/useCurtain.ts'
 import { STILL_WORKING_TEXT, useMovedTurn } from '../session/movedTurn.ts'
 import { useMainTurnHere } from '../session/useMainTurnHere.ts'
-import { offerStopError, offerStopped } from './StoppedStrip.tsx'
+import { offerStopError, offerStopped, useStoppedStrip } from './StoppedStrip.tsx'
 import { useAgentName } from './useThreads.ts'
 import { useDedicated, useThreadState, useWorkingStop } from './WorkingRow.tsx'
 import { useWaitingEditStore } from './waitingEditStore.ts'
+
+/** As tall as the Stop pill with py-1, also without Stop, and so is the room the line leaves: nothing above moves. */
+const LINE_ROOM = 'min-h-13'
 
 export function WorkingLineView(p: {
   agent: string
@@ -38,7 +41,7 @@ export function WorkingLineView(p: {
   return (
     // overflow-anchor: none: the line coming or going is never the browser's scroll anchor, so an owner scrolled up stays put
     // (macOS 26 WebKit moved the view 22 px on its coming, under load, with no script write).
-    <div data-testid="stop-line" className="flex items-center gap-3 px-4 py-1 [overflow-anchor:none]">
+    <div data-testid="stop-line" className={`flex ${LINE_ROOM} items-center gap-3 px-4 py-1 [overflow-anchor:none]`}>
       <span
         aria-hidden="true"
         className={`size-2 shrink-0 rounded-pill bg-accent ${p.waiting ? '' : 'motion-safe:animate-pulse'}`}
@@ -74,7 +77,7 @@ export function WorkingLineView(p: {
  */
 function QueuedLine({ label }: { label: string }) {
   return (
-    <div data-testid="queued-line" className="flex items-center gap-3 px-4 py-1 [overflow-anchor:none]">
+    <div data-testid="queued-line" className={`flex ${LINE_ROOM} items-center gap-3 px-4 py-1 [overflow-anchor:none]`}>
       <span aria-hidden="true" className="size-2 shrink-0 rounded-pill bg-text-2" />
       <span role="status" className="min-w-0 flex-1 text-sm text-text-2">
         {label}
@@ -132,13 +135,27 @@ function usePickupGap(threadId: string): boolean {
 
 function PickupLine({ agent }: { agent: string }) {
   return (
-    <div data-testid="pickup-line" className="flex items-center gap-3 px-4 py-1 [overflow-anchor:none]">
+    <div data-testid="pickup-line" className={`flex ${LINE_ROOM} items-center gap-3 px-4 py-1 [overflow-anchor:none]`}>
       <span aria-hidden="true" className="size-2 shrink-0 rounded-pill bg-text-2" />
       <span role="status" className="min-w-0 flex-1 text-sm text-text-2">
         Waiting for {agent} to pick this up…
       </span>
     </div>
   )
+}
+
+/** The empty room the working line leaves. It goes once it is wholly out of view: any sooner would move the text. */
+function LeftRoom({ onUnseen }: { onUnseen: () => void }) {
+  const box = useRef<HTMLDivElement>(null)
+  const unseen = useRef(onUnseen)
+  unseen.current = onUnseen
+  useEffect(() => {
+    if (!box.current || typeof IntersectionObserver === 'undefined') return
+    const seen = new IntersectionObserver((rows) => rows.at(-1)?.isIntersecting === false && unseen.current())
+    seen.observe(box.current)
+    return () => seen.disconnect()
+  }, [])
+  return <div ref={box} data-testid="left-room" aria-hidden="true" className={LINE_ROOM} />
 }
 
 /**
@@ -152,9 +169,23 @@ export function WorkingLine({ threadId }: { threadId: string }) {
   const w = useWorkingStop(threadId)
   const status = useThreadStatus(threadId)
   const gap = usePickupGap(threadId)
+  const strip = useStoppedStrip(threadId) // after Stop its strip stands above the message box, in place of this room
+  // The room stays until the owner's next message. A line that went with a new connection (a saved "working" that is
+  // over) leaves none.
+  const working = state === 'working'
+  const asked = useTalos((s) => ownValue(s.messages, threadId)?.findLast((m) => m.author === 'owner')?.id)
+  const readySeq = useTalos((s) => s.readySeq)
+  const [was, setWas] = useState({ working, asked, readySeq, room: false })
+  if (was.working !== working || was.asked !== asked || was.readySeq !== readySeq) {
+    const left = was.room || (was.working && was.readySeq === readySeq)
+    setWas({ working, asked, readySeq, room: left && !working && was.asked === asked })
+  }
   if (state === 'queued' && status?.state === 'queued' && status.label === API_UNREACHABLE_LABEL)
     return <QueuedLine label={status.label} />
-  if (state !== 'working') return gap ? <PickupLine agent={agent} /> : null
+  if (!working) {
+    if (gap) return <PickupLine agent={agent} />
+    return was.room && !strip ? <LeftRoom onUnseen={() => setWas((w) => ({ ...w, room: false }))} /> : null
+  }
   return <WorkingLineLive threadId={threadId} agent={agent} w={w} client={client} />
 }
 

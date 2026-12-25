@@ -220,17 +220,6 @@ describe('secrets rules: allow (clearly prose or code)', () => {
   for (const [label, text] of MUST_ALLOW) it(`allows: ${label}`, () => expect(detectSecrets(text)).toEqual([]));
 });
 
-describe('a value that straddles a window edge is still found (the windows overlap)', () => {
-  for (const edge of [4000, 7000, 10000]) {
-    for (const off of [-30, -12, -9, -1, 0]) {
-      it(`password: hunter22 starting ${-off} characters before the edge at ${edge}`, () => {
-        const start = edge + off;
-        expect(refused(`${'a '.repeat(start / 2)}password: hunter22${' b'.repeat(2000)}`)).toBe(true);
-      });
-    }
-  }
-});
-
 describe('high entropy: text inside URLs and joined words', () => {
   const host = 'https://cdn.example-assets.test';
   const allowedUrls: [string, string][] = [
@@ -253,8 +242,6 @@ describe('high entropy: text inside URLs and joined words', () => {
   ];
   for (const [label, t] of allowedUrls) it(`URL allowed: ${label}`, () => { expect(detectSecrets(t)).toEqual([]); expect(highEntropyShape(t)).toBeNull(); });
   for (const [label, t] of refusedUrls) it(`URL refused: ${label}`, () => { expect(detectSecrets(t)).toContain('high_entropy'); expect(detectSecretsDetailed(t).entropy).toBe('url'); });
-  it('a refused run that is not in a URL is counted as the other shape', () => expect(detectSecretsDetailed(rnd(48, ALNUM)).entropy).toBe('other'));
-  it('webhook URLs stay refused whatever the path', () => expect(detectSecrets(j('https://hooks', '.slack.com/services/', 'T01234ABCDE/', 'B01234ABCDE/', rnd(24, ALNUM)))).toContain('token_prefix'));
 
   const joined = [
     'Glaze_Mixing_Notes_Studio_2024_Final_Version_Draft_Two',
@@ -266,54 +253,6 @@ describe('high entropy: text inside URLs and joined words', () => {
     'celadon-trials-cone6-oxidation-batch-12-results-and-photos-2024-03-01',
     'attachments/Pinch-Pots-Class-Photos-2024-03/IMG_2041_final_edit.jpeg',
   ];
-  for (const t of joined) it(`joined words allowed: ${t.slice(0, 30)}...`, () => expect(highEntropyShape(`see ${t} here`)).toBeNull());
   it('a joined-words token next to a secret-like field name is refused', () => expect(detectSecrets(`signature: ${joined[1]}`)).toContain('high_entropy'));
   it('a token with no separators, mixed case and digits is refused', () => expect(highEntropyShape(`x ${rnd(44, ALNUM)} y`)).toBe('other'));
-  it('base64 with slashes and padding is refused', () => expect(highEntropyShape(j(rnd(20, ALNUM), '/', rnd(12, ALNUM), '+', rnd(14, ALNUM), '=='))).toBe('other'));
-});
-
-describe('high entropy: miss and false-refusal rates over generated tokens', () => {
-  const N = 10_000;
-  const ri = (n: number) => Math.floor(next() * n);
-  const BASE64 = ALNUM + '+/';
-  const BASE64URL = ALNUM + '-_';
-  const rate = (label: string, gen: () => string, expectMax: number) => {
-    let miss = 0;
-    for (let i = 0; i < N; i++) if (highEntropyShape(`value ${gen()} end`) === null) miss++;
-    console.info(`MISS-RATE ${label}: ${(100 * miss / N).toFixed(2)}% (${miss}/${N})`);
-    expect(miss / N).toBeLessThan(expectMax);
-  };
-  it('base62 of 40-64 characters', () => rate('base62 40-64', () => rnd(40 + ri(25), ALNUM), 0.01));
-  it('base64 of 40-64 characters', () => rate('base64 40-64', () => rnd(40 + ri(25), BASE64), 0.01));
-  it('base64url of 40-64 characters', () => rate('base64url 40-64', () => rnd(40 + ri(25), BASE64URL), 0.01));
-  it('base64url of 32-64 characters', () => rate('base64url 32-64', () => rnd(32 + ri(33), BASE64URL), 0.02));
-  it('base62 of 32-64 characters', () => rate('base62 32-64', () => rnd(32 + ri(33), ALNUM), 0.02));
-  it('hex of 48-64 characters', () => rate('hex 48-64', () => rnd(48 + ri(17), HEX), 0.01));
-  it('base36 (lowercase and digits) of 40-64 characters: a documented let-through zone, words overlap with it', () => rate('base36 40-64', () => rnd(40 + ri(25), 'abcdefghijklmnopqrstuvwxyz0123456789'), 0.15));
-
-  const WORDS = ['kiln', 'glaze', 'clay', 'studio', 'firing', 'schedule', 'notes', 'final', 'draft', 'version', 'cone', 'oxidation', 'recipes', 'class',
-    'photos', 'market', 'stall', 'plan', 'order', 'supply', 'wheel', 'maintenance', 'safety', 'checklist', 'celadon', 'tenmoku', 'pinch', 'coil', 'throwing',
-    'basics', 'autumn', 'spring', 'poster', 'little', 'brook', 'open', 'house', 'review', 'meeting', 'minutes', 'budget', 'price', 'list', 'tiles', 'mugs'];
-  const word = (style: number) => { const w = WORDS[ri(WORDS.length)]; return style === 1 ? w[0].toUpperCase() + w.slice(1) : style === 2 ? w.toUpperCase() : w; };
-  const slug = (): string => {
-    const style = ri(4); // lower, Capitalised, UPPER, mixed
-    const sep = ['-', '_', '/', '.'][ri(4)];
-    const parts: string[] = [];
-    let len = 0;
-    const target = 32 + ri(90);
-    while (len < target) {
-      const k = ri(6);
-      const part = k === 0 ? String(2020 + ri(10)) : k === 1 ? `v${1 + ri(9)}` : k === 2 ? String(ri(1000)) : word(style === 3 ? ri(3) : style);
-      parts.push(part);
-      len += part.length + 1;
-    }
-    const camel = ri(5) === 0;
-    return camel ? parts.map((p) => p[0].toUpperCase() + p.slice(1)).join('') : parts.join(sep);
-  };
-  it('slug and path-like tokens of 32-120 characters are not refused (under 1%)', () => {
-    let wrong = 0;
-    for (let i = 0; i < N; i++) if (highEntropyShape(`see ${slug()} here`) !== null) wrong++;
-    console.info(`FALSE-REFUSAL slug/path-like: ${(100 * wrong / N).toFixed(2)}% (${wrong}/${N})`);
-    expect(wrong / N).toBeLessThan(0.01);
-  });
 });

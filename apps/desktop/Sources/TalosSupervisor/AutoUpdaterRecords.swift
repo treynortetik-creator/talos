@@ -39,6 +39,22 @@ extension AutoUpdater {
       .flatMap { try? JSONDecoder().decode(AutoUpdate.Result.self, from: $0) }
   }
 
+  /// The new bridge's own reason for not starting, when it left one for this update (`AutoUpdate.startFailure`).
+  private func startFailure(_ p: AutoUpdate.Pending) -> String? {
+    AutoUpdate.startFailure(FileManager.default.contents(atPath: options.talosHome + "/start-failed.json"), pending: p)
+  }
+
+  /// The audit row's cause of a failed update: the reason the bridge gave, not a bare `unhealthy`.
+  func failureCause(_ p: AutoUpdate.Pending, _ why: AutoUpdate.Failure) -> String {
+    (why == .unhealthy ? startFailure(p).map { "bridge_start: " + $0 } : nil) ?? why.rawValue
+  }
+
+  /// The line for a version the health gate rolled back, with the bridge's reason behind Details.
+  func failUnhealthy(_ line: String, _ p: AutoUpdate.Pending) {
+    let reason = startFailure(p)
+    fail(line, why: reason == nil ? nil : .unhealthy, detail: reason)
+  }
+
   /// Version to when it last failed (wall seconds).
   func failedRecord() -> [String: Double] {
     guard let d = FileManager.default.contents(atPath: failedPath), d.count < 16_384,

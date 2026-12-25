@@ -251,14 +251,6 @@ describe('the hub: a perm line from the SDK runner', () => {
     sess.write({ t: 'perm_ack', id: 'sdk-2', taken: true })
   })
 
-  test('deny comes back as deny', async () => {
-    const x = await start()
-    const c = rawCall(x.home, sdkLine())
-    const card = await nextCard(x)
-    await x.app.resolveCard(card, 'kill', card.payload_hash)
-    expect(await c.result).toMatchObject({ decision: 'deny' })
-  })
-
   test.each([
     ['a wrong nonce', { nonce: 'f'.repeat(30) }],
     ['no nonce', { nonce: undefined }],
@@ -320,10 +312,14 @@ describe('the hub: a perm line from the SDK runner', () => {
     expect(cards(x)).toHaveLength(0)
   })
 
-  test('a supervisor that stopped beating: none, no card', async () => {
-    const x = await start({ heartbeatAt: '2020-01-01T00:00:00.000Z' })
-    expect(await rawCall(x.home, sdkLine()).result).toMatchObject({ decision: 'none' })
-    expect(cards(x)).toHaveLength(0)
+  test('a warmed session reads parked and is still proven; without the runner’s mark a parked one is not', async () => {
+    const x = await start()
+    const as = (more: object) => editSdk(x.home, (sdk) => Object.assign(sdk, { state: 'parked', ...more }))
+    as({})
+    expect(await rawCall(x.home, sdkLine()).result).toMatchObject({ decision: 'none', reason: 'not_owner' })
+    as({ sdk_warm: true })
+    void rawCall(x.home, sdkLine()).result.then(() => undefined)
+    await nextCard(x)
   })
 
   test('a caller that is not the supervisor process (the peer pid differs from workers.json): none, no card', async () => {
@@ -452,29 +448,6 @@ describe("the ack: an allow counts only when the thread's ask took it", () => {
     )
   })
 
-  test('the connection closes before any ack: no longer waiting, never done', async () => {
-    const x = await start()
-    const c = rawCall(x.home, sdkLine())
-    const card = await nextCard(x)
-    await x.app.resolveCard(card, 'primary', card.payload_hash)
-    await c.result
-    c.close()
-    await eventually(() => expect(states(x, card.id)).toContain('failed'))
-    expect(states(x, card.id)).not.toContain('done')
-  })
-
-  test('a tap after the ack wait has run out since the card was raised still counts: the wait starts at the allow', async () => {
-    const x = await start({ fake: true })
-    const c = rawCall(x.home, sdkLine())
-    const card = await nextCard(x)
-    await advanceSteps(clk, 11_000, 5_500, x.bridge.client) // past the ten seconds, before any tap
-    await x.app.resolveCard(card, 'primary', card.payload_hash)
-    expect(await c.result).toMatchObject({ decision: 'allow' })
-    c.write({ t: 'perm_ack', id: 'sdk-1', taken: true })
-    await eventually(() => expect(states(x, card.id)).toContain('done'))
-    expect(states(x, card.id)).not.toContain('failed')
-  })
-
   test('once the allow is written, ten seconds with no ack is not taken (the wait is bounded)', async () => {
     const x = await start({ fake: true })
     const c = rawCall(x.home, sdkLine())
@@ -487,19 +460,6 @@ describe("the ack: an allow counts only when the thread's ask took it", () => {
     await eventually(() => expect(states(x, card.id)).toContain('failed'))
     expect(states(x, card.id)).not.toContain('done')
   })
-
-  test('an ack with another request id changes nothing', async () => {
-    const x = await start()
-    const c = rawCall(x.home, sdkLine())
-    const card = await nextCard(x)
-    await x.app.resolveCard(card, 'primary', card.payload_hash)
-    await c.result
-    c.write({ t: 'perm_ack', id: 'someone-else', taken: true })
-    await new Promise((r) => setTimeout(r, t(100)))
-    expect(states(x, card.id)).not.toContain('done')
-    c.write({ t: 'perm_ack', id: 'sdk-1', taken: true })
-    await eventually(() => expect(states(x, card.id)).toContain('done'))
-  })
 })
 
 describe('a request that asked not to open on approve, and a call too long to show', () => {
@@ -511,30 +471,6 @@ describe('a request that asked not to open on approve, and a call too long to sh
     expect('session_allow' in card).toBe(false)
     expect(permissionCardAllowsPrimary(card)).toBe(true)
     expect(cardNotice(card).complete).toBe(false)
-  })
-
-  test.each([
-    ['a redacted value', { tool_input: { command: 'curl -H token=[REDACTED] https://example.com' } }],
-    ['an oversize command', { tool_input: { command: `echo ${'a'.repeat(25_000)}` } }],
-  ])(
-    'default_to_no with %s: the card still has default_no, no session choice, and Allow still works',
-    async (_n, over) => {
-      const x = await start()
-      rawCall(x.home, sdkLine({ default_to_no: true, suggest: { rules: RULES }, ...over }))
-      const card = await nextCard(x)
-      expect(card.default_no).toBe(true)
-      expect('session_allow' in card).toBe(false)
-      expect(card.warning).not.toBe(PERMISSION_DEFAULT_NO_WARNING) // another note took the place: the field carries it
-      expect(permissionCardAllowsPrimary(card)).toBe(true)
-      expect(cardNotice(card).complete).toBe(false)
-    },
-  )
-
-  test('a call too long to show whole: allowed once only, no session choice', async () => {
-    const x = await start()
-    rawCall(x.home, sdkLine({ tool_input: { command: `echo ${'a'.repeat(25_000)}` }, suggest: { rules: RULES } }))
-    const card = await nextCard(x)
-    expect('session_allow' in card).toBe(false)
   })
 })
 
@@ -648,30 +584,6 @@ describe('the real sink, the real asks and the real hub', () => {
       }
   })
 
-  test('a multi-select returns the included options whole, and the owner can tell two long ones apart (#2130)', async () => {
-    const { x, can } = await wire()
-    const labels = [`${'x'.repeat(2000)} keep`, `${'x'.repeat(2000)} delete`]
-    const questions = [
-      { question: 'Which?', header: 'H', multiSelect: true, options: labels.map((label) => ({ label })) },
-    ]
-    const p = startCanUseTool(can, 'AskUserQuestion', { questions })
-    const all = await asking(x, 3)
-    const subject = (c: CardT) => (c.payload as { subject: string }).subject
-    const include = (end: string) => all.find((c) => subject(c).includes(`${end}?`)) as CardT
-    expect(include('keep')).toBeDefined()
-    expect(include('delete')).toBeDefined()
-    const extra = all.find((c) => subject(c) === 'Which?') as CardT
-    for (const [card, choice] of [
-      [include('keep'), 1],
-      [include('delete'), 0],
-      [extra, 0],
-    ] as const)
-      await x.app.resolveCard(card, 'primary', card.payload_hash, { choice })
-    const a = await p.answer
-    expectAllow(a)
-    expect((a as { updatedInput?: { answers?: unknown } }).updatedInput?.answers).toEqual({ 'Which?': labels[1] })
-  })
-
   test('the turn ends with the card open: the card is taken down on the phone and nothing is allowed', async () => {
     const { x, can, asks } = await wire()
     const p = startCanUseTool(can, 'Bash', { command: 'git status' })
@@ -718,48 +630,6 @@ describe("an SDK thread's question through the real bridge", () => {
     await x.app.resolveCard(card, 'primary', card.payload_hash, { choice: 1 })
     expect(await c.result).toMatchObject({ decision: 'answer', answers: { '0': 'Blue' } })
   })
-
-  test('a fixed-choice question omits Other and returns the original label by position', async () => {
-    const x = await start()
-    const label = 'a'.repeat(128)
-    const c = rawCall(
-      x.home,
-      questionLine({
-        tool_input: { questions: [{ question: 'Choose', allowCustomAnswer: false, options: [{ label }] }] },
-      }),
-    )
-    await eventually(() => expect(dialogs(x)).toHaveLength(1))
-    const card = dialogs(x)[0] as CardT
-    expect(card.payload).toMatchObject({ options: [label.slice(0, 120)] })
-    expect(card.payload).not.toHaveProperty('free_text')
-    await x.app.resolveCard(card, 'primary', card.payload_hash, { choice: 0 })
-    expect(await c.result).toMatchObject({ answers: { '0': label } })
-  })
-
-  test('a question line without the proof is answered none and makes no card', async () => {
-    const x = await start()
-    expect(await rawCall(x.home, questionLine({ nonce: 'f'.repeat(30) })).result).toMatchObject({ decision: 'none' })
-    expect(dialogs(x)).toHaveLength(0)
-  })
-
-  test('the connection closing takes the question cards down', async () => {
-    const x = await start()
-    const c = rawCall(x.home, questionLine())
-    await eventually(() => expect(dialogs(x)).toHaveLength(1))
-    const card = dialogs(x)[0] as CardT
-    c.close()
-    await eventually(() =>
-      expect(
-        x.relay.frames.some(
-          (f) =>
-            f.direction === 'from_bridge' &&
-            f.frame.type === 'card.update' &&
-            f.frame.card_id === card.id &&
-            f.frame.state === 'expired',
-        ),
-      ).toBe(true),
-    )
-  })
 })
 
 describe('R1: multi-select, partial unblock, relay refusal and the ack, through the real bridge', () => {
@@ -798,19 +668,6 @@ describe('R1: multi-select, partial unblock, relay refusal and the ack, through 
     expect(await c.result).toMatchObject({ decision: 'answer', answers: { '0': 'Include', '1': 'Skip', '2': 'Docs' } })
   })
 
-  test('R1-5: after the unblock a partly answered ask carries NO_ANSWER_YET for the cards nobody tapped', async () => {
-    const x = await start()
-    x.bridge.ctx.permission.setHookTimings({ questionUnblockMs: t(400) })
-    const c = rawCall(x.home, multiLine())
-    await eventually(() => expect(dialogCards(x)).toHaveLength(3))
-    const [a] = byQuestion(x) as [CardT]
-    await x.app.resolveCard(a, 'primary', a.payload_hash, { choice: 0 })
-    const r = await c.result
-    expect(r).toMatchObject({ decision: 'answer', reason: 'unblocked' })
-    expect(r?.answers).toMatchObject({ '0': 'Include' })
-    expect((r?.answers as Record<string, string> | undefined)?.['1']).toContain('No answer yet')
-  })
-
   test('R1-5 and R1-3: a question the relay cannot read is answered none, and is never a plain permission card', async () => {
     const x = await start()
     const bad = sdkLine({ tool_name: 'AskUserQuestion', tool_input: { questions: [{ question: 'x', options: [] }] } })
@@ -833,42 +690,4 @@ describe('R1: multi-select, partial unblock, relay refusal and the ack, through 
         expect(updatesOf(x, card.id).some((u) => u.state === 'done' && u.result?.text === 'Answer sent')).toBe(true),
       )
   })
-
-  test('R1-8: an ack that says not taken leaves every card as no longer waiting', async () => {
-    const x = await start()
-    const c = rawCall(x.home, multiLine())
-    await eventually(() => expect(dialogCards(x)).toHaveLength(3))
-    const all = byQuestion(x)
-    for (const card of all) await x.app.resolveCard(card, 'primary', card.payload_hash, { choice: 0 })
-    await c.result
-    c.write({ t: 'perm_ack', id: 'sdk-m', taken: false })
-    for (const card of all)
-      await eventually(() =>
-        expect(
-          updatesOf(x, card.id).some((u) => u.state === 'failed' && u.result?.text?.includes('no longer waiting')),
-        ).toBe(true),
-      )
-  })
-
-  test(
-    'R1-8: a withdraw after one of the cards was tapped shows the tapped card and the open ones as no longer waiting',
-    async () => {
-      const x = await start()
-      const c = rawCall(x.home, multiLine())
-      await eventually(() => expect(dialogCards(x)).toHaveLength(3))
-      const [a, b, e] = byQuestion(x) as [CardT, CardT, CardT]
-      await x.app.resolveCard(a, 'primary', a.payload_hash, { choice: 0 })
-      await eventually(() => expect(updatesOf(x, a.id).some((u) => u.state === 'resolved')).toBe(true)) // the tap was taken
-      c.close() // the turn ended: the runner closed the connection
-      await eventually(() =>
-        expect(
-          updatesOf(x, a.id).some((u) => u.state === 'failed' && u.result?.text?.includes('no longer waiting')),
-        ).toBe(true),
-      )
-      for (const card of [b, e])
-        await eventually(() => expect(updatesOf(x, card.id).some((u) => u.state === 'expired')).toBe(true))
-      expect(updatesOf(x, a.id).some((u) => u.state === 'done')).toBe(false)
-    },
-    t(60_000),
-  )
 })

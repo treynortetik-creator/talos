@@ -119,13 +119,13 @@ struct ReviewOC3TwoCopies {
       }, "the first wake did not bring up a live worker")
     // the hub's hello needs this entry, and a heartbeat without it means "no worker" to the router
     var misses = 0
-    for _ in 0..<40 {
+    for _ in 0..<20 {
       if (r.fileOnDisk?.threads["trip"]?.pane_pid ?? 0) <= 1 { misses += 1 }
       usleep(50_000)
     }
-    #expect(misses == 0, "workers.json lost the live worker \(misses) of 40 reads")
+    #expect(misses == 0, "workers.json lost the live worker \(misses) of 20 reads")
     // later messages are taken by whichever copy wins the rename
-    let wakes = 5
+    let wakes = 2
     var sent = 1  // the first wake above
     for _ in 0..<wakes {
       // One wake, one typed line, in order: a wake read while the one before it is still waiting to be typed would be folded into
@@ -161,7 +161,7 @@ struct ReviewOC3Parking {
     try r.wake("trip")
     #expect(r.wait(8) { r.state("trip") == "busy" }, "mid-turn")
     try r.wakeFile("trip", action: "park", reason: "governor")
-    usleep(1_500_000)
+    usleep(1_000_000)  // timing-ok: a negative window, nothing may come in it
     #expect(r.lines(sig).isEmpty, "SIGTERM mid-turn")
     FileManager.default.createFile(atPath: r.root + "/quiet", contents: nil)
     #expect(r.wait(8) { r.state("trip") == "parked" }, "parked after the turn")

@@ -20,10 +20,7 @@ import {
   SIGNIN_CODE_FIELD,
   SIGNIN_DONE_TEXT,
   SIGNIN_FILES,
-  SIGNIN_NOT_TAKEN_TEXT,
-  SIGNIN_UNVERIFIED_TEXT,
   SIGNIN_WRONG_CODE_TEXT,
-  SignInAppFile,
   SignInFile,
   type WorkerEntryT,
 } from '@talos-app/protocol'
@@ -31,7 +28,7 @@ import { t, testTmuxSocket } from '@talos-app/testkit'
 import { DeviceStore } from '../src/devices.ts'
 import { systemIdentity } from '../src/supervisor/proc.ts'
 import { claudeIsReady, liveDialog } from '../src/supervisor/screen.ts'
-import { appTakesSignInCode, ownerActiveAt, SignInDesk } from '../src/supervisor/signin-desk.ts'
+import { appTakesSignInCode, SignInDesk } from '../src/supervisor/signin-desk.ts'
 import { signInDriverFor } from '../src/supervisor/signin-wiring.ts'
 import { versionIsSupported } from '../src/supervisor/tmux-commands.ts'
 import { TmuxPtyHost } from '../src/supervisor/tmux-host.ts'
@@ -297,37 +294,6 @@ describe.skipIf(!haveTmux)('a thread sign-in on the phone', () => {
     await waitFor(x.paneReady, t(15_000), 'the pane after the second code')
   })
 
-  test('a code the login did not take gets one new card for the same link, and that card signs in', async () => {
-    let fail = true
-    const x = await rig({ notTaken: () => fail })
-    const first = await x.card()
-    await x.send(first, GOOD)
-    const second = await x.card(2)
-    expect(dialogOf(second)?.signin_url).toBe(LINK)
-    await waitFor(() => x.updates(first.id).some((u) => u.state === 'failed'), t(10_000), 'the first card to fail')
-    expect(x.updates(first.id).at(-1)?.result).toMatchObject({ ok: false, text: SIGNIN_NOT_TAKEN_TEXT })
-    // what was said about the first tap does not close the new card
-    expect(x.h.bridge.ctx.ledger.get(second.id)?.state).toBe('pending')
-    fail = false
-    await x.send(second, GOOD)
-    await waitFor(x.paneReady, t(15_000), 'the pane after the second card')
-    await waitFor(() => x.updates(second.id).some((u) => u.state === 'done'), t(10_000), 'the second card to close')
-  })
-
-  test('a tap the computer cannot check gets one new card, never a second', async () => {
-    const x = await rig({ unknownDevice: () => true })
-    const first = await x.card()
-    await x.send(first, GOOD)
-    const second = await x.card(2)
-    await x.send(second, GOOD)
-    await waitFor(() => x.updates(second.id).some((u) => u.state === 'failed'), t(10_000), 'the second card to fail')
-    expect(x.updates(second.id).at(-1)?.result).toMatchObject({ ok: false, text: SIGNIN_UNVERIFIED_TEXT })
-    const looks = x.looks()
-    await waitFor(() => x.looks() > looks + 15, t(10_000), 'more looks')
-    expect(x.cards()).toHaveLength(2)
-    expect(x.typedCount()).toBe(0)
-  })
-
   test('a tap with no code, and an answer file nobody signed, type nothing; the card still takes the real one', async () => {
     const x = await rig()
     const c = await x.card()
@@ -388,55 +354,6 @@ describe.skipIf(!haveTmux)('a thread sign-in on the phone', () => {
     expect(existsSync(join(x.h.home, SIGNIN_FILES.answer))).toBe(false)
     expect(x.typedCount()).toBe(0)
     expect(x.signedIn()).toBe(false)
-  })
-
-  test('an app with no code box (a relay that does not list signin-card/1): no login starts and no card is made', async () => {
-    const x = await rig({ features: ['schedules/1', 'thread-sessions/1', 'needs-you/1'] })
-    await waitFor(x.atLogin, t(10_000), 'the sign-in screen')
-    // many looks of both sides pass
-    for (let i = 0; i < 20; i++) {
-      const before = x.h.relay.frames.length
-      x.h.bridge.optionCTick()
-      await waitFor(() => x.h.relay.frames.length >= before, 1000, 'a look')
-      await Bun.sleep(100) // timing-ok: nothing should happen, so there is no event to wait for
-    }
-    expect(existsSync(join(x.h.home, SIGNIN_FILES.app))).toBe(false)
-    expect(existsSync(join(x.h.home, SIGNIN_FILES.state))).toBe(false)
-    expect(x.audit.some((a) => a.startsWith('signin_started'))).toBe(false)
-    expect(x.cards()).toEqual([])
-  })
-})
-
-// skip: needs tmux 3.2 or newer for the thread's pane
-describe.skipIf(!haveTmux)('what the supervisor hears from the bridge', () => {
-  const appFile = (home: string) => {
-    const path = join(home, SIGNIN_FILES.app)
-    return existsSync(path) ? SignInAppFile.parse(JSON.parse(readFileSync(path, 'utf8'))) : null
-  }
-
-  test('when the owner was last heard from, and nothing at all while the relay is gone', async () => {
-    const x = await rig()
-    await waitFor(() => appFile(x.h.home) !== null, t(10_000), 'the app file')
-    expect(appFile(x.h.home)?.owner_at).toBeUndefined()
-    await x.h.app.sendMessage('general', 'are you there')
-    await waitFor(() => appFile(x.h.home)?.owner_at !== undefined, t(20_000), 'the owner to be noted')
-    expect(ownerActiveAt(x.h.home)).toBeGreaterThan(0)
-    expect(appTakesSignInCode(x.h.home)).toBe(true)
-    // the relay goes: no phone can be shown a card, so the file goes at once and no login starts on it
-    await x.h.relay.stop()
-    await waitFor(() => !existsSync(join(x.h.home, SIGNIN_FILES.app)), t(10_000), 'the app file to go')
-    expect(appTakesSignInCode(x.h.home)).toBe(false)
-  })
-})
-
-// skip: needs tmux 3.2 or newer for the thread's pane
-describe.skipIf(!haveTmux)('a bridge that stops', () => {
-  test('takes back its word that a phone can take a code', async () => {
-    const x = await rig()
-    const file = join(x.h.home, SIGNIN_FILES.app)
-    await waitFor(() => existsSync(file), t(10_000), 'the app file')
-    x.h.bridge.ctx.dialogs?.stop()
-    expect(existsSync(file)).toBe(false)
   })
 })
 

@@ -83,8 +83,8 @@ Collect answers into a map keyed by the placeholder names listed at the bottom o
 ## Step 2 — Render the config
 
 1. Copy `templates/CLAUDE.md.tmpl` → `CLAUDE.md` at the project root.
-2. Substitute **every** `{{TOKEN}}` from the interview map.
-3. There is no setup-first section in the config: an agent works right away, and `python3 scripts/render-default.py --into .` renders the same file with "not yet captured" for anything the interview has not asked yet. If this session dies, `wiki/_onboarding-progress.md` is the resume anchor.
+2. Substitute **every** `{{TOKEN}}` from the interview map. A line with no answer is left out, and so is a heading with nothing under it. `TBD` counts as no answer. On a line with several answers, keep only those given and drop leftover label words, commas and "at". A line missing in `CLAUDE.md` is taken from `templates/CLAUDE.md.tmpl`.
+3. There is no setup-first section in the config: an agent works right away, and `python3 scripts/render-default.py --into .` renders the same file and leaves out every line the interview has not answered yet. If this session dies, `wiki/_onboarding-progress.md` is the resume anchor.
 4. **Verify:** `grep -rnE '\{\{[A-Z_]+\}\}' CLAUDE.md` must return nothing.
 
 ---
@@ -104,10 +104,10 @@ Collect answers into a map keyed by the placeholder names listed at the bottom o
 **Render every placeholder in those five** — including `{{DATE}}` in `HANDOFF.md`
 (today's date, `YYYY-MM-DD`).
 
-`memory/rules-ledger.md` is the other half of `CLAUDE.md`: `CLAUDE.md` holds one-line triggers keyed
-`[R-nn]`, and the ledger holds the reason for each key. Then run `bash scripts/claude-md-lint.sh`; it must
+`CLAUDE.md` is the owner's own; Talos's rules are in `.claude/rules/`. If a rule keyed `[R-nn]` is ever added to `CLAUDE.md`,
+its reason goes in `memory/rules-ledger.md` under the same key. Then run `bash scripts/claude-md-lint.sh`; it must
 pass (word cap, every red-marked line keyed, every key has a ledger entry). It runs again from
-`verify-install.sh` and the weekly lint job, so the config cannot quietly grow back into an essay.
+`verify-install.sh` and the weekly lint job.
 
 **Already present, do not recreate — just confirm they exist:**
 `wiki/_index.md` · `wiki/README.md` · `wiki/_changelog.md` ·

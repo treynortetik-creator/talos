@@ -207,8 +207,8 @@ class NeverBesideALiveRun(Base):
 
 class BackgroundRunNow(Base):
     def test_start_and_the_cli_run_under_yesterdays_key(self):
-        for how in ("api start", "chronos run"):
-            for before in ("failed-nightly-" + Y, "ran-nightly-" + Y, "stalled-nightly-" + Y):
+        for how, kinds in (("api start", ("failed", "stalled")), ("chronos run", ("ran",))):
+            for before in (kind + "-nightly-" + Y for kind in kinds):
                 e, again = self.env(before), before.startswith("ran-")
                 if how == "api start":
                     out, _ = api(e, ["start", "nightly"], {"again": again}, now=T + "T00:30", CHRONOS_POLL_S="1")

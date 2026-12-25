@@ -33,7 +33,7 @@ const env = gateTestEnv({
   GIT_COMMITTER_EMAIL: 't@example.com',
 })
 
-const CHECKS = ['typecheck', 'lint', 'notices', 'personal', 'size', 'retries', 'timing']
+const CHECKS = ['typecheck', 'lint', 'notices', 'personal', 'retries', 'timing']
 
 function repo() {
   const T = mkdtempSync(join(tmpdir(), 'gate-fast-'))

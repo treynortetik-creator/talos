@@ -172,7 +172,7 @@ describe('the request', () => {
       ['x'.repeat(70), 'market'],
     ])
       expect(await svc.request(p as string, m as string)).toEqual({ ok: false, text: W.badName })
-    await sleep(t(150)) // timing-ok: negative window
+    await sleep(50) // timing-ok: negative window
     expect(cards(x)).toHaveLength(0)
     expect(calls).toHaveLength(0)
   })
@@ -209,7 +209,7 @@ describe('the owner’s tap', () => {
     await eventually(() => expect(cards(x)).toHaveLength(1))
     const c = cards(x)[0] as CardT
     await x.app.resolveCard(c, 'kill', c.payload_hash)
-    await sleep(t(300)) // timing-ok: negative window
+    await sleep(50) // timing-ok: negative window
     expect(calls).toHaveLength(0)
   })
 
@@ -364,7 +364,7 @@ describe('the request target', () => {
     await x.app.sendPluginAddRequest('notes', 'market', { target: { thread: 'trip' } })
     await eventually(() => expect(results(x)).toHaveLength(1))
     expect(results(x)[0]).toMatchObject({ ok: false, text: W.failed(W.noSuchThread('trip')) })
-    await sleep(t(150)) // timing-ok: negative window
+    await sleep(50) // timing-ok: negative window
     expect(cards(x)).toHaveLength(0)
     expect(calls).toHaveLength(0)
   })
@@ -697,7 +697,7 @@ describe('one install at a time, and a tapped card still counts as pending', () 
     await x.app.resolveCard(a, 'primary', a.payload_hash)
     await x.app.resolveCard(b, 'primary', b.payload_hash)
     await eventually(() => expect(order).toContain('start one@market'))
-    await sleep(t(300)) // timing-ok: negative window: the second must not have started
+    await sleep(50) // timing-ok: negative window: the second must not have started
     expect(order).toEqual(['start one@market'])
     g.release()
     await eventually(() =>

@@ -19,9 +19,11 @@ import type { BridgeContext } from '../context.ts'
 import { DeviceStore } from '../devices.ts'
 import { removeFile, writeJsonAtomic } from '../fsutil.ts'
 import { sdkMainState } from '../main-wake.ts'
+import { NOT_GOING_ON_LINE } from '../sdk-thread/owner-stop.ts'
 import { bounded } from '../sdk-thread/runner-util.ts'
 import { readSmallFile } from '../small-file.ts'
 import { applyDurableSync } from '../sqlite-sync.ts'
+import { dropMainReset } from '../wake-me/limit-reset.ts'
 
 type Control = Extract<Frame, { type: 'session.control' }>
 type Result = Pick<ModControlResultT, 'ok' | 'text' | 'code'>
@@ -32,7 +34,9 @@ export const STOPPED_WITH_TASKS = 'Background tasks still running · tap Stop ag
 const plural = (n: number) => `${n} background task${n === 1 ? '' : 's'}`
 /** An idle Stop's answers (not a turn that was stopped, so no stop notice goes with them). */
 export const isTaskStopAnswer = (text: string) =>
-  /^(Stopped \d+ background task|Couldn.t stop \d+|No background tasks|That command already ended)/.test(text)
+  /^(Stopped \d+ background task|Couldn.t stop \d+|No background tasks|Stopped\. Talos won|That command already ended)/.test(
+    text,
+  )
 const mismatch = () => fail('turn_mismatch', 'Main’s turn changed. Try again from its current session.')
 function check(
   f: Control,
@@ -167,6 +171,9 @@ export async function takeMainControl(
         result = fail('worker_unavailable', 'Main did not confirm the control.')
       }
     }
+    // a Stop that found no turn (it may just have ended at the plan's limit) still means "don't go on"
+    if (f.action === 'stop' && !live?.busy && dropMainReset(home) && !result.ok)
+      result = { ok: true, text: NOT_GOING_ON_LINE }
     update.run(JSON.stringify({ ...result, control_id: f.control_id }), id, 'running')
   } finally {
     db.close()

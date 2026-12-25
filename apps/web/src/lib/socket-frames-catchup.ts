@@ -49,6 +49,7 @@ export function onReady(ctx: FrameContext, frame: FrameOf<'ready'>): void {
     ...(frame.threads ? { threads: frame.threads } : frame.agent_config ? { threads: frame.agent_config.threads } : {}),
     ...(frame.unread ? { unread: quietUnread(withoutDeleted(frame.unread, frame.agent_config ?? st.config)) } : {}),
     ...(frame.read_upto ? { readUpto: frame.read_upto } : {}),
+    threadUse: frame.thread_use, // absent from an older relay: what a newer one said no longer counts
     ...(frame.statuses ? { statuses: Object.fromEntries(frame.statuses.map((x) => [x.thread_id, x])) } : {}),
     cards,
     lastSeq: Math.max(st.lastSeq, 0),

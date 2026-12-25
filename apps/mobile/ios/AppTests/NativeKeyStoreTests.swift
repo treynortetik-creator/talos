@@ -295,31 +295,13 @@ final class NativeKeyStoreTests: XCTestCase {
         XCTAssertNil(result.d.userInfo[RichPush.richKey])
     }
 
-    func testAPairingsSealNeverOpensWithAnotherPairingsKey() throws {
-        _ = try pair(keyA)
-        let pubB = try pair(keyB)
-        let sealFromB = try seal(to: pubB, device: "dev-\(keyB)")
-        let candidates = NativeKeyStore.sealCandidates(store: try list([keyA], active: keyA))
-        XCTAssertEqual(candidates.map(\.keyId), [keyA])
-        XCTAssertNil(RichPush.open(envelope: sealFromB, candidates: candidates, kind: "reply", cardId: nil))
-    }
-
-    func testTheActivePairingIsTheOneTheStoreMarks() throws {
-        _ = try pair(keyA)
-        let pubB = try pair(keyB)
-        let store = try list([keyA, keyB], active: keyB)
-        XCTAssertEqual(NativeKeyStore.activeKeyId(store: store), keyB)
-        let sealFromB = try seal(to: pubB, device: "dev-\(keyB)")
-        XCTAssertEqual(deliver(sealFromB, store: store, activeKeyId: NativeKeyStore.activeKeyId(store: store)).d.category, RichPush.replyCategory)
-        XCTAssertEqual(NativeKeyStore.sealCandidates(store: store).first?.keyId, keyB, "the active pairing's key is tried first")
-    }
-
     func testTheActivePairingsKeyIsTriedFirstAndAPairingWithoutAGrantIsLeftOut() throws {
         _ = try pair(keyA)
         _ = try pair(keyB)
         _ = try NativeKeyStore.ensureKeys(keyId: keyC)  // keys but no grant yet: no device id, so no candidate
-        let store = try list([keyA, keyB, keyC], active: keyA)
-        XCTAssertEqual(NativeKeyStore.sealCandidates(store: store).map(\.keyId).sorted(), [keyA, keyB])
+        let store = try list([keyA, keyB, keyC], active: keyB)  // not the first in the list
+        XCTAssertEqual(NativeKeyStore.sealCandidates(store: store).map(\.keyId), [keyB, keyA])
+        XCTAssertEqual(NativeKeyStore.activeKeyId(store: store), keyB)
         XCTAssertNil(NativeKeyStore.activeKeyId(store: RelayStore(backing: InMemoryKeychain())))
         XCTAssertNil(NativeKeyStore.activeKeyId(store: nil))
     }

@@ -4,26 +4,26 @@
     python3 scripts/render-default.py --into <agent folder>
 
 Writes CLAUDE.md (from templates/CLAUDE.md.tmpl), the five memory files, a stub wiki/me.md and wiki/_onboarding-progress.md
-(state not_offered). Floor rules and a neutral persona are filled in; whatever the interview would have captured (the owner, their
-people, how they work, how they want output) reads "not yet captured". It refuses, writing nothing and exiting non-zero, unless
-CLAUDE.md is missing or is byte-identical to the shipped placeholder (kit/CLAUDE.md): a tuned CLAUDE.md is never touched.
+(state not_offered). A neutral persona is filled in; a CLAUDE.md line the interview would have to answer
+(the owner, how they like answers) is left out. It refuses, writing nothing and exiting non-zero, unless
+CLAUDE.md is missing or is byte-identical to a shipped placeholder (kit/CLAUDE.md, today's or an earlier one): a tuned CLAUDE.md is never touched.
 Other existing files are never overwritten. Running the interview later replaces these with real answers."""
 import argparse
 import hashlib, datetime, pathlib, re, sys
 
-NOT_YET = "not yet captured (ask the owner, or ask to set up the agent (the talos-interview skill))"
 VALUES = {
     "FAMILIAR_NAME": "Talos",
     "FAMILIAR_PERSONA": "A direct, capable assistant that remembers what the owner tells it.",
     "FAMILIAR_TONE": "Plain, brief, no filler.",
-    "NEVER_DO": "Send, publish, delete, spend or share anything without the owner's yes.",
-    "GUARDRAILS": "No regulated data is recorded until the owner says what applies. Secrets live only in `.env`.",
     "DATE": datetime.date.today().isoformat(),
 }
 PLACEHOLDER_MARKER = "<!-- talos:placeholder -->"
 # sha256 of the shipped kit/CLAUDE.md. Pinned here because in an installed agent this script sits beside the live
 # CLAUDE.md, so "the shipped file" is not on disk to compare with. scripts/kit-default-agent.test.ts keeps it in step.
-PLACEHOLDER_SHA256 = "aaffb8f84d57549527f1753b5efe4aa747ce842637f0f076e469931415861439"
+PLACEHOLDER_SHA256 = "7d380cb6a4d6a00d1d48b5804038156677c05268b55ca0da83e77f7812204724"
+# The placeholder of the releases before this one, for an install that stopped before the render. One line: the root
+# install.sh (scripts/install-first-commit.sh, old_placeholder) looks the sum up here.
+OLD_PLACEHOLDER_SHA256 = ("aaffb8f84d57549527f1753b5efe4aa747ce842637f0f076e469931415861439",)
 ME_STUB = """---
 title: Me
 type: person
@@ -43,7 +43,14 @@ PROGRESS_STATE = "**Interview state:** not_offered. The agent already works; the
 
 
 def render(text: str) -> str:
-    return re.sub(r"\{\{([A-Z_]+)\}\}", lambda m: VALUES.get(m.group(1), NOT_YET), text)
+    return re.sub(r"\{\{([A-Z_]+)\}\}", lambda m: VALUES.get(m.group(1), "TBD"), text)
+
+
+def drop_unanswered(text: str) -> str:
+    """CLAUDE.md without the lines nobody has answered, and without the headings left with nothing under them."""
+    kept = [ln for ln in text.splitlines() if all(t in VALUES for t in re.findall(r"\{\{([A-Z_]+)\}\}", ln))]
+    out = re.sub(r"^## [^\n]*\n(?=\n*(?:## |\Z))", "", "\n".join(kept) + "\n", flags=re.M)
+    return re.sub(r"\n{3,}", "\n\n", out).rstrip() + "\n"
 
 
 def main() -> int:
@@ -54,7 +61,7 @@ def main() -> int:
     cfg = dst / "CLAUDE.md"
     # The one overwrite this script ever does is replacing the shipped placeholder, byte for byte. A file that only
     # contains the marker (the owner quoted it, or wrote under the placeholder) is somebody's config.
-    if cfg.exists() and hashlib.sha256(cfg.read_bytes()).hexdigest() != PLACEHOLDER_SHA256:
+    if cfg.exists() and hashlib.sha256(cfg.read_bytes()).hexdigest() not in (PLACEHOLDER_SHA256, *OLD_PLACEHOLDER_SHA256):
         print(f"refusing: {cfg} exists and is not the shipped placeholder, so it may be tuned. Nothing was changed.", file=sys.stderr)
         return 2
     plan = {"CLAUDE.md": "templates/CLAUDE.md.tmpl"}
@@ -65,7 +72,8 @@ def main() -> int:
         if target.exists() and out != "CLAUDE.md":
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(render((kit / src).read_text()))
+        text = (kit / src).read_text()
+        target.write_text(render(drop_unanswered(text) if out == "CLAUDE.md" else text))
     me = dst / "wiki" / "me.md"
     if not me.exists():
         me.parent.mkdir(parents=True, exist_ok=True)

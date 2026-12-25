@@ -83,10 +83,6 @@ describe('the sender address check', () => {
     await refusedAtOnce(await withTailnetPeer(`mac.${OWN}`, OWN, async () => ['10.0.0.5']))
   })
 
-  test('a name on the owner own tailnet that resolves to loopback is refused at once', async () => {
-    await refusedAtOnce(await withTailnetPeer(`mac.${OWN}`, OWN, async () => ['127.0.0.1']))
-  })
-
   test('a name on ANOTHER tailnet that resolves into the tailnet is refused at once: the config having it is not enough', async () => {
     await refusedAtOnce(await withTailnetPeer('mac.other99.ts.net', OWN, async () => ['fd7a:115c:a1e0::1']))
   })

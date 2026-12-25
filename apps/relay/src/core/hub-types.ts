@@ -60,8 +60,8 @@ export const BACKLOG_AFTER_MS = 15 * 60_000
 export const SESSION_STOPPED_AFTER_MS = 5 * 60_000
 export const QUEUED_AFTER_MS = 30_000
 export const RESEND_MS = [5_000, 30_000, 120_000]
-// Consumable: kept until the bridge records it (docs/CLAUDE-CODE.md C2.5: for a session or thread control, an agent recover,
-// an undo or a plugin add, until its result is recorded). All of it is read off the protocol's FRAME_TABLE.
+// Consumable: kept until the bridge records it (docs/CLAUDE-CODE.md C2.5: for a session or thread control, an agent recover
+// or a plugin add, until its result is recorded). All of it is read off the protocol's FRAME_TABLE.
 export const CONSUMABLE = FRAME_SETS.consumable
 
 /** What an UNPINNED app socket may receive and send: enough to finish pairing and nothing of the owner's data. */
@@ -111,6 +111,8 @@ export type AppConn = {
   wideFeatures: boolean
   /** The hello listed QUIET_LINES_FEATURE: this app is sent a `quiet.lines` frame (ephemeral; an older app never sees one). */
   quietLines: boolean
+  /** The hello listed THREAD_SLEEP_FEATURE: this app is sent `thread.sleep`. */
+  threadSleep: boolean
   /** The hello listed CARD_CODE_FEATURE: this page draws a pairing code, so it may be sent `card.code` (an older page never is). */
   cardCode: boolean
   /** The hello listed SESSION_THREAD_COMMANDS_FEATURE: this app is sent `session.thread_inventory` (ephemeral; an older app never sees one). */

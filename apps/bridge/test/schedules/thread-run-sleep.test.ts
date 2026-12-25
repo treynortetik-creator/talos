@@ -13,7 +13,6 @@ import { eventually } from '../helpers.ts'
 import {
   ChronosBox,
   draft,
-  REPO,
   readSidecar,
   SCHED_START_MS,
   type SchedHarness,
@@ -73,9 +72,7 @@ function writeNonce(home: string, id: string, nonce: string) {
 
 /** A main bridge with two dedicated threads (trip, garden), a shared one and real Chronos jobs; trip's job runs in trip, garden's in garden. */
 async function start(o: { jobs?: Parameters<typeof draft>[0][]; now?: string } = {}) {
-  // the scheduler the desktop app ships (apps/chronos); CHRONOS=vendored runs the bridge tests' older copy
-  const src = process.env.CHRONOS === 'vendored' ? undefined : join(REPO, 'apps', 'chronos')
-  const box = new ChronosBox(o.now ?? BEFORE_0730, TZ, src)
+  const box = new ChronosBox(o.now ?? BEFORE_0730, TZ)
   box.configure({ sessionRunner: 'talos', approvalRequired: true })
   for (const j of o.jobs ?? []) box.create(draft(j))
   h = await startSched({
@@ -171,7 +168,7 @@ describe('a run in a thread session', () => {
       macSleeps(2 * HOUR)
       writeWorkers(h, { trip: { state: 'busy' }, garden: { state: 'live' } })
       for (let i = 0; i < 6; i++) {
-        await sleep(t(300))
+        await sleep(20)
         h.clock.advance(5_000) // the sockets come back within half a minute of the wake
       }
       await waitFor(() => trip.hubClient?.connected === true && h.bridge.client?.connected === true, 20_000)

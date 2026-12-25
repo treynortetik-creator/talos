@@ -1,7 +1,7 @@
 // gate-reads: .github/workflows/ci-runner.yml
 // scripts/ci-nightly-watchdog.sh: the machine-side check (02:45 for the nightly, 05:10 for the hostile nightly) that the night has a run
 // of its kind, and dispatches one when it has none. A fake gh and a fake clock (CI_NIGHTLY_WATCHDOG_NOW); never the real GitHub.
-import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import {
   chmodSync,
   existsSync,
@@ -23,9 +23,6 @@ const dirs: string[] = []
 afterAll(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
 })
-
-const pad = (n: number) => String(n).padStart(2, '0')
-const day = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 const iso = (d: Date) => d.toISOString().replace(/\.\d+Z$/, 'Z')
 
 function setup() {
@@ -76,13 +73,8 @@ exit 0
   })
   const run = (kind: string, now: Date, extra: Record<string, string> = {}, sc = script) => {
     const r = spawnSync('bash', [sc, kind], { env: env(now, extra), encoding: 'utf8', timeout: 60_000 })
-    return { code: r.status, out: r.stdout, err: r.stderr }
+    return { code: r.status, err: r.stderr }
   }
-  const start = (sc: string, kind: string, now: Date, extra: Record<string, string> = {}) =>
-    new Promise<number | null>((res) => {
-      const c: ChildProcess = spawn('bash', [sc, kind], { env: env(now, extra), stdio: 'ignore' })
-      c.on('exit', (code) => res(code))
-    })
   const alerts = () => {
     const d = join(cache, 'alerts')
     return existsSync(d)
@@ -96,8 +88,7 @@ exit 0
     calls()
       .split('\n')
       .filter((l) => l.startsWith('workflow run'))
-  const lock = (kind: string, d: Date) => join(cache, 'nightly-dispatch-lock', `${kind}-${day(d)}`)
-  return { T, cache, runs, run, start, alerts, calls, dispatches, at, lock }
+  return { T, runs, run, alerts, dispatches, at }
 }
 
 describe('ci-nightly-watchdog.sh', () => {

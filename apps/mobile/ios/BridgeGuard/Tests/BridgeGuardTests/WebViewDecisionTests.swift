@@ -5,27 +5,17 @@ import XCTest
 final class WebViewDecisionTests: XCTestCase {
     let guardian = BridgeGuard(relayURL: URL(string: "https://relay.example.test")!)!
     let relay = Origin(scheme: "https", host: "relay.example.test", port: 0)
-    let other = Origin(scheme: "https", host: "evil.example.test", port: 0)
     let page = URL(string: "https://relay.example.test/threads")!
     let mediaPage = URL(string: "https://relay.example.test/media/x.html")!
 
-    func testCameraAndMicAreGrantedToTheAppsOwnTopFrameOnly() {
+    func testDevicePermissionAndTheCookiePromptFollowThePluginCallRule() {
         XCTAssertEqual(guardian.devicePermission(isMainFrame: true, frameOrigin: relay, pageURL: page, trust: .pass), .grant)
-        // an iframe of agent-written HTML on the same origin
-        XCTAssertEqual(guardian.devicePermission(isMainFrame: false, frameOrigin: relay, pageURL: page, trust: .pass), .deny)
-        // a /media/ page
-        XCTAssertEqual(guardian.devicePermission(isMainFrame: true, frameOrigin: relay, pageURL: mediaPage, trust: .pass), .deny)
-        // another origin, and no origin at all
-        XCTAssertEqual(guardian.devicePermission(isMainFrame: true, frameOrigin: other, pageURL: page, trust: .pass), .deny)
-        XCTAssertEqual(guardian.devicePermission(isMainFrame: true, frameOrigin: nil, pageURL: page, trust: .pass), .deny)
-        XCTAssertEqual(guardian.devicePermission(isMainFrame: true, frameOrigin: relay, pageURL: nil, trust: .pass), .deny)
-    }
-
-    func testTheCookiePromptChannelIsOpenToTheTopFrameOnly() {
         XCTAssertTrue(guardian.allowsPromptChannel(isMainFrame: true, frameOrigin: relay, pageURL: page, trust: .pass))
-        XCTAssertFalse(guardian.allowsPromptChannel(isMainFrame: false, frameOrigin: relay, pageURL: page, trust: .pass))
-        XCTAssertFalse(guardian.allowsPromptChannel(isMainFrame: true, frameOrigin: relay, pageURL: mediaPage, trust: .pass))
-        XCTAssertFalse(guardian.allowsPromptChannel(isMainFrame: true, frameOrigin: other, pageURL: page, trust: .pass))
+        // an iframe of agent-written HTML on the same origin, and a /media/ page
+        for (main, url) in [(false, page), (true, mediaPage)] {
+            XCTAssertEqual(guardian.devicePermission(isMainFrame: main, frameOrigin: relay, pageURL: url, trust: .pass), .deny, "\(url)")
+            XCTAssertFalse(guardian.allowsPromptChannel(isMainFrame: main, frameOrigin: relay, pageURL: url, trust: .pass), "\(url)")
+        }
     }
 
     func testNewWindowsGoToSafariOrTheViewerAndNeverLaunchAnotherApp() {

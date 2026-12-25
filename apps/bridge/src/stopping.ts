@@ -1,5 +1,5 @@
 // A bridge that has started to stop hands nothing over any more. Bridge.stop() sets `ctx.closing` before it awaits anything;
-// from then on a delivery point (the agent's channel, a thread's route row, a restore wait that ends) throws BridgeStopping
+// from then on a delivery point (the agent's channel, a thread's route row) throws BridgeStopping
 // instead, and the frame behind it is neither marked seen nor acked, so the relay keeps it and the next bridge replays it.
 // It is the same state a crash at that point would leave, which the replay already handles; what stop() must never do is
 // finish a hand-over to a session that is going away and then tell the relay the message is consumed.

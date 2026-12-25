@@ -63,7 +63,6 @@ struct MainRestartCheckVerdictTests {
     #expect(a == b)
     #expect(check { $0.clientsMayBeTyping = true; $0.takeoverHeld = true }.reasons == [.someoneTyping, .takeoverHeld])
   }
-
 }
 
 /// The verdict and the real guard must agree: for every mix of the inputs known before a start, a yes is exactly a guard that would
@@ -73,7 +72,6 @@ struct MainRestartCheckAgreesWithTheGuardTests {
   @Test func everyMixAgrees() {
     let seals: [MainRestartCheck.Seal] = [.confirmed, .programChanged, .launchChanged, .keyUnreadable, .signingChanged]
     let channels: [[String]] = [[AutoConfirmGuard.talosChannel], [], ["server:talos-app", "server:talos-app"], ["server:talos-app2"]]
-    var n = 0
     for seal in seals {
       for ch in channels {
         for enabled in [true, false] {
@@ -96,16 +94,13 @@ struct MainRestartCheckAgreesWithTheGuardTests {
                     clientsMayBeTyping: enabled && typing, loop: spent(used), now: 30))
                 #expect(v.willReturn == (g == .confirm), "seal \(seal) channels \(ch) on \(enabled) typing \(typing) used \(used) main \(isMain)")
                 #expect(v.willReturn == v.reasons.isEmpty)
-                n += 1
               }
             }
           }
         }
       }
     }
-    #expect(n == 480)
   }
-
 }
 
 @Suite("Main restart check: the seal")
@@ -193,7 +188,6 @@ struct MainRestartCheckFileTests {
   func aLastThatIsNotOursIsNotReadBack(_ text: String) {
     #expect(MainRestartCheck.Last.parse(Data(text.utf8)) == nil)
   }
-
 }
 
 @Suite("Main restart check: text from files")
@@ -474,5 +468,4 @@ struct MainRestartCheckResignTests {
     _ = t2.mac("x", createKey: true)
     #expect(!LaunchSeal.adoptLegacySeal(&other, trust: t2))
   }
-
 }

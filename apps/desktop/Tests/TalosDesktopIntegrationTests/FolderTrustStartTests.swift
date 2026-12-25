@@ -52,43 +52,36 @@ struct FolderTrustStartTests {
     #expect(try Data(contentsOf: URL(fileURLWithPath: config(r))) == before)
   }
 
-  /// No config at all, or one that is not JSON: the start goes on, nothing is made from nothing, and what is there is left as it was.
-  @Test(arguments: [String?.none, "{ not json"]) func aConfigThatCannotBeWrittenNeverStopsTheStart(existing: String?) throws {
+  /// A config that is not JSON: the start goes on and what is there is left as it was.
+  @Test func aConfigThatCannotBeWrittenNeverStopsTheStart() throws {
     let r = try WorkerRig()
     defer { r.teardown() }
     let folder = try TestTemp.real(r.root) + "/home/alex/trip"
     try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
     try r.writeConfig(maxLive: 3, threads: [("trip", folder)])
     try ownerChose(r, folder)
-    if let existing { try Data(existing.utf8).write(to: URL(fileURLWithPath: config(r))) }
+    try Data("{ not json".utf8).write(to: URL(fileURLWithPath: config(r)))
     r.mgr.startTicking()
     try r.wake("trip")
     #expect(r.wait(15) { r.up("trip") }, "\(r.why("trip"))")
-    #expect(FileManager.default.contents(atPath: config(r)) == existing.map { Data($0.utf8) })
+    #expect(FileManager.default.contents(atPath: config(r)) == Data("{ not json".utf8))
   }
 
   /// A folder `talos-app lead init` or a hand edit put in config.json has no record of the owner choosing it: nothing is pre-accepted, the
-  /// session starts, and Claude Code's own question is what the phone's card shows. Same for a record that names another folder, or one whose
-  /// folder now resolves somewhere else.
-  @Test(arguments: ["none", "otherFolder", "movedLink"]) func aFolderTheOwnerDidNotChooseIsNotPreAccepted(record: String) throws {
+  /// session starts, and Claude Code's own question is what the phone's card shows. (Records that do not match: `FolderTrustTests` in Core.)
+  @Test func aFolderTheOwnerDidNotChooseIsNotPreAccepted() throws {
     let r = try WorkerRig()
     defer { r.teardown() }
     let root = try TestTemp.real(r.root)
     let folder = root + "/home/alex/trip"
-    let other = root + "/home/alex/other"
-    for d in [folder, other] { try FileManager.default.createDirectory(atPath: d, withIntermediateDirectories: true) }
+    try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
     try r.writeConfig(maxLive: 3, threads: [("trip", folder)])
-    switch record {
-    case "otherFolder": try ownerChose(r, other)
-    case "movedLink": try ownerChose(r, folder, real: other)
-    default: break
-    }
     let plain: [String: Any] = ["numStartups": 3, "projects": [String: Any]()]
     try JSONSerialization.data(withJSONObject: plain).write(to: URL(fileURLWithPath: config(r)))
     let before = try Data(contentsOf: URL(fileURLWithPath: config(r)))
     r.mgr.startTicking()
     try r.wake("trip")
     #expect(r.wait(15) { r.up("trip") }, "\(r.why("trip"))")
-    #expect(try Data(contentsOf: URL(fileURLWithPath: config(r))) == before, "nothing was written for \(record)")
+    #expect(try Data(contentsOf: URL(fileURLWithPath: config(r))) == before, "nothing was written")
   }
 }

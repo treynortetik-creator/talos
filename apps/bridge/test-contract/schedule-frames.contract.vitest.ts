@@ -25,6 +25,8 @@ defineScheduleFramesContract('real bridge (bun, stdio) + real Chronos', {
     box.configure({ sessionRunner: 'talos', approvalRequired: true })
     // created three days ago, so that whatever the hour one of yesterday's and today's 07:30 runs counts as missed
     box.create(draft(), new Date(Date.now() - 3 * 86_400_000).toISOString())
+    // a second one of the same name, never paused: Chronos drops a paused job's misses, and the status check needs a named one
+    box.create(draft({ id: 'second-digest' }), new Date(Date.now() - 3 * 86_400_000).toISOString())
     // the box folder is this bridge's test root: its home, HOME and Chronos are all inside it, and box.dispose() removes them together
     const root = box.dir
     sweepAtEnd(root)

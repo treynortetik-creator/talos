@@ -36,11 +36,12 @@ extension AutoUpdater {
 
   /// The health gate's signal, from the NEW app only: a pending update for this very version, and this app healthy. Written once,
   /// whole; the swap (in its own session) waits for it, and puts the previous app back without it.
-  func reportHealthIfDue() {
+  /// `restarts`: ask for the restarts onto the release first (not from a quick look, AutoUpdaterLooks.swift).
+  func reportHealthIfDue(restarts: Bool = true) {
     guard let v = options.appVersion, let p = readPending(), ReleaseManifest.compare(p.version, v) == 0 else { return }
     let path = healthPath(v)
     guard !FileManager.default.fileExists(atPath: path), let commit = p.commit, let since = ISOTime.parse(p.started_at) else { return }
-    guard healthyOnNewApp(p, commit: commit, since: since) else { return }
+    guard healthyOnNewApp(p, commit: commit, since: since, restarts: restarts) else { return }
     let o: [String: Any] = ["v": 1, "version": v, "pid": Int(getpid()), "at": ISOTime.string(hooks.wall())]
     guard let d = try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys]) else { return }
     do {
@@ -56,15 +57,15 @@ extension AutoUpdater {
   /// made while setup was unfinished needs no Main or bridge when this app agrees (setup still unfinished here, Main not up): this app on the
   /// target version, with its supervisor ticking, is the proof, and no restart is waited for. Otherwise, and for a record without the flag,
   /// the normal proof applies.
-  func healthyOnNewApp(_ p: AutoUpdate.Pending, commit: String, since: Double) -> Bool {
+  func healthyOnNewApp(_ p: AutoUpdate.Pending, commit: String, since: Double, restarts: Bool) -> Bool {
     // Main left running across the swap (tmux keeps it) still runs the old bridge: it restarts onto the release first
-    hooks.restartMainForUpdate(commit)
-    _ = hooks.restartHelperOnto(commit)  // #1827: the thread helper too, once per commit; it is kickstarted at once (a turn running in it is cut, as the design says); no proof waits on it
+    if restarts { hooks.restartMainForUpdate(commit) }
+    if restarts { _ = hooks.restartHelperOnto(commit) }  // #1827: the thread helper too, once per commit; it is kickstarted at once (a turn running in it is cut, as the design says); no proof waits on it
     if p.setup_unfinished == true, skipsMainGates {
       audit("healthy_without_main", ["version": p.version])
       return true
     }
-    return hooks.healthyAfterUpdate(commit, since)
+    return steadilyHealthy(hooks.healthyAfterUpdate(commit, since))
   }
 
   /// #1872: the launch look, for a Mac with no desktop.json (its updater timer never starts, so nothing else would write the health file, and
@@ -91,8 +92,8 @@ extension AutoUpdater {
   }
 
   /// One look; true when nothing is pending any more.
-  private func lookOnce() -> Bool {
-    reportHealthIfDue()
+  func lookOnce(restarts: Bool = true) -> Bool {
+    reportHealthIfDue(restarts: restarts)
     return settlePending()
   }
 

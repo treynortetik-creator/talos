@@ -6,6 +6,7 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'nod
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { refusal, rulesText } from './agent-text-check.ts'
 
 const script = fileURLToPath(new URL('../e2e/sandbox.ts', import.meta.url))
 const have = (tool: string) =>
@@ -184,4 +185,16 @@ describe.skipIf(!canRun)('a sandbox with the fake claude, end to end', () => {
     expect(sandbox('down', id).code).toBe(1)
     expect(sandbox('list').json.sandboxes).toEqual([])
   }, 120_000)
+})
+
+it('the agent text check refuses a real Talos home', () => {
+  const real = { root: '/tmp/x/talos-sandbox-0a1b2c3d', home: '/home/alex/.config/talos', agentDir: '/home/alex/agent' }
+  const rest = { relayOrigin: 'http://localhost:1', mcp: {}, bridgeEnv: '', supervisor: {}, settings: {} }
+  expect(refusal({ ...real, ...rest })).toBe('a Talos home outside the sandbox')
+})
+
+it('the agent text check passes on every rules file a commit ships', () => {
+  const sent = rulesText(fileURLToPath(new URL('..', import.meta.url)))
+  expect(sent).toContain('# Talos defaults')
+  expect(sent).toContain('# Talos memory')
 })

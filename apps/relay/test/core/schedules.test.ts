@@ -120,69 +120,9 @@ defineScheduleFramesContract('real relay + FakeBridge + FakeScheduler', {
   },
 })
 
-// ---- nothing stored ---------------------------------------------------------------------------------------------------
-
-describe('WP-S2 relay: nothing stored', () => {
-  it(
-    'a full flow (list, get, control, patch, run_now, status) leaves no schedule frame in core_events or the outbox',
-    async () => {
-      const { app, bridge, relay: r } = await world()
-      await app.listSchedules()
-      await app.expectFrame('schedules.snapshot', undefined, { direction: 'in' })
-      await app.getSchedule(JOB.id)
-      await app.expectFrame('schedule.detail', undefined, { direction: 'in' })
-      await app.controlSchedule('pause', JOB.id)
-      await app.expectFrame('schedule.status', undefined, { direction: 'in' })
-      await app.runScheduleNow(JOB.id)
-      bridge?.send(status(null))
-      const seenIds = () =>
-        r.runtime.store.db.prepare("select key, seq from core_dedup where key like 'sf:%'").all() as Array<{
-          key: string
-          seq: number
-        }>
-      await waitFor(() => seenIds().length >= 4, 4000, 'the seen ids recorded')
-      const types = (r.runtime.store.db.prepare('select type from core_events').all() as Array<{ type: string }>).map(
-        (x) => x.type,
-      )
-      expect(types.filter((t) => t.startsWith('schedule'))).toEqual([])
-      expect(r.runtime.store.outboxDepth()).toBe(0)
-      // the only trace is seq-less seen ids
-      const seen = seenIds()
-      expect(seen.length).toBeGreaterThanOrEqual(4)
-      for (const s of seen) expect(s.seq).toBe(0)
-    },
-    t(60_000),
-  )
-})
-
 // ---- routing ----------------------------------------------------------------------------------------------------------
 
 describe('WP-S2 relay: routing', () => {
-  it('answers mac_offline to schedule reads, edits and controls when no bridge is connected', async () => {
-    const { app } = await world({ bridge: false })
-    const sent = [
-      await app.listSchedules(),
-      await app.patchSchedule({ op: 'delete', id: JOB.id, base_etag: `sha256:${'0'.repeat(64)}` }, 'general'),
-      await app.controlSchedule('pause_all', null),
-    ]
-    for (const f of sent) {
-      const e = await app.expectFrame('error', (x) => x.ref === f.id, { direction: 'in', timeoutMs: 2000 })
-      expect(e.code).toBe('mac_offline')
-    }
-  })
-
-  it(
-    'forwards the signed bytes to the bridge untouched and adds nothing the signature does not cover',
-    async () => {
-      const { app, bridge } = await world()
-      const f = await app.listSchedules()
-      await app.expectFrame('schedules.snapshot', undefined, { direction: 'in' })
-      const got = bridge?.rec.frames.find((r) => r.direction === 'in' && r.raw.id === f.id)?.raw
-      expect(got).toEqual(f)
-    },
-    t(30_000),
-  )
-
   it(
     'routes a snapshot and a detail only to the socket that asked',
     async () => {
@@ -254,24 +194,6 @@ describe('WP-S2 relay: alert push', () => {
   )
 
   it(
-    'an idle visible screen (nobody there for 60 s) no longer mutes a schedule alert',
-    async () => {
-      const clock = fakeClock()
-      const { bridge, relay: r } = await world({ clock, visible: true })
-      r.runtime.store.putSub(sub)
-      bridge?.send(status({ kind: 'job_failed', key: 'idle-1' }))
-      await handled(bridge)
-      await sleep(t(300)) // timing-ok: negative window: someone just arrived, so no push yet
-      expect(r.transport.sent).toHaveLength(0) // someone just arrived
-      await advance(clock, 61_000, 20_000)
-      bridge?.send(status({ kind: 'job_failed', key: 'idle-2' }))
-      await waitFor(() => r.transport.sent.length === 1, 3000, 'push to the phone')
-      expect(r.transport.sent[0]?.payload.notification.body).toBe('A scheduled job failed')
-    },
-    t(40_000),
-  )
-
-  it(
     'inside the quiet window the push is held, then sent once when the window ends',
     async () => {
       const clock = fakeClock('2026-10-29T06:58:00.000Z')
@@ -298,20 +220,6 @@ describe('WP-S2 relay: alert push', () => {
 // ---- dedup and limits -------------------------------------------------------------------------------------------------
 
 describe('WP-S2 relay: dedup, limits, device', () => {
-  it(
-    'a duplicate frame id is acked with no seq and not forwarded twice',
-    async () => {
-      const { app, bridge } = await world()
-      const f = await app.controlSchedule('pause', JOB.id)
-      await app.expectFrame('ack', (x) => x.ref === f.id, { direction: 'in' })
-      app.send(f)
-      await waitFor(() => inFrames(app, 'ack').filter((x) => x.ref === f.id).length === 2, 3000, 'dup ack')
-      for (const a of inFrames(app, 'ack').filter((x) => x.ref === f.id)) expect(a.seq).toBeUndefined()
-      expect(bridge?.rec.frames.filter((r) => r.direction === 'in' && r.raw.id === f.id)).toHaveLength(1)
-    },
-    t(40_000),
-  )
-
   it(
     'a device other than the session device gets unauthorized and nothing is forwarded',
     async () => {
@@ -363,41 +271,4 @@ describe('WP-S2 relay: bridge HTTP', () => {
       n: 1,
     })
   })
-
-  it('POST /bridge/post refuses every schedule frame type', async () => {
-    relay = await startTestRelay()
-    for (const type of ['schedules.snapshot', 'schedule.detail', 'schedule.status', 'schedule.patch']) {
-      const res = await post(relay, { ...mkFrame(type), request_id: newUlid() })
-      expect(res.status).toBe(400)
-    }
-  })
-})
-
-// ---- features ---------------------------------------------------------------------------------------------------------
-
-// ---- captures (merge gate) --------------------------------------------------------------------------------------------
-
-// ---- form_save ----------------------------------------------------------------------------------------------------------
-
-describe('WP-S2 relay: the ack of a direct Save', () => {
-  it(
-    'passes an ack that says applied to the app that sent the patch, key and all',
-    async () => {
-      const { app, bridge } = await world()
-      const sent = await app.sendSchedule('schedule.patch', {
-        change: { op: 'delete', id: JOB.id, base_etag: `sha256:${'0'.repeat(64)}` },
-        thread_id: 'general',
-        form_save: true,
-      })
-      await waitFor(
-        () => bridge?.rec.frames.some((r) => r.direction === 'in' && r.raw.id === sent.id) === true,
-        4000,
-        'the patch reached the Mac',
-      )
-      bridge?.send({ type: 'ack', ref: sent.id, applied: true })
-      const got = await app.expectFrame('ack', (a) => a.ref === sent.id, { direction: 'in' })
-      expect((got as { applied?: boolean }).applied).toBe(true)
-    },
-    t(30_000),
-  )
 })

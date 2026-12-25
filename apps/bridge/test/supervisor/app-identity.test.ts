@@ -1,6 +1,5 @@
 // APP-AWAY-IDENTITY: "the Talos app is open" means THIS install's app, not another user's, a second copy or a dev build.
 import { expect, it } from 'bun:test'
-import { join } from 'node:path'
 import { ourAppOpen } from '../../src/supervisor/main-mac-wiring.ts'
 
 const ours = '/home/alex/Applications/Talos.app'

@@ -15,9 +15,6 @@ export type Item = {
   message?: Of<'message'>
   /** It waited behind an earlier failed message, and the owner has acted on its session since: handed over now (Inbound.releaseHeld). */
   release?: boolean
-  /** An undo.request taken off its lane to be refused; `requeued`: the handler found nothing to refuse and gave it back. */
-  refuseOnly?: boolean
-  requeued?: boolean
   /** Arrived after a revocation of its device that could not be written to devices.json. */
   afterRevoke?: boolean
 }

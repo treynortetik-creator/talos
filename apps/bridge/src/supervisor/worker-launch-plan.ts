@@ -5,18 +5,21 @@ import { ThreadSessionOptsStrict, type WorkerUnreadOpt } from '@talos-app/protoc
 import { osSandboxRecheck, SWITCH_UNREADABLE_NOTE } from '../guards/os-sandbox.ts'
 import { mcpLauncherPath, mcpRecheck } from '../guards/os-sandbox-mcp.ts'
 
-const LAUNCH_FIELDS = ['cwd', 'model', 'effort'] as const
+// compact_window: one that cannot be read starts the thread as unset, but is no leave to compact it (sdk-thread/sleep-compact.ts)
+const LAUNCH_FIELDS = ['cwd', 'model', 'effort', 'compact_window'] as const
 
 /**
  * Which launch fields of a thread's session_opts cannot be read (each falls back to its default when read): the whole object when
  * it is not one. A field that is absent is not unread: its default is what the owner chose.
  */
-export function unreadOpts(raw: unknown, isObject: boolean): { optsUnread?: WorkerUnreadOpt[] } {
+export function unreadOpts(
+  raw: unknown,
+  isObject: boolean,
+  fields: ReadonlyArray<(typeof LAUNCH_FIELDS)[number]> = LAUNCH_FIELDS,
+): { optsUnread?: WorkerUnreadOpt[] } {
   if (!isObject) return { optsUnread: ['session_opts'] }
   const o = (raw ?? {}) as Record<string, unknown>
-  const bad = LAUNCH_FIELDS.filter(
-    (k) => o[k] !== undefined && !ThreadSessionOptsStrict.shape[k].safeParse(o[k]).success,
-  )
+  const bad = fields.filter((k) => o[k] !== undefined && !ThreadSessionOptsStrict.shape[k].safeParse(o[k]).success)
   return bad.length > 0 ? { optsUnread: bad } : {}
 }
 

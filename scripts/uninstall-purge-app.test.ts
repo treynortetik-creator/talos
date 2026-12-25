@@ -18,6 +18,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { t as scaled } from '../packages/testkit/src/time-factor.ts'
 import { REPO, type Sandbox, sandbox, which } from './root-install-harness.ts'
+import { runAsync } from './run-async.ts'
 
 const KIT = join(REPO, 'kit')
 const HELPER = 'com.talos.supervise'
@@ -93,23 +94,27 @@ const changes = (w: World) =>
     .split('\n')
     .filter((l) => l.startsWith('launchctl ') && !l.startsWith('launchctl print '))
 
+/** The uninstaller, beside the file's other tests: each has a pretend home of its own. */
+const sh = async (argv: string[], env: Record<string, string>) => {
+  const r = await runAsync(argv, { env })
+  return { code: r.code, out: r.all.replaceAll('\r', '') }
+}
 function uninstall(w: World, o: { answer?: string; args?: string[]; env?: Record<string, string> } = {}) {
-  const r = spawnSync(
-    'python3',
+  return sh(
     [
+      'python3',
       ...[join(KIT, 'scripts', 'fixtures', 'tty-run.py'), '--timeout', '90', '--send', o.answer ?? 'purge-app', '--'],
       ...['bash', join(KIT, 'uninstall.sh'), '--agent-dir', w.agent, ...(o.args ?? ['--purge-app'])],
     ],
-    { encoding: 'utf8', env: { PATH: w.bin, HOME: w.home, PYTHONDONTWRITEBYTECODE: '1', ...o.env } },
+    { PATH: w.bin, HOME: w.home, PYTHONDONTWRITEBYTECODE: '1', ...o.env },
   )
-  return { code: r.status, out: `${r.stdout}${r.stderr}`.replaceAll('\r', '') }
 }
 
-describe('kit/uninstall.sh --purge-app: login jobs', () => {
-  it('stops the background helper and removes its plist before the data goes', () => {
+describe.concurrent('kit/uninstall.sh --purge-app: login jobs', () => {
+  it('stops the background helper and removes its plist before the data goes', async () => {
     const w = world()
     helper(w)
-    const r = uninstall(w)
+    const r = await uninstall(w)
     expect(r.code, r.out).toBe(0)
     expect(isLoaded(w, HELPER), r.out).toBe(false)
     expect(existsSync(plistPath(w, HELPER))).toBe(false)
@@ -119,35 +124,35 @@ describe('kit/uninstall.sh --purge-app: login jobs', () => {
     expect(r.out).toContain('Done.')
   })
 
-  it('waits for a helper that takes a moment to end', () => {
+  it('waits for a helper that takes a moment to end', async () => {
     const w = world()
     helper(w)
     writeFileSync(join(w.state, 'linger'), '2\n')
-    const r = uninstall(w)
+    const r = await uninstall(w)
     expect(r.code, r.out).toBe(0)
     expect(isLoaded(w, HELPER)).toBe(false)
     expect(existsSync(w.app)).toBe(false)
   })
 
-  it('finds a helper left behind by an earlier purge: only a plist, or only the loaded job', () => {
+  it('finds a helper left behind by an earlier purge: only a plist, or only the loaded job', async () => {
     for (const left of ['plist', 'job']) {
       const w = world()
       helper(w)
       rmSync(join(w.home, '.config'), { recursive: true })
       rmSync(left === 'plist' ? join(w.state, HELPER) : plistPath(w, HELPER))
-      const r = uninstall(w)
+      const r = await uninstall(w)
       expect(r.code, r.out).toBe(0)
       expect(isLoaded(w, HELPER), left).toBe(false)
       expect(existsSync(plistPath(w, HELPER)), left).toBe(false)
     }
   })
 
-  it('keeps the data, the plist and the exit code honest when the helper will not stop', () => {
+  it('keeps the data, the plist and the exit code honest when the helper will not stop', async () => {
     const w = world()
     helper(w)
     writeFileSync(join(w.home, '.config', 'talos', 'brand.json'), '{}')
     writeFileSync(join(w.state, 'stuck'), '')
-    const r = uninstall(w)
+    const r = await uninstall(w)
     expect(r.code, r.out).toBe(1)
     expect(existsSync(join(w.app, 'bridge.env'))).toBe(true)
     expect(existsSync(join(w.home, '.config', 'talos', 'brand.json'))).toBe(true)
@@ -157,11 +162,11 @@ describe('kit/uninstall.sh --purge-app: login jobs', () => {
     expect(r.out).not.toContain('delete-generic-password')
   })
 
-  it('leaves a helper that serves another Talos folder alone, and says so', () => {
+  it('leaves a helper that serves another Talos folder alone, and says so', async () => {
     const w = world()
     const other = join(w.home, 'ours unknown', 'second') // words the script uses for its own answers
     helper(w, other)
-    const r = uninstall(w)
+    const r = await uninstall(w)
     expect(r.code, r.out).toBe(0)
     expect(changes(w)).toEqual([])
     expect(existsSync(plistPath(w, HELPER))).toBe(true)
@@ -169,20 +174,20 @@ describe('kit/uninstall.sh --purge-app: login jobs', () => {
     expect(existsSync(w.app)).toBe(false)
   })
 
-  it('goes by what runs, not only by the file: this folder’s job is stopped, another folder’s plist stays', () => {
+  it('goes by what runs, not only by the file: this folder’s job is stopped, another folder’s plist stays', async () => {
     const w = world()
     helper(w)
     setPlist(w, HELPER, { TALOS_APP_HOME: join(w.home, 'second') })
-    const r = uninstall(w)
+    const r = await uninstall(w)
     expect(r.code, r.out).toBe(0)
     expect(isLoaded(w, HELPER)).toBe(false)
     expect(existsSync(plistPath(w, HELPER))).toBe(true)
   })
 
-  it('refuses when it cannot tell whose helper it is', () => {
+  it('refuses when it cannot tell whose helper it is', async () => {
     const w = world()
     writeFileSync(plistPath(w, HELPER), 'not a plist')
-    const r = uninstall(w)
+    const r = await uninstall(w)
     expect(r.code, r.out).toBe(1)
     expect(changes(w)).toEqual([])
     expect(existsSync(w.app)).toBe(true)
@@ -190,13 +195,13 @@ describe('kit/uninstall.sh --purge-app: login jobs', () => {
     expect(r.out).toContain('could not tell which Talos folder it serves')
   })
 
-  it('stops a relay that runs on this Mac from the same folder, and names its published address', () => {
+  it('stops a relay that runs on this Mac from the same folder, and names its published address', async () => {
     const w = world()
     const env = { DATA_DIR: join(w.app, 'relay-local', 'data') }
     mkdirSync(env.DATA_DIR, { recursive: true })
     setPlist(w, RELAY, env)
     load(w, RELAY, env)
-    const r = uninstall(w)
+    const r = await uninstall(w)
     expect(r.code, r.out).toBe(0)
     expect(isLoaded(w, RELAY)).toBe(false)
     expect(existsSync(plistPath(w, RELAY))).toBe(false)
@@ -204,11 +209,11 @@ describe('kit/uninstall.sh --purge-app: login jobs', () => {
     expect(existsSync(w.app)).toBe(false)
   })
 
-  it('never touches a helper the owner made by hand: it is named and the data stays', () => {
+  it('never touches a helper the owner made by hand: it is named and the data stays', async () => {
     const w = world()
     setPlist(w, STAND_IN, { TALOS_APP_HOME: w.app })
     load(w, STAND_IN, { TALOS_APP_HOME: w.app })
-    const r = uninstall(w)
+    const r = await uninstall(w)
     expect(r.code, r.out).toBe(1)
     expect(changes(w)).toEqual([])
     expect(existsSync(plistPath(w, STAND_IN))).toBe(true)
@@ -216,11 +221,11 @@ describe('kit/uninstall.sh --purge-app: login jobs', () => {
     expect(r.out).toContain('Talos did not make it')
   })
 
-  it('without --purge-app, or with a wrong answer, launchd is not even asked', () => {
+  it('without --purge-app, or with a wrong answer, launchd is not even asked', async () => {
     for (const o of [{ args: [] as string[] }, { answer: 'no' }]) {
       const w = world()
       helper(w)
-      const r = uninstall(w, o)
+      const r = await uninstall(w, o)
       expect(r.code, r.out).toBe(o.args ? 0 : 1)
       expect(calls(w)).not.toContain('launchctl')
       expect(isLoaded(w, HELPER)).toBe(true)
@@ -229,12 +234,12 @@ describe('kit/uninstall.sh --purge-app: login jobs', () => {
     }
   })
 
-  it('a HOME that is not the user’s own never reaches the system launchctl', () => {
+  it('a HOME that is not the user’s own never reaches the system launchctl', async () => {
     const w = world()
     helper(w)
     const real = join(w.root, 'real-home')
     mkdirSync(real)
-    const r = uninstall(w, {
+    const r = await uninstall(w, {
       env: {
         CHRONOS_TEST_MODE: '1',
         CHRONOS_SYSTEM_LAUNCHCTL: join(w.bin, 'launchctl'),
@@ -247,24 +252,25 @@ describe('kit/uninstall.sh --purge-app: login jobs', () => {
     expect(existsSync(w.app)).toBe(true)
   })
 
-  it('without a launchctl to ask, a helper that is set up is never taken for a stopped one', () => {
+  it('without a launchctl to ask, a helper that is set up is never taken for a stopped one', async () => {
     const w = world()
     helper(w)
     rmSync(join(w.bin, 'launchctl'))
-    const r = uninstall(w)
+    const r = await uninstall(w)
     expect(r.code, r.out).toBe(1)
     expect(r.out).toContain('launchctl was not found')
     expect(existsSync(plistPath(w, HELPER))).toBe(true)
     expect(existsSync(w.app)).toBe(true)
   })
 
-  it('the kit’s home guard is the scheduler’s, byte for byte', () => {
+  it('the kit’s home guard is the scheduler’s, byte for byte', async () => {
     const at = (p: string) => readFileSync(join(REPO, p), 'utf8')
-    expect(at('kit/scripts/_launchd_guard.sh')).toBe(at('apps/chronos/launchd-guard.sh'))
+    for (const copy of ['_launchd_guard.sh', 'launchd-guard.sh'])
+      expect(at(`kit/scripts/${copy}`), copy).toBe(at('apps/chronos/launchd-guard.sh'))
   })
 })
 
-describe('kit/uninstall.sh --purge-app: the Mac app opening at login', () => {
+describe.concurrent('kit/uninstall.sh --purge-app: the Mac app opening at login', () => {
   const LOGIN = 'app.talos.desktop'
   // what LoginItemPlan.launchAgentPlist writes: the program and RunAtLoad, and no Talos folder at all
   const loginPlist = `<?xml version="1.0" encoding="UTF-8"?>
@@ -276,7 +282,7 @@ describe('kit/uninstall.sh --purge-app: the Mac app opening at login', () => {
 
   it(
     'names the file that opens the app at login, with or without a helper, whatever is in it, and leaves it',
-    () => {
+    async () => {
       const makes: Record<string, (w: World) => void> = {
         'the app alone': (w) => writeFileSync(plistPath(w, LOGIN), loginPlist),
         'the app and a helper': (w) => {
@@ -293,7 +299,7 @@ describe('kit/uninstall.sh --purge-app: the Mac app opening at login', () => {
       for (const [name, make] of Object.entries(makes)) {
         const w = world()
         make(w)
-        const r = uninstall(w)
+        const r = await uninstall(w)
         expect(r.code, `${name}: ${r.out}`).toBe(0)
         const line = r.out.split('\n').find((l) => l.includes(NAMED))
         expect(line, `${name}: ${r.out}`).toContain(plistPath(w, LOGIN))
@@ -306,41 +312,41 @@ describe('kit/uninstall.sh --purge-app: the Mac app opening at login', () => {
     scaled(60_000),
   )
 
-  it('names it when a helper would not stop, too', () => {
+  it('names it when a helper would not stop, too', async () => {
     const w = world()
     helper(w)
     writeFileSync(join(w.state, 'stuck'), '')
     writeFileSync(plistPath(w, LOGIN), loginPlist)
-    const r = uninstall(w)
+    const r = await uninstall(w)
     expect(r.code, r.out).toBe(1)
     expect(r.out).toContain(NAMED)
   })
 
-  it('without that file it claims none, and still says where macOS keeps the other kind of login item', () => {
+  it('without that file it claims none, and still says where macOS keeps the other kind of login item', async () => {
     const w = world()
-    const r = uninstall(w)
+    const r = await uninstall(w)
     expect(r.code, r.out).toBe(0)
     expect(r.out).not.toContain(NAMED)
     expect(r.out).toContain('System Settings > General > Login Items')
   })
 
-  it('says nothing of it without --purge-app', () => {
+  it('says nothing of it without --purge-app', async () => {
     const w = world()
     writeFileSync(plistPath(w, LOGIN), loginPlist)
-    const r = uninstall(w, { args: [] })
+    const r = await uninstall(w, { args: [] })
     expect(r.code, r.out).toBe(0)
     expect(r.out).not.toContain(NAMED)
     expect(r.out).not.toContain('Login Items')
   })
 })
 
-describe('kit/uninstall.sh --purge-app: Keychain items', () => {
-  it('names every item Talos makes, this folder’s own ones included, and deletes none', () => {
+describe.concurrent('kit/uninstall.sh --purge-app: Keychain items', () => {
+  it('names every item Talos makes, this folder’s own ones included, and deletes none', async () => {
     const w = world()
     writeFileSync(join(w.bin, 'security'), `#!/bin/sh\necho "security $*" >> "${w.log}"\nexit 44\n`)
     chmodSync(join(w.bin, 'security'), 0o755)
     const hash = createHash('sha256').update(realpathSync(w.app)).digest('hex').slice(0, 16)
-    const r = uninstall(w)
+    const r = await uninstall(w)
     expect(r.code, r.out).toBe(0)
     expect(calls(w)).not.toContain('security')
     const line = r.out.split('\n').find((l) => l.includes('delete-generic-password')) as string

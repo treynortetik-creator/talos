@@ -5,7 +5,7 @@
     python3 scripts/yt-fetch.py --install        # one-time: add youtube-transcript-api to the shared Talos venv
 
 Why: when the user says "I watched X and it said Y", the first move is to read what X actually said before agreeing
-or arguing (CLAUDE.md [R-04]). This pulls the captions YouTube already has; it does not download or transcribe video.
+or arguing. This pulls the captions YouTube already has; it does not download or transcribe video.
 
 It needs the `youtube-transcript-api` package. If the interpreter running this script does not have it, the script
 re-runs itself with the shared Talos venv (~/.local/share/talos/venv, built by scripts/memory/setup.sh), so a plain

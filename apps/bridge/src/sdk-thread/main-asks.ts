@@ -1,7 +1,8 @@
 // Main's asks on the SDK (#236): the same `canUseTool`, `onUserDialog` and `onElicitation` a thread's query gets (can-use-tool.ts,
 // ask-wire.ts), with the thread id of Main, and the owner-card sink told that its lines are Main's (they name no thread; the hub proves
 // them as Main's, hub/server.ts `proveSdkMain`). Nothing is ported twice: this only wires the thread helpers to MainSdkHost.
-// No turn running is a deny; the SDK's abort signal, the end of a turn, a stop and a child that left all withdraw the card.
+// No turn running is a deny, except for a background helper that still runs (can-use-tool.ts). The SDK's abort signal, a stop and a child
+// that left withdraw the card; so does the end of a turn, unless it is such a helper's.
 import { join } from 'node:path'
 import type { Options } from '@anthropic-ai/claude-agent-sdk'
 import { removeFile } from '../fsutil.ts'
@@ -37,6 +38,7 @@ export class MainAsks {
     private readonly cards: MainAskCards | undefined,
     hasTurn: () => boolean,
     private readonly audit: (event: string, fields?: Record<string, string>) => void,
+    helperRuns?: (agentId: string) => boolean,
   ) {
     // the sink is built at each start (the bridge's home is known then); an ask before one reads as nobody there
     const delegate: ToolAskSink = {
@@ -50,6 +52,7 @@ export class MainAsks {
     this.asks = createToolAsks(cards ? delegate : undefined, MAIN_ASK_THREAD, hasTurn, {
       cwd: () => this.cwd,
       mode: () => this.mode,
+      ...(helperRuns ? { helperRuns } : {}),
       setMode: (m) => this.setMode(m, false),
       get talosHome() {
         return self.home
@@ -129,5 +132,17 @@ export class MainAsks {
   }
   withdrawAll(): void {
     this.asks.withdrawAll()
+  }
+  withdrawTurn(stopped?: boolean): void {
+    this.asks.withdrawTurn(stopped)
+  }
+  noting<T>(note: () => T): T {
+    return this.asks.noting(note)
+  }
+  /** The owner's Stop of what runs in the background: `stop` runs, then every card goes, a helper's too. */
+  stop<T>(stop: () => T): T {
+    const out = stop()
+    this.asks.withdrawAll()
+    return out
   }
 }

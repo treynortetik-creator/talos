@@ -3,23 +3,14 @@
 // so vitest runs them side by side.
 // gate-reads: install.sh kit/* scripts/install-*.sh
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
-import {
-  calls,
-  firstInstall,
-  flag,
-  MOD,
-  mac,
-  printedPath,
-  REPO,
-  run,
-  SCRIPT,
-  sandbox,
-  snapshot,
-  treeHash,
-} from './root-install-harness.ts'
+import { describe, expect, it, vi } from 'vitest'
+import { t as scaled } from '../packages/testkit/src/time-factor.ts'
+import { calls, firstInstall, MOD, printedPath, REPO, run, sandbox, snapshot } from './root-install-harness.ts'
+
+// even a dry run is a whole installer run: seconds alone, many times that beside the rest of the suite
+vi.setConfig({ testTimeout: scaled(120_000) })
 
 describe('root install.sh', () => {
   it('a dry run on a fresh home lists every step and changes nothing', () => {
@@ -85,10 +76,10 @@ echo ${version}
     unchanged()
   })
 
-  it('a real run builds the agent, registers the MCP server and the mod launch, and passes verify-install', () => {
-    const sb = sandbox()
-    const r = run(sb, ['--no-app', '--yes'])
+  it('a real run with --no-app builds the agent and not the app, registers the MCP server and the mod launch, and passes verify-install', () => {
+    const { sb, first: r } = firstInstall(['--no-app', '--yes'])
     expect(r.code, r.out).toBe(0)
+    expect(calls(sb).filter((c) => /swift|xcodebuild|build-app|app-install/.test(c))).toEqual([]) // --no-app, on a Mac
     expect(existsSync(join(sb.agent, '.talos-version'))).toBe(true)
     expect(readFileSync(join(sb.agent, 'CLAUDE.md'), 'utf8')).not.toContain('talos:placeholder')
     expect(JSON.parse(readFileSync(join(sb.agent, '.mcp.json'), 'utf8')).mcpServers['talos-app']).toBeTruthy()
@@ -126,30 +117,38 @@ echo ${version}
     expect(installs.length, readFileSync(sb.log, 'utf8')).toBe(2)
   }, 120_000)
 
-  it('refreshing an edited start-talos.sh keeps the old copy as a .bak', () => {
+  it('a rerun never overwrites a tuned CLAUDE.md, and keeps an edited start-talos.sh as a .bak', () => {
     const { sb, first } = firstInstall(['--no-app', '--yes'])
     expect(first.code).toBe(0)
     const launch = join(sb.agent, 'start-talos.sh')
     const edited = `${readFileSync(launch, 'utf8')}export ALEX_EXAMPLE_EDIT=1\n`
     writeFileSync(launch, edited)
+    const tuned = '# Tuned by Alex Example\nKeep replies short.\n'
+    writeFileSync(join(sb.agent, 'CLAUDE.md'), tuned)
     const r = run(sb, ['--no-app', '--yes'])
     expect(r.code, r.out).toBe(0)
     const baks = readdirSync(sb.agent).filter((f) => f.startsWith('start-talos.sh.bak-'))
     expect(baks.length).toBe(1)
     expect(readFileSync(join(sb.agent, baks[0] as string), 'utf8')).toBe(edited)
     expect(readFileSync(launch, 'utf8')).not.toContain('ALEX_EXAMPLE_EDIT')
+    expect(readFileSync(join(sb.agent, 'CLAUDE.md'), 'utf8')).toBe(tuned)
   }, 120_000)
 
   // Dante's setup (Pantheon 2026-11-19): installed with TALOS_APP_HOME set, then started from a shell without it, so
   // start-talos.sh ran the CLI against the default home, a bridge with no key and no settings. The script now carries the
   // homes it was installed with; one at its default is left out, so a script stays the same across machines.
+  // (the agent is under Documents, which the kit warns about: the Mac app shows its own note)
   it('start-talos.sh carries a TALOS_APP_HOME other than the default and a TALOS_INBOX_ROOT, and only those', () => {
     const sb = sandbox()
+    const agent = join(sb.home, 'Documents', 'agent')
+    mkdirSync(join(sb.home, 'Documents'))
     const appHome = join(sb.home, 'other app home')
     const inbox = join(sb.home, "the owner's inbox")
-    const r = run(sb, ['--no-app', '--yes'], { TALOS_APP_HOME: appHome, TALOS_INBOX_ROOT: inbox })
+    const homes = { TALOS_APP_HOME: appHome, TALOS_INBOX_ROOT: inbox }
+    const r = run(sb, ['--no-app', '--yes', '--agent-dir', agent], homes)
     expect(r.code, r.out).toBe(0)
-    const launch = join(sb.agent, 'start-talos.sh')
+    expect(r.out).toContain('inside a macOS-protected folder')
+    const launch = join(agent, 'start-talos.sh')
     // what a shell with neither set gets when it runs the script's exports: the install-time paths, spaces and quotes intact
     const seen = spawnSync(
       'bash',
@@ -161,18 +160,17 @@ echo ${version}
     const text = readFileSync(launch, 'utf8')
     expect(text.indexOf('export TALOS_APP_HOME=')).toBeLessThan(text.indexOf('exec bun'))
     expect(text.indexOf('export TALOS_INBOX_ROOT=')).toBeLessThan(text.indexOf('exec bun'))
-    // TALOS_APP_HOME at its default value: not baked in
-    const sb2 = sandbox()
-    const r2 = run(sb2, ['--no-app', '--yes'], { TALOS_APP_HOME: join(sb2.home, '.config', 'talos', 'app') })
-    expect(r2.code, r2.out).toBe(0)
-    expect(readFileSync(join(sb2.agent, 'start-talos.sh'), 'utf8')).not.toContain('export ')
-    // a relative path is baked in as the absolute one it meant where the install ran (the harness runs it from the repo)
-    const sb3 = sandbox()
+    // TALOS_APP_HOME at its default value is not baked in; a relative path is, as the absolute one it meant where the install ran
+    // (the harness runs it from the repo)
+    const { sb: sb2 } = firstInstall(['--no-app', '--yes'])
     const rel = `rel-inbox-${Date.now()}`
-    expect(run(sb3, ['--no-app', '--yes'], { TALOS_INBOX_ROOT: rel }).code).toBe(0)
-    expect(readFileSync(join(sb3.agent, 'start-talos.sh'), 'utf8')).toContain(
-      `export TALOS_INBOX_ROOT=${join(REPO, rel)}\n`,
-    )
+    const r2 = run(sb2, ['--no-app', '--yes'], {
+      TALOS_APP_HOME: join(sb2.home, '.config', 'talos', 'app'),
+      TALOS_INBOX_ROOT: rel,
+    })
+    expect(r2.code, r2.out).toBe(0)
+    const exports = readFileSync(join(sb2.agent, 'start-talos.sh'), 'utf8').match(/^export .*$/gm)
+    expect(exports).toEqual([`export TALOS_INBOX_ROOT=${join(REPO, rel)}`])
     expect(existsSync(join(REPO, rel))).toBe(false) // the install only names it; it writes nothing there
   }, 360_000)
 
@@ -186,33 +184,6 @@ echo ${version}
     expect(r.out).toContain('not a Talos agent')
     expect(snapshot(sb.agent)).toEqual(before)
   })
-
-  it("a folder under Documents is installed with the kit's macOS warning (the Mac app shows its own note)", () => {
-    const sb = sandbox()
-    const agent = join(sb.home, 'Documents', 'agent')
-    mkdirSync(join(sb.home, 'Documents'))
-    const r = run(sb, ['--no-app', '--yes', '--agent-dir', agent])
-    expect(r.code, r.out).toBe(0)
-    expect(r.out).toContain('inside a macOS-protected folder')
-    expect(existsSync(join(agent, '.talos-version'))).toBe(true)
-  }, 120_000)
-
-  it('never overwrites a tuned CLAUDE.md', () => {
-    const { sb, first } = firstInstall(['--no-app', '--yes'])
-    expect(first.code).toBe(0)
-    const tuned = '# Tuned by Alex Example\nKeep replies short.\n'
-    writeFileSync(join(sb.agent, 'CLAUDE.md'), tuned)
-    const r = run(sb, ['--no-app', '--yes'])
-    expect(r.code, r.out).toBe(0)
-    expect(readFileSync(join(sb.agent, 'CLAUDE.md'), 'utf8')).toBe(tuned)
-  }, 120_000)
-
-  it('--no-app on a Mac never builds or installs the app', () => {
-    const sb = sandbox()
-    const r = run(sb, ['--no-app', '--yes'], { TALOS_INSTALL_OS: 'Darwin' })
-    expect(r.code, r.out).toBe(0)
-    expect(calls(sb).filter((c) => /swift|xcodebuild|build-app|app-install/.test(c))).toEqual([])
-  }, 120_000)
 
   it('on a Mac it builds then installs the app, once', () => {
     const sb = sandbox()
@@ -268,6 +239,4 @@ echo ${version}
     expect(r.stderr).toContain('--no-app')
     expect(existsSync(sb.agent)).toBe(false)
   })
-
-  // ---------------------------------------------------------------- review fixes
 })

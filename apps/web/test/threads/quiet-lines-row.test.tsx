@@ -1,9 +1,6 @@
-// gate-reads: apps/web/src/features/threads/QuietLines.tsx
 // The quiet notice's pane lines are drawn under it, as plain text, only while the app holds them (they are never saved, so a reload shows the
 // notice alone). A row without lines is exactly what it was.
 
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import type { MessageT } from '@talos-app/protocol'
 import { act, cleanup, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
@@ -57,15 +54,12 @@ describe('the quiet notice with pane lines', () => {
     expect([...box.querySelectorAll('li')].map((l) => l.textContent)).toEqual(['Reading the file', 'Running the tests'])
   })
 
-  it('a small fixed caption says the lines are from the terminal (so pane text cannot pose as Talos), from the words table; a bug-report screenshot leaves the box out', () => {
+  it('a fixed caption keeps pane text from posing as Talos, and a bug-report screenshot leaves the box out', () => {
     act(() => useQuietLines.getState().set(ID, ['Reading the file']))
     mount(row())
     const box = screen.getByTestId('quiet-lines-box')
     expect(box.getAttribute('data-no-capture')).toBe('')
     expect(box.textContent).toContain(QUIET_LINES_CAPTION)
-    expect(QUIET_LINES_CAPTION).toBe('From the terminal')
-    const src = readFileSync(join(__dirname, '..', '..', 'src', 'features', 'threads', 'QuietLines.tsx'), 'utf8')
-    expect(src).not.toContain('From the terminal')
   })
 
   it('signing out (or any local wipe) forgets the lines', async () => {

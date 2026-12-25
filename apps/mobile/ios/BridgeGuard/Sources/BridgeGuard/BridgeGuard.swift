@@ -64,6 +64,25 @@ public struct BridgeGuard: Sendable {
         return allowsPluginCall(isMainFrame: isMainFrame, frameOrigin: frameOrigin, pageURL: pageURL, trust: .pass)
     }
 
+    /// What a page asks by itself while it starts. It loads beside the first Mac check, so these may be kept until the check passes.
+    /// Never a call that opens, shares, plays, signs out or removes: it would act seconds after the tap.
+    static let startCalls: [String: Set<String>] = [
+        "TalosRelay": ["macInfo", "macsShown", "macsHidden"],
+        "TalosPush": ["getStatus", "register", "setBadge", "setViewing"],
+        "TalosFollow": ["getStatus"],
+        "TalosCrash": ["drain"],
+    ]
+
+    /// A refused call from `startCalls` that may be kept, only while the check runs. `register` only when it cannot ask the owner anything.
+    public func waitsForFirstCheck(body: Any, isMainFrame: Bool, frameOrigin: Origin?, pageURL: URL?, trust: RelayTrustState) -> Bool {
+        guard case .unverified(_, .checking) = trust, let call = body as? [String: Any], let plugin = call["pluginId"] as? String,
+              let method = call["methodName"] as? String, Self.startCalls[plugin]?.contains(method) == true else { return false }
+        if method == "register" {
+            guard let prompt = (call["options"] as? [String: Any])?["prompt"] as? NSNumber, prompt === kCFBooleanFalse else { return false }
+        }
+        return allowsPluginCall(isMainFrame: isMainFrame, frameOrigin: frameOrigin, pageURL: pageURL, trust: .pass)
+    }
+
     /// True for /media and everything under it, after percent-decoding, slash collapsing and dot-segment removal, so
     /// "/Media/x", "//media/x", "/a/../media/x" and "/%6Dedia/x" all count. (Case-insensitive on purpose: over-blocking is safe.)
     public static func isMediaPath(_ url: URL) -> Bool {

@@ -23,6 +23,7 @@ struct SyntheticInputClassifyTests {
 
   @Test func onlyTheHardwareWithNothingOfOursInFlightIsTheOwner() {
     #expect(origin() == .human, "the mouse, trackpad or keyboard")
+    #expect(origin(state: Int64(CGEventSourceStateID.hidSystemState.rawValue)) == .human, "macOS's own id for the hardware")
     #expect(origin(pid: 4242) == .synthetic, "another program's event, from the hardware state")
     #expect(origin(pid: Int64(getpid())) == .synthetic, "this process's own post")
     #expect(origin(user: 7) == .synthetic, "carries a token of ours, whatever else it says")
@@ -37,11 +38,6 @@ struct SyntheticInputClassifyTests {
     #expect(origin(pid: 0, state: nil) == .synthetic)
     #expect(origin(pid: nil) == .synthetic)
     #expect(origin(user: nil) == .synthetic)
-  }
-
-  @Test func theHardwareStateIdIsMacOSsOwn() {
-    #expect(SyntheticInput.hidSystemStateId == Int64(CGEventSourceStateID.hidSystemState.rawValue))
-    #expect(SyntheticInput.hidSystemStateId == PopupClickCheck.hidSystemStateId)
   }
 
   @Test func theNeedsYouPopupCountsNoClickWhileOneOfOursIsInFlight() {

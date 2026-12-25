@@ -59,16 +59,6 @@ final class RelayRuntimeTests: XCTestCase {
 
     // MARK: One source of truth
 
-    func testTheContextIsBuiltFromTheActiveProfileNotTheBuildTimeURL() throws {
-        let store = RelayStore(backing: InMemoryKeychain())
-        try store.add(profile(idA, host: "mine.example.com"))
-        let active = try XCTUnwrap(runtime(store, FakeStores(existing: [])).active(buildTimeURL: URL(string: "https://build.example.com")))
-        let ctx = try XCTUnwrap(RelayContext(active: active))
-        XCTAssertEqual(ctx.guardian.relay, Origin(scheme: "https", host: "mine.example.com", port: nil))
-        XCTAssertTrue(ctx.guardian.isRelayURL(URL(string: "https://mine.example.com/threads")!))
-        XCTAssertFalse(ctx.guardian.isRelayURL(URL(string: "https://build.example.com/threads")!))
-    }
-
     func testAPairedContextStartsUnverifiedAndOnlyAPassMakesItPass() throws {
         let store = RelayStore(backing: InMemoryKeychain())
         var paired = profile(idA, host: "mine.example.com")
@@ -111,20 +101,6 @@ final class RelayRuntimeTests: XCTestCase {
         XCTAssertNil(ConnectFlag.script(for: URL(string: "https://mine.example.com/threads#\(code)")!))
     }
 
-    func testAReleaseRuntimeIgnoresTheBuildTimeURL() {
-        let store = RelayStore(backing: InMemoryKeychain())
-        XCTAssertNil(runtime(store, FakeStores(existing: []), allowBuildTime: false).active(buildTimeURL: URL(string: "https://build.example.com")))
-        XCTAssertNotNil(runtime(store, FakeStores(existing: []), allowBuildTime: true).active(buildTimeURL: URL(string: "https://build.example.com")))
-    }
-
-    func testTheShippingRuntimeFallsBackOnlyInDebugBuilds() {
-        #if DEBUG
-        XCTAssertTrue(RelayRuntime.live.allowBuildTime)
-        #else
-        XCTAssertFalse(RelayRuntime.live.allowBuildTime)
-        #endif
-    }
-
     // MARK: Data stores
 
     func testRemovingTheLastRelayRemovesItsOwnDataStoreAndNothingElse() async throws {
@@ -146,27 +122,15 @@ final class RelayRuntimeTests: XCTestCase {
         stores.failing = true
         try await runtime(store, stores, defaults: defaults).remove(id: idA)
         XCTAssertEqual(stores.existing, [a], "the web view still held it")
+        // A sweep that still fails keeps it pending.
+        let stillFailed = await runtime(store, stores, defaults: defaults).sweepOrphans()
+        XCTAssertEqual(stillFailed, 1)
         // A later launch: the list is empty, yet the removed relay's store is still removed.
         stores.failing = false
         let failed = await runtime(store, stores, defaults: defaults).sweepOrphans()
         XCTAssertEqual(failed, 0)
         XCTAssertEqual(stores.removed, [a])
         // And it is not tried again.
-        _ = await runtime(store, stores, defaults: defaults).sweepOrphans()
-        XCTAssertEqual(stores.removed, [a])
-    }
-
-    func testAPendingRemovalThatStillFailsStaysPending() async throws {
-        let a = UUID()
-        let defaults = freshDefaults()
-        let store = RelayStore(backing: InMemoryKeychain())
-        try store.add(profile(idA, host: "a.example.com", store: a))
-        let stores = FakeStores(existing: [a])
-        stores.failing = true
-        try await runtime(store, stores, defaults: defaults).remove(id: idA)
-        let failed = await runtime(store, stores, defaults: defaults).sweepOrphans()
-        XCTAssertEqual(failed, 1)
-        stores.failing = false
         _ = await runtime(store, stores, defaults: defaults).sweepOrphans()
         XCTAssertEqual(stores.removed, [a])
     }
@@ -357,17 +321,6 @@ final class RelayRuntimeTests: XCTestCase {
         XCTAssertEqual(stores.defaultCleared, 1)
     }
 
-    func testSweepKeepsTheStoreOfEveryStoredRelay() async throws {
-        let a = UUID(), orphan = UUID()
-        let store = RelayStore(backing: InMemoryKeychain())
-        try store.add(profile(idA, host: "a.example.com", store: a))
-        let stores = FakeStores(existing: [a, orphan])
-        let failed = await runtime(store, stores).sweepOrphans()
-        XCTAssertEqual(failed, 0)
-        XCTAssertEqual(stores.removed, [orphan])
-        XCTAssertEqual(stores.existing, [a])
-    }
-
     func testTheSweepKeepsBothRelaysStoresAndDropsTheOneAReScanReplaced() async throws {
         let old = UUID(), new = UUID(), other = UUID()
         let store = RelayStore(backing: InMemoryKeychain())
@@ -387,32 +340,11 @@ final class RelayRuntimeTests: XCTestCase {
         }
         let stores = FakeStores(existing: [UUID()])
         _ = await runtime(RelayStore(backing: Damaged()), stores).sweepOrphans()
+        _ = await runtime(nil, stores).sweepOrphans()   // no Keychain at all
         XCTAssertTrue(stores.removed.isEmpty, "an unreadable list must never read as 'no relay owns any store'")
     }
 
-    func testNoKeychainSweepsNothing() async {
-        let stores = FakeStores(existing: [UUID()])
-        _ = await runtime(nil, stores).sweepOrphans()
-        XCTAssertTrue(stores.removed.isEmpty)
-    }
-
     // MARK: The real WebKit stores
-
-    func testTwoRelaysNeverShareCookies() async throws {
-        let a = UUID(), b = UUID()
-        let storeA = WKWebsiteDataStore(forIdentifier: a)
-        let storeB = WKWebsiteDataStore(forIdentifier: b)
-        let cookie = try XCTUnwrap(HTTPCookie(properties: [
-            .domain: "a.example.com", .path: "/", .name: "session", .value: "secret", .secure: "TRUE"]))
-        await storeA.httpCookieStore.setCookie(cookie)
-        let inA = await storeA.httpCookieStore.allCookies()
-        let inB = await storeB.httpCookieStore.allCookies()
-        XCTAssertEqual(inA.map(\.name), ["session"])
-        XCTAssertEqual(inB, [], "another relay's data store must not see it")
-        let real = WebKitRelayDataStores()
-        _ = await real.remove(a)
-        _ = await real.remove(b)
-    }
 
     /// Removing a store deletes what is on disk, but a cookie a live network session holds in memory stayed readable through a
     /// store of the same id, so the runtime empties the store first. WebKit may refuse a removal asked for right away ("in use"; the

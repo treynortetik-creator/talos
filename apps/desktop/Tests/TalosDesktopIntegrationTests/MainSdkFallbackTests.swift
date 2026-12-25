@@ -74,7 +74,7 @@ struct MainSdkFallbackTests {
     r.sup.mutateConfig { $0.env["CLAUDE_CONFIG_DIR"] = y }  // the folder changed after the pane started
     r.sup.drain()
     try setRuntime(r, "sdk")
-    settle(r, 10)
+    settle(r, 5)
     #expect(r.sup.status.mainRuntime == .cli && alive(pid) && isRunning(r.phase()) && r.starts.count == 1, "the pane stays: \(r.phase()), \(r.audit)")
     #expect(!FileManager.default.fileExists(atPath: r.talosHome + "/run/main-sdk-switch"), "no hold was left")
     #expect(r.audit.components(separatedBy: "main_sdk_switch_refused").count == 2, "said once: \(r.audit)")
@@ -168,19 +168,9 @@ struct MainSdkFallbackTests {
     #expect(r.wait(10) { settle(r, 1); return told(r).count == 1 }, "told once: \(r.phonePosts)")
     #expect(told(r)[0].contains("because the SDK stopped") && !told(r)[0].contains("could not start") && !told(r)[0].contains("Settings"), "one plain thing: \(told(r))")
     // the config still says sdk: the app does not push Main back at it
-    settle(r, 12)
+    settle(r, 6)
     #expect(r.sup.status.mainRuntime == .cli && r.starts.count == 1 && r.sup.status.mainRuntimeChange == nil, "\(r.phase()), \(r.audit)")
     #expect(told(r).count == 1)
-  }
-
-  /// R2-4: the owner turned auto-restart off, so a crash that stays stopped is not a give-up to fall back from.
-  @Test func aCrashWithAutoRestartOffStaysWhereTheOwnerLeftIt() throws {
-    let r = try rig("sdk")
-    defer { r.teardown() }
-    onTheSdk(r)
-    try giveUp(r, "crashed_no_auto_restart")
-    settle(r, 10)
-    #expect(r.starts.isEmpty && r.sup.status.mainRuntime == .sdk && !r.audit.contains("main_sdk_gave_up"), Comment(rawValue: r.audit))
   }
 
   /// R1-1: after a crash or relaunch the fallback is still there, though the give-up is older than the new launch.
@@ -337,8 +327,13 @@ struct MainSdkFallbackTests {
     let r = try rig("sdk")
     defer { r.teardown() }
     onTheSdk(r)
+    // the owner turned auto-restart off: a crash that stays stopped is not a give-up either (R2-4)
+    try giveUp(r, "crashed_no_auto_restart")
+    settle(r, 5)
+    #expect(r.starts.isEmpty && r.sup.status.mainRuntime == .sdk && !r.audit.contains("main_sdk_gave_up"), Comment(rawValue: r.audit))
+    r.clock.advance(6)
     try writeStatus(r, reason: "start_failed", atMs: r.clock.wallMs() + 1000, startId: "login-1", signedOut: true)
-    settle(r, 10)
+    settle(r, 5)
     #expect(r.starts.isEmpty && r.sup.status.mainRuntime == .sdk && !markExists(r) && !tellsBackOnTerminal(r) && !r.audit.contains("main_sdk_gave_up"), Comment(rawValue: r.audit))
     try writeStatus(r, reason: "start_failed", atMs: r.clock.wallMs() + 2000, startId: "plain-1")  // the control: the same stop with no login pending falls back
     #expect(r.wait(30) { settle(r, 1); return isRunning(r.phase()) && r.starts.count == 1 }, "\(r.phase()), \(r.audit)")
@@ -366,5 +361,4 @@ struct MainSdkFallbackTests {
     try writePending(r, ranAs: "cli")
     #expect(!AutoUpdate.priorProof(FileManager.default.contents(atPath: r.talosHome + "/" + AutoUpdate.folder + "/pending.json"), commit: commit).onSdk)
   }
-
 }

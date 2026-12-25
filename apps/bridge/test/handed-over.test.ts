@@ -49,7 +49,7 @@ describe('after the hand-over to the agent', () => {
   })
 
   test('a replay found in the in-memory note marks the frame id and the message id seen, and clears the note', async () => {
-    h = await startHarness()
+    h = await startHarness({ bridge: { random: () => -1.9 } }) // redials after 40 ms, not a second
     const thrown = failMarkSeen(1)
     const sent = await h.app.sendMessage('general', 'both ids')
     await waitFor(() => thrown() === 1, 4000, 'the failed mark')
@@ -57,7 +57,7 @@ describe('after the hand-over to the agent', () => {
     expect(h.bridge.inbound?.handedOverCount).toBeGreaterThan(0)
     h.relay.dropBridge()
     await h.relay.expectFrame('ack', (f) => f.ref === sent.id && f.stage === 'consumed', { direction: 'from_bridge' })
-    await sleep(t(300))
+    await sleep(50)
     expect(copies('both ids')).toHaveLength(1)
     expect(store().hasSeen(sent.id)).toBe(true)
     expect(store().hasSeen(sent.client_msg_id)).toBe(true)
@@ -86,7 +86,7 @@ describe('after the hand-over to the agent', () => {
   })
 
   test('a share handed over, whose store write then fails, is not handed over again on the replay', async () => {
-    h = await startHarness()
+    h = await startHarness({ bridge: { random: () => -1.9 } })
     const thrown = failMarkSeen(1)
     const share = {
       type: 'share.item',
@@ -116,7 +116,7 @@ describe('after the hand-over to the agent', () => {
       'the replay',
     )
     await h.bridge.inbound?.idle()
-    await sleep(t(300))
+    await sleep(50)
     expect(copies('example.com/a')).toHaveLength(1)
   })
 })

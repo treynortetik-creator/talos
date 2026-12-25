@@ -1,13 +1,23 @@
 import { type FSWatcher, type WatchListener, watch } from 'node:fs'
 import { basename, join } from 'node:path'
 import { ensureDir } from '../fsutil.ts'
+import { holdsLock } from './lock.ts'
 
 /**
  * The file names that mean "somebody is waiting for the supervisor": Main's wake and command, a thread's wake, control,
  * command and stop, and Main's Stop request. The supervisor writes other files in the same folders itself, so only these
  * names count; anything else would wake it in circles.
  */
-const WAKE_NAMES = new Set(['main-sdk-wake', 'main-command', 'wake', 'control', 'command', 'stop', '.main-control'])
+const WAKE_NAMES = new Set([
+  'main-sdk-wake',
+  'main-command',
+  'wake',
+  'warm', // a thread the owner is typing into (sdk-thread/warm.ts)
+  'control',
+  'command',
+  'stop',
+  '.main-control',
+])
 
 type WatchFn = (path: string, o: { persistent: false; recursive?: boolean }, l: WatchListener<string>) => FSWatcher
 
@@ -56,6 +66,26 @@ export function watchWakes(o: { home: string; onWake: () => void; joinMs?: numbe
       for (const w of watchers) w.close()
     },
   }
+}
+
+/**
+ * What a watched file may start at once: what the timer's pass may, so nothing from a supervisor that is stopping or no longer
+ * holds the home, and nothing while the owner's Stop is carried out (`pollControl`). What is refused stays in its file.
+ */
+export function gatedWake(
+  o: {
+    home: string
+    stopping: () => boolean
+    pollControl: () => Promise<boolean>
+    audit: (event: string, fields: Record<string, string>) => void
+  },
+  run: () => void,
+): () => void {
+  const pass = async () => {
+    if (o.stopping() || !holdsLock(o.home) || !(await o.pollControl()) || o.stopping()) return
+    run()
+  }
+  return () => void pass().catch((e) => o.audit('tick_failed', { error: String((e as Error)?.message ?? e) }))
 }
 
 /** `fn` never runs twice at once: calls while it runs make one more run after it. A throw is logged as `tick_failed`. */

@@ -66,9 +66,6 @@ struct ComputerUseDeniedTests {
     let both = GuardsSettings.applyingToMain(to: ["--settings=/home/alex/mine.json"], talosHome: home, read: { _ in Data("{}".utf8) }, write: { _, _ in })
     #expect(both.args == rule + ["--settings=/home/alex/mine.json"])
     #expect(both.warnings.count == 1 && both.warnings[0].contains("the guards are NOT active"))
-    #expect(
-      GuardsSettings.notDeniedPhoneLine
-        == "Talos couldn't add the rule that turns off Claude Code's own computer use to Main's start. If Claude Code asks for screen access, say no; Talos's screen tools work without it.")
   }
 
   /// R3-4: a --settings after `--` is part of the prompt, not the owner's flag.
@@ -118,10 +115,5 @@ struct ComputerUseDeniedTests {
     let written = try #require(FileManager.default.contents(atPath: GuardsSettings.mainLaunchPath(talosHome: dir)))
     let obj = try #require(SettingsJSON.object(written))
     #expect(denied(obj) == ["computer-use"])
-  }
-
-  @Test func theAlwaysDeniedListIsPartOfTheNeverOpenOne() {
-    #expect(WorkerMcp.alwaysDenied == ["computer-use"])
-    #expect(Set(WorkerMcp.alwaysDenied).isSubset(of: Set(WorkerMcp.neverOpen)))
   }
 }

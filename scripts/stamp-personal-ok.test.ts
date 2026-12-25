@@ -18,8 +18,10 @@ function fixture(e: E, opts: { real?: boolean; list?: boolean } = {}) {
   mkdirSync(dir, { recursive: true })
   copyFileSync(join(here, 'stamp-personal-ok.sh'), join(dir, 'stamp-personal-ok.sh'))
   if (opts.real) {
-    for (const f of ['check-no-personal.sh', 'denylist.generic.txt', 'check-ref-personal.sh'])
-      copyFileSync(join(here, f), join(dir, f))
+    for (const f of ['check-no-personal.sh', 'check-ref-personal.sh']) copyFileSync(join(here, f), join(dir, f))
+    // of the committed public list only its first rule, email addresses: each of the 15 costs every scan as much again
+    const rules = readFileSync(join(here, 'denylist.generic.txt'), 'utf8').split('\n')
+    writeFileSync(join(dir, 'denylist.generic.txt'), `${rules.find((l) => l !== '' && !l.startsWith('#'))}\n`)
   } else {
     writeFileSync(
       join(dir, 'check-ref-personal.sh'),

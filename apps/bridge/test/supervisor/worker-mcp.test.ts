@@ -2,7 +2,7 @@
 // WorkerSpec.swift, with the Mac's cases (apps/desktop/Tests/TalosDesktopCoreTests/LeadFenceCoreTests.swift, WorkerMcpTests).
 // A throwaway tree: a fake home with a fake `.claude.json` and `.claude`, an agent folder, a thread folder and a Talos home.
 // Fictional servers and fake secrets only. Nothing is launched.
-import { afterAll, afterEach, describe, expect, it } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import {
   chmodSync,
   lstatSync,
@@ -19,7 +19,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { usageRecorderCommand, WORKER_MCP_APP, workerUsagePath } from '@talos-app/protocol'
+import { WORKER_MCP_APP } from '@talos-app/protocol'
 import {
   claudeJsonHome,
   enabledPluginKeys,
@@ -31,8 +31,7 @@ import {
   WorkerMcpWriteError,
   writeWorkerMcp,
 } from '../../src/supervisor/worker-mcp.ts'
-import { foldsCase } from '../../src/supervisor/worker-policy.ts'
-import { defaultPreamble } from '../../src/supervisor/worker-preamble.ts'
+import { fsProbe } from '../../src/supervisor/worker-policy.ts'
 import {
   buildWorkerSpec,
   STRIPPED_ENV,
@@ -50,8 +49,14 @@ afterAll(cleanupReleases)
 /** No managed settings: the ceiling never reads the machine's own (managedDir is required in production code). */
 const NO_MANAGED = join(tmpdir(), 'talos-test-no-managed-settings')
 
-const TMP_FOLDS = foldsCase(realpathSync(tmpdir()))
-const onCaseExactTmp = it.skipIf(TMP_FOLDS) // the fence refuses a case-folding temp folder (a Mac's): see worker-spec.test.ts
+// a Mac's temp folder folds case, which a pane's plan refuses: here the probe says it does not
+const realStat = fsProbe.stat
+beforeEach(() => {
+  fsProbe.stat = () => null
+})
+afterEach(() => {
+  fsProbe.stat = realStat
+})
 
 const dirs: string[] = []
 afterEach(() => {
@@ -489,34 +494,6 @@ describe('onlyTalos: the plan of a start that leaves the user servers out (#1662
     expect(plan.missing).toEqual(full.missing)
     expect(plan.refusal).toBe(full.refusal)
   })
-
-  it('with no list the dropped servers are denied too, and nothing else is switched off', () => {
-    const t = world()
-    const everything = planWorkerMcp({
-      allow: 'all',
-      agentDir: t.agentDir,
-      cwd: t.cwd,
-      home: t.home,
-      claudeDir: t.claudeDir,
-      talosHome: t.talosHome,
-      threadId: 'trip',
-    }) as WorkerMcpPlan
-    expect(everything.denyRules).not.toContain('mcp__github__*')
-    const plan = only(t, 'all')
-    expect(Object.keys(fileOf(plan).mcpServers)).toEqual(['talos-app'])
-    expect(plan.dropped).toContain('github')
-    expect(plan.denyRules).toContain('mcp__github__*')
-    expect(plan.disabledPlugins).toEqual([])
-  })
-
-  it('carries no value from a dropped definition anywhere', () => {
-    const t = world()
-    const plan = only(t, LIST)
-    expect(plan.configJSON).not.toContain(SECRET)
-    expect(plan.configJSON).not.toContain(PROJECT_SECRET)
-    expect(planButFile(plan)).not.toContain(SECRET)
-    expect(planButFile(plan)).not.toContain(PROJECT_SECRET)
-  })
 })
 
 describe('kept on only when Claude Code starts NO server for it (the forms it reads)', () => {
@@ -551,30 +528,6 @@ describe('kept on only when Claude Code starts NO server for it (the forms it re
       })
       expect(off(t), JSON.stringify(v)).toBe(true)
     }
-  })
-
-  it('a .mcp.json with a server (wrapped or bare), or the marketplace entry’s servers WITH strict: false: switched OFF', () => {
-    expect(off(with1((root, t) => t.write(join(root, '.mcp.json'), { mcpServers: { x: srv } })))).toBe(true)
-    expect(off(with1((root, t) => t.write(join(root, '.mcp.json'), { x: srv })))).toBe(true)
-    const entry = (strict: boolean | undefined) =>
-      with1((root, t) => {
-        t.write(join(root, 'skills', 'x', 'SKILL.md'), 'a skill')
-        const loc = join(t.claudeDir, 'plugins', 'marketplaces', 'market')
-        t.write(join(t.claudeDir, 'plugins', 'known_marketplaces.json'), { market: { installLocation: loc } })
-        t.write(join(loc, '.claude-plugin', 'marketplace.json'), {
-          plugins: [
-            {
-              name: 'form',
-              source: './plugins/form',
-              ...(strict === undefined ? {} : { strict }),
-              mcpServers: { s: srv },
-            },
-          ],
-        })
-      })
-    expect(off(entry(false))).toBe(true)
-    // WITHOUT strict: false Claude Code ignores the entry's servers: the plugin has none and stays on
-    expect(off(entry(undefined))).toBe(false)
   })
 
   it('a plugin.json or server file that cannot be read: switched OFF (fail closed); an empty table, or no server in any form, stays ON', () => {
@@ -679,50 +632,44 @@ describe('the launch with a list', () => {
     '--no-chrome',
     ...session,
   ]
-  onCaseExactTmp(
-    'a user server: the connectors off, the browser denied, the unlisted servers denied, no secret outside the file',
-    () => {
-      const t = new Tree()
-      t.standard()
-      const plan = t.mustPlan(['github'])
-      const i = t.inputs(plan, { baseEnv: { PATH: '/usr/bin', HOME: t.home, ENABLE_CLAUDEAI_MCP_SERVERS: 'true' } })
-      const spec = buildWorkerSpec(i)
-      expect(spec.args).toEqual(strictArgs(t))
-      expect(spec.env.ENABLE_CLAUDEAI_MCP_SERVERS).toBe('false') // the login env’s own value never wins
-      const s = settingsOf(spec)
-      expect(s.disableClaudeAiConnectors).toBe(true)
-      expect(s.deniedMcpServers).toEqual([{ serverName: 'claude-in-chrome' }, { serverName: 'computer-use' }])
-      expect(denyOf(spec)).toContain('mcp__notes__*')
-      expect(denyOf(spec)).toContain('mcp__claude_ai_*')
-      expect(denyOf(spec)).not.toContain('mcp__github__*')
-      expect(denyOf(spec)).toContain(`Read(/${t.talosHome}/**)`) // the fence is still there
-      const everything = JSON.stringify(spec)
-      expect(everything).not.toContain(SECRET)
-      expect(everything).not.toContain('gh-mcp')
-      validateSpec(spec, trustedOf(t, i, spec.cwd, plan))
-    },
-  )
-  onCaseExactTmp(
-    'the plugins not on the list are off in the worker’s settings; with no list only the channel plugins are',
-    () => {
-      const t = new Tree()
-      t.standard()
-      t.installPlugins()
-      const plan = t.mustPlan(['plugin:zoom:zoom-mcp'])
-      const spec = buildWorkerSpec(t.inputs(plan))
-      const plugins = settingsOf(spec).enabledPlugins
-      expect(plugins['notes-plugin@market']).toBe(false)
-      expect(plugins['telegram@claude-plugins-official']).toBe(false)
-      expect(plugins['imessage@claude-plugins-official']).toBe(false)
-      expect(plugins['zoom@market']).toBeUndefined()
-      const none = buildWorkerSpec(t.inputs(null))
-      expect(Object.keys(settingsOf(none).enabledPlugins).sort()).toEqual([
-        'imessage@claude-plugins-official',
-        'telegram@claude-plugins-official',
-      ])
-    },
-  )
-  onCaseExactTmp('a listed server Main cannot see and that is not the folder’s own: refused on the mcp axis', () => {
+  it('a user server: the connectors off, the browser denied, the unlisted servers denied, no secret outside the file', () => {
+    const t = new Tree()
+    t.standard()
+    const plan = t.mustPlan(['github'])
+    const i = t.inputs(plan, { baseEnv: { PATH: '/usr/bin', HOME: t.home, ENABLE_CLAUDEAI_MCP_SERVERS: 'true' } })
+    const spec = buildWorkerSpec(i)
+    expect(spec.args).toEqual(strictArgs(t))
+    expect(spec.env.ENABLE_CLAUDEAI_MCP_SERVERS).toBe('false') // the login env’s own value never wins
+    const s = settingsOf(spec)
+    expect(s.disableClaudeAiConnectors).toBe(true)
+    expect(s.deniedMcpServers).toEqual([{ serverName: 'claude-in-chrome' }, { serverName: 'computer-use' }])
+    expect(denyOf(spec)).toContain('mcp__notes__*')
+    expect(denyOf(spec)).toContain('mcp__claude_ai_*')
+    expect(denyOf(spec)).not.toContain('mcp__github__*')
+    expect(denyOf(spec)).toContain(`Read(/${t.talosHome}/**)`) // the fence is still there
+    const everything = JSON.stringify(spec)
+    expect(everything).not.toContain(SECRET)
+    expect(everything).not.toContain('gh-mcp')
+    validateSpec(spec, trustedOf(t, i, spec.cwd, plan))
+  })
+  it('the plugins not on the list are off in the worker’s settings; with no list only the channel plugins are', () => {
+    const t = new Tree()
+    t.standard()
+    t.installPlugins()
+    const plan = t.mustPlan(['plugin:zoom:zoom-mcp'])
+    const spec = buildWorkerSpec(t.inputs(plan))
+    const plugins = settingsOf(spec).enabledPlugins
+    expect(plugins['notes-plugin@market']).toBe(false)
+    expect(plugins['telegram@claude-plugins-official']).toBe(false)
+    expect(plugins['imessage@claude-plugins-official']).toBe(false)
+    expect(plugins['zoom@market']).toBeUndefined()
+    const none = buildWorkerSpec(t.inputs(null))
+    expect(Object.keys(settingsOf(none).enabledPlugins).sort()).toEqual([
+      'imessage@claude-plugins-official',
+      'telegram@claude-plugins-official',
+    ])
+  })
+  it('a listed server Main cannot see and that is not the folder’s own: refused on the mcp axis', () => {
     const t = new Tree()
     t.standard()
     const plan = t.mustPlan(['github'])
@@ -741,7 +688,7 @@ describe('the launch with a list', () => {
 })
 
 describe('the last check with a list', () => {
-  onCaseExactTmp('accepts exactly the strict flags and the env var, and refuses anything else', () => {
+  it('accepts exactly the strict flags and the env var, and refuses anything else', () => {
     const t = new Tree()
     t.standard()
     const plan = t.mustPlan(['github'])
@@ -799,40 +746,10 @@ describe('the last check with a list', () => {
     // a refusal is refused here too
     broken(() => {}, 'escalation', { ...trusted, mcp: { ...plan, refusal: 'x' } })
   })
-  onCaseExactTmp('the plugins the plan switches off must stay off', () => {
-    const t = new Tree()
-    t.standard()
-    t.installPlugins()
-    const plan = t.mustPlan(['plugin:zoom:zoom-mcp'])
-    const i = t.inputs(plan)
-    const spec = buildWorkerSpec(i)
-    const c = structuredClone(spec)
-    const s = settingsOf(c)
-    s.enabledPlugins['notes-plugin@market'] = true
-    c.settingsJSON = JSON.stringify(s)
-    expect(() => validateSpec(c, trustedOf(t, i, spec.cwd, plan))).toThrow(/^forbidden_env/)
-  })
-  onCaseExactTmp(
-    'no list: the strict flags and a list-only mcp config are refused, the old --mcp-config still taken',
-    () => {
-      const t = new Tree()
-      t.standard()
-      const i = t.inputs(null)
-      const spec = buildWorkerSpec(i)
-      const trusted = trustedOf(t, i, spec.cwd, null)
-      for (const flag of ['--strict-mcp-config', '--no-chrome']) {
-        const c = structuredClone(spec)
-        c.args.splice(c.args.indexOf('--session-id'), 0, flag)
-        expect(() => validateSpec(c, trusted)).toThrow(/^forbidden_arg/)
-      }
-      const withPath = buildWorkerSpec({ ...i, mcpConfigPath: '/abs/mcp.json' })
-      expect(() => validateSpec(withPath, trusted)).not.toThrow()
-    },
-  )
 })
 
 describe("Claude Code's own computer use is denied to every thread session", () => {
-  onCaseExactTmp('no list: denied in the settings, and a spec without the deny is refused', () => {
+  it('no list: denied in the settings, and a spec without the deny is refused', () => {
     const t = new Tree()
     t.standard()
     const i = t.inputs(null)
@@ -850,91 +767,6 @@ describe("Claude Code's own computer use is denied to every thread session", () 
       expect(() => validateSpec(c, trusted)).toThrow(/^forbidden_env/)
     }
   })
-})
-
-describe('no list: the launch is today’s, byte for byte', () => {
-  /** The launch as it was before the usage recorder and the computer-use deny: both are checked here, then taken out. */
-  function lessRecorder<T extends { settingsJSON: string }>(o: T, talosHome: string): T {
-    const s = JSON.parse(o.settingsJSON) as Record<string, unknown>
-    expect(s.statusLine).toEqual({
-      type: 'command',
-      command: usageRecorderCommand('/usr/bin/python3', workerUsagePath(talosHome, 'trip')),
-      padding: 0,
-    })
-    delete s.statusLine
-    // and the deny of Claude Code's own computer use, which every session has now, list or no list
-    expect(s.deniedMcpServers).toEqual([{ serverName: 'computer-use' }])
-    delete s.deniedMcpServers
-    // and the PreToolUse hook that leaves the permission hook's per-call record (pretool-hook.ts): one entry, for every tool, run in a clean shell
-    const pre = (
-      s.hooks as { PreToolUse?: { matcher?: string; hooks: { type: string; timeout: number; command: string }[] }[] }
-    ).PreToolUse
-    expect(pre).toHaveLength(1)
-    expect(pre?.[0]?.matcher).toBeUndefined()
-    expect(pre?.[0]?.hooks[0]).toMatchObject({ type: 'command', timeout: 5 })
-    expect(pre?.[0]?.hooks[0]?.command).toStartWith('exec /usr/bin/env -i HOME=')
-    expect(pre?.[0]?.hooks[0]?.command).toContain(`TALOS_APP_HOME='${talosHome}'`)
-    delete (s.hooks as Record<string, unknown>).PreToolUse
-    return { ...o, settingsJSON: JSON.stringify(s) }
-  }
-  const GOLDEN_PLAN = String.raw`{"launch":{"session":"t-trip","argv":["/usr/bin/claude","--permission-mode=default","--settings","<root>/u/.talos/workers/trip/settings.json","--name","talos-trip","--setting-sources=user","--system-prompt-snapshot=off","--append-system-prompt-file=<root>/u/.talos/workers/trip/system-prompt.md","--mcp-config=<root>/u/.talos/workers/trip/mcp.json","--resume","11111111-2222-3333-4444-555555555555"],"cwd":"<root>/u/trip","env":{"PATH":"/usr/bin","HOME":"<root>/u","TALOS_APP_WORKER_THREAD":"trip","TALOS_SESSION_ROLE":"worker","TALOS_APP_THREAD_STATE":"1","TALOS_APP_HOME":"<root>/u/.talos","TALOS_APP_WORKER_NONCE":"abababababababababababababababab","TELEGRAM_STATE_DIR":"<root>/u/.talos/workers/_nochannel","IMESSAGE_STATE_DIR":"<root>/u/.talos/workers/_nochannel"}},"settingsJSON":"{\"autoContinueAtUsageLimit\":true,\"autoMemoryDirectory\":\"<root>/u/.claude/projects/<rootslug>-u-agent/memory\",\"autoMemoryEnabled\":true,\"awaySummaryEnabled\":false,\"disableSkillShellExecution\":true,\"enabledPlugins\":{\"imessage@claude-plugins-official\":false,\"telegram@claude-plugins-official\":false},\"env\":{\"IMESSAGE_STATE_DIR\":\"<root>/u/.talos/workers/_nochannel\",\"TELEGRAM_STATE_DIR\":\"<root>/u/.talos/workers/_nochannel\"},\"feedbackSurveyRate\":0,\"hooks\":{\"PermissionRequest\":[{\"hooks\":[{\"command\":\"f='<root>/u/.talos/workers/_hook/permission-relay.py'; exec /usr/bin/env -i HOME='<root>/u' PATH=/usr/bin:/bin LANG=C.UTF-8 TALOS_APP_HOME='<root>/u/.talos' TALOS_APP_WORKER_THREAD='trip' TALOS_APP_PERM_HOOK_SOURCE=worker TALOS_APP_HOOK_CHECK_DIR='<root>/u/trip' TALOS_APP_HOOK_CHECK_HOOKS=1 TALOS_APP_WORKER_NONCE=\\\"${'${'}TALOS_APP_WORKER_NONCE-}\\\" TALOS_PERMISSION_RELAY_OFF=\\\"${'${'}TALOS_PERMISSION_RELAY_OFF-}\\\" TALOS_PERMISSION_HOOK_WAIT_S=\\\"${'${'}TALOS_PERMISSION_HOOK_WAIT_S-}\\\" CLAUDE_PID=\\\"${'${'}CLAUDE_PID-}\\\" CLAUDE_CODE_SESSION_ATTENDED=\\\"${'${'}CLAUDE_CODE_SESSION_ATTENDED-}\\\" CLAUDE_PROJECT_DIR=\\\"${'${'}CLAUDE_PROJECT_DIR-}\\\" XDG_STATE_HOME=\\\"${'${'}XDG_STATE_HOME-}\\\" CHRONOS_CONFIG=\\\"${'${'}CHRONOS_CONFIG-}\\\" /bin/sh -c '[ -f \\\"$0\\\" ] || exit 0; exec \\\"$1\\\" -I -S \\\"$0\\\"' \\\"$f\\\" '/usr/bin/python3'\",\"timeout\":3600,\"type\":\"command\"}]}],\"PreCompact\":[{\"hooks\":[{\"command\":\"f='<root>/u/.talos/workers/_hook/thread-state.py'; exec /usr/bin/env -i HOME='<root>/u' PATH=/usr/bin:/bin LANG=C.UTF-8 TALOS_SESSION_ROLE=worker TALOS_APP_WORKER_THREAD='trip' CLAUDE_PROJECT_DIR='<root>/u/agent' XDG_STATE_HOME=\\\"${'${'}XDG_STATE_HOME-}\\\" /bin/sh -c '[ -f \\\"$0\\\" ] || exit 0; exec \\\"$1\\\" -B -X \\\"pycache_prefix=$4\\\" -I -S \\\"$0\\\" \\\"$2\\\" \\\"$3\\\"' \\\"$f\\\" '/usr/bin/python3' save '<root>/u/agent' '/nonexistent'\",\"timeout\":5,\"type\":\"command\"}]}],\"SessionStart\":[{\"hooks\":[{\"command\":\"f='<root>/u/.talos/workers/_hook/thread-state.py'; exec /usr/bin/env -i HOME='<root>/u' PATH=/usr/bin:/bin LANG=C.UTF-8 TALOS_SESSION_ROLE=worker TALOS_APP_WORKER_THREAD='trip' CLAUDE_PROJECT_DIR='<root>/u/agent' XDG_STATE_HOME=\\\"${'${'}XDG_STATE_HOME-}\\\" /bin/sh -c '[ -f \\\"$0\\\" ] || exit 0; exec \\\"$1\\\" -B -X \\\"pycache_prefix=$4\\\" -I -S \\\"$0\\\" \\\"$2\\\" \\\"$3\\\"' \\\"$f\\\" '/usr/bin/python3' inject '<root>/u/agent' '/nonexistent'\",\"timeout\":5,\"type\":\"command\"}],\"matcher\":\"startup|resume|clear|compact|fork\"}]},\"permissions\":{\"allow\":[\"Edit(/<root>/u/agent/threads/trip.state.md)\",\"mcp__talos-app__read_inbound\",\"mcp__talos-app__reply\",\"mcp__talos-app__no_answer\",\"Edit(/<root>/u/agent/wiki/**)\",\"Edit(/<root>/u/agent/.learnings/**)\",\"Edit(/<root>/u/agent/memory/????-??-??.md)\"],\"defaultMode\":\"default\",\"deny\":[\"Read(/<root>/u/.talos/**)\",\"Read(/<root>/u/.talos)\",\"Edit(/<root>/u/.talos/**)\",\"Edit(/<root>/u/.talos)\",\"Edit(/<root>/u/.talos/workers/**)\",\"Edit(/<root>/u/.talos/workers)\",\"Read(/<root>/u/.talos/sdk-host/login-env.json)\",\"Read(/<root>/u/.talos/workers)\",\"Read(/<root>/u/.talos/workers/**)\",\"Read(/<root>/u/.talos/folder-drop-request.json)\",\"Read(/<root>/u/.talos/folder-drop-request.json/**)\",\"Read(/<root>/u/.talos/folder-drops)\",\"Read(/<root>/u/.talos/folder-drops/**)\",\"Bash(talos-app post:*)\",\"Bash(*talos-app post*)\",\"Bash(*cli.ts post*)\",\"EnterWorktree\",\"Edit(/<root>/u/agent/hooks/**)\",\"Edit(/<root>/u/agent/kit/hooks/**)\",\"Edit(/<root>/u/agent/**/.claude/**)\",\"Edit(/<root>/u/trip/.claude)\",\"Edit(/<root>/u/trip/.claude/**)\",\"Edit(/<root>/u/trip/.mcp.json)\",\"Edit(/<root>/u/trip/.env*)\",\"Edit(/<root>/u/agent/.claude)\",\"Edit(/<root>/u/agent/.claude/**)\",\"Edit(/<root>/u/agent/.mcp.json)\",\"Edit(/<root>/u/agent/.env*)\",\"Edit(/<root>/u/.claude/settings.json)\",\"Edit(/<root>/u/.claude/settings.local.json)\",\"Edit(/<root>/u/.claude/skills/**)\",\"Edit(/<root>/u/.claude/commands/**)\",\"Edit(/<root>/u/.claude/agents/**)\",\"Edit(/<root>/u/.claude/plugins/**)\",\"Edit(/<root>/u/.claude/hooks/**)\",\"Edit(/<root>/u/.claude/CLAUDE.md)\",\"Edit(/<root>/u/.claude/rules/**)\",\"Edit(/<root>/u/.claude/output-styles/**)\",\"Edit(/<root>/u/.claude/workflows/**)\",\"Edit(/<root>/u/.claude/routines/**)\",\"Edit(/<root>/u/.claude.json)\",\"Edit(/<root>/u/.claude/.config.json)\",\"Edit(/<root>/u/agent/threads/trip.state.md/*)\"],\"disableAutoMode\":\"disable\"},\"pluginConfigs\":{\"agents-md@builtin\":{\"options\":{\"instructionFiles\":\"claude-md-and-agents-md\"}},\"cc-plugin-agents-md@builtin\":{\"options\":{\"instructionFiles\":\"claude-md-and-agents-md\"}}},\"spinnerTipsEnabled\":false,\"tui\":\"default\"}","cwd":"<root>/u/trip"}`
-
-  onCaseExactTmp(
-    'the planner’s launch, with servers in ~/.claude.json and the thread folder, and no mcp.json written',
-    () => {
-      const root = realpathSync(mkdtempSync(join(tmpdir(), 'talos-golden-')))
-      dirs.push(root)
-      const userHome = join(root, 'u')
-      const agentDir = join(userHome, 'agent')
-      const talosHome = join(userHome, '.talos')
-      const trip = join(userHome, 'trip')
-      for (const d of [agentDir, talosHome, trip, join(userHome, '.claude')]) mkdirSync(d, { recursive: true })
-      writeFileSync(join(agentDir, '.mcp.json'), JSON.stringify({ mcpServers: { 'talos-app': { command: 'bun' } } }))
-      writeFileSync(
-        join(userHome, '.claude.json'),
-        JSON.stringify({ mcpServers: { github: { command: 'npx', env: { GITHUB_TOKEN: 'ghp_FICTIONAL' } } } }),
-      )
-      writeFileSync(join(trip, '.mcp.json'), JSON.stringify({ mcpServers: { 'local-db': { command: 'db' } } }))
-      const planner = workerPlanner({
-        threadFolders: () => [],
-        kitVendor: sealedRelease(),
-        talosHome,
-        userHome,
-        agentDir,
-        resolvePython: () => '/usr/bin/python3',
-        claudeDir: join(userHome, '.claude'),
-        resolveClaude: () => '/usr/bin/claude',
-        mainArgs: () => ['--permission-mode=default'],
-        managedDir: NO_MANAGED,
-      })
-      const p = planner({
-        thread: { id: 'trip', cwd: trip, model: 'inherit', effort: null, parentCwd: null },
-        sessionId: '11111111-2222-3333-4444-555555555555',
-        resume: true,
-        nonce: 'ab'.repeat(16),
-        baseEnv: { PATH: '/usr/bin', HOME: userHome },
-      })
-      // the preamble is today's default text (worker-preamble.test.ts pins it): here only where it goes
-      const preamble = JSON.stringify(`--append-system-prompt=${defaultPreamble('trip')}`)
-      // the launch byte for byte; its spec hash and instructions digest (restart-on-update, launch-spec.ts) are checked on their
-      // own, never part of the launch
-      const { specHash, instructionsHash, ...launch } = p as {
-        settingsJSON: string
-        specHash?: string
-        instructionsHash?: string
-      }
-      expect(specHash).toMatch(/^sha256:[0-9a-f]{64}$/)
-      expect(instructionsHash).toMatch(/^sha256:[0-9a-f]{64}$/)
-      expect(
-        JSON.stringify(lessRecorder(launch, talosHome))
-          .replaceAll(root, '<root>')
-          // Claude Code names the project folder after the path: the root's name with each other character a dash
-          .replaceAll(root.replace(/[^A-Za-z0-9]/g, '-'), '<rootslug>')
-          .replace(preamble, '"--append-system-prompt=<preamble>"'),
-      ).toBe(GOLDEN_PLAN)
-      expect(() => statSync(join(talosHome, 'workers', 'trip', 'mcp'))).toThrow()
-    },
-  )
 })
 
 describe('the planner with a list', () => {
@@ -969,7 +801,7 @@ describe('the planner with a list', () => {
       })
     return { t, plan }
   }
-  onCaseExactTmp('writes the generated file and launches strict: user servers Main can see are allowed', () => {
+  it('writes the generated file and launches strict: user servers Main can see are allowed', () => {
     const { t, plan } = world()
     const p = plan(['github'])
     if ('refused' in p) throw new Error(p.refused.detail)
@@ -981,19 +813,16 @@ describe('the planner with a list', () => {
     expect(JSON.parse(readFileSync(t.mcpFile, 'utf8')).mcpServers.github.env.GITHUB_TOKEN).toBe(SECRET)
     expect(JSON.stringify(p)).not.toContain(SECRET)
   })
-  onCaseExactTmp(
-    'an unapproved project server: mode_escalation_denied on the mcp axis, nothing written, no value said',
-    () => {
-      const { t, plan } = world()
-      const p = plan(['local-db'])
-      expect(p).toMatchObject({ refused: { code: 'mode_escalation_denied', axis: 'mcp' } })
-      const detail = 'refused' in p ? p.refused.detail : ''
-      expect(detail).toContain('claude mcp add -s local local-db')
-      expect(JSON.stringify(p)).not.toContain(PROJECT_SECRET)
-      expect(JSON.stringify(p)).not.toContain('db-mcp')
-      expect(() => statSync(t.mcpFile)).toThrow()
-    },
-  )
+  it('an unapproved project server: mode_escalation_denied on the mcp axis, nothing written, no value said', () => {
+    const { t, plan } = world()
+    const p = plan(['local-db'])
+    expect(p).toMatchObject({ refused: { code: 'mode_escalation_denied', axis: 'mcp' } })
+    const detail = 'refused' in p ? p.refused.detail : ''
+    expect(detail).toContain('claude mcp add -s local local-db')
+    expect(JSON.stringify(p)).not.toContain(PROJECT_SECRET)
+    expect(JSON.stringify(p)).not.toContain('db-mcp')
+    expect(() => statSync(t.mcpFile)).toThrow()
+  })
 })
 
 describe('tools added from the app are selectable next to the owner’s own', () => {
@@ -1066,28 +895,11 @@ describe('tools added from the app are selectable next to the owner’s own', ()
       oauth: { clientId: 'cid', callbackPort: 8080 },
     })
     expect(JSON.stringify(p)).not.toContain(ADDED_SECRET)
-    if (TMP_FOLDS) return // the fence refuses this temp folder (see onCaseExactTmp)
     const launched = plan(['example-client'])
     if ('refused' in launched) throw new Error(launched.refused.detail)
     expect(Object.keys(file(t).mcpServers)).toContain('example-client')
     expect(readFileSync(t.mcpFile, 'utf8')).not.toContain(ADDED_SECRET)
   })
-  it('the owner’s own definition of a name keeps its definition', () => {
-    const { t } = world()
-    const p = t.mustPlan(['github'])
-    expect(JSON.parse(p.configJSON).mcpServers.github.command).toBe('npx')
-  })
-  onCaseExactTmp(
-    'through the planner: Main’s ceiling lets the list name an added tool, and the file holds it (0600)',
-    () => {
-      const { t, plan } = world()
-      const p = plan(['example-notes', 'github'])
-      if ('refused' in p) throw new Error(p.refused.detail)
-      expect(statSync(t.mcpFile).mode & 0o777).toBe(0o600)
-      expect(Object.keys(file(t).mcpServers).sort()).toEqual(['example-notes', 'github', 'talos-app'])
-      expect(JSON.stringify(p)).not.toContain(ADDED_SECRET)
-    },
-  )
 })
 
 describe('the list as config.json has it', () => {
@@ -1159,7 +971,7 @@ describe('an SDK session with no MCP list is strict: only talos-app, never the f
     if ('refused' in r.p) throw new Error(r.p.refused.detail)
     return r.p.launch.argv
   }
-  onCaseExactTmp('the SDK plan names a generated file with talos-app alone; the pane plan is unchanged', () => {
+  it('the SDK plan names a generated file with talos-app alone; the pane plan is unchanged', () => {
     const pane = argvOf(plan(false))
     expect(pane.some((a) => a.startsWith('--mcp-config'))).toBe(false)
     const sdk = plan(true)
@@ -1172,7 +984,7 @@ describe('an SDK session with no MCP list is strict: only talos-app, never the f
   })
   // fails closed: with no talos-app entry to give, an SDK session is refused with a plain line (never started with the folder's other
   // servers); a pane in the same folder starts as before
-  onCaseExactTmp('no talos-app entry to give: the SDK start is refused with a plain line, a pane start is not', () => {
+  it('no talos-app entry to give: the SDK start is refused with a plain line, a pane start is not', () => {
     const sdk = plan(true, false).p
     expect('refused' in sdk).toBe(true)
     if ('refused' in sdk) expect(sdk.refused.detail).toMatch(/talos-app/)

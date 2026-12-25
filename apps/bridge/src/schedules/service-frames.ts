@@ -254,8 +254,38 @@ export type RunNowOutcome =
   | { ok: true; untested?: boolean }
   | { ok: false; code: ErrorCodeT; message: string; fields?: Array<{ path: string; message: string }> }
 
+/** What "run this job now" refuses before anything is started (startRunNow; `schedule_run_now` asks it before it asks the owner). */
+export function runNowRefusal(
+  this: ScheduleService,
+  job: ScheduleT,
+  where: Of<'schedule.run_now'>['where'],
+):
+  | { ok: false; code: ErrorCodeT; message: string; fields?: Array<{ path: string; message: string }> }
+  | { ok: true; untested: boolean; sessionable: boolean; inSession: boolean; isHeartbeat: boolean } {
+  const refuse = (
+    code: ErrorCodeT,
+    message: string,
+    fields?: Array<{ path: string; message: string }>,
+  ): Extract<RunNowOutcome, { ok: false }> => ({ ok: false, code, message, ...(fields ? { fields } : {}) })
+  if (job.today === 'held') return refuse('held', 'The job is on hold because its files changed outside the app.')
+  if (job.today === 'running') return refuse('already_running', 'That job is already running.')
+  // A heartbeat is never an agent run: Run now always means "check now", in this bridge, whatever the job's runner says.
+  const isHeartbeat = heartbeatConfigFromMeta(job.meta) !== null
+  // ...and a heartbeat that is OFF is held to the same reminder as turning it on: with no fresh pass it runs, and the owner is told
+  const check = isHeartbeat ? runNowCheck(this.ctx.paths.home, this.now(), job) : null
+  if (check && typeof check === 'object')
+    return refuse('schedule_invalid', check.refuse, [{ path: TEST_REQUIRED_FIELD, message: check.refuse }])
+  const untested = check === 'untested'
+  const sessionable = isHeartbeat || (job.permissions !== 'restricted' && job.kind === 'claude')
+  if (!isHeartbeat && where === 'session' && (!sessionable || job.runner === 'both'))
+    return refuse('schedule_read_only', "That job can't run in the live session (read-only or restricted).")
+  const inSession = isHeartbeat || job.runner === 'session' || where === 'session'
+  if (inSession && !sessionable) return refuse('schedule_read_only', "That job can't run in the live session.")
+  return { ok: true, untested, sessionable, inSession, isHeartbeat }
+}
+
 /**
- * The rules of "run this job now", shared by the owner's Run now and Main's `schedule_rerun`: bounded by the claim, never a card.
+ * The rules of "run this job now", shared by the owner's Run now, Main's `schedule_rerun` and `schedule_run_now`: bounded by the claim.
  * Held, already running, and where it may run. A heartbeat that is off and has no fresh test of its settings runs, `untested`.
  */
 export async function startRunNow(
@@ -274,21 +304,10 @@ export async function startRunNow(
     message: string,
     fields?: Array<{ path: string; message: string }>,
   ): RunNowOutcome => ({ ok: false, code, message, ...(fields ? { fields } : {}) })
-  if (job.today === 'held') return refuse('held', 'The job is on hold because its files changed outside the app.')
-  if (job.today === 'running') return refuse('already_running', 'That job is already running.')
-  // A heartbeat is never an agent run: Run now always means "check now", in this bridge, whatever the job's runner says.
-  const isHeartbeat = heartbeatConfigFromMeta(job.meta) !== null
-  // ...and a heartbeat that is OFF is held to the same reminder as turning it on: with no fresh pass it runs, and the owner is told
-  const check = isHeartbeat ? runNowCheck(this.ctx.paths.home, this.now(), job) : null
-  if (check && typeof check === 'object')
-    return refuse('schedule_invalid', check.refuse, [{ path: TEST_REQUIRED_FIELD, message: check.refuse }])
-  const untested = check === 'untested'
-  const sessionable = isHeartbeat || (job.permissions !== 'restricted' && job.kind === 'claude')
-  if (!isHeartbeat && o.where === 'session' && (!sessionable || job.runner === 'both'))
-    return refuse('schedule_read_only', "That job can't run in the live session (read-only or restricted).")
-  const inSession = isHeartbeat || job.runner === 'session' || o.where === 'session'
+  const gate = runNowRefusal.call(this, job, o.where)
+  if (!gate.ok) return gate
+  const { untested, inSession } = gate
   if (inSession) {
-    if (!sessionable) return refuse('schedule_read_only', "That job can't run in the live session.")
     const ds = this.runNowDay(job)
     const r = await this.offer(job.id, ds, null, null, 'run_now', o.again, o.progress)
     if (r.ok && r.untested) return { ok: true, untested: true }
@@ -310,6 +329,15 @@ export async function startRunNow(
   return untested ? { ok: true, untested: true } : { ok: true }
 }
 
+/** The owner's line for a heartbeat that ran with no fresh test of its settings. */
+export async function tellUntested(this: ScheduleService, job: ScheduleT) {
+  try {
+    await postSystemNotice(this.ctx, untestedLine(job.name), { thread: this.threadOfJob(job.id) })
+  } catch (e) {
+    this.log('untested heartbeat line not posted', { job: job.id, error: (e as Error).message })
+  }
+}
+
 /** Run now (S3.3 "Run now in the session", S8.3): bounded by the claim, never a card. */
 export async function onRunNow(this: ScheduleService, f: Of<'schedule.run_now'>, d: Discovered) {
   if (this.stale(f)) return this.err('stale', 'That request is too old. Try again.', f.id)
@@ -321,13 +349,7 @@ export async function onRunNow(this: ScheduleService, f: Of<'schedule.run_now'>,
   const r = await this.startRunNow(job, d, { where: f.where, again: f.again })
   if (!r.ok) return this.err(r.code, r.message, f.id, r.fields)
   this.ack(f.id)
-  if (r.untested) {
-    try {
-      await postSystemNotice(this.ctx, untestedLine(job.name), { thread: this.threadOfJob(job.id) })
-    } catch (e) {
-      this.log('untested heartbeat line not posted', { job: job.id, error: (e as Error).message })
-    }
-  }
+  if (r.untested) await tellUntested.call(this, job)
   await this.refresh()
 }
 

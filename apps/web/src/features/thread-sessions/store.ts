@@ -166,9 +166,11 @@ export function hasSdkSession(thread: ThreadT | undefined, status: Pick<WorkersS
 export const useBridgeRewind = (): BridgeCan => useBridgeCan('rewind')
 /** The same for copying a dropped folder. */
 export const useBridgeFolderDrop = (): BridgeCan => useBridgeCan('folder_drop')
+/** The same for warming a sleeping thread (useWarmThread.ts). */
+export const useBridgeWarm = (): BridgeCan => useBridgeCan('warm')
 
 type BridgeCan = 'on' | 'old' | 'waiting'
-function useBridgeCan(what: 'rewind' | 'folder_drop'): BridgeCan {
+function useBridgeCan(what: 'rewind' | 'folder_drop' | 'warm'): BridgeCan {
   const { status, statusHello } = useStore(useThreadSessionsController().store)
   const presence = useTalos((s) => s.presence)
   if (!presence.bridge_online || !status || statusHello !== presence.features_at) return 'waiting'

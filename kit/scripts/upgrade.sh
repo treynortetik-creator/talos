@@ -290,6 +290,18 @@ def digest(p):
             h.update(chunk)
     return h.hexdigest()
 
+def own_memory_rules(folder):
+    p = os.path.join(folder, 'CLAUDE.md')
+    if not os.path.lexists(p):
+        return False
+    try:
+        if not os.path.isfile(p):
+            return True
+        with open(p, 'rb') as fh:
+            return b'[R-07]' in fh.read()
+    except OSError:
+        return True
+
 rows = []
 for root, dirs, files in os.walk(src):
     rel_root = os.path.relpath(root, src)
@@ -307,6 +319,8 @@ for root, dirs, files in os.walk(src):
             rows.append(('SKIPPED-NOT-KIT', rel, verdict(rel, relpats)[1]))
             continue
         prot, why = verdict(rel, pats)
+        if rel == '.claude/rules/talos-memory.md' and own_memory_rules(dst):
+            prot, why = True, 'your CLAUDE.md has these rules'
         if prot:
             rows.append(('PROTECTED', rel, why))
             continue

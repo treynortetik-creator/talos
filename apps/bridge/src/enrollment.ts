@@ -23,6 +23,7 @@ import { devicePinnedFrame } from './frames-out.ts'
 import { appSupportDir } from './guards/rules.ts'
 import { agentDirFromEnv } from './last-good.ts'
 import { pollOnboardingHello, sayHello } from './onboarding-hello.ts'
+import type { Tripwire } from './tripwire.ts'
 
 type Enrolled = Extract<Frame, { type: 'device.enrolled' }>
 type Revoked = Extract<Frame, { type: 'device.revoked' }>
@@ -72,6 +73,8 @@ export class Enrollment {
     private readonly ctx: BridgeContext,
     /** The agent folder (TALOS_AGENT_DIR); a test passes its own. */
     private readonly agentDir: () => string | undefined = () => agentDirFromEnv(process.env),
+    /** Told of a new device once its line is stored, so the owner reads of it once. */
+    private readonly tripwire?: Pick<Tripwire, 'deviceAnnounced'>,
   ) {
     this.files = new EnrollFiles(ctx.paths.enrollPending)
   }
@@ -369,10 +372,16 @@ export class Enrollment {
           this.onPinned()
         }
         const name = cleanDeviceName(confirm.name)
-        await postSystemNotice(ctx, `${NEW_DEVICE_LINE}"${name}", ${macClock(now)}. ${REMOVE_IT}`, {
-          // no turn of the agent for this (it would run on the owner's plan): it reads it with the owner's next message
-          agentText: forAgent('New device pinned', confirm.device_id, name, at),
-        })
+        try {
+          await postSystemNotice(ctx, `${NEW_DEVICE_LINE}"${name}", ${macClock(now)}. ${REMOVE_IT}`, {
+            // no turn of the agent for this (it would run on the owner's plan): it reads it with the owner's next message
+            agentText: forAgent('New device pinned', confirm.device_id, name, at),
+            throwIfUnsent: true,
+          })
+          this.tripwire?.deviceAnnounced(confirm.device_id, confirm.pubkey_jwk)
+        } catch (e) {
+          ctx.log.warn('new-device notice not posted', { error: (e as Error).message }) // the tripwire still says its line
+        }
         ctx.log.info('device pinned', { device_id: confirm.device_id })
         // A Mac set up without the Mac app gets its greeting here; while that app's setup is open, the app asks for it at the end.
         const dir = this.agentDir()

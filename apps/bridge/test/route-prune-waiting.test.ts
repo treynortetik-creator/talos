@@ -77,7 +77,7 @@ async function hub() {
   /** The Mac is off for `days`, then Talos starts again. */
   const restartAfter = async (days: number, state = 'busy') => {
     await x.bridge.stop()
-    clock.advance(days * DAY)
+    clock.jump(days * DAY)
     workers(state)
     second = await Bridge.create({
       env: x.bridge.ctx.env,

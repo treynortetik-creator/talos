@@ -3,10 +3,33 @@
 # with two commits, a clone of it as the bridge checkout, stub pnpm, osascript and open on PATH, and, for --check-only, the REAL
 # install.sh against zips made here (one unsigned, one signed ad hoc, one whose sha256 is not the one given). Nothing real is
 # installed, quit or opened; no Talos home is read. Run by guards-test.sh. Usage: auto-update-apply-test.sh
+# The parts below share nothing, so they run side by side, each as this same file with `--part NAME` in a temp folder of its own.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 APPLY="$HERE/scripts/auto-update-apply.sh"
 INSTALL="$HERE/scripts/install.sh"
+PART="${2:-}"
+if [ "${1:-}" != --part ]; then
+  PARTS="archive-prepare archive-swap kit clean git config trust health install"      # the longest first
+  LOGS="$(mktemp -d "${TMPDIR:-/tmp}/talos-au-apply-test-logs-XXXXXX")" || exit 2
+  trap 'for p in $(jobs -p); do kill "$p" 2>/dev/null; done; rm -rf "$LOGS"' EXIT
+  trap 'exit 143' INT TERM
+  J="${TALOS_TEST_JOBS:-$(($(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 8) / 2))}"; [ "$J" -ge 1 ] || J=1      # how many at once
+  for p in $PARTS; do
+    while [ "$(jobs -rp | wc -l)" -ge "$J" ]; do sleep 0.1; done
+    bash "$HERE/scripts/auto-update-apply-test.sh" --part "$p" > "$LOGS/$p" 2>&1 & echo "$!" > "$LOGS/$p.pid"
+  done
+  red=0
+  for p in $PARTS; do
+    wait "$(cat "$LOGS/$p.pid")" && rc=0 || rc=$?
+    cat "$LOGS/$p"
+    [ "$rc" = 0 ] || { red=1; echo "  FAIL part $p (exit $rc)" >&2; }
+  done
+  exit "$red"
+fi
+part() { [ "$PART" = "$1" ]; }
+# a case file that is missing or does not parse is a red part, never one with fewer checks
+cases() { bash -n "$1" || exit 2; . "$1"; }
 fail=0
 ok() { echo "  ok   $1"; }
 bad() { echo "  FAIL $1" >&2; fail=1; }
@@ -119,13 +142,24 @@ head_is() { [ "$(head_sha)" = "$1" ]; }
 on_main() { [ "$(head_ref)" = refs/heads/main ]; }
 res() { cat "$T/result.json" 2>/dev/null; }
 
+MARKS="$T/marks"
+export HEALTH_OUT="$T/healthy-9.9.9.json"
+common_forge() {  # the checkout's .git keeps HEAD and the index; everything else, with a graft making L look like B's parent, is in another folder
+  git -C "$T/co" checkout -q -b side; echo mine > "$T/co/mine.txt"; git -C "$T/co" add mine.txt; git -C "$T/co" commit -qm mine; L="$(git -C "$T/co" rev-parse HEAD)"
+  git -C "$T/co" checkout -q --detach "$B"
+  cp -R "$T/co/.git" "$T/common"; echo "$B $L" > "$T/common/info/grafts"
+  find "$T/co/.git" -mindepth 1 -maxdepth 1 ! -name HEAD ! -name index -exec rm -rf {} +
+  echo "$T/common" > "$T/co/.git/commondir"
+}
+
+if part git; then
 echo "auto-update-apply.sh"
 fresh; prepare; rc=$?
 if [ "$rc" = 0 ] && head_is "$B" && [ "$(res)" = '{"v":1,"ok":true,"step":"prepare"}' ] \
   && grep -q "^pnpm install --frozen-lockfile (call 1, in ${B:0:7})" "$STUBLOG" && ! grep -q '^install' "$STUBLOG"; then
   ok "prepare: the checkout is on the release's commit with its packages installed, and nothing is swapped yet"
 else bad "prepare: exit $rc, head $(git -C "$T/co" rev-parse --short HEAD), result $(res), log: $(cat "$STUBLOG")"; fi
-. "$HERE/scripts/auto-update-apply-tag-cases.sh"   # the release tag is fetched, and only it
+cases "$HERE/scripts/auto-update-apply-tag-cases.sh"   # the release tag is fetched, and only it
 # a Mac with no pnpm (bun only, as a bare Mac running the prebuilt app): the packages come from bun, with the install-js.sh flags
 STUB2="$T/stub2"; mkdir -p "$STUB2"; cp "$STUB/osascript" "$STUB/open" "$STUB2/"
 printf '#!/bin/bash\necho "bun $* (hooks=${TALOS_NO_HOOKS:-}, in $(git rev-parse --short HEAD 2>/dev/null))" >> "$STUBLOG"\nexit ${BUN_RC:-0}\n' > "$STUB2/bun"; chmod +x "$STUB2"/*
@@ -145,7 +179,6 @@ else bad "swap: exit $rc, result $(res), log: $(cat "$STUBLOG")"; fi
 fresh; prepare >/dev/null; : > "$STUBLOG"; swap; rc=$?
 e="$(grep -n "^kit-ensure ensure --source $T/co/kit --activate$" "$STUBLOG" | cut -d: -f1)"; i="$(grep -n '^install B --from-release' "$STUBLOG" | cut -d: -f1)"
 [ "$rc" = 0 ] && [ -n "$e" ] && [ -n "$i" ] && [ "$e" -lt "$i" ] && ok "swap: the new tree's plugin-release.py ensure --activate runs once, before install.sh" || bad "ensure before install: exit $rc, log: $(cat "$STUBLOG")"
-. "$HERE/scripts/auto-update-apply-kit-cases.sh"   # the sealed kit cases (kit_warning, which python, current put back)
 # the installed Chronos follows the checkout: refresh-live.sh (it decides whether anything is to be done) runs after every good swap, once
 fresh; REL="$D" prepare >/dev/null; : > "$STUBLOG"; REL="$D" swap; rc=$?
 if [ "$rc" = 0 ] && [ "$(grep -c '^refresh ran$' "$STUBLOG")" = 1 ] && [ "$(res)" = '{"v":1,"ok":true,"step":"swap"}' ]; then ok "swap: the Chronos refresh runs once after a good swap"
@@ -206,14 +239,20 @@ if [ "$rc" = 21 ] && on_main && [ "$(res)" = '{"v":1,"ok":false,"step":"swap","w
   ok "a file appearing between prepare and swap stops the swap, and the checkout goes back"
 else bad "dirty at swap: exit $rc, result $(res), log: $(cat "$STUBLOG")"; fi
 
-# --restore: after a prepare the sessions were no longer quiet, or a run was killed outright and wrote nothing
-fresh; prepare; bash "$APPLY" --restore --checkout "$T/co" --to main --result "$T/r.json" >/dev/null 2>&1; rc=$?
-if [ "$rc" = 0 ] && on_main && head_is "$A" && [ "$(cat "$T/r.json")" = '{"v":1,"ok":true,"step":"restore"}' ]; then ok "--restore puts a moved checkout back on its branch"; else bad "--restore: exit $rc"; fi
+# --restore after a way back that was cut off: HEAD on the release, a file missing, git's lock left, and a file somebody edited
+fresh; prepare; rm "$T/co/package.json"; echo mine > "$T/co/.gitignore"; : > "$T/co/.git/index.lock"; bash "$APPLY" --restore --checkout "$T/co" --to main --commit "$B" --result "$T/r.json" >/dev/null 2>&1; rc=$?
+if [ "$rc" = 0 ] && on_main && head_is "$A" && [ -z "$(git -C "$T/co" status --porcelain)" ] && [ "$(cat "$T"/changed-files-*/.gitignore)" = mine ] && [ "$(cat "$T/r.json")" = '{"v":1,"ok":true,"step":"restore"}' ]; then ok "--restore finishes a way back that was cut off, and keeps a copy of an edited file"; else bad "--restore: exit $rc"; fi
 
+fi
+
+if part kit; then
+cases "$HERE/scripts/auto-update-apply-kit-cases.sh"   # the sealed kit cases (kit_warning, which python, current put back)
+fi
+
+if part trust; then
 # The checkout is the agent's to write to, so git runs on it as the updater's own tool: no program named in .git/config
 # (core.fsmonitor) and no hook (.git/hooks, core.hooksPath) runs, and no GIT_* variable from the caller steers it.
 echo "updater trust: hardened git, and a checkout that carries commits of its own"
-MARKS="$T/marks"
 arm() {  # arm hooks|config|hookspath: a fresh clone whose own hooks (and config) would leave a file in $MARKS if git ever ran them
   rm -rf "$MARKS" "$T/hp"; mkdir -p "$MARKS" "$T/hp"
   printf '#!/bin/sh\ntouch "%s/fsmonitor"\nprintf "x\\000"\n' "$MARKS" > "$T/fsm.sh"; chmod +x "$T/fsm.sh"
@@ -277,61 +316,13 @@ if [ "$rc" = 21 ] && ! head_is "$L" && ! grep -q "^pnpm install.*in ${L:0:7}" "$
   ok "a swap's way back never checks out (or installs) a REF that is not in the release's history"
 else bad "swap back to a moved ref: exit $rc, head $(git -C "$T/co" rev-parse --short HEAD), result $(res), log: $(cat "$STUBLOG")"; fi
 
-# ---- the checkout's own files steer git too: config keys, control files, a .git that is not a folder ----
-cfgwhy='{"v":1,"ok":false,"step":"prepare","why":"checkout-config"}'
-refused() {  # refused <what>: prepare was refused as checkout-config, nothing moved or installed
-  local rc=$?
-  if [ "$rc" = 20 ] && head_is "$A" && [ "$(res)" = "$cfgwhy" ] && ! grep -q '^pnpm\|^install' "$STUBLOG"; then ok "$1: refused (checkout-config), nothing moved"
-  else bad "$1: exit $rc, head $(git -C "$T/co" rev-parse --short HEAD), result $(res)"; fi
-}
-fresh; mv "$T/co/.git" "$T/gd"; echo "gitdir: $T/gd" > "$T/co/.git"; prepare; refused "a .git that is a gitdir file"
-fresh; mv "$T/co/.git" "$T/gd"; ln -s "$T/gd" "$T/co/.git"; prepare; refused "a .git that is a symlink"
-for key in core.sshCommand core.pager filter.x.smudge include.path core.attributesFile alias.status uploadpack.packObjectsHook diff.external; do
-  fresh; git -C "$T/co" config "$key" "$T/no-such-include"; prepare; refused "config key $key"
-done
-fresh; git -C "$T/co" config core.hooksPath .githooks; prepare; rc=$?
-[ "$rc" = 0 ] && head_is "$B" && ok "core.hooksPath=.githooks (what the checkout's own install-hooks.sh sets) is not refused" || bad "githooks: exit $rc, result $(res)"
-fresh; git -C "$T/co" config user.name someone; git -C "$T/co" config branch.main.rebase false; prepare; rc=$?
-[ "$rc" = 0 ] && head_is "$B" && ok "the keys a clone and a developer have (branch.*, user.name) are not refused" || bad "plain keys: exit $rc, result $(res)"
-for what in info/attributes info/grafts shallow objects/info/alternates config.worktree; do
-  fresh; mkdir -p "$(dirname "$T/co/.git/$what")"; : > "$T/co/.git/$what"; prepare; refused "control file .git/$what"
-done
-fresh; git -C "$T/co" replace --force "$A" "$B" 2>/dev/null; prepare; refused "a refs/replace entry"
-fresh; printf '%s refs/replace/%s\n' "$B" "$A" >> "$T/co/.git/packed-refs"; prepare; refused "a packed refs/replace entry"
-# ancestry forged by a graft or a replace: a local commit made to look like an ancestor of the release
-forge() {  # forge graft|replace: L (a local commit on A) becomes B's parent in the checkout's own view
-  git -C "$T/co" checkout -q -b side; echo mine > "$T/co/mine.txt"; git -C "$T/co" add mine.txt; git -C "$T/co" commit -qm mine; L="$(git -C "$T/co" rev-parse HEAD)"
-  git -C "$T/co" checkout -q main; git -C "$T/co" update-ref refs/heads/main "$L"; git -C "$T/co" checkout -q main
-  if [ "$1" = graft ]; then echo "$B $L" > "$T/co/.git/info/grafts"; else git -C "$T/co" replace --graft "$B" "$L" 2>/dev/null; fi
-}
-for how in graft replace; do
-  fresh; forge "$how"; prepare; rc=$?
-  if [ "$rc" = 20 ] && head_is "$L" && ! grep -q '^pnpm\|^install' "$STUBLOG"; then ok "prepare: a local commit made to look like an ancestor by a $how is refused, nothing moved"
-  else bad "forged ancestry ($how): exit $rc, head $(git -C "$T/co" rev-parse --short HEAD), result $(res)"; fi
-  fresh; forge "$how"; git -C "$T/co" checkout -q --detach "$B" 2>/dev/null
-  bash "$APPLY" --restore --checkout "$T/co" --to "$L" --commit "$B" --result "$T/r.json" >/dev/null 2>&1; rc=$?
-  [ "$rc" = 20 ] && ! head_is "$L" && ok "restore --to: a forged ancestry ($how) is refused" || bad "restore with a forged ancestry ($how): exit $rc, head $(git -C "$T/co" rev-parse --short HEAD)"
-  fresh; prepare >/dev/null; : > "$STUBLOG"; forge "$how" 2>/dev/null; git -C "$T/co" checkout -q --detach "$B" 2>/dev/null; INSTALL_RC=9 swap; rc=$?
-  if [ "$rc" = 21 ] && ! head_is "$L" && ! grep -q "^pnpm install.*in ${L:0:7}" "$STUBLOG"; then ok "swap's way back (move_back): a forged ancestry ($how) is not checked out or installed"
-  else bad "move_back with a forged ancestry ($how): exit $rc, head $(git -C "$T/co" rev-parse --short HEAD), result $(res), log: $(cat "$STUBLOG")"; fi
-done
-# a .git with a commondir (or a gitdir) file makes git read config, refs, grafts, shallow and alternates from ANOTHER folder
-fresh; echo x > "$T/co/.git/commondir"; prepare; rc=$?
-[ "$rc" = 20 ] && [ "$(res)" = "$cfgwhy" ] && ok "a .git/commondir file: refused (checkout-config)" || bad "commondir file: exit $rc, result $(res)"
-fresh; echo x > "$T/co/.git/gitdir"; prepare; refused "a .git/gitdir file"
-common_forge() {  # the checkout's .git keeps HEAD and the index; everything else, with a graft making L look like B's parent, is in another folder
-  git -C "$T/co" checkout -q -b side; echo mine > "$T/co/mine.txt"; git -C "$T/co" add mine.txt; git -C "$T/co" commit -qm mine; L="$(git -C "$T/co" rev-parse HEAD)"
-  git -C "$T/co" checkout -q --detach "$B"
-  cp -R "$T/co/.git" "$T/common"; echo "$B $L" > "$T/common/info/grafts"
-  find "$T/co/.git" -mindepth 1 -maxdepth 1 ! -name HEAD ! -name index -exec rm -rf {} +
-  echo "$T/common" > "$T/co/.git/commondir"
-}
-fresh; rm -rf "$T/common"; common_forge
-bash "$APPLY" --restore --checkout "$T/co" --to "$L" --commit "$B" --result "$T/r.json" >/dev/null 2>&1; rc=$?
-if [ "$rc" = 20 ] && [ "$(cat "$T/r.json")" = '{"v":1,"ok":false,"step":"restore","why":"checkout-config"}' ] && [ "$(cat "$T/co/.git/HEAD")" = "$B" ]; then ok "restore: a .git whose commondir holds a forged graft is refused, nothing moved"
-else bad "commondir graft (restore): exit $rc, result $(cat "$T/r.json" 2>/dev/null), HEAD $(cat "$T/co/.git/HEAD" 2>/dev/null)"; fi
-fresh; rm -rf "$T/common"; common_forge; REL="$B" prepare; rc=$?
-[ "$rc" = 20 ] && [ "$(res)" = "$cfgwhy" ] && ok "prepare: the same checkout is refused (checkout-config)" || bad "commondir graft (prepare): exit $rc, result $(res)"
+fi
+
+if part config; then
+cases "$HERE/scripts/auto-update-apply-config-cases.sh"
+fi
+
+if part clean; then
 # --preflight: only the plain-clone check and the strong clean check; moves nothing, fetches nothing
 pre() { bash "$APPLY" --preflight --checkout "$T/co" --result "$T/result.json" "$@" >"$T/out.log" 2>&1; }
 pre_refused() {  # pre_refused <what> <why>
@@ -373,13 +364,13 @@ for flag in assume-unchanged skip-worktree; do
   fresh; git -C "$T/co" update-index --"$flag" apps/desktop/scripts/install.sh; echo edited >> "$T/co/apps/desktop/scripts/install.sh"; prepare; rc=$?
   [ "$rc" = 20 ] && [ "$(res)" = '{"v":1,"ok":false,"step":"prepare","why":"dirty"}' ] && ok "an edit hidden by $flag is refused" || bad "$flag: exit $rc, result $(res)"
 done
-. "$HERE/scripts/auto-update-apply-clean-cases.sh"   # built outputs and ignored config pass, planted and hidden files are named
+cases "$HERE/scripts/auto-update-apply-clean-cases.sh"   # built outputs and ignored config pass, planted and hidden files are named
 # a release OLDER than the checkout is not a local commit: its own word
 fresh; git -C "$T/co" checkout -q --detach "$B"; REL="$A" prepare; rc=$?
 [ "$rc" = 20 ] && [ "$(res)" = '{"v":1,"ok":false,"step":"prepare","why":"older-release"}' ] && head_is "$B" && ok "prepare: a release older than HEAD is refused as older-release" || bad "older release: exit $rc, result $(res)"
 fresh; echo mine > "$T/co/mine.txt"; git -C "$T/co" add mine.txt; git -C "$T/co" commit -qm mine; prepare; rc=$?
 [ "$rc" = 20 ] && [ "$(res)" = '{"v":1,"ok":false,"step":"prepare","why":"local-commits"}' ] && ok "a commit of its own is still local-commits" || bad "local-commits word: exit $rc, result $(res)"
-. "$HERE/scripts/auto-update-apply-release-cases.sh"   # --release-version: a lower public release beside the history (#1458)
+cases "$HERE/scripts/auto-update-apply-release-cases.sh"   # --release-version: a lower public release beside the history (#1458)
 # the release's commit is fetched from the explicit URL the app gives, never from the checkout's own remote
 newc() {  # a release commit that is in the public repo but not in the checkout (made after the clone)
   echo "extra $RANDOM" > "$SRC/extra.txt"; git -C "$SRC" add extra.txt; git -C "$SRC" commit -qm C; C="$(git -C "$SRC" rev-parse HEAD)"; git -C "$SRC" push -q -f "$ORIGIN" "$C:refs/heads/rel"
@@ -390,8 +381,10 @@ REL="$C" prepare --repo-url "$ORIGIN"; rc=$?
 fresh; newc; REL="$C" prepare; rc=$?
 [ "$rc" = 20 ] && head_is "$A" && ok "with no --repo-url a missing commit is refused (the checkout's remote is not used)" || bad "no url: exit $rc, result $(res)"
 
+fi
+
+if part health; then
 echo "the health gate (--swap --health-file)"
-export HEALTH_OUT="$T/healthy-9.9.9.json"
 hswap() { swap --health-file "$HEALTH_OUT" --health-wait 3; }
 mkdir -p "$DEST/.Talos.app.previous"
 fresh; prepare; echo stale > "$HEALTH_OUT"; : > "$STUBLOG"; HEALTH_AFTER=1 hswap; rc=$?
@@ -420,10 +413,13 @@ kill -TERM "$SW" 2>/dev/null; wait "$SW"; rc=$?
 if [ "$(res)" = '{"v":1,"ok":true,"step":"swap"}' ] && ! grep -q -- '--rollback' "$STUBLOG" && head_is "$B"; then
   ok "stopped after the report was written: kept, never rolled back"
 else bad "TERM after the report: exit $rc, result $(res), log: $(cat "$STUBLOG")"; fi
-. "$HERE/scripts/auto-update-apply-resume-cases.sh"   # the guard
+cases "$HERE/scripts/auto-update-apply-resume-cases.sh"   # the guard
 bash "$APPLY" --swap --checkout "$T/co" --commit "$B" --result "$T/r.json" >/dev/null 2>&1; rc=$?
 [ "$rc" = 64 ] && ok "--swap without --to/--zip/--sha256/--team/--dest: exit 64" || bad "missing arguments: exit $rc"
 
+fi
+
+case "$PART" in archive-*)
 # ---- the archive checkout: a sha256-pinned source tarball instead of git ----
 # Real tarballs made here with tar (and python3's tarfile for the ones tar will not make: a link to /etc, a device, a .. member). The
 # checkout is a plain folder (no .git); git on the PATH is a stub that leaves a mark, so a git call anywhere on these paths shows.
@@ -520,6 +516,7 @@ OKPREP='"ok":true,"step":"prepare-archive"'
 STAMP="{\"v\":1,\"tag\":\"mac-v9.9.9\",\"version\":\"9.9.9\",\"gitSha\":\"$B\"}"
 PSAFE="--config.ignore-pnpmfile=true --config.manage-package-manager-versions=false --config.userconfig=/dev/null --config.globalconfig=/dev/null"
 
+if part archive-prepare; then
 # prepare-archive: ok
 afresh; aprep "$GOOD" "$GOODSHA"; rc=$?
 want_log="pnpm install --frozen-lockfile --ignore-scripts $PSAFE (call 1, in aco.next, hooks=1)
@@ -692,10 +689,10 @@ afresh; PATH="$STUBA:$PATH" abash "$APPLY_REAL" --prepare-archive --checkout "$A
   && ok "prepare-archive with neither --pnpm nor --bun: deps (a pnpm on the caller's PATH is not used)" || bad "neither: exit $rc, result $(res), log: $(cat "$STUBLOG")"
 # a bare interpreter or tool name in the script's code would be found through the caller's PATH: quoted text, comments, --options,
 # absolute paths and $(tool x) are dropped first, then any word bash/sh/zsh/env/node/bun/pnpm/git left is reported. Allowed, and only
-# these exact forms: the git modes' documented PATH git default and pnpm/bun deps fallback (docs/FOLLOWUPS.md: git modes and PATH).
+# these exact forms: the git modes' documented PATH git default and pnpm/bun deps fallback (docs/FOLLOWUPS.md: git modes and PATH); and the awk that compares a process's name with "git".
 bare_interp() {
   grep -n '' "$1" | grep -vE '^[0-9]+:[[:space:]]*#' \
-    | grep -vF -e 'TALOS_NO_HOOKS=1 bun install --frozen-lockfile --ignore-scripts </dev/null' -e 'else pnpm install --frozen-lockfile </dev/null; fi )' \
+    | grep -vF -e 'TALOS_NO_HOOKS=1 bun install --frozen-lockfile --ignore-scripts </dev/null' -e 'else pnpm install --frozen-lockfile </dev/null; fi )' -e '"$AWK" '"'"'{ p = $1; sub(/^[ \t]*[0-9]+[ \t]+/, ""); n = split($0, a, "/"); if (a[n] == "git") print p }'"'"')" || return 1' \
     | sed -E -e "s/\"[^\"]*\"//g" -e "s/'[^']*'//g" \
         -e 's#(^|[^[:alnum:]_.$-])/[^[:space:];)|&`]+#\1#g' \
         -e 's/--[[:alnum:]-]+//g' \
@@ -793,6 +790,10 @@ afresh; ATAG=mac-v9.9.8 aprep "$GOOD" "$GOODSHA"; rc=$?
 afresh; abash "$APPLY_A" --prepare --archive --checkout "$ACO" --commit "$B" --result "$T/result.json" >/dev/null 2>&1; rc=$?
 [ "$rc" = 64 ] && ok "--archive with --prepare: exit 64" || bad "--prepare --archive: exit $rc"
 
+fi
+
+if part archive-swap; then
+mkdir -p "$DEST/.Talos.app.previous"      # the app the update replaced
 # swap --archive
 afresh; aprep "$GOOD" "$GOODSHA"; mkdir -p "$ACO.previous"; echo older > "$ACO.previous/OLDER"; : > "$STUBLOG"; aswap; rc=$?
 if [ "$rc" = 0 ] && [ "$(res)" = '{"v":1,"ok":true,"step":"swap"}' ] && [ -f "$ACO/README.md" ] && [ -f "$ACO/.talos-source.json" ] && [ ! -e "$ACO.next" ] \
@@ -948,53 +949,12 @@ if [ "$rc" = 21 ] && grep -q -- "^install B --rollback" "$STUBLOG" && [ "$(res)"
 else bad "install.sh failed after the swap: exit $rc, result $(res), head $(git -C "$T/co" rev-parse --short HEAD), version $(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$DEST/Talos.app/Contents/Info.plist" 2>&1), log: $(cat "$STUBLOG"), out: $(tail -3 "$T/out.log")"; fi
 rm -rf "$DEST/Talos.app"; mkdir -p "$DEST/Talos.app"
 
-echo "the health gate's rollback through the REAL install.sh --rollback, with a hung new app"
-RB="$T/rbdest"; mkdir -p "$RB"
-bundle() {  # bundle <path> <version> <executable source>: a Talos-shaped bundle, signed ad hoc
-  mkdir -p "$1/Contents/MacOS"; cp "$3" "$1/Contents/MacOS/Talos"
-  /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string app.talos.desktop" -c "Add :CFBundleExecutable string Talos" \
-    -c "Add :CFBundlePackageType string APPL" -c "Add :CFBundleShortVersionString string $2" "$1/Contents/Info.plist" >/dev/null
-  codesign -s - --force --deep "$1" 2>/dev/null
-}
-bundle "$RB/.Talos.app.previous" 1.0.0 /usr/bin/true
-bundle "$RB/Talos.app" 2.0.0 /bin/bash
-# the new app, hung: it ignores TERM
-"$RB/Talos.app/Contents/MacOS/Talos" -c "trap '' TERM; while :; do sleep 1; done" </dev/null >/dev/null 2>&1 &
-HUNG=$!
-sleep 0.5
-REL="$R" fresh; REL="$R" prepare; : > "$STUBLOG"
-REL="$R" bash "$APPLY" --swap --checkout "$T/co" --commit "$R" --to main --zip "$ZIP" --sha256 "$PIN" --team ABCDE12345 --dest "$RB" \
-  --result "$T/result.json" --health-file "$HEALTH_OUT" --health-wait 1 --version 2.0.0 >"$T/out.log" 2>&1; rc=$?
-ver() { /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$1/Contents/Info.plist" 2>/dev/null; }
-if ! kill -0 "$HUNG" 2>/dev/null && [ "$(ver "$RB/Talos.app")" = 1.0.0 ] && [ "$(ver "$RB/.Talos.app.previous")" = 2.0.0 ] \
-  && [ "$(res)" = '{"v":1,"ok":false,"step":"swap","why":"unhealthy","restored":true}' ] && head_is "$A" && grep -q "^open $RB/Talos.app$" "$STUBLOG"; then
-  ok "a hung new app is stopped by its own path (TERM, then KILL), the real install.sh --rollback puts 1.0.0 back, and it is opened"
-else bad "real rollback: exit $rc, hung alive: $(kill -0 "$HUNG" 2>/dev/null && echo yes || echo no), app $(ver "$RB/Talos.app"), kept $(ver "$RB/.Talos.app.previous"), result $(res), out: $(tail -5 "$T/out.log")"; fi
-kill -KILL "$HUNG" 2>/dev/null; wait "$HUNG" 2>/dev/null
+fi
 
-echo "install.sh --check-only (the real script)"
-mkapp() {  # mkapp <dir>: a Talos-shaped bundle around an unsigned copy of /usr/bin/true
-  mkdir -p "$1/Talos.app/Contents/MacOS"
-  cp /usr/bin/true "$1/Talos.app/Contents/MacOS/Talos"; codesign --remove-signature "$1/Talos.app/Contents/MacOS/Talos" 2>/dev/null
-  /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string app.talos.desktop" -c "Add :CFBundleExecutable string Talos" \
-    -c "Add :CFBundlePackageType string APPL" "$1/Talos.app/Contents/Info.plist" >/dev/null
-}
-check() { HOME="$HOME" PATH="$STUB:$PATH" bash "$INSTALL" --from-release "$1" --sha256 "$2" --team ABCDE12345 --check-only 2>&1; }
-mkapp "$T/u"; (cd "$T/u" && ditto -c -k --keepParent Talos.app "$T/unsigned.zip")
-mkapp "$T/h"; codesign -s - --force "$T/h/Talos.app" 2>/dev/null; (cd "$T/h" && ditto -c -k --keepParent Talos.app "$T/adhoc.zip")
-sha() { shasum -a 256 "$1" | awk '{print $1}'; }
-: > "$STUBLOG"
-OUT="$(check "$T/unsigned.zip" "$(sha "$T/unsigned.zip")")"; rc=$?
-[ "$rc" = 9 ] && case "$OUT" in *"signature does not check out"*) true ;; *) false ;; esac \
-  && ok "an unsigned app: refused (exit 9)" || bad "unsigned: exit $rc: $OUT"
-OUT="$(check "$T/adhoc.zip" "$(sha "$T/adhoc.zip")")"; rc=$?
-[ "$rc" = 9 ] && case "$OUT" in *Gatekeeper*) true ;; *) false ;; esac && ok "an app signed ad hoc: refused by Gatekeeper (exit 9)" || bad "ad hoc: exit $rc: $OUT"
-OUT="$(check "$T/adhoc.zip" "$PIN")"; rc=$?
-[ "$rc" = 9 ] && case "$OUT" in *sha256*) true ;; *) false ;; esac && ok "a sha256 that is not the zip's: refused (exit 9)" || bad "sha mismatch: exit $rc: $OUT"
-if [ ! -s "$STUBLOG" ] && [ ! -e "$HOME/Applications" ] && [ ! -e "$HOME/Library/Application Support/Talos/checkout" ] && [ ! -e "$HOME/Library/Application Support/app.talos.desktop/checkout" ]; then
-  ok "--check-only never quits, opens, installs or records anything"
-else bad "--check-only touched something: $(cat "$STUBLOG"); $(ls -A "$HOME")"; fi
-OUT="$(HOME="$HOME" bash "$INSTALL" --check-only 2>&1)"; rc=$?
-[ "$rc" = 64 ] && ok "--check-only without --from-release: exit 64" || bad "--check-only alone: exit $rc"
+;; esac
+
+if part install; then
+cases "$HERE/scripts/auto-update-apply-install-cases.sh"
+fi
 
 exit $fail

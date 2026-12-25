@@ -25,6 +25,11 @@ RUN = os.path.join(ROOT, "bin", "chronos-run.sh")
 D = "2026-10-05"
 
 
+def log_of(e):
+    p = os.path.join(e.cfg["logs_dir"], "chronos.log")
+    return open(p).read() if os.path.exists(p) else ""
+
+
 def launches(e):
     return open(e.fake_log).read().count("ARGS:") if os.path.exists(e.fake_log) else 0
 
@@ -45,13 +50,14 @@ class R1StaleSweepDoubleFiresALiveRun(unittest.TestCase):
     timeout_min >= stale_claim_min) is swept and the next tick spawns a second copy beside it."""
 
     def test_a_claim_whose_run_is_alive_is_never_swept(self):
-        e = Env([job("cmd", time="09:00", kind="command", command="echo start >> \"$CHRONOS_JOB.count\"; sleep 6")])
+        e = Env([job("cmd", time="09:00", kind="command", command="echo start >> \"$CHRONOS_JOB.count\"; while [ ! -e go ]; do sleep 0.05; done")])
         try:
             cnt = os.path.join(e.cfg["workspace"], "cmd.count")
             e.run(["/bin/bash", TICK], CHRONOS_NOW=D + "T09:15")
             self.assertTrue(e.wait_for(lambda: os.path.exists(cnt), 10))
             e.run(["/bin/bash", TICK], CHRONOS_NOW=D + "T10:01")          # 46 min later on the scheduler's clock; run 1 is still alive
-            time.sleep(2)
+            open(os.path.join(e.cfg["workspace"], "go"), "w").close()     # both ticks are over: let whatever they started end
+            e.idle()
             self.assertEqual(open(cnt).read().count("start"), 1, "a second run was spawned while the first was still running")
         finally:
             e.cleanup()
@@ -99,7 +105,7 @@ class R3TheEventPassLaunchesASessionOnlyJobHeadless(unittest.TestCase):
             e.run([sys.executable, CLI, "triggers"])                     # baseline
             make_old(os.path.join(w, "new.txt"), "hello")
             e.run(["/bin/bash", TICK], CHRONOS_NOW=D + "T07:01")
-            time.sleep(4)
+            e.idle()
             self.assertEqual(launches(e), 0, "the tick launched a session-only job headless (event run)")
         finally:
             e.cleanup()
@@ -113,8 +119,8 @@ class R4RunNowOutsideTheApiIgnoresHeadlessFalseAndTheBlock(unittest.TestCase):
         e = Env([job("sess", time="08:00", in_session=True, headless=False)], session_runner="talos")
         try:
             r = e.run([sys.executable, CLI, "run", "sess"], CHRONOS_NOW=D + "T08:45")
-            time.sleep(3)
             self.assertNotEqual(r.returncode, 0, r.stdout)
+            self.assertNotIn("CLAIMED", log_of(e))                       # the start leaves this line before the run begins
             self.assertEqual(launches(e), 0, "a session-only job was run headless")
         finally:
             e.cleanup()
@@ -124,7 +130,7 @@ class R4RunNowOutsideTheApiIgnoresHeadlessFalseAndTheBlock(unittest.TestCase):
         try:
             open(e.cfg["blocked_file"], "w").write('{"reason":"launch_stalled"}')
             r = e.run([sys.executable, CLI, "run", "bg"], CHRONOS_NOW=D + "T08:45")
-            time.sleep(3)
+            self.assertNotIn("CLAIMED", log_of(e))
             self.assertEqual(launches(e), 0, "a headless Claude run started while headless.blocked exists")
         finally:
             e.cleanup()
@@ -143,7 +149,7 @@ class R5ProbeFailsOpenWhenItIsKilled(unittest.TestCase):
             env = e.env(CHRONOS_NOW=D + "T08:00", FAKE_MODE="hang", CHRONOS_LAUNCHCTL=os.path.join(ROOT, "tests", "fake-launchctl.sh"),
                         FAKE_LAUNCHCTL_DIR=lc)
             p = subprocess.Popen([sys.executable, CLI, "api", "probe"], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
-            time.sleep(3)
+            self.assertTrue(e.wait_for(lambda: os.path.exists(os.path.join(lc, "calls.log"))), "the probe never started its job")
             p.send_signal(signal.SIGKILL)                                    # the bridge's adapter deadline
             p.wait()
             self.assertTrue(os.path.exists(e.cfg["blocked_file"]), "headless.blocked was cleared by a probe that never answered")
@@ -216,7 +222,6 @@ class R8HeadlessRunsInheritTheCallersEnvironment(unittest.TestCase):
             out, _ = api(e, ["start", "alpha"], {}, now=D + "T09:15", BRIDGE_RELAY_TOKEN="tok-not-for-jobs")
             self.assertTrue(out["ok"], out)
             self.assertTrue(e.wait_for(lambda: os.path.exists(dump), 10))
-            time.sleep(0.5)
             leaked = "tok-not-for-jobs" in open(dump).read()
             os.remove(dump)                                                  # it holds the whole inherited environment: never print it
             self.assertFalse(leaked, "the caller's BRIDGE_RELAY_TOKEN reached the headless claude run")
@@ -234,7 +239,7 @@ class R9WaitNoticeRightAfterWake(unittest.TestCase):
             api(e, ["session-beat"], {}, now=D + "T08:00")
             e.run(["/bin/bash", TICK], CHRONOS_NOW=D + "T08:00")
             e.run(["/bin/bash", TICK], CHRONOS_NOW=D + "T10:00")         # first tick after a 2 h sleep
-            time.sleep(1)
+            e.idle()
             self.assertFalse(os.path.exists(e.notify_file) and open(e.notify_file).read().strip(),
                              "a notice went out before the session had a chance to beat after wake")
         finally:

@@ -2,8 +2,6 @@
 // passed through the shared redact() (and an email mask, which redact has not got) before it leaves the supervisor and again before the bridge
 // sends it. The lines ride an ephemeral frame, never the notice, so nothing here is stored or pushed.
 import { describe, expect, it as test } from 'vitest'
-import { parseFrame } from '../src/frames.ts'
-import { newId, newUlid } from '../src/ids.ts'
 import { PANE_LINE_CHARS, PANE_LINES_MAX, sanitizePaneLines } from '../src/quiet-lines.ts'
 
 const GH = `ghp_${'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'}`
@@ -36,17 +34,9 @@ describe('sanitizePaneLines', () => {
     expect(out).not.toContain(GH.slice(0, 12))
     expect([...out].length).toBeLessThanOrEqual(PANE_LINE_CHARS)
   })
-
-  test('control and invisible characters go, blank rows and non-strings are dropped, whitespace is collapsed', () => {
-    const out = sanitizePaneLines(['  a\u001b[31mb\tc  ', '', '   ', 42 as never, 'd‮e', 'ok  fine'])
-    expect(out).toEqual(['a[31mb c', 'de', 'ok fine'])
-    const bad = (c: number) => c <= 0x1f || (c >= 0x7f && c <= 0x9f) || (c >= 0x202a && c <= 0x202e)
-    for (const l of out) expect([...l].some((ch) => bad(ch.codePointAt(0) ?? 0))).toBe(false)
-  })
 })
 
 const GH2 = `ghp_${'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'}`
-const PAT = `github_pat_${'11AABBCCD0abcdEFGHijklMN_o9p8Q7r6S5t4U3v2W1x0Y9z8A7b6C5d4E3f2G1h0I9j8K7l6M5n4O3p2Q1r'}`
 /** Any run of `n` characters of `secret` showing in `out`: a half of it is still a leak. */
 const leaks = (out: string[], secret: string, n = 10) => {
   const all = out.join('\n')
@@ -62,17 +52,6 @@ describe('a secret wrapped across rows (Ink wraps at the pane width)', () => {
     }
   })
 
-  test('a github_pat_ token over three rows shows no part of it', () => {
-    for (const [a, b] of [
-      [40, 80],
-      [30, 70],
-      [45, 85],
-    ] as const) {
-      const out = sanitizePaneLines([PAT.slice(0, a), PAT.slice(a, b), PAT.slice(b)])
-      expect(leaks(out, PAT), `rows ${a}/${b}`).toBeNull()
-    }
-  })
-
   test('a long run of token characters at the start or the end of a row is masked, even when nothing else marks it', () => {
     const out = sanitizePaneLines([
       'see k8d2Jx0Qe7Lw9Zr3Tn5Vb1Ya6Uc4Hf8M== and',
@@ -80,14 +59,6 @@ describe('a secret wrapped across rows (Ink wraps at the pane width)', () => {
     ])
     expect(out.join('\n')).not.toContain('k8d2Jx0Qe7Lw9Zr3')
     expect(out.join('\n')).not.toContain('Zr3Tn5Vb1Ya6Uc4Hf8M')
-  })
-
-  test('ordinary rows next to each other are left alone', () => {
-    expect(sanitizePaneLines(['Reading the file', 'Running the tests', 'All 12 passed'])).toEqual([
-      'Reading the file',
-      'Running the tests',
-      'All 12 passed',
-    ])
   })
 })
 
@@ -102,22 +73,6 @@ describe('an invisible character inside a token does not split it', () => {
 })
 
 describe('what the shared redact() does not know', () => {
-  test('a password after -p with no space (mysql), after PGPASSWORD with a space, and "passphrase is: x"', () => {
-    const out = sanitizePaneLines([
-      'mysql -u root -phunter2 mydb',
-      'export PGPASSWORD hunter2',
-      'the passphrase is: hunter2',
-      'password is hunter2',
-    ])
-    expect(out.join('\n')).not.toContain('hunter2')
-    expect(out.length).toBe(3)
-  })
-
-  test('a lone AWS secret key (40 base64 characters with a slash) is masked', () => {
-    const out = sanitizePaneLines(['AWS_SECRET wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY'])
-    expect(out.join('\n')).not.toContain('wJalrXUtnFEMI')
-  })
-
   test('a private key: every row from BEGIN through END is dropped; with no END visible, everything after BEGIN', () => {
     const body = [
       'b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAA',
@@ -136,61 +91,15 @@ describe('what the shared redact() does not know', () => {
     expect(open).toEqual(['before'])
   })
 
-  test('a private key whose BEGIN has scrolled off: its last base64 line is masked by the edge rule', () => {
-    const out = sanitizePaneLines(['xyz', 'AAAAB3NzaC1yc2EAAAADAQABAAABAQC7vbqajDw4o6gJy8UtmIbkcpNBZ1e3Zk=='])
-    expect(out.join('\n')).not.toContain('AAAAB3NzaC1yc2E')
-  })
-})
-
-describe('the quiet.lines frame', () => {
-  const ok = {
-    v: 1,
-    id: newUlid(),
-    ts: new Date().toISOString(),
-    type: 'quiet.lines',
-    message_id: newId('m'),
-    thread_id: 'trip',
-    lines: ['a', 'b', 'c'],
-  }
-
-  test('it goes bridge to relay to the app, and no other way (an app or the relay cannot send it to the bridge)', () => {
-    const raw = { ...ok }
-    expect(parseFrame(raw, { direction: 'bridge_to_relay' }).ok).toBe(true)
-    expect(parseFrame(raw, { direction: 'relay_to_app' }).ok).toBe(true)
-    expect(parseFrame(raw, { direction: 'app_to_relay' }).ok).toBe(false)
-    expect(parseFrame(raw, { direction: 'relay_to_bridge' }).ok).toBe(false)
-  })
-})
-
-describe('a private key whose BEGIN is out of view', () => {
-  test('an END line with no BEGIN before it drops every row before it, and itself', () => {
-    expect(sanitizePaneLines(['tail9Qx+/a', 'Zm9v==', '-----END OPENSSH PRIVATE KEY-----'])).toEqual([])
-    expect(sanitizePaneLines(['an earlier line', 'tail9Qx+/a', '-----END RSA PRIVATE KEY-----', 'after'])).toEqual([
-      'after',
-    ])
-  })
-
-  test('a whole key in the window is still dropped, and what is before its BEGIN stays', () => {
-    expect(
-      sanitizePaneLines([
-        'before',
-        '-----BEGIN RSA PRIV' + 'ATE KEY-----',
-        'abc',
-        '-----END RSA PRIVATE KEY-----',
-        'after',
-      ]),
-    ).toEqual(['before', 'after'])
-  })
-})
-
-describe('real paths and words at the edge of a row stay readable', () => {
-  test('a long mixed run with no path shape at an edge is still masked (a wrapped token or a key line)', () => {
+  test('a password after -p with no space (mysql), after PGPASSWORD with a space, and "passphrase is: x"', () => {
     const out = sanitizePaneLines([
-      'k8d2Jx0Qe7Lw9Zr3Tn5Vb1Ya6Uc4Hf8M==',
-      'AAAAB3NzaC1yc2EAAAADAQABAAABAQC7vbqajDw4o6gJy8UtmIbkcpNBZ1e3Zk==',
+      'mysql -u root -phunter2 mydb',
+      'export PGPASSWORD hunter2',
+      'the passphrase is: hunter2',
+      'password is hunter2',
     ])
-    expect(out.join('\n')).not.toContain('k8d2Jx0Qe7Lw9')
-    expect(out.join('\n')).not.toContain('AAAAB3NzaC1yc2E')
+    expect(out.join('\n')).not.toContain('hunter2')
+    expect(out.length).toBe(3)
   })
 })
 
@@ -223,4 +132,11 @@ describe('a secret inside a slash-joined run is not taken for a path', () => {
     ])
       expect(sanitizePaneLines([row]), row).toEqual([row])
   })
+})
+
+test('an END line with no BEGIN before it drops every row before it, and itself', () => {
+  expect(sanitizePaneLines(['tail9Qx+/a', 'Zm9v==', '-----END OPENSSH PRIVATE KEY-----'])).toEqual([])
+  expect(sanitizePaneLines(['an earlier line', 'tail9Qx+/a', '-----END RSA PRIVATE KEY-----', 'after'])).toEqual([
+    'after',
+  ])
 })

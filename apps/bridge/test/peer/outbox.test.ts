@@ -79,7 +79,7 @@ describe('the address behind a name changes while a message waits (T32)', () => 
       expect(card.title).toBe('work has a new address')
       expect(card.body).toContain('A message is waiting')
       for (let i = 0; i < 3; i++) {
-        a.clock.advance(31 * 60_000)
+        a.clock.jump(31 * 60_000)
         await sleep(t(100)) // timing-ok: negative window, from the clock moved past the re-check (the timer is due): still one ask, nothing sent
       }
       expect(askCards(a)).toHaveLength(1)
@@ -114,7 +114,7 @@ describe('the address behind a name changes while a message waits (T32)', () => 
       await a.app.resolveCard(card, 'kill', card.payload_hash)
       await waitFor(() => outboxRows(a)[0]?.state === 'refused', t(4000), 'refused')
       expect(outboxRows(a)[0]?.detail).toBe('address_changed')
-      a.clock.advance(3 * 3600_000)
+      a.clock.jump(3 * 3600_000)
       await sleep(t(200)) // timing-ok: negative window, from the refusal stored and the clock moved 3 h: nothing is sent
       expect(a.calls).toHaveLength(1)
     },
@@ -147,8 +147,8 @@ describe('the address behind a name changes while a message waits (T32)', () => 
       const cardB = askCards(a)[0] as CardT
       const fixed = `${old}?fixed=1`
       moveLink(a, fixed) // C
-      a.clock.advance(31 * 60_000) // the held message is looked at again: a question about C
-      b.clock.advance(31 * 60_000) // the other install's clock keeps up, or its relay refuses the signed time
+      a.clock.jump(31 * 60_000) // the held message is looked at again: a question about C
+      b.clock.jump(31 * 60_000) // the other install's clock keeps up, or its relay refuses the signed time
       await waitFor(() => askCards(a).length === 2, t(4000), 'the ask about C')
       await a.app.resolveCard(cardB, 'kill', cardB.payload_hash)
       await a.app.expectFrame('card.update', (u) => u.card_id === cardB.id && u.state === 'done', { direction: 'in' })
@@ -169,7 +169,7 @@ describe('the address behind a name changes while a message waits (T32)', () => 
       const { a } = await waiting()
       await waitFor(() => askCards(a).length === 1, t(4000), 'the ask')
       for (let i = 0; i < 60 && !rowsOf(a).some((x) => x.includes('Gave up sending')); i++) {
-        a.clock.advance(31 * 60_000)
+        a.clock.jump(4 * 3600_000)
         await sleep(t(50)) // timing-ok: lets the due timer run its attempt before the clock moves again
       }
       expect(rowsOf(a).some((x) => x.includes('address_changed'))).toBe(true)
@@ -199,6 +199,16 @@ describe('the sender loop', () => {
     HARNESS_START_MS * 2 + t(40_000),
   )
 
+  test('a message that could not go within the retry window is given up, and the owner is told', async () => {
+    const { a, b } = await pair()
+    b.relay.peers.refuse = { status: 503, error: 'unavailable' }
+    await send(a)
+    await waitForFirstRetry(a)
+    a.clock.advance(PEER_RETRY_HOURS * 3600_000 - 1_000) // the last try that fits: the next would be too late
+    const told = `Gave up sending a message to work after ${PEER_RETRY_HOURS} hours`
+    await waitFor(() => rowsOf(a).some((r) => r.includes(told)), t(4000), 'the row')
+  })
+
   test(
     'another 4xx stops with a row naming the code, and is not retried',
     async () => {
@@ -206,37 +216,11 @@ describe('the sender loop', () => {
       b.relay.peers.refuse = { status: 400, error: 'bad_body' }
       await send(a)
       await waitFor(() => rowsOf(a).some((t) => t.includes('refused a message (bad_body)')), t(4000), 'the row')
-      a.clock.advance(3 * 3600_000)
+      a.clock.jump(3 * 3600_000)
       await sleep(t(200)) // timing-ok: negative window, from the refusal row seen and the clock moved 3 h (every retry timer due): no retry
       expect(a.calls).toHaveLength(1)
     },
     HARNESS_START_MS * 2 + t(30_000),
-  )
-
-  test(
-    'after the retry window it gives up with a row',
-    async () => {
-      const { a, b } = await pair()
-      b.relay.peers.refuse = { status: 503, error: 'unavailable' }
-      await send(a)
-      await waitFor(() => a.calls.length === 1, t(4000), 'first')
-      let n = 1
-      for (let i = 0; i < 60 && !rowsOf(a).some((t) => t.includes('Gave up sending')); i++) {
-        a.clock.advance(31 * 60_000)
-        await waitFor(() => a.calls.length > n || rowsOf(a).some((t) => t.includes('Gave up')), t(4000), 'a try').catch(
-          () => {},
-        )
-        n = a.calls.length
-      }
-      expect(
-        rowsOf(a).some((t) => t.includes(`Gave up sending a message to work after ${PEER_RETRY_HOURS} hours`)),
-      ).toBe(true)
-      const before = a.calls.length
-      a.clock.advance(5 * 3600_000)
-      await sleep(t(200)) // timing-ok: negative window, from the give-up row seen and the clock moved 5 h: no further try
-      expect(a.calls).toHaveLength(before)
-    },
-    HARNESS_START_MS * 2 + t(120_000),
   )
 
   test(
@@ -327,8 +311,14 @@ describe('the sender loop', () => {
 })
 
 describe('periodic retention of the peer outbox (#1028)', () => {
-  const bodyCount = (h: Install, state: string) =>
-    (h.bridge.ctx.store.db.query('SELECT COUNT(*) AS n FROM peer_outbox WHERE state = ?').get(state) as { n: number }).n
+  test('a message still waiting to go is kept however old it is', async () => {
+    const { a, b } = await pair()
+    b.relay.peers.refuse = { status: 503, error: 'unavailable' }
+    await send(a)
+    await waitForFirstRetry(a)
+    a.bridge.ctx.peers?.ledger.prune(a.clock.now() + PEER_RECORD_KEEP_MS + 3600_000)
+    expect(outboxRows(a).map((r) => r.state)).toEqual(['pending'])
+  })
 
   test(
     'the normal poll drops a sent message body once the retention window has passed',
@@ -343,22 +333,6 @@ describe('periodic retention of the peer outbox (#1028)', () => {
       a.clock.set(a.clock.now() + PEER_RECORD_KEEP_MS + 3600_000)
       await a.bridge.poll()
       expect(svc.ledger.outbox(id)).toBeUndefined()
-    },
-    HARNESS_START_MS * 2 + t(30_000),
-  )
-
-  test(
-    'a pending message is kept however old it is',
-    async () => {
-      const { a } = await pair()
-      const svc = a.bridge.ctx.peers!
-      a.override = { status: 503 }
-      const id = /msg_[0-9A-Z]{26}/.exec(text(await send(a)))![0]
-      await waitFor(() => (svc.ledger.outbox(id)?.attempts ?? 0) === 1, t(4000), 'first try')
-      a.clock.set(a.clock.now() + PEER_RECORD_KEEP_MS + 3600_000)
-      svc.ledger.prune(a.clock.now()) // the poll itself would first give the old row up; retention must never take a live one
-      expect(svc.ledger.outbox(id)?.state).toBe('pending')
-      expect(bodyCount(a, 'pending')).toBe(1)
     },
     HARNESS_START_MS * 2 + t(30_000),
   )

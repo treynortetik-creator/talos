@@ -41,7 +41,7 @@ meanings, both are given; the context decides, and a report should say which it 
 
 ## Landing a change
 
-- **gate**: `scripts/gate.sh`, the checks every push passes: typecheck, lint, the personal check, the size budget, the
+- **gate**: `scripts/gate.sh`, the checks every push passes: typecheck, lint, the personal check, the
   timing lint, then the tests the change touches. It is the only way onto `main`.
 - **lease**: the short exclusive hold that `gate.sh --push` takes on `main` so one push lands at a time. It is separate from
   the heavy lock (`scripts/heavy-lock.sh`), which limits how many heavy jobs run on one machine.

@@ -181,7 +181,7 @@ private final class SignInRig {
   }
 }
 
-@Suite("Phone sign-in on the Mac", .serialized)
+@Suite("Phone sign-in on the Mac")
 struct PhoneSignInTests {
   @Test func aSignedOutThreadSessionGetsTheCardAndTheSignedCodeFinishesTheSignIn() throws {
     let tools = try FakeTools()
@@ -413,7 +413,8 @@ struct PhoneSignInTests {
     #expect(r.wait(40) { r.audit.contains("screen=login_success") }, "audit: \(r.audit)")
     let before = r.starts.count
     r.sup.restartAfterSignIn()
-    #expect(!r.wait(8) { r.starts.count > before }, "starts: \(r.starts) audit: \(r.audit)")
+    r.sup.tickNow()  // behind the restart on the supervisor's queue
+    #expect(!r.wait(2) { r.starts.count > before }, "starts: \(r.starts) audit: \(r.audit)")
   }
 
   @Test func theMacsOwnSignInWindowEndsThePhonesLoginAndStartsNone() throws {

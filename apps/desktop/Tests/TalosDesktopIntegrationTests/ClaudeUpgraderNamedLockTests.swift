@@ -60,10 +60,10 @@ struct ClaudeUpgraderNamedLockTests {
     let dir = TestTempDir.make("talos-bin-")
     defer { try? FileManager.default.removeItem(atPath: dir) }
     let w = World(version: "2.1.246")
-    w.updateTakes = 700_000
+    w.updateTakes = 400_000
     let lockPath = dir + "/claude-update.lock"
     async let a = Task.detached { self.upgrader(w, claudePath: "auto", lockPath: lockPath).ensure(minimum: "2.1.304", say: self.said(w)) }.value
-    usleep(150_000)  // the first one is inside its update
+    usleep(100_000)  // the first one is inside its update
     async let b = Task.detached { self.upgrader(w, claudePath: "auto", lockPath: lockPath).ensure(minimum: "2.1.304", say: self.said(w)) }.value
     let (ra, rb) = await (a, b)
     #expect(ra == nil && rb == nil)
@@ -80,7 +80,7 @@ struct ClaudeUpgraderNamedLockTests {
     defer { flock(held, LOCK_UN); close(held) }
     let w = World(version: "2.1.246")
     var u = upgrader(w, claudePath: "auto", lockPath: lockPath)
-    u.lockWait = 0.5
+    u.lockWait = 0.2
     #expect(u.ensure(minimum: "2.1.304", say: said(w)) == ClaudeCodeUpgrade.busy)
     #expect(w.updates == 0 && w.installs == 0)
   }

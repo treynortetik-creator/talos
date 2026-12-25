@@ -39,9 +39,6 @@ export function assistantLine(l: Line): string {
   })}\n`
 }
 
-export const userLine = (at: string, entrypoint?: string): string =>
-  `${JSON.stringify({ type: 'user', timestamp: at, ...(entrypoint ? { entrypoint } : {}), message: { role: 'user', content: 'hello' } })}\n`
-
 export function tmpDir(): string {
   return realpathSync(mkdtempSync(join(tmpdir(), 'talos-ledger-')))
 }

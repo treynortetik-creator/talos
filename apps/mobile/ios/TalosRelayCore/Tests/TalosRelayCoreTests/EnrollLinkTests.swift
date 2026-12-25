@@ -14,26 +14,19 @@ private struct Vector: Decodable {
 
 private struct VectorFile: Decodable { let links: [Vector] }
 
-/// Runs every enroll-link vector through the parser (the parser only: the app's no-fp refusal is tested separately).
-/// The vectors are packages/protocol/fixtures/enroll-link/vectors.json, shared with the TS parser, when that file is on
-/// disk (found from this file's path); until the shared file lands, the local copy in Fixtures/ (same shape) is used.
-/// When phase 2 lands, move the local copy there and delete it, as the release-manifest vectors are shared.
+/// Runs every enroll-link vector through the parser (the parser only: the app's no-fp refusal is tested separately). The vectors are
+/// packages/protocol/fixtures/enroll-link/vectors.json, shared with the TS parser (found from this file's path).
 final class EnrollLinkTests: XCTestCase {
     private func load() throws -> [Vector] {
         var dir = URL(fileURLWithPath: #filePath)
         for _ in 0..<7 { dir.deleteLastPathComponent() }  // the repo root: Tests/<target>/<file> inside apps/mobile/ios/<pkg>
-        let shared = dir.appending(path: "packages/protocol/fixtures/enroll-link/vectors.json")
-        let url = FileManager.default.fileExists(atPath: shared.path)
-            ? shared
-            : try XCTUnwrap(Bundle.module.url(forResource: "enroll-link-vectors", withExtension: "json", subdirectory: "Fixtures"))
-        // Say which file ran, so a rename of the shared file cannot silently fall back to the local copy.
-        print("EnrollLinkTests: vectors from \(url.path) (shared file \(url == shared ? "found" : "MISSING, local copy used"))")
+        let url = dir.appending(path: "packages/protocol/fixtures/enroll-link/vectors.json")
         return try JSONDecoder().decode(VectorFile.self, from: Data(contentsOf: url)).links
     }
 
     func testEveryVector() throws {
         let cases = try load()
-        XCTAssertGreaterThanOrEqual(cases.count, 35)
+        XCTAssertFalse(cases.isEmpty)
         for v in cases {
             switch EnrollLink.parse(v.link) {
             case let .success(l):

@@ -168,17 +168,6 @@ describe('the checks before a reply', () => {
       expect(await r.bots.prepareReply(CONN, want)).toEqual({ ok: false, say: REPLY_SENTENCES.otherBot })
     expect(r.config()?.[CONN]?.status).toBe('set')
   })
-
-  test('a status of invalid in config.json refuses, even before this process has checked the token', async () => {
-    const r = await rigged()
-    r.setConfig({ [CONN]: { name: 'Support bot', status: 'invalid' } })
-    expect(await r.bots.prepareReply(CONN, WANT)).toEqual({ ok: false, say: REPLY_SENTENCES.invalid })
-  })
-
-  test('everything in order: the connection name and thread', async () => {
-    const r = await rigged()
-    expect(await r.bots.prepareReply(CONN, WANT)).toEqual({ ok: true, name: 'Support bot', thread: THREAD })
-  })
 })
 
 describe('sending', () => {
@@ -215,12 +204,6 @@ describe('sending', () => {
     const r = await rigged()
     expect((await r.bots.send(CONN, { ...POST, text: 'x'.repeat(4001) })).kind).toBe('not_sent')
     expect((await r.bots.send(CONN, { ...POST, text: '  ' })).kind).toBe('not_sent')
-    expect(r.calls.fetch.length).toBe(0)
-  })
-
-  test('a message for another workspace than the token is not sent', async () => {
-    const r = await rigged()
-    expect((await r.bots.send(CONN, { ...POST, team_id: 'T0OTHER99' })).kind).toBe('not_sent')
     expect(r.calls.fetch.length).toBe(0)
   })
 

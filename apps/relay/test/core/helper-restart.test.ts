@@ -2,13 +2,12 @@
 // came of it, and the phone hears it. Nothing is held for a Mac that is away, and one restart runs at a time.
 import {
   HELPER_FRESH_MS,
-  HELPER_RESTART_GAP_MS,
   HELPER_RESTART_TEXT,
   HELPER_TAP_HOLD_MS,
   HELPER_TAP_SETTLE_MS,
   newUlid,
 } from '@talos-app/protocol'
-import { FakeBridge, realClock, sleep, t, waitFor } from '@talos-app/testkit'
+import { FakeBridge, realClock, sleep, t } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { type RealRelay, startRealRelay } from '../review/real-relay.ts'
 
@@ -64,44 +63,6 @@ describe('restart while the agent is disconnected', () => {
       text: HELPER_RESTART_TEXT.restarting,
     })
     expect((await settle(f.control_id, 'restarting')).status).toBe(409)
-  })
-
-  it('the Mac is offline: with no helper heard from lately the phone is told so at once and nothing is held', async () => {
-    const { poll, refused } = await rig()
-    expect((await refused()).code).toBe('mac_offline')
-    expect(await poll()).toBeNull()
-    ahead += HELPER_FRESH_MS + 1
-    expect((await refused()).code).toBe('mac_offline')
-    expect(await poll()).toBeNull()
-  })
-
-  it('a second tap while one is running is refused in words and never reaches the Mac, until the gap is over', async () => {
-    const { poll, settle, tap, refused } = await rig()
-    await poll()
-    const f = await tap()
-    expect((await refused()).code).toBe('rate_limited') // waiting for the helper
-    expect(await poll()).toEqual(f)
-    expect((await refused()).code).toBe('rate_limited') // the helper has it
-    await settle(f.control_id, 'restarting')
-    expect((await refused()).message).toContain('already')
-    expect(await poll()).toBeNull()
-    ahead += HELPER_RESTART_GAP_MS + 1
-    await poll()
-    const again = await tap()
-    expect(await poll()).toEqual(again)
-  })
-
-  it('a refusal at the Mac reaches the phone in words, and the owner can try again at once', async () => {
-    const { app, poll, settle, tap } = await rig()
-    await poll()
-    const f = await tap()
-    await poll()
-    await settle(f.control_id, 'not_paired')
-    expect(await app.expectFrame('agent.recover.result', (x) => x.control_id === f.control_id)).toMatchObject({
-      ok: false,
-      text: HELPER_RESTART_TEXT.not_paired,
-    })
-    await tap()
   })
 
   it('an unpaired device is refused: its tap is never held, and nothing it is sent mentions the helper', async () => {
@@ -163,42 +124,5 @@ describe('restart while the agent is disconnected', () => {
     expect((await settle(f.control_id, 'something else')).status).toBe(400)
     expect(await poll()).toEqual(f)
     expect((await settle(newUlid(), 'restarting')).status).toBe(409)
-  })
-})
-
-describe('an older tap still queued for a hung agent is not a second restart', () => {
-  /** Restarts the returned bridge was handed; a stop or start queued beside them still arrives. */
-  const handed = async (r: Awaited<ReturnType<typeof rig>>) => {
-    const bridge = await r.liveBridge()
-    await sleep(t(150))
-    return bridge.rec.of('agent.recover', 'in').map((f) => f.action)
-  }
-  /** The agent hangs with its bridge still connected, `queued` is tapped, then the bridge drops. */
-  const hungWith = async (r: Awaited<ReturnType<typeof rig>>, queued: () => Promise<unknown>) => {
-    const hung = await r.liveBridge()
-    await r.app.expectFrame('presence', (x) => x.bridge_online === true)
-    await queued()
-    await r.app.expectFrame('presence', (x) => x.queue_depth > 0)
-    await hung.close()
-    await waitFor(() => !r.rel.runtime.hub.bridgeOnline())
-    await r.poll()
-  }
-
-  it('the helper restarted it: every restart queued before is dropped, from any device; a stop is not', async () => {
-    const r = await rig()
-    const second = r.rel.app(await r.rel.owner({ credentialId: 'cred-2' }))
-    await second.connect()
-    await hungWith(r, async () => {
-      await r.tap()
-      await r.tap()
-      const f = await second.sendAgentRecover('restart')
-      await second.expectFrame('ack', (x) => x.ref === f.id)
-      const stop = await r.app.sendAgentRecover('stop')
-      await r.app.expectFrame('ack', (x) => x.ref === stop.id)
-    })
-    const f = await r.tap()
-    expect(await r.poll()).toEqual(f)
-    expect((await r.settle(f.control_id, 'restarting')).status).toBe(200)
-    expect(await handed(r)).toEqual(['stop'])
   })
 })

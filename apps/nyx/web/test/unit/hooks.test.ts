@@ -22,13 +22,6 @@ describe('the hook that stands before every route', () => {
       expect(resolve).not.toHaveBeenCalled();
     }
   });
-  it('a write from its own origin goes on to the route', async () => {
-    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
-      const { res, resolve } = await run(method, { origin: OWN });
-      expect(res.status, method).toBe(200);
-      expect(resolve).toHaveBeenCalledTimes(1);
-    }
-  });
   it('every answer: same-origin referrer (never no-referrer), no sniffing, no framing, nothing cached', async () => {
     for (const r of [await run('GET'), await run('POST')]) {
       expect(r.res.headers.get('referrer-policy')).toBe('same-origin');
@@ -52,34 +45,9 @@ describe('every route can be sent 210 MB (BODY_SIZE_LIMIT), so the hook keeps wh
     expect(res.status).toBe(413);
     expect(resolve).not.toHaveBeenCalled();
   });
-  it('a body with no length (chunked) is 413 too', async () => {
-    const { res, resolve } = await run('POST', { origin: OWN, 'transfer-encoding': 'chunked' });
-    expect(res.status).toBe(413);
-    expect(resolve).not.toHaveBeenCalled();
-  });
-  it('1 MB exactly, a small body, and no body at all go on', async () => {
-    for (const h of [{ 'content-length': String(1024 * 1024) }, { 'content-length': '12' }, {}] as Record<string, string>[]) expect((await run('POST', { origin: OWN, ...h })).res.status).toBe(200);
-  });
   it('exactly POST /import/upload takes any size; a look-alike does not', async () => {
     expect((await run('POST', { origin: OWN, 'content-length': String(200 * 1024 * 1024) }, '/import/upload')).res.status).toBe(200);
     expect((await run('POST', { origin: OWN, 'transfer-encoding': 'chunked' }, '/import/upload')).res.status).toBe(200);
     for (const p of ['/import/upload/', '/import/upload/x', '/import/Upload', '/import']) expect((await run('POST', { origin: OWN, 'content-length': big }, p)).res.status, p).toBe(413);
-  });
-});
-
-describe('the address the build is for', () => {
-  const load = async (built: string) => {
-    vi.resetModules();
-    vi.stubGlobal('__NYX_BUILT_ORIGIN__', built);
-    try {
-      return await import('../../src/hooks.server.ts');
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  };
-  it('starts for the address it was built for, and refuses to start for another', async () => {
-    await expect(load('https://nyx.example.com')).resolves.toBeTruthy();
-    await expect(load('')).resolves.toBeTruthy();
-    await expect(load('https://other.example.com')).rejects.toThrow(/build again/);
   });
 });

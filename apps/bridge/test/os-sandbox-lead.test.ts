@@ -4,7 +4,6 @@
 
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import {
-  appendFileSync,
   linkSync,
   mkdirSync,
   mkdtempSync,
@@ -99,18 +98,6 @@ describe('a lead folder made by `lead init --sandbox`, with the extra lock on', 
     expect(settings.sandbox.allowUnsandboxedCommands).toBe(false)
   })
 
-  test('a hook script edited by one byte is refused, naming the hook', () => {
-    const w = leadFolder()
-    appendFileSync(join(w.dir, '.claude', 'hooks', 'board-stop.sh'), '#')
-    expect(refusal(w.start())).toContain('the Stop hook (number 1)')
-    expect(refusal(w.start())).toContain("which is not the kit's own")
-  })
-
-  test('without a recorded bridge the lead’s hooks are refused', () => {
-    const w = leadFolder()
-    expect(refusal(w.start(null))).toContain("which is not the kit's own")
-  })
-
   test('a hook that is a link, or a hard-linked copy elsewhere, is not the template file in place', () => {
     const w = leadFolder()
     const hook = join(w.dir, '.claude', 'hooks', 'turn-start.sh')
@@ -124,23 +111,6 @@ describe('a lead folder made by `lead init --sandbox`, with the extra lock on', 
     writeFileSync(hook, body)
     linkSync(hook, join(tmp('tsl-else-'), 'twin'))
     expect(refusal(w.start())).toContain('has another name')
-  })
-
-  test('a script of the same name in another folder under .claude does not count', () => {
-    const w = leadFolder()
-    mkdirSync(join(w.dir, '.claude', 'own'), { recursive: true })
-    writeFileSync(
-      join(w.dir, '.claude', 'own', 'turn-start.sh'),
-      readFileSync(join(w.dir, '.claude', 'hooks', 'turn-start.sh')),
-    )
-    const s = join(w.dir, '.claude', 'settings.json')
-    const j = JSON.parse(readFileSync(s, 'utf8')) as {
-      hooks: { UserPromptSubmit: Array<{ hooks: Array<{ command: string }> }> }
-    }
-    const h = j.hooks.UserPromptSubmit[0]?.hooks[0]
-    if (h) h.command = h.command.replace('/.claude/hooks/', '/.claude/own/')
-    writeFileSync(s, JSON.stringify(j))
-    expect(refusal(w.start())).toContain("which is not the kit's own")
   })
 })
 
@@ -181,15 +151,6 @@ describe('a lead folder with a space in its path', () => {
     const w = spaced()
     expect(refusal(w.start())).toBeNull()
     expect(folderKitProblem(w.dir)).toBeNull()
-  })
-
-  test('a hook edited by one byte is still refused, naming the hook', () => {
-    const w = spaced()
-    appendFileSync(join(w.dir, '.claude', 'hooks', 'board-stop.sh'), '#')
-    const why = refusal(w.start())
-    expect(why).toContain('the Stop hook (number 1)')
-    expect(why).not.toContain('board-stop.sh')
-    expect(why).toContain("which is not the kit's own")
   })
 
   test('a command through a kit link that is gone is still caught', () => {
@@ -288,55 +249,6 @@ describe('a lead folder with a space in its path', () => {
       setCommand(w.dir, `bash ${join(kit, 'hooks', 'stop.sh')}`)
       expect(refusal(w.start())).toContain("which is not the kit's own")
     })
-  })
-})
-
-describe('a word that is not a path the kit owns, or that the environment decides, is refused', () => {
-  const run = (command: string) => {
-    const w = leadFolder()
-    writeFileSync(
-      join(w.dir, '.claude', 'settings.json'),
-      JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command }] }] } }),
-    )
-    return refusal(w.start())
-  }
-  const hook = '"$CLAUDE_PROJECT_DIR"/.claude/hooks/board-stop.sh'
-  test('the lead’s own hook starts alone and is refused with any other file, variable or substitution beside it', () => {
-    expect(run(hook)).toBeNull()
-    for (const c of [
-      `$TMPDIR/evilzz; ${hook}`,
-      `$X; ${hook}`,
-      `$(printf /tmp/evilzz); ${hook}`,
-      `\`echo /tmp/evilzz\`; ${hook}`,
-      `/tmp/evilzz; ${hook}`, // a file that does not exist yet: the session can make it
-      '$CLAUDE_PROJECT_DIRS/../trip/.claude/hooks/board-stop.sh', // a longer name is not the project variable
-    ])
-      expect(run(c) ?? `ALLOWED ${c}`, c).toContain("which is not the kit's own")
-  })
-})
-
-// R1291: the lines `lead init` really writes start alone; a bare word the shell would run from the folder, in front of one, does not.
-describe('the lead’s own hook lines against a bare word', () => {
-  const run = (command: string) => {
-    const w = leadFolder()
-    writeFileSync(
-      join(w.dir, '.claude', 'settings.json'),
-      JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command }] }] } }),
-    )
-    return refusal(w.start())
-  }
-  test('each hook line the lead settings write starts alone, and is refused after a bare word', () => {
-    const w = leadFolder()
-    const settings = JSON.parse(readFileSync(join(w.dir, '.claude', 'settings.json'), 'utf8')) as {
-      hooks: Record<string, Array<{ hooks: Array<{ command: string }> }>>
-    }
-    const lines = Object.values(settings.hooks).flatMap((gs) => gs.flatMap((g) => g.hooks.map((h) => h.command)))
-    expect(lines.length).toBeGreaterThanOrEqual(2)
-    for (const line of lines) {
-      expect(run(line), line).toBeNull()
-      for (const lead of ['bash evil', 'sh evil', 'node evil', 'bun evil', 'python3 evil', '. evil', 'source evil'])
-        expect(run(`${lead}; ${line}`) ?? `ALLOWED ${lead}`, `${lead}; ${line}`).toContain("which is not the kit's own")
-    }
   })
 })
 

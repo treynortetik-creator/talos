@@ -104,7 +104,7 @@ describe('failures already red on main: excused when main names them failing and
     const { tip, ...env } = redMain(r)
     const p = r.gatePush({ ...env, VPROJ_OUT: vitestFails([OLD]) })
     expect(p.code, p.err).toBe(0)
-    expect(p.err).toContain('gate: tests (whole Vitest project, for a deleted file: web) failed, EXCUSED')
+    expect(p.err).toContain('gate: tests (whole Vitest project: protocol web) failed, EXCUSED')
     const said = `EXCUSED 1 failure(s), failing on main at ${tip.slice(0, 7)} (its newest finished CI verdict) and not reached directly by this change: ${OLD} (apps/web/test/old.test.ts)`
     expect(p.err).toContain(`gate-push: ${said}`)
     expect(p.err).toMatch(/gate-push: pushed [0-9a-f]{40}; EXCUSED 1 failure/) // the landing line
@@ -216,6 +216,67 @@ describe('the whole bridge suite a gate passed is written down for CI to reuse (
   }
   const BRIDGE = { 'apps/bridge/src/mine.ts': 'export const x = 1\n' } // anything under apps/bridge/ runs the whole bridge suite
 
+  it('Vitest and the bridge run side by side, and every red step is named at the end: nothing pushed or recorded', () => {
+    const r = setup()
+    stubBun(r)
+    r.change(r.clone, { ...BRIDGE, 'apps/web/src/b.ts': 'y\n' })
+    const p = r.gatePush({ VITEST_OUT: 'vitest: red', BUN_OUT: 'bun: red' })
+    expect(p.code, p.err).toBe(1)
+    expect(
+      p.err
+        .split('\n')
+        .filter((l) => l.startsWith('gate: REFUSED:'))
+        .slice(-2),
+    ).toEqual([
+      'gate: REFUSED: tests (vitest related) failed (above)',
+      'gate: REFUSED: tests (the whole bridge suite) failed (above)',
+    ])
+    expect(p.err).toContain('gate: tests (whole Vitest project: protocol web) ok')
+    expect(p.err).not.toContain('gate: passed')
+    expect(record(r, 'bun-all', r.ok(r.clone, 'rev-parse', 'HEAD'))).toBeNull()
+
+    // a lane's verdict is its exit status: whatever its file says, and a lane that stops early leaves its output to be read
+    const lanes = `say() { echo "gate: $*" >&2; }; IN_LOCK=0; . scripts/gate/side-by-side.sh
+      forged() { echo done >"$RED_FILE"; exit 1; }
+      killed() { sh -c 'kill -9 $PPID'; }
+      refused() { say "the reason"; verdict 67; }
+      stopped() { red_add "x failed (above)"; refused; }
+      for f in forged killed stopped; do lane_start $f $f; eval "$f=$JOB_PID"; done
+      lane_wait forged $forged; lane_wait killed $killed; lane_wait stopped $stopped; verdict`
+    const l = spawnSync('bash', ['-c', lanes], { cwd: r.clone, env: r.env, encoding: 'utf8' })
+    expect(l.status, l.stderr).toBe(1)
+    for (const red of ['the forged steps were red (exit 1)', 'the killed steps did not finish', 'x failed (above)'])
+      expect(l.stderr).toContain(`gate: REFUSED: ${red}`)
+    expect(l.stderr).toContain('gate: REFUSED: the stopped steps did not finish (exit 67)')
+  })
+
+  it('the same tree again: carried over but for the files that always run fresh; never for --full or a dirty tree', () => {
+    const r = setup()
+    stubBun(r)
+    r.change(r.clone, {
+      ...BRIDGE,
+      'apps/bridge/test/pairing.test.ts': 'x\n',
+      'apps/bridge/test/emoji.test.ts': 'x\n',
+      'docs/protected-paths.txt': 'x.ts\n',
+    })
+    const base = r.ok(r.clone, 'rev-parse', 'origin/main')
+    const gate = (...a: string[]) =>
+      spawnSync('bash', ['scripts/gate.sh', '--base', base, ...a], {
+        cwd: r.clone,
+        env: { ...r.env, CI: '' },
+        encoding: 'utf8',
+      })
+    const carried = 'gate: tests (the whole bridge suite) carried over from'
+    expect(gate().stderr).not.toContain(carried)
+    const again = gate()
+    expect(again.status, again.stderr).toBe(0)
+    expect(again.stderr).toContain(carried)
+    expect(again.stderr).toContain('gate: tests (the bridge files that are never carried over) ok')
+    expect(gate('--full').stderr).not.toContain(carried)
+    writeFileSync(join(r.clone, 'untracked.txt'), 'x\n')
+    expect(gate().stderr).not.toContain(carried)
+  })
+
   it('a work tree that is not exactly the commit (an untracked file the tests could read) records nothing, and says so', () => {
     const r = setup()
     stubBun(r)
@@ -236,7 +297,7 @@ describe('the whole bridge suite a gate passed is written down for CI to reuse (
     const gate = (e: Record<string, string> = {}) =>
       spawnSync('bash', ['scripts/gate.sh', '--base', base], {
         cwd: r.clone,
-        env: { ...r.env, ...e },
+        env: { ...r.env, GATE_CARRY: '0', ...e }, // every run here runs the suite
         encoding: 'utf8',
       })
     expect(gate().status).toBe(0)

@@ -1,10 +1,12 @@
 // Ported from t3code apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts, commit a22a4f9b (MIT, Copyright (c) 2026 T3 Tools Inc.; licence text: THIRD_PARTY_NOTICES.md)
 import { describe, expect, it } from 'bun:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import * as resume from '../../src/sdk-thread/resume-at.ts'
 import { claudeResumeSessionAt, transcriptHasUnseenMessages } from '../../src/sdk-thread/resume-at.ts'
+import { compactedChat, SID } from './rig.ts'
 
 describe('ClaudeAdapterV2 native resume history', () => {
   const entry = (uuid: string, type: string, content: unknown) => ({
@@ -102,4 +104,13 @@ describe('saved transcript tail', () => {
       await rm(dir, { recursive: true, force: true })
     }
   })
+})
+it('a compacted chat can still be rewound to a message from before the compaction or after it', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'rewind-compacted-'))
+  await mkdir(join(dir, 'projects', 'p'), { recursive: true })
+  await writeFile(join(dir, 'projects', 'p', `${SID(1)}.jsonl`), compactedChat(SID(1)))
+  const fork = (id: string) => resume.forkAtOwnerMessage(dir, SID(1), dir, 'trip', id)
+  expect([typeof (await fork('before')), typeof (await fork('after'))]).toEqual(['string', 'string'])
+  expect(await fork('never sent')).toBeUndefined()
+  await rm(dir, { recursive: true, force: true })
 })

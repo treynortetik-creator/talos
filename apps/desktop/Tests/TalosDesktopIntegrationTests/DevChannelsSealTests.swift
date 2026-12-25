@@ -39,23 +39,8 @@ struct DevChannelsSealTests {
     #expect(r.offer != nil)
   }
 
-  /// ... with the old MAC of another launch, or a made-up one.
-  @Test(arguments: ["madeUp", "ofAnotherLaunch"])
-  func aMacThatDoesNotVerifyIsRefused(which: String) throws {
-    let r = try Rig(.direct, scenario: "dev-dialog.sh")
-    defer { r.teardown() }
-    let other = try { () -> String in
-      var c = DesktopConfig.defaults
-      LaunchSeal.confirm(&c, fingerprint: "another-launch", parts: [:], trust: r.trust)
-      return c.confirmedLaunchMac ?? ""
-    }()
-    try edit(r) { $0.confirmedLaunchMac = which == "madeUp" ? String(repeating: "ab", count: 32) : other }
-    r.makeSupervisor()
-    r.start()
-    r.expectHeldAtNeedsYou("launchChanged")
-  }
-
   /// Rewriting the fingerprint to match a launch an agent changed, keeping the old MAC: the MAC covers the fingerprint.
+  /// (A made-up MAC: LaunchTrustTests.)
   @Test func aRewrittenFingerprintKeepsNoTrust() throws {
     let r = try Rig(.direct, scenario: "dev-dialog.sh")
     defer { r.teardown() }

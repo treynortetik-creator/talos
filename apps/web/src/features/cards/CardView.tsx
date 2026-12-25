@@ -94,7 +94,6 @@ export const ALWAYS_ALLOW_LABEL: Record<AlwaysKind, string> = {
   push: 'Always allow pushing code',
   generic: 'Always allow approvals',
   schedule: 'Always allow schedule changes',
-  undo: 'Always allow undos',
   config: 'Always allow settings changes',
 }
 

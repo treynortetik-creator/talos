@@ -56,7 +56,7 @@ afterEach(() => {
 })
 const NOW = 1_800_000_000_000
 const SEC = NOW / 1000
-const ON = { enabled: true, filesystem: { denyWrite: ['/home/alex/.config/talos/app/sdk-host'] } }
+const ON = { enabled: true, filesystem: { denyWrite: ['/nohome/alex/.config/talos/app/sdk-host'] } }
 /** What the app writes as `env` for a folder with the switch on (the cache keys and the one git excludes entry). */
 const envFor = (real: string, home: string): Record<string, string> => ({
   ...Object.fromEntries(Object.entries(CACHE_ENV).map(([k, d]) => [k, `${real}/.cache/${d}`])),
@@ -113,7 +113,7 @@ function rig(o: Opts = {}) {
   put(
     LOGIN_ENV_FILE,
     o.login,
-    JSON.stringify({ HOME: '/home/alex', PATH: '/usr/bin', ANTHROPIC_API_KEY: 'sk-test-not-real' }),
+    JSON.stringify({ HOME: '/nohome/alex', PATH: '/usr/bin', ANTHROPIC_API_KEY: 'sk-test-not-real' }),
   )
   if (existsSync(join(dir, LOGIN_ENV_FILE))) chmodSync(join(dir, LOGIN_ENV_FILE), 0o600)
   const osOn = o.osSandbox ?? true
@@ -280,13 +280,13 @@ describe('the app’s files', () => {
   const host = (files: Record<string, string>, o: { isFile?: boolean; now?: number; mode?: number | null } = {}) => {
     const audits: string[] = []
     const h = buildMacSdkHost({
-      home: '/home/alex/h',
+      home: '/nohome/alex/h',
       claudePath: () => '/c',
       plan: () => ({ refused: { code: 'start_failed', detail: 'x' } }),
       post: async () => 'sent',
       audit: (e) => void audits.push(e),
       now: () => o.now ?? NOW,
-      readFile: (p) => files[p.replace('/home/alex/h/sdk-host/', '')] ?? null,
+      readFile: (p) => files[p.replace('/nohome/alex/h/sdk-host/', '')] ?? null,
       isFile: () => o.isFile ?? true,
       modeOf: () => (o.mode === undefined ? 0o600 : o.mode),
     })
@@ -418,7 +418,7 @@ describe('the runner hosted on the Mac', () => {
     expect(existsSync(join(x.home, 'sdk-host-requests', `${x.hash}.json`))).toBe(true)
   }
   it('holds (waiting for the app) when the profile is for another folder', async () =>
-    waits(rig({ profile: { folder: '/home/alex/elsewhere', sandbox: ON, env: {} } }), /another folder/))
+    waits(rig({ profile: { folder: '/nohome/alex/elsewhere', sandbox: ON, env: {} } }), /another folder/))
   it('holds when the profile is unparseable', async () => waits(rig({ profile: '{enabled' }), /cannot be read/))
   it('holds when the profile has no sandbox block', async () =>
     waits(rig({ profile: { folder: 'x' } }), /cannot be read/))
@@ -497,8 +497,8 @@ describe('the folder’s name, non-ASCII', () => {
 })
 
 describe('the profile’s env: an allowlist, nothing else passes', () => {
-  const real = '/home/alex/agent'
-  const home = '/home/alex/h'
+  const real = '/nohome/alex/agent'
+  const home = '/nohome/alex/h'
   const good = envFor(real, home)
   const check = (env: unknown, login: Record<string, string> | null = {}) =>
     checkProfileEnv(env, real, home, login, (p) => p)
@@ -534,7 +534,7 @@ describe('the profile’s env: an allowlist, nothing else passes', () => {
       ['npm_config_cache', `${real}/.cache/pnpm`],
       ['npm_config_cache', `${real}/.cache/npm/`],
       ['XDG_CACHE_HOME', `${real}/.cache/xdg/../../../x`],
-      ['PNPM_HOME', '/home/alex/other/.cache/pnpm'],
+      ['PNPM_HOME', '/nohome/alex/other/.cache/pnpm'],
       ['PLAYWRIGHT_BROWSERS_PATH', `${real}/.cache`],
       ['BUN_INSTALL_CACHE_DIR', 'relative/.cache/bun'],
     ] as const)
@@ -607,7 +607,7 @@ describe('the settings file is where the sandbox goes (the pinned SDK takes no s
     const x = rig()
     const gate = macGate({ home: x.home, sealOk: () => true, osSandboxOn: () => true, loginEnv: () => ({}) })
     const plan = gate.plan(() => ({
-      launch: { session: 't-trip', argv: ['/c', '--settings', '/home/alex/elsewhere.json'], cwd: x.real, env: {} },
+      launch: { session: 't-trip', argv: ['/c', '--settings', '/nohome/alex/elsewhere.json'], cwd: x.real, env: {} },
       settingsJSON: '{}',
       cwd: x.real,
     }))

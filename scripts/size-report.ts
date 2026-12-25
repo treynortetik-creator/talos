@@ -1,9 +1,7 @@
 // The one place that decides what a "line" is and which files count, so every size number in this repo agrees.
 //
 //   node scripts/size-report.ts            print the report
-//   node scripts/size-report.ts --json     the same numbers as JSON (what scripts/size-budget.test.ts reads)
-//   node scripts/size-report.ts --warn     one "size: warning: <path> is <n> lines (limit <l>)" line per file over the limit; exit 0
-//                                          (what the gate prints after its size step: the 1,000-line cap warns, it never refuses)
+//   node scripts/size-report.ts --json     the same numbers as JSON
 //
 // A line is a physical line of a tracked file: each "\n" ends one, and a last line with no "\n" counts too. Blank lines and
 // comments count. Nothing is stripped, so the number matches `wc -l` and what an editor shows.
@@ -26,7 +24,7 @@
 // value of an export or a variable (`export default () => {}`, `const A = memo((p) => ...)`): it is named after that export or
 // variable. Only TypeScript (.ts, .tsx, .mts) is measured for functions; the other languages get file sizes only.
 import { execFileSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
@@ -189,14 +187,6 @@ export function measureFunctions(path: string, text: string): FnSize[] {
   return found
 }
 
-/** What a report has to know about functions. A `Budget` is one. */
-export interface FunctionScope {
-  /** Every function longer than this is in the report. */
-  functionLines: number
-  /** The functions of these ids' files are in the report whatever their size. */
-  functionsOverLimit: Record<string, number>
-}
-
 /**
  * Could a function of more than `limit` lines be in this text? A function is no longer than its file, so a shorter file need not be
  * parsed. The parser also ends a line at a lone \r, U+2028 and U+2029, so those count here, though `countLines` leaves them out.
@@ -213,26 +203,24 @@ export interface Report {
   /** Production files by group, source code only (Markdown excluded). */
   fileCounts: Record<string, number>
   filesOver: (limit: number) => FileSize[]
-  /** Named functions of production TypeScript (not tests or the testkit). With a scope, those of the files it had to parse. */
+  /** Named functions of production TypeScript (not tests or the testkit). With a length, those of the files it had to parse. */
   functions: FnSize[]
 }
 
 /**
- * Measures the tree, reading each file once. Parsing is nearly all of the cost, so a caller that asks only about long or listed
- * functions passes a `scope`, and the files that cannot hold one are counted but not parsed. Without it every file is parsed.
+ * Measures the tree, reading each file once. Parsing is nearly all of the cost, so a caller that asks only about functions
+ * longer than `functionLines` passes it, and the files too short to hold one are counted but not parsed.
  */
-export function buildReport(root: string = ROOT, scope?: FunctionScope): Report {
+export function buildReport(root: string = ROOT, functionLines?: number): Report {
   const files: FileSize[] = []
   const functions: FnSize[] = []
-  const listed = new Set(Object.keys(scope?.functionsOverLimit ?? {}).map((id) => id.split('::')[0]))
   for (const path of listFiles(root)) {
     if (!SOURCE_EXT.test(path) && !/\.md$/.test(path)) continue
     const text = readFileSync(join(root, path), 'utf8')
     const group = groupOf(path)
     files.push({ path, lines: countLines(text), group })
     if (group === 'tests' || group === 'testkit' || group === 'docs' || !TS_EXT.test(path)) continue
-    if (!scope || listed.has(path) || canHoldOver(text, scope.functionLines))
-      functions.push(...measureFunctions(path, text))
+    if (functionLines === undefined || canHoldOver(text, functionLines)) functions.push(...measureFunctions(path, text))
   }
   const totals: Record<string, number> = {}
   const fileCounts: Record<string, number> = {}
@@ -274,255 +262,14 @@ export function formatReport(r: Report): string {
   return `${lines.join('\n')}\n`
 }
 
-export interface Budget {
-  fileLines: number
-  functionLines: number
-  agentsChars: number
-  /** Production files that were already over `fileLines` when the budget was set, with their size then. A closed list. */
-  filesOverLimit: Record<string, number>
-  /** Functions that were already over `functionLines`, by id, with their size then. A closed list. */
-  functionsOverLimit: Record<string, number>
-  /** How many entries each list holds and what they add up to. Adding an entry or raising a value means editing these too. */
-  filesListedCount: number
-  filesListedLines: number
-  functionsListedCount: number
-  functionsListedLines: number
-}
-
-export interface BudgetResult {
-  /** Only AGENTS.md past its limit, or missing. Any entry fails the test. */
-  failures: string[]
-  /** A new file or function over its limit, or a list that no longer matches its recorded totals. Printed, never failing. */
-  warnings: string[]
-  /** Growth in a file or function that is already on the list. Printed, never failing. */
-  growth: string[]
-  /** List entries that are gone or back under the limit. Printed with the refresh command, never failing. */
-  stale: string[]
-}
-
-export const REFRESH_COMMAND = 'node scripts/size-report.ts --refresh-budget'
-
-const sum = (m: Record<string, number>) => Object.values(m).reduce((s, n) => s + n, 0)
-
-/** Reads and checks scripts/size-budget.json. A missing or malformed file is an error, never an empty budget. */
-export function loadBudget(root: string = ROOT): Budget {
-  const file = join(root, 'scripts', 'size-budget.json')
-  const raw: unknown = JSON.parse(readFileSync(file, 'utf8'))
-  const bad = (why: string): never => {
-    throw new Error(`scripts/size-budget.json: ${why}`)
-  }
-  if (typeof raw !== 'object' || raw === null) return bad('not an object')
-  const o = raw as Record<string, unknown>
-  for (const k of ['fileLines', 'functionLines', 'agentsChars']) {
-    if (typeof o[k] !== 'number' || !Number.isInteger(o[k]) || (o[k] as number) <= 0)
-      bad(`${k} must be a positive integer`)
-  }
-  for (const k of ['filesListedCount', 'filesListedLines', 'functionsListedCount', 'functionsListedLines']) {
-    if (typeof o[k] !== 'number' || !Number.isInteger(o[k]) || (o[k] as number) < 0)
-      bad(`${k} must be a whole number, 0 or more`)
-  }
-  for (const k of ['filesOverLimit', 'functionsOverLimit']) {
-    const m = o[k]
-    if (typeof m !== 'object' || m === null || Array.isArray(m)) bad(`${k} must be an object of name to line count`)
-    for (const [name, n] of Object.entries(m as object)) {
-      if (typeof n !== 'number' || !Number.isInteger(n) || n <= 0) bad(`${k}["${name}"] must be a positive integer`)
-    }
-  }
-  return o as unknown as Budget
-}
-
-/** Number of characters (code points), the unit AGENTS.md is limited in. */
-export function countChars(text: string): number {
-  let n = 0
-  for (const _ of text) n++
-  return n
-}
-
-/**
- * Compares the tree to the closed list and says what changed, without judging it. `newOver` are the paths and ids over the
- * limit that are not on the list; `growth` are listed ones now bigger than recorded; `stale` are listed ones that are gone or
- * back under the limit.
- */
-export function compareToList(report: Report, budget: Budget) {
-  const newOver: string[] = []
-  const growth: string[] = []
-  const stale: string[] = []
-
-  const fileNow = new Map(report.filesOver(0).map((f) => [f.path, f.lines]))
-  for (const [path, lines] of fileNow) {
-    const was = budget.filesOverLimit[path]
-    if (lines <= budget.fileLines) continue
-    if (was === undefined) {
-      newOver.push(
-        `${path} has ${lines} lines; new production files stay at ${budget.fileLines} or fewer. Split it, or put new code in a new file.`,
-      )
-    } else if (lines > was) growth.push(`${path} grew from ${was} to ${lines} lines`)
-  }
-  for (const [path, was] of Object.entries(budget.filesOverLimit)) {
-    const now = fileNow.get(path)
-    if (now === undefined) stale.push(`${path} is on the big-file list (${was} lines) but is gone or no longer counted`)
-    else if (now <= budget.fileLines) stale.push(`${path} is down to ${now} lines, under the ${budget.fileLines} limit`)
-  }
-
-  const fnNow = new Map(report.functions.map((f) => [f.id, f.lines]))
-  for (const [id, lines] of fnNow) {
-    const was = budget.functionsOverLimit[id]
-    if (lines <= budget.functionLines) continue
-    if (was === undefined) {
-      newOver.push(
-        `${id} has ${lines} lines; new functions stay at ${budget.functionLines} or fewer. Split it. (If you only renamed a listed function, rename its entry in scripts/size-budget.json.)`,
-      )
-    } else if (lines > was) growth.push(`${id} grew from ${was} to ${lines} lines`)
-  }
-  for (const [id, was] of Object.entries(budget.functionsOverLimit)) {
-    const now = fnNow.get(id)
-    if (now === undefined)
-      stale.push(`${id} is on the big-function list (${was} lines) but no longer exists under that name`)
-    else if (now <= budget.functionLines)
-      stale.push(`${id} is down to ${now} lines, under the ${budget.functionLines} limit`)
-  }
-  return { newOver, growth, stale }
-}
-
-/**
- * The size rules. Only AGENTS.md past its limit fails. A production file or function over its limit that is not on the list, or
- * a list that no longer matches its recorded count and total (an entry added or a value raised), is a warning.
- * Warnings, growth and stale entries are returned for printing.
- */
-export function checkBudget(report: Report, budget: Budget, agentsText: string | undefined): BudgetResult {
-  const failures: string[] = []
-  const warnings: string[] = []
-
-  if (agentsText === undefined) failures.push('AGENTS.md is missing from the repo root')
-  else {
-    const n = countChars(agentsText)
-    if (n > budget.agentsChars) failures.push(`AGENTS.md is ${n} characters; the limit is ${budget.agentsChars}`)
-  }
-
-  const { newOver, growth, stale } = compareToList(report, budget)
-  warnings.push(...newOver)
-
-  const lists: [string, Record<string, number>, number, number][] = [
-    ['filesOverLimit', budget.filesOverLimit, budget.filesListedCount, budget.filesListedLines],
-    ['functionsOverLimit', budget.functionsOverLimit, budget.functionsListedCount, budget.functionsListedLines],
-  ]
-  for (const [name, m, count, lines] of lists) {
-    const n = Object.keys(m).length
-    const total = sum(m)
-    if (n !== count || total !== lines)
-      warnings.push(
-        `${name} holds ${n} entries adding up to ${total} lines, but scripts/size-budget.json records ${count} and ${lines}. The list is closed: do not add an entry or raise a number. If you only removed or lowered entries, run \`${REFRESH_COMMAND}\`.`,
-      )
-  }
-  return { failures, warnings, growth, stale }
-}
-
-/**
- * The list after a refresh: gone entries and entries now at or under their limit dropped, shrunk entries that are still over
- * lowered (never raised, never added), totals recomputed.
- */
-export function refreshBudget(report: Report, budget: Budget): Budget {
-  const fileNow = new Map(report.filesOver(0).map((f) => [f.path, f.lines]))
-  const fnNow = new Map(report.functions.map((f) => [f.id, f.lines]))
-  const lower = (m: Record<string, number>, now: Map<string, number>, limit: number) => {
-    const out: Record<string, number> = {}
-    for (const [k, was] of Object.entries(m)) {
-      const n = now.get(k)
-      if (n !== undefined && n > limit) out[k] = Math.min(was, n)
-    }
-    return out
-  }
-  const filesOverLimit = lower(budget.filesOverLimit, fileNow, budget.fileLines)
-  const functionsOverLimit = lower(budget.functionsOverLimit, fnNow, budget.functionLines)
-  return {
-    ...budget,
-    filesOverLimit,
-    functionsOverLimit,
-    filesListedCount: Object.keys(filesOverLimit).length,
-    filesListedLines: sum(filesOverLimit),
-    functionsListedCount: Object.keys(functionsOverLimit).length,
-    functionsListedLines: sum(functionsOverLimit),
-  }
-}
-
-/**
- * One plain line per production file over the limit, biggest first: what the gate prints after its size step. The cap is a
- * warning, never a refusal, so this names every such file (a listed giant too). When the closed list is given, a file that is
- * not on it ends with " (new)", so a new giant stands out from the old ones.
- */
-export function formatFileWarnings(r: Report, limit: number, listed?: Record<string, number>): string[] {
-  return r
-    .filesOver(limit)
-    .sort((a, b) => b.lines - a.lines || (a.path < b.path ? -1 : 1))
-    .map(
-      (f) =>
-        `size: warning: ${f.path} is ${f.lines} lines (limit ${limit})${listed && listed[f.path] === undefined ? ' (new)' : ''}`,
-    )
-}
-
-/** The report's sections about the closed list: what grew, what is stale, what is new and over. Empty when all is quiet. */
-export function formatListStatus(r: Report, b: Budget): string {
-  const { newOver, growth, stale } = compareToList(r, b)
-  const out: string[] = []
-  if (newOver.length)
-    out.push('', 'New and over the limit (the size test warns on these):', ...newOver.map((x) => `  ${x}`))
-  if (growth.length)
-    out.push(
-      '',
-      'Listed giants that grew since the list was set (reported, not blocked):',
-      ...growth.map((x) => `  ${x}`),
-    )
-  if (stale.length)
-    out.push(
-      '',
-      `Stale list entries (never a failure; refresh with \`${REFRESH_COMMAND}\`):`,
-      ...stale.map((x) => `  ${x}`),
-    )
-  return out.length ? `${out.join('\n')}\n` : ''
-}
-
 // realpath: run through a symlinked folder (macOS /tmp, /var), argv[1] and import.meta.url differ and the report would print nothing.
 if (process.argv[1] !== undefined && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   if (process.argv.includes('--json')) {
-    const r = buildReport(ROOT, { functionLines: 300, functionsOverLimit: {} })
+    const r = buildReport(ROOT, 300)
     process.stdout.write(
       `${JSON.stringify({ totals: r.totals, fileCounts: r.fileCounts, filesOver1000: r.filesOver(1000), functionsOver300: r.functions.filter((f) => f.lines > 300) }, null, 2)}\n`,
     )
-  } else if (process.argv.includes('--warn')) {
-    try {
-      const b = loadBudget()
-      const r = buildReport(ROOT, { functionLines: Number.POSITIVE_INFINITY, functionsOverLimit: {} }) // files only
-      const lines = formatFileWarnings(r, b.fileLines, b.filesOverLimit)
-      if (lines.length) process.stdout.write(`${lines.join('\n')}\n`)
-    } catch (e) {
-      process.stderr.write(`${(e as Error).message}\n`)
-      process.exitCode = 1
-    }
-  } else if (process.argv.includes('--refresh-budget')) {
-    const b = loadBudget()
-    const next = refreshBudget(buildReport(ROOT, b), b)
-    writeFileSync(join(ROOT, 'scripts', 'size-budget.json'), `${JSON.stringify(next, null, 2)}\n`)
-    process.stdout.write(
-      'scripts/size-budget.json refreshed: gone and under-limit entries dropped, shrunk entries lowered.\n',
-    )
   } else {
-    let b: Budget | undefined
-    let unreadable = ''
-    try {
-      b = loadBudget()
-    } catch (e) {
-      unreadable = (e as Error).message
-    }
-    // formatReport counts the functions over 100 lines
-    const r = buildReport(ROOT, {
-      functionLines: Math.min(100, b?.functionLines ?? 100),
-      functionsOverLimit: b?.functionsOverLimit ?? {},
-    })
-    process.stdout.write(formatReport(r))
-    if (b) process.stdout.write(formatListStatus(r, b))
-    else {
-      process.stderr.write(`${unreadable}\n`)
-      process.exitCode = 1
-    }
+    process.stdout.write(formatReport(buildReport(ROOT, 100))) // formatReport counts the functions over 100 lines
   }
 }

@@ -37,7 +37,7 @@ describe('one line per kind of result', () => {
 
 describe('the pane stop line wording rules', () => {
   it('nothing from a result or its errors is put in a line, and the thread is named first', () => {
-    const secret = 'sk-secret /home/alex/private.txt'
+    const secret = 'sk-secret /nohome/alex/private.txt'
     const lines = [
       sdkStopLine(bad('error_during_execution', { errors: [secret], result: secret }), AGENT),
       sdkStopLine(ok({ is_error: true, result: secret, errors: [secret] }), AGENT),

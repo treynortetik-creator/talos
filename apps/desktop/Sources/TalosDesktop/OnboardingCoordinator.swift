@@ -137,6 +137,9 @@ final class OnboardingCoordinator: ObservableObject {
     var setAsideOldRelay: (OldRelayLeftovers.Plan?) -> OldRelayLeftovers.Outcome = { _ in .nothing }
     /// Asks the bridge for the agent's first hello (kept pending until the bridge takes it): `true` when the phone was connected.
     var requestHello: (Bool) -> Void = { _ in }
+    /// The last question's answer, into the same switch Settings shows. The live one is `SupervisorController.setSwitch`.
+    var keepAwake: (Bool) -> Void = { _ in }
+    var hasBattery: () -> Bool = { true }
     /// Whether the agent's folder and `desktop.json` are there (a resumed setup falls back when they are not).
     var configured: () -> Bool = { false }
     /// Where an earlier run of this setup was, and keeping where this one is (`SetupResume`).
@@ -228,6 +231,7 @@ final class OnboardingCoordinator: ObservableObject {
     // a remembered "no server" answers the invite question and the server wait for the rest of this setup
     flow = OnboardingFlow(needsInviteChoice: !remembered && (!deps.hasRelay() || deps.freshSetup()), choseLocalSetup: remembered)
     extras.savedPermissionMode = deps.savedPermissionMode()
+    extras.hasBattery = deps.hasBattery()
     if let saved = deps.loadResume() {
       (flow, resumeEffects) = OnboardingFlow.resumed(saved, configured: deps.configured(), choseLocalSetup: remembered)
       invite = saved.invite
@@ -279,7 +283,9 @@ final class OnboardingCoordinator: ObservableObject {
     deps.activity.setWorking(flow.isWorking, at: deps.now())
     guard !ended else { return }
     deps.saveResume(
-      SetupResume(step: flow.step, inviteChoice: flow.needsInviteChoice, joined: joinedServer || flow.joinedDuringSetup, invite: invite))
+      SetupResume(
+        step: flow.step, inviteChoice: flow.needsInviteChoice, joined: joinedServer || flow.joinedDuringSetup, invite: invite,
+        phoneConnected: flow.phoneConnected ? true : nil))
   }
 
   /// The invite field is kept as typed until the join worked; then the link goes and the join is remembered.
@@ -363,6 +369,11 @@ final class OnboardingCoordinator: ObservableObject {
       },
       wordsMatch: { [weak self] e, b in self?.wordsMatch(event: e, button: b) },
       wordsDontMatch: { [weak self] in self?.send(.wordsDontMatch) },
+      keepAwake: { [weak self] on in
+        let e = NSApplication.shared.currentEvent
+        guard OnboardingFlow.answersQuestion(mouseClicks: e?.type == .leftMouseUp ? e?.clickCount : nil) else { return }
+        self?.send(.keepAwake(on))
+      },
       retryPairing: { [weak self] in self?.retryPairing() },
       startAgain: { [weak self] in
         SuperviseAgentHost.shared.notePress(site: .setup)  // #1487: the owner's own press, read inside the button's action
@@ -518,6 +529,7 @@ final class OnboardingCoordinator: ObservableObject {
       case .connectMac: deps.ownWindow.connect(server: extras.macServer ?? "")
       case .confirmWords: break  // already written by `wordsMatch`, on the real click
       case .declineWords: deps.pairing.decline()
+      case .keepAwake(let on): deps.keepAwake(on)
       case .finish: finish()
       }
     }
@@ -886,6 +898,8 @@ final class OnboardingCoordinator: ObservableObject {
   func windowClosed() {
     windowOpen = false
     deps.activity.closed()
+    // closed (not quit) at the last question: it is asked again at the next start, and the greeting does not wait for that
+    if flow.step == .awake, !OnboardingShared.appQuitting { deps.requestHello(flow.phoneConnected) }
     if let m = inputMonitor { NSEvent.removeMonitor(m) }
     inputMonitor = nil
     offlineTask?.cancel()

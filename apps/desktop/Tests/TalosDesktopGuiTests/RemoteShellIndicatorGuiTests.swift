@@ -46,7 +46,7 @@ struct RemoteShellIndicatorGuiTests {
     #expect(!ActivationPolicyController.counts(p), "no Dock icon for it")
   }
 
-  @Test func theWordsNameTheDeviceAndTheMinutesAndTheBadgeAddsClose() throws {
+  @Test func theWordsNameTheDeviceAndTheMinutesAndCloseHasNoKey() throws {
     var clock = Date(timeIntervalSince1970: 1_000)
     _ = NSApplication.shared
     let i = RemoteShellIndicator(usesMenuBar: false)
@@ -58,7 +58,6 @@ struct RemoteShellIndicatorGuiTests {
     clock = clock.addingTimeInterval(7 * 60 + 5)
     i.refresh()
     #expect(i.label?.stringValue == "Remote shell open \u{00B7} Alex's phone \u{00B7} 7 min")
-    #expect(RemoteShellIndicator.badge(device: "Alex's phone", minutes: 7) == "Remote shell open \u{00B7} Alex's phone \u{00B7} 7 min \u{00B7} Close")
     #expect(i.closeButton?.title == "Close" && i.closeButton?.keyEquivalent == "")
   }
 
@@ -101,7 +100,4 @@ struct RemoteShellIndicatorGuiTests {
     #expect(l.folder == NSHomeDirectory())
     #expect(l.environment.keys.allSatisfy { !$0.hasPrefix("TALOS_") })
   }
-
-  // MARK: a start that fails is tried again slowly, and said once
-
 }

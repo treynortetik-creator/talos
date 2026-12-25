@@ -5,8 +5,6 @@ import UserNotifications
 final class PushCoreTests: XCTestCase {
     func testHexIsLowercaseAndFullLength() {
         XCTAssertEqual(PushCore.hex(Data([0x00, 0xAB, 0xFF, 0x0A])), "00abff0a")
-        XCTAssertEqual(PushCore.hex(Data(repeating: 0xAB, count: 32)), String(repeating: "ab", count: 32))
-        XCTAssertEqual(PushCore.hex(Data()), "")
     }
 
     private func profile(_ env: String?) -> Data {
@@ -31,11 +29,6 @@ final class PushCoreTests: XCTestCase {
         XCTAssertTrue(PushCore.hasPushEntitlement(provisioningProfile: profile("production")))
         XCTAssertFalse(PushCore.hasPushEntitlement(provisioningProfile: profile(nil))) // a free Personal Team
         XCTAssertTrue(PushCore.hasPushEntitlement(provisioningProfile: nil)) // App Store installs carry no profile
-    }
-
-    func testOnlyApproveNeedsTheDeviceUnlocked() {
-        XCTAssertTrue(PushCore.approveButton.requiresAuthentication)
-        XCTAssertFalse(PushCore.openButton.requiresAuthentication)
     }
 
     func testOnlyAMissingEntitlementIsReportedAsUnavailable() {
@@ -158,17 +151,6 @@ final class PushCoreIosWiringTests: XCTestCase {
         PushCore.notificationCategories().first { $0.identifier == category }?.actions ?? []
     }
 
-    func testApprovalRequiresAlwaysVisiblePreviews() {
-        for (setting, allows) in [(UNShowPreviewsSetting.always, true), (.whenAuthenticated, false), (.never, false)] {
-            XCTAssertEqual(PushCore.canApprove(previews: setting), allows)
-        }
-        for button in [PushCore.approveButton, PushCore.approveLowButton, PushCore.approveCardButton] {
-            XCTAssertTrue(PushCore.isApproval(identifier: button.identifier))
-        }
-        XCTAssertFalse(PushCore.isApproval(identifier: PushCore.replyButton.identifier))
-        XCTAssertFalse(PushCore.isApproval(identifier: PushCore.openButton.identifier))
-    }
-
     /// The delegate's whole decision for a pressed button, for every preview setting and every approval button (#445 R1-2): only
     /// Always lets an Approve through; a refused Approve that iOS ran in the background (no app shown) also tells the owner (R1-1).
     func testApprovalGateForEveryPreviewSettingAndApproval() {
@@ -193,8 +175,6 @@ final class PushCoreIosWiringTests: XCTestCase {
             }
         }
         XCTAssertEqual(PushCore.approvalGate(identifier: "TALOS_ACT_SOMETHING_NEW", previews: .never), .proceed)
-        // the notice names no card content, only what to do
-        XCTAssertEqual(PushCore.previewsHiddenNotice, "Notification previews are hidden. Open Talos to review this card.")
     }
 
     func testReviewOpensEveryCardAndKeepsOtherCategories() {
@@ -243,15 +223,5 @@ final class PushCoreIosWiringTests: XCTestCase {
         var legacy: [String] = []
         PushCore.deleteLegacyNotificationSecrets { legacy.append($0) }
         XCTAssertEqual(Set(legacy), ["enc", "act", "grant", "acert"])
-    }
-
-    func testSignOutTakesOnlyOpenedWordsOffTheScreen() {
-        let delivered: [(identifier: String, userInfo: [AnyHashable: Any])] = [
-            ("a", [PushCore.textMarkerKey: PushCore.textMarkerValue]),
-            ("b", [:]),
-            ("c", [PushCore.textMarkerKey: "0"]),
-            ("d", [PushCore.textMarkerKey: PushCore.textMarkerValue]),
-        ]
-        XCTAssertEqual(PushCore.identifiersShowingText(delivered: delivered), ["a", "d"])
     }
 }

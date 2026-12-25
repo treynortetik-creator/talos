@@ -66,7 +66,7 @@ One table, `TOOL_RECORDS` in `apps/bridge/src/tools/table.ts`, holds one record 
   jobs get it; leave it false unless it is safe unattended), `worker` (a thread's own session gets it) and `locked` (a worker
   may only use it on its own thread). A record missing any field fails typecheck.
 - A tool that posts into a thread (`thread: 'post'`) must be `locked: true` when workers get it. The type refuses anything
-  else. `thread: 'read'` skips the lock, so only the tools in `READ_THREAD_TOOLS` (today `read_thread`) may carry it: the bridge
+  else. `thread: 'read'` skips the lock, so only the tools in `READ_THREAD_TOOLS` (today `read_thread` and `search_messages`) may carry it: the bridge
   refuses to start on any other (`tableProblems`) and a test fails. `apps/bridge/test/agent-tool-table.test.ts` also checks the
   record against the tool's schema.
 - To add a tool: write its record in a file in `apps/bridge/src/tools` and add it to the array in `table.ts`. That is the whole

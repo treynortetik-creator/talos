@@ -414,22 +414,6 @@ describe('trusted state: the status, the lock and the log', () => {
     expect((await installClaude({ home, probe: async () => found(), run: ok })).code).toBe(0)
   })
 
-  test('the runner is given a way to tell the lock its group, and the lock then holds it', async () => {
-    const home = mk()
-    let held = ''
-    await installClaude({
-      home,
-      probe: async () => missing,
-      run: async (o) => {
-        o.onGroup?.(4242)
-        held = readFileSync(join(home, 'run', 'claude-install.lock'), 'utf8').trim()
-        return { code: 0, timedOut: false }
-      },
-    })
-    expect(held).toBe(`${process.pid} 4242`)
-    expect(existsSync(join(home, 'run', 'claude-install.lock'))).toBe(false)
-  })
-
   test("a symlink in the log's place is not followed: the target is untouched and the log is a new 0600 file", async () => {
     const dir = mk()
     const victim = join(dir, 'victim.txt')

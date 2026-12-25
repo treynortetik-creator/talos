@@ -331,9 +331,9 @@ if [ -e "$AGENT_DIR" ]; then
   [ -d "$AGENT_DIR" ] || fail 1 "$AGENT_DIR exists and is not a folder."
   # An install that stopped after the kit stamped .talos-version but before the default CLAUDE.md was rendered is not an
   # agent yet: this run finishes it, and its checks stay strict (never warnings over a placeholder).
-  # The same test render-default.py makes: only the shipped placeholder, byte for byte (a CLAUDE.md the owner wrote in, even
+  # The same test render-default.py makes: only a shipped placeholder, today's or an earlier release's, byte for byte (a CLAUDE.md the owner wrote in, even
   # one that quotes the marker, is theirs: the agent counts as installed).
-  if [ -f "$AGENT_DIR/.talos-version" ] && cmp -s "$AGENT_DIR/CLAUDE.md" "$KIT/CLAUDE.md"; then
+  if [ -f "$AGENT_DIR/.talos-version" ] && [ -f "$AGENT_DIR/CLAUDE.md" ] && { cmp -s "$AGENT_DIR/CLAUDE.md" "$KIT/CLAUDE.md" || old_placeholder < "$AGENT_DIR/CLAUDE.md"; }; then
     UNFINISHED=1; say "   a Talos agent whose install did not finish (CLAUDE.md is still the placeholder): this run finishes it."
   elif v1_unfinished "$AGENT_DIR"; then
     V1=1; V1_FINISH=1; say "   a kit 1.x agent with a carry onto this kit that did not finish (.talos-carry is there): this run finishes it."
@@ -659,13 +659,16 @@ if [ "$ALREADY" = 1 ]; then
   else skip "the kit is installed in $AGENT_DIR"; fi
 elif [ "$UNFINISHED" = 1 ]; then
   # the agent's own scripts (its scripts/ link into the release): without them it cannot be finished, only installed again
-  RENDER="$AGENT_DIR/scripts/render-default.py"
-  [ -f "$RENDER" ] && [ -f "$AGENT_DIR/scripts/verify-install.sh" ] \
+  RENDER="$KIT/scripts/render-default.py" # this kit's: the folder's scripts/ may be an older release, which refuses this placeholder
+  [ -f "$AGENT_DIR/scripts/render-default.py" ] && [ -f "$AGENT_DIR/scripts/verify-install.sh" ] \
     || fail 1 "$AGENT_DIR is an unfinished install whose scripts/ link into the Talos release is missing or broken. Move it aside (for example: mv $AGENT_DIR $AGENT_DIR.partial) and run ./install.sh again."
   if [ "$DRY" = 1 ]; then plan "python3 $RENDER --into $AGENT_DIR   (finishes the earlier install)"
   else
     python3 "$RENDER" --into "$AGENT_DIR" >/dev/null \
       || fail 1 "could not render the default CLAUDE.md in $AGENT_DIR (the earlier install stopped there too). Fix the problem and run ./install.sh again."
+    # an older release put no memory rules in the folder (they were in its CLAUDE.md), and the one just rendered has none either
+    _mem=.claude/rules/talos-memory.md
+    [ -e "$AGENT_DIR/$_mem" ] || { mkdir -p "$AGENT_DIR/.claude/rules" && cp "$KIT/$_mem" "$AGENT_DIR/$_mem"; } || fail 1 "could not write $AGENT_DIR/$_mem. Fix the problem and run ./install.sh again."
     # the kit stamps the migration marker after .talos-version: an install stopped in between records it now (migrations are
     # idempotent, so a marker written late is safe)
     if ! grep -q '^migration=' "$AGENT_DIR/.talos-version" 2>/dev/null; then

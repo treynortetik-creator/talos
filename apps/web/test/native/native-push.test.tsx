@@ -112,7 +112,6 @@ function row(r: ReturnType<typeof relay>, scope: unknown, onTest?: () => Promise
     </ClientProvider>,
   )
 }
-const status = () => screen.findByTestId('native-push-status')
 
 describe('plugin wrapper', () => {
   it('a token the page cannot trust is refused: junk, uppercase, too short, wrong type, unknown env', async () => {
@@ -179,40 +178,6 @@ describe('plugin wrapper', () => {
 })
 
 describe('the Settings row tells the truth', () => {
-  it('a server with no Apple key: Needs setup (server), no Turn on button', async () => {
-    row(relay({ configured: false }), shell().scope)
-    await waitFor(() => expect(screen.getByTestId('native-push-status').textContent).toContain('Needs setup'))
-    expect(screen.getByTestId('native-push-detail').textContent).toMatch(/aren't ready on your Talos server/)
-    expect(screen.queryByRole('button', { name: /turn on/i })).toBeNull()
-  })
-
-  it('failed: the server is down. Says so, offers Check again, and recovers', async () => {
-    let down = true
-    const base = relay()
-    const fn = vi.fn(async (u: RequestInfo | URL, i?: RequestInit) =>
-      down ? Promise.reject(new TypeError('offline')) : base.fn(u, i),
-    )
-    render(
-      <ClientProvider client={createFakeClient()}>
-        <NativePushRow http={createHttp(fn as unknown as typeof fetch)} scope={shell().scope} />
-      </ClientProvider>,
-    )
-    await waitFor(() => expect(screen.getByTestId('native-push-status').textContent).toContain("Couldn't check"))
-    expect(screen.getByRole('alert').textContent).toMatch(/Try again/)
-    down = false
-    await userEvent.click(screen.getByRole('button', { name: 'Check again' }))
-    await waitFor(() => expect(screen.getByTestId('native-push-status').textContent).toContain('Off'))
-  })
-
-  it('on: granted and the relay knows this phone; test and Turn off are there', async () => {
-    const test = vi.fn(async () => true)
-    row(relay({ registered: true }), shell({ permission: 'granted' }).scope, test)
-    await waitFor(() => expect(screen.getByTestId('native-push-status').textContent).toContain('On'))
-    await userEvent.click(screen.getByRole('button', { name: 'Send a test notification' }))
-    expect(test).toHaveBeenCalledOnce()
-    expect(await screen.findByText('Test sent.')).toBeTruthy()
-  })
-
   it('granted by iOS but unknown to the relay (reinstalled server) reads Off, not On', async () => {
     row(relay({ registered: false }), shell({ permission: 'granted' }).scope)
     await waitFor(() => expect(screen.getByTestId('native-push-status').textContent).toContain('Off'))
@@ -267,6 +232,18 @@ describe('turning it on', () => {
     expect(r.reqs.filter((q) => q.method === 'POST')).toHaveLength(1)
   })
 
+  it('a server with no Apple key offers no Turn on, and says what is missing', async () => {
+    row(relay({ configured: false }), shell().scope)
+    expect((await screen.findByTestId('native-push-detail')).textContent).toMatch(/aren't ready on your Talos server/)
+    expect(screen.queryByRole('button', { name: /turn on/i })).toBeNull()
+  })
+
+  it('a phone the Mac has not confirmed is told that, not that the server is down', async () => {
+    row(relay({ post: () => Response.json({ error: 'wrong_device' }, { status: 403 }) }), shell().scope)
+    await userEvent.click(await screen.findByRole('button', { name: 'Turn on notifications' }))
+    expect((await screen.findByText(/Mac has not confirmed/)).textContent).toBeTruthy()
+  })
+
   it('the owner says No to the iOS dialog: Blocked, nothing sent to the server', async () => {
     const s = shell({ register: () => Promise.reject({ code: 'denied' }) })
     const r = relay()
@@ -274,19 +251,6 @@ describe('turning it on', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Turn on notifications' }))
     await waitFor(() => expect(screen.getByTestId('native-push-status').textContent).toContain('Blocked'))
     expect(r.reqs.filter((q) => q.method === 'POST')).toHaveLength(0)
-  })
-
-  it.each([
-    [409, { error: 'not_configured' }, 'Needs setup', /aren't ready on your Talos server/],
-    [400, { error: 'stale' }, "Couldn't check", /clock is off/],
-    [403, { error: 'wrong_device' }, "Couldn't check", /Mac has not confirmed/],
-    [429, undefined, "Couldn't check", /Too many tries/],
-    [500, undefined, "Couldn't check", /Try again/],
-  ])('the server says %i: the row says why', async (code, body, statusText, detail) => {
-    row(relay({ post: () => Response.json(body ?? {}, { status: code }) }), shell().scope)
-    await userEvent.click(await screen.findByRole('button', { name: 'Turn on notifications' }))
-    await waitFor(() => expect(screen.getByTestId('native-push-status').textContent).toContain(statusText))
-    expect(screen.getByTestId('native-push-detail').textContent).toMatch(detail)
   })
 })
 

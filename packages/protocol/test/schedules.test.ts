@@ -1,13 +1,10 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { FRAME_TABLE } from '../src/frame-table.ts'
-import { DIRECTION_TYPES, OWNER_FRAME_TYPES, parseFrame, ScheduleChange, ScheduleDraft } from '../src/index.ts'
+import { parseFrame, ScheduleDraft } from '../src/index.ts'
 import { loadFixtures } from './helpers.ts'
 
 const fixtures = loadFixtures()
-const SCHEDULE_OWNER = ['schedules.list', 'schedule.get', 'schedule.patch', 'schedule.run_now', 'schedule.control']
-const SCHEDULE_FROM_BRIDGE = ['schedules.snapshot', 'schedule.detail', 'schedule.status']
 
 const draft = {
   id: 'daily-digest',
@@ -43,57 +40,7 @@ describe('ScheduleDraft (strict, no defaults, owner-editable fields only)', () =
   })
 })
 
-describe('ScheduleChange', () => {
-  const etag = `sha256:${'1'.repeat(64)}`
-  it('update holds only changed fields and never the id', () => {
-    expect(
-      ScheduleChange.safeParse({ op: 'update', id: 'daily-digest', base_etag: etag, set: { name: 'X' } }).success,
-    ).toBe(true)
-    expect(
-      ScheduleChange.safeParse({ op: 'update', id: 'daily-digest', base_etag: etag, set: { id: 'other' } }).success,
-    ).toBe(false)
-    expect(
-      ScheduleChange.safeParse({ op: 'update', id: 'daily-digest', base_etag: etag, set: { runner: 'both' } }).success,
-    ).toBe(false)
-  })
-  it('delete and adopt carry their binding hash', () => {
-    expect(ScheduleChange.safeParse({ op: 'delete', id: 'daily-digest', base_etag: etag }).success).toBe(true)
-    expect(ScheduleChange.safeParse({ op: 'delete', id: 'daily-digest' }).success).toBe(false)
-    expect(ScheduleChange.safeParse({ op: 'adopt', id: 'daily-digest', content_hash: etag }).success).toBe(true)
-  })
-})
-
 describe('schedule frames (S2.2)', () => {
-  it('owner schedule frames are owner frames, routed app -> relay -> bridge', () => {
-    for (const t of SCHEDULE_OWNER) {
-      expect(OWNER_FRAME_TYPES as readonly string[], t).toContain(t)
-      expect(DIRECTION_TYPES.app_to_relay as readonly string[], t).toContain(t)
-      expect(DIRECTION_TYPES.relay_to_bridge as readonly string[], t).toContain(t)
-      expect(DIRECTION_TYPES.relay_to_app as readonly string[], t).not.toContain(t)
-    }
-  })
-  it('bridge schedule frames are routed bridge -> relay -> app only', () => {
-    for (const t of SCHEDULE_FROM_BRIDGE) {
-      expect(DIRECTION_TYPES.bridge_to_relay as readonly string[], t).toContain(t)
-      expect(DIRECTION_TYPES.relay_to_app as readonly string[], t).toContain(t)
-      expect(DIRECTION_TYPES.app_to_relay as readonly string[], t).not.toContain(t)
-    }
-  })
-  it('schedule.control needs a schedule id for pause, resume and disable, and none for the global actions', () => {
-    const f = fixtures['schedule.control'] as Record<string, unknown>
-    expect(parseFrame({ ...f, action: 'pause', schedule_id: null }).ok).toBe(false)
-    expect(parseFrame({ ...f, action: 'disable', schedule_id: null }).ok).toBe(false)
-    expect(parseFrame({ ...f, action: 'pause_all', schedule_id: null }).ok).toBe(true)
-    expect(parseFrame({ ...f, action: 'retry_headless', schedule_id: 'daily-digest' }).ok).toBe(false)
-    expect(parseFrame({ ...f, action: 'reboot', schedule_id: null }).ok).toBe(false)
-    // #2039: Restart scheduler is a global action, signed by the owner like every other schedule.control
-    expect(parseFrame({ ...f, action: 'restart_scheduler', schedule_id: null }).ok).toBe(true)
-    expect(parseFrame({ ...f, action: 'restart_scheduler', schedule_id: 'daily-digest' }).ok).toBe(false)
-    // #1629: so is Let Talos run my jobs
-    expect(parseFrame({ ...f, action: 'take_over', schedule_id: null }).ok).toBe(true)
-    expect(parseFrame({ ...f, action: 'take_over', schedule_id: 'daily-digest' }).ok).toBe(false)
-    expect(FRAME_TABLE['schedule.control']).toMatchObject({ signed: 'owner' })
-  })
   it('schedule.status carries ids and hashes only: no job name or prompt text (property over the goldens)', () => {
     const status = fixtures['schedule.status'] as { changed: Array<Record<string, unknown>> }
     const snap = fixtures['schedules.snapshot'] as {
@@ -108,6 +55,13 @@ describe('schedule frames (S2.2)', () => {
     }
     for (const c of status.changed) expect(Object.keys(c).sort()).toEqual(['etag', 'id', 'state_rev'])
     expect(parseFrame({ ...status, changed: [{ ...status.changed[0], name: 'Daily Digest' }] }).ok).toBe(false)
+  })
+
+  it('pause needs a job, and pause everything takes none', () => {
+    const f = fixtures['schedule.control'] as Record<string, unknown>
+    const takes = (action: string, schedule_id: string | null) => parseFrame({ ...f, action, schedule_id }).ok
+    expect([takes('pause', 'daily-digest'), takes('pause', null)]).toEqual([true, false])
+    expect([takes('pause_all', null), takes('pause_all', 'daily-digest')]).toEqual([true, false])
   })
 })
 

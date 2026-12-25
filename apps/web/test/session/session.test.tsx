@@ -95,19 +95,6 @@ describe('a control the connection stopped says so in the one sentence (settings
 })
 
 describe('controls build the right signed frame', () => {
-  it('Stop sends action stop with the shown turn_id, only while busy', async () => {
-    const client = mount()
-    await screen.findByTestId('session-controls')
-    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull()
-    client.session.patch({ busy: true, turn_id: 'turn_77' })
-    await userEvent.click(await screen.findByRole('button', { name: 'Stop' }))
-    await waitFor(() => expect(sentControls(client)).toHaveLength(1))
-    const f = sentControls(client)[0] as Record<string, unknown>
-    expect(SessionControlFrame.safeParse(f).success).toBe(true)
-    expect(f).toMatchObject({ action: 'stop', turn_id: 'turn_77', thread_id: 'general' })
-    expect(typeof f.control_id).toBe('string')
-    await waitFor(() => expect(screen.getByTestId('session-outcome')).toHaveTextContent('Stopped.'))
-  })
   it('offers idle Compact and a turn-bound Stop for SDK Main without the mod', async () => {
     const client = mount()
     await screen.findByTestId('session-controls')

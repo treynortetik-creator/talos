@@ -4,10 +4,11 @@
 // thread cannot drift apart (the same settings file with the same permission hook, guards, deny rules and OS sandbox; the same
 // MCP file; the same login folder). A flag this file has no field for goes to `extraArgs` unchanged, never dropped.
 //
-// Three fields are not read from the plan, on purpose: `allowedTools` (the worker's two channel tools, below), and from T3's options
-// builder `tools` (the Claude Code preset, pinned, with no way for a caller to widen it) and `includePartialMessages` (true, so the
-// stream carries its partial events). T3's `title` is not set: the plan's own `--name talos-<id>` already names the session, the same
-// name the pane gets, and a second name would only fight it (and the SDK ignores a title on a resume).
+// Three fields are not read from the plan, on purpose: `allowedTools` (the worker's channel tools and Help, below),
+// and from T3's options builder `tools` (the Claude Code preset, pinned, with no way for a caller to widen it) and
+// `includePartialMessages` (true, so the stream carries its partial events). T3's `title` is not set: the plan's own
+// `--name talos-<id>` already names the session, the same name the pane gets, and a second name would only fight it
+// (and the SDK ignores a title on a resume).
 //
 // Nothing secret or long goes into the child's arguments: the MCP list and the settings go by the path the plan names
 // (`extraArgs['mcp-config']`, `settings`), the worker's prompt text goes in the SDK's initialize message (`systemPrompt.append`), and
@@ -176,9 +177,9 @@ export function buildSdkThreadOptions(plan: LaunchPlan, deps: SdkOptionDeps): Op
     settingSources: sources as NonNullable<Options['settingSources']>,
     permissionMode,
     ...(allowBypass ? { allowDangerouslySkipPermissions: true } : {}),
-    // The one deliberate exception to "options come from the plan only": the worker's two channel tools. A headless child has no
-    // permission prompt tool, so a tool no allow rule covers is refused.
-    // These are the worker's own inbox and reply, nothing else (worker-allow.ts CHANNEL_TOOLS).
+    // The one deliberate exception to "options come from the plan only": the worker's channel tools. A headless
+    // child has no permission prompt tool, so a tool no allow rule covers is refused. These are the worker's own
+    // inbox and reply and a read of the app's Help, nothing else (worker-allow.ts CHANNEL_TOOLS).
     allowedTools: [...CHANNEL_TOOLS, ...fleetToolsFor(deps)],
     env: claudeQueryEnvironment(env, false, undefined, resume !== undefined),
     ...(settingsArg !== undefined ? { settings: settingsArg } : {}),

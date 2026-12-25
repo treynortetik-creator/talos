@@ -71,7 +71,6 @@ struct ThreadStateSeedTests {
     }
     #expect(try String(contentsOfFile: file + "/planted.md", encoding: .utf8) == "x")
   }
-
 }
 
 /// The thread-state files the build puts beside the permission hook, taken from the bundle like the hook (WorkerHookSource.swift).
@@ -267,13 +266,11 @@ struct ThreadStateSpecTests {
   }
 
   /// The command the settings run. The Linux twin is the same text with its locale (swift-parity.test.ts holds the two together).
-  @Test func theCommandIsTheCleanShellLineWithTheFixedValuesAsText() {
+  @Test func theCommandTestsNothingOutsideTheCleanShellAndQuotesAHostilePath() {
     let session = WorkerHook.Session(home: "/home/alex", talosHome: "/home/alex/.talos", threadId: "trip")
     let cmd = WorkerHook.stateCommand(
       script: "/home/alex/.talos/workers/_hook/thread-state.py", python: "/opt/homebrew/bin/python3.13", mode: "inject", session: session,
       agentDir: "/home/alex/agent")
-    #expect(
-      cmd == "f='/home/alex/.talos/workers/_hook/thread-state.py'; exec /usr/bin/env -i HOME='/home/alex' PATH=/usr/bin:/bin LANG=en_US.UTF-8 TALOS_SESSION_ROLE=worker TALOS_APP_WORKER_THREAD='trip' CLAUDE_PROJECT_DIR='/home/alex/agent' XDG_STATE_HOME=\"${XDG_STATE_HOME-}\" /bin/sh -c '[ -f \"$0\" ] || exit 0; exec \"$1\" -B -X \"pycache_prefix=$4\" -I -S \"$0\" \"$2\" \"$3\"' \"$f\" '/opt/homebrew/bin/python3.13' inject '/home/alex/agent' '/nonexistent'")
     let outer = cmd.components(separatedBy: " /bin/sh -c ")[0]
     #expect(!outer.contains("[ ") && !outer.contains("||") && !outer.contains("$("), "\(outer)")
     // a path with a quote is one quoted word, never code
@@ -287,10 +284,6 @@ struct ThreadStateSpecTests {
   func lead(_ t: FenceTree) throws { try "{\"thread\":\"trip\"}\n".write(toFile: t.cwd + "/.talos-lead", atomically: true, encoding: .utf8) }
 
   // validate: the flag if and only if the settings run both commands
-
-  func trusted(_ s: WorkerSpec) throws {
-    try s.validate()
-  }
 
   @Test func theFlagWithoutTheHookInTheSettingsIsRefused() throws {
     let t = try FenceTree()
@@ -337,7 +330,6 @@ struct ThreadStateSpecTests {
       settingsJSON: String(decoding: try JSONSerialization.data(withJSONObject: settings, options: [.sortedKeys]), as: UTF8.self))
     #expect(throws: WorkerSpec.BuildError.forbiddenEnv(WorkerHook.threadStateEnv)) { try s.validate() }
   }
-
 }
 
 /// The real kit hook, run by the real command, against a real state file: not a stand-in.
@@ -387,5 +379,4 @@ struct ThreadStateRunTests {
     // no bytecode was written beside the staged copy
     #expect(!FileManager.default.fileExists(atPath: hookDir + "/__pycache__"))
   }
-
 }

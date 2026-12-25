@@ -433,7 +433,7 @@ while some are running. The full Agents section below is the panel in Settings â
   agent started is stopped from its row). A Stop naming `moved:<epoch>` stops the moved tasks only, through `stopTask`, answers
   "Stopped N background tasks.", and says "That command already ended. Nothing was stopped." when none is left; the id of an older epoch
   (a turn began, the child restarted) is `turn_mismatch`. A turn Stop while a real turn runs leaves the moved commands running as ever
-  and answers "tap Stop again"; that next Stop is the one above. Undo refuses while it holds, as for a turn. The Mac app reads
+  and answers "tap Stop again"; that next Stop is the one above. The Mac app reads
   `run/main-sdk-live` for `pid`, `at`, `epoch`, `busy` only; the new fields change nothing there.
 - Stop on SDK Main: the same signed `session.control {action:'agent_stop', agent_id}`. The bridge judges it against the held SDK
   Main snapshot (`checkSdkMainAgentStop`: live, `stoppable`, `can_stop`, Main's session), writes it to `.main-control` with the epoch
@@ -459,7 +459,6 @@ while some are running. The full Agents section below is the panel in Settings â
 - Detail adds the full task title (rows truncate at 320 px). Completed rows dim with secondary ink, and the offline panel
   greys with `grayscale` and secondary ink, never opacity, so every line keeps AA contrast.
 - Fake mode: `?fake_agents=demo|empty` (default: a mod without `agents`); `window.__talos.session.setAgents(rows)`.
-  Screenshots: `docs/screenshots/subagents/`.
 
 ### 6.3 Store
 

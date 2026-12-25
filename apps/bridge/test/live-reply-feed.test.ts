@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { REPLY_PARTIAL_FEATURE } from '@talos-app/protocol'
-import { liveReplyPath } from '../src/sdk-thread/live-reply.ts'
+import { liveReplyPath, ThreadLiveReplies, threadLiveReplyOwners } from '../src/sdk-thread/live-reply.ts'
 import { LiveReplyFeed } from '../src/session/live-reply-feed.ts'
 import { type Harness, startHarness } from './helpers.ts'
 
@@ -44,12 +44,15 @@ function world(opts: { sdk?: boolean; features?: string[] } = {}) {
       clearTimeout: (t: { at: number; fn: () => void }) => void timers.splice(timers.indexOf(t) >>> 0, 1),
     },
     log: { debug() {}, info() {}, warn() {}, error() {}, security() {} },
-    config: { thread: (id: string) => THREADS.find((t) => t.id === id) },
+    config: {
+      thread: (id: string) => THREADS.find((t) => t.id === id),
+      config: { dedicated: { enabled: true }, default_thread: 'general', threads: THREADS },
+    },
     transport: { sendEphemeral: (f: Record<string, unknown>) => void sent.push(f) },
   } as never
   const feed = new LiveReplyFeed(ctx)
   feed.setRelayFeatures(opts.features ?? [REPLY_PARTIAL_FEATURE])
-  const write = (o: Partial<{ key: string; thread: string; text: string; started_at: number; done: boolean }> = {}) =>
+  const write = (o: Record<string, unknown> = {}) =>
     writeFileSync(
       liveReplyPath(home),
       JSON.stringify({ key: 'toolu_1', thread: 'general', text: 'Hel', started_at: now, done: false, ...o }),
@@ -89,6 +92,46 @@ describe('what is sent, and when', () => {
     } finally {
       THREADS.pop()
     }
+  })
+})
+
+describe('threads with their own session', () => {
+  test('two write at once: nothing mixes, a thread id it may not post to shows nothing, and no file stays', () => {
+    const own = ['trip', 'taxes'].map((id) => ({ id, name: id, kind: 'chat', session: 'dedicated' }))
+    THREADS.push(...own) // the last test that reads this list
+    const w = world()
+    const writers = new ThreadLiveReplies({ home: w.home, now: w.now })
+    const say = (from: string, event: unknown) =>
+      writers.onMessage(from, { type: 'stream_event', parent_tool_use_id: null, event })
+    const write = (from: string, to: string) => {
+      const content_block = { type: 'tool_use', id: `toolu_${from}`, name: 'mcp__talos-app__reply' }
+      say(from, { type: 'content_block_start', index: 0, content_block })
+      const delta = { type: 'input_json_delta', partial_json: `{"thread_id":"${to}","text":"by ${from}` }
+      say(from, { type: 'content_block_delta', index: 0, delta })
+    }
+    write('trip', 'trip')
+    write('taxes', 'taxes')
+    w.feed.tick()
+    const got = w.frames().map((f) => `${f.thread_id} ${f.text}`)
+    expect(got.sort()).toEqual(['taxes by taxes', 'trip by trip'])
+    const gone = () => w.frames().flatMap((f) => (f.state === 'gone' ? [f.thread_id] : []))
+    w.write({ key: 'toolu_main', thread: 'trip' }) // Main writes there too: the row stays with who has it
+    w.feed.tick()
+    expect(w.frames().filter((f) => f.key === 'toolu_main')).toEqual([])
+    Object.assign(own[1] as object, { archived: true }) // archived while it is written
+    w.feed.tick()
+    expect(gone()).toEqual(['taxes'])
+    writers.end('trip')
+    w.feed.tick()
+    write('trip', 'taxes') // not its own thread
+    w.feed.tick()
+    expect(w.frames().filter((f) => f.text === 'by trip')).toHaveLength(1)
+    w.write({ key: 'toolu_main', thread: 'trip', pid: 2 ** 22 + 17 }) // the supervisor that wrote it died
+    w.feed.tick()
+    w.feed.tick()
+    expect(gone()).toEqual(['taxes', 'trip', 'trip'])
+    writers.stop()
+    expect(threadLiveReplyOwners(w.home)).toEqual([])
   })
 })
 

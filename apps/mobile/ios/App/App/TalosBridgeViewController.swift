@@ -70,6 +70,11 @@ final class TalosBridgeViewController: CAPBridgeViewController {
     /// `<origin>/enroll#<code>` waits here until the first attest has answered: the code goes to the page only after a pass.
     private var pendingFirstPage: URL?
     private var launchLoadDone = false
+    /// The page loads beside the first check (`RelayTrust.allowEarlyLoad`), which has not answered yet.
+    private var loadedEarly = false
+    /// That check is slow: an unconfirmed page is never up for long without the banner saying so.
+    private var earlyNotice: Timer?
+    static let earlyNoticeDelay: TimeInterval = 1.5
     /// For tests: the address the last `loadRelay` asked the web view for.
     private(set) var lastRelayLoad: URL?
     /// The load that carries a scanned code, until it finishes: its page is then told the owner pressed Connect (`ConnectFlag`).
@@ -134,6 +139,8 @@ final class TalosBridgeViewController: CAPBridgeViewController {
         launchWatchdog = nil
         attestTimer?.invalidate()
         attestTimer = nil
+        earlyNotice?.invalidate()
+        earlyNotice = nil
         pathGate.releaseWaiters()
         hardBlockTimer?.invalidate()
         hardBlockTimer = nil
@@ -391,7 +398,7 @@ final class TalosBridgeViewController: CAPBridgeViewController {
 
     // MARK: Mac check (BYOR phase 4b, docs/specs/BYOR-phase4-frame.md sections 4 to 7)
 
-    /// The relay starts unverified. A check runs at launch before anything loads, on foreground, on a network change, on a timer while
+    /// The relay starts unverified. A check runs at launch before anything native is allowed, on foreground, on a network change, on a timer while
     /// in front, and when the page asks (`TalosRelay.recheck`). The result decides whether the page loads and what native code may do.
     private func startAttests(profile: RelayProfile, context: RelayContext) {
         let store = webView?.configuration.websiteDataStore.httpCookieStore
@@ -416,9 +423,23 @@ final class TalosBridgeViewController: CAPBridgeViewController {
                 if UIApplication.shared.applicationState == .active { self?.runAttest(.timer) }
             }
         }
-        // The launch spinner covers the wait; the offline page cannot show in the middle of the check, because the watchdog starts
-        // only when the page load does (loadRelay).
+        // A Mac that passed within the last day: its page loads now, read-only, and the check runs beside it. A scanned code waits for the pass.
+        if firstPage == nil, profile.allowsQuickAct(now: Date()), context.trust.allowEarlyLoad() { startEarlyLoad() }
+        // Otherwise the launch spinner covers the wait; the offline page cannot show in the middle of the check, because the watchdog
+        // starts only when the page load does (loadRelay).
         runAttest(.launch)
+    }
+
+    /// Capacitor's own first load follows as soon as this view has loaded, and the gate lets it through. It is watched like `loadRelay`'s:
+    /// a second load here would cancel it, and Capacitor answers a cancelled load with the offline page.
+    private func startEarlyLoad() {
+        launchLoadDone = true
+        loadedEarly = true
+        lastRelayLoad = relayURL
+        startLaunchWatchdog()
+        earlyNotice = Timer.scheduledTimer(withTimeInterval: Self.earlyNoticeDelay, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshTrustUI() }
+        }
     }
 
     private func runAttest(_ trigger: AttestCoordinator.Trigger) {
@@ -436,6 +457,8 @@ final class TalosBridgeViewController: CAPBridgeViewController {
             // The setup code goes only to a relay that has just passed; unverified loads the ordinary start page, read-only.
             loadRelay(startingAt: trust.state == .pass ? page : nil)
         }
+        earlyNotice?.invalidate()
+        earlyNotice = nil
         refreshTrustUI()
     }
 
@@ -443,13 +466,15 @@ final class TalosBridgeViewController: CAPBridgeViewController {
 
     /// Banner for unverified, full-screen native screen (no page) for failed and hard-block. Leaving a block brings the page back.
     func refreshTrustUI() {
-        guard let trust = relayContext?.trust, trust.settled else { return }
+        guard let trust = relayContext?.trust, trust.settled || loadedEarly else { return }
         let host = relayContext?.active.profile?.label ?? ""
         let now = Date()
         let state = trust.state
+        let early = loadedEarly
+        if trust.settled { loadedEarly = false }
         switch state {
         case .pass:
-            let wasUnverified = trustBanner != nil
+            let wasUnverified = trustBanner != nil || early
             removeBanner(); removeBlock()
             // A page that loaded before its Mac answered hears taps and Mac changes from here on, without a reload.
             guardedMessageHandler?.deliverHeld()
@@ -459,8 +484,11 @@ final class TalosBridgeViewController: CAPBridgeViewController {
                 if relayPageFinished || showingFallback { waitForPageMacs() }
                 NotificationCenter.default.post(name: .talosMacsChanged, object: nil)
             }
+            // The early load can fail while the phone's connection is still waking up. The Mac has answered: once more, if the offline page is up.
+            if early { retryIfNeeded() }
         case let .unverified(lastVerified, reason):
             removeBlock()
+            if trust.settled { guardedMessageHandler?.forgetHeldCalls() }
             showBanner(
                 line: TrustWords.bannerLine(for: reason),
                 details: TrustWords.details(lastVerified: lastVerified, reason: reason, host: host, now: now))
@@ -542,7 +570,8 @@ final class TalosBridgeViewController: CAPBridgeViewController {
 
     /// The banner's Details and the full-screen screens have their own Switch Mac, so the strip is never up with them.
     private func updateMacBar() {
-        let show = macBarDue && !pageHasMacs && trustBanner == nil && trustBlock == nil && reconnectNotice.isHidden
+        // While the first check runs the page's own word about the list is still held.
+        let show = macBarDue && !pageHasMacs && relayContext?.trust.settled == true && trustBanner == nil && trustBlock == nil && reconnectNotice.isHidden
             && relayContext?.active.profile != nil && Self.hasSeveralMacs
         guard show != (macBar != nil) else { return }
         guard show else {
@@ -569,7 +598,7 @@ final class TalosBridgeViewController: CAPBridgeViewController {
     }
 
     private func showBanner(line: String, details: String) {
-        launchSpinner.stopAnimating()
+        if !loadedEarly { launchSpinner.stopAnimating() }
         if trustBanner == nil {
             let banner = TrustBannerView(
                 onRetry: { [weak self] in self?.retryTapped() }, onSwitch: { [weak self] in self?.switchMacTapped() },
@@ -647,6 +676,9 @@ final class TalosBridgeViewController: CAPBridgeViewController {
     private func clearPage() {
         webView?.stopLoading()
         webView?.loadHTMLString("", baseURL: nil)
+        launchWatchdog?.invalidate()
+        launchWatchdog = nil
+        watchdogPaused = false
         relayPageFinished = false
         showingFallback = false
     }

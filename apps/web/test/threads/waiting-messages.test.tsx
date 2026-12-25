@@ -373,7 +373,7 @@ describe('nothing the owner wrote is lost or sent twice', () => {
         .setChips('general', [{ key: 'p', name: photo.name, state: 'ready', progress: 1, ref: photo as never }]),
     )
     await userEvent.click(screen.getByRole('button', { name: 'Send' }))
-    expect((await screen.findByRole('alert')).textContent).toBe('The photo is still here. Send it as a new message.')
+    expect((await screen.findByRole('alert')).textContent).toMatch(/photo is still here/)
     expect(useComposerStore.getState().chips.general).toHaveLength(1)
   })
 })

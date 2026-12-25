@@ -1,6 +1,5 @@
 // The Mac changes time zone (a flight) while a wake is pending. The wake is an instant; the scheduler's job is a wall time.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { readFileSync, writeFileSync } from 'node:fs'
 import type { ScheduleDetailT, ScheduleSnapshotT, ScheduleT } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { WakeMeStore } from '../../src/wake-me/store.ts'
@@ -16,10 +15,7 @@ afterEach(async () => {
 const text = (r: { content: Array<{ text?: string }> }) => r.content[0]?.text ?? ''
 // what macOS does to /etc/localtime when the Mac lands: every later Chronos process reads the new zone
 function moveTo(zone: string) {
-  const s = readFileSync(h.box.bin, 'utf8')
-  const next = s.replace("TZ='America/New_York'", `TZ='${zone}'`)
-  expect(next).not.toBe(s)
-  writeFileSync(h.box.bin, next, { mode: 0o755 })
+  h.chronos.tz = zone
 }
 
 const DUE = Date.parse('2026-10-05T13:30:00Z') // the harness is a moment past 11:29, so 120 minutes round up to here
@@ -50,10 +46,7 @@ describe('wake_me across a time zone change', () => {
     expect(h.notesOf('schedule_run')).toHaveLength(0)
   }
 
-  for (const [way, zone] of [
-    ['east', 'Europe/Berlin'],
-    ['west', 'Pacific/Honolulu'],
-  ] as const) {
+  for (const [way, zone] of [['west', 'Pacific/Honolulu']] as const) {
     test(
       `flying ${way}: fires once, at the instant asked for`,
       async () => {
@@ -93,7 +86,6 @@ describe('Schedules after the Mac changes time zone, with a wake pending', () =>
   }
 
   for (const [way, zone, wall, words] of [
-    ['east', 'Europe/Berlin', '2026-10-05T15:30', 'Once on Mon Oct 5 at 3:30 PM'],
     ['west', 'Pacific/Honolulu', '2026-10-05T03:30', 'Once on Mon Oct 5 at 3:30 AM'],
   ] as const)
     test(

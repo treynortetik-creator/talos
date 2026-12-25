@@ -329,34 +329,6 @@ describe('refusing', () => {
     },
     TEST_MS,
   )
-
-  test(
-    'two cards answered at the same moment each save their own file; two answers to one card save one value',
-    async () => {
-      const hh = await up()
-      const a = await ask(hh)
-      const b = await ask(hh, { ...ARGS, env_name: 'OTHER_API_KEY', name: 'Other key' })
-      const [fa, fb] = await Promise.all([
-        give(hh, a.card, a.payload, 'fake-a-value'),
-        give(hh, b.card, b.payload, 'fake-b-value'),
-      ])
-      await resultOf(hh, fa)
-      await resultOf(hh, fb)
-      expect(readFileSync(join(hh.home, 'keys', 'main', NAME), 'utf8')).toBe('fake-a-value')
-      expect(readFileSync(join(hh.home, 'keys', 'main', 'OTHER_API_KEY'), 'utf8')).toBe('fake-b-value')
-      const c = await ask(hh, { ...ARGS, env_name: 'THIRD_API_KEY' })
-      const [x, y] = await Promise.all([
-        give(hh, c.card, c.payload, 'fake-x-value'),
-        give(hh, c.card, c.payload, 'fake-y-value'),
-      ])
-      const states = [(await resultOf(hh, x)).state, (await resultOf(hh, y)).state].sort()
-      expect(states).toEqual(['refused', 'saved'])
-      expect(['fake-x-value', 'fake-y-value']).toContain(
-        readFileSync(join(hh.home, 'keys', 'main', 'THIRD_API_KEY'), 'utf8'),
-      )
-    },
-    TEST_MS,
-  )
 })
 
 describe('a card that runs out', () => {

@@ -181,7 +181,7 @@ export function bridgeFeatures(svc: {
     ...(svc.agentPlugins ? [PLUGIN_ADD_TARGET_FEATURE] : []),
     // the config takes every stock theme id (iris, harbor): always on, last, where an older page goes without it
     THEMES_V2_FEATURE,
-    // reads the newer Always allow kinds (generic, schedule, undo, config); before attest/1, which a test pins last
+    // reads the newer Always allow kinds (generic, schedule, config); before attest/1, which a test pins last
     ALWAYS_ALLOW_2_FEATURE,
     // reads `always_allow_tools` and takes `always` on a permission card; before attest/1, which a test pins last
     ALWAYS_ALLOW_TOOLS_FEATURE,

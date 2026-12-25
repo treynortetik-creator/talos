@@ -9,7 +9,6 @@ import { loadEnv } from '../src/config.ts'
 import { createLogger, nullLogger } from '../src/log.ts'
 import { controlThreadSession } from '../src/router/session-control.ts'
 import { OWNER_STOP_TEXT } from '../src/sdk-thread/owner-stop.ts'
-import { toolsFor } from '../src/tools/index.ts'
 import { AGENT_TOOLS } from '../src/tools/table.ts'
 import { WorkersReader } from '../src/worker/files.ts'
 import { MAIN_RESTARTS_PER_HOUR, MainRestartLedger } from '../src/worker/main-restarts.ts'
@@ -105,13 +104,6 @@ const systemRows = (hh: Harness, id: string) =>
   hh.bridge.ctx.store.page({ thread_id: id, limit: 50 }).messages.filter((m) => m.author === 'system')
 
 describe('thread_session: who may see and call it', () => {
-  test('main lists it; a thread session (a lead included) never does', () => {
-    expect(toolsFor({ scheduler: 'auto' }).map((t) => t.name)).toContain('thread_session')
-    expect(toolsFor({ scheduler: 'off' }).map((t) => t.name)).toContain('thread_session')
-    for (const scheduler of ['auto', 'off'])
-      expect(toolsFor({ scheduler, workerThread: 'trip' }).map((t) => t.name)).not.toContain('thread_session')
-  })
-
   test('a worker-mode bridge (a thread lead) calling it is refused, and writes no wake', async () => {
     const hh = await hub()
     writeWorkers(hh.home, Date.now(), { trip: { state: 'parked' }, garden: { state: 'parked' } })
@@ -299,16 +291,6 @@ describe('thread_session refusals (each writes no wake and posts nothing)', () =
     await refused(hh, { action: 'restart', thread_id: main, why: 'x' }, /main session/i, main)
     await refused(hh, { action: 'restart', why: 'x' }, 'thread_id is required')
     await refused(hh, { action: 'status', thread_id: 'nope' }, 'Unknown thread "nope"')
-  })
-
-  test('a stale supervisor heartbeat (the Mac app not running) and one without workers are refused', async () => {
-    const hh = await hub()
-    writeWorkers(hh.home, Date.now() - 60_000, { trip: { state: 'parked' } })
-    await refused(hh, { action: 'wake', thread_id: 'trip', why: 'x' }, 'isn’t running', 'trip')
-    writeWorkers(hh.home, Date.now(), { trip: { state: 'parked' } }, { supported: false })
-    await refused(hh, { action: 'restart', thread_id: 'trip', why: 'x' }, 'isn’t running', 'trip')
-    rmSync(join(hh.home, 'workers.json'))
-    await refused(hh, { action: 'restart', thread_id: 'trip', why: 'x' }, 'isn’t running', 'trip')
   })
 })
 

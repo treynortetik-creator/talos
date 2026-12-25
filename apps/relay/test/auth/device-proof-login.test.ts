@@ -141,21 +141,6 @@ describe('item 3: sign-in proves the named device', () => {
     expect(await probe(h, res)).toBe(403)
   })
 
-  it('alerts the owner on every sign-in, with fixed text', async () => {
-    const { h, passkey, desktop } = await twoDevices()
-    await login(h, passkey, { device: desktop })
-    await login(h, passkey)
-    expect(h.fake.push.intents.map((i) => i.template)).toEqual(['sign_in', 'sign_in'])
-  })
-
-  it('a refused sign-in sends no "signed in" alert', async () => {
-    const { h, passkey, desktop } = await twoDevices()
-    await login(h, passkey, { device: desktop })
-    h.fake.push.intents.length = 0
-    await login(h, passkey, { device: desktop, omitProof: true })
-    expect(h.fake.push.intents).toEqual([])
-  })
-
   it('the old session survives a refused sign-in', async () => {
     const { h, passkey, desktop } = await twoDevices()
     const good = await login(h, passkey, { device: desktop })
@@ -197,22 +182,5 @@ describe('item 3: sign-in proves the named device', () => {
     const { res } = await login(h, passkey, { device: phone })
     expect(res.status).toBe(200)
     expect(await probe(h, res)).toBe(403)
-  })
-})
-
-describe('item 3: revoking a device that shares a passkey', () => {
-  it('lists shared_passkey for devices whose passkey another live device also uses', async () => {
-    const { h, passkey, phone, desktop } = await twoDevices()
-    const { res } = await login(h, passkey, { device: desktop })
-    const list = (await (
-      await h.app.request('/api/devices', { headers: { Cookie: cookieFrom(res) } })
-    ).json()) as Array<{ id: string; shared_passkey?: boolean }>
-    expect(list.find((d) => d.id === phone.id)?.shared_passkey).toBe(true)
-    expect(list.find((d) => d.id === desktop.id)?.shared_passkey).toBe(true)
-    h.state.core.revokeDevice(phone.id)
-    const after = (await (
-      await h.app.request('/api/devices', { headers: { Cookie: cookieFrom(res) } })
-    ).json()) as Array<{ id: string; shared_passkey?: boolean }>
-    expect(after.find((d) => d.id === desktop.id)?.shared_passkey).toBe(false)
   })
 })

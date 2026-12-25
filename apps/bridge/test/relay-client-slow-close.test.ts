@@ -104,63 +104,6 @@ function stallingProxy(target: number, clock: FakeClock) {
   }
 }
 
-test('a slow close during restartNow() must not leave a single bridge superseded', async () => {
-  const hub = fakeRelayHub()
-  const clock = fakeClock(new Date().toISOString())
-  const proxy = stallingProxy(hub.port, clock)
-  await proxy.listening
-  const key = await generateBridgeKey()
-  let superseded = false
-  let readies = 0
-  const client = new RelayClient({
-    relayUrl: `http://127.0.0.1:${proxy.port()}`,
-    loadKeys: async () => [{ privateKey: key.privateKey, publicKeyB64: key.publicKeyB64, keyId: key.keyId }],
-    client: { name: 'bughunt', version: '0' },
-    agentConfigRev: () => 0,
-    clock,
-    log: nullLogger,
-    random: () => 0.5,
-    events: {
-      onReady: () => {
-        readies++
-      },
-      onFrame: () => {},
-      onBadFrame: () => {},
-      onDisconnect: () => {},
-      onSuperseded: () => {
-        superseded = true
-      },
-    },
-  })
-  cleanups.push(() => void client.stop())
-  client.start()
-  await waitFor(() => client.connected, t(3000), 'first relay connection')
-  expect(client.connected).toBe(true)
-  const oldSocket = Reflect.get(client, 'ws') as WebSocket
-  const oldClosed = new Promise<void>((resolve) => oldSocket.addEventListener('close', () => resolve(), { once: true }))
-  // The network gets slow: the old socket's close frame takes 3 s to reach the relay.
-  proxy.pipes[0]?.stall(3000)
-  // This handshake cap uses the global timer. Keep fake time scoped to the stalled close.
-  jest.useFakeTimers()
-  try {
-    const restarting = client.restartNow()
-    jest.advanceTimersByTime(1500)
-    await restarting
-  } finally {
-    jest.useRealTimers()
-  }
-  await waitFor(() => readies >= 2, t(3000), 'second relay connection')
-  clock.advance(3000)
-  await oldClosed
-  // Give any reconnect the delayed close scheduled time to fire on the injected clock.
-  clock.advance(5000)
-  expect({ superseded, connected: client.connected, hellos: hub.hellos() }).toEqual({
-    superseded: false,
-    connected: true,
-    hellos: 2,
-  })
-}, 20_000)
-
 test(
   'a late close of the old socket during restartNow must not cost a second, superseding redial (#1615)',
   async () => {

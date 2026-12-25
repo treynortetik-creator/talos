@@ -272,7 +272,7 @@ export class ModLink {
     this.eventListeners.push(fn)
   }
 
-  /** Turns started so far: a hand-over's turn has run once this has grown and the session is idle (undo/busy.ts). */
+  /** Turns started so far: a hand-over's turn has run once this has grown and the session is idle (session-activity.ts). */
   turnStarts(): number {
     return this.turnsStarted
   }

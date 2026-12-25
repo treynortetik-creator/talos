@@ -20,7 +20,7 @@ final class WebViewReplaceTests: XCTestCase {
         RunLoop.current.run(until: Date(timeIntervalSinceNow: seconds))
     }
 
-    func testTheNewWebViewKeepsTheNavigationGuards() throws {
+    func testTheNewWebViewKeepsTheGuardsAndTheOldOneIsDetachedAndSilenced() throws {
         let (delegate, window) = try makeWindow()
         let first = TalosBridgeViewController()
         window.rootViewController = first
@@ -28,8 +28,12 @@ final class WebViewReplaceTests: XCTestCase {
         first.loadViewIfNeeded()
         try XCTSkipUnless(first.webView?.navigationDelegate is NavigationGate,
                           "no relay is configured in this build (run `pnpm --filter @talos-app/mobile cap:sync` with TALOS_RELAY_URL set)")
+        let oldWebView = try XCTUnwrap(first.webView)
 
         delegate.replaceBridgeViewController()
+        XCTAssertNil(oldWebView.superview, "the old web view is out of the window")
+        XCTAssertNil(oldWebView.navigationDelegate, "and no longer drives anything")
+        XCTAssertNil(oldWebView.uiDelegate)
         let second = try XCTUnwrap(window.rootViewController as? TalosBridgeViewController)
         XCTAssertFalse(second === first)
         second.loadViewIfNeeded()
@@ -57,22 +61,6 @@ final class WebViewReplaceTests: XCTestCase {
         XCTAssertTrue(window.rootViewController is TalosBridgeViewController)
         XCTAssertFalse(window.rootViewController === first, "the swap happened after the sheet was closed")
         XCTAssertNil(first.presentedViewController, "nothing is left on the old controller")
-        window.isHidden = true
-    }
-
-    func testTheReplacedWebViewIsDetachedAndSilenced() throws {
-        let (delegate, window) = try makeWindow()
-        let first = TalosBridgeViewController()
-        window.rootViewController = first
-        window.makeKeyAndVisible()
-        first.loadViewIfNeeded()
-        let oldWebView = try XCTUnwrap(first.webView)
-        try XCTSkipUnless(oldWebView.navigationDelegate is NavigationGate, "no relay is configured in this build")
-
-        delegate.replaceBridgeViewController()
-        XCTAssertNil(oldWebView.superview, "the old web view is out of the window")
-        XCTAssertNil(oldWebView.navigationDelegate, "and no longer drives anything")
-        XCTAssertNil(oldWebView.uiDelegate)
         window.isHidden = true
     }
 

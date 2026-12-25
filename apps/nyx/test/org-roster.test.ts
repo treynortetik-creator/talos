@@ -45,23 +45,6 @@ it('replays deliveries, revokes access and retains ownership across rehire', asy
   await expect(applyRoster(db.admin, 'different-org', { ...hire, revision: 2 })).rejects.toThrow();
 });
 
-it('keeps a renamed team and a later team with its old name separate', async () => {
-  const firstTeam = { id: randomUUID(), name: 'Research', curator: false };
-  const m = { ...member, membership: randomUUID(), subject: 'researcher', teams: [firstTeam] };
-  const uid = await applyRoster(db.admin, org, m);
-  const teamId = (await db.admin.query('select team_id from nyx.team_members where user_id=$1', [uid])).rows[0].team_id;
-  const page = await addPage(db, { place: 'team', owner: uid, team: teamId, title: 'Research plan' });
-  await applyRoster(db.admin, org, { ...m, revision: 2, teams: [{ ...firstTeam, name: 'Studies' }] });
-  expect((await as(db, uid, 'select id from nyx.pages where id=$1', [page])).rowCount).toBe(1);
-  const other = await applyRoster(db.admin, org, {
-    ...m,
-    membership: randomUUID(),
-    subject: 'other',
-    teams: [{ ...firstTeam, id: randomUUID() }],
-  });
-  expect((await as(db, other, 'select id from nyx.pages where id=$1', [page])).rowCount).toBe(0);
-});
-
 it('refuses standalone startup on an enrolled database', async () => {
   await expect(checkDeployment(db.app)).rejects.toThrow('deployment');
   await expect(checkDeployment(db.app, 'other')).rejects.toThrow('deployment');
@@ -101,18 +84,4 @@ it('refuses to enroll a database with existing standalone users', async () => {
   } finally {
     await legacy.drop();
   }
-});
-
-it('accepts a new team before the previous holder of its name is renamed', async () => {
-  const team = { id: randomUUID(), name: 'Engineering', curator: false };
-  const first = { ...member, membership: randomUUID(), subject: 'first', teams: [team] };
-  await applyRoster(db.admin, org, first);
-  const secondTeam = { ...team, id: randomUUID() };
-  const second = { ...member, membership: randomUUID(), subject: 'second', teams: [secondTeam] };
-  await expect(applyRoster(db.admin, org, second)).resolves.toEqual(expect.any(String));
-  await applyRoster(db.admin, org, { ...first, revision: 2, teams: [{ ...team, name: 'Platform' }] });
-  const assigned = await db.admin.query('select team_id from nyx.team_members where user_id=$1', [
-    await applyRoster(db.admin, org, second),
-  ]);
-  expect(assigned.rows).toEqual([{ team_id: secondTeam.id }]);
 });

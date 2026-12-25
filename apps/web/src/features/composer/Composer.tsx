@@ -11,6 +11,7 @@ import { SlashPicker, useSlashPicker } from '../session/SlashPicker.tsx'
 import { useSessionController } from '../session/store.ts'
 import { PHONE_QUERY, useMediaQuery } from '../settings/useMedia.ts'
 import { useSaveKey } from '../thread-sessions/store.ts'
+import { useWarmThread } from '../thread-sessions/useWarmThread.ts'
 import { WaitingMessages } from '../threads/WaitingMessages.tsx'
 import { AsideDrafts } from './AsideDrafts.tsx'
 import { ChipList, useChipUpkeep } from './ComposerChips.tsx'
@@ -69,6 +70,7 @@ export function Composer({
   const [note, setNote] = useState<Note | null>(null)
   const session = useSessionController()
   const picker = useSlashPicker(starter ? '' : text, threadId) // a command needs a thread to run in
+  const warm = useWarmThread(threadId)
   const taRef = useRef<HTMLTextAreaElement>(null)
   const chipsRef = useRef<HTMLUListElement>(null)
   const leftNote = useRef(false) // the "not sent" note below is showing
@@ -166,7 +168,7 @@ export function Composer({
   useEffect(() => {
     if (notice === undefined) return
     const line = useComposerStore.getState().takeNotice(threadId)
-    if (line !== undefined) setError(line)
+    if (line !== undefined) setError(line || null) // an empty line clears the last one
   }, [notice, threadId])
   const startsEmpty = starter !== undefined
   useChipUpkeep({ chips, chipsRef, leftNote, setNote })
@@ -262,6 +264,7 @@ export function Composer({
           clearNote={() => setNote(null)}
           taRef={taRef}
           syncFromDom={syncFromDom}
+          onTyped={warm}
           onKeyDown={onKeyDown}
           onPaste={(e) => {
             // pasted words replace what the note was about: it goes, as it does for typing

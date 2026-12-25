@@ -3,7 +3,7 @@
 import { afterEach, expect, setDefaultTimeout, test } from 'bun:test'
 import { type CardT, ScheduleCardPayload } from '@talos-app/protocol'
 import { mkFrame, t } from '@talos-app/testkit'
-import { draft, SCHED_START_MS, type SchedHarness, startSched, waitFor } from '../harness.ts'
+import { draft, SCHED_START_MS, type SchedHarness, settleSchedules, startSched, waitFor } from '../harness.ts'
 
 setDefaultTimeout(t(60_000))
 let h = undefined as unknown as SchedHarness
@@ -11,15 +11,11 @@ afterEach(async () => {
   await h?.stop()
 })
 
-const jobsOnDisk = (x: SchedHarness) =>
-  x.box.api<{ schedules: Array<{ id: string; name: string }> }>(['snapshot']).schedules
-
 test(
   'an approval that waited at the relay while the bridge was down is applied, and its card is not also failed',
   async () => {
     h = await startSched({ jobs: [draft()] })
-    const etag = h.box.api<{ schedules: Array<{ id: string; etag: string }> }>(['snapshot']).schedules[0]
-      ?.etag as string
+    const etag = h.jobs()[0]?.etag as string
     const f = await h.app.patchSchedule(
       { op: 'update', id: 'daily-digest', base_etag: etag, set: { name: 'Morning Digest' } },
       'general',
@@ -32,11 +28,11 @@ test(
     const card = cc.card as CardT
     ScheduleCardPayload.parse(card.payload)
     expect(card.risk).toBe('low')
-    const { box, home } = h
+    const { chronos, home } = h
     await h.stop()
     h = undefined as unknown as SchedHarness
 
-    h = await startSched({ box, home, startBridge: false })
+    h = await startSched({ chronos, home, startBridge: false })
     const signed = await h.app.sign({
       ...mkFrame('card.resolve'),
       card_id: card.id,
@@ -47,18 +43,17 @@ test(
     h.relay.sendToBridge(signed, { durable: true })
     h.bridge.start()
     await waitFor(() => h.bridge.client?.connected === true, 10_000, 'connected')
-    for (let i = 0; i < 40; i++) {
+    const armed = () => {
       h.clock.advance(300)
-      await new Promise((r) => setTimeout(r, t(100)))
+      return h.bridge.ctx.schedules?.armed === true
     }
-    await waitFor(() => h.bridge.ctx.schedules?.armed === true, 20_000, 'armed')
-    await h.bridge.ctx.schedules?.idle()
-    await new Promise((r) => setTimeout(r, t(500)))
+    await waitFor(armed, 20_000, 'armed')
+    await waitFor(() => h.jobs()[0]?.name === 'Morning Digest', 10_000, 'the change')
+    await settleSchedules(h, 300)
     const updates = h.relay.frames
       .filter((r) => r.direction === 'from_bridge' && r.frame.type === 'card.update')
       .map((r) => r.frame as { card_id: string; state?: string })
       .filter((u) => u.card_id === card.id)
-    expect(jobsOnDisk(h).find((j) => j.id === 'daily-digest')?.name).toBe('Morning Digest')
     expect(updates.some((u) => u.state === 'failed')).toBe(false)
   },
   SCHED_START_MS * 2 + t(60_000),

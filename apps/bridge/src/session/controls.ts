@@ -26,17 +26,20 @@ import { RESET_REFUSAL, signedBeforeReset } from '../history-recover.ts'
 import { sdkMainState } from '../main-wake.ts'
 import { say } from '../owner-words.ts'
 import { noteTurnEnded } from '../router/update-resend.ts'
-import { OWNER_STOP_LINE } from '../sdk-thread/owner-stop.ts'
+import { NOT_GOING_ON_LINE, OWNER_STOP_LINE } from '../sdk-thread/owner-stop.ts'
 import { stepJobsOf } from '../step-jobs/service.ts'
+import { stopLimitWake } from '../wake-me/limit-reset.ts'
 import { LiveReplyFeed } from './live-reply-feed.ts'
 import { SdkMainAgents } from './sdk-main-agents.ts'
 import { dispatchMainControl, isTaskStopAnswer, mainControlResult } from './sdk-main-control.ts'
 import { MainInventoryFeed, typedCheckInventory } from './sdk-main-inventory.ts'
-import { sdkStop } from './sdk-stop.ts'
+import { SDK_STOP_WORDS, sdkStop } from './sdk-stop.ts'
 import { ThreadInventoryFeed } from './sdk-thread-inventory.ts'
 import { sdkLeadFor, threadGone, typeCommand } from './typed-command.ts'
 
 type Of<T extends Frame['type']> = Extract<Frame, { type: T }>
+
+const NOT_GOING_ON = { ok: true, text: NOT_GOING_ON_LINE }
 
 /**
  * The backstop for a mod that never answers. Compact waits on a summary model call and a clear sent mid-turn is queued
@@ -138,6 +141,8 @@ export class SessionControls {
     const sdkLead = sessionAction && sdkLeadFor(ctx, f.thread_id)
     // whatever comes of this Stop below (no turn, another turn, Main not there): the job is not carried on
     if (f.action === 'stop') this.holdJob(leadThreadFor(ctx.config.config, f.thread_id) ?? null, Date.parse(f.ts))
+    // Stop also means "don't go on after the limit": the waiting wake goes, and Stop then runs its normal way
+    const dropped = f.action === 'stop' && this.dropLimitWake(f, sdkLead)
     const mainControl =
       (sessionAction || f.action === 'agent_stop') && ctx.env?.mainSdk && !leadThreadFor(ctx.config.config, f.thread_id)
     if (mainControl) {
@@ -145,7 +150,8 @@ export class SessionControls {
         ? { ok: false, code: 'already_running', text: 'Main is handling another control.' }
         : (mainAgentStopRefusal(ctx, f) ?? dispatchMainControl(ctx, f, raw))
       if (refused) {
-        this.record(f.control_id, refused)
+        const state = dropped ? sdkMainState(ctx.paths.home, ctx.clock.now())?.state : undefined
+        this.record(f.control_id, state && !state.busy ? NOT_GOING_ON : refused)
         finish()
       } else {
         this.mainPending = f.control_id
@@ -188,7 +194,7 @@ export class SessionControls {
     // An SDK thread's Stop has no mod to run it: the runner interrupts the turn that is running, and says the one stop line itself (sdk-stop.ts)
     if (f.action === 'stop' && sdkLead) {
       const out = sdkStop(ctx, { ...f, thread_id: sdkLead })
-      this.record(f.control_id, out.result)
+      this.record(f.control_id, dropped && out.result.text === SDK_STOP_WORDS.idle ? NOT_GOING_ON : out.result)
       if (out.asked) this.stopped(sdkLead, 'sdk')
       finish()
       return
@@ -392,6 +398,14 @@ export class SessionControls {
   }
 
   // ---- results -----------------------------------------------------------------------------------------------------
+
+  /** Drops the wake a session waits on after a usage limit (wake-me/limit-reset.ts). True: one was waiting. */
+  private dropLimitWake(f: Of<'session.control'>, sdkLead: string | false | undefined): boolean {
+    const { ctx } = this
+    const main = ctx.env?.mainSdk && !leadThreadFor(ctx.config.config, f.thread_id)
+    if (!ctx.schedules || (!sdkLead && !main) || !checkControlFresh(f.ts, ctx.clock.now()).ok) return false
+    return stopLimitWake(ctx.schedules, sdkLead ? { kind: 'thread', thread: sdkLead } : { kind: 'main' })
+  }
 
   private stored(controlId: string): Of<'session.control.result'> | undefined {
     const raw = this.ctx.store.kvGet(`ctl:${controlId}`)

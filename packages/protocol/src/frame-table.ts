@@ -22,8 +22,8 @@
 //                 Mac's refusal of it is final only once the relay has it
 //
 // Where the hand-kept lists disagreed, this table keeps what the running relay and Mac do:
-//  - DURABLE_FRAME_TYPES left out session.control, thread.session.control, agent.recover, undo.request, plugin.add.request and
-//    the four results, but the hub stores and acks them (BRIDGE_STORED, CONSUMABLE): durable is true for them.
+//  - DURABLE_FRAME_TYPES left out session.control, thread.session.control, agent.recover, plugin.add.request and
+//    the three results, but the hub stores and acks them (BRIDGE_STORED, CONSUMABLE): durable is true for them.
 //  - SESSION_CONSUMABLE / SESSION_DURABLE listed session.spawn, which the relay and the Mac both ignore (they fail closed):
 //    its row keeps the protocol's rules and says `live: false`; every set the relay and the Mac read leaves it out.
 //  - SIGNED_FRAME_TYPES (read off the schemas) had five that OWNER_FRAME_TYPES lacks: hello, attest.response, native.act
@@ -45,7 +45,6 @@ export type FrameFamily =
   | 'session'
   | 'thread_session'
   | 'agent_recover'
-  | 'undo'
   | 'plugin_add'
   | 'quiet_lines'
   | 'thread_commands'
@@ -136,6 +135,9 @@ export const FRAME_TABLE = {
   'thread.read': row({ dirs: [A2R, R2A] }),
   'thread.unread': row({ dirs: [A2R, R2A], showsPerson: true }),
   'thread.done': row({ dirs: [A2R], showsPerson: true }),
+  // the owner began to type into a sleeping thread (frames-thread-warm.ts): passed to a connected Mac, never stored or answered
+  'thread.warm': row({ dirs: [A2R, R2B], signed: 'owner', ephemeral: 'read', showsPerson: true }),
+  'thread.sleep': row({ dirs: [A2R, R2A], showsPerson: true }),
   'config.sync': row({ dirs: [R2A, B2R], durable: true, toApps: true }),
   'config.patch': row({ dirs: [A2R, R2B], signed: 'owner', durable: true, showsPerson: true }),
   'catchup.batch': row({ dirs: [R2A] }),
@@ -193,8 +195,6 @@ export const FRAME_TABLE = {
     family: 'agent_recover',
   }),
   'agent.recover.result': row({ dirs: [R2A, B2R], durable: true, family: 'agent_recover', toApps: true, code: true }),
-  'undo.request': row({ dirs: [A2R, R2B], signed: 'owner', durable: true, consume: 'result', family: 'undo' }),
-  'undo.request.result': row({ dirs: [R2A, B2R], durable: true, family: 'undo', toApps: true }),
   'plugin.add.request': row({
     dirs: [A2R, R2B],
     signed: 'owner',
@@ -337,8 +337,8 @@ export const CONSUMABLE_FRAME_TYPES: readonly FrameType[] = where((r) => r.consu
 export const CODE_FRAME_TYPES: ReadonlySet<string> = new Set(where((r) => r.code))
 /**
  * Frame types an older peer may still send or a relay may still hold (a catch-up, a queue for an offline Mac) after voice
- * input was archived (2026-11-19, docs/archived/voice.md). This build no longer reads them, and they are no sign of a newer
- * peer: they have no schema and so no row, and are refused or skipped without an "update Talos" notice.
+ * input was archived (2026-11-19, docs/archived/voice.md) or Undo was removed. This build no longer reads them, and they are
+ * no sign of a newer peer: they have no schema and so no row, and are refused or skipped without an "update Talos" notice.
  */
 export const ARCHIVED_FRAME_TYPES: ReadonlySet<string> = new Set([
   'voice_note',
@@ -346,6 +346,8 @@ export const ARCHIVED_FRAME_TYPES: ReadonlySet<string> = new Set([
   'voice.ask',
   'voice.progress',
   'voice.ended',
+  'undo.request',
+  'undo.request.result',
 ])
 
 // ---- the per-feature groups ----------------------------------------------------------------------------------------

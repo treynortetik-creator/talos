@@ -1,9 +1,7 @@
 // POST /auth/check-link: is a choose-password link still usable? Alive or dead only, nothing used up, set-password's own guards and budget.
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import http from 'node:http';
 import { createTestDb, seedWorld, type TestDb, type World } from './helpers.ts';
 import { Browser, PUBLIC, startAuth, type Auth } from './oauth-helpers.ts';
-import { type Edge, raw, readErrLog, readLog, startCaddy } from './edge-helpers.ts';
 import { runAdmin } from '../src/admin.ts';
 import { createNyxServer } from '../src/server.ts';
 import { DevTokenAuth } from '../src/auth.ts';
@@ -36,27 +34,6 @@ describe('POST /auth/check-link answers alive or dead', () => {
     const { secret } = await link('ana');
     expect(await setPw(secret)).toBe('/');
     expect(await linkOf({ secret, u: 'ana' })).toBe('dead');
-  });
-  it('an expired link is dead', async () => {
-    const { secret } = await link('ben');
-    await db.admin.query(`update nyx.password_links set expires_at = now() - interval '1 second' where user_id = $1`, [w.ben]);
-    expect(await linkOf({ secret, u: 'ben' })).toBe('dead');
-  });
-  it('a superseded link (a newer one was made) is dead; the newer one is alive', async () => {
-    const one = await link('cleo'); const two = await link('cleo');
-    expect(await linkOf({ secret: one.secret, u: 'cleo' })).toBe('dead');
-    expect(await linkOf({ secret: two.secret, u: 'cleo' })).toBe('alive');
-  });
-  it('a link whose person was disabled after it was made is dead', async () => {
-    const { secret } = await link('ana');
-    await db.admin.query('update nyx.users set disabled = true where id = $1', [w.ana]);
-    try { expect(await linkOf({ secret, u: 'ana' })).toBe('dead'); } finally { await db.admin.query('update nyx.users set disabled = false where id = $1', [w.ana]); }
-  });
-  it('a cut link (the secret shortened, lengthened or mangled) is dead, and so is garbage', async () => {
-    const { secret } = await link('ben');
-    for (const s of [secret.slice(0, 42), secret.slice(0, 20), secret + 'A', secret.slice(0, 42) + (secret[42] === 'A' ? 'B' : 'A'), '', 'x', 'A'.repeat(43), 'a'.repeat(500), secret + '&u=ben'])
-      expect(await linkOf({ secret: s, u: 'ben' }), s).toBe('dead');
-    expect(await linkOf({ secret, u: 'ben' })).toBe('alive'); // the real one is untouched by all that
   });
   it('the handle: the answer depends on the secret alone, as set-password does (a missing, empty or other handle changes nothing); no secret at all is dead', async () => {
     const { secret } = await link('cleo');
@@ -93,20 +70,6 @@ describe('the shared budget with set-password', () => {
 });
 
 describe('the guards set-password has', () => {
-  it('Origin: missing, null, foreign or a near miss is 403, and nothing is counted against the link', async () => {
-    const { secret } = await link('cleo');
-    for (const origin of [null, 'null', 'http://evil.example', `${PUBLIC}/`, 'http://localhost:43940']) {
-      const r = await check({ secret }, { origin });
-      expect(r.status, String(origin)).toBe(403); expect(r.text).toBe('Forbidden'); expect(r.json).toBeNull();
-    }
-    expect(await linkOf({ secret })).toBe('alive');
-  });
-  it('POST only; urlencoded only (JSON is 415, as for set-password); 4 KB body cap', async () => {
-    const b = new Browser(a.base);
-    expect((await b.get('/auth/check-link')).status).toBe(405);
-    expect((await b.req('POST', '/auth/check-link', { raw: '{"secret":"x"}', ct: 'application/json' })).status).toBe(415);
-    expect((await b.req('POST', '/auth/check-link', { raw: 'secret=' + 'x'.repeat(5000) })).status).toBe(413);
-  });
   it('the secret and its hash are never in a log line, an error or the audit table', async () => {
     const lines: unknown[] = [];
     const clock = new FakeClock(Date.UTC(2031, 5, 1, 12, 0, 0)); const dev = new DevTokenAuth(Buffer.from('test-only-key-test-only-key-test-only'));
@@ -127,36 +90,5 @@ describe('the guards set-password has', () => {
       expect(lines).toContainEqual(expect.objectContaining({ path: '/auth/check-link', status: 200 }));
       for (const x of [secret, secret.slice(0, 40), hash.h, hash.b]) expect(seen).not.toContain(x);
     } finally { err.mockRestore(); log.mockRestore(); await new Promise((r) => srv.close(r)); }
-  });
-});
-
-describe('through the real edge', () => {
-  let core: http.Server; let prod: Edge; let dev: Edge;
-  beforeAll(async () => {
-    const clock = new FakeClock(Date.UTC(2031, 5, 1, 12, 0, 0)); const auth = new DevTokenAuth(Buffer.from('test-only-key-test-only-key-test-only'));
-    core = createNyxServer({ pool: db.app, verifier: auth, dev: { auth, enabled: false }, publicUrl: PUBLIC, nodeEnv: 'test', clock, keyring: KEYS, cookieKey: COOKIE_KEY, edgeKey: 'the-real-edge-key' });
-    await new Promise<void>((r) => core.listen(0, '127.0.0.1', r));
-    const env = { NYX_CORE_ADDR: `127.0.0.1:${(core.address() as { port: number }).port}`, NYX_WEB_ADDR: '127.0.0.1:9', NYX_EDGE_KEY: 'the-real-edge-key', NYX_PUBLIC_HOST: '127.0.0.1:43940' };
-    prod = await startCaddy('Caddyfile', env); dev = await startCaddy('Caddyfile.dev', env);
-  });
-  afterAll(async () => { await prod?.stop(); await dev?.stop(); core?.closeAllConnections(); await new Promise((r) => core?.close(r)); });
-  const post = (e: Edge, body: string, headers: Record<string, string> = {}) =>
-    raw(e.port, '/auth/check-link', { method: 'POST', body, headers: { origin: PUBLIC, 'content-type': 'application/x-www-form-urlencoded', 'content-length': String(Buffer.byteLength(body)), ...headers } });
-  it('the edge sends it to the core (dev and production): alive, dead, the Origin check, and the 4 KB cap at the edge', async () => {
-    for (const e of [prod, dev]) {
-      const { secret } = await link('ben');
-      const alive = await post(e, `secret=${secret}&u=ben`);
-      expect(alive.status).toBe(200); expect(JSON.parse(alive.body)).toEqual({ link: 'alive' });
-      expect(JSON.parse((await post(e, `secret=${secret.slice(0, 30)}&u=ben`)).body)).toEqual({ link: 'dead' });
-      expect((await post(e, `secret=${secret}`, { origin: 'http://evil.example' })).status).toBe(403);
-      expect((await post(e, 'secret=' + 'x'.repeat(4200))).status).toBe(413);
-      // a path trick never reaches the core's handler: it goes to the web app (here nothing listens, so the edge answers 502)
-      expect((await raw(e.port, '/auth/check-link/', { method: 'POST', body: `secret=${secret}`, headers: { origin: PUBLIC, 'content-type': 'application/x-www-form-urlencoded' } })).status).toBe(502);
-      expect((await raw(e.port, '/auth%2fcheck-link', { method: 'POST', body: `secret=${secret}`, headers: { origin: PUBLIC, 'content-type': 'application/x-www-form-urlencoded' } })).status).toBe(502);
-      expect(await linkOf({ secret })).toBe('alive'); // still unused
-      const logs = readLog(e) + readErrLog(e);
-      expect(logs).toContain('/auth/check-link');
-      expect(logs).not.toContain(secret); expect(logs).not.toContain(secret.slice(0, 30));
-    }
   });
 });

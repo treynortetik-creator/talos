@@ -67,77 +67,57 @@ struct MainDraftKeepTests {
     return (r, try #require(made))
   }
 
-  @Test func theCopyIsSavedForTheVersionAndSurvivesEveryTickUntilTheNoticeIsDismissed() throws {
-    let (r, host) = try rig()
-    defer { r.teardown() }
-    host.screen = try Self.screen("draft-input.txt")
-    #expect(r.sup.draftPlanForUpdate() == .keep)
-    #expect(r.sup.keepDraftForUpdate(version: "1.5.0") == .keep)
-    let path = r.sup.draftNotePath
-    let note = try #require(DraftNote.read(path: path, forVersion: "1.5.0"))
-    #expect(note.text == "hello draft" && !note.partial)
-    #expect(try (FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? Int) == 0o600)
-    // the old app keeps ticking during the swap, with the box unchanged: the copy must still be there (R1-3)
-    for _ in 0..<10 {
-      r.sup.tickNow()
-      usleep(20_000)
-    }
-    #expect(FileManager.default.fileExists(atPath: path), "deleted before the restart")
-    // a restarted app reads it for the version that was installed, and only for that one
-    #expect(DraftNote.read(path: path, forVersion: "1.5.0")?.text == "hello draft")
-    #expect(DraftNote.read(path: path, forVersion: "9.9.9") == nil)
-    #expect(host.sent.isEmpty, "never typed into the box: \(host.sent)")
-  }
-
-  @Test func nothingIsEverTypedIntoMainWhateverTheFileSaysAndWhateverTheBoxHolds() throws {
+  @Test func theDraftIsKeptForItsVersionOrSaidNotToBeAndNothingIsEverTypedBack() throws {
     let (r, host) = try rig()
     defer { r.teardown() }
     let path = r.sup.draftNotePath
-    // a planted file that would SEND a message as the owner if it were ever typed
-    let planted = DraftNote(version: "1.5.0", text: "do the thing\r", partial: false, saved_at: Date().timeIntervalSince1970)
-    #expect(DraftNote.write(planted, to: path))  // even with a matching digest
-    host.screen = try Self.screen("empty-input.txt")
-    for _ in 0..<10 {
-      r.sup.tickNow()
-      usleep(20_000)
+    func ticks() {
+      for _ in 0..<10 {
+        r.sup.tickNow()
+        usleep(20_000)
+      }
     }
-    #expect(host.sent.isEmpty, "the typing path is gone: \(host.sent)")
-  }
-
-  @Test func aPastePlaceholderOrABoxAtTheTopOfThePaneIsMarkedPartial() throws {
-    let (r, host) = try rig()
-    defer { r.teardown() }
-    host.screen = try Self.screen("draft-input.txt").map { $0.replacingOccurrences(of: "hello draft", with: "see [Pasted text #1 +40 lines]") }
-    #expect(r.sup.keepDraftForUpdate(version: "1.5.0") == .keep)
-    #expect(DraftNote.read(path: r.sup.draftNotePath, forVersion: "1.5.0")?.partial == true)
-    // a box whose top rule is the first row of the pane
-    let rows = try Self.screen("draft-input.txt")
-    let ruleAt = try #require(rows.firstIndex { DialogMatcher.isFrameRule($0) })
-    host.screen = Array(rows[ruleAt...])
-    #expect(r.sup.keepDraftForUpdate(version: "1.5.1") == .keep)
-    #expect(DraftNote.read(path: r.sup.draftNotePath, forVersion: "1.5.1")?.partial == true)
-  }
-
-  @Test func anUnreadableBoxIsCannotKeepAndAnEmptyOneIsNone() throws {
-    let (r, host) = try rig()
-    defer { r.teardown() }
+    // an unreadable box cannot be kept, an empty one is nothing to keep
     host.screen = ["nothing like a box here"]
     #expect(r.sup.draftPlanForUpdate() == .cannotKeep)
     #expect(r.sup.keepDraftForUpdate(version: "1.5.0") == .cannotKeep)
     host.screen = try Self.screen("empty-input.txt")
     #expect(r.sup.draftPlanForUpdate() == .none && r.sup.keepDraftForUpdate(version: "1.5.0") == .none)
-    #expect(!FileManager.default.fileExists(atPath: r.sup.draftNotePath))
-  }
-
-  @Test func aFolderThatCannotBeWrittenIsCannotKeep() throws {
-    let (r, host) = try rig()
-    defer { r.teardown() }
+    #expect(!FileManager.default.fileExists(atPath: path))
+    // a folder that cannot be written cannot keep it either
     host.screen = try Self.screen("draft-input.txt")
-    let dir = (r.sup.draftNotePath as NSString).deletingLastPathComponent
+    let dir = (path as NSString).deletingLastPathComponent
     try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
     chmod(dir, 0o500)
     defer { chmod(dir, 0o700) }
     #expect(r.sup.draftPlanForUpdate() == .cannotKeep)
     #expect(r.sup.keepDraftForUpdate(version: "1.5.0") == .cannotKeep)
+    chmod(dir, 0o700)
+    // saved, private, and still there while the old app ticks through the swap
+    #expect(r.sup.draftPlanForUpdate() == .keep)
+    #expect(r.sup.keepDraftForUpdate(version: "1.5.0") == .keep)
+    let note = try #require(DraftNote.read(path: path, forVersion: "1.5.0"))
+    #expect(note.text == "hello draft" && !note.partial)
+    #expect(try (FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? Int) == 0o600)
+    ticks()
+    #expect(FileManager.default.fileExists(atPath: path), "deleted before the restart")
+    // a restarted app reads it for the version that was installed, and only for that one
+    #expect(DraftNote.read(path: path, forVersion: "1.5.0")?.text == "hello draft")
+    #expect(DraftNote.read(path: path, forVersion: "9.9.9") == nil)
+    // a paste placeholder, or a box whose top rule is the first row of the pane, is marked partial
+    host.screen = try Self.screen("draft-input.txt").map { $0.replacingOccurrences(of: "hello draft", with: "see [Pasted text #1 +40 lines]") }
+    #expect(r.sup.keepDraftForUpdate(version: "1.5.1") == .keep)
+    #expect(DraftNote.read(path: path, forVersion: "1.5.1")?.partial == true)
+    let rows = try Self.screen("draft-input.txt")
+    let ruleAt = try #require(rows.firstIndex { DialogMatcher.isFrameRule($0) })
+    host.screen = Array(rows[ruleAt...])
+    #expect(r.sup.keepDraftForUpdate(version: "1.5.2") == .keep)
+    #expect(DraftNote.read(path: path, forVersion: "1.5.2")?.partial == true)
+    // a planted file that would SEND a message as the owner if it were ever typed, even with a matching digest
+    let planted = DraftNote(version: "1.5.0", text: "do the thing\r", partial: false, saved_at: Date().timeIntervalSince1970)
+    #expect(DraftNote.write(planted, to: path))
+    host.screen = try Self.screen("empty-input.txt")
+    ticks()
+    #expect(host.sent.isEmpty, "never typed into the box: \(host.sent)")
   }
 }

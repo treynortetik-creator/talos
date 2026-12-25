@@ -4,6 +4,7 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -67,6 +68,9 @@ function fixtureRepo() {
     'scripts/smokey/a.md',
     'docs/SPEC.md.bak',
     'docs/SPEC-NOTES.md',
+    'apps/nyx/src/core/server.ts',
+    'apps/nyx/test/fixtures/sample.md',
+    'apps/nyx/DEPLOY.md',
   ]
   const drop = excludes.map((e) => (e.endsWith('/') ? `${e}journal.md` : e))
   for (const f of [...keep, ...drop, ...excludes.filter((e) => e.endsWith('/')).map((e) => `${e}deep/er/x.md`)]) {
@@ -92,23 +96,6 @@ describe('export-public.sh', () => {
       'docs/CI-MACHINES.md',
     ])
       expect(excludes, must).toContain(must)
-  })
-
-  it('ships apps/nyx: nested source, a fixture and the deploy guide (Nyx is not on the exclude list)', () => {
-    expect(excludes).not.toContain('apps/nyx/')
-    const repo = tmp('export-nyx-')
-    git(repo, 'init', '-q', '-b', 'main')
-    const files = ['apps/nyx/src/core/server.ts', 'apps/nyx/test/fixtures/sample.md', 'apps/nyx/DEPLOY.md']
-    for (const f of files) {
-      mkdirSync(dirname(join(repo, f)), { recursive: true })
-      writeFileSync(join(repo, f), `content of ${f}\n`)
-    }
-    git(repo, 'add', '-A')
-    git(repo, 'commit', '-q', '-m', 'nyx')
-    const target = join(tmp('export-out-'), 'public')
-    const r = run([target], repo)
-    expect(r.code, r.out).toBe(0)
-    expect(walk(target)).toEqual([...files].sort())
   })
 
   it('writes exactly the tracked files minus the exclude list, with contents and the executable bit intact', () => {
@@ -222,12 +209,23 @@ describe('export-public.sh', () => {
     expect(run([join(tmp('export-out-'), 'p')], tmp('not-a-repo-')).code).toBe(2)
   })
 
-  it('on the real repository: none of the excluded paths is exported and the README is', () => {
+  // The whole tree is exported by scripts/publish-public.sh before anything goes out; here the part of it that can be wrong: every
+  // document we have, some of which must name no path that stays private, beside every private path.
+  it("this repository's own documents pass, and none of its private paths is exported", () => {
+    const tracked = git(ROOT, 'ls-files', '-z').split('\0').filter(Boolean)
+    const isPrivate = (f: string) => excludes.some((e) => (e.endsWith('/') ? f.startsWith(e) : f === e))
+    const repo = tmp('export-docs-')
+    git(repo, 'init', '-q', '-b', 'main')
+    for (const f of tracked.filter((f) => f.endsWith('.md') || f === 'package.json' || isPrivate(f))) {
+      mkdirSync(dirname(join(repo, f)), { recursive: true })
+      copyFileSync(join(ROOT, f), join(repo, f))
+    }
+    git(repo, 'add', '-A', '-f')
+    git(repo, 'commit', '-q', '-m', 'our documents')
     const target = join(tmp('export-real-'), 'public')
-    const r = run(['--allow-dirty', target])
+    const r = run([target], repo)
     expect(r.code, r.out).toBe(0)
     for (const e of excludes) expect(existsSync(join(target, e)), `${e} must not be exported`).toBe(false)
     expect(existsSync(join(target, 'README.md'))).toBe(true)
-    expect(existsSync(join(target, 'package.json'))).toBe(true)
   })
 })

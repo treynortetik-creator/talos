@@ -124,8 +124,8 @@ public enum SessionSwitcher {
         (badge, detail) = (
           .notStarted,
           m.onSdk
-            ? "Main runs inside the Talos app on this Mac and isn't running right now. Menu bar item → Start my agent."
-            : "Main hasn't started yet. Menu bar item → Start my agent."
+            ? "Main runs inside the Talos app on this Mac and isn't running right now. Menu bar item → Start Talos."
+            : "Main hasn't started yet. Menu bar item → Start Talos."
         )
       case .notSetUp: (badge, detail) = (.notStarted, "Talos isn't set up yet. Menu → Set up Talos…")
       }

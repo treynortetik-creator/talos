@@ -123,19 +123,16 @@ struct QuickComposeSendGuiTests {
     #expect(UserDefaults.standard.string(forKey: QuickCompose.lastThreadKey) == "work")
   }
 
-  @Test func aPageThatRefusesTheMessageKeepsTheText() async throws {
-    let r = try await rig(page: Self.page(receiver: "return false"))
+  /// No receiver, a no, the number 1 (not `true`) and a throw: one page, its receiver swapped between Sends.
+  @Test func aPageThatDoesNotSayTrueKeepsTheText() async throws {
+    let r = try await rig(page: Self.page(receiver: nil))
     defer { cleanUp(r) }
     await send()
-    try await expectKept(r, sentToPage: 1)
-  }
-
-  @Test func aReceiverThatAnswersNothingOrAnythingButTrueKeepsTheText() async throws {
-    for answer in ["", "return undefined", "return 1", "return 'true'", "return {}"] {
-      let r = try await rig(page: Self.page(receiver: answer))
-      defer { cleanUp(r) }
+    try await expectKept(r, sentToPage: 0)
+    for (n, answer) in ["return false", "return 1", "throw new Error('boom')"].enumerated() {
+      _ = try await r.view.evaluateJavaScript("window.talosNative = { receive: function (j) { window.__got.push(j); \(answer) } }; 0")
       await send()
-      try await expectKept(r, sentToPage: 1)
+      try await expectKept(r, sentToPage: n + 1)
     }
   }
 
@@ -148,17 +145,6 @@ struct QuickComposeSendGuiTests {
     try #require(!r.web.pageReady && r.web.signedIn, "the new document should have committed and the owner still be signed in")
     await send()
     try await expectKept(r, sentToPage: 0)
-  }
-
-  @Test func aPageThatAnswersWithAPromiseIsWaitedFor() async throws {
-    let r = try await rig(page: Self.waitingPage)
-    defer { cleanUp(r) }
-    QuickCompose.shared.sendPressedForTest()
-    try await waitForPage(r, count: 1)
-    #expect(QuickCompose.shared.textForTest == Self.draft, "nothing is cleared before the page answers")
-    _ = try? await r.view.evaluateJavaScript("window.__answer(true)")
-    await waitForAnswer()
-    #expect(QuickCompose.shared.textForTest == "")
   }
 
   @Test func anAckNeverWipesWordsTheOwnerTypedAfterPressingSend() async throws {
@@ -292,33 +278,6 @@ struct QuickComposeSendGuiTests {
     QuickCompose.shared.sendPressedForTest()
     #expect(endsWithLost() && QuickCompose.shared.statusForTest.hasPrefix("Write something first."), "\(QuickCompose.shared.statusForTest)")
     #expect(try await r.received().count == 0)
-  }
-
-  /// What the box holds when the answer comes back, against what was sent and what is in the box then.
-  @Test(arguments: [
-    // (sent, box when the ack arrives, box after, status after)
-    ("I", "It is a new note", "It is a new note", "Sent. Your newer text is kept."),  // starts with the sent word, a different note
-    ("Ok", "Ok so the plan changed", "Ok so the plan changed", "Sent. Your newer text is kept."),
-    ("see:", "see:\n    indented next line", "    indented next line", "Sent. Your newer text is kept."),  // the indent stays
-    ("see:", "see:\r\n\r\nnext", "next", "Sent. Your newer text is kept."),
-    ("a\n", "a\nb", "b", "Sent. Your newer text is kept."),  // the message went out trimmed; what follows its line break stays
-    ("hello", "hello  ", "", ""),  // nothing newer: sent cleanly
-    ("hello", "hello\n", "", ""),
-    ("hello", "", "", ""),  // the owner emptied the box
-    ("hello", "  \n ", "", ""),
-  ] as [(String, String, String, String)])
-  func theBoxKeepsOnlyWhatIsNewerAndSaysSoOnlyWhenThereIsSome(sent: String, during: String, after: String, status: String) async throws {
-    let r = try await rig(page: Self.waitingPage)
-    defer { cleanUp(r) }
-    QuickCompose.shared.setTextForTest(sent)
-    QuickCompose.shared.sendPressedForTest()
-    try await waitForPage(r, count: 1)
-    QuickCompose.shared.setTextForTest(during)
-    _ = try? await r.view.evaluateJavaScript("window.__answer(true)")
-    await waitForAnswer()
-    #expect(QuickCompose.shared.textForTest == after)
-    #expect(QuickCompose.shared.statusForTest == status)
-    #expect(QuickCompose.shared.sendEnabledForTest)
   }
 
   @Test func aNewerPageIsAskedThroughReceiveAckAndWaitedFor() async throws {

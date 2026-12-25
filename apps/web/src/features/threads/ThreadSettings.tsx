@@ -1,6 +1,7 @@
 // Entry points to thread settings: the "..." menu in a thread's header (it opens the thread's Overview page, overview/), and
 // "New thread".
 import type { ThreadT } from '@talos-app/protocol'
+import { Moon } from 'lucide-react'
 import { type RefObject, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { cycleChatWidth } from '../../lib/chatWidth.ts'
@@ -30,6 +31,7 @@ import { useThreadLimit } from './manage/threadLimit.ts'
 import { focusMenuItem, menuNavigation } from './menu-navigation.ts'
 import { NEW_THREAD_PATH } from './newThread.ts'
 import { overviewPath, useLegacySettingsLink } from './overview/paths.ts'
+import { SleepItem } from './sleep.tsx'
 import { START_SIDE_CHAT, useCanStartSideChat } from './subThreads.ts'
 
 /**
@@ -101,7 +103,7 @@ export function ThreadSettings({
         </PopoverTrigger>
         <PopoverContent
           align="end"
-          className="w-56 p-1"
+          className="w-72 p-1"
           onOpenAutoFocus={(e) => {
             e.preventDefault()
             focusMenuItem(list.current, 'first')
@@ -135,6 +137,13 @@ export function ThreadSettings({
                 {START_SIDE_CHAT}
               </button>
             )}
+            <SleepItem
+              thread={thread}
+              role="menuitem"
+              icon={<Moon size={18} strokeWidth={1.75} aria-hidden="true" />}
+              className={cn(item, 'disabled:opacity-50')}
+              onDone={(ok) => ok && setMenu(false)}
+            />
             {/* the header had no room to show the panes by name: they are here */}
             {paneRows &&
               panes.map((p) => (

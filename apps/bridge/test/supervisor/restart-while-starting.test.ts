@@ -27,7 +27,6 @@ const saved = {
   shell: process.env.SHELL,
   sdk: process.env.CLAUDE_AGENT_SDK_VERSION,
 }
-const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 const put = (key: string, v: string | undefined) => {
   if (v === undefined) delete process.env[key]
   else process.env[key] = v
@@ -41,11 +40,15 @@ const alive = (pid: number) => {
   }
 }
 let end: () => Promise<void> = async () => {}
+const realSet = globalThis.setInterval
 beforeEach(() => {
+  // the supervisor's 1 s looks, twenty times faster
+  globalThis.setInterval = ((fn: () => void, ms = 0) => realSet(fn, ms / 20)) as typeof setInterval
   superviseHost.platform = 'linux'
 })
 afterEach(async () => {
   await end()
+  globalThis.setInterval = realSet
   superviseHost.platform = saved.platform
   put('PATH', saved.path)
   put('SHELL', saved.shell)
@@ -121,7 +124,7 @@ async function hanging() {
 const ID = (n: number) => `01JFKZ00000000000000000Z${String(n).padStart(2, '0')}`
 
 it(
-  'a restart ends the hanging start and begins one new one; a second tap, or the same one again, does not restart twice',
+  'a restart asked for meanwhile ends the hanging start and begins one new one; the owner’s Stop then ends that one too',
   async () => {
     const s = await hanging()
     const first = s.pids()[0] as number
@@ -129,52 +132,10 @@ it(
     await s.taken()
     await waitFor(() => s.pids().length === 2, 15_000, 'Main starts again')
     expect(alive(first)).toBe(false)
-    writeAgentRequest(s.home, ID(1), Date.now())
-    await s.taken()
-    writeAgentRequest(s.home, ID(2), Date.now())
-    await s.taken()
-    await waitFor(() => s.said().length === 3, 5_000, 'both are answered')
-    expect(s.said()).toEqual([
-      'agent_request',
-      'agent_request_ignored: stale, repeated, or from before this start',
-      'agent_request_refused: too_soon',
-    ])
-    await sleep(t(2_500)) // two more turns of the loop
-    expect(s.pids()).toHaveLength(2)
-    expect(s.running()).toHaveLength(1)
-  },
-  t(100_000),
-)
-
-it(
-  'the owner’s Stop right after the tap wins, and a later request does not undo it',
-  async () => {
-    const s = await hanging()
-    writeAgentRequest(s.home, ID(3), Date.now())
-    await s.taken()
     expect(await replaceControl(s.home, 'stop', Date.now())).toBe('queued')
     await waitFor(() => existsSync(join(s.home, SUPERVISOR_FILES.stopped)), 10_000, 'the Stop is taken')
     await waitFor(() => s.running().length === 0, 15_000, 'no Claude runs')
-    writeAgentRequest(s.home, ID(4), Date.now())
-    await s.taken()
-    await waitFor(() => s.said().includes('agent_request_refused: owner_stopped'), 5_000, 'it is refused')
-    await sleep(t(2_500))
-    expect(s.running()).toEqual([])
+    expect(s.pids()).toHaveLength(2)
   },
-  t(100_000),
-)
-
-it(
-  'a request from before this supervisor started does not end the start',
-  async () => {
-    const s = await hanging()
-    writeAgentRequest(s.home, ID(6), Date.now() - 120_000)
-    await s.taken()
-    await waitFor(() => s.said().length === 1, 5_000, 'it is dropped')
-    expect(s.said()[0]).toStartWith('agent_request_ignored')
-    await sleep(t(2_500))
-    expect(s.pids()).toHaveLength(1)
-    expect(s.running()).toHaveLength(1)
-  },
-  t(100_000),
+  t(130_000),
 )

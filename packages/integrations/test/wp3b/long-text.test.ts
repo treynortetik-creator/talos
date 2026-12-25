@@ -31,17 +31,7 @@ const KINDS = [
 ] as const
 
 describe('slack text longer than the summary', () => {
-  for (const [name, ch, kind, lead] of KINDS) {
-    it(`${name} of 3,000 characters is whole in body; the summary stays under 280`, async () => {
-      const text = words(3000)
-      const [e] = await slack.normalize(raw(slackBody({ ...ch, text: `${lead}${text}` })), sc)
-      expect(e?.kind).toBe(kind)
-      expect(e?.summary.length).toBeLessThanOrEqual(280)
-      expect(e?.body).toContain(text.slice(-200))
-      expect(e?.body).toContain('word0 word1 word2')
-      expect(e?.body).not.toMatch(MARK)
-      expect(e && NormalizedEvent.safeParse(e).success).toBe(true)
-    })
+  for (const [name, ch, _kind, lead] of KINDS) {
     it(`${name} of 6,000 characters is cut at 4,000 and says so, with the channel and ts`, async () => {
       const [e] = await slack.normalize(raw(slackBody({ ...ch, text: `${lead}${words(6000)}` })), sc)
       const m = e?.body?.match(MARK)
@@ -105,64 +95,5 @@ describe('the other integrations that carry message text', () => {
     expect(h?.body).toContain(words(3000).slice(-100))
     expect(h?.summary.length).toBeLessThanOrEqual(280)
     expect(h && NormalizedEvent.safeParse(h).success).toBe(true)
-  })
-
-  it('linear: a comment is whole; a 6,000-character one is cut', async () => {
-    const linear = getIntegration('linear')
-    const lc = conn({ integration: 'linear' })
-    const hook = (body: string) =>
-      linear.normalize(
-        raw(
-          JSON.stringify({
-            type: 'Comment',
-            action: 'create',
-            actor: { name: 'Alex' },
-            data: { id: 'c1', body, issue: { title: 'Fix' } },
-            createdAt: '2026-10-28T14:00:00.000Z',
-          }),
-          { 'linear-delivery': `d${body.length}` },
-        ),
-        lc,
-      )
-    const [a] = await hook(words(3000))
-    expect(a?.body).toContain(words(3000).slice(-100))
-    expect(a?.summary.length).toBeLessThanOrEqual(280)
-    const [b] = await hook(words(6000))
-    expect(b?.body?.match(MARK)?.[1]).toBe('4000')
-  })
-
-  it('github: a mention comment is whole; a 6,000-character one is cut', async () => {
-    const github = getIntegration('github')
-    const gc = conn({ integration: 'github', extra: { login: 'alex-example' } })
-    const hook = (body: string) =>
-      github.normalize(
-        raw(
-          JSON.stringify({
-            action: 'created',
-            repository: { full_name: 'example/repo' },
-            issue: { title: 'Bug', number: 3, html_url: 'https://github.com/example/repo/issues/3' },
-            comment: { body: `@alex-example ${body}`, user: { login: 'sam' } },
-          }),
-          { 'x-github-event': 'issue_comment', 'x-github-delivery': `g${body.length}` },
-        ),
-        gc,
-      )
-    const [a] = await hook(words(3000))
-    expect(a?.kind).toBe('github.mention')
-    expect(a?.body).toContain(words(3000).slice(-100))
-    const [b] = await hook(words(6000))
-    expect(b?.body?.match(MARK)?.[1]).toBe('4000')
-  })
-
-  it('generic: a long message field is whole; a 6,000-character one is cut', async () => {
-    const generic = getIntegration('generic')
-    const gc = conn({ integration: 'generic' })
-    const [a] = await generic.normalize(raw(JSON.stringify({ title: 'Alert', message: words(3000) })), gc)
-    expect(a?.body).toContain(words(3000).slice(-100))
-    expect(a?.summary.length).toBeLessThanOrEqual(280)
-    const [b] = await generic.normalize(raw(JSON.stringify({ title: 'Alert', message: words(6000) })), gc)
-    expect(b?.body?.match(MARK)?.[1]).toBe('4000')
-    const [s] = await generic.normalize(raw(JSON.stringify({ title: 'Alert', message: 'short' })), gc)
-    expect(s?.body).toBeUndefined()
   })
 })

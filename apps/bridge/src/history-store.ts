@@ -9,14 +9,15 @@ import { applyDurableSync } from './sqlite-sync.ts'
 import { applySqliteTestSeam } from './sqlite-test-seam.ts'
 
 // Must outlast the inbound ts window (8 d back, 2 min future skew, see inbound.ts) or a pruned id can be replayed.
-/** Bounded growth: delivered history and finished cards age out; pending cards and the unsent outbox are never cut early. */
-export const MESSAGE_RETENTION_MS = 90 * 24 * 3600_000
+/** Finished cards age out; pending cards and the unsent outbox are never cut early. Messages stay unless the owner set a time (chat-keep.ts). */
 export const CARD_RETENTION_MS = 30 * 24 * 3600_000
 
 /** How far ahead of the Mac's clock a signed frame's own time may be (the phone's clock runs a little fast). */
 export const MAX_FUTURE_MS = 2 * 60_000
 
 export const SEEN_RETENTION_MS = 8 * 24 * 3600_000 + 2 * 60_000 + 3600_000
+
+const OLD_ROW = 'created_at < ? AND (copied_at IS NULL OR copied_at < ?)'
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS messages (
@@ -117,6 +118,9 @@ export type HistoryQuery = {
   timeline?: boolean
 }
 
+/** The place of rows from before a thread's first numbered one: below every number, the negative ones included. */
+const BEFORE_ALL = Number.MIN_SAFE_INTEGER
+
 /** A stored row as a message. The seq column wins: `setSeq` updates it without rewriting the JSON. */
 function rowMessage(r: { json: string; seq: number | null }): MessageT {
   const m = JSON.parse(r.json) as MessageT
@@ -147,6 +151,8 @@ export class HistoryStore {
     addColumnIfMissing(this.db, 'cards', 'explain_json', 'TEXT')
     // a row copied from an earlier Claude chat keeps the chat's own time in created_at; this is when it came in (pruneOld)
     addColumnIfMissing(this.db, 'messages', 'copied_at', 'TEXT')
+    // the number an earlier server gave a row, once a move gave it a new one (history-move.ts)
+    addColumnIfMissing(this.db, 'messages', 'seq_before_move', 'INTEGER')
   }
 
   private isClosed = false
@@ -222,15 +228,15 @@ export class HistoryStore {
   pruneOld(now: number, opts: { historyDays?: number } = {}): { messages: number; cards: number } {
     const iso = (ms: number) => new Date(now - ms).toISOString()
     const del = (sql: string, ...a: Array<string | number>) => this.db.query(sql).run(...a).changes
-    // TALOS_APP_HISTORY_DAYS (docs/V2-FEATURES.md V3.1): default 90 days; 0 keeps message text forever
-    const days = opts.historyDays ?? MESSAGE_RETENTION_MS / (24 * 3600_000)
+    // 0, the default, keeps messages for good: only a number above 0 deletes any
+    const days = opts.historyDays ?? 0
     const before = iso(days * 24 * 3600_000)
     const out = {
       messages:
-        days === 0
-          ? 0
-          : // a copied row's time here starts at the copy, however old the chat was
-            del('DELETE FROM messages WHERE created_at < ? AND (copied_at IS NULL OR copied_at < ?)', before, before),
+        days > 0
+          ? // a copied row's time here starts at the copy, however old the chat was
+            del(`DELETE FROM messages WHERE ${OLD_ROW}`, before, before)
+          : 0,
       cards: del("DELETE FROM cards WHERE state != 'pending' AND created_at < ?", iso(CARD_RETENTION_MS)),
     }
     // a note for the agent goes with its message (`noticesBefore`)
@@ -241,12 +247,18 @@ export class HistoryStore {
     return out
   }
 
+  /** How many messages `pruneOld` would delete at `days`. */
+  countOld(now: number, days: number): number {
+    const before = new Date(now - days * 24 * 3600_000).toISOString()
+    return (this.db.query(`SELECT count(*) AS n FROM messages WHERE ${OLD_ROW}`).get(before, before) as { n: number }).n
+  }
+
   // ---- messages ----------------------------------------------------------------------------------------------
 
   addMessage(m: MessageT) {
     this.db
       .query(
-        'INSERT INTO messages (id, thread_id, seq, created_at, author, json) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET seq = COALESCE(excluded.seq, messages.seq), json = excluded.json',
+        'INSERT INTO messages (id, thread_id, seq, created_at, author, json) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET seq = CASE WHEN messages.seq < 0 THEN messages.seq ELSE COALESCE(excluded.seq, messages.seq) END, json = excluded.json',
       )
       .run(m.id, m.thread_id, m.seq ?? null, m.created_at, m.author, JSON.stringify(m))
     if (!this.listeners.length) return
@@ -315,8 +327,9 @@ export class HistoryStore {
     return gone
   }
 
+  /** A negative number is a place an earlier server's row was given (history-move.ts): a late ack leaves it. */
   setSeq(id: string, seq: number) {
-    this.db.query('UPDATE messages SET seq = ? WHERE id = ?').run(seq, id)
+    this.db.query('UPDATE messages SET seq = ? WHERE id = ? AND (seq IS NULL OR seq >= 0)').run(seq, id)
   }
 
   updateTranscript(id: string, transcript: NonNullable<MessageT['transcript']>) {
@@ -394,7 +407,8 @@ export class HistoryStore {
    * The app has one cursor, the lowest seq it holds. Arrival order on the Mac (`ord`) is not seq order (a reply is stored
    * before the relay numbers it, so a message that arrives later can carry the lower seq), and some rows never get a
    * seq (card rows). So every row is given a place by seq: a numbered row at its own seq, an un-numbered one right
-   * after the numbered row it arrived behind (seq 0, before everything, when there is none). Rows that share a place
+   * after the numbered row it arrived behind (before everything when there is none). Numbers an earlier server gave are
+   * negative (history-move.ts). Rows that share a place
    * form a group, and a page never ends inside a group: a group that does not fit whole is left for the next page, or,
    * when it is all the page would hold, sent whole even if that is more than `limit`. The lowest seq in a page then
    * says exactly what is still to come, and walking the pages shows every row once.
@@ -416,12 +430,12 @@ export class HistoryStore {
             .all(q.thread_id, q.limit + 1)
     ) as Array<{ ord: number; seq: number; json: string }>
     // Rows below the last numbered row fetched cannot be in this page; its own group is kept so the cut can see it.
-    const floor = numbered.length > q.limit ? (numbered[numbered.length - 1] as { seq: number }).seq : 0
+    const floor = numbered.length > q.limit ? (numbered[numbered.length - 1] as { seq: number }).seq : BEFORE_ALL
     const unnumbered = (
       this.db
         .query(
           `SELECT m.ord AS ord, m.json AS json, COALESCE((SELECT p.seq FROM messages p WHERE p.thread_id = m.thread_id
-             AND p.ord < m.ord AND p.seq IS NOT NULL ORDER BY p.ord DESC LIMIT 1), 0) AS place
+             AND p.ord < m.ord AND p.seq IS NOT NULL ORDER BY p.ord DESC LIMIT 1), ${BEFORE_ALL}) AS place
            FROM messages m WHERE m.thread_id = ? AND m.seq IS NULL`,
         )
         .all(q.thread_id) as Array<{ ord: number; json: string; place: number }>
@@ -450,12 +464,12 @@ export class HistoryStore {
           ...unnumbered.filter((r) => r.place === split).map((r) => ({ ...r, seq: null })),
         ].sort((a, b) => b.ord - a.ord)
         const older =
-          split > 0 &&
+          split > BEFORE_ALL &&
           this.db.query('SELECT 1 FROM messages WHERE thread_id = ? AND seq < ? LIMIT 1').get(q.thread_id, split) !==
             null
-        // un-numbered rows from before the first numbered one sit at place 0, below every group
+        // un-numbered rows from before the first numbered one sit below every group
         const oldest =
-          split > 0 &&
+          split > BEFORE_ALL &&
           this.db
             .query(
               'SELECT 1 FROM messages m WHERE m.thread_id = ? AND m.seq IS NULL AND NOT EXISTS (SELECT 1 FROM messages p WHERE p.thread_id = m.thread_id AND p.ord < m.ord AND p.seq IS NOT NULL) LIMIT 1',
@@ -488,7 +502,7 @@ export class HistoryStore {
           )
           .get(q.thread_id, cur.ord) as { seq: number } | null
       )?.seq ??
-      0
+      BEFORE_ALL
     // the cursor's group, newest first: those that sort at or above the cursor are not older than it
     const skip = new Set(
       (
@@ -496,7 +510,7 @@ export class HistoryStore {
           .query(
             `SELECT m.id AS id FROM messages m WHERE m.thread_id = ? AND m.ord >= ? AND
                (m.seq = ? OR (m.seq IS NULL AND COALESCE((SELECT p.seq FROM messages p WHERE p.thread_id = m.thread_id
-                 AND p.ord < m.ord AND p.seq IS NOT NULL ORDER BY p.ord DESC LIMIT 1), 0) = ?))`,
+                 AND p.ord < m.ord AND p.seq IS NOT NULL ORDER BY p.ord DESC LIMIT 1), ${BEFORE_ALL}) = ?))`,
           )
           .all(q.thread_id, cur.ord, place, place) as Array<{ id: string }>
       ).map((r) => r.id),

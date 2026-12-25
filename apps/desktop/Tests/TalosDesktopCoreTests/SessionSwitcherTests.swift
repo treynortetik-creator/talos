@@ -67,17 +67,17 @@ struct SessionSwitcherTests {
 
   // MARK: Main on the SDK has no terminal
 
-  static let sdkRunningText =
-    "Main runs inside the Talos app on this Mac, so it has no terminal. Talk to it in its thread; the Agent panel shows what it is doing."
-  static let sdkNotRunningText =
-    "Main runs inside the Talos app on this Mac and isn't running right now. Menu bar item → Start my agent."
-
   @Test func sdkMainRunningIsLiveWithNoTerminalToAttachEvenIfAScreenIsReported() {
     let e = SessionSwitcher.mainEntry(.init(state: .running, hasScreen: true, onSdk: true))
     #expect(e.badge == .live)
     #expect(e.canAttach == false)
-    #expect(e.detail == Self.sdkRunningText)
-    #expect(SessionSwitcher.content(for: e, workers: nil) == .note(Self.sdkRunningText))
+    #expect(e.detail.contains("no terminal"))
+    #expect(SessionSwitcher.content(for: e, workers: nil) == .note(e.detail))
   }
 
+  @Test func eachControlThatWasDroppedSaysWhichOne() {
+    #expect(WorkerNotice.controlDroppedLine(action: "restart")?.contains("did not restart this thread's session") == true)
+    #expect(WorkerNotice.controlDroppedLine(action: "fresh")?.contains("did not start a fresh conversation") == true)
+    #expect(WorkerNotice.controlDroppedLine(action: "resume")?.contains("did not resume this thread's session") == true)
+  }
 }

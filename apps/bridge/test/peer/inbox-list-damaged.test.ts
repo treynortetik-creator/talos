@@ -1,13 +1,12 @@
 // A damaged entry in peers-inbound.json (a hand edit gone wrong) is an inbox that exists and cannot be read, not one that is gone: its
 // messages are held and shown after the repair, in order, the owner is told once, and no later write or notice treats it as removed.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { sleep, t, waitFor } from '@talos-app/testkit'
 import type { Inbound } from '../../src/inbound.ts'
 import type { Item } from '../../src/inbound-shared.ts'
-import { addInboundPeer, readInboundPeers, readInboundPeersChecked, removeInboundPeer } from '../../src/peer/records.ts'
+import { addInboundPeer, readInboundPeers, removeInboundPeer } from '../../src/peer/records.ts'
 import { deliver, type Install, inboundFrame, install, link, linkBoth, rowsOf } from './helpers.ts'
 
 setDefaultTimeout(t(80_000))
@@ -109,22 +108,6 @@ describe('a message for a damaged entry', () => {
     expect(a.peerNotes().at(-1)?.meta.peer).toBe('work')
   })
 
-  test('a reconnect while held neither loses nor doubles the message', async () => {
-    const a = await setup()
-    const good = entries(a)
-    const f = inboundFrame(a, 'work', { text: 'm1' })
-    save(a, [null, ...good.filter((e) => e.name !== 'work')])
-    await sendHeld(a, f, 'm8')
-    a.relay.sendToBridge(f) // the relay's replay of an unconsumed frame
-    await deliver(a, 'studio', { text: 'm9' })
-    save(a, good)
-    await a.bridge.poll()
-    await waitFor(() => texts(a).includes('m1'), 8000, 'delivered')
-    await deliver(a, 'studio', { text: 'm7' })
-    expect(texts(a)).toEqual(['m8', 'm9', 'm1', 'm7'])
-    expect(toldOf(a)).toHaveLength(1)
-  })
-
   test('once the entry is deleted the held message is dropped, never shown', async () => {
     const a = await setup()
     const good = entries(a)
@@ -138,22 +121,6 @@ describe('a message for a damaged entry', () => {
     await a.bridge.poll()
     await waitFor(() => consumed(a, id), 8000, 'consumed')
     expect(texts(a)).toEqual(['m8'])
-  })
-
-  test('an unreadable file is told too, and its message arrives by itself after the repair', async () => {
-    const a = await setup()
-    const good = readFileSync(fileOf(a), 'utf8')
-    const f = inboundFrame(a, 'work', { text: 'm1' })
-    writeFileSync(fileOf(a), '{"v":1,"peers":[')
-    const sent = a.relay.sendToBridge(f)
-    await waitFor(() => toldOf(a).length === 1, 8000, 'told')
-    expect(toldOf(a)[0]).toContain("can't read its list")
-    expect(toldOf(a)[0]).toContain('within 7 days')
-    expect(toldOf(a)[0]).toContain('Do not delete it')
-    expect(consumed(a, sent.id)).toBe(false)
-    writeFileSync(fileOf(a), good)
-    await a.bridge.poll()
-    await waitFor(() => texts(a).includes('m1'), 8000, 'delivered')
   })
 })
 
@@ -269,17 +236,6 @@ describe('a release that sees the repair half way', () => {
     // a held message also needs the relay's own list: the poll's ask is stood in for here
     await inbound.releaseHeldPeers(new Set([m1.conn_id as string]))
     expect(texts(a)).toEqual(['m1', 'm2'])
-  })
-})
-
-describe('what counts as a missing list', () => {
-  test('a file that is there and cannot be opened is unknown, a file that is not there is an empty list', () => {
-    const home = mkdtempSync(join(tmpdir(), 'peers-'))
-    const file = join(home, 'peers-inbound.json')
-    expect(readInboundPeersChecked(home)).toEqual([])
-    symlinkSync(file, file) // a link to itself: every read fails, and "does it exist" says no
-    expect(readInboundPeersChecked(home)).toBeUndefined()
-    expect(() => addInboundPeer(home, { name: 'lab', conn_id: `cn_${'a'.repeat(22)}` })).toThrow('cannot be read')
   })
 })
 

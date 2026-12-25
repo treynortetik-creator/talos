@@ -1,8 +1,10 @@
 // Ported from T3 Code (MIT) apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts @ a22a4f9bba (canUseToolEffect; the shadowed-warning wrapper). MIT, Copyright (c) 2026 T3 Tools Inc.; licence text: THIRD_PARTY_NOTICES.md
 // The `canUseTool` every SDK query of a thread is given: the SDK calls it when no hook decided a tool call. Rules, as T3 has them:
-//  - no turn is running: denied at once (nothing could answer, and a tool must never run between turns);
+//  - no turn is running: denied at once, unless the call is a background helper's own (`agentID`) and that helper still runs: it gets the
+//    same card, which outlives the turn and goes when the helper ends. Questions and plans still need a turn;
 //  - an ask is kept in a map by its tool use id until the owner's answer comes (`answer`), or it is withdrawn (the SDK's abort signal
-//    fired, or the turn ended, the session parked, stopped or died: `withdrawAll`), which answers it as "User cancelled tool execution.";
+//    fired, the turn ended: `withdrawTurn`, or the session parked, stopped or died: `withdrawAll`), which answers it as "User cancelled
+//    tool execution.";
 //  - nobody listening (no `toolAsks` on the port): denied at once, as a session with no callback did.
 // AskUserQuestion is an ask of its own kind (a question card, ask-line.ts): the owner's answers become the tool's `answers`, as T3 returns them.
 // ExitPlanMode uses the ordinary one-call approval. The card that shows an ask and brings the answer back is not here (owner-card.ts): the port's `toolAsks.ask` gets each ask, and the answer comes in
@@ -71,6 +73,8 @@ export type ToolAskContext = {
   userHome?: string
   /** The Talos/bridge home. */
   talosHome?: string
+  /** Does the background helper with this `agentID` still run? Absent or unsure: false. */
+  helperRuns?(agentId: string): boolean
 }
 
 const READ_ONLY = new Set(['Read', 'Glob', 'Grep', 'LS'])
@@ -170,8 +174,14 @@ export type ToolAsks = {
   ): Promise<AskOutcome | null>
   /** Was a question card (AskUserQuestion, a form, a plan) raised since the last call? That is to the owner, so the turn is not silent; a tool approval is not. Reads and clears. */
   takeRaised(): boolean
-  /** Ends every ask that waits as cancelled (a turn that ended, a park, a stop, a child that left). Returns how many. */
+  /** Ends every ask that waits as cancelled (a park, a stop, a child that left). Returns how many. */
   withdrawAll(): number
+  /** A turn ended: every ask goes but those of background helpers that still run. `stopped` (the owner's Stop): all of them. */
+  withdrawTurn(stopped?: boolean): void
+  /** Runs `note`, which reads news of the background tasks, and withdraws the asks of the helpers that ran before it and no longer do. */
+  noting<T>(note: () => T): T
+  /** How many asks that wait are the agent's own, not a helper's. */
+  ownPending(): number
   /** Is a turn running now (an ask can be shown)? */
   active(): boolean
   /** The tool use ids that wait now, in the order they came. */
@@ -202,6 +212,7 @@ export function createToolAsks(
 ): ToolAsks {
   const waiting = new Map<string, Waiting>()
   let raised = false
+  const ofLiveHelper = (w: Waiting): boolean => w.ask.agentId !== undefined && ctx.helperRuns?.(w.ask.agentId) === true
 
   const withdraw = (id: string): boolean => {
     const w = waiting.get(id)
@@ -271,7 +282,12 @@ export function createToolAsks(
 
   const canUseTool: CanUseTool = (toolName, toolInput, options) => {
     const toolUseID = options.toolUseID
-    if (!hasTurn()) return Promise.resolve({ behavior: 'deny', message: NO_TURN_MESSAGE, toolUseID })
+    const helper =
+      toolName !== 'AskUserQuestion' &&
+      toolName !== 'ExitPlanMode' &&
+      options.agentID !== undefined &&
+      ctx.helperRuns?.(options.agentID) === true
+    if (!hasTurn() && !helper) return Promise.resolve({ behavior: 'deny', message: NO_TURN_MESSAGE, toolUseID })
     if (toolName === 'AskUserQuestion') return askQuestion(toolInput, options)
     // T3's removal guard: under bypassPermissions the CLI's own removal check denies; this says so, and the owner is not asked
     const reason = stripVTControlCharacters(options.decisionReason ?? '').trim()
@@ -375,6 +391,16 @@ export function createToolAsks(
       for (const id of [...waiting.keys()]) if (withdraw(id)) n++
       return n
     },
+    withdrawTurn(stopped) {
+      for (const [id, w] of [...waiting]) if (stopped || !ofLiveHelper(w)) withdraw(id)
+    },
+    noting(note) {
+      const ran = [...waiting].filter(([, w]) => ofLiveHelper(w))
+      const out = note()
+      for (const [id, w] of ran) if (!ofLiveHelper(w)) withdraw(id)
+      return out
+    },
+    ownPending: () => [...waiting.values()].filter((w) => w.ask.agentId === undefined).length,
     active: hasTurn,
     pending: () => [...waiting.keys()],
     get: (id) => waiting.get(id)?.ask,

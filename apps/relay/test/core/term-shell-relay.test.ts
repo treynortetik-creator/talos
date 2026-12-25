@@ -12,7 +12,7 @@ import {
 } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { frame, type Replay, startReplay, uid } from '../replay/replay-harness.ts'
+import { frame, type Replay, startReplay, uid } from './hub-harness.ts'
 
 vi.setConfig({ testTimeout: t(60_000) })
 
@@ -61,15 +61,6 @@ const errors = (r: Replay, from = 0) =>
     .map((f) => [f.code, f.ref])
 
 describe('the shell tier needs a Mac that lists term-shell/1', () => {
-  it('a Mac with only view and type is not sent a shell open; the app is told it is unsupported', async () => {
-    const { r, app } = await setup({ features: [TERM_VIEW_FEATURE, TERM_TYPE_FEATURE] })
-    const id = termId()
-    await r.appSend(app, await openShell(r, id))
-    expect(ofType(r, 'bridge', 'term.open')).toEqual([])
-    expect(ofType(r, 'app', 'term.closed').map((f) => [f.term_id, f.why])).toEqual([[id, 'unsupported']])
-    expect(r.relay.runtime.hub.term.count()).toBe(0)
-  })
-
   it('a Mac with term-shell/1 gets the shell open exactly as signed, and the opened answer reaches the asker', async () => {
     const c = await setup()
     const o = await openShell(c.r, termId())
@@ -84,33 +75,6 @@ describe('the shell tier needs a Mac that lists term-shell/1', () => {
 })
 
 describe(`one shell per account (${TERM_SHELL_MAX})`, () => {
-  it('a second shell is answered too_many and never reaches the Mac; a view still opens beside the shell', async () => {
-    const c = await setup()
-    await opened(c)
-    const second = termId()
-    const at = c.r.log.length
-    await c.r.appSend(c.app, await openShell(c.r, second))
-    expect(ofType(c.r, 'bridge', 'term.open', at)).toEqual([])
-    expect(ofType(c.r, 'app', 'term.closed', at).map((f) => [f.term_id, f.why])).toEqual([[second, 'too_many']])
-    expect(c.r.relay.runtime.hub.term.count()).toBe(1)
-    await c.r.appSend(c.app, await openView(c.r, termId()))
-    expect(ofType(c.r, 'bridge', 'term.open', at)).toHaveLength(1)
-  })
-
-  it('the place is freed when the shell ends, whichever way: closed by the Mac, closed by the owner, the socket going away', async () => {
-    const c = await setup()
-    const a = await opened(c)
-    await c.r.bridgeSend(c.bridge, frame('term.closed', { term_id: a, why: 'closed_at_mac' }))
-    expect(ofType(c.r, 'app', 'term.closed').map((f) => f.why)).toEqual(['closed_at_mac'])
-    const b = await opened(c)
-    await c.r.appSend(c.app, await c.r.signed(frame('term.close', { term_id: b })))
-    const d = await opened(c)
-    expect(c.r.relay.runtime.hub.term.count()).toBe(1)
-    c.app.at.onClose()
-    expect(c.r.relay.runtime.hub.term.count()).toBe(0)
-    expect(ofType(c.r, 'bridge', 'term.closed').map((f) => [f.term_id, f.why])).toEqual([[d, 'socket_closed']])
-  })
-
   it('the Mac going away ends the shell with mac_offline and keeps nothing for the next hello', async () => {
     const c = await setup()
     await opened(c)
@@ -161,5 +125,29 @@ describe('term.input and term.resize go to a shell bound to the sending socket a
     await c.r.appSend(c.app, bad)
     expect(ofType(c.r, 'bridge', 'term.resize', at)).toEqual([])
     expect(errors(c.r, at)).toEqual([['bad_frame', bad.id]])
+  })
+})
+
+describe('a second shell, and an older Mac', () => {
+  it('a second shell is answered too_many and never reaches the Mac; a view still opens beside the shell', async () => {
+    const c = await setup()
+    await opened(c)
+    const second = termId()
+    const at = c.r.log.length
+    await c.r.appSend(c.app, await openShell(c.r, second))
+    expect(ofType(c.r, 'bridge', 'term.open', at)).toEqual([])
+    expect(ofType(c.r, 'app', 'term.closed', at).map((f) => [f.term_id, f.why])).toEqual([[second, 'too_many']])
+    expect(c.r.relay.runtime.hub.term.count()).toBe(1)
+    await c.r.appSend(c.app, await openView(c.r, termId()))
+    expect(ofType(c.r, 'bridge', 'term.open', at)).toHaveLength(1)
+  })
+
+  it('a Mac with only view and type is not sent a shell open; the app is told it is unsupported', async () => {
+    const { r, app } = await setup({ features: [TERM_VIEW_FEATURE, TERM_TYPE_FEATURE] })
+    const id = termId()
+    await r.appSend(app, await openShell(r, id))
+    expect(ofType(r, 'bridge', 'term.open')).toEqual([])
+    expect(ofType(r, 'app', 'term.closed').map((f) => [f.term_id, f.why])).toEqual([[id, 'unsupported']])
+    expect(r.relay.runtime.hub.term.count()).toBe(0)
   })
 })

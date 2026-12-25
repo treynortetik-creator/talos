@@ -41,7 +41,7 @@ extension WorkerRig {
   }
 }
 
-@Suite("Worker dialogs reach the owner", .serialized, .enabled(if: Rig.hasTmux))
+@Suite("Worker dialogs reach the owner", .enabled(if: Rig.hasTmux))
 struct WorkerDialogTests {
   /// ITEM 2. A worker opens on the trust prompt: it stays up, is flagged needs-you, and its thread gets exactly one line that
   /// names the prompt and where to answer it. Nothing is typed into the dialog.
@@ -59,13 +59,14 @@ struct WorkerDialogTests {
     #expect(r.wait(10) { r.mgr.needsYou()["trip"] == "trust this folder" }, "flag: \(r.mgr.needsYou()) \(r.why("trip"))")
     #expect(r.wait(5) { log.all.count >= 1 })
     // several more ticks, past the ready timeout: the same dialog is not announced again, and the start was not given up
-    usleep(3_500_000)
+    usleep(2_500_000)  // timing-ok: a negative window, nothing may come in it
     #expect(log.all.count == 1, "\(log.all)")
     let n = try #require(log.all.first)
     #expect(n.thread == "trip")
     #expect(n.text == "This thread's session is waiting on a 'trust this folder' prompt; open this thread in Terminals on the Mac to answer.")
     // it stays up for the owner to answer, and nothing was typed
     #expect(r.state("trip") == "starting", "\(r.why("trip"))")
+    #expect(r.entry("trip")?.error == nil, "not given up by the ready timer")
     #expect(r.typedLines.isEmpty)
     #expect(r.allEvents.contains(.needsYou(thread: "trip", prompt: "trust this folder")))
   }
@@ -154,7 +155,7 @@ struct WorkerDialogTests {
     #expect(r.wait(10) { r.mgr.needsYou()["trip"] != nil })
     r.mgr.tune { $0.idleSecondsOverride = 2.0 }
     // well past the idle time, and past the busy window: still up
-    usleep(5_000_000)
+    usleep(3_500_000)  // timing-ok: a negative window, nothing may come in it
     #expect(r.up("trip"), "parked while waiting on the owner: \(r.why("trip"))")
     #expect(r.starts.count == 1)
     // control: with the dialog answered, the same worker parks for being idle
@@ -171,7 +172,7 @@ struct WorkerDialogTests {
     r.mgr.startTicking()
     try r.wake("trip")
     #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
-    usleep(3_000_000)  // far past the settle time
+    usleep(1_500_000)  // timing-ok: far past the settle time
     #expect(r.mgr.needsYou().isEmpty, "\(r.mgr.needsYou())")
     #expect(log.all.isEmpty)
     #expect(!r.allEvents.contains { if case .needsYou = $0 { return true } else { return false } })
@@ -235,7 +236,7 @@ struct WorkerDialogTests {
     try r.wake("trip")
     #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
     #expect(r.wait(10) { r.mgr.needsYou()["trip"] == "unsent text" }, "\(r.mgr.needsYou())")
-    usleep(2_000_000)
+    usleep(1_000_000)  // timing-ok: a negative window, nothing may come in it
     #expect(r.typedLines.isEmpty, "typed onto a draft: \(r.typedLines)")
     #expect(r.tmuxCmd(["list-clients"]).out.isEmpty, "no client was attached")
     #expect(log.all.isEmpty, "a held draft says nothing in the thread (the hub's deadline is 10 minutes): \(log.all)")
@@ -243,22 +244,4 @@ struct WorkerDialogTests {
     #expect(r.wait(10) { r.typedLines.count == 1 }, "the pointer goes once the box is clear")
     #expect(r.wait(5) { r.mgr.needsYou().isEmpty })
   }
-
-  /// R2-1: the REAL trust dialog (no numbered options) is flagged on a start that never gets ready, and the start is not killed
-  /// by the ready timeout while it waits for the owner.
-  @Test func theRealTrustDialogIsNotKilledByTheReadyTimeout() throws {
-    let r = try WorkerRig(scenario: "worker-real.sh", extraEnv: ["FAKE_REAL_START": "trust"])
-    defer { r.teardown() }
-    r.mgr.tune { $0.readyTimeout = 1.5 }
-    let log = NoticeLog()
-    r.trackNotices(log)
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.mgr.needsYou()["trip"] == "trust this folder" })
-    usleep(4_000_000)  // far past the ready timeout
-    #expect(r.state("trip") == "starting", "\(r.why("trip"))")
-    #expect(r.entry("trip")?.error == nil)
-    #expect(log.all.count == 1)
-  }
-
 }

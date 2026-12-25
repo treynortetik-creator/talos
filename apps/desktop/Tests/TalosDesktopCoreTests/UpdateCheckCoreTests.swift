@@ -7,7 +7,6 @@ import Testing
 /// line and the channels flag. The core models only; the updater that uses them is in AutoUpdaterCheckNowTests.
 @Suite("Check for updates: the core")
 struct UpdateCheckCoreTests {
-  // MARK: the menu
 
   // MARK: the window's words
 
@@ -83,8 +82,6 @@ struct UpdateCheckCoreTests {
     #expect(CheckNowRequest.evaluate(Data(line.utf8), now: at + 3600) == .ignore(.stale))
   }
 
-  // MARK: the relay line
-
   // MARK: the channels flag
 
   @Test func mainAlwaysPassesTheChannelFlagAfterTheOwnersOwnFlags() {
@@ -119,8 +116,6 @@ struct UpdateCheckCoreTests {
     #expect(UpdateMenu.title(.couldntCheck(.offline)) == UpdateMenu.checkTitle && !UpdateMenu.showsDot(.couldntCheck(.other)))
     #expect(UpdateMenu.title(.available(version: "0.1.9")) == UpdateMenu.checkTitle)
   }
-
-  // MARK: updates switched off (#1323): the real toggle and where it is, and this one update without the detour
 
   /// #1463: a check never replaces the "Finish update" offer (the catch-up with automatic updates off), or its button could not be pressed.
   @Test func aCheckMayStartOverTheRestingStatusesButNotOverPendingOnesOrTheFinishOffer() {

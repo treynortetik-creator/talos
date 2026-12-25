@@ -124,19 +124,6 @@ describe('opening', () => {
     expect(x.bridge.ctx.term?.viewCount()).toBe(0)
     expect(systemNotices(x)).toEqual([])
   })
-
-  test("the app's refusal (bad signature at its end, a second shell) is the page's: refused", async () => {
-    const x = await start()
-    const a = app as FakeShellApp
-    const id = tid()
-    x.app.send(await openFrame(x, id))
-    await waitFor(() => a.received.length === 1, t(5000), 'the open line')
-    a.send({ op: 'closed', why: 'refused' })
-    await waitFor(() => ofType(x, 'term.closed').length === 1, t(5000), 'the answer')
-    expect(ofType(x, 'term.closed')[0]).toMatchObject({ term_id: id, why: 'refused' })
-    expect(ofType(x, 'term.opened')).toEqual([])
-    await waitFor(() => a.ended === 1, t(5000), 'the connection to close')
-  })
 })
 
 describe('the notice of an open shell', () => {
@@ -289,15 +276,6 @@ describe('every way out reaches the app', () => {
     // the page's frame goes over the relay socket, so it can land after the app's connection has ended: wait for it
     await waitFor(() => ofType(x, 'term.closed').length === 1, t(5000), 'the page to be told')
     expect(ofType(x, 'term.closed').map((f) => f.why)).toEqual(['revoked'])
-  })
-
-  test("the Mac's device.revoked ends it at once", async () => {
-    const x = await start()
-    const a = app as FakeShellApp
-    await openShell(x, a)
-    x.bridge.ctx.term?.endDevice(x.app.device.deviceId)
-    await waitFor(() => a.ended === 1, t(5000), 'the connection to close')
-    expect(a.received.find((l) => l.op === 'close')).toEqual({ op: 'close', why: 'revoked' })
   })
 
   test('the bridge stopping closes the shell: the app sees `close` and the connection end', async () => {

@@ -118,7 +118,7 @@ describe('the app gets as_of only through a relay that reads it', () => {
 })
 
 describe('the governor with readings of mixed age', () => {
-  const settings = DedicatedConfig.parse({ enabled: true })
+  const settings = DedicatedConfig.parse({ enabled: true, governor: { on: true } })
   const at = (pct: number, ageMin: number, over: Partial<RateLimitT> = {}): RateLimitT => ({
     kind: 'seven_day',
     percent: pct,

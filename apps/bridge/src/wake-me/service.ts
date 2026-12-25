@@ -36,6 +36,7 @@ import type { ClosedAdapter } from '../schedules/closed-adapter.ts'
 import type { ScheduleService } from '../schedules/service.ts'
 import { fail, type ToolOut, yes } from '../schedules/service-shared.ts'
 import { MAIN_LANE, threadLane } from '../session-lane.ts'
+import { limitWakeStands } from './limit-reset.ts'
 import { wakeAsShown } from './shown.ts'
 import { OPEN_WAKE_STATES, WakeMeStore, type WakeRow } from './store.ts'
 import { afterRepeat, askedInstant, wallOf } from './time.ts'
@@ -266,6 +267,16 @@ export class WakeMe {
     })
   }
 
+  /**
+   * The owner's Stop: the row goes at once, so nothing is sent whatever the scheduler says; its job is deleted in turn (one that
+   * stays is deleted unsent when it comes due, `onDue`). False: there was no waiting wake by that id.
+   */
+  drop(id: string): boolean {
+    if (!this.store.remove(id, OPEN_WAKE_STATES)) return false
+    void this.svc.enqueue(() => this.deleteJob(id))
+    return true
+  }
+
   /** Deletes the scheduler's job for a wake; a job that is already gone counts as deleted. */
   private async deleteJob(id: string): Promise<{ ok: true } | { ok: false; error: string }> {
     const adapter = this.svc.adapter
@@ -333,6 +344,12 @@ export class WakeMe {
     // a thread session's wake keeps its own thread whatever became of it: the router drops one that session can't take
     const thread =
       !forMain || this.ctx.config.thread(row.thread_id) ? row.thread_id : this.ctx.config.config.default_thread
+    const stands = limitWakeStands(this.svc, row)
+    if (!stands) {
+      this.store.move(row.id, ['firing'], stands === null ? 'pending' : 'fired', now)
+      if (stands === false) await this.finish({ ...row, state: 'fired' })
+      return false
+    }
     const paused = this.pausedUntil(row.lane, now)
     if (paused !== null) {
       // waking itself too often: dropped, not sent, and the owner is told once per pause

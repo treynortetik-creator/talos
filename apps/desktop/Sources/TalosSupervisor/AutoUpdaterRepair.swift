@@ -13,7 +13,8 @@ extension AutoUpdater {
     // `packages-due`: a way back was cut short while it installed the packages, so the commit alone says nothing
     // `kit-before-swap`: the swap had moved the kit to the new release, and it is not back yet
     let due = ["/packages-due", "/kit-before-swap"].contains { FileManager.default.fileExists(atPath: dir + $0) }
-    if !due, readableForRestore(p.checkout),
+    // changed files: git may have been cut off in the middle, which leaves files of both versions while HEAD still names the old one
+    if !due, preflight(p.checkout) == nil,
       git(p.checkout, ["rev-parse", "HEAD"]) == p.old_head, git(p.checkout, ["symbolic-ref", "--quiet", "--short", "HEAD"]) == p.old_ref
     {
       audit("restore_not_needed")
@@ -49,7 +50,8 @@ extension AutoUpdater {
   /// said). `restore`: put the code back first. The new app running (a rollback that failed) is the one case with nothing to put back:
   /// the folder then belongs with the app that is installed. The app is not back when the app on disk is the new version while the old
   /// one still runs. The code is not back when the folder's commit is not the one it was on (commits are compared, not branch names) or
-  /// the way back did not say ok. A folder the script really answered is not a plain clone is never read or moved by Talos, so there is
+  /// the way back did not say ok (it does only when every file of Talos's own is the old version's, so a `dirty` folder is then back too:
+  /// what is left is a file somebody put there). A folder the script really answered is not a plain clone is never read or moved by Talos, so there is
   /// nothing to check there; no answer at all is NOT that: the code then counts as not back.
   func checkedBack(_ p: AutoUpdate.Pending, restore: Bool) -> Bool {
     if let v = options.appVersion, ReleaseManifest.compare(v, p.version) == 0 { return true }

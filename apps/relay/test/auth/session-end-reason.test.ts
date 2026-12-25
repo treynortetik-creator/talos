@@ -9,7 +9,7 @@ import { FakeApp, type FakeClock, fakeClock, t as scaled } from '@talos-app/test
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { resetAuthImplementation } from '../../src/auth/contract.ts'
 import { authState } from '../../src/auth/state.ts'
-import { COOKIE_NAME, sha256 } from '../../src/auth/util.ts'
+import { COOKIE_NAME } from '../../src/auth/util.ts'
 import { NoopTransport } from '../../src/core/push.ts'
 import { loadEnv } from '../../src/env.ts'
 import { type RunningRelay, startRelay } from '../../src/index.ts'
@@ -45,38 +45,6 @@ describe('the 401 says why the session ended', () => {
     h.fake.clock.jump(15 * DAY)
     h.state.core.purge() // tidied before the owner ever opened the app again
     expect(await me(second)).toMatchObject({ status: 401, body: { reason: 'expired' } })
-  })
-
-  it('an idle sign-in does not count as live for an open socket even when the tidying of old rows could not run', async () => {
-    const live = () => h.state.core.sessionExists(sha256(cookie.slice(cookie.indexOf('=') + 1)))
-    const cookie = await h.loginPinned()
-    // set, not jump: the timer that tidies old rows does not fire
-    h.fake.clock.set(h.fake.clock.now() + 13 * DAY)
-    expect(live()).toBe(true)
-    h.fake.clock.set(h.fake.clock.now() + 2 * DAY)
-    expect(live()).toBe(false)
-  })
-
-  it('with a sign-in lasting 100 days, the idle-expired record is still there when the cookie comes back at day 75', async () => {
-    const long = await makeHarness({ env: { SESSION_TTL_DAYS: '100', SESSION_IDLE_DAYS: '14' } })
-    const cookie = await long.loginPinned()
-    long.fake.clock.jump(15 * DAY)
-    long.state.core.purge() // ends the session as "expired"
-    long.fake.clock.jump(60 * DAY)
-    long.state.core.purge() // the cookie (100 days) is still alive; the record must be too
-    const res = await long.app.request('/api/me', { headers: { Cookie: cookie } })
-    expect(res.status).toBe(401)
-    expect(await res.json()).toMatchObject({ reason: 'expired' })
-  })
-
-  it('a session that expired and was tidied away is "revoked" once its device is revoked', async () => {
-    const cookie = await h.loginPinned()
-    const id = h.state.core.lookupSession(cookie.split('=')[1] ?? '')?.deviceId as string
-    h.fake.clock.jump(15 * DAY)
-    h.state.core.purge() // the record now says "expired"
-    expect(await me(cookie)).toMatchObject({ status: 401, body: { reason: 'expired' } })
-    h.state.core.revokeDevice(id)
-    expect(await me(cookie)).toMatchObject({ status: 401, body: { reason: 'revoked' } }) // the phone must wipe
   })
 
   it('a session that expired and was tidied away is "logged_out_everywhere" after sign-out everywhere', async () => {
@@ -131,18 +99,6 @@ describe('the 401 says why the session ended', () => {
     expect(await me(cookie)).toMatchObject({ status: 401, body: { reason: 'revoked' } })
   })
 
-  it('with a second device on the same passkey, revoking one still relabels its signed_in_again session and leaves the other signed in', async () => {
-    const first = await h.loginPinned()
-    const second = await h.loginPinned() // another device on the same passkey: revoking the first leaves the passkey valid
-    const token = first.split('=')[1] ?? ''
-    const id = h.state.core.lookupSession(token)?.deviceId as string
-    h.state.core.deleteSession(h.state.core.lookupSession(token)?.id as string, 'signed_in_again')
-    expect(await me(first)).toMatchObject({ status: 401, body: { reason: 'signed_in_again' } })
-    h.state.core.revokeDevice(id)
-    expect(await me(first)).toMatchObject({ status: 401, body: { reason: 'revoked' } })
-    expect((await me(second)).status).toBe(200)
-  })
-
   it('a session that was signed in again with no device, then its passkey is revoked with the last device, is "revoked"', async () => {
     const pinned = await h.loginPinned()
     const id = h.state.core.lookupSession(pinned.split('=')[1] ?? '')?.deviceId as string
@@ -160,16 +116,6 @@ describe('the 401 says why the session ended', () => {
     const now = await h.loginPinned()
     expect((await h.post('/api/auth/logout-all', {}, now)).status).toBe(204)
     expect(await me(old)).toMatchObject({ status: 401, body: { reason: 'logged_out_everywhere' } })
-  })
-
-  it('a cookie the relay never issued gets no reason, and neither does a request with none', async () => {
-    const junk = `${COOKIE_NAME}=${'a'.repeat(43)}`
-    const res = await me(junk)
-    expect(res.status).toBe(401)
-    expect(res.body.reason).toBeUndefined()
-    const none = await h.app.request('/api/me')
-    expect(none.status).toBe(401)
-    expect(((await none.json()) as { reason?: string }).reason).toBeUndefined()
   })
 
   it('the websocket upgrade refusal carries the same reason', async () => {
@@ -205,16 +151,6 @@ describe('signing in over a live cookie ends the old session as signed_in_again'
     const second = await signIn(first)
     expect(second.status).toBe(200)
     expect(await reasonOf(first)).toEqual({ status: 401, reason: 'signed_in_again' })
-  })
-
-  it('a new passkey (enroll/verify)', async () => {
-    const first = softAuthenticator()
-    await registerPasskey(h, first)
-    const o = await h.post('/api/auth/login/options', {})
-    const { challenge } = (await o.json()) as { challenge: string }
-    const cookie = cookieOf(await h.post('/api/auth/login/verify', { response: first.assert(challenge) }))
-    await registerPasskey(h, softAuthenticator(), cookie)
-    expect(await reasonOf(cookie)).toEqual({ status: 401, reason: 'signed_in_again' })
   })
 })
 

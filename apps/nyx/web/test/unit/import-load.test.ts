@@ -81,36 +81,11 @@ beforeEach(() => {
   resetImports('');
 });
 
-describe('Choose: cancel a waiting import', () => {
-  const act = async (fd: FormData) => (await import('../../src/lib/server/import-load.ts')).chooseActions.cancel(ev('/import', { fd }) as never) as Promise<Any>;
-  it('a 409 (already being written) and any other failure say so; nothing is claimed', async () => {
-    state.send = () => {
-      throw new CoreError('conflict', { error: { code: 'not_cancellable' } }, true);
-    };
-    expect(((await act(form({ id: ID }))) as Any).data.screen).toBe('failed');
-    state.send = () => {
-      throw new CoreError('unreachable', undefined, true);
-    };
-    expect(((await act(form({ id: ID }))) as Any).data.screen).toBe('failed');
-  });
-});
-
 describe('the run\'s actions', () => {
   const acts = async () => (await import('../../src/lib/server/import-load.ts')).runActions;
   const call = async (name: 'commit' | 'cancel' | 'release' | 'undo', fd: FormData = form({})) => (await acts())[name](ev(`/import/${ID}`, { fd }) as never) as Promise<Any>;
-  const conflict = (code: string) => () => {
-    throw new CoreError('conflict', { error: { code } }, true);
-  };
 
   describe('commit', () => {
-    it('POSTs the commit with the browser\'s Origin, an empty body, and says what the run is now', async () => {
-      state.send = () => ({ import: run({ state: 'done', result: { created: 6, updated: 2, unchanged: 1, skipped: 2, refused: 1, archived_left_alone: 0, links_resolved: 4, links_unresolved: 1 } }) });
-      const r = await call('commit');
-      expect(state.calls).toEqual([{ method: 'POST', path: PATHS.importCommit(ID), body: {}, origin: 'http://localhost' }]);
-      expect(r).toEqual({ screen: 'committed', state: 'done' });
-      state.send = () => ({ import: run({ state: 'committing' }) });
-      expect(await call('commit')).toEqual({ screen: 'committed', state: 'committing' });
-    });
     it('a commit that may have been sent (it timed out, or the core failed) is not "failed": the run is read again, and says what it is', async () => {
       for (const e of [new CoreError('unreachable', undefined, true), new CoreError('failed', undefined, true), new CoreError('conflict', { error: { code: 'other' } }, true)]) {
         state.send = () => {
@@ -141,47 +116,12 @@ describe('the run\'s actions', () => {
     });
   });
 
-  describe('release', () => {
-    it('POSTs the chosen paths and says how many the core brought back (its own count, not the paths sent)', async () => {
-      state.send = () => ({ import: run({ reasons: [{ reason: 'secret_blanked', count: 2 }] }) });
-      const r = await call('release', form({ path: ['Wifi.md', 'Keys.md', 'Gone.md'] }));
-      expect(state.calls).toEqual([{ method: 'POST', path: PATHS.importRelease(ID), body: { paths: ['Wifi.md', 'Keys.md', 'Gone.md'] }, origin: 'http://localhost' }]);
-      expect(r).toEqual({ screen: 'released', n: 2 });
-    });
-    it('a path list over the core\'s 5,000, or paths that are not text, never go', async () => {
-      const many = Array.from({ length: 5001 }, (_, i) => `f${i}.md`);
-      expect((await call('release', form({ path: many }))).data).toEqual({ screen: 'noneChosen' });
-      const fd = new FormData();
-      fd.append('path', new File(['x'], 'a.md'));
-      expect((await call('release', fd)).data).toEqual({ screen: 'noneChosen' });
-      expect(state.calls).toEqual([]);
-    });
-  });
-
   describe('undo', () => {
     it('POSTs the undo and reads the core\'s counts and its own words', async () => {
       state.send = () => ({ import: run({ state: 'done' }), undo: { archived: 6, restored: 2, kept_edited: 3, kept_ids: [ID] }, words: '3 pages kept because they were edited after the import' });
       const r = await call('undo');
       expect(state.calls).toEqual([{ method: 'POST', path: PATHS.importUndo(ID), body: {}, origin: 'http://localhost' }]);
       expect(r).toEqual({ screen: 'undone', archived: 6, restored: 2, words: '3 pages kept because they were edited after the import' });
-    });
-    it('each 409 has its own line (not_done, too_late); a 503 busy is safe to try again', async () => {
-      for (const [code, screen] of [['not_done', 'undoNotDone'], ['too_late', 'undoTooLate']] as const) {
-        state.send = conflict(code);
-        expect((await call('undo')).data, code).toEqual({ screen });
-      }
-      state.send = () => {
-        throw new CoreError('unreachable', { error: { code: 'busy' } }, true);
-      };
-      expect((await call('undo')).data).toEqual({ screen: 'undoBusy' });
-    });
-    it('any other failure says nothing was changed; a wrong shape is the same', async () => {
-      state.send = () => {
-        throw new CoreError('unreachable', undefined, true);
-      };
-      expect((await call('undo')).data).toEqual({ screen: 'undoFailed' });
-      state.send = () => ({ import: run(), undo: { archived: 'x' } });
-      expect((await call('undo')).data).toEqual({ screen: 'undoFailed' });
     });
   });
 

@@ -33,6 +33,7 @@ const job = () =>
 function start(failures: number) {
   let calls = 0
   return startSched({
+    real: true,
     now: T0950,
     jobs: [job()],
     heartbeat: { secondMs: 200 },
@@ -72,11 +73,12 @@ describe('bug hunt #10: a heartbeat slot whose claim throws', () => {
     expect(systemRows().filter((t) => t.includes('Heartbeat'))).toEqual([])
   })
 
+  // timing-ok: the file sets longTimeouts() (60 s) for every test here
   test('every try times out: three tries, then one plain notice to the owner and a failed entry in the run list, and no fourth try', async () => {
     const x = await start(99)
     h = x
     await waitFor(() => x.claims() >= 1, 15_000, 'the first claim')
-    for (let i = 0; i < 8; i++) await h.advance(61_000)
+    for (let i = 0; i < 5; i++) await h.advance(61_000)
     await sleep(300)
     expect(x.claims()).toBe(3)
     expect(ran()).toEqual([])

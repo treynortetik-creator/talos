@@ -1,10 +1,7 @@
 # Local CI (`scripts/ci-local.sh`)
 
-> **2026-12-21: CI is Mac-only.** The Titan, Titan shard, Linux Titan, check-on-Titan and Hestia lanes are removed, with
-> `CI_TITAN_*`, `CI_HESTIA`, `CI_CHECK_WAIT`, `CI_CHECK_PART`, `CI_REMOTE_JOBS`, the macOS check subset and `ci-runner.sh fallback`.
-> Everything below about those, `linux`, `report-ci/linux`, `report-ci/check`, `report-ci/image` and `ci-part/check` describes removed
-> machinery; read it as history (see `docs/CI-MACHINES.md`). `report-ci/fast` and `report-ci/superseded` are still posted.
-> The archive tag `archive/linux-windows-2026-12-21` marks a main from just before the removal, with all of it.
+CI is Mac-only since 2026-12-21 and has no browser job since 2026-12-11. The archive tag `archive/linux-windows-2026-12-21`
+marks a main from just before the Linux and Windows lanes were removed.
 
 Pull requests and pushes to `main` are checked on your own Macs, not in GitHub Actions (`.github/workflows/ci.yml` is manual-only). `ci-local.sh` runs
 the same jobs and posts each result as a commit status, `local-ci/<job>`. A second machine can run the same
@@ -26,7 +23,7 @@ the job code it started with; the helpers it runs later (`ci-affected.sh`, `ci-d
 `ci-swift-retry.sh`) are still read from the checkout when used, so **do not `git pull` into a checkout while a hand run of
 `ci-local.sh` from it is waiting** (the runners are not exposed: one job each, in a workspace nothing changes meanwhile).
 
-**The `mod` job needs `CI_MOD_REAL=1` on a hand run.** It runs the real Claude Code CLI (`claude plugin validate`, `plugin test`) and, when the local one is not the pinned version, a throwaway npm copy fetched over the network. It does so only on purpose: `claude_at` (`scripts/ci-local/jobs-mod-browser.sh`) refuses with one line, and the job is red (never a pass, never "not tested"), unless `CI_MOD_REAL=1`. `ci-runner.sh` sets it for every CI run; a hand run says it: `CI_MOD_REAL=1 scripts/ci-local.sh --pr 39 --jobs mod` (a default `--jobs` list includes `mod`, so it needs it too). `ci-local.sh` keeps it out of every job's environment, and the test environment builders drop it, so a test (or a probe) never reaches the real CLI or npm. A `plugins/talos-app-mod/CLAUDE_CODE_VERSION` that is not `digits.digits.digits` (or `latest` for `--latest`) is refused the same way: an empty one once became `npm exec @anthropic-ai/claude-code@`.
+**The `mod` job needs `CI_MOD_REAL=1` on a hand run.** It runs the real Claude Code CLI (`claude plugin validate`, `plugin test`) and, when the local one is not the pinned version, a throwaway npm copy fetched over the network. It does so only on purpose: `claude_at` (`scripts/ci-local/jobs-mod.sh`) refuses with one line, and the job is red (never a pass, never "not tested"), unless `CI_MOD_REAL=1`. `ci-runner.sh` sets it for every CI run; a hand run says it: `CI_MOD_REAL=1 scripts/ci-local.sh --pr 39 --jobs mod` (a default `--jobs` list includes `mod`, so it needs it too). `ci-local.sh` keeps it out of every job's environment, and the test environment builders drop it, so a test (or a probe) never reaches the real CLI or npm. A `plugins/talos-app-mod/CLAUDE_CODE_VERSION` that is not `digits.digits.digits` (or `latest` for `--latest`) is refused the same way: an empty one once became `npm exec @anthropic-ai/claude-code@`.
 
 Options: `--jobs check,mod,image,desktop,mobile` (default all five, exactly the ones named; `browser` is not a job: the browser tests were cut on 2026-12-11 and a browser is broken live by hand instead), `--full` (no job is skipped, see "Running only what a change can affect"), `--latest` (also the advisory latest-CLI mod run),
 `--no-status` (post nothing), `--keep` (keep the scratch worktree), `--reap` (stop and clean up after runs that died, then exit). `TALOS_CI_FORCE_DESKTOP=1` runs the desktop job even
@@ -87,10 +84,9 @@ where that job really ran and passed, and every change since is in the diff.
 **When nothing is skipped.** `--full`; `--jobs` (it names exactly what to run); `--no-status` (a skip is a posted status, and a
 run that posts nothing has nowhere to say it); `TALOS_GUI_TESTS=1` or `TALOS_CI_FORCE_DESKTOP=1` (the GUI desktop tests read
 `apps/web`: the companion harness imports `apps/web/src`, and a test reads `apps/web/src/theme/tokens.css`); a rerun of a commit
-that already has `local-ci/*` statuses (above); and every `workflow_dispatch` of the runner (`ci-runner.sh run` adds `--full`):
-a manual trigger is the full run; and the nightly (`schedule`, 09:17 UTC), which tests main's tip with `--full` (and runs the
+that already has `local-ci/*` statuses (above); and a release dispatch of the runner (`-f release=true`: `ci-runner.sh run` adds `--full`; a plain dispatch skips as a push run does); and the nightly (`schedule`, 09:17 UTC), which tests main's tip with `--full` (and runs the
 bridge's security fuzz for 60 s, `TALOS_FUZZ_MS=60000`, instead of 8 s), in its own
-concurrency group that never cancels or is cancelled by a push run. `gh workflow run "CI runner" -f ref=main` is one by hand. A
+concurrency group that never cancels or is cancelled by a push run. `gh workflow run ci-runner.yml -f ref=main -f release=true` is one by hand. A
 waiting `--full` run never takes over a non-full run's result for the same commit (`--full` is part of that key). Pushes and
 pull requests skip. The job-level gates in `job_desktop` and `job_mobile` are unchanged and still apply to a job that runs.
 
@@ -113,7 +109,7 @@ A change of more than 500 files runs the whole suites of the areas it touches in
 suite. `scripts/test-lines.txt` holds the most lines of tests there may be (`scripts/test-lines.sh`): the gate refuses a change that goes over
 it or raises it, and whoever lands lowers it. The gate's Vitest runs with at most 7 workers, as CI's; `VITEST_MAX_WORKERS` changes that.
 
-The earlier audit (`docs/CI-AUDIT-2026-10-31.md`) declined to skip beyond desktop and mobile because a skip is the one change that
+An audit on 2026-10-31 declined to skip beyond desktop and mobile because a skip is the one change that
 can turn a real failure green. This is the owner's call to take it; the red-base rule, the exact-words rule and the full-run
 trigger are what keep it from doing that. Tests: `scripts/ci-affected.test.ts`.
 
@@ -122,9 +118,9 @@ trigger are what keep it from doing that. Tests: `scripts/ci-affected.test.ts`.
 A commit that lands through `gate.sh --push` has already had its tests run by the gate, on exactly that tree. When that run was the
 whole bridge suite (any change under `apps/bridge/` plans it: `bun-all`), the CI run of the same sha on the same Mac does not run it
 again: `step_bun_schedules` and `step_bun_rest` are one suite split in two (`--only` and `--skip` of `test/schedules/`), and the gate
-ran all of it. What the gate runs as a touched set (`vitest related`, the fast gate's few files, the planned e2e and browser specs)
+ran all of it. What the gate runs as a touched set (`vitest related`, the fast gate's few files)
 is not a CI job's suite, so it is never reused; neither are `typecheck` and `lint` (together 20 s of a 900 s `check`, not worth a
-rule), `contract`, Chronos, the Vitest suite and `browser`. `gate.sh --push` runs the whole Vitest suite only for a change of more
+rule), `contract`, Chronos and the Vitest suite. `gate.sh --push` runs the whole Vitest suite only for a change of more
 than 500 files (else only a hand-run `gate.sh --full` does), and no `vitest-all` record is taken.
 
 **The record.** `gate.sh` writes `<cache>/gate-results/<sha>/bun-all` (key=value lines, `end` last) when the step passed with exit 0,
@@ -179,15 +175,13 @@ before; both are read at each step, so no restart is needed. Tests: `scripts/gat
 
 ## Inside a run
 
-`docs/CI-AUDIT-2026-10-31.md` has the measurements behind this. A run used to be its jobs one after another: half of a
+A run used to be its jobs one after another: half of a
 21-minute run was a job waiting for its turn, and most of the rest was two suites asleep.
 
 1. **Setup, once:** `pnpm install` and `pnpm build`, if any job needs them. The jobs share one `node_modules` and one
-   `apps/web/dist` + `apps/relay/dist`, so nothing writes to those once the jobs start. The Playwright suites get
-   `SKIP_BUILD=1` and `E2E_SKIP_BUILD=1`. If setup fails, every job that needed it fails, with the reason in its log.
+   `apps/web/dist` + `apps/relay/dist`, so nothing writes to those once the jobs start. If setup fails, every job that needed it fails, with the reason in its log.
 2. **Jobs:** `check`, `mod` and `image` start together. `desktop` then `mobile` (they share a SwiftPM cache and a build wants
-   every core) wait for `check`'s quiet group (with check on Titan: for its macOS-only subset). `browser` waits for `check`
-   (with check on Titan: for the subset only). Results post as they finish. One red job does not
+   every core) wait for `check`'s quiet group. Results post as they finish. One red job does not
    stop the others. A job that dies without a result is red.
 3. **Inside `check`:** the quick gates (types, lint, and `pnpm notices:check`: THIRD_PARTY_NOTICES.md must match what setup's web build
    bundles), then the quiet group: the contract suite, then the bridge's
@@ -201,9 +195,8 @@ before; both are read at each step, so no restart is needed. Tests: `scripts/gat
    one each (also in `<short>-<job>.notrun` beside the log, the file a report reads), in any kind of run, so a report never reads as if they had passed. The same line is written wherever a job leaves
    steps out: after a red quick gate (the gates after it, every suite and the audit, the red one named; with parts on other machines
    the parts, not step_vitest), when setup failed (every step of the job), when the suites or desktop lock is not had in time (a
-   hostile run then does not go on, and never waits a second time), the part that would have run here or on another machine, check
-   on Titan after a red macOS subset ("its result was not read here"), the mod job's plugin test after a red validate, the browser
-   job when the browsers are not ready, the iPhone shell's Swift steps one by one after a red one, the desktop job's steps (all
+   hostile run then does not go on, and never waits a second time), the part that would have run here or on another machine,
+   the mod job's plugin test after a red validate, the iPhone shell's Swift steps one by one after a red one, the desktop job's steps (all
    of them with no usable tmux or no lock; after a red one, `apps/desktop/scripts/ci.sh` names `guards-test.sh` with the six
    scripts it runs, `auto-update-apply-test.sh` among them), and the image job's steps after docker, the build or a check
    failed. A hostile run
@@ -220,29 +213,7 @@ before; both are read at each step, so no restart is needed. Tests: `scripts/gat
    job around `ci.sh`, the mobile job around its Swift packages and Xcode steps; its typecheck and Vitest hold a slot of their
    own). A slot inside the mutex made the desktop job wait behind check's quiet group and loud suites (809 s became 2,233 s), and the
    Swift jobs need no slot of their own: the mutex already keeps them one at a time. Gates have the slots above CI's.
-   The e2e suite and the web specs don't take the mutex, so they can still sit beside another run's suites.
-   **The heavy lane** (`lane_run`, `locks/heavy-lane`, since 2026-12-14): the check job and the desktop job never run at the same time on a machine. A release run that ran them together took the load to 12-17 on 18 cores and eight timing tests failed (each passed when its lane ran alone). In release, `--full` and nightly runs only (`FULL=1`, which `CI_RELEASE=1` sets; the nightly runs `--full`), `run_job` takes the lane around the whole of either job; a push, PR, quick or `--jobs` run takes no lock and overlaps them as before, so everyday CI stays fast. Within the lane, so within a run check goes first (desktop waits for its quiet group, then for the lane) and across runs whoever polls first wins; the light jobs (mod, image, nyx) never take it. It is the outermost lock a job takes and gates never take it, so it joins no cycle. A holder that is gone is taken over at once (`ci_lock_try`); a live one is waited for up to `CI_LANE_TIMEOUT` (default 4500 s), after which the job is "not tested" (a `.refused` result: an error status, never a red, and a rerun of the sha tests it again). A check that runs with its part on another machine (`CI_CHECK_PART`) holds no lane while it waits, only for a take-back; a job group that dies in a live run lets go of its hold. Cost: about 54 min end to end instead of about 40.
-5. **Inside `browser`:** `pnpm test:e2e` as ever (relay, web specs, e2e suite), with the e2e suite on `ci_e2e_workers` workers: a worker is a relay, a bridge and a Chromium (about 3 cores and 6 GB), so it is the smaller of cores × 0.3 and GB ÷ 6, between 1 and 8. That is 3 on a 10-core Mac, which also runs builders (what it always ran) and 5 on 18 cores and 128 GB. Each test starts its own relay on its own port inside its worker, and the relay's auth state is per process, so workers share nothing; `E2E_WORKERS` in the environment still wins.
-
-### The macOS-only subset and the machine's load
-
-With `CI_TITAN_CHECK=on` check runs on Lemnos only the macOS-only subset (`step_macos_subset`: the bridge's bun files, then Vitest,
-then the contract files) and folds Titan's `ci-part/check` in. The subset is this run's quiet group: **the Swift jobs and browser
-wait for `quiet-done`, which check writes when the subset has ended** (pass or fail), the way they wait for the quiet group of
-today's check. Before this change check wrote it at once, so the subset ran beside a Swift build and Playwright, and on 18 cores the
-load average reached 40-60. bun's 20 s limit per test then fired across unrelated files (`restart-main`, `talos` "status works",
-the ledger test): 7 timeouts in 4 of the 44 runs of 2026-11-20..21, 3 of them in one run (b340427), and no test is retried any more,
-so each is a red main. The subset's size is not the cause: its Vitest part alone is 1,200-3,400 s of test time summed over its files, run on 7 workers
-(`root-install*`, `ci-local-*`), so a smaller worker cap would only lengthen it. Not overlapping is the fix.
-
-Cost: the desktop job starts when the subset ends (330-450 s alone) and has the cores to itself. Its own steps took about 500-700 s
-before Titan took check (2026-11-14..16: 640-780 s wall) and 1,100-1,250 s with the subset beside them, so the run is expected to
-finish about as before (desktop was already its longest job), with the subset itself faster. Browser's own wall time is 400-570 s,
-shorter than desktop, so it ends before desktop does. The cross-run case is not covered: another run's Swift job (one at a time,
-machine-wide) can still run beside this run's
-subset; another run's browser tests no longer can (they take the `suites` mutex since 2026-12-05, and the subset holds every slot of it). The new load lines will show whether the subset ever needs to wait on the desktop mutex.
-
-(`scripts/ci-subset-report.ts`, which read these runs, was removed on 2026-12-21 with the macOS subset.)
+   **The heavy lane** (`lane_run`, `locks/heavy-lane`, since 2026-12-14): the check job and the desktop job never run at the same time on a machine. A release run that ran them together took the load to 12-17 on 18 cores and eight timing tests failed (each passed when its lane ran alone). In release, `--full` and nightly runs only (`FULL=1`, which `CI_RELEASE=1` sets; the nightly runs `--full`), `run_job` takes the lane around the whole of either job; a push, PR, quick or `--jobs` run takes no lock and overlaps them as before, so everyday CI stays fast. Within the lane, so within a run check goes first (desktop waits for its quiet group, then for the lane) and across runs whoever polls first wins; the light jobs (mod, image, nyx) never take it. It is the outermost lock a job takes and gates never take it, so it joins no cycle. A holder that is gone is taken over at once (`ci_lock_try`); a live one is waited for up to `CI_LANE_TIMEOUT` (default 4500 s), after which the job is "not tested" (a `.refused` result: an error status, never a red, and a rerun of the sha tests it again). A job group that dies in a live run lets go of its hold. Cost: about 54 min end to end instead of about 40.
 
 ### A job can't outlive its run
 
@@ -260,8 +231,7 @@ removes the record with `posted-contexts` unread, so those statuses are left to 
 Each run has a record, `~/.cache/talos-ci/runs/<nonce>`: its job process groups, worktree, container and results. Results are per
 run, not per slot, so an orphan has nowhere to write that a later run reads. Four things enforce it:
 
-- **The run's own cleanup**, for a cancel or a normal end: INT to each job group (Playwright tears its web server down on INT
-  only), then TERM, then KILL.
+- **The run's own cleanup**, for a cancel or a normal end: INT to each job group, then TERM, then KILL.
 - **Anything still working inside the worktree is killed**, whatever its process group: that is how a detached server goes. The
   match is on the working directory, never a port, because the tests run this script under a fake `HOME` with the same ports
   as real slots.
@@ -269,38 +239,16 @@ run, not per slot, so an orphan has nowhere to write that a later run reads. Fou
 - **Whoever takes a lock from a dead run stops that run first**, using its record. So a slot, a port or a mutex can't be shared
   with what a dead run left behind, even inside that second. `run` also refuses new steps once the run is gone.
 
-Workers per suite (the web specs keep Playwright's default, 5):
+Workers per suite:
 
-| Suite      | Workers                      | Set by                          | Measured alone                                              |
-| ---------- | ---------------------------- | ------------------------------- | ----------------------------------------------------------- |
-| Vitest     | 4                            | `CI_WORKERS` (40% of the cores) | 9 workers 82 s · 5: 96 s · 3: 157 s                         |
-| `bun test` | 4 processes                  | `CI_WORKERS`                    | 1 process 435 s · 4: 132 s                                  |
-| schedules  | 6 processes (cores ÷ 3)      | `CI_SCHED_JOBS`                 | 1 process 579 s · 4: 154 s · 6: 118 s · 8: 113 s (18 cores) |
-| e2e suite  | 3 on 10 cores, 5 on 18 cores | `E2E_WORKERS`                   | 1 worker 500 s · 3: 248 s · 5: 187 s                        |
+| Suite      | Workers          | Set by          | Measured alone                                              |
+| ---------- | ---------------- | --------------- | ----------------------------------------------------------- |
+| Vitest     | 40% of the cores | `CI_WORKERS`    | 9 workers 82 s · 5: 96 s · 3: 157 s                         |
+| `bun test` | 40% of the cores | `CI_WORKERS`    | 1 process 435 s · 4: 132 s                                  |
+| schedules  | cores ÷ 3        | `CI_SCHED_JOBS` | 1 process 579 s · 4: 154 s · 6: 118 s · 8: 113 s (18 cores) |
 
-Don't run these side by side to save a few minutes without many real runs behind it. `check` and `browser` used to look like
-the obvious thing to overlap, and a run did take 7 minutes, but tests with short real-time waits on real child processes
-failed: 3 s for a frame or a Chronos answer, 5 s for an element. Each order below was tried on real runs, on a Mac that also
-had other CI runs and agents' tests on it:
-
-| Order                                                                  | Runs | Green | What failed                                                                             |
-| ---------------------------------------------------------------------- | ---- | ----- | --------------------------------------------------------------------------------------- |
-| Everything at once, 5 workers each                                     | 1    | 0     | contract, iPhone pinch, Vitest wizard; load 26                                          |
-| e2e then web, beside all four `check` suites                           | 3    | 1     | contract; one more failed on a long temp path of mine                                   |
-| Contract first, then three suites together, beside the browser job     | 2    | 1     | `session-runner.test.ts`                                                                |
-| Contract, `bun test` with capture, then Vitest, beside the browser job | 3    | 1     | `session-runner.test.ts`, two 5 s bun timeouts                                          |
-| Quiet group beside e2e, then loud group beside web                     | 4    | 0     | e2e 3 s wait, `session-runner.test.ts`, iPhone image viewer, contract                   |
-| One sensitive suite at a time, `browser` after `check` (now)           | 4    | 1     | iPhone `settings-home.spec.ts` deep links (05af6f1, f6a794b), Help chunk test (13a6db6) |
-
-The `(now)` counts are only the runs of this order that I could name: three red on an iPhone browser test (05af6f1 and f6a794b
-on the settings-home deep-link test, 13a6db6 on the Help chunk test; `logs/timings.tsv` has the first two with one job failed)
-and one green, main b13081b1, run 41456311587 on 2026-11-02, all six jobs: browser 871 s, check 432 s, desktop 554 s, image
-28 s, mobile 50 s, mod 3 s. Other runs of the same day are in `timings.tsv`; they are not counted because the file does not
-say which order each one used. An earlier six-job green is described under "What the runs showed" below.
-
-Starting a process is what gets slow on a loaded Mac: the CPU can be half idle while the load reads 20 or more. If those short
-waits are ever made robust, or agents stop running suites on this Mac at the same time, overlapping `check` and `browser` is
-the next 6 minutes to win: the side-by-side code (`together`, `wait_for_job`) stays for that.
+Starting a process is what gets slow on a loaded Mac: the CPU can be half idle while the load reads 20 or more, and tests with
+short real-time waits on real child processes then fail.
 
 A hostile or nightly run keeps its own log folder, `logs/hostile/` or `logs/nightly/` (`LOGS` in ci-local.sh, from `ci_logs_dir`):
 its job logs, `prev/`, `flakes.tsv`, per-test file and `timings.tsv` never mix with the push run's of the same commit (docs/CI-MACHINES.md,
@@ -308,8 +256,8 @@ its job logs, `prev/`, `flakes.tsv`, per-test file and `timings.tsv` never mix w
 
 Every run ends with `ci-local: timing: waited Ns, setup Ns, jobs Ns` and adds a line to `logs/timings.tsv`: date, sha, slot,
 jobs, waited, setup, jobs' wall time, failures, then each job that ran as `<job>=<wall>/<own steps>` seconds. A job's wall
-time includes any wait for another job (browser waits for the whole of check), so its own steps are the wall time less that
-wait; the result line says both (`✓ browser (984s: 457s of its own steps, 527s waiting for another job)`). Each step's time
+time includes any wait for another job, so its own steps are the wall time less that
+wait; the result line says both. Each step's time
 is in the job log as `[step] <seconds> exit <code>: <command>`, so the next audit needs no detective work. Each job log
 starts with the bun it runs (`bun: 1.4.4 (<path>)`), and the row's eleventh column is the run's bun (`bun=1.4.4`; older rows lack it),
 then a twelfth, the seconds of Chronos's suite inside `check` on this machine (`chronos=118`; `chronos=-` when it did not run here, a
@@ -323,7 +271,7 @@ fired on tests that passed every assertion but ran slowly beside other files. Ex
 written. A file also has a wall-clock limit, 5 minutes (`--file-timeout <seconds>` or `BUN_TEST_FILE_TIMEOUT`); this is the bun runner's only: a Vitest file has just its tests' own timeouts, 30 s unless a test declares more (`scripts/root-install-v1-gate.test.ts` declares 900 s). Bun's test
 timeout cannot stop a file stuck in one synchronous call, so past the limit the runner kills that file's process tree, reports
 the file red and carries on; a file still alive 10 s after the kill is red as "did not die after SIGKILL" and left behind.
-`--shard K/N` runs pile K of N: the files (after `--only` and `--skip`) sorted biggest first and dealt each to the lightest pile so far, the same piles on every machine, every file in exactly one (`docs/CI-MACHINES.md`). `scripts/test-parallel.test.ts` also asks `bun test` which files it would run and compares, so a file can't drop
+`--shard K/N` runs pile K of N: the files (after `--only` and `--skip`) sorted heaviest first and dealt each to the lightest pile so far, the same piles on every machine, every file in exactly one (`docs/CI-MACHINES.md`). `scripts/test-parallel.test.ts` also asks `bun test` which files it would run and compares, so a file can't drop
 out of CI unnoticed. `pnpm test:bun` is still the plain one.
 
 ## Before you push
@@ -337,10 +285,7 @@ The rules every builder follows (worktrees, no new test by default, heavy work a
 what a landing note carries) are one Claude Code project skill, `.claude/skills/talos-build/SKILL.md`. A builder brief says
 "load talos-build" instead of pasting them. Claude Code loads project skills from `.claude/skills/` in the folder it starts
 in and each parent up to the repository root, so any builder started inside a checkout or worktree of this repository has
-it, on every system:
-
-- **macOS and Linux:** start Claude Code in the repository root (or any folder of a worktree).
-- **Windows:** use WSL. Clone the repository inside the WSL file system, and start Claude Code there, in the repository root.
+it (start Claude Code in the repository root, or any folder of a worktree).
 
 There is nothing to install: pulling `main` brings the newest copy. The skill's own version line and changelog say what changed.
 
@@ -348,7 +293,7 @@ There is nothing to install: pulling `main` brings the newest copy. The skill's 
 
 One gate for every machine and every builder. It **refuses** on any failure, and when it cannot run at all (no node or pnpm on
 PATH, no `node_modules`, a `pnpm-lock.yaml` newer than `node_modules`, or no bun when bridge tests are needed): a gate that
-cannot run is not a pass. In order, stopping at the first that fails:
+cannot run is not a pass. In order (a failed check stops it there; a failed test step does not, below):
 
 1. **typecheck**: `pnpm typecheck`, the whole workspace. Every package's `typecheck` (and `typecheck:mod`) goes through
    `scripts/typecheck.mjs`, which runs **tsgo** (`@typescript/native-preview`, pinned exactly in the root `package.json`) by default and
@@ -356,14 +301,11 @@ cannot run is not a pass. In order, stopping at the first that fails:
    tsc exits 2 on type errors and tsgo 1, and the wrapper exits 1 for either, so nothing may read the number. The nightly
    (`CI_NIGHTLY=1`, `scripts/ci-local/jobs-check.sh`) runs one more pass with `TALOS_TYPECHECK=tsc` after the suites and the audit (a red one turns the nightly red and
    never hides them), so a checker difference shows within a day. The compiler is the repo's own, `node_modules/.bin/<name>`, never one
-   found on PATH; the e2e package is covered too (tsgo and tsc gave identical output on it).
+   found on PATH.
 2. **lint**: `biome check .`, the whole tree.
 3. **personal**: `scripts/check-no-personal.sh` on the working tree, with the private list (`scripts/personal-denylist.txt`) from
    this checkout or the main checkout of the repository. When there is none it says so, and only the generic rules run.
-4. **size**: the production file size budget (`scripts/size-budget.test.ts`). `docs/AGENT-GUIDE.md` past its limit, or a failed docs check in that step, refuses. A production
-   file over 1,000 lines is a warning: after the step the gate prints `size: warning: <path> is <n> lines (limit 1000)` for each one (` (new)` is added to a file not on the closed list)
-   (`node scripts/size-report.ts --warn`), and `--checks-only` shows the same lines. They never refuse.
-5. **suites**: the tests of what changed since the base (by default the merge base with `origin/main`), uncommitted and
+4. **suites**: the tests of what changed since the base (by default the merge base with `origin/main`), uncommitted and
    untracked files included. A file in a Vitest project goes to `vitest related`, which runs the tests that import it. A bridge
    source file runs the bridge test files that import it by name; a changed bridge test file runs itself. A change to
    `packages/protocol` or `packages/testkit` runs the whole bridge suite. A shell or Python script runs the tests that name it, and any file under `kit/`, or a script anywhere, also runs the tests
@@ -372,16 +314,30 @@ cannot run is not a pass. In order, stopping at the first that fails:
    when it is two or more levels deep (the file's own, or one above it); of the top-level folders only `kit`, which its tests
    read whole. Never `apps` or `scripts`, which tests name only to build paths. `--plan` prints on stderr which test was picked
    for which folder.
-   A changed e2e spec (`e2e/tests/`) runs itself, and a change to what every spec runs on (the e2e harness, its config or
-   package) runs them all: Playwright, one worker, Chromium. When Playwright or its Chromium isn't
-   installed the gate skips the e2e specs with one `gate: e2e specs skipped` line (browser tests are not required); a probe that errors
-   instead of answering refuses. A docs-only change runs no suite.
-   An e2e spec that drives one source folder says so on a line of its own, `// gate-reads: <pattern>...` (the guards' line: case
-   patterns, `*` matches `/`), and runs when a changed or deleted file matches it, in the e2e list only
-   (`schedules.spec.ts` reads `apps/bridge/src/schedules/*`). Name a narrow folder or file, never `apps/bridge/src/*`: a wide mark runs
-   the e2e specs on almost every push. The fast gate keeps these specs, under the heavy lock, and no other e2e spec.
+   A docs-only change runs no suite. There are no browser tests in the gate.
 
-`--full` runs every Vitest project, the whole bridge suite and every e2e spec instead of the touched ones. `--base <ref>` measures the change
+**Every red at once, and side by side** (`scripts/gate/side-by-side.sh`). A red test step (Swift, Vitest, bridge, contract) does not
+stop the gate: the others still run, and the end has one `gate: REFUSED: <step> failed (above)` line for each. A step that crashed,
+was killed or never finished is red. When the whole bridge suite is planned, the contract suite and `test/schedules/` run first and
+alone, then the Vitest steps and the rest of the bridge suite run side by side, each lane's output printed whole when it is done. A
+planned Swift build has the personal scan beside it. TERM, INT or HUP ends every step's process group.
+
+**Web and protocol run whole** for a change to `apps/web`, `packages/protocol`, or a source those suites import (`plan_suites`), in
+every planned gate, `--direct` too; their files are then left out of `vitest related`, so none runs twice.
+
+**The test-line limit** (`scripts/test-lines.txt`) is set at the landing: a hand-run `--checks-only` prints a warning for a change
+over it and passes. Every gate a push can follow still refuses, the two checks-only ones included (`gate-push.sh` and the burn
+hook set `GATE_TEST_LINES=refuse`).
+
+**The same tree is not tested twice** (`scripts/gate/carry.sh`). A complete green pass of the whole bridge suite, or of the web and
+protocol projects run whole, is recorded; the next touched, `--fast` or `--direct` gate of exactly the same tree (same tools,
+machine, command and knobs, less than a day old, a clean work tree) prints `carried over from HH:MM (same tree)` and runs only the
+files that always run fresh: approvals and permissions, sign-in and pairing, privacy, install and update
+(`scripts/gate/always-fresh.txt`, and any test naming a path of `docs/protected-paths.txt`). Never read by `--full`, `--light`, CI,
+the night run or the land broker. `GATE_CARRY=0`, or a `reuse-off` file in the CI cache, turns it off. What it cannot stop: code
+running as the same user can write a record of the right shape for a later gate.
+
+`--full` runs every Vitest project, and the whole bridge suite instead of the touched ones. `--base <ref>` measures the change
 against another ref. `--plan` prints the steps and the suites' files and runs nothing. `scripts/gate.test.ts` checks the
 mapping.
 
@@ -406,8 +362,7 @@ gates waited a median 19 minutes for the heavy lock behind CI, and any bridge ch
   `corepack enable --install-directory`; the machine's own corepack and `PATH` are untouched, and the folder is removed). A
   harness fault that only a corepack pnpm shows reached main (KIT-8, 2026-11-16), because no CI machine has one first on `PATH`.
   No corepack fails the step ("corepack missing"); it never skips. CI's check job runs it as its own step, beside Vitest and the bun suite
-  (`step_corepack_install`, left out with the install tests when `KIT_SKIP` says nothing they run changed), and the macOS-only
-  subset that Lemnos runs for check on Titan ends with it.
+  (`step_corepack_install`, left out with the install tests when `KIT_SKIP` says nothing they run changed).
 
   A release dispatch (`-f release=true`, `CI_RELEASE=1`, part of the run's settings key so a reuse never crosses it) and the nightly
   (`CI_NIGHTLY=1`) leave out our own tools' tests and all but the core of the installer's ("Test groups", above), and this corepack step.
@@ -423,8 +378,7 @@ rule and the keep-out list are for the code a test checks, not the test, so a `s
 longer forces the full gate. A test helper that is not a test file (`scripts/root-install-harness.ts`,
 `apps/bridge/test/helpers.ts`, a fixture) still counts as code; the protected paths and the 60-file limit apply as before. Every
 fall back to the full gate adds one line to `~/.cache/talos-ci/logs/fast-fallbacks.tsv` (`TALOS_CI_CACHE`): UTC time, machine,
-sha, the printed reason and the changed files that tripped it, so the keep-out list can be cut by evidence. It runs no old-client step, no e2e spec but those whose `// gate-reads:` line matches a changed file (they take the heavy lock), and of the browser specs only the **changed spec files** (`apps/web/test/**/*.spec.ts`, still there; never a feature's folder of specs or the smoke set, which CI runs), each on every Playwright project that takes it: desktop, iphone and pixel; `iphone-se` as well for `cards/permission-sheet.spec.ts` (`--plan` prints them on stderr as `web projects: <spec> -> <projects>`). A change to more than `WEB_SPECS_MAX` (40) specs is the full gate; a deleted spec runs nothing. A fast gate with such a spec **takes the heavy lock** (the light checks run first, outside it; the suites it chose run inside it) and skips the browser specs with one `gate: browser specs skipped` line when Chromium or WebKit is not installed (browser tests are not required; a probe that errors refuses); one with none **takes no heavy lock**: the bridge files run through `test-parallel.ts
---files`, 2 at a time (`GATE_FAST_JOBS`). Why direct only: `src/bridge.ts` reaches 317 of the 321 bridge source files, and 283
+sha, the printed reason and the changed files that tripped it, so the keep-out list can be cut by evidence. Why direct only: `src/bridge.ts` reaches 317 of the 321 bridge source files, and 283
 of the 371 bridge test files reach `bridge.ts` (through `test/helpers.ts` and four harnesses). Following imports further picks
 about 283 test files for almost any source change (measured 2026-11-14), which is most of the suite.
 
@@ -459,8 +413,8 @@ It gates with `--fast` (above), which runs the full gate by itself where it must
 3. **Pushes the gated commit**, by its sha: a commit made, or a tracked file changed, while the gate ran refuses the push.
    A push rejected because the branch moved is rebased and tried again, up to 3 times; a rebase that fails stops at once.
    When the new commits are words only (under `docs/`, or a Markdown file at the top), none of them is this change's, and
-   this change runs no test suite at all (tests in every project read docs from disk), **only typecheck, lint, personal,
-   size and timing run again** (`gate.sh --checks-only`). That is not the full gate: it relies on CI, which runs every suite on `main`
+   this change runs no test suite at all (tests in every project read docs from disk), **only typecheck, lint, personal
+   and timing run again** (`gate.sh --checks-only`). That is not the full gate: it relies on CI, which runs every suite on `main`
    after the merge. Anything else, or a diff that cannot be read, runs the whole touched set again.
 
 While the gate runs, a background loop renews the lease every 4 minutes (over exactly the one it set). If another machine
@@ -578,13 +532,13 @@ rules alone. The watch closes that gap within minutes instead of at the next gat
 
 | Setting               | Default                | Meaning                                                                                                                                                                     |
 | --------------------- | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `CI_SLOTS`            | 3                      | Runs that may go at once. Extra runs queue.                                                                                                                                 |
+| `CI_SLOTS`            | 3                      | Runs that may go at once, never more than `CI_MAX_SUITES` (2). Extra runs queue.                                                                                            |
 | `CI_MAX_LOAD`         | 14                     | A new run waits while the 5-minute load average is above this. `0` turns the check off.                                                                                     |
 | `CI_LOCK_TIMEOUT`     | 3600                   | Seconds a run waits for a slot (or a job waits for a mutex) before giving up.                                                                                               |
-| `TALOS_CI_PW_PORT`    | 4873                   | Slot 1's Playwright port; slot N uses this + 10·(N−1). Not usable by hand, see below.                                                                                       |
+| `TALOS_CI_PW_PORT`    | 4873                   | Slot 1's web preview port; slot N uses this + 10·(N−1). The script unsets it before any test runs.                                                                          |
 | `TALOS_CI_IMAGE_PORT` | 18080                  | Slot 1's image-test port base; slot N uses this + 100·(N−1).                                                                                                                |
 | `TALOS_CI_CACHE`      | `~/.cache/talos-ci`    | Locks, logs and caches. A different one gives a separate set of slots, to try a change to this script beside real runs. The script unsets these three before any test runs. |
-| `CI_WORKERS`          | 4                      | Workers per big suite, see above.                                                                                                                                           |
+| `CI_WORKERS`          | 40% of the cores       | Workers per big suite, see above.                                                                                                                                           |
 | `CI_REPO`             | from `gh repo view`    | `owner/name` to post statuses to; set, `gh repo view` is not called. The runner sets it.                                                                                    |
 | `CI_STATUS_WHERE`     | the machine's own name | What a status says it ran on ("passed on ci-runner in 41s"); see "Reading statuses from two machines".                                                                      |
 | `CI_STATUS_URL`       | none                   | Link on every status (`target_url`). The runner sets it to its workflow run.                                                                                                |
@@ -592,39 +546,29 @@ rules alone. The watch closes that gap within minutes instead of at the next gat
 | `CI_WT_BASE`          | `$TMPDIR`              | Where scratch worktrees go. The runner sets it to its cache, because `$TMPDIR` there is wiped between jobs.                                                                 |
 | `CI_SLEEP_GUARD`      | off                    | `1` fails a job the Mac slept through instead of warning (below).                                                                                                           |
 
-Two runs at once is the normal case now; the third slot is rarely used (`docs/CI-AUDIT-2026-10-31.md`), and `CI_MAX_LOAD`
-holds it back on a busy machine, which is what you want: two runs at once already use the 10 cores.
+So two runs at once is the most by default, and `CI_MAX_LOAD`
+holds the second back on a busy machine.
 
 Each run holds one slot, `~/.cache/talos-ci/locks/slot-N`, and gets its own:
 
 - scratch worktree (your checkout is never touched) and temp dir (`~/.cache/talos-ci/tmp/talos-ci-sN`, emptied at the
-  start and removed at the end; every job runs with `TMPDIR` pointing at it, `check` and `browser` at a folder of their
+  start and removed at the end; every job runs with `TMPDIR` pointing at it, `check` at a folder of its
   own inside it). It is under `$HOME`, like the slot's lock,
   and never under the shared `$TMPDIR`: a run with another `HOME` (the tests run this script with a fake one, in any
   checkout) has other locks, so it must not be able to name this directory;
-- Playwright port `PW_PORT` for the web specs' `vite preview` server (`pnpm test:e2e` in `apps/web`, PR #49): 4873, 4883,
-  4893, …;
 - image-test host port, in a range of its own (slot N: 18080 + 100·(N−1) + 0..99), container name
   `talos-ci-sN-<sha>-<pid>` and image tag `talos-relay:ci-<sha>-sN`;
 - npm cache for the throwaway Claude Code CLI in the mod job (`~/.cache/talos-ci/npm-sN`).
 
-Everything else that listens already picks a free port: the e2e suite (`e2e/`), the relay specs and the Vitest fakes use
-port 0.
+The Vitest fakes pick a free port.
 
 Some steps use something there is only one of per Mac. Those hold a mutex, `~/.cache/talos-ci/locks/mutex-<name>`, for
 that step only, and the rest of the run goes on in parallel:
 
-| Mutex                | Step                                 | Why it can't be split                       |
-| -------------------- | ------------------------------------ | ------------------------------------------- |
-| `desktop`            | all of `apps/desktop/scripts/ci.sh`  | shared SwiftPM scratch + cache, GUI session |
-| `playwright-install` | `playwright install chromium webkit` | one shared browser download folder          |
-| `docker`             | starting Docker (its colima profile) | one Docker VM                               |
-
-The `playwright-install` step is skipped when `playwright install --dry-run chromium webkit` names build folders that all hold
-`INSTALLATION_COMPLETE` (no mutex, no wait). Otherwise it runs with `PLAYWRIGHT_SKIP_BROWSER_GC=1` and a group time limit,
-`CI_PW_INSTALL_LIMIT` (300 s), and a `__dirlock` older than that with no install running is cleared first. The cleanup is off
-because it reads the `browsers.json` of every project listed in `ms-playwright/.links`, and a link into `~/Desktop` made that
-read hang in the kernel (0% CPU, no output) for 20-30 minutes, twice. Unused browser builds are no longer deleted: remove one by hand.
+| Mutex     | Step                                 | Why it can't be split                       |
+| --------- | ------------------------------------ | ------------------------------------------- |
+| `desktop` | all of `apps/desktop/scripts/ci.sh`  | shared SwiftPM scratch + cache, GUI session |
+| `docker`  | starting Docker (its colima profile) | one Docker VM                               |
 
 ### The heavy lock and its guard
 
@@ -673,11 +617,11 @@ process's environment, while the machine's file or the default says 4, puts that
 shares the slot with CI, the old way. The desktop mutex (`heavy-lock.sh desktop`, `locks/mutex-desktop`) stays one:
 Swift desktop suites never run two at a time. No gate holds it (`gate.sh` runs no Swift suite); a builder's own
 `apps/desktop/scripts/test.sh` or `ci.sh` does, for as long as it runs, and CI's desktop job waits behind that, CI first among
-the waiters. Titan's shared flock (`CI_SHARED_LOCK`) still serialises across the distros; set
-`TALOS_HEAVY_SLOTS=1` there.
+the waiters.
 
 **Gate and CI take turns (one Mac).** The slots above keep CI's holds and a gate's apart, but the two ran at the same time on
-purpose, and CI's runs do more than hold a slot (install, build, the e2e and web specs, the image job take no slot), so a run that
+purpose, and CI's runs do more than hold a slot (install, build
+and the image job take no slot), so a run that
 started in the middle of a gate pushed the load to 40 to 60 and failed the gate's timing-sensitive tests. Now, with two slots or more,
 **a gate's hold (anything `heavy-lock.sh run`: the gate's suites, a loop, an eval) and an admitted CI run never overlap**. Two
 classes take turns: _CI_ is a whole `ci-local.sh` run, from the moment it has a run slot (`locks/slot-N`) to the end of its cleanup;
@@ -727,18 +671,17 @@ _gate_ is a hold of one of the gate slots (K+1..N). Nobody is stopped: a class t
   cap (above) until it runs or gives up at `CI_LOCK_TIMEOUT`; a run counts from the moment it holds a run slot, including an idle wait for another run of the
   same commit. After `TALOS_TURN_ALERT_S` (1200 s) of waiting ONE alert file goes to `alerts/` (what waits, for whom, how long). Each
   wait of 1 s or more is a row of `logs/lock-waits.tsv` (kind `turn`), and `heavy-lock.sh status` shows who holds the machine and who waits.
-- **A run that waits only for a part.** When check or browser waits for a part on another machine (`CI_CHECK_PART`,
-  `CI_BROWSER_E2E_PART`, or check's parts on other machines), no heavy step of that job is going, and a waiting gate may go. The fold
+- **A run that waits only for a part.** When check waits for its parts on other machines, no heavy step of that job is going, and a waiting gate may go. The fold
   loops mark it (`ci_fold_wait`: `runs/<nonce>/results/folding-<job>`, with the run's jobs listed in `runs/<nonce>/jobs`); a run is idle, and
   does not hold the turn, while **every** job of it that has not ended carries the mark (a job that has not started, or runs a heavy step, makes the run
   hold as before). When the part answers, what follows is light and the mark is simply cleared; when the part is taken back (its job
-  ended with no answer, or `CI_CHECK_WAIT` / `CI_BROWSER_E2E_WAIT` ran out, or a late shard part) the job first takes the turn again
+  ended with no answer, or a late shard part) the job first takes the turn again
   (`ci_fold_resume`: under the turn lock it clears the mark at once, so gates that come later wait behind this run, and then it waits,
   saying so, for the gates that hold the machine now; nothing is stopped); past `CI_TURN_MAX_S` it goes ahead beside the gate, loudly, with an
   alert ("resumed beside a gate"). A run started inside a holder (a gate's hold) only clears the mark. `heavy-lock.sh status` lists such runs as
-  "CI runs waiting only for a part". The wait of a part is a whole job's only when every other job of the run has ended or waits too (browser
-  waits for check, desktop for check's quiet group): in a run with other work going the run holds as before, so this helps most with check
-  or browser alone waiting for Titan, and little with the 120 s look at check's shard parts. A gate that went while a run was idle, and still
+  "CI runs waiting only for a part". The wait of a part is a whole job's only when every other job of the run has ended or waits too (desktop
+  waits for check's quiet group): in a run with other work going the run holds as before, so this helps most with check
+  waiting alone, and little with the 120 s look at check's shard parts. A gate that went while a run was idle, and still
   holds when the part is taken back, delays that take-back by its remaining hold: never an overlap, short of `CI_TURN_MAX_S`.
 - **A run yields to a waiting gate between holds.** A CI run holds its run slot from its start to its end (35 to 60 minutes), so a gate used to
   wait for the whole run, though the run takes the heavy lock only in pieces. Now a CI job that is about to ask for a slot of the suites mutex
@@ -767,31 +710,20 @@ _gate_ is a hold of one of the gate slots (K+1..N). Nobody is stopped: a class t
   With one heavy slot everyone already shares it, so none of this applies. A copy of the scripts from before this change
   (a worktree not yet rebased) does not look; it still sees the run slots and gate slots, so a new gate waits for its CI, but an
   old gate or an old CI run may still start beside the other, as before, until it has the new scripts.
-- **Not covered.** The gate's light steps (typecheck, lint, personal, size), which run outside the heavy lock, and the desktop
+- **Not covered.** The gate's light steps (typecheck, lint, personal), which run outside the heavy lock, and the desktop
   mutex (a builder's own Swift suite): both stay as they are.
 
 Each slot's command is given its own copies of everything the suites share, all from `TALOS_HEAVY_SLOT=<k>`:
 
 | What                     | Slot k                                                                                       | Where it is used                           |
 | ------------------------ | -------------------------------------------------------------------------------------------- | ------------------------------------------ |
-| `PW_PORT`                | 4173 + 10 * (k - 1) (`TALOS_HEAVY_PW_PORT` moves the base)                                   | the web specs' `vite preview` server       |
 | `TALOS_TEST_TMUX_PREFIX` | `talos-test-s<k>`; every tmux `-L` a test makes starts with it; never `talos`                | the bridge tests that run a real tmux      |
 | `TMPDIR`                 | `<cache>/tmp/talos-hv-s<k>` (`TALOS_HEAVY_TMP` moves the base), with more than one slot only | every `mkdtemp`, the run folders, hub.sock |
 
-Playwright starts its web server in a process group of its own, so killing a stopped holder's group does not reach it, and an
-orphan keeps the slot's port. A stopped holder is therefore asked to stop with INT first (what Playwright tears its server down
-on), then TERM, then KILL; and a hold stops an orphaned `vite preview` on its slot's port, at its start and at its end. The tree is `sh -c "vite build
-&& pnpm exec vite preview"`, then pnpm, then node, and when the run goes only that shell (the group's leader) is re-parented to pid 1,
-so an orphan is told by its **group's leader** (gone, or with pid 1 for parent), and only when its command is `vite preview` with
-`--port <the slot's port>` whole and its working folder is in a Talos checkout (this repository's worktrees): another project's
-preview is never stopped. A server whose run lives (a run by hand on 4173) is never touched: the hold says on stderr who has the port, and the
-gate's web specs step refuses, naming the pid, instead of a spec failing on a port that is taken.
-
 The folder is emptied when the hold starts and removed when it ends (or by the waiter that takes the slot from a dead holder).
-CI's own slots keep their own ports (`ci_slot_env`: 4873 and up) and `talos-ci-s<n>` folders, which a heavy slot never uses, and a
-CI run's suites keep CI's (a ci-local job gets none of this). The first gate slot is 2, so a gate's preview port is 4183 and up;
-with one slot it is 4173, the port a plain run uses, and `TMPDIR` is untouched. The relay, bridge hub and e2e harness servers bind port 0 and have no fixed port. Check pty headroom before raising
-`TALOS_HEAVY_SLOTS`: `sysctl kern.tty.ptmx_max` (511 here) against the peak one gate uses (`ls /dev/ttys* | wc -l` while it runs).
+CI's own slots keep their own `talos-ci-s<n>` folders, which a heavy slot never uses (a ci-local job gets none of this). The first
+gate slot is 2; with one slot `TMPDIR` is untouched. Check pty headroom before raising `TALOS_HEAVY_SLOTS`: `sysctl
+kern.tty.ptmx_max` (511 here) against the peak one gate uses (`ls /dev/ttys* | wc -l` while it runs).
 
 A waiter that is not first in line still takes the lock once it has sat free, with no living holder, for `CI_DEFER_GRACE`
 seconds (default 15): a waiter running other lock code (main's old first come first served during a changeover, or a branch's
@@ -808,15 +740,6 @@ Queue runs from opening the PR until the first check starts on the landed revisi
 Checks run until the last completed check or matching LAND review. Land runs from there to the landing commit on burn.
 A negative land time means the verdict was posted after the commit. Total covers the
 whole interval, even when GitHub has no check times. Skipped jobs do not count.
-
-**One heavy lock across WSL distros (Titan).** Titan's Ubuntu (gates, the whole-suite runs other machines ask for) and talos-ci
-(the runner) share one VM but each has its own `~/.cache/talos-ci` and its own PID namespace, so neither side's mutex can see
-the other's holder. `CI_SHARED_LOCK=/mnt/wsl/talos-ci-suites.lock` (`/mnt/wsl` is one tmpfs for every distro), set in the
-runner's `.env` and in the gate's environment, adds a kernel flock on that file around the `suites` mutex's command, so a heavy
-run on one side waits for the other. The kernel frees it with its holder; the command runs without the lock's fd, so a server a
-test leaves behind never keeps it; a holder's descendants (`TALOS_SHARED_LOCK_HELD`) pass straight through. Titan's
-`browser-e2e` part and the browser job (Titan's `browser-titan` included) take the `suites` mutex around their tests for this: setup, the wait for `check`, the browser install and the fold of a part are outside it. The browser job's lock not had in time runs no test and is `not tested: RUNNER:` (an `error` with `browser.refused` and NOT RUN lines, which `ci-runner.sh redispatch` asks for again, within `CI_REDISPATCH_MAX`), never a red or a green, and its log says `browser: lock wait Ns`. Unset (every other machine): nothing changes.
-On Titan, every heavy run in Ubuntu starts from a shell that sourced `~/Talos/gate/wsl-env.sh`, which sets `CI_SHARED_LOCK`. That covers a gate, a push, and a landing's own typecheck or test run (`~/Talos/gate/bin/titan-heavy <name> -- <cmd>` wraps `heavy-lock.sh run`). A bare `bun test` or `vitest` there runs beside a CI job: on 2026-12-05 that turned main's `browser-titan` run red with timeouts.
 
 Load testing (N runs under a CPU burner, for flake hunting) goes through `scripts/cpu-burn.sh [--cores N] [--seconds S] --
 <cmd>` and nothing else: it takes the heavy lock itself (or refuses with exit 75 and never burns), caps the run at 600 s,
@@ -879,21 +802,17 @@ process through `apps/desktop/scripts/gui-tests.sh`, which fails a process that 
 (AppKit has ended a whole test process early that way) and one that matched no tests. `gui-tests-test.sh` checks that gate in every
 run, with a stand-in runner and no windows.
 
-## Pieces for the split over machines (docs/CI-MACHINES.md, phase A)
+## Pieces for the split over machines (docs/CI-MACHINES.md)
 
-`ci-local.sh` now has the pieces `docs/CI-MACHINES.md` builds on. **With none of these set, a run is today's run**; the workflow
-that sets them comes with phase A step 4.
+`ci-local.sh` has the pieces `docs/CI-MACHINES.md` builds on. **With none of these set, a run is a one-machine run.**
 
 - `CI_SHARD_TOOLS` (from the plan, e.g. `tmux|`): the tools of the machine that runs each bridge shard, handed to the
   runner as `--pile-tools`; a part machine missing a tool its pile needs refuses the part (`error`) and the machine that
   runs check takes it (docs/CI-MACHINES.md, "Tools a test file needs").
-- `CI_REMOTE_JOBS` (phase B, `image` with `CI_TITAN_IMAGE=on`): jobs another machine of the run posts. They are left out
-  here (not run, nothing posted) and the rest is a default run, skips planned as before; `ci-runner.sh fallback` takes one over
-  in a run of its own when that machine does not answer.
 - `--sha <full sha>`: the commit the plan fixed. A PR or ref that now points elsewhere is tested by its newer run; this one says
   so, tests nothing and posts nothing.
 - `CI_STATUS_PREFIX` (`local-ci`, `ci-part` or `report-ci`): where a job's status goes. The part jobs (`bridge-shard-1`,
-  `bridge-shard-2`, `vitest`, `browser-e2e`) and the report-only ones (`linux`, `stock-mac`) are refused under `local-ci/`, so
+  `bridge-shard-2`, `vitest`) are refused under `local-ci/`, so
   they can never post into a gating context. A run's record keeps each context, so a cancel closes it under its own prefix.
 - `CI_ATTEMPT_URL` (the workflow attempt's link prefix): two answers for one context. A context another machine of this attempt
   already answered is not run; right before a final post the commit's full status list is read again, so a red from any
@@ -901,7 +820,7 @@ that sets them comes with phase A step 4.
   error. Without it nothing is read.
 - The part jobs run a piece of `check`: `bridge-shard-K` is `test-parallel.ts --skip test/schedules/ --shard K/2` on
   `CI_PART_JOBS` processes (dropped, with nothing posted, for a commit whose runner has no `--shard`), `vitest` is the root
-  suite on `CI_PART_WORKERS` workers. `linux` runs the supervisor files and `history-corrupt.test.ts` on 2 processes.
+  suite on `CI_PART_WORKERS` workers.
 - `CI_REMOTE_PARTS` (`<part>:<machine> ...`, with `CI_RUN_ID` for the jobs API): `check` folds those parts in instead of running
   them. The quiet group and the loud group become one hold of `suites`; at its end a part whose machine never picked it up
   runs here; one still working gets `CI_PART_WAIT` (120 s) and then runs here too (a part queued for a lock on its own machine does
@@ -912,45 +831,18 @@ that sets them comes with phase A step 4.
   the owner's home (`CI_LIVE_HOME`, default `/Users/$CI_LIVE_OWNER`), live folders or tmux folder (`CI_LIVE_TMUX`), has
   `claude` or `chronos` on `PATH`, or runs inside tmux.
 - `docker_up` on a Mac leaves a `colima-start` marker in the run's record only while a `colima start` it began runs, and only if `colima status` said the VM was down first. A reap (`ci_end_run`) stops that profile only if the marker is there and `docker info` still fails: a VM that is up and serving another run is never stopped.
-- `docker_up` on Linux starts rootless Docker with `systemctl --user start docker`; colima only on a Mac.
 
 Self-hosted jobs check the workspace filesystem before checkout or job work (not the close, inbox, relays and green jobs,
-which must run on a full disk, and not GitHub-hosted runners). On WSL it also checks the Windows C drive
-when mounted at `/mnt/c`. Set the repository variables `CI_DISK_WARN_GB` and `CI_DISK_FAIL_GB` to whole GB thresholds
+which must run on a full disk, and not GitHub-hosted runners). Set the repository variables `CI_DISK_WARN_GB` and `CI_DISK_FAIL_GB` to whole GB thresholds
 (defaults 50 and 10). Below the warning threshold, the check adds a warning annotation and writes it to the job summary.
 Below the failure threshold, the check fails the job.
 
-The Linux image jobs (ci.yml image, ci-runner.yml titan) prune unused Docker build cache and dangling images after the build
+The Linux image job (ci.yml) prunes unused Docker build cache and dangling images after the build
 attempt. The Mac jobs never prune: the Mac's Docker is the owner's own. Set `CI_DOCKER_CACHE_KEEP`
 as a repository variable with a Docker storage size such as `20GB` (the default).
 
-`ci-runner.sh` has the commands the split workflow calls (phase A step 3):
-
-- `plan`: the commit, fixed once (a PR's head, a push's sha, a dispatch's ref resolved once), and each machine's jobs from the
-  repository's switches: `CI_DELPHI` and `CI_CYCLOPS` (`on` sends their parts there and tells Lemnos to fold them in; `shadow`
-  runs them there as well, only recorded), `CI_HESTIA` (`on`: the report-only Linux job). Lines for `$GITHUB_OUTPUT`: `sha`,
-  `remote_parts`, `delphi`, `cyclops`, `hestia`, `titan`. Lemnos still plans its own skips, so with every switch off the run is
-  today's.
-- `run` passes `CI_PLAN_SHA` as `--sha`, and `GITHUB_RUN_ID` as `CI_RUN_ID`. On a part or report-only machine (`CI_RUN_JOBS`)
-  it runs those jobs under `ci-part/` (or `report-ci/` for `linux`), with `--full` on the nightly and a dispatch; one that
-  starts after `check` was answered in this attempt tests nothing.
-- `fallback`, after Lemnos's own run: each gating job handed elsewhere (`CI_FALLBACK`, `<machine>:<job,...>`, phase B on) with
-  no final answer in this attempt is run here, in one `ci-local.sh` call: at once when its machine never picked it up or ended
-  without answering, after `CI_REMOTE_DEADLINE` (900 s from the run's start) when it is still working.
-- `preflight`: the owner's-Mac check (`ci-local.sh --preflight`), the first step of the Delphi job.
-- `guard` refuses every pull request (a PR runs only the hosted `pr-hosted` job) and a `CI_RUN_JOBS` that is not check's parts or `linux` alone.
-
-**The workflow (phase A step 4).** `.github/workflows/ci-runner.yml` has six jobs: `plan` (fixes the commit and reads the
-repository variables `CI_DELPHI`, `CI_CYCLOPS`, `CI_HESTIA`; a base whose `ci-runner.sh` has no `plan` plans nothing, so the run
-is the one-machine run), `ci` (Lemnos, as before, given the planned commit and the parts to fold in), `delphi`, `cyclops` and
-`hestia` (each skipped unless `plan` gave it jobs; `delphi` sets `CI_OWNER_MACHINE: 1` itself and runs the preflight first;
-`hestia` is `continue-on-error`; each uploads its own logs on a failure), and `close`. Only when a part of check runs elsewhere
-do Lemnos's statuses link to the run's attempt (`.../attempts/<n>#lemnos`) and read the attempt's other answers; with every
-switch off they link to the run, as before. `close` runs only when a remote job was planned, after `ci`, checks nothing out,
-and cancels the run when a remote job is still queued once Lemnos is done (its machine is off). It decides from the jobs' states,
-so a run whose `ci-local.sh` reused another run's result is closed the same way; it waits up to an hour for a remote job still
-working, and never fails the run. With no variable set the remote jobs and `close` are skipped, and the five statuses are
-today's, with today's links; the run gains the `plan` job and `--sha`.
+`ci-runner.sh` has the commands the split workflow calls (`plan`, `run`, `preflight`, `guard`), and
+`.github/workflows/ci-runner.yml` has its jobs: `docs/CI-MACHINES.md`, section 2.
 
 ## A fast answer: report-ci/fast
 
@@ -975,25 +867,15 @@ closes a pending `report-ci/fast` as an error, like a job; `ci-runner.sh sweep` 
 `scripts/ci-local.sh --quick` is what a push to `main` gets in place of the five jobs when the repository variable `CI_PUSH_MODE` is
 `quick` (docs/CI-MACHINES.md, "Nightly lanes (2026-12-07)": how to arm and disarm it). It is one job, `job_quick`: `pnpm
 check:personal` (a warning by default, as in `check`), `pnpm typecheck`, `pnpm typecheck:mod`, `pnpm lint`, the unit tests the change
-since the nearest earlier passed `local-ci/quick` or passed full `local-ci/check` can reach (`vitest --changed`; with none in 30 commits, on a rerun, or with GitHub unreadable, ALL of them: it never passes with the tests left out), and the size budget.
+since the nearest earlier passed `local-ci/quick` or passed full `local-ci/check` can reach (`vitest --changed`; with none in 30 commits, on a rerun, or with GitHub unreadable, ALL of them: it never passes with the tests left out).
 It stops at its first red step; the steps after it are NOT RUN lines in its log.
 
 - It posts `local-ci/quick` (`nightly-ci/quick` under `CI_NIGHTLY=1`), and nothing else: none of the five, no `report-ci/fast`.
 - It takes no heavy lock and no mutex, and nothing goes to another machine. It is its own job: `--jobs`, `--full` and a
   `CI_STATUS_PREFIX` other than `local-ci` are refused (exit 64) with it.
 - A red one is a red main (`ci_classify`, `red_verdict`, the main-red alert); a pass is not green and never moves `green`. A full
-  run is a dispatch of the commit: `gh workflow run ci-runner.yml -f ref=<sha> -f run_anyway=true`.
+  run is a dispatch of the commit: `gh workflow run ci-runner.yml -f ref=<sha> -f run_anyway=true -f release=true`.
 - Run by hand: `scripts/ci-local.sh --ref <sha> --quick` (add `--no-status` to post nothing).
-
-## No proxy in front of localhost
-
-The browser job talks to localhost only. A proxy put in front of it on the CI Mac (web protection software) once failed
-`page.goto` with `ERR_UNEXPECTED_PROXY_AUTH`. Under ci-local (`CI_FLAKE_FILE` set) every Playwright config starts Chromium with
-`--no-proxy-server`; a spec that sets its own `launchOptions` replaces the project's whole, so it must carry the flag
-too. After the browser download (which may need a proxy), `ci_browser_env` clears `http_proxy`, `https_proxy` and
-`all_proxy` (both cases) and sets `NO_PROXY=localhost,127.0.0.1`: that reaches Node and the tools that read those variables. The
-browsers on macOS read the system proxy settings, not these variables. WebKit takes no Chromium flag, so nothing here covers it:
-a proxy set in System Settings still reaches WebKit. A run by hand changes nothing.
 
 ## A test that failed once
 
@@ -1001,8 +883,8 @@ Nothing retries (the owner's rule, since 2026-11-21): a failed test fails, in ev
 seen and fixed at its cause. Before, a failed test ran once more; on 2026-11-21 that doubled an 862 s test file in the hostile
 run's Vitest step and held a CI slot for two hours. Vitest runs with `--retry=0` (check's step and `report-ci/fast`), the bun runner
 does not have `--retry-failed` any more, `scripts/ci-swift-retry.sh` just runs the
-command once, the gate has no rerun of known flaky tests (`gate-flakes.sh` is gone), and every Playwright config has `retries: 0`. `scripts/ci-no-retries.test.ts` reads these places, so none can come
-back. The flake reporters (`ci-flake-vitest.ts`, `ci-flake-playwright.ts`) and the "passed on retry" status stay, and have
+command once, and the gate has no rerun of known flaky tests (`gate-flakes.sh` is gone). `scripts/ci-no-retries.test.ts` reads these places, so none can come
+back. The flake reporter (`ci-flake-vitest.ts`) and the "passed on retry" status stay, and have
 nothing to report: a `CI_FLAKE_FILE` is still made for each job.
 
 ## When a job goes red: `scripts/red-triage.ts`
@@ -1026,12 +908,12 @@ alone failure (environment: port in use, browser install, disk, memory, proxy, w
 browser crash; teardown: a response used after its test ended), else **TEST** (flaky alone). When it passes alone: a pattern in the CI
 run's error says **RUNNER** or **TEST**; else **TEST** if it failed under load (an error seen only under load is the load's); else
 **NO-REPRO** (it says so when some reruns hung at the time limit). When no alone rerun gave a result: **RUNNER** if the output is an environment error (no test ran), else **UNKNOWN**
-(hung alone, or no result). **UNKNOWN** also when nothing was rerun. Not covered: Swift reruns, Python (kit) tests, the mod, image and
-mobile jobs, and the Linux machines' own logs.
+(hung alone, or no result). **UNKNOWN** also when nothing was rerun. Not covered: Swift reruns, Python (kit) tests, and the mod, image and
+mobile jobs.
 
 ## git never waits for a person
 
-Titan's runner once hung 4 h 23 m in `git fetch -q origin`: there was no credential, and git waited on a prompt nobody could
+A runner once hung 4 h 23 m in `git fetch -q origin`: there was no credential, and git waited on a prompt nobody could
 answer. `ci-local.sh` and `ci-runner.sh` export `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never` and (unless set)
 `GIT_SSH_COMMAND="ssh -o BatchMode=yes"` (unless the owner set an ssh command of their own), so no git below them asks. Each call that talks to the remote (the fetches, the PR
 head's `ls-remote`) also has stdin from `/dev/null` and a time limit, `CI_GIT_LIMIT` (300 s). A small perl in front of it
@@ -1123,12 +1005,9 @@ interpolation into a command, `ci.yml` still manual-only).
 
 `scripts/ci-local-jobs.*.test.ts` covers a run from the inside: jobs that can only finish if they overlap, a failing job, a job
 killed from outside, a cancelled run stopping what its jobs started, and one shared install and build.
-`scripts/ci-local-jobs-gates.*.test.ts` (the same harness) covers every gate of `check` and `browser` failing the run on its own.
+`scripts/ci-local-jobs-gates.*.test.ts` (the same harness) covers every gate of `check` failing the run on its own.
 
-The tests are `scripts/ci-local-slots.test.ts` (part of `pnpm test`): the stale-takeover race with many waiters, a
+The tests are `scripts/ci-local-jobs.run.test.ts` (part of `pnpm test`): the stale-takeover race with many waiters, a
 waiter that looked before someone else took the lock, pid reuse, the grace period, the load guard, the mutex, per-slot
 ports, a queued `--pr` run whose PR gets a new commit while it waits, a run under another `HOME` leaving a live slot's temp
 dir alone, and the whole desktop script running under its mutex.
-
-`scripts/e2e-clock-sweep.sh` is not part of CI (it takes about an hour): it runs `e2e/tests/schedules.spec.ts` with
-`E2E_NOW` at every hour of a plain day and around both clock changes. Run it after changing that spec or its harness.

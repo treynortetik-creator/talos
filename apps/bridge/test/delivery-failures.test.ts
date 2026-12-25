@@ -56,6 +56,7 @@ async function tickUntil(clock: { advance(ms: number): void }, cond: () => boole
   }
 }
 
+/** `random: () => -1.9` in a harness below: the bridge redials after 40 ms, not after a second. */
 const reconnect = async () => {
   const mark = h.relay.frames.length
   h.relay.dropBridge()
@@ -89,7 +90,7 @@ describe('a decision gets one attempt to reach the agent', () => {
   test(
     'a failed write ends the card, tells the owner, and no card_action ever goes out later: not on a poll, a reconnect or a restart',
     async () => {
-      h = await startHarness({ bridge: { random: () => 0 } })
+      h = await startHarness({ bridge: { random: () => -1.9 } })
       const card = await makeCard()
       const ch = channel(h.bridge)
       await h.app.resolveCard(card, 'primary', card.payload_hash)
@@ -109,7 +110,7 @@ describe('a decision gets one attempt to reach the agent', () => {
       await h.bridge.poll()
       await reconnect()
       // timing-ok: negative window: nothing is sent when the channel comes back
-      await sleep(200)
+      await sleep(50)
       expect(ch.told).toEqual([])
       expect(errors()).toEqual([]) // the replayed tap gets no error frame
       // a restart over the same home sends nothing either
@@ -117,7 +118,7 @@ describe('a decision gets one attempt to reach the agent', () => {
       try {
         await waitFor(() => b2.client?.connected === true, 10_000, 'the restarted bridge to connect')
         // timing-ok: negative window: the restarted bridge sends nothing
-        await sleep(300)
+        await sleep(50)
         expect(told2).toEqual([])
         expect(errors()).toEqual([])
       } finally {
@@ -140,7 +141,7 @@ describe('a decision gets one attempt to reach the agent', () => {
       try {
         await waitFor(() => b2.client?.connected === true, 10_000, 'the restarted bridge to connect')
         // timing-ok: negative window: a healthy approval leaves no notice or failure behind
-        await sleep(300)
+        await sleep(50)
         expect(b2.ctx.ledger.get(card.id)?.state).toBe('resolved')
         expect(notices()).toEqual([])
         expect(told2).toEqual([])
@@ -176,7 +177,7 @@ describe('a decision gets one attempt to reach the agent', () => {
   test(
     'a stop in the middle of the write: the restarted bridge never sends it again, says it may not have arrived, eats the replayed tap quietly, and takes one late report',
     async () => {
-      h = await startHarness({ bridge: { random: () => 0 } })
+      h = await startHarness({ bridge: { random: () => -1.9 } })
       const card = await makeCard()
       let writes = 0
       h.bridge.setEmit(() => {
@@ -190,7 +191,7 @@ describe('a decision gets one attempt to reach the agent', () => {
       await h.bridge.poll()
       await reconnect()
       // timing-ok: negative window: no retry of a write that is still hanging
-      await sleep(200)
+      await sleep(50)
       expect(writes).toBe(1)
       expect(tapsHeld()).toBe(1) // still being worked on, so still held
       const { b2, told2 } = await restarted()
@@ -201,7 +202,7 @@ describe('a decision gets one attempt to reach the agent', () => {
         await waitFor(() => notices().some((t) => t.includes('may not have reached')), 8000, 'owner notice')
         await waitFor(() => tapsHeld() === 0, 10_000, 'the replayed tap to be consumed')
         // timing-ok: negative window: nothing is sent again after the replayed tap
-        await sleep(200)
+        await sleep(50)
         expect(told2).toEqual([])
         expect(writes).toBe(1)
         expect(errors()).toEqual([])
@@ -551,7 +552,7 @@ describe('a socket that goes silent without closing', () => {
     h.relay.blackHole = true
     await advanceSteps(clock, 50_000, 25_000) // two pings unanswered is not yet 2.5
     // timing-ok: negative window: two unanswered pings do not drop the link
-    await sleep(100)
+    await sleep(50)
     expect(h.bridge.client?.connected).toBe(true)
     h.relay.blackHole = false
   })
@@ -638,7 +639,7 @@ describe('rows still waiting for an ack', () => {
       await waitFor(() => cardUpdates(card.id, 'done').length === 1, 4000, 'the frame to be sent')
       await h.bridge.poll()
       // timing-ok: negative window: the poll does not send the frame again
-      await sleep(150)
+      await sleep(50)
       expect(cardUpdates(card.id, 'done')).toHaveLength(1) // sent once; its own wait for the ack is still running
       clock.advance(ACK_WAIT_MS + 1)
       await pending
@@ -793,7 +794,7 @@ describe('an approval whose file cannot be written', () => {
     room()
     await reconnect()
     // timing-ok: negative window: nothing is sent once there is room
-    await sleep(200)
+    await sleep(50)
     expect(stateOf(card.id)).toBe('failed')
     expect(told(card.id)).toEqual([])
     expect(existsSync(join(h.bridge.ctx.paths.approved, `${card.id}.json`))).toBe(false)

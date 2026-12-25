@@ -26,20 +26,6 @@ struct FirstRunTests {
 
 }
 
-@Suite("LoginItemPlan")
-struct LoginItemPlanTests {
-
-  @Test func theLaunchAgentRunsAtLoadAndNeverKeepsAlive() throws {
-    let data = try #require(LoginItemPlan.launchAgentPlist(bundleId: "app.talos.desktop", executable: "/home/alex/Applications/Talos.app/Contents/MacOS/Talos"))
-    let o = try #require(try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
-    #expect(o["RunAtLoad"] as? Bool == true)
-    #expect(o["KeepAlive"] == nil)
-    #expect(o["Label"] as? String == "app.talos.desktop")
-    #expect((o["ProgramArguments"] as? [String])?.count == 1)
-  }
-
-}
-
 final class StubService: LoginItemService {
   var status: LoginItemPlan.Service
   var afterRegister: LoginItemPlan.Service
@@ -83,6 +69,7 @@ struct LoginItemManagerTests {
     let obj = try PropertyListSerialization.propertyList(from: data, format: nil)
     let o = try #require(obj as? [String: Any])
     #expect(o["RunAtLoad"] as? Bool == true && o["KeepAlive"] == nil)
+    #expect(o["Label"] as? String == "app.talos.desktop" && (o["ProgramArguments"] as? [String])?.count == 1)
     #expect(m.isOn)
   }
 

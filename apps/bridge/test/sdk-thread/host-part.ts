@@ -2,7 +2,7 @@
 import type { SdkHostPort } from '@talos-app/protocol'
 
 export const hostPart = (
-  home = '/home/alex/.talos',
+  home = '/nohome/alex/.talos',
 ): Pick<SdkHostPort, 'claudePath' | 'homePaths' | 'sealOk' | 'post'> => ({
   claudePath: () => null,
   homePaths: { home, threadsDir: `${home}/threads`, workersFile: `${home}/sdk-workers.json` },

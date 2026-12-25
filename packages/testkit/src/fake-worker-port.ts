@@ -136,10 +136,10 @@ export class FakeWorkerHost implements WorkerHost {
   }
 }
 
-/** The one thread most scenarios use. */
+/** The one thread most scenarios use. Its folder is not under /home: on a Mac each look at a path there asks the automounter, about 13 ms. */
 export const FAKE_THREAD: WorkerThread = {
   id: 'trip',
-  cwd: '/home/alex/trip',
+  cwd: '/nohome/alex/trip',
   model: 'inherit',
   effort: null,
   parentCwd: null,
@@ -219,7 +219,7 @@ export function fakeWorkerPort(base: FakeClock, o: FakeWorkerPortOptions) {
   let threadsNow: () => WorkerThread[] | null = typeof given === 'function' ? given : () => given ?? [FAKE_THREAD]
   let procs = o.procTable ?? (() => [])
   let envLoaded = false
-  const defaultEnv = { PATH: '/usr/bin', HOME: '/home/alex' }
+  const defaultEnv = { PATH: '/usr/bin', HOME: '/nohome/alex' }
   const loginEnv: WorkerPort['launch']['loginEnv'] = o.loginEnv ?? {
     refreshIfDue: () => {
       envLoaded = true

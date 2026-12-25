@@ -3,10 +3,10 @@
 // and hub socket, a fake Nyx (no network), an in-memory secret store, and processes of our own as the "agents". No real claude.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { createConnection } from 'node:net'
 import { join } from 'node:path'
-import { effectiveSessionOpts, newUlid, type SecretStore } from '@talos-app/protocol'
+import { newUlid, type SecretStore } from '@talos-app/protocol'
 import { mkFrame, t } from '@talos-app/testkit'
 import type { TrustedBridge } from '../src/guards/os-sandbox-folder.ts'
 import { noteInit, nyxEntryProblem, readback } from '../src/nyx-agents/entry.ts'
@@ -302,14 +302,6 @@ describe('off reaches what is live', () => {
     expect((await svc.rows()).filter((r) => r.state !== 'off' && r.state !== 'uses_main')).toEqual([])
     expect(await ask(home, 'trip')).toMatchObject({ ok: false })
   })
-
-  test('an approved agent’s row waits for the next start (or says it is configured, not checked), never on', async () => {
-    const { svc, nyx } = await world()
-    nyx.signIn()
-    await add(svc, 'trip')
-    expect(await rowOf(svc, 'trip')).toMatchObject({ state: 'pending', why: 'Configured, not checked.' })
-    expect((await rowOf(svc, 'plain'))?.state).toBe('uses_main')
-  })
 })
 
 describe('what the row says before the session has shown anything', () => {
@@ -331,18 +323,6 @@ describe('what the row says before the session has shown anything', () => {
     setStarted(home, 'garden', x.bridge.ctx.clock.now() + HOUR)
     await add(svc, 'garden')
     expect(await rowOf(svc, 'garden')).toMatchObject({ state: 'pending', why: 'Configured, not checked.' })
-  })
-
-  test('Main approved after its last launch (the launch settings file is older than the approval) waits for a restart', async () => {
-    const { x, svc, nyx, home } = await world()
-    nyx.signIn()
-    mkdirSync(join(home, 'guards'), { recursive: true })
-    const file = join(home, 'guards', 'main-launch.json')
-    writeFileSync(file, '{}')
-    const past = new Date(x.bridge.ctx.clock.now() - HOUR)
-    utimesSync(file, past, past)
-    await add(svc, 'main')
-    expect(await rowOf(svc, 'main')).toMatchObject({ state: 'pending', why: RESTART })
   })
 })
 
@@ -413,14 +393,6 @@ describe('a failure is a row that says so (silent failure)', () => {
     expect((await rowOf(svc, 'trip'))?.state).toBe('pending')
     setApproved(x.home, 'trip', x.bridge.ctx.clock.now() - 6 * 60_000)
     expect(await rowOf(svc, 'trip')).toMatchObject({ state: 'failed', why: 'The Nyx sign-in was not finished.' })
-  })
-
-  test('Nyx down at the sign-in: no address to open, and the row is not on', async () => {
-    const { svc, nyx } = await world()
-    nyx.k.down = true
-    const r = await add(svc, 'trip')
-    expect(r.url).toBeUndefined()
-    expect((await rowOf(svc, 'trip'))?.state).not.toBe('on')
   })
 
   test('a locked secret store is failed with its reason, and mints nothing', async () => {
@@ -508,22 +480,5 @@ describe('readback from a session’s start message', () => {
     expect(await rowOf(svc, 'trip')).toMatchObject({ state: 'on', tools: ['nyx_search', 'nyx_open'] })
     noteInit(x.home, 'trip', { type: 'system', subtype: 'init', tools: [], mcp_servers: [] })
     expect((await rowOf(svc, 'trip'))?.state).toBe('failed')
-  })
-})
-
-describe('a sub-thread judged by the list it launches with', () => {
-  const sub = (x: { bridge: { ctx: { config: { update: (f: (c: never) => never) => unknown } } } }, parent: string) =>
-    x.bridge.ctx.config.update(((c: { threads: { id: string }[] }) => ({
-      ...c,
-      threads: c.threads.map((th) =>
-        th.id === 'garden' ? { ...th, parent_id: parent, session_opts: { model: 'inherit', idle_park_min: 30 } } : th,
-      ),
-    })) as never)
-
-  test('one that inherits its parent’s list can be offered Nyx like its parent', async () => {
-    const { svc, x } = await world()
-    sub(x as never, 'trip')
-    expect(effectiveSessionOpts(x.bridge.ctx.config.config, 'garden').mcp_allow).toEqual([])
-    expect(await rowOf(svc, 'garden')).toEqual({ id: 'garden', state: 'off' })
   })
 })

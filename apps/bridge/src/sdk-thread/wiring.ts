@@ -20,8 +20,8 @@ import { BACKFILL_EVERY_MS, backfillAllThreads } from '../usage/ledger-backfill.
 import { SdkUsageRecorder } from '../usage/sdk-usage-recorder.ts'
 import { TokenLedger } from '../usage/token-ledger.ts'
 import { createTurnUsageHook } from '../usage/turn-usage.ts'
-import { readNonce } from '../worker/files.ts'
-import { messageWaits } from '../worker/waiting.ts'
+import { readNonce, takeWarm } from '../worker/files.ts'
+import { holdsOpen, messageWaits } from '../worker/waiting.ts'
 import {
   decideControl,
   giveSession,
@@ -42,6 +42,7 @@ import { shareCommandsOf } from './command-share.ts'
 import { SdkContextRecorder } from './context-meter.ts'
 import { carryOutControl } from './control-notice.ts'
 import { workerRuntime } from './default-runtime.ts'
+import { ThreadLiveReplies } from './live-reply.ts'
 import { createOwnerCardSink, type OwnerCardDeps } from './owner-card.ts'
 import { ownerStopTurn } from './owner-stop.ts'
 import type { Clock, SdkMessage, SdkQueryFn, SdkThreadPort } from './port.ts'
@@ -136,6 +137,7 @@ export function createSdkRunner(p: SdkWiringPieces) {
         ...p.ownerCard,
       })
     : undefined
+  const live = new ThreadLiveReplies({ home: p.home, audit: p.audit }) // a thread's reply as it is written (#1720)
   const signInTold = new Set<string>() // threads whose turn read an authentication_failed that the sign-in line tells
   const port: SdkThreadPort = {
     clock: p.clock,
@@ -159,12 +161,16 @@ export function createSdkRunner(p: SdkWiringPieces) {
       writeNonce(p.home, id, n)
       return n
     },
-    release: (id) => releaseWorkerFiles(p.home, id),
+    release: (id) => {
+      live.end(id)
+      releaseWorkerFiles(p.home, id)
+    },
     maxLive: p.maxLive,
     ...(p.keepLive ? { keepLive: p.keepLive } : {}),
     liveElsewhere: p.liveElsewhere,
     ...(p.paneHolds ? { paneHolds: p.paneHolds } : {}),
     messageWaits: (id) => messageWaits(p.home, id, p.clock.now()),
+    holdsOpen: (id) => p.threads() === null || holdsOpen(p.home, id), // null: config.json cannot be read now
     handoff: {
       peek: (id) => peekHandoff(p.home, id),
       take: (id) => takeHandoff(p.home, id),
@@ -182,6 +188,7 @@ export function createSdkRunner(p: SdkWiringPieces) {
     audit: p.audit,
     signInTold: (t) => signInTold.delete(t),
     usage: (t, s, m, q) => {
+      live.onMessage(t, m) // first: what follows must not delay the words
       p.signInHeard?.(m)
       if (expired?.(t, m)) signInTold.add(t) // only a line that was told, a sub-agent's too
       noteInit(p.home, t, m) // what a start shows of Nyx, for an agent the owner added it to
@@ -261,13 +268,17 @@ export function createSdkRunner(p: SdkWiringPieces) {
   /** When a thread's last slash command was taken: it is typed a moment later. */
   const typedAt = new Map<string, number>()
   let owedKicked = false
+  /** A stop is under way: a pass still going takes no further wake, so it stays in its file for the next supervisor. */
+  let stopping = false
   return {
     runner,
     ledger,
     /** A planned stop of the supervisor: the turns that run are let end (a bound), then every child is let go. */
     async stop(ms: number = DRAIN_MS): Promise<void> {
+      stopping = true
       await runner.drain(ms)
       runner.detach()
+      live.stop()
     },
     /** Reads the hub's wake and control files for the sdk threads, and ends a session whose thread is not `sdk` any more. */
     async tick(): Promise<void> {
@@ -299,7 +310,8 @@ export function createSdkRunner(p: SdkWiringPieces) {
           await runner.checkLaunch(id)
           await runner.acceptHandoff(id) // a message the pane engine left owed is delivered without a wake
           // Recovery or a slow command can outlast a runtime switch. Leave the next wake for its current owner.
-          while (port.runtime(id) === 'sdk') {
+          // An entry that reads again is restored first, which can take seconds: a wake is taken only with nothing left to wait for.
+          for (await runner.adopt(id); !stopping && port.runtime(id) === 'sdk'; await runner.adopt(id)) {
             // a file change or the timer can call this right behind a slash command: until that is typed, only a Stop or another command
             const typing = p.clock.now() - (typedAt.get(id) ?? Number.NEGATIVE_INFINITY) < TYPING_MS
             const wake = takeWake(p.home, id, typing ? SDK_COMMAND_FILES : undefined)
@@ -333,6 +345,9 @@ export function createSdkRunner(p: SdkWiringPieces) {
               if (!stop) break
             } else await carryOutControl(runner, notices, p.audit, { ...wake, action: wake.action })
           }
+          // after the wakes, and not awaited: a message that comes while a warm start is under way is taken by the next pass
+          if (takeWarm(p.home, id, p.clock.now()))
+            void runner.warm(id).catch(() => p.audit('sdk_warm_error', { thread: id }))
         }),
       )
       // flipped back to cli (or no longer dedicated): handed over to the pane engine, at idle, in order (runner.switchOut)

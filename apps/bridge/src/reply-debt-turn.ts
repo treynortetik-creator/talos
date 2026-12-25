@@ -190,6 +190,11 @@ export class MainDebtGate {
     return this.h.deps()
   }
 
+  /** The owner's Stop is on the turn whose result has not been judged yet. */
+  get ownerStopped(): boolean {
+    return this.stopped
+  }
+
   /** The owner pressed Stop: when a turn is running its result is not a turn that ended in silence. Returns what `then` returns. */
   interrupted<T>(busy: boolean, then: () => T): T {
     if (busy) this.stopped = true

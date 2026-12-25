@@ -3,8 +3,9 @@
 
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdirSync, renameSync, rmdirSync } from 'node:fs'
-import { mkFrame, t } from '@talos-app/testkit'
+import { fakeClock, mkFrame, t } from '@talos-app/testkit'
 import { Bridge } from '../src/bridge.ts'
+import type { Clock } from '../src/clock.ts'
 import { loadEnv } from '../src/config.ts'
 import { Enrollment } from '../src/enrollment.ts'
 import { nullLogger } from '../src/log.ts'
@@ -64,13 +65,18 @@ async function removeSide(x: Harness) {
 async function replay(
   x: Harness,
   frames: object[],
-  opts: { ageMs?: number; settleMs?: number; mutate?: (b: Bridge) => void } = {},
+  opts: { ageMs?: number; settleMs?: number; mutate?: (b: Bridge) => void; clock?: Clock } = {},
 ) {
   const received_at = new Date(Date.now() - (opts.ageMs ?? 0)).toISOString()
   for (const [i, f] of frames.entries()) x.relay.sendToBridge({ ...f, relay: { seq: i + 1, received_at } } as never)
   const env = loadEnv({ TALOS_APP_HOME: x.home, TALOS_APP_RELAY_URL: x.relay.httpUrl, TALOS_APP_BRIDGE: '1' })
   const settleMs = opts.settleMs ?? 100
-  const b = await Bridge.create({ env, logger: nullLogger, inbound: { settleMs, maxSettleMs: settleMs * 3 } })
+  const b = await Bridge.create({
+    env,
+    logger: nullLogger,
+    inbound: { settleMs, maxSettleMs: settleMs * 3 },
+    ...(opts.clock ? { clock: opts.clock } : {}),
+  })
   const told: Notification[] = []
   b.setEmit(async (n) => {
     told.push(n)
@@ -105,14 +111,17 @@ describe('replay keeps the relay order for settings and device frames', () => {
   })
 
   test('a revocation held behind a message is applied the moment it arrives, not when the batch runs', async () => {
+    const clock = fakeClock(new Date().toISOString()) // the settle window ends when the test says so
     const x = await asleep()
     const victim = 'd_rjxnk4xufxem5xago5zd'
     const msg = await x.app.buildMessage('general', 'held in the settle window')
     const { b, told } = await replay(x, [msg, { ...mkFrame('device.revoked'), device_id: victim }], {
       settleMs: 4000,
+      clock,
     })
     await waitFor(() => b.ctx.devices.isRevoked(victim), 3000, 'the early revoke')
     expect(told).toHaveLength(0) // the message and the notice still wait, in that order
+    clock.advance(13_000)
     await drained(x, b)
     const at = indexOfText(told, 'held in the settle window')
     expect(at).toBeGreaterThanOrEqual(0)
@@ -120,11 +129,13 @@ describe('replay keeps the relay order for settings and device frames', () => {
   })
 
   test('a revoke that could not be written on arrival is retried at once, not held behind the message', async () => {
+    const clock = fakeClock(new Date().toISOString()) // the settle window ends when the test says so
     const x = await asleep()
     const victim = 'd_rjxnk4xufxem5xago5zd'
     const msg = await x.app.buildMessage('general', 'held in the settle window')
     const { b, told } = await replay(x, [msg, { ...mkFrame('device.revoked'), device_id: victim }], {
-      settleMs: 8000,
+      settleMs: 4000,
+      clock,
       mutate: (br) => {
         const real = br.ctx.devices.revoke.bind(br.ctx.devices)
         let failed = false
@@ -140,6 +151,7 @@ describe('replay keeps the relay order for settings and device frames', () => {
     // signed reads skip the hold, so until this is written they are answered for the revoked device
     await waitFor(() => b.ctx.devices.isRevoked(victim), 5000, 'the retried revoke')
     expect(indexOfText(told, 'held in the settle window')).toBe(-1)
+    clock.advance(13_000)
     await drained(x, b)
     expect(indexOfText(told, 'held in the settle window')).toBeGreaterThanOrEqual(0)
   })

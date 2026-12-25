@@ -1,8 +1,7 @@
 // The setup interview is an optional, latched offer: the session-start hook prints it from .agent-state/onboarding.json.
 // The shell test kit/scripts/test-onboarding.sh covers the flow (resume, decline, replay). This file covers what the hook
 // does with a hostile or missing file, the one re-offer after a week, and what the hook costs. Fictional data only.
-// gate-reads: kit/hooks/session-start.py kit/hooks/_talos_session.py kit/CLAUDE.md kit/.claude/skills/talos-interview/SKILL.md kit/SETUP-INTERVIEW.md
-// gate-reads: packages/protocol/src/settings-table.ts
+// gate-reads: kit/hooks/session-start.py kit/hooks/_talos_session.py kit/CLAUDE.md
 import { spawnSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -112,13 +111,6 @@ describe('setup offer in the session-start hook', () => {
 
   describe('an agent that finished the old interview is never offered setup', () => {
     const TUNED = '# Ada\n\nI am Ada, the operations familiar for Alex Example. Dry, brief.\n'
-    const progress = (a: string, rows: string) => {
-      mkdirSync(join(a, 'wiki'), { recursive: true })
-      writeFileSync(
-        join(a, 'wiki/_onboarding-progress.md'),
-        `| Wave | What | Status | Date |\n|---|---|---|---|\n${rows}\n`,
-      )
-    }
     const claude = (a: string, body: string) => writeFileSync(join(a, 'CLAUDE.md'), body)
 
     it('a tuned CLAUDE.md and no onboarding.json: nothing printed, no file written', () => {
@@ -184,28 +176,16 @@ describe('setup offer in the session-start hook', () => {
         },
       ],
     ]
-    it.each(bad)('%s: exit 0, valid output, no offer', (_name, make) => {
-      const a = agentDir()
-      make(a)
-      const r = hook(a)
-      expect(r.code).toBe(0)
-      expect(r.ctx).not.toContain('--- SETUP')
+    it('exit 0, valid output, no offer, and a corrupt file is left as it is', () => {
+      for (const [name, make] of bad) {
+        const a = agentDir()
+        make(a)
+        const r = hook(a)
+        expect(r.code, name).toBe(0)
+        expect(r.ctx, name).not.toContain('--- SETUP')
+        if (name === 'corrupt JSON') expect(readFileSync(stateFile(a), 'utf8')).toBe('{"state": "lat')
+      }
     })
-
-    it('leaves a corrupt file exactly as it found it', () => {
-      const a = agentDir()
-      put(a, '{"state": "lat')
-      hook(a)
-      expect(readFileSync(stateFile(a), 'utf8')).toBe('{"state": "lat')
-    })
-  })
-})
-
-describe('the talos-interview skill text', () => {
-  it('config_propose field paths in the skill are ones the bridge allows', () => {
-    const allow = readFileSync(join(ROOT, 'packages/protocol/src/settings-table.ts'), 'utf8')
-    for (const path of ['agent.name', 'owner.display_name', 'timezone', 'quiet_window'])
-      expect(allow).toMatch(new RegExp(`^\\s*'?${path.replace('.', '\\.')}'?:`, 'm'))
   })
 })
 

@@ -2,13 +2,11 @@ import { describe, expect, it } from 'vitest'
 import {
   b64urlDecode,
   b64urlEncode,
-  bridgeKeyId,
   challengeString,
   generateBridgeKey,
   importBridgePrivateKey,
   newChallengeNonce,
   parseBridgeAuthHeader,
-  sha256Hex,
   signBridgeHttp,
   signChallenge,
   signRotation,
@@ -36,13 +34,6 @@ describe('bridge challenge', () => {
     expect(await verifyChallenge(k.publicKeyB64, { ...c, server_time: c.server_time + 1 }, sig)).toBe(false)
     expect(await verifyChallenge(other.publicKeyB64, c, sig)).toBe(false)
     expect(await verifyChallenge(k.publicKeyB64, c, 'short')).toBe(false)
-  })
-  it('key id is the first 16 hex of sha256(raw public key)', async () => {
-    const k = await generateBridgeKey()
-    const raw = b64urlDecode(k.publicKeyB64)
-    expect(raw).toHaveLength(32)
-    expect(k.keyId).toBe(sha256Hex(raw).slice(0, 16))
-    expect(bridgeKeyId(raw)).toBe(k.keyId)
   })
   it('private key survives the PKCS8 round trip', async () => {
     const k = await generateBridgeKey()

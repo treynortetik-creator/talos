@@ -7,7 +7,7 @@ import TalosTestSupport
 
 /// "Reset and start" ends THIS user's own server for the host's socket and nothing else. Every socket here is a private `talos-test-rst-*` one:
 /// never `-L talos`, which on a real Mac is the owner's live agent.
-@Suite("Reset signals only this user's own talos server", .serialized, .enabled(if: Rig.hasTmux))
+@Suite("Reset signals only this user's own talos server", .enabled(if: Rig.hasTmux))
 struct TmuxResetTests {
   static let tmuxDir = "/tmp/tmux-\(getuid())"
 
@@ -156,16 +156,18 @@ struct TmuxResetTests {
     #expect(r.wait(20) { isRunning(r.phase()) }, "\(r.phase())")
     let old = try #require(r.sup.status.childPid)
     r.sup.detach()
-    let shim = try TmuxUnknownTests.Shim(r, armOn: "never", refusal: .refused)
+    let shim = try TmuxUnknownTests.Shim(r, armOn: "never", refusal: TmuxUnknownTests.refused)
     FileManager.default.createFile(atPath: shim.armed, contents: Data())
     r.tmuxBin = shim.path
     if let custom {
       let env = r.loginEnv
       let socket = r.socket, dir = r.launchDir, poll = r.hostPollInterval
       r.wrapHost = { _ in
-        TmuxPtyHost(
+        let h = TmuxPtyHost(
           commands: TmuxCommands(tmux: shim.path, socket: socket, configPath: Rig.tmuxConf), launchDir: dir, baseEnv: env, pollInterval: poll,
           runner: custom, sendSignal: { _, _ in }, inspect: Self.fakeTmux(socket))
+        h.setBoundedReadDeadline(0.4)  // the rig sets it on its own host only
+        return h
       }
     }
     let s2 = r.makeSupervisor()
@@ -278,7 +280,7 @@ struct TmuxResetTests {
     #expect(r.wait(20) { isRunning(r.phase()) }, "\(r.phase())")
     let old = try #require(r.sup.status.childPid)
     r.sup.detach()
-    let shim = try TmuxUnknownTests.Shim(r, armOn: "never", refusal: .refused)
+    let shim = try TmuxUnknownTests.Shim(r, armOn: "never", refusal: TmuxUnknownTests.refused)
     FileManager.default.createFile(atPath: shim.armed, contents: Data())
     r.tmuxBin = shim.path
     let s2 = r.makeSupervisor()

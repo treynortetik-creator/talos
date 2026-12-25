@@ -11,11 +11,14 @@ import datetime
 import http.client
 import glob
 import hashlib
+import importlib.machinery
+import importlib.util
 import json
 import os
 import re
 import shlex
 import shutil
+import signal
 import socket
 import stat
 import subprocess
@@ -62,6 +65,54 @@ INSTALL = os.path.join(ROOT, "install.sh")
 FAKE = os.path.join(ROOT, "tests", "fake-claude.sh")
 
 
+def load_program(name, path):
+    """A fresh module from a program's file (bin/chronos has no .py ending)."""
+    m = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, importlib.machinery.SourceFileLoader(name, path)))
+    m.__loader__.exec_module(m)
+    return m
+
+
+@contextlib.contextmanager
+def as_environment(env):
+    """os.environ is exactly `env` inside, and time.localtime follows its TZ."""
+    old = dict(os.environ)
+    os.environ.clear()
+    os.environ.update(env)
+    time.tzset()
+    try:
+        yield
+    finally:
+        os.environ.clear()
+        os.environ.update(old)
+        time.tzset()
+
+
+CHRONOS_MAIN = load_program("chronos_program", CLI).main
+
+
+def cli(args, env, stdin=""):
+    """`chronos <args>` in this process: its own main(), environment and streams. A process of its own costs 0.2 s, and the tests ask
+    thousands of times. A test about processes (locks between them, a kill) starts a real one with subprocess."""
+    out, err, was = io.StringIO(), io.StringIO(), sys.stdin
+    sys.stdin = io.StringIO(stdin)
+    try:
+        with as_environment(env), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = CHRONOS_MAIN(list(args))
+    except SystemExit as e:
+        rc = e.code or 0
+    finally:
+        sys.stdin = was
+    return subprocess.CompletedProcess(["chronos"] + list(args), rc, out.getvalue(), err.getvalue())
+
+
+def signal_group(pgid, sig):
+    try:
+        os.killpg(pgid, sig)
+        return True
+    except OSError:
+        return False
+
+
 def job(jid, **kw):
     j = {"id": jid, "name": jid.title(), "description": "test job", "time": "09:00", "days": "weekdays",
          "catchup_min": 180, "enabled": True, "in_session": False, "notify": "failure", "once": None,
@@ -75,6 +126,8 @@ class Env(object):
 
     def __init__(self, jobs, notify=True, **cfg_over):
         self.tmp = tempfile.mkdtemp(prefix="chronos-test-")
+        self.groups = []              # the process groups of what this home started (a tick's background runs stay in its group)
+        self.started = False          # a start this process made itself (Run now), whose group nobody knows
         t = self.tmp
         self.cfg_path = os.path.join(t, "config.json")
         self.notify_file = os.path.join(t, "notified.txt")
@@ -110,12 +163,23 @@ class Env(object):
 
     def env(self, **extra):
         e = dict(os.environ)
-        e.update({"CHRONOS_CONFIG": self.cfg_path, "FAKE_LOG": self.fake_log, "CHRONOS_POLL_S": "1", "CHRONOS_TEST_MODE": "1"})
+        e.update({"CHRONOS_CONFIG": self.cfg_path, "FAKE_LOG": self.fake_log, "CHRONOS_POLL_S": "1", "CHRONOS_TEST_MODE": "1",
+                  "BASH_ENV": os.path.join(ROOT, "tests", "fast-sleep.sh")})
         e.update(extra)
         return e
 
     def run(self, argv, **extra):
-        return subprocess.run(argv, env=self.env(**extra), capture_output=True, text=True, timeout=60)
+        if argv[:2] == [sys.executable, CLI]:
+            self.started = self.started or argv[2] in ("run", "api")      # these may start a run in the background
+            return cli(argv[2:], self.env(**extra))
+        p = subprocess.Popen(argv, env=self.env(**extra), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+        self.groups.append(p.pid)
+        try:
+            out, err = p.communicate(timeout=60)
+        except subprocess.TimeoutExpired:
+            self.stop()
+            raise
+        return subprocess.CompletedProcess(argv, p.returncode, out, err)
 
     def due(self, now, **extra):
         r = self.run([sys.executable, CLI, "due"], CHRONOS_NOW=now, **extra)
@@ -132,17 +196,27 @@ class Env(object):
         while time.time() < end:
             if pred():
                 return True
-            time.sleep(0.2)
+            time.sleep(0.05)
         return False
 
-    def cleanup(self):
-        # background runs outlive the test that started them; wait for them before the throwaway home disappears
-        end = time.time() + 20
-        while time.time() < end:
+    def idle(self, secs=20):
+        """Wait until nothing that was started for this home is running any more: from then on "it did not start again" is a fact."""
+        end = time.time() + secs
+        while time.time() < end and any(signal_group(g, 0) for g in self.groups):
+            time.sleep(0.02)
+        while self.started and time.time() < end:
             r = subprocess.run(["pgrep", "-f", self.tmp], capture_output=True, text=True)
             if not [p for p in r.stdout.split() if p != str(os.getpid())]:
-                break
-            time.sleep(0.2)
+                return
+            time.sleep(0.05)
+
+    def stop(self):
+        for g in self.groups:
+            signal_group(g, signal.SIGKILL)
+
+    def cleanup(self):
+        self.idle(5)              # background runs outlive the test that started them
+        self.stop()
         shutil.rmtree(self.tmp, ignore_errors=True)
 
 
@@ -329,7 +403,7 @@ class Runner(unittest.TestCase):
                 env = self.e.env(CHRONOS_NOW=self.D + "T" + hhmm)
                 self.assertEqual(self.e.due(self.D + "T" + hhmm)[1], ["alpha|" + self.D])
                 tick = subprocess.Popen(["/bin/bash", TICK], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                said = subprocess.run([sys.executable, CLI, "claim", "alpha", "--unattended"], env=env, capture_output=True, text=True, timeout=60).stdout.strip()
+                said = cli(["claim", "alpha", "--unattended"], env).stdout.strip()
                 tick.wait(60)
                 if said == "CLAIMED":                                  # the session has it: the tick must have left it alone
                     self.assertEqual(self.runs(), 0)
@@ -369,7 +443,7 @@ class Runner(unittest.TestCase):
         self.settle()
         n = open(self.e.fake_log).read().count("ARGS:")
         self.tick()
-        time.sleep(1.5)
+        self.e.idle()
         self.assertEqual(open(self.e.fake_log).read().count("ARGS:"), n)
 
     def test_failure_marks_failed_notifies_and_is_not_retried(self):
@@ -1484,7 +1558,7 @@ class EventRuns(unittest.TestCase):
         self.assertIn("handled a file event", open(self.e.notify_file).read())
         n = self.fake_log().count("ARGS:")
         self.tick()
-        time.sleep(1.5)
+        self.e.idle()
         self.assertEqual(self.fake_log().count("ARGS:"), n)                  # the same event never runs twice
 
     def test_failed_event_run_notifies_without_poisoning_the_day(self):
@@ -1650,7 +1724,6 @@ class PerJobModel(unittest.TestCase):
         e.run(["/bin/bash", TICK], CHRONOS_NOW=self.D + "T09:30")
         st = e.cfg["state_dir"]
         self.assertTrue(e.wait_for(lambda: all(os.path.exists(os.path.join(st, "ran-%s-%s" % (j["id"], self.D))) for j in jobs)), "runs did not finish")
-        time.sleep(0.3)
         return e, open(e.fake_log).read()
 
     def test_job_model_is_passed_and_beats_the_global_one(self):
@@ -2396,7 +2469,7 @@ class CommandJobs(unittest.TestCase):
         e = self.make("echo x >> \"%s\"" % "COUNT")
         st = self.go(e)
         e.run(["/bin/bash", TICK], CHRONOS_NOW=self.D + "T09:45")
-        time.sleep(1.5)
+        e.idle()
         self.assertEqual(open(os.path.join(e.cfg["workspace"], "COUNT")).read(), "x\n")
 
     def test_cli_has_no_prompt_for_it_and_an_event_cannot_start_it(self):
@@ -2474,7 +2547,7 @@ class MissingConfig(unittest.TestCase):
         home = tempfile.mkdtemp(prefix="chronos-home-")
         self.addCleanup(shutil.rmtree, home, True)
         env = dict(os.environ, HOME=home, CHRONOS_CONFIG=os.path.join(home, "gone.json"))
-        r = subprocess.run([sys.executable, CLI, "notice", "x-job", "2026-10-05", "/l", "/r"], env=env, capture_output=True, text=True)
+        r = cli(["notice", "x-job", "2026-10-05", "/l", "/r"], env)
         self.assertEqual(r.returncode, 3)
         self.assertIn("not found", r.stderr)
         # macOS /usr/bin/python3 writes ~/Library/Caches into a temp HOME; only Library is allowed
@@ -2876,7 +2949,7 @@ class RestrictedClockRuns(unittest.TestCase):
         self.settle()
         log = self.fake()
         self.assertIn("--setting-sources= ", log)                             # user, project and local settings files are NOT read
-        self.assertIn("--settings ", log)
+        self.assertIn('--settings {"cleanupPeriodDays":36500,', log)         # a job's start never deletes the agent's old conversations
         self.assertIn("GUARD-HOOK-MARK", log)                                 # the agent's own hooks come back in
         self.assertIn('"autoMemoryEnabled":false', log)
         self.assertIn('"permissions":{"deny":["Read(./.env)"]}', log)         # a deny can only narrow

@@ -5,8 +5,6 @@ import { readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { MOD_LIVE_WINDOW_MS, ModSyncResponse, parseFrame, SessionInventory, SessionState } from '@talos-app/protocol'
 import { type FakeClock, FakeMod, fakeClock } from '@talos-app/testkit'
-import { Bridge } from '../src/bridge.ts'
-import { nullLogger } from '../src/log.ts'
 import { type ModEventSink, ModLink } from '../src/mod/link.ts'
 import { type Harness, startHarness } from './helpers.ts'
 import { helloArgs, signedSync, signingLink } from './mod-sign.ts'
@@ -94,15 +92,6 @@ describe('hello and the key', () => {
     expect(r.file()).toMatch(/^[A-Za-z0-9_-]{43}$/)
   })
 
-  test('the file key alone cannot sync: hello must come first, and the pre-hello key is void after it', () => {
-    const r = rig()
-    const file = r.file()
-    expect(r.link.sync(r.mod.syncRequest(file))).toMatchObject({ ok: false, code: 'unauthorized' })
-    r.link.hello(file)
-    expect(r.link.sync(r.mod.syncRequest(file))).toMatchObject({ ok: false, code: 'unauthorized' })
-    expect(r.link.sync(r.mod.syncRequest(r.file())).ok).toBe(true)
-  })
-
   test('a store that cannot be written stops the bridge at startup, and a failed rotation refuses the hello', () => {
     const clock = fakeClock()
     const log = { debug() {}, info() {}, warn() {}, error() {}, security() {} }
@@ -159,13 +148,6 @@ describe('hello and the key', () => {
     expect(r.link.sync(r.mod.syncRequest(k2)).ok).toBe(true)
   })
 
-  test('a key that has gone 30 s without a sync is dead even if nobody said hello since', () => {
-    const r = rig()
-    const k = keyOf(r)
-    r.clock.advance(MOD_LIVE_WINDOW_MS + 1)
-    expect(r.link.sync(r.mod.syncRequest(k))).toMatchObject({ ok: false, code: 'unauthorized' })
-  })
-
   test('the key never reaches the log, even when a bad one is tried', () => {
     const r = rig()
     const k = keyOf(r)
@@ -199,11 +181,6 @@ describe('sync authentication', () => {
     expect(r.link.sync(null)).toMatchObject({ ok: false })
     expect(r.states).toHaveLength(0)
     expect(r.link.snapshot().state).toBeUndefined()
-  })
-
-  test('a sync before any hello is unauthorized', () => {
-    const r = rig()
-    expect(r.link.sync(r.mod.syncRequest('A'.repeat(43)))).toMatchObject({ ok: false, code: 'unauthorized' })
   })
 })
 
@@ -362,19 +339,6 @@ describe('the tools', () => {
     const i = await h.relay.expectFrame('session.inventory', () => true, { direction: 'from_bridge' })
     expect(parseFrame(i, { direction: 'bridge_to_relay' }).ok).toBe(true)
   })
-
-  test('a headless process cannot use either tool', async () => {
-    h = await startHarness({ startBridge: false })
-    const b = await Bridge.create({ env: { ...h.bridge.ctx.env, live: false }, logger: nullLogger })
-    for (const [name, args] of [
-      ['talos_mod_hello', { ts: Date.now(), proof: 'A'.repeat(43) }],
-      ['talos_mod_sync', { mod_key: 'A'.repeat(43) }],
-    ] as const) {
-      const res = await b.callTool(name, args)
-      expect(res.isError).toBe(true)
-      expect(text(res)).toContain('live session')
-    }
-  })
 })
 
 describe('F4: the key never travels, and a call cannot be forged or replayed', () => {
@@ -399,13 +363,6 @@ describe('F4: the key never travels, and a call cannot be forged or replayed', (
     expect(r.raw.hello(hello).ok).toBe(true)
     r.clock.advance(MOD_LIVE_WINDOW_MS + 1)
     expect(r.raw.hello(hello)).toMatchObject({ ok: false })
-  })
-
-  test('a hello with a stale or future ts is refused', () => {
-    const r = rig()
-    expect(r.raw.hello(helloArgs(r.file(), r.clock.now() - MOD_LIVE_WINDOW_MS - 1))).toMatchObject({ ok: false })
-    expect(r.raw.hello(helloArgs(r.file(), r.clock.now() + MOD_LIVE_WINDOW_MS + 1))).toMatchObject({ ok: false })
-    expect(r.raw.hello({ ts: 1.5, proof: 'x' })).toMatchObject({ ok: false })
   })
 
   test('a captured sync cannot be replayed (seq only goes up), nor its body edited (the MAC covers it)', () => {

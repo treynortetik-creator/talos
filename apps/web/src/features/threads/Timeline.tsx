@@ -26,10 +26,9 @@ import {
   FOLLOW_NEW_TEXT,
   isFollowing,
   isNearBottom,
-  keepPlace,
   LINE_IN_VIEW_PX,
   movedByLayout,
-  NEAR_TOP_PX,
+  NEAR_TOP_VIEWS,
   newArrivals,
   OWN_CHANGE_MS,
   type Seen,
@@ -125,8 +124,6 @@ export function Timeline({
   // Counts finished loads. An answer that lands in the same frame as the ask leaves `older` where it was, and the next
   // page must still be considered.
   const [loads, setLoads] = useState(0)
-  // Rows to hold the owner's place when older ones are prepended: scroll geometry from just before the load.
-  const anchor = useRef<{ height: number; top: number } | null>(null)
   const autoTried = useRef<string | null>(null)
   const loading = useRef(false)
   // Why the last scroll-back failed when the Mac said so itself (clock off, update the app), shown until the next try.
@@ -208,6 +205,7 @@ export function Timeline({
     setPin({ thread: threadId, key: null })
     setHasMore(true)
     setOlder('idle')
+    setOlderError(null)
     setGeneration((g) => g + 1)
   }
   if (opened.thread !== threadId) {
@@ -222,6 +220,7 @@ export function Timeline({
     setPin({ thread: threadId, key: null })
     setHasMore(true)
     setOlder('idle')
+    setOlderError(null)
     setGeneration((g) => g + 1)
   } else if (storedCount < prevStored) {
     // Rows were wiped: whatever "no more" and "nothing unread" said was about rows that are gone. Ask again.
@@ -283,22 +282,29 @@ export function Timeline({
     }
   }, [client, threadId, lastSeq, inboxSeq, hasMore, messages.length, paging, catchingUp, away, waitsSince, stuck])
 
-  // Older rows were prepended: keep the owner on the message they were reading, not at the top of the new page.
-  // A decided card older than the loaded window can be the first row and stay it through a prepend, so the first stored
-  // message is watched too: its key changes with every page.
-  const firstStoredKey = oldestStoredKey(rows)
-  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the first row changes
+  // Older messages come in above, or the load button goes after the last page: a reader stays on what is in view.
+  // That is looked up just before the change is drawn, not when the page is asked for: they scroll on meanwhile, and
+  // what grows below them must not count. A decided card can stay the first row through a page, so two messages are
+  // watched: the first stored one, and the first of any kind for a page that has no stored one.
+  const firstMessage = rows.find((r) => r.message && r.message.kind !== 'card')?.key
+  // the lines above the messages, too: the button, and why a page did not come
+  const above = [oldestStoredKey(rows), firstMessage, hasMore, older === 'mac_offline', macOnline, olderError].join(' ')
+  const aboveDrawn = useRef(above)
+  const readFrom = useRef<Places | null>(null)
+  if (above !== aboveDrawn.current && scrollRef.current)
+    readFrom.current = leftEnd.current ? placesInView(scrollRef.current) : null
   useLayoutEffect(() => {
+    aboveDrawn.current = above
     const el = scrollRef.current
-    const a = anchor.current
-    if (!el || !a || stick.current) return
-    const top = keepPlace(a, el.scrollHeight)
-    if (top !== a.top) {
-      el.scrollTop = top
-      sweepPlaces(true)
-      anchor.current = null
-    }
-  }, [rows[0]?.key, firstStoredKey, scrollRef])
+    const from = readFrom.current
+    readFrom.current = null
+    if (!el || !from || cutFrom.current) return // replaced rows have their own effect below
+    stick.current = false // a reader a little way up must not be taken to the end by older rows
+    if (!backToPlace(el, from)) return
+    dropLine()
+    lastTop.current = el.scrollTop // our own scroll: it says nothing about the owner
+    sweepPlaces(true)
+  }, [above, scrollRef])
 
   const pinToBottom = useCallback(
     (el: HTMLDivElement) => {
@@ -408,7 +414,6 @@ export function Timeline({
   // at the end through late rows, images and cards until the owner scrolls up. The unread line is only drawn, never a target.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs once per open, not when pinToBottom's inputs change
   useLayoutEffect(() => {
-    anchor.current = null
     turnScrollTop.current = null
     finger.current = false
     clearOwnerScroll() // the tap that opened this thread
@@ -455,7 +460,7 @@ export function Timeline({
     const before = waited.current
     waited.current = { threadId, waiting }
     const { gone, next } = answeredCards(before.waiting, waiting)
-    if (!el || before.threadId !== threadId || (loading.current && anchor.current) || !gone.length) return
+    if (!el || before.threadId !== threadId || !gone.length) return
     el.scrollTop = lastTop.current
     if (editingInside(el)) return
     if (!finger.current && answeredLast(gone, next)) {
@@ -692,8 +697,10 @@ export function Timeline({
     if (atBottom(el)) held.current = false
     setAway(!nearBottom || held.current)
     if (nearBottom) setFresh(0)
-    // Near the top with more behind it: fetch the next page before the owner hits the wall.
-    if (el.scrollTop < NEAR_TOP_PX && hasMore && older === 'idle' && rows.length > 0) void loadOlder()
+    // A reader near the top with more behind it: fetch the next page before they hit the wall. Never for a thread at
+    // its end, as it opens, and not again by itself after a refusal: the button asks then.
+    const nearTop = leftEnd.current && el.scrollTop < NEAR_TOP_VIEWS * el.clientHeight
+    if (nearTop && hasMore && older === 'idle' && !olderError && rows.length > 0) void loadOlder()
   }
 
   const selectTurn = (id: string) => {
@@ -719,8 +726,6 @@ export function Timeline({
     lastTop.current = el.scrollTop
     setAway(!atEnd)
     if (atEnd) setFresh(0)
-    // A page already in flight must preserve the newly chosen reading place.
-    if (anchor.current || loading.current) anchor.current = { height: el.scrollHeight, top: el.scrollTop }
   }
 
   // Where the owner was reading when the find bar opened (find/useReadingPlace.ts).
@@ -771,6 +776,8 @@ export function Timeline({
 
   // The page being fetched, so a second caller waits for its answer instead of asking twice.
   const pageAnswer = useRef<Promise<OlderPage>>(Promise.resolve('loaded'))
+  const threadNow = useRef(threadId)
+  threadNow.current = threadId
   const loadOlder = (): Promise<OlderPage> => {
     if (!loading.current) pageAnswer.current = fetchOlder()
     return pageAnswer.current
@@ -781,11 +788,6 @@ export function Timeline({
     autoTried.current = `${threadId}:${macOnline}:${readySeq ?? 0}:${devicePinned}`
     setOlder('loading')
     setOlderError(null)
-    const el = scrollRef.current
-    // the reading place is kept unless the view is right at the end; reading a little way up must not snap to the bottom on a prepend
-    const keep = leftEnd.current
-    if (keep) stick.current = false
-    anchor.current = keep && el ? { height: el.scrollHeight, top: el.scrollTop } : null
     // Read now, not from this render: the rows may have changed since (a wipe after `ready`).
     const held = ownValue(client.store.getState().messages, threadId) ?? []
     const firstSeq = held.reduce<number | undefined>(
@@ -794,15 +796,14 @@ export function Timeline({
     )
     try {
       const res = await client.loadHistory(threadId, firstSeq)
+      if (threadNow.current !== threadId) return 'failed' // it says nothing about the thread that is open by now
       if (res.stale) {
         // The page was cut from a window that is gone: ask again from what is held now.
         autoTried.current = null
-        anchor.current = null
         setOlder('idle')
       } else if (res.unavailable === 'mac_offline') {
         // Says nothing about the history itself: hasMore stays true, and it is asked again when the Mac is back.
         setOlder('mac_offline')
-        anchor.current = null
         return 'failed'
       } else {
         setHasMore(res.hasMore)
@@ -810,7 +811,7 @@ export function Timeline({
       }
       return 'loaded'
     } catch (e) {
-      anchor.current = null
+      if (threadNow.current !== threadId) return 'failed'
       // The Mac's own refusal is shown as it is and the button stays as it was; anything else flips the button to
       // "Could not load. Try again": never reads as "no more".
       if (e instanceof TalosClientError && e.code !== 'internal' && e.code !== 'mac_offline' && e.message) {

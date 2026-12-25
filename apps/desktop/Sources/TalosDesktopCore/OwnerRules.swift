@@ -1,8 +1,8 @@
 import Foundation
 
 /// The owner's own rules for the agent, written as a file of their own in the agent folder's `.claude/rules/`, which Claude Code
-/// reads at the start of a session (the kit's `talos-defaults.md` sits beside it and is the only one an update replaces, so an
-/// update never touches this one: standing rule 1). Shipped default: no file. Talos writes the file only for text the owner
+/// reads at the start of a session (an update replaces the kit's `talos-defaults.md` and `talos-memory.md` beside it, and
+/// never touches this one: standing rule 1). Shipped default: no file. Talos writes the file only for text the owner
 /// typed, and only removes a file it wrote.
 public enum OwnerRules {
   public static let fileName = "owner-rules.md"

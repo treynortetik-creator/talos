@@ -69,18 +69,18 @@ class Stalls(unittest.TestCase):
     def test_a_failed_send_is_tried_again_on_later_ticks_until_it_goes_out_once(self):
         open(self.fail_flag, "w").close()
         self.stalled()
-        time.sleep(1)
+        self.e.idle()
         self.assertEqual(self.block_notes(), [])
         self.assertTrue(self.e.wait_for(lambda: "headless_blocked" in open(self.chronos_log).read(), 20), "the failed send was not logged")
         self.tick("T09:20")                                   # still failing: nothing out, nothing lost
-        time.sleep(1)
+        self.e.idle()
         self.assertEqual(self.block_notes(), [])
         os.remove(self.fail_flag)
         self.tick("T09:25")
         self.assertTrue(self.e.wait_for(lambda: len(self.block_notes()) == 1, 30), self.notes())
         for at in ("T09:30", "T09:35"):
             self.tick(at)
-        time.sleep(2)
+        self.e.idle()
         self.assertEqual(len(self.block_notes()), 1, "the line went out again")
 
     def test_a_new_block_after_a_retry_is_told_again(self):
@@ -183,7 +183,7 @@ class Stalls(unittest.TestCase):
         starts = lambda: open(self.e.fake_log).read().count("TASK-BODY-alpha")
         self.assertEqual(starts(), 1)
         self.tick("T09:20", FAKE_MODE="ok")
-        time.sleep(1.5)
+        self.e.idle()
         self.assertEqual(starts(), 1, "the job started again before the reset")
         with open(self.hold_file(), "w") as fh:                 # the reset has passed
             fh.write(str(int(time.time()) - 5))
@@ -247,12 +247,12 @@ class Stalls(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(blocked(self.e)["since"], first["since"], "a failed retry moved the block's start")
         self.assertEqual(blocked(self.e)["id"], first["id"])
-        time.sleep(2)
+        self.e.idle()
         self.assertEqual(len(self.block_notes()), 1, self.block_notes())
         # cleared, then a new block even in the same second: told again
         os.remove(self.e.cfg["blocked_file"])
         self.tick("T10:00")
-        time.sleep(1)
+        self.e.idle()
         with open(self.e.cfg["blocked_file"], "w") as fh:
             json.dump({"reason": "launch_stalled", "since": first["since"], "id": "beta", "ds": D, "run_id": None}, fh)
         self.tick("T10:05")
@@ -304,7 +304,7 @@ class Stalls(unittest.TestCase):
         self.assertTrue(self.e.wait_for(lambda: len(self.block_notes()) == 1, 30), self.notes())
         for at in ("T09:20", "T09:25", "T09:30", "T09:35"):
             self.tick(at)
-        time.sleep(2)
+        self.e.idle()
         self.assertEqual(len(self.block_notes()), 1, "the line was sent again on a later tick: %s" % self.block_notes())
         self.assertEqual(open(self.chronos_log).read().count("NOTIFY-MARKER-FAILED"), 1)
 
@@ -315,7 +315,7 @@ class Stalls(unittest.TestCase):
         self.assertTrue(self.e.wait_for(lambda: "NOTIFY-UNCONFIGURED" in open(self.chronos_log).read(), 30), "not said")
         for at in ("T09:20", "T09:25"):
             self.tick(at)
-        time.sleep(2)
+        self.e.idle()
         log = open(self.chronos_log).read()
         self.assertEqual(log.count("NOTIFY-UNCONFIGURED"), 1)
         self.assertNotIn("NOTIFY-FAILED", log)

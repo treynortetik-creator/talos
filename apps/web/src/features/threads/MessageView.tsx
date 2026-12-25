@@ -35,7 +35,6 @@ import { runContextOf } from './runBlock.ts'
 import { SpeakButton } from './SpeakButton.tsx'
 import { SystemRowActions } from './SystemRowActions.tsx'
 import { ThreadMentionText } from './ThreadMentionText.tsx'
-import { UndoToHere } from './UndoToHere.tsx'
 import { useAgentName } from './useThreads.ts'
 
 /**
@@ -314,7 +313,7 @@ const PRESS_MS = 500
 const LIFT_GRACE_MS = 600
 
 /**
- * Copy, Share and Reply for one message, and "Undo to here" on the owner's own (UndoToHere.tsx). The "..." button sits in the row under the message (`MessageMenuButton`), and the
+ * Copy, Share and Reply for one message. The "..." button sits in the row under the message (`MessageMenuButton`), and the
  * same menu opens on a long press or right-click. Only for rows with text. The menu is anchored to the row itself.
  */
 function MessageActions({
@@ -555,7 +554,6 @@ function MessageActions({
             Rewind chat
           </button>
         )}
-        {owner && <UndoToHere m={m} onCard={() => setOpen(false)} />}
       </PopoverContent>
     </Popover>
   )
@@ -666,6 +664,30 @@ function Body({ m, onOpenImage }: { m: MessageT; onOpenImage: (a: AttachmentRefT
 /** A message that published an org page carries a card for it (an app without this shows the text alone). */
 function PublishedPage({ m }: { m: MessageT }) {
   return m.page ? <PageCard pageRef={m.page} threadId={m.thread_id} className={cn(m.text && 'mt-2')} /> : null
+}
+
+/** The row under a message: time, Copy, Listen and the menu. LiveReplyRow holds its room with an unseen one. */
+export function UnderRow({ m, actionable }: { m: MessageT; actionable: boolean }) {
+  const owner = m.author === 'owner'
+  const hasVoice = (m.attachments ?? []).some((a) => a.kind === 'voice_note')
+  return (
+    <div
+      data-find-skip=""
+      className={cn('mt-1 flex flex-wrap items-center gap-1 font-mono text-xs text-text-2', owner && 'justify-end')}
+    >
+      {hasVoice && m.attachments?.[0]?.duration_ms ? (
+        <span className="sr-only">{formatDuration(m.attachments?.[0]?.duration_ms ?? 0)}</span>
+      ) : null}
+      <time dateTime={m.created_at}>{clockTime(m.created_at)}</time>
+      {owner && <Receipt m={m} />}
+      {actionable ? <CopyButton m={m} /> : null}
+      {/* The play button: an agent's own words only (never a shared page, an app view or a message the owner wrote). It
+          shares the row so time, Copy, Listen and the menu are one 44 px row; its status text is full width and
+          wraps below. */}
+      {!owner && actionable ? <SpeakButton m={m} /> : null}
+      {actionable ? <MessageMenuButton /> : null}
+    </div>
+  )
 }
 
 /**
@@ -850,7 +872,6 @@ export const MessageView = memo(function MessageView({
   const owner = m.author === 'owner'
   // text a person can copy or reply to; a shared page or an app view has none of these
   const actionable = Boolean(m.text) && !m.share_content
-  const hasVoice = (m.attachments ?? []).some((a) => a.kind === 'voice_note')
   const bubble = (
     <div
       className={cn(
@@ -870,21 +891,7 @@ export const MessageView = memo(function MessageView({
           <SharedContentBox content={m.share_content} source="Shared page" />
         </div>
       )}
-      <div
-        data-find-skip=""
-        className={cn('mt-1 flex flex-wrap items-center gap-1 font-mono text-xs text-text-2', owner && 'justify-end')}
-      >
-        {hasVoice && m.attachments?.[0]?.duration_ms ? (
-          <span className="sr-only">{formatDuration(m.attachments?.[0]?.duration_ms ?? 0)}</span>
-        ) : null}
-        <time dateTime={m.created_at}>{clockTime(m.created_at)}</time>
-        {owner && <Receipt m={m} />}
-        {actionable ? <CopyButton m={m} /> : null}
-        {/* The play button: an agent's own words only (never a shared page, an app view or a message the owner wrote). It
-            shares the row so time, Copy, Listen and the menu are one 44 px row; its status text is full width and wraps below. */}
-        {!owner && actionable ? <SpeakButton m={m} /> : null}
-        {actionable ? <MessageMenuButton /> : null}
-      </div>
+      <UnderRow m={m} actionable={actionable} />
       {owner && (
         <div className="contents" data-find-skip="">
           <SendState m={m} />

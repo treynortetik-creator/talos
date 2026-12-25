@@ -334,7 +334,7 @@ export class SlackReply {
 
   /**
    * A restart between the owner's approval and the end of the send leaves a send card on `resolved` with nobody to finish it. Once per
-   * process: with a mark the post may have gone out; with none it never started. (Modelled on undo/card.ts recover.)
+   * process: with a mark the post may have gone out; with none it never started.
    */
   async recover(): Promise<void> {
     const { ctx } = this

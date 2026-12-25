@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
 # The one gate every push goes through (the pre-push hook runs it; builders run it by hand before they push). It REFUSES on
-# any failure, and when it cannot run at all: there is no "warning only" here, except the size cap (step 4). In this order, stopping at the first that fails:
+# any failure, and when it cannot run at all. In this order. A check
+# (types, lint, notices, personal, tokens, ...) stops the gate where it fails, since everything after it would be wasted. A test step
+# (swift, the suites) does not: the others still run, and the end has one "gate: REFUSED: <step> failed (above)" line for each red one,
+# so one round finds them all. A test step runs in a process group of its own, ended when the gate is stopped (scripts/gate/side-by-side.sh).
+# With the whole bridge suite planned, the contract suite and the bridge's schedules tests run first, alone (they wait on real time, as
+# CI runs them), then Vitest and the rest of the bridge suite side by side. With a Swift build planned, the personal scan runs beside it.
 #   1. typecheck  the whole workspace (pnpm typecheck: tsgo by default, TALOS_TYPECHECK=tsc for tsc; scripts/typecheck.mjs picks), and apps/nyx (npm run typecheck there) when the change touches it
 #   2. lint       biome check . (the whole tree)
 #   2a. notices   builds the web bundle, then pnpm notices:check: THIRD_PARTY_NOTICES.md against what the bundle ships (CI's check job runs it too)
 #   3. personal   check-no-personal on the working tree, with the maintainer's private list when this checkout or the main
 #                 checkout of the repository has one (it says so when there is none)
 #   3a. tokens   scripts/check-token-shapes.sh: no provider token shape (Slack, GitHub, AWS, Stripe, OpenAI, ...) in any tracked file; the fast gate reads only the lines this change adds (--base)
-#   4. size       the production file size budget (scripts/size-budget.test.ts). AGENTS.md past its limit, or a failed docs check in that step, refuses; a production
-#                 file over 1,000 lines is a warning, one "size: warning: <path> is <n> lines (limit 1000)" line each, never a refusal
-#   4b. retries   no test retry anywhere (scripts/ci-no-retries.test.ts: configs, commands, test files), refuses on any retry above 0
+#   4. retries    no test retry anywhere (scripts/ci-no-retries.test.ts: configs, commands, test files), refuses on any retry above 0
 #   4a. timing    the timing lint over this change's added and changed test lines (scripts/timing-lint.ts --changed <base>): a literal
 #                 wait or timeout not scaled by the time factor, a test whose waits outrun its timeout, or a skipped test that does not say why
 #                 (no `// skip: <why>` on the line or the line before), refuses
@@ -28,7 +31,7 @@
 #                 (exit 6: main moved, nothing pushed; exit 7: pushed or on main, but not confirmed)
 #   --base <ref>  what the change is measured against (default: the merge base with origin/main)
 #   --plan        print what it would run and exit 0, running nothing (tests and a look before a long run)
-#   --checks-only typecheck, lint, notices, personal, tokens, size, retries, timing and pre-land, no suites (gate-push.sh after a race whose new commits touch none of
+#   --checks-only typecheck, lint, notices, personal, tokens, retries, timing and pre-land, no suites (gate-push.sh after a race whose new commits touch none of
 #                 this change's tests; CI runs everything after the merge). Passed on a clean tree, it writes the checks-only stamp for
 #                 HEAD (refs/checks-ok/<sha>, scripts/gate/checks-stamp.sh): the land broker refuses a ready ref with no stamp for its tip
 #   --light       the checks, vitest related (niced, CI_WORKERS workers or 4, never the heavy lock) and the AFFECTED bridge bun test files (the changed ones, the direct importers of a changed bridge file, the guards that read it; niced, 2 at a time; a change that plans the whole bridge suite runs only those and says the whole suite runs at Gate B), plus a fixed list of repo-sweep bridge tests (LIGHT_SWEEP_TESTS) when apps/bridge/src changes; no e2e or browser specs, never the whole bridge suite, never the full gate. Swift is built where
@@ -41,7 +44,9 @@
 #                 (*.test.ts, *.test.tsx, *.spec.ts, Swift Tests/) is fast too, wherever they are. Its personal step scans this change only (its files and commit messages, base..HEAD); the full gate, the whole tree
 #   --direct      the day's landings (the owner, 12-23: quick tests on small bundles, full tests overnight): the checks, the Swift build,
 #                 and only the tests that belong to the change: the changed ones, those that import a changed file themselves, and those
-#                 that read it (gate-reads, by name). No whole suite, no contract suite; the night's release run has them. A change to
+#                 that read it (gate-reads, by name). The one whole suite: web and protocol, both, for a change to either or to a
+#                 source they import (plan_suites; --fast and the longer gate have it too). No other whole suite, no contract
+#                 suite; the night's release run has them. A change to
 #                 the gate itself or the build and test config (scripts/gate-wide-inputs.txt), or to sign-in, keys or permissions (docs/protected-paths.txt), gets --fast's gate instead, and says so
 # It checks the files on disk. Run from the pre-push hook, the hook first makes sure those are the ones being pushed.
 set -uo pipefail
@@ -172,9 +177,10 @@ else
   talos_time_factor "$CORES" # one set already is kept ("already set")
 fi
 export TALOS_TEST_TIME_FACTOR
+REFUSE_RC="" # 67 for the live-install fence's ALERT, which stops the gate even in a test step (scripts/gate/side-by-side.sh)
 refuse() {
   say "REFUSED: $*"
-  exit 1
+  exit "${REFUSE_RC:-1}"
 }
 
 # ---- what changed --------------------------------------------------------------------------------------------------------
@@ -410,7 +416,7 @@ if [ "$PLAN" = 1 ]; then
   [ "$DIRECT" = 0 ] || echo direct
   echo typecheck
   [ "$NYX" = 0 ] || echo nyx-typecheck
-  printf '%s\n' lint notices personal size retries timing
+  printf '%s\n' lint notices personal retries timing
   [ "$CHECKS_ONLY" = 0 ] || echo pre-land
   if [ "$VIT_ALL" = 1 ]; then echo vitest-all; elif [ "${#VIT[@]}" -gt 0 ]; then echo vitest; printf '\t%s\n' "${VIT[@]}"; fi
   if [ "$VIT_ALL" = 0 ] && [ "${#VPROJ[@]}" -gt 0 ]; then echo vitest-project; printf '\t%s\n' "${VPROJ[@]}"; fi
@@ -493,7 +499,10 @@ step() { # step <name> <command...>: runs it, refuses on failure
   shift
   t=$SECONDS
   say "$name ..."
-  "$@" || refuse "$name failed (above)"
+  "$@" || {
+    [ $? != 67 ] || REFUSE_RC=67
+    refuse "$name failed (above)"
+  }
   say "$name ok ($((SECONDS - t)) s)"
 }
 
@@ -529,45 +538,60 @@ rec_excused_bytes() { { [ -n "${GATE_EXCUSE_OUT:-}" ] && wc -c <"$GATE_EXCUSE_OU
 rec_begin() {
   local h
   h="$(git rev-parse -q --verify HEAD 2>/dev/null)" && rm -f "$(rec_cache)/gate-results/$h/$1" "$(rec_cache)/gate-results/$h/$1.tmp"
+  carry_drop "$1" # nor one that another commit with this tree wrote
   REC_BEFORE="$(rec_state)" || REC_BEFORE=""
   REC_EXCUSED0="$(rec_excused_bytes)"
 }
+rec_factor() { # the factor as the tests read it: a number of at least 1, else 1 (vitest.config.ts, test-parallel.ts)
+  awk -v n="${TALOS_TEST_TIME_FACTOR:-}" 'BEGIN { print (n ~ /^[0-9]+(\.[0-9]+)?$/ && n + 0 >= 1) ? n + 0 : 1 }'
+}
+rec_ver() { "$@" 2>/dev/null | head -1 | tr -d '\r' | grep . || echo none; }
+# rec_fields <step> <cmd> <sha> <tree>: the lines of a record of that pass, made now
+rec_fields() {
+  local slots v
+  slots="${TALOS_HEAVY_SLOTS:-$(head -1 "$(rec_cache)/heavy-slots" 2>/dev/null)}"
+  echo "talos-gate-result v1"
+  echo "step=$1"
+  echo "cmd=$2"
+  echo "sha=$3"
+  echo "tree=$4"
+  echo "gate=$GATE_ID"
+  echo "at=$(date +%s)"
+  echo "machine=$(hostname -s 2>/dev/null)"
+  echo "uid=$(id -u)"
+  echo "ci=true" # the step ran with CI=true (its env CI=true)
+  echo "time_factor=$(rec_factor)"
+  echo "heavy_slots=${slots//[!0-9]/}"
+  echo "bun=$(bun --version 2>/dev/null | head -1 | tr -d ' \r' | grep . || echo none)"
+  echo "tool.node=$(rec_ver node --version)"
+  echo "tool.pnpm=$(rec_ver twrap pnpm --version)"
+  echo "tool.vitest=$(rec_ver sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' node_modules/vitest/package.json)"
+  echo "tool.swift=$(rec_ver swift --version)"
+  echo "tool.tmux=$(rec_ver tmux -V)"
+  echo "tool.os=$({ sw_vers -productVersion && sw_vers -buildVersion || uname -sr; } 2>/dev/null | tr '\n' ' ')"
+  for v in $(compgen -e | LC_ALL=C sort); do
+    case "$v" in TALOS_* | BUN_* | NODE_OPTIONS | TZ | CI_HOSTILE | CI_NIGHTLY) printf 'env.%s=%s\n' "$v" "$(printf '%s' "${!v}" | rec_sha)" ;; esac
+  done
+  echo "end"
+}
 # rec_end <step> <the command the step ran, without its env>: after the step passed
 rec_end() {
-  local id="$1" cmd="$2" dir sha tree v tf slots cache
+  local id="$1" cmd="$2" dir sha tree cache for_="for CI"
+  [ "$id" = bun-all ] || for_="for a later gate" # CI reads the bridge suite's record alone
   cache="$(rec_cache)"
   [ -n "${HOME:-}" ] || return 0
-  [ -n "$REC_BEFORE" ] || { say "not recorded for CI ($id): the work tree is not exactly the commit (a change, an untracked or assume-unchanged file, a sparse checkout)"; return 0; }
-  [ "$(rec_state)" = "$REC_BEFORE" ] || { say "not recorded for CI ($id): the commit or the work tree changed while the step ran"; return 0; }
-  [ "$(rec_excused_bytes)" = "$REC_EXCUSED0" ] || { say "not recorded for CI ($id): the step passed with an excused failure"; return 0; }
+  [ -n "$REC_BEFORE" ] || { say "not recorded $for_ ($id): the work tree is not exactly the commit (a change, an untracked or assume-unchanged file, a sparse checkout)"; return 0; }
+  [ "$(rec_state)" = "$REC_BEFORE" ] || { say "not recorded $for_ ($id): the commit or the work tree changed while the step ran"; return 0; }
+  [ "$(rec_excused_bytes)" = "$REC_EXCUSED0" ] || { say "not recorded $for_ ($id): the step passed with an excused failure"; return 0; }
   sha="${REC_BEFORE%% *}" tree="${REC_BEFORE##* }"
   dir="$cache/gate-results/$sha"
-  # the factor as the tests read it: a number of at least 1, else 1 (vitest.config.ts, test-parallel.ts)
-  tf="$(awk -v n="${TALOS_TEST_TIME_FACTOR:-}" 'BEGIN { print (n ~ /^[0-9]+(\.[0-9]+)?$/ && n + 0 >= 1) ? n + 0 : 1 }')"
-  slots="${TALOS_HEAVY_SLOTS:-$(head -1 "$cache/heavy-slots" 2>/dev/null)}"
   (
     umask 077
     mkdir -p "$dir" || exit 1
-    {
-      echo "talos-gate-result v1"
-      echo "step=$id"
-      echo "cmd=$cmd"
-      echo "sha=$sha"
-      echo "tree=$tree"
-      echo "gate=$GATE_ID"
-      echo "at=$(date +%s)"
-      echo "machine=$(hostname -s 2>/dev/null)"
-      echo "uid=$(id -u)"
-      echo "ci=true" # the step ran with CI=true (its env CI=true)
-      echo "time_factor=$tf"
-      echo "heavy_slots=${slots//[!0-9]/}"
-      echo "bun=$(bun --version 2>/dev/null | head -1 | tr -d ' \r' | grep . || echo none)"
-      for v in $(compgen -e | LC_ALL=C sort); do
-        case "$v" in TALOS_* | BUN_* | NODE_OPTIONS | TZ | CI_HOSTILE | CI_NIGHTLY) printf 'env.%s=%s\n' "$v" "$(printf '%s' "${!v}" | rec_sha)" ;; esac
-      done
-      echo "end"
-    } >"$dir/$id.tmp" && mv -f "$dir/$id.tmp" "$dir/$id"
-  ) && say "recorded for CI: $id at ${sha:0:7} (gate $GATE_ID)" || say "not recorded for CI ($id): $dir could not be written"
+    [ ! -L "$cache/gate-results" ] && [ ! -L "$dir" ] || exit 1
+    tmp="$(mktemp "$dir/$id.XXXXXX")" || exit 1 # a new file: never written through a link someone put there
+    rec_fields "$id" "$cmd" "$sha" "$tree" >"$tmp" && mv -f "$tmp" "$dir/$id"
+  ) && say "recorded $for_: $id at ${sha:0:7} (gate $GATE_ID)" || say "not recorded $for_ ($id): $dir could not be written"
 }
 
 # checks_stamp: after a passed --checks-only, the stamp for HEAD (scripts/gate/checks-stamp.sh): a tag at refs/checks-ok/<sha>, local.
@@ -683,6 +707,25 @@ nyx_typecheck() { # reinstalls apps/nyx's packages unless the lock is the one a 
   fi
   npm run typecheck --prefix apps/nyx
 }
+# shellcheck source=scripts/gate/side-by-side.sh
+. "$GS/gate/side-by-side.sh" # (after --plan's exit: only a run has steps)
+# shellcheck source=scripts/gate/carry.sh
+. "$GS/gate/carry.sh"
+personal_step() { red step personal env CHECK_EXTRA_RULES="$EXTRA" bash "$GS/check-no-personal.sh"; }
+# when this gate began, for the run under the heavy lock too: only a record older than this is carried (carry.sh)
+[ "$IN_LOCK" = 1 ] || export GATE_STARTED="$(date +%s)"
+# The test-line limit. A hand-run --checks-only only warns about it (the number is set at the landing, not by the builder); every
+# gate a push can follow refuses, the two that are --checks-only too: gate-push.sh and pre-push.sh set GATE_TEST_LINES=refuse.
+lines_check() {
+  local out rc=0
+  out="$(bash "$GS/test-lines.sh" --check "$BASE" 2>&1)" || rc=$?
+  if [ "$rc" = 3 ] && [ "$CHECKS_ONLY" = 1 ] && [ "${GATE_TEST_LINES:-}" != refuse ]; then
+    say "warning, ${out%%. Delete*}: not refused here, the landing sets the number"
+    return 0
+  fi
+  [ -z "$out" ] || printf '%s\n' "$out" >&2
+  return "$rc"
+}
 STAMP_BEFORE="" STAMP_SKIPPED="" # the state the steps start from, and what was skipped (checks_stamp)
 if [ "$IN_LOCK" = 0 ]; then
   STAMP_BEFORE="$(rec_state)" || STAMP_BEFORE=""
@@ -704,16 +747,13 @@ if [ "$IN_LOCK" = 0 ]; then
   fi
   # the fast gate scans this change (its files and commit messages, base..HEAD: gate-fast.sh), the full gate the whole tree
   if [ "$FAST" = 1 ]; then step "personal (this change only: its files and commit messages)" fast_personal "$EXTRA"
-  else step personal env CHECK_EXTRA_RULES="$EXTRA" bash "$GS/check-no-personal.sh"; fi
+  elif [ "${#SWIFT[@]}" = 0 ]; then step personal env CHECK_EXTRA_RULES="$EXTRA" bash "$GS/check-no-personal.sh"; fi # else: beside the Swift build, below
   # no provider token shape (a push-protection block on the public repo is caught here first; scripts/check-token-shapes.sh): the fast
   # gate reads the lines this change adds (--base, the base the personal step uses), the full gate and --checks-only every tracked file
   if [ "$FAST" = 1 ] && [ -n "$BASE" ]; then step "tokens (this change only: the lines it adds)" bash "$GS/check-token-shapes.sh" --base "$BASE"
   else step tokens bash "$GS/check-token-shapes.sh"; fi
-  step size twrap pnpm exec vitest run --project scripts scripts/size-budget.test.ts
   # no test retry anywhere: configs, commands, test files (scripts/ci-no-retries.test.ts)
   step retries twrap pnpm exec vitest run --project scripts scripts/ci-no-retries.test.ts
-  # the 1,000-line cap is a WARNING: one plain line per production file over it, in the gate's own output, never a refusal
-  if [ -f scripts/size-report.ts ]; then twrap node scripts/size-report.ts --warn >&2 || say "size: could not list the files over the limit (a warning only)"; fi
   # a literal wait, or waits that outrun the test's timeout, on the lines this change adds or changes (old code blocks nobody)
   if [ -n "$BASE" ]; then step timing twrap pnpm -s timing-lint --changed "$BASE"; else say "timing: no base to diff against, skipped"; STAMP_SKIPPED="$STAMP_SKIPPED timing"; fi
   # the land broker's own cheap pre-land tests (scripts/land-broker.sh, PRE_DEFAULT: the same three files, and a test keeps the two lists equal)
@@ -728,7 +768,7 @@ if [ "$IN_LOCK" = 0 ]; then
   fi
   # the total of test lines may only go down (scripts/test-lines.txt); a tree that never had the check has neither file
   if [ -f "$GS/test-lines.sh" ] && { [ -f scripts/test-lines.txt ] || git cat-file -e "${BASE:-HEAD}:scripts/test-lines.txt" 2>/dev/null; }; then
-    step "test lines" bash "$GS/test-lines.sh" --check "$BASE"
+    step "test lines" lines_check
   fi
   # how many tests this change adds or removes, one line (information only: never refuses, and a counter that breaks says nothing)
   if [ -n "$BASE" ] && [ -f scripts/test-delta.ts ]; then td="$(twrap node scripts/test-delta.ts --base "$BASE" 2>/dev/null | head -1)"; [ -z "$td" ] || say "$td"; fi
@@ -737,7 +777,13 @@ if [ "$IN_LOCK" = 0 ]; then
   # every Swift package the change touches must build, its tests too (the fast gate as well: nothing else here compiles Swift)
   # the Xcode app is not a package: its changed files get a syntax check, no build (cheap, and a parse error is what a build would say first)
   [ "${#SWIFT_PARSE[@]}" = 0 ] || step "swift parse (apps/mobile/ios/App)" swift_parse
-  for p in "${SWIFT[@]+"${SWIFT[@]}"}"; do step "swift build ($p)" swift_build "$p"; done
+  PERSONAL_PID=""
+  if [ "$FAST" = 0 ] && [ "${#SWIFT[@]}" -gt 0 ]; then
+    lane_start private-data personal_step
+    PERSONAL_PID="$JOB_PID"
+  fi
+  for p in "${SWIFT[@]+"${SWIFT[@]}"}"; do red step "swift build ($p)" swift_build "$p"; done
+  [ -z "$PERSONAL_PID" ] || lane_wait private-data "$PERSONAL_PID"
 fi
 
 # ---- the suites: under the machine's heavy lock ---------------------------------------------------------------------------
@@ -752,57 +798,186 @@ elif [ "$IN_LOCK" = 0 ] && [ "$CONTRACT$VIT_ALL$BUN_ALL${#VIT[@]}${#BUN[@]}${#VP
 elif [ "$IN_LOCK" = 0 ] && [ "$CONTRACT$VIT_ALL$BUN_ALL${#VIT[@]}${#BUN[@]}${#VPROJ[@]}" != 000000 ]; then
   TF_PASS=() # the mark, on the inner command only (the factor above)
   [ "$TF_MINE" = 0 ] || TF_PASS=(env TALOS_TIME_FACTOR_SOURCE=gate)
-  bash "$GS/heavy-lock.sh" run "gate ($(basename "$PWD"))" -- "${TF_PASS[@]+"${TF_PASS[@]}"}" bash "$GS/gate.sh" --in-heavy-lock "${ARGS[@]+"${ARGS[@]}"}"
-  rc=$?
-  [ "$rc" = 75 ] && refuse "the tests could not get the heavy lock (scripts/heavy-lock.sh status shows who has it)"
-  [ "$rc" = 0 ] || exit "$rc" # the run inside said why
+  job_start "" bash "$GS/heavy-lock.sh" run "gate ($(basename "$PWD"))" -- "${TF_PASS[@]+"${TF_PASS[@]}"}" bash "$GS/gate.sh" --in-heavy-lock "${ARGS[@]+"${ARGS[@]}"}"
+  rc=0
+  job_wait "$JOB_PID" || rc=$?
+  if [ "$rc" = 75 ]; then
+    for r in "${RED[@]+"${RED[@]}"}"; do say "REFUSED: $r"; done
+    refuse "the tests could not get the heavy lock (scripts/heavy-lock.sh status shows who has it)"
+  fi
+  # 1: the run inside said which steps; anything else and it did not get to say
+  [ "$rc" = 0 ] || [ "$rc" = 1 ] || red_add "the suites under the heavy lock did not finish (exit $rc)"
+  if [ "$rc" != 0 ]; then
+    verdict "$rc" # the Swift reds from out here, named again beside the inner run's own
+    exit "$rc"
+  fi
+  verdict
+  lanes_drop
   say "passed"
   exit 0
 fi
 
+# A project that runs whole (VPROJ) is left out of the related run and of --direct's file list, so no file runs twice. Not when
+# excuses are asked (main is red): the related run is never excused, a whole project may be. The scripts project stays in: its
+# whole run skips the tool and kit tests.
+WHOLE=" " NOTP=()
+if [ -z "${GATE_EXCUSE_MAIN:-}" ]; then
+  for p in "${VPROJ[@]+"${VPROJ[@]}"}"; do
+    [ "$p" = scripts ] || { WHOLE="$WHOLE$p " NOTP+=("--project=!$p"); }
+  done
+fi
+DVIT=() # --direct's files outside the whole projects
+for f in "${VIT[@]+"${VIT[@]}"}"; do
+  p="${f#*/}"
+  case "$f" in apps/*/* | packages/*/*) case "$WHOLE" in *" ${p%%/*} "*) continue ;; esac ;; esac
+  DVIT+=("$f")
+done
+# The whole projects (uses VSKIP). The web and protocol ones alone are recorded when green, and carried over for the same tree
+# (scripts/gate/carry.sh): then only their files that always run fresh do.
+VP_ID="vitest" VP_FLAGS=() VP_OURS=1
+for p in "${VPROJ[@]+"${VPROJ[@]}"}"; do
+  VP_ID="$VP_ID-$p" VP_FLAGS+=(--project "$p")
+  case "$p" in web | protocol) ;; *) VP_OURS=0 ;; esac
+done
+[ "${#VPROJ[@]}" != 0 ] || VP_OURS=0
+VP_CMD="vitest run ${VP_FLAGS[*]-}" VP_AT="" VP_FRESH=()
+project_step() {
+  local n x name="tests (whole Vitest project: ${VPROJ[*]})"
+  if [ -n "$VP_AT" ]; then
+    say "$name carried over from $VP_AT (same tree)"
+    [ "${#VP_FRESH[@]}" != 0 ] || return 0
+    n="${#RED[@]}" x="$(rec_excused_bytes)"
+    red tstep "tests (${#VP_FRESH[@]} ${VPROJ[*]} files that are never carried over)" env CI=true pnpm exec vitest run "${VP_FLAGS[@]}" "${VP_FRESH[@]}"
+    [ "${#RED[@]}" = "$n" ] && [ "$(rec_excused_bytes)" = "$x" ] || carry_drop "$VP_ID"
+    return 0
+  fi
+  [ "$VP_OURS$LIGHT" != 10 ] || rec_begin "$VP_ID"
+  n="${#RED[@]}"
+  red tstep "$name" "${LN[@]+"${LN[@]}"}" "${VSKIP[@]}" pnpm exec vitest run "${LW[@]+"${LW[@]}"}" "${VP_FLAGS[@]}"
+  [ "$VP_OURS$LIGHT" = 10 ] || return 0
+  if [ "${#RED[@]}" = "$n" ]; then rec_end "$VP_ID" "$VP_CMD"; else carry_drop "$VP_ID"; fi
+}
 # CI=true, as CI runs them: under it Vitest refuses an obsolete snapshot (and writes no new one), which it lets pass without
-if [ "$VIT_ALL" = 1 ]; then
-  tstep "tests (every Vitest project)" env CI=true pnpm exec vitest run
-elif [ "$DIRECT" = 1 ] && [ "${#VIT[@]}" -gt 0 ]; then
-  rstep "tests (${#VIT[@]} Vitest files)" env CI=true pnpm exec vitest run "${VIT[@]}"
-elif [ "${#VIT[@]}" -gt 0 ]; then
-  # never excused: vitest related picks a test because it imports a changed file (through any module), so it is this change's
-  rstep "tests (vitest related)" "${LN[@]+"${LN[@]}"}" env CI=true pnpm exec vitest related --run "${LW[@]+"${LW[@]}"}" "${VIT[@]}"
-fi
-if [ "$VIT_ALL" = 0 ] && [ "${#VPROJ[@]}" -gt 0 ]; then
-  # shellcheck disable=SC2046
-  # the scripts project (a change too large to search) goes without its tool and kit tests: those the change reaches are in the step above
-  VSKIP=(env CI=true) why=", for a deleted file"
-  case " ${VPROJ[*]} " in *" scripts "*) why="" VSKIP=(env CI=true TALOS_VITEST_SKIP="$(tg_skip tool),$(tg_skip kit)") ;; esac
-  tstep "tests (whole Vitest project$why: ${VPROJ[*]})" "${LN[@]+"${LN[@]}"}" "${VSKIP[@]}" pnpm exec vitest run "${LW[@]+"${LW[@]}"}" $(printf -- '--project %s ' "${VPROJ[@]}")
-fi
-# the installer's core tests once more with a corepack pnpm first on PATH (scripts/corepack-install-tests.sh), as a Mac set up
-# by SETUP.md has it: a harness fault that only a corepack pnpm shows reached main (KIT-8, 05676ca3)
-# (a Mac's step, as in CI: elsewhere it is said to be skipped, so a Linux gate does not need corepack)
-if [ "$COREPACK" = 1 ]; then
-  if [ "$(uname -s)" = Darwin ]; then tstep "tests (the installer tests, a corepack pnpm first on PATH)" bash scripts/corepack-install-tests.sh
-  else say "the installer tests with a corepack pnpm first on PATH: skipped, they run on a Mac only"; fi
-fi
+vitest_steps() {
+  if [ "$VIT_ALL" = 1 ]; then
+    red tstep "tests (every Vitest project)" env CI=true pnpm exec vitest run
+  elif [ "$DIRECT" = 1 ]; then
+    [ "${#DVIT[@]}" = 0 ] || red rstep "tests (${#DVIT[@]} Vitest files)" env CI=true pnpm exec vitest run "${DVIT[@]}"
+  elif [ "${#VIT[@]}" -gt 0 ]; then
+    # never excused: vitest related picks a test because it imports a changed file (through any module), so it is this change's
+    red rstep "tests (vitest related)" "${LN[@]+"${LN[@]}"}" env CI=true pnpm exec vitest related --run "${LW[@]+"${LW[@]}"}" "${NOTP[@]+"${NOTP[@]}"}" "${VIT[@]}"
+  fi
+  if [ "$VIT_ALL" = 0 ] && [ "${#VPROJ[@]}" -gt 0 ]; then
+    # shellcheck disable=SC2046
+    # the scripts project (a change too large to search) goes without its tool and kit tests: those the change reaches are in the step above
+    VSKIP=(env CI=true)
+    case " ${VPROJ[*]} " in *" scripts "*) VSKIP=(env CI=true TALOS_VITEST_SKIP="$(tg_skip tool),$(tg_skip kit)") ;; esac
+    project_step
+  fi
+  # the installer's core tests once more with a corepack pnpm first on PATH (scripts/corepack-install-tests.sh), as a Mac set up
+  # by SETUP.md has it: a harness fault that only a corepack pnpm shows reached main (KIT-8, 05676ca3)
+  # (a Mac's step, as in CI: elsewhere it is said to be skipped, so a Linux gate does not need corepack)
+  if [ "$COREPACK" = 1 ]; then
+    if [ "$(uname -s)" = Darwin ]; then red tstep "tests (the installer tests, a corepack pnpm first on PATH)" bash scripts/corepack-install-tests.sh
+    else say "the installer tests with a corepack pnpm first on PATH: skipped, they run on a Mac only"; fi
+  fi
+}
+contract_step() { # as the release run runs it (scripts/ci-local/jobs-check.sh, step_contract)
+  [ "$CONTRACT" = 0 ] || red tstep "tests (the bridge contract suite)" env CI=true pnpm --filter @talos-app/bridge test:contract --retry=0
+}
+# The whole bridge suite in the two parts CI runs it in: its schedules tests wait 3 seconds on the real Chronos CLI, so they run
+# alone; the rest may run beside Vitest. Together they are the files of one plain run, and only both green are recorded as that.
+# Carried over (the same tree passed it), each part runs only its files that are never carried (CARRIED: the pass's time).
+SCHEDULES=test/schedules/ BUN_SKIP=() SCHEDULES_OK=1 CARRIED="" CARRIED_SCHEDULES="" CARRIED_REST=""
+rec_bun_cmd() { echo 'bun run scripts/test-parallel.ts'; } # the command a record of the whole bridge suite names
+# What is carried over is decided here, before any test of this run starts, and held in this shell only: no test can write a
+# record that is then read, or change the list of files that still run.
+carry_plan() {
+  local p d f at
+  if [ "$BUN_ALL" = 1 ] && carry_hit bun-all "$(rec_bun_cmd)" && at="$CARRY_AT" && carry_fresh apps/bridge; then
+    CARRIED="$at"
+    CARRIED_SCHEDULES="$(printf '%s' "$CARRY_FRESH" | grep "^$SCHEDULES")"
+    CARRIED_REST="$(printf '%s' "$CARRY_FRESH" | grep -v "^$SCHEDULES")"
+    say "tests (the whole bridge suite) carried over from $CARRIED (same tree)"
+  fi
+  [ "$VIT_ALL" = 0 ] && [ "$VP_OURS" = 1 ] && carry_hit "$VP_ID" "$VP_CMD" || return 0
+  at="$CARRY_AT"
+  for p in "${VPROJ[@]}"; do
+    d="packages/$p"
+    [ "$p" != web ] || d=apps/web
+    carry_fresh "$d" || { VP_FRESH=() && return 0; }
+    lines_of "$CARRY_FRESH"
+    for f in "${_LO_LINES[@]+"${_LO_LINES[@]}"}"; do case "$f" in test/*) VP_FRESH+=("$d/$f") ;; esac; done
+  done
+  VP_AT="$at"
+}
+fresh_step() { # fresh_step <list> <name>: these bridge files; a red one (or an excused one) drops the record
+  local n="${#RED[@]}" x
+  [ -n "$1" ] || return 0
+  x="$(rec_excused_bytes)"
+  red tstep "$2" env CI=true bash -c 'cd apps/bridge && exec bun run scripts/test-parallel.ts --files /dev/stdin <<<"$0"' "$1"
+  [ "${#RED[@]}" = "$n" ] && [ "$(rec_excused_bytes)" = "$x" ] || carry_drop bun-all
+}
+schedules_step() {
+  local n="${#RED[@]}"
+  if [ -n "$CARRIED" ]; then
+    fresh_step "$CARRIED_SCHEDULES" "tests (the bridge schedules tests that are never carried over, alone)"
+    return 0
+  fi
+  [ -d "apps/bridge/$SCHEDULES" ] || return 0
+  BUN_SKIP=(--skip "$SCHEDULES")
+  red tstep "tests (the bridge schedules tests, alone)" env CI=true bash -c 'cd apps/bridge && exec bun run scripts/test-parallel.ts --only "$0"' "$SCHEDULES"
+  [ "${#RED[@]}" = "$n" ] || SCHEDULES_OK=0
+}
+bridge_steps() {
+  local n="${#RED[@]}"
+  if [ -n "$CARRIED" ]; then
+    fresh_step "$CARRIED_REST" "tests (the bridge files that are never carried over)"
+    return 0
+  fi
+  red tstep "tests (the whole bridge suite)" env CI=true bash -c 'cd apps/bridge && exec bun run scripts/test-parallel.ts "$@"' bun-suite "${BUN_SKIP[@]+"${BUN_SKIP[@]}"}"
+  if [ "${#RED[@]}" = "$n" ] && [ "$SCHEDULES_OK" = 1 ]; then
+    rec_end bun-all "$(rec_bun_cmd)"
+  fi
+}
+bun_file_steps() {
+  if { [ "$FAST" = 1 ] || [ "$LIGHT" = 1 ]; } && [ "${#BUN[@]}" -gt 0 ]; then
+    # one process per file, as CI runs them, and fewer at a time than the whole suite takes: no lock keeps CI's runs apart
+    # (--light: the same, niced like its Vitest step, and it never takes the lock)
+    FAST_JOBS="${GATE_FAST_JOBS:-$((DIRECT ? 6 : 2))}"
+    case "$FAST_JOBS" in '' | *[!0-9]* | 0) FAST_JOBS=2 ;; esac
+    FAST_LIST="$(mktemp "${TMPDIR:-/tmp}/gate-fast-XXXXXX")" || refuse "no temp file for the list of bridge test files"
+    trap 'rm -f "$FAST_LIST"' EXIT
+    printf '%s\n' "${BUN[@]#apps/bridge/}" >"$FAST_LIST"
+    red tstep "tests (${#BUN[@]} bridge files, $FAST_JOBS at a time, $([ "$IN_LOCK" = 1 ] && echo 'under the heavy lock' || echo 'no heavy lock'))" \
+      "${LN[@]+"${LN[@]}"}" bash -c 'cd apps/bridge && exec bun run scripts/test-parallel.ts --jobs "$0" --files "$1"' "$FAST_JOBS" "$FAST_LIST"
+  elif [ "${#BUN[@]}" -gt 0 ]; then
+    # the paths are relative to the repository; bun runs in apps/bridge
+    red tstep "tests (bridge files)" bash -c 'cd apps/bridge && exec bun test --timeout=$((5000 * TALOS_TEST_TIME_FACTOR)) "${@#apps/bridge/}"' bun-tests "${BUN[@]}"
+  fi
+}
+carry_plan
 if [ "$BUN_ALL" = 1 ]; then
-  rec_begin bun-all
-  tstep "tests (the whole bridge suite)" env CI=true bash -c 'cd apps/bridge && exec bun run scripts/test-parallel.ts'
-  rec_end bun-all 'bun run scripts/test-parallel.ts'
-elif { [ "$FAST" = 1 ] || [ "$LIGHT" = 1 ]; } && [ "${#BUN[@]}" -gt 0 ]; then
-  # one process per file, as CI runs them, and fewer at a time than the whole suite takes: no lock keeps CI's runs apart
-  # (--light: the same, niced like its Vitest step, and it never takes the lock)
-  FAST_JOBS="${GATE_FAST_JOBS:-$((DIRECT ? 6 : 2))}"
-  case "$FAST_JOBS" in '' | *[!0-9]* | 0) FAST_JOBS=2 ;; esac
-  FAST_LIST="$(mktemp "${TMPDIR:-/tmp}/gate-fast-XXXXXX")" || refuse "no temp file for the list of bridge test files"
-  trap 'rm -f "$FAST_LIST"' EXIT
-  printf '%s\n' "${BUN[@]#apps/bridge/}" >"$FAST_LIST"
-  tstep "tests (${#BUN[@]} bridge files, $FAST_JOBS at a time, $([ "$IN_LOCK" = 1 ] && echo 'under the heavy lock' || echo 'no heavy lock'))" \
-    "${LN[@]+"${LN[@]}"}" bash -c 'cd apps/bridge && exec bun run scripts/test-parallel.ts --jobs "$0" --files "$1"' "$FAST_JOBS" "$FAST_LIST"
-elif [ "${#BUN[@]}" -gt 0 ]; then
-  # the paths are relative to the repository; bun runs in apps/bridge
-  tstep "tests (bridge files)" bash -c 'cd apps/bridge && exec bun test --timeout=$((5000 * TALOS_TEST_TIME_FACTOR)) "${@#apps/bridge/}"' bun-tests "${BUN[@]}"
+  contract_step
+  [ -n "$CARRIED" ] || rec_begin bun-all
+  schedules_step
+  if [ "$VIT_ALL$COREPACK${#VIT[@]}${#VPROJ[@]}" = 0000 ]; then
+    bridge_steps
+  else
+    lane_start vitest vitest_steps
+    VITEST_PID="$JOB_PID"
+    lane_start bridge bridge_steps
+    BRIDGE_PID="$JOB_PID"
+    lane_wait vitest "$VITEST_PID"
+    lane_wait bridge "$BRIDGE_PID"
+  fi
+else
+  vitest_steps
+  bun_file_steps
+  contract_step
 fi
-# as the release run runs it (scripts/ci-local/jobs-check.sh, step_contract)
-[ "$CONTRACT" = 0 ] || tstep "tests (the bridge contract suite)" env CI=true pnpm --filter @talos-app/bridge test:contract --retry=0
+verdict # every red step, named
+lanes_drop
 [ "$IN_LOCK" = 1 ] && exit 0 # the run outside says passed
 [ "$CHECKS_ONLY" = 0 ] || checks_stamp
 [ "$CONTRACT$VIT_ALL$BUN_ALL${#VIT[@]}${#BUN[@]}${#VPROJ[@]}" != 000000 ] || say "no test suite is touched by this change"

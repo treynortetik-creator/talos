@@ -2,7 +2,6 @@
 // frame is 417 bytes and plays 1152 samples (about 26.1 ms). The bytes after each header carry `payload`, so a test can read
 // back what a joined file holds and in which order.
 export const MP3_FRAME_BYTES = 417
-export const MP3_FRAME_MS = (1152 * 1000) / 44100
 const HEADER = [0xff, 0xfb, 0x90, 0x00]
 const BODY = MP3_FRAME_BYTES - HEADER.length
 

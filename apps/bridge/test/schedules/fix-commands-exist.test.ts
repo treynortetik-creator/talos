@@ -82,18 +82,6 @@ describe('commands named in fix texts and docs exist', () => {
   const have = { chronos: chronosCommands(), 'talos-app': talosCommands() } as Record<string, Set<string>>
   const subs = { api: apiVerbs(), schedules: scheduleVerbs() } as Record<string, Set<string>>
 
-  // The scan must not pass on nothing: these files name commands today, so a regex that stops matching shows up here.
-  for (const file of ['apps/bridge/src/schedules/health-issues.ts', 'docs/SCHEDULES.md']) {
-    test(`the scan of ${file} finds commands`, () => {
-      expect(named(file).length).toBeGreaterThan(0)
-    })
-  }
-
-  // Nothing puts a bare `chronos` on PATH (apps/chronos/install.sh makes no link), so a text that tells the owner to type one
-  // is a dead end even when the subcommand exists. Fix texts and docs must name the program by its path.
-  for (const file of FILES) {
-  }
-
   test('the doctor command in a fix text points at the bin that exists', () => {
     noteChronos(null)
     const t = ISSUE_TEXT()
@@ -105,14 +93,10 @@ describe('commands named in fix texts and docs exist', () => {
     expect(found.filter((n) => !have.chronos?.has(n.word))).toEqual([])
   })
 
-  for (const file of FILES) {
-    test(`${file} names only commands that exist`, () => {
-      const missing = named(file).filter((n) => !have[n.tool]?.has(n.word))
-      expect(missing.map((n) => `${n.tool} ${n.word}`)).toEqual([])
-    })
-    test(`${file} names only api and schedules verbs that exist`, () => {
-      const missing = named(file).filter((n) => n.sub && !subs[n.word]?.has(n.sub))
-      expect(missing.map((n) => `${n.tool} ${n.word} ${n.sub}`)).toEqual([])
-    })
-  }
+  test('every command, api verb and schedules verb a fix text or a doc names exists', () => {
+    const all = FILES.flatMap((file) => named(file).map((n) => ({ file, ...n })))
+    expect(all.length).toBeGreaterThan(10) // the scan must not pass on nothing
+    expect(all.filter((n) => !have[n.tool]?.has(n.word))).toEqual([])
+    expect(all.filter((n) => n.sub && !subs[n.word]?.has(n.sub))).toEqual([])
+  })
 })

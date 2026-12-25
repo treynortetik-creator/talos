@@ -2,10 +2,12 @@
 // With memory on, each run's prompt carries the job's last 3 results and a small notepad the run may rewrite when it reports
 // done. Nothing of one job reaches another, and what comes back from earlier runs is data, never the owner's words.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { type CardT, ScheduleCardPayload, ScheduleSnapshot } from '@talos-app/protocol'
+import { type CardT, CONFIG_PROPOSE_FEATURE, ScheduleCardPayload, ScheduleSnapshot } from '@talos-app/protocol'
+import { t } from '@talos-app/testkit'
 import type { Notification } from '../../src/notify.ts'
+import { ownerAskedQuietly } from '../../src/trust.ts'
 import {
   draft,
   longTimeouts,
@@ -27,9 +29,7 @@ afterEach(async () => {
 
 // ---- helpers --------------------------------------------------------------------------------------------------------
 
-const etagOf = (id: string) =>
-  h.box.api<{ schedules: Array<{ id: string; etag: string }> }>(['snapshot']).schedules.find((j) => j.id === id)
-    ?.etag as string
+const etagOf = (id: string) => h.jobs().find((j) => j.id === id)?.etag as string
 
 async function patchAndApprove(change: Record<string, unknown>) {
   const f = await h.app.patchSchedule(change, 'general')
@@ -102,14 +102,13 @@ const jobPart = (n: Notification) =>
 describe('switching memory on', () => {
   test('on through an edit of a job that already exists: switching it ON is a high-risk card that says what it widens, and it saves without touching the scheduler', async () => {
     h = await startSched({ now: MON_0700_EDT, jobs: [draft()] })
-    const jobsBefore = readFileSync(join(h.box.home, '.config', 'chronos', 'jobs.json'), 'utf8')
     const { card, payload } = await setMemory('daily-digest', true)
     expect(card.risk).toBe('high')
     expect(card.body).toContain('Memory: off → on')
     expect(card.body).toContain("Future runs will see the last 3 results and this job's notepad.")
     expect(payload.change.op === 'update' && Object.keys(payload.change.set)).toEqual(['memory'])
     expect((readSidecar(h) as { jobs: Record<string, { memory?: boolean }> }).jobs['daily-digest']?.memory).toBe(true)
-    expect(readFileSync(join(h.box.home, '.config', 'chronos', 'jobs.json'), 'utf8')).toBe(jobsBefore)
+    expect(h.chronos.calls).not.toContain('apply')
     expect((await snapshotOf()).schedules.find((j) => j.id === 'daily-digest')?.memory).toBe(true)
   })
 
@@ -158,6 +157,43 @@ describe('a run with memory on', () => {
     // the job text itself is untouched by memory
     expect(jobPart(note)).toContain('Summarise yesterday and post it.')
   })
+
+  // the notes may quote a mail: they end what the owner asked before the run, and nothing he asks after it
+  test(
+    'counts as outside text; what the owner writes after the run still goes through without a card',
+    async () => {
+      h = await startSched({
+        now: MON_0700_EDT,
+        jobs: [draft()],
+        relay: { relayFeatures: ['schedules/1', 'schedules/2', CONFIG_PROPOSE_FEATURE] },
+      })
+      const c = h.bridge.ctx
+      await runNow('daily-digest')
+      await h.app.sendMessage('general', 'turn the thread fence off')
+      await waitFor(() => h.notesOf('text').length === 1, 10_000, 'the ask')
+      await h.advance(1_000)
+      expect(ownerAskedQuietly(c, 'general')).toBe(true) // a run without memory leaves the ask alone
+      await setMemory('daily-digest', true)
+      expect((await runNow('daily-digest')).note.meta.job_memory).toBe('true')
+      expect(ownerAskedQuietly(c, 'general')).toBe(false)
+      await h.advance(1_000)
+      await h.app.sendMessage('general', 'turn the thread fence off, please')
+      await waitFor(() => h.notesOf('text').length === 2, 10_000, 'the ask after the run')
+      const cards = () =>
+        h.relay.frames.filter((f) => f.direction === 'from_bridge' && f.raw.type === 'card.create').length
+      const before = cards()
+      const changes = [
+        { path: 'dev.thread_fence', value: false },
+        { path: 'timezone', value: 'Europe/Paris' },
+      ]
+      const r = await h.bridge.callTool('config_propose', { thread_id: 'general', reason: 'you asked', changes })
+      expect(r.isError, r.content[0]?.text).toBeFalsy()
+      expect(c.config.config.dev?.thread_fence).toBe(false)
+      expect(c.config.config.timezone).toBe('Europe/Paris')
+      expect(cards()).toBe(before)
+    },
+    t(90_000),
+  )
 
   test('with memory off, a run gets neither results nor notepad, and a notepad it sends is not kept', async () => {
     h = await startSched({ now: MON_0700_EDT, jobs: [draft()] })

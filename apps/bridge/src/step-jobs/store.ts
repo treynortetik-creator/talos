@@ -57,12 +57,26 @@ function stepsOf(json: string): JobStep[] | 'not JSON' | 'not a list of steps' {
   }
 }
 
+const COLUMNS = ['id', 'thread_id', 'name', 'steps', 'state', 'started_at', 'changed_at', 'wakes', 'held', 'cut']
+
+/** A column an existing table lacks (a build in between made it). Such a table is left exactly as it is. */
+function missingColumn(db: Database): string | undefined {
+  const have = db.query("SELECT name FROM pragma_table_info('step_jobs')").all() as { name: string }[]
+  return have.length ? COLUMNS.find((c) => !have.some((h) => h.name === c)) : undefined
+}
+
+/** The kv row the live bridge sets while it runs without jobs: it could not mark what its restart cut off. */
+export const STEP_JOBS_OFF_KEY = 'step_jobs_off'
+
 /**
  * The threads whose job was cut off in a step that nobody has finished since. A plain read of the shared database, for a thread session's
- * own process too; a database the live bridge never made the table in has no job.
+ * own process too; a database the live bridge never made the table in has no job. `undefined`: it cannot be told (jobs are off), so
+ * the caller takes every thread as possibly cut off.
  */
-export function cutOffThreads(db: Database, now: number): string[] {
+export function cutOffThreads(db: Database, now: number): string[] | undefined {
   try {
+    if (missingColumn(db) || db.query("SELECT 1 FROM kv WHERE key = ? AND value != ''").get(STEP_JOBS_OFF_KEY))
+      return undefined
     const rows = db
       .query("SELECT DISTINCT thread_id FROM step_jobs WHERE cut > ? AND (state = 'open' OR changed_at > ?)")
       .all(now - CUT_MAX_MS, now - CUT_AFTER_END_MS) as { thread_id: string }[]
@@ -78,6 +92,8 @@ export class StepJobStore {
     private readonly db: Database,
     private readonly log: Pick<Logger, 'warn'>,
   ) {
+    const gap = missingColumn(db) // before the schema, which would add its index to the table
+    if (gap) throw new Error(`step_jobs has no column ${gap}`)
     db.exec(SCHEMA)
   }
 

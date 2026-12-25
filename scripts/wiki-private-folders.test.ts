@@ -47,12 +47,15 @@ describe('wiki-gazetteer.py', () => {
   const staleCheck = (version: number | null) => {
     const agent = agentWith({
       'wiki/people/dana-ruiz.md': '---\ntitle: Dana Ruiz\ntype: person\n---\nWork contact.\n',
+      // hidden since the fail-closed rule (#2016): what an older build listed must go too
+      'wiki/people/oriel-quotedyes.md': '---\ntitle: Oriel Quotedyes\ntype: person\nconfidential: "yes"\n---\nx\n',
     })
     const out = join(agent, 'gaz.json')
     const old: Record<string, unknown> = {
       notes: [
         { p: 'wiki/people/dana-ruiz.md', t: 'Dana Ruiz', d: '', ty: 'person', e: 1, pe: 1 },
         { p: 'wiki/personal/marisol-quintero.md', t: 'Marisol Quintero', d: 'my therapist', ty: 'person', e: 1, pe: 1 },
+        { p: 'wiki/people/oriel-quotedyes.md', t: 'Oriel Quotedyes', d: '', ty: 'person', e: 1, pe: 1 },
       ],
       alias: {},
       title: { 'marisol quintero': [1] },

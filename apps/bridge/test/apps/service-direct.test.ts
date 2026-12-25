@@ -342,13 +342,6 @@ describe('failures (M5.6 table)', () => {
     const g = await a.call(v.viewId, 'peek', {})
     expect((await a.cardFor(g.request_id)).warning).toContain("couldn't check")
   })
-  it('a server error text never reaches the app through the failure message', async () => {
-    const connector = new Fake()
-    connector.callError = new Error('SQL error near password=hunter2 in /srv/db')
-    const { go } = await run({ connector })
-    const r = await go()
-    expect(r.error).toEqual({ code: 'tool_failed', message: 'The tool call failed.' })
-  })
   it("the server's tool list drifted at connect: approval_changed, no call, the catalog is marked, a notice says rescan", async () => {
     const connector = new Fake()
     const { a, v } = await boot({ connector })

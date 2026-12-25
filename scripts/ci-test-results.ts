@@ -1,5 +1,5 @@
-// check's per-test file (docs/CI-MACHINES.md, "check on Titan"): every test check ran, from Vitest and from the bridge's bun
-// files, as one sorted TSV, so a shadow run of check on Titan compares with Lemnos's own check test by test, skips included.
+// check's per-test file: every test check ran, from Vitest and from the bridge's bun files, as one sorted TSV, so two runs
+// compare test by test, skips included.
 //
 //   bun scripts/ci-test-results.ts <results dir> <out file> <sha> <machine> [<part>:<machine> ...]
 //

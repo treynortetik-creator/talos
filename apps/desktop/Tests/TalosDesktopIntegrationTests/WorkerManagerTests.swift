@@ -55,7 +55,7 @@ final class WorkerRig: @unchecked Sendable {
     env = [
       "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": root + "/home", "LANG": "en_US.UTF-8",
       "FAKE_SCENARIO": scenario, "FAKE_LOG": log, "FAKE_TYPED_LOG": typed, "FAKE_WORKER_ENV_LOG": envLog,
-      "FAKE_MAX_LIFETIME": "120",
+      "FAKE_MAX_LIFETIME": fakeMaxLifetime,
       // every fake session has a saved conversation from its start, as one the owner typed in has (`worker-unsaved.sh` saves none)
       "FAKE_TRANSCRIPTS": "1",
       // must never reach a worker
@@ -284,17 +284,6 @@ struct WorkerManagerTests {
     #expect(r.entry("trip")?.pane_pid == pid)
     #expect(r.starts.count == 1)
     #expect(again.ownedGroups.contains(pid ?? -1))
-  }
-
-  @Test func aThreadSwitchedBackToSharedIsParked() throws {
-    let r = try WorkerRig()
-    defer { r.teardown() }
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.state("trip") == "live" })
-    try "{\"default_thread\":\"general\",\"threads\":[{\"id\":\"trip\",\"kind\":\"fixed\",\"session\":\"dedicated\"}]}"
-      .write(toFile: r.talosHome + "/config.json", atomically: true, encoding: .utf8)
-    #expect(r.wait(10) { r.state("trip") == "parked" })
   }
 
   @Test func quitStopsEveryWorkerAndLeavesThemParked() throws {

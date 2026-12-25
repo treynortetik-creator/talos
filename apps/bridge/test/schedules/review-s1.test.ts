@@ -2,11 +2,9 @@
 // Same seam as the builder's tests: the real bridge (live, injected clock) against the real vendored Chronos CLI in a temp
 // HOME, FakeRelay + FakeApp at the far end, the agent played through the real tools.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import type { CardT } from '@talos-app/protocol'
+import type { CardT, SchedulerAdapter } from '@talos-app/protocol'
 import { runCli } from '../../src/cli.ts'
+import { AdapterError } from '../../src/schedules/chronos-adapter.ts'
 import {
   ChronosBox,
   draft,
@@ -14,7 +12,6 @@ import {
   MON_0700_EDT,
   nextRun,
   type SchedHarness,
-  sleep,
   startSched,
   waitFor,
 } from './harness.ts'
@@ -31,25 +28,9 @@ afterEach(async () => {
 
 const BEFORE_0730 = '2026-10-05T11:29:00Z' // 07:29 EDT, Monday
 
-/** A `chronos` wrapper that hangs one api verb (sleep 30), then runs the real one. Same as read-path.test.ts's. */
-function hangBin(box: ChronosBox, verb: string) {
-  const dir = mkdtempSync(join(tmpdir(), 'talos-review-s1-'))
-  const bin = join(dir, 'chronos')
-  writeFileSync(
-    bin,
-    `#!/bin/sh\nif [ "$1" = api ] && [ "$2" = ${verb} ]; then exec sleep 30; fi\nexec '${box.bin}' "$@"\n`,
-  )
-  chmodSync(bin, 0o755)
-  return bin
-}
-
-function boxWith(jobs: Parameters<typeof draft>[0][] = [], now = MON_0700_EDT) {
-  const box = new ChronosBox(now)
-  box.configure({ sessionRunner: 'talos', approvalRequired: true })
-  for (const j of jobs) box.create(draft(j))
-  cleanup.push(() => box.dispose())
-  return box
-}
+/** The scheduler, with an `apply` of the test's own. */
+const withApply = (apply: SchedulerAdapter['apply']) => (a: SchedulerAdapter) =>
+  new Proxy(a, { get: (x, key) => (key === 'apply' ? apply : Reflect.get(x, key)) })
 
 async function approve(x: SchedHarness, card: CardT) {
   const token = x.relay.mintStepup(`card:${card.id}`)
@@ -67,16 +48,12 @@ async function patchCard(x: SchedHarness, change: Record<string, unknown>) {
   return cc.card as CardT
 }
 
-const etagOf = (box: ChronosBox, id: string) =>
-  box.api<{ schedules: Array<{ id: string; etag: string }> }>(['snapshot']).schedules.find((j) => j.id === id)
-    ?.etag as string
-
 describe('card apply (S3.4)', () => {
   test('R1: an apply that times out still ends the card (failed, honest text); it never hangs in resolved', async () => {
-    const box = boxWith()
     h = await startSched({
-      box,
-      env: { TALOS_APP_CHRONOS_BIN: hangBin(box, 'apply'), TALOS_APP_SCHEDULER_TIMEOUT_S: '2' },
+      wrapAdapter: withApply(async () => {
+        throw new AdapterError('timeout', 'chronos api apply took longer than 15 s')
+      }),
     })
     const card = await patchCard(h, {
       op: 'create',
@@ -96,11 +73,9 @@ describe('card apply (S3.4)', () => {
   })
 
   test('R2: the agent cannot report the result of a bridge-owned schedule card through card_result', async () => {
-    const box = boxWith()
-    h = await startSched({
-      box,
-      env: { TALOS_APP_CHRONOS_BIN: hangBin(box, 'apply'), TALOS_APP_SCHEDULER_TIMEOUT_S: '5' },
-    })
+    const applied = Promise.withResolvers<{ ok: true; etag: null }>()
+    cleanup.push(() => applied.resolve({ ok: true, etag: null }))
+    h = await startSched({ wrapAdapter: withApply(() => applied.promise) })
     const card = await patchCard(h, {
       op: 'create',
       draft: { ...draft({ id: 'nightly-sync', name: 'Nightly Sync' }), thread_id: null },
@@ -117,17 +92,17 @@ describe('card apply (S3.4)', () => {
     })
     expect(r.isError).toBe(true)
     expect(h.bridge.ctx.ledger.get(card.id)?.state).not.toBe('done')
+    applied.resolve({ ok: true, etag: null })
   })
 
   test('R3: a card approved after Talos stopped managing the registry (approval_required off) writes nothing', async () => {
-    const box = boxWith()
-    h = await startSched({ box })
+    h = await startSched()
     const card = await patchCard(h, {
       op: 'create',
       draft: { ...draft({ id: 'nightly-sync', name: 'Nightly Sync' }), thread_id: null },
     })
     // the owner turns approval enforcement off at the Mac; the bridge's 30 s refresh sees it
-    box.configure({ approvalRequired: false })
+    h.chronos.approvalRequired = false
     await h.advance(35_000)
     await approve(h, card)
     const upd = await h.app.expectFrame(
@@ -136,7 +111,7 @@ describe('card apply (S3.4)', () => {
       { direction: 'in', timeoutMs: 12_000 },
     )
     expect(upd.state).toBe('failed')
-    expect(box.api<{ schedules: Array<{ id: string }> }>(['snapshot']).schedules.map((j) => j.id)).toEqual([])
+    expect(h.jobs()).toEqual([])
   })
 
   test("R4: REVISE on the agent's schedule card hands the owner's note to the agent", async () => {
@@ -184,7 +159,7 @@ describe('the session runner (S3.3, S6.3)', () => {
     const card = await patchCard(h, {
       op: 'update',
       id: 'daily-digest',
-      base_etag: etagOf(h.box, 'daily-digest'),
+      base_etag: h.jobs()[0]?.etag,
       set: { prompt: 'Do NOT post anything any more. Just reply "paused".\n' },
     })
     await approve(h, card)
@@ -200,6 +175,7 @@ describe('the session runner (S3.3, S6.3)', () => {
 })
 
 describe('fail closed when Talos does not manage the registry (S3.7)', () => {
+  // timing-ok: the file sets longTimeouts() (60 s) for every test here
   test("R11: on an install Talos doesn't manage (session_runner hook), the app cannot turn a job off either", async () => {
     h = await startSched({ jobs: [draft()], sessionRunner: 'hook', approvalRequired: false })
     const f = await h.app.controlSchedule('disable', 'daily-digest')
@@ -215,7 +191,7 @@ describe('fail closed when Talos does not manage the registry (S3.7)', () => {
       'an answer',
     )
     // "Anything else means no offers and no edits. Jobs are listed read-only." Today: ack, and jobs.json is rewritten
-    const j = h.box.api<{ schedules: Array<{ id: string; enabled: boolean }> }>(['snapshot']).schedules
+    const j = h.jobs()
     expect(j.find((x) => x.id === 'daily-digest')?.enabled).toBe(true)
   })
 })
@@ -253,5 +229,3 @@ describe('talos-app schedules adopt (S3.7)', () => {
     expect(text).not.toMatch(/\u001b/)
   })
 })
-
-void sleep

@@ -24,24 +24,19 @@ struct WorkerPointerDeadlineTests {
     return r
   }
 
-  @Test func aWakeOlderThanAnyClaimWindowStartsNothing() throws {
+  /// A wake a few minutes old may still name a hand-off from main, which waits 15 minutes for its lead: it starts the session.
+  @Test func aWakeOlderThanAnyClaimWindowStartsNothingAndOneInsideTheHandOffWindowStarts() throws {
     let clock = JumpClock()
     let r = try rig(clock)
     defer { r.teardown() }
+    func started() -> Bool { r.allEvents.contains { if case .started = $0 { return true }; return false } }
     try r.wake("trip", at: Date().timeIntervalSince1970 - PointerTyper.longestClaim - 60)
     r.mgr.tickOnce()
-    #expect(!r.allEvents.contains { if case .started = $0 { return true }; return false }, "a session started for a message main has")
+    #expect(!started(), "a session started for a message main has")
     #expect(r.entry("trip")?.pointer_owed_until == nil)
-  }
-
-  /// Control: a wake a few minutes old may still name a hand-off from main, which waits 15 minutes for its lead: it starts the session.
-  @Test func aWakeInsideTheHandOffWindowStillStarts() throws {
-    let clock = JumpClock()
-    let r = try rig(clock)
-    defer { r.teardown() }
     try r.wake("trip", at: Date().timeIntervalSince1970 - 300)
     r.mgr.tickOnce()
-    #expect(r.allEvents.contains { if case .started = $0 { return true }; return false }, "\(r.why("trip"))")
+    #expect(started(), "\(r.why("trip"))")
   }
 
   /// The park-and-offer change: a message nobody claimed is parked for the owner, not given to Main, and the bridge writes a fresh wake
@@ -81,7 +76,7 @@ struct WorkerPointerDeadlineTests {
     try r.wake("trip")
     #expect(ticks(r, 15) { r.typedLines.count == 1 }, "\(r.why("trip"))")
     clock.advance(30)  // past the time an empty box is still a screen that has not caught up
-    #expect(!ticks(r, 4) { r.typedLines.count > 1 }, "the line was typed again after its Enter landed: \(r.typedLines)")
+    #expect(!ticks(r, 2) { r.typedLines.count > 1 }, "the line was typed again after its Enter landed: \(r.typedLines)")
     #expect(r.typedLines == [line])
   }
 }

@@ -56,13 +56,9 @@ final class RelayKeysTests: XCTestCase {
         let candidates = [RichPush.SealCandidate(keyId: keyB, key: P256.KeyAgreement.PrivateKey(), deviceId: deviceId)]
         XCTAssertNil(RichPush.open(envelope: r["envelope"] as! [String: Any], candidates: candidates, kind: "reply", cardId: nil))
         XCTAssertNil(RichPush.open(envelope: r["envelope"] as! [String: Any], candidates: [], kind: "reply", cardId: nil))
-    }
-
-    func testAKeyOnlyOpensASealMadeForItsOwnDeviceId() throws {
-        let v = try vectors()
-        let r = v["reply"] as! [String: Any]
-        let candidates = [RichPush.SealCandidate(keyId: keyA, key: try theKeyThatOpensTheVectors(v), deviceId: "another-device")]
-        XCTAssertNil(RichPush.open(envelope: r["envelope"] as! [String: Any], candidates: candidates, kind: "reply", cardId: nil))
+        // the right key still opens nothing sealed for another device id
+        let wrongDevice = [RichPush.SealCandidate(keyId: keyA, key: try theKeyThatOpensTheVectors(v), deviceId: "another-device")]
+        XCTAssertNil(RichPush.open(envelope: r["envelope"] as! [String: Any], candidates: wrongDevice, kind: "reply", cardId: nil))
     }
 
     // MARK: What the extension delivers for a pairing
@@ -145,9 +141,7 @@ final class RelayKeysTests: XCTestCase {
         XCTAssertFalse(RichPush.pressIsAuthentic(userInfo: [:], sealKey: sealKey))
     }
 
-    func testTheMacInputIsFixedAndOneFieldCannotRunIntoTheNext() {
-        let input = String(decoding: RichPush.richMacInput(["r": "k", "t": "ab", "shown": "s"]), as: UTF8.self)
-        XCTAssertEqual(input, "talos-rich/v1\nr=1:k\nt=2:ab\nc=0:\nh=0:\nshown=1:s")
+    func testOneFieldOfTheMacInputCannotRunIntoTheNext() {
         XCTAssertNotEqual(RichPush.richMacInput(["t": "a", "c": "bc"]), RichPush.richMacInput(["t": "ab", "c": "c"]))
         XCTAssertEqual(RichPush.richMacInput(["t": "x", "m": "ignored"]), RichPush.richMacInput(["t": "x"]), "m is not covered")
     }

@@ -17,7 +17,7 @@ function writer(answers: RunResult[]) {
   const calls: string[][] = []
   const k = tmuxKeys({
     tmux: '/usr/bin/tmux',
-    configPath: '/home/alex/.talos/tmux.conf',
+    configPath: '/nohome/alex/.talos/tmux.conf',
     socket: 'talos-test',
     env: {},
     run: async (argv) => (calls.push(argv), answers.shift() ?? res({ ok: false, status: 1, err: 'no answer left' })),

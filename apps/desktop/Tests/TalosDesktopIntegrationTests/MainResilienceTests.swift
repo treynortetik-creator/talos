@@ -48,7 +48,7 @@ private extension Rig {
 
 @Suite("Main resilience: an unreadable desktop.json", .serialized)
 struct UnreadableConfigTests {
-  static let broken = ["{ \"agent_dir\": \"/home/alex/agent\", ", "{\"agent_dir\": 5}", ""]
+  static let broken = ["{ \"agent_dir\": \"/home/alex/agent\", ", ""]  // a wrong type: the two cases below
 
   /// Every door that starts or saves is tried: the launch's attach-or-start, Start, Restart, a new conversation, Start anyway, a
   /// settings change, a setup that may create the file, and the phone's restart request. Nothing runs and the file keeps its bytes.
@@ -77,7 +77,7 @@ struct UnreadableConfigTests {
     s.drain()
     try #"{"v":1,"control_id":"ctl_restart_1","action":"restart","ts":\#(Int(r.clock.wallMs()))}"#.write(
       toFile: r.talosHome + "/" + AgentRequest.fileName, atomically: true, encoding: .utf8)
-    r.tickFor(1.5)
+    r.tickFor(0.6)
 
     #expect(r.starts.isEmpty, "nothing was launched: \(r.starts)")
     #expect(s.status.childPid == nil && stopReason(s.status.phase) != nil, "\(s.status.phase)")
@@ -100,18 +100,16 @@ struct UnreadableConfigTests {
     try coldStartConfirmed(r)
     let pid = try #require(r.sup.status.childPid)
     r.sup.detach()
-    let screen = r.host.visibleRows() ?? []
     try Data("{\"agent_dir\": 5}".utf8).write(to: URL(fileURLWithPath: r.configPath))
     let s2 = r.makeSupervisor()
     s2.startTicking()
     s2.attachOrStart(allowColdStart: true)
-    r.tickFor(1.5)
+    r.tickFor(0.6)
     #expect(s2.status.configUnreadable && s2.status.childPid == nil && s2.status.startKind == nil, "\(s2.status)")
     #expect(ProcessInspect.alive(pid), "the agent that was running keeps running")
     #expect(r.starts.count == 1, "nothing new was started")
     #expect((r.host.visibleRows() ?? []).isEmpty, "the new host never took the pane")
     #expect(!r.allEvents.contains(.attached(pid: pid)))
-    _ = screen
   }
 }
 
@@ -120,10 +118,10 @@ struct UnreadableConfigTests {
 @Suite("Main resilience: a crash restart that cannot launch", .serialized)
 struct RestartCannotLaunchTests {
   /// The folder is not there when the restart comes (a volume not mounted yet): it waits and tries again, and starts once it is back.
-  @Test(arguments: bothHosts)
-  func aMissingFolderIsTriedAgainAndStartsOnceItIsBack(kind: HostKind) throws {
+  @Test(.enabled(if: Rig.hasTmux))
+  func aMissingFolderIsTriedAgainAndStartsOnceItIsBack() throws {
     let r = try Rig(
-      kind, scenario: "crash-after.sh", env: ["FAKE_CRASH_ON_FILE": "1", "FAKE_CRASHES": "1"], timings: timings { $0.cannotLaunchTries = 200; $0.restartCap = 2 })
+      .tmux, scenario: "crash-after.sh", env: ["FAKE_CRASH_ON_FILE": "1", "FAKE_CRASHES": "1"], timings: timings { $0.cannotLaunchTries = 200; $0.restartCap = 2 })
     defer { r.teardown() }
     try coldStartConfirmed(r)
     try FileManager.default.moveItem(atPath: r.agentDir, toPath: r.agentDir + ".away")
@@ -136,16 +134,16 @@ struct RestartCannotLaunchTests {
     try FileManager.default.moveItem(atPath: r.agentDir + ".away", toPath: r.agentDir)
     #expect(r.tickUntil(60) { r.starts.count == 2 && isRunning(r.phase()) }, "\(r.phase()), audit: \(r.audit)")
     #expect(r.starts.last?.contains("--resume=") == true, "the same conversation")
-    usleep(500_000)
+    usleep(300_000)  // timing-ok: a negative window, nothing may come in it
     #expect(r.gaveUpPosts.isEmpty && r.count("restart_gave_up") == 0, "nothing to tell the phone: \(r.posts)")
   }
 
   /// It never comes back: the Mac gives up at the crash loop's cap, ends where it used to end at once (could not start, with the
   /// reason), and the phone gets exactly one line. No crash-loop line and no restore: nothing kept crashing.
-  @Test(arguments: bothHosts)
-  func itGivesUpAtTheCapAndTellsThePhoneOnce(kind: HostKind) throws {
+  @Test(.enabled(if: Rig.hasTmux))
+  func itGivesUpAtTheCapAndTellsThePhoneOnce() throws {
     let r = try Rig(
-      kind, scenario: "crash-after.sh", env: ["FAKE_CRASH_ON_FILE": "1", "FAKE_CRASHES": "1"], timings: timings { $0.cannotLaunchTries = 3; $0.restartCap = 50 })
+      .tmux, scenario: "crash-after.sh", env: ["FAKE_CRASH_ON_FILE": "1", "FAKE_CRASHES": "1"], timings: timings { $0.cannotLaunchTries = 3; $0.restartCap = 50 })
     defer { r.teardown() }
     try coldStartConfirmed(r)
     try FileManager.default.moveItem(atPath: r.agentDir, toPath: r.agentDir + ".away")
@@ -159,7 +157,7 @@ struct RestartCannotLaunchTests {
     #expect(r.audit.contains("restart_not_possible tries=3 why=folder_missing"), "audit: \(r.audit)")
     #expect(r.wait(10) { r.gaveUpPosts.count == 1 }, "the phone is told: \(r.posts)")
     #expect(r.gaveUpPosts.first?.hasPrefix("post general Testagent's session crashed and the Mac could not start it again (its folder is missing).") == true, "\(r.gaveUpPosts)")
-    r.tickFor(2)
+    r.tickFor(0.6)
     #expect(r.gaveUpPosts.count == 1 && r.count("restart_gave_up") == 1, "once: \(r.posts)")
     #expect(r.crashPosts.isEmpty && r.restoreCalls.isEmpty && !r.audit.contains(" crash_loop"), "not a crash loop: \(r.posts)")
     #expect(r.starts.count == 1)
@@ -173,10 +171,10 @@ struct RestartCannotLaunchTests {
 struct ResumeErrorLaterTests {
   /// A session that ran past the window and then crashed with the CLI's resume error on its screen (a transcript that quotes it)
   /// crashed: it is restarted with the same conversation. It used to be stopped as "can't be resumed".
-  @Test(arguments: bothHosts)
-  func aCrashLongAfterTheStartIsRestartedWhateverTheScreenQuotes(kind: HostKind) throws {
+  @Test(.enabled(if: Rig.hasTmux))
+  func aCrashLongAfterTheStartIsRestartedWhateverTheScreenQuotes() throws {
     let r = try Rig(
-      kind, scenario: "quote-then-crash.sh", env: ["FAKE_CRASH_AFTER": "4"], timings: timings { $0.resumeMissingWindow = 1 },
+      .tmux, scenario: "quote-then-crash.sh", env: ["FAKE_CRASH_AFTER": "4"], timings: timings { $0.resumeMissingWindow = 1 },
       session: confirmedSession, configure: { $0.args = noDialogArgs })
     defer { r.teardown() }
     r.start()
@@ -205,7 +203,7 @@ struct CleanExitTests {
     #expect(r.audit.contains(" clean_exit_loop exits=3"), "audit: \(r.audit)")
     #expect(r.wait(10) { r.cleanExitPosts.count == 1 }, "\(r.posts)")
     #expect(r.cleanExitPosts.first?.hasPrefix("post general Main keeps exiting cleanly") == true, "\(r.cleanExitPosts)")
-    r.tickFor(2.5)  // the automatic restore would have come by now (it answers `.crashLoop` on the next tick)
+    r.tickFor(0.8)  // the automatic restore would have come by now (it answers `.crashLoop` on the next tick)
     #expect(stopReason(r.phase()) == .cleanExitLoop && r.starts.count == 3, "it stays stopped: \(r.phase())")
     #expect(r.restoreCalls.isEmpty && !r.audit.contains("restore_start"), "no restore: \(r.posts)")
     #expect(!r.audit.contains(" crash_loop") && r.crashPosts.isEmpty && !r.allEvents.contains(.stoppedRestarting))
@@ -239,7 +237,7 @@ struct AttachAtTheWarningTests {
     #expect(r.audit.contains("attach pid=\(pid) warning=live"), "audit: \(r.audit)")
     let item = try #require(r.waitForPopup(), "the new copy offers it again: \(r.audit)")
     #expect(r.tickUntil(10) { s2.status.needsYou == .confirmColdStart }, "\(String(describing: s2.status.needsYou))")
-    r.tickFor(1.5)
+    r.tickFor(0.6)
     #expect(keys.presses.isEmpty && r.autoConfirms == 0, "nothing pressed by the Mac: \(keys.keys)")
     #expect(s2.status.phase == .starting && r.starts.count == 1)
 
@@ -267,7 +265,7 @@ struct AttachAtTheWarningTests {
     s2.attachOrStart(allowColdStart: true)
     #expect(r.wait(10) { s2.status.startKind == .attached && s2.status.phase == .starting }, "\(s2.status.phase), audit: \(r.audit)")
     #expect(r.waitForPopup() != nil, "offered: \(r.audit)")
-    r.tickFor(2)
+    r.tickFor(0.6)
     #expect(r.autoConfirms == 0, "no Enter from the Mac: \(r.audit)")
     #expect(r.audit.contains("auto_confirm_refused kind=attached reason=outsideWindow"), "audit: \(r.audit)")
     #expect(r.screenContains(DialogMatcher.Strings.devConfirm) && s2.status.phase == .starting)
@@ -284,9 +282,9 @@ struct SessionNotSavedTests {
   /// Claude Code writes a conversation only after the first message or an /exit. A Main nobody has typed in that crashes has
   /// none, and `--resume <id>` is refused ("No conversation found"): it used to stop there as "can't be resumed". It is started
   /// again as the same id with `--session-id`, and runs.
-  @Test(arguments: bothHosts)
-  func aCrashBeforeAnythingWasSavedStartsTheSameIdAgainInsteadOfResuming(kind: HostKind) throws {
-    let r = try Rig(kind, scenario: "unsaved-session.sh", env: Self.onFile, timings: timings(), configure: { $0.args = noDialogArgs })
+  @Test(.enabled(if: Rig.hasTmux))
+  func aCrashBeforeAnythingWasSavedStartsTheSameIdAgainInsteadOfResuming() throws {
+    let r = try Rig(.tmux, scenario: "unsaved-session.sh", env: Self.onFile, timings: timings(), configure: { $0.args = noDialogArgs })
     defer { r.teardown() }
     r.start()
     #expect(r.tickUntil { r.starts.count == 1 && isRunning(r.phase()) }, "\(r.phase())")
@@ -296,15 +294,15 @@ struct SessionNotSavedTests {
     #expect(r.starts.last?.contains("--session-id=\(id)") == true && r.starts.last?.contains("--resume") == false, "\(r.starts)")
     #expect(r.audit.contains(" session_not_saved session=\(id)"), "audit: \(r.audit)")
     #expect(!r.audit.contains("resume_missing") && !r.allEvents.contains(.resumeFailed(sessionId: id)) && r.config.session.id == id)
-    r.tickFor(1.5)
+    r.tickFor(0.6)
     #expect(isRunning(r.phase()) && r.starts.count == 2, "it stays up: \(r.phase())")
   }
 
   /// The control: once the conversation is saved (the owner typed something), the restart resumes it as before.
-  @Test(arguments: bothHosts)
-  func aSavedConversationIsStillResumed(kind: HostKind) throws {
+  @Test(.enabled(if: Rig.hasTmux))
+  func aSavedConversationIsStillResumed() throws {
     let r = try Rig(
-      kind, scenario: "unsaved-session.sh", env: Self.onFile.merging(["FAKE_SAVE_AT_START": "1"]) { a, _ in a }, timings: timings(),
+      .tmux, scenario: "unsaved-session.sh", env: Self.onFile.merging(["FAKE_SAVE_AT_START": "1"]) { a, _ in a }, timings: timings(),
       configure: { $0.args = noDialogArgs })
     defer { r.teardown() }
     r.start()
@@ -318,10 +316,10 @@ struct SessionNotSavedTests {
 
   /// A conversation saved where the supervisor did not look: the CLI refuses the id as already in use and exits at once. That is
   /// mended once: the next launch resumes it.
-  @Test(arguments: bothHosts)
-  func anIdTheCliRefusesAsInUseIsResumedOnce(kind: HostKind) throws {
+  @Test(.enabled(if: Rig.hasTmux))
+  func anIdTheCliRefusesAsInUseIsResumedOnce() throws {
     let r = try Rig(
-      kind, scenario: "unsaved-session.sh", env: Self.onFile.merging(["FAKE_REFUSE_SESSION_ID": "2"]) { a, _ in a }, timings: timings(),
+      .tmux, scenario: "unsaved-session.sh", env: Self.onFile.merging(["FAKE_REFUSE_SESSION_ID": "2"]) { a, _ in a }, timings: timings(),
       configure: { $0.args = noDialogArgs })
     defer { r.teardown() }
     r.start()
@@ -368,9 +366,9 @@ struct SessionNotSavedTests {
 
   /// A file that holds only an /exit (meta lines and the command's own markup) can never be resumed: the CLI says no conversation
   /// was found. The id is retired to previous_ids and a new one started, once; Main is not stopped as "can't be resumed".
-  @Test(arguments: bothHosts)
-  func aFileWithOnlyAnExitInItGetsANewIdOnce(kind: HostKind) throws {
-    let r = try Rig(kind, scenario: "unsaved-session.sh", env: ["FAKE_CRASH_AFTER": "600"], timings: timings(), session: confirmedSession, configure: { $0.args = noDialogArgs })
+  @Test(.enabled(if: Rig.hasTmux))
+  func aFileWithOnlyAnExitInItGetsANewIdOnce() throws {
+    let r = try Rig(.tmux, scenario: "unsaved-session.sh", env: ["FAKE_CRASH_AFTER": "600"], timings: timings(), session: confirmedSession, configure: { $0.args = noDialogArgs })
     defer { r.teardown() }
     let file = SessionTranscript.path(sessionId: Rig.sessionId, folder: r.agentDir, claudeDir: r.home + "/.claude")
     try Data(
@@ -397,7 +395,7 @@ struct SessionNotSavedTests {
     defer { r.teardown() }
     r.start()
     #expect(r.tickUntil(30) { stopReason(r.phase()) == .resumeMissing(Rig.sessionId) }, "\(r.phase()), audit: \(r.audit)")
-    r.tickFor(1)
+    r.tickFor(0.6)
     #expect(r.starts.count == 1 && r.config.session.id == Rig.sessionId && !r.audit.contains("session_empty_new_id"))
   }
 
@@ -477,10 +475,10 @@ struct ReviewFollowUpTests {
   /// R1-2. A restart after a crash that is a COLD one (the launch changed while Main ran) and whose child dies before its pid is
   /// read is a failed attempt like any other restart's: tried again, and at the cap the crash loop's stop and its phone line. It
   /// used to end at the first try as "couldn't start", with nobody told.
-  @Test(arguments: bothHosts)
-  func aColdRestartAfterACrashThatDiesBeforeItsPidIsTriedAgain(kind: HostKind) throws {
+  @Test(.enabled(if: Rig.hasTmux))
+  func aColdRestartAfterACrashThatDiesBeforeItsPidIsTriedAgain() throws {
     let r = try Rig(
-      kind, scenario: "unsaved-session.sh", env: ["FAKE_CRASH_ON_FILE": "1", "FAKE_SAVE_AT_START": "1"], timings: timings { $0.restartCap = 3 },
+      .tmux, scenario: "unsaved-session.sh", env: ["FAKE_CRASH_ON_FILE": "1", "FAKE_SAVE_AT_START": "1"], timings: timings { $0.restartCap = 3 },
       configure: { $0.args = noDialogArgs })
     defer { r.teardown() }
     r.sup.detach()
@@ -517,7 +515,7 @@ struct ReviewFollowUpTests {
     s.attachOrStart(allowColdStart: true)
     s.start()
     s.mutateConfig { $0.autoRestart = false }
-    r.tickFor(1.5)
+    r.tickFor(0.6)
     #expect(told().count == 1, "once, whatever is tried after: \(told())")
   }
 

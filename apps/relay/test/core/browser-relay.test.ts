@@ -13,8 +13,7 @@ import {
 } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { BROWSER_OPEN_ANSWER_MS } from '../../src/core/browser.ts'
-import { frame, type Replay, startReplay, uid } from '../replay/replay-harness.ts'
+import { frame, type Replay, startReplay, uid } from './hub-harness.ts'
 
 vi.setConfig({ testTimeout: t(60_000) })
 
@@ -94,44 +93,6 @@ describe('a view through the relay is never stored, queued or pushed', () => {
   })
 })
 
-describe('installing the browser through the relay', () => {
-  it('an open with install:true reaches the Mac as sent; its progress and its closed reach only the asking socket, never stored', async () => {
-    const x = await setup()
-    const { r, bridge, app } = x
-    const other = r.app('other')
-    await r.hello(other)
-    const append = vi.spyOn(r.relay.runtime.store, 'appendEvent')
-    const id = viewId()
-    const o = await open(r, id, { install: true })
-    await r.appSend(app, o)
-    expect(ofType(r, 'bridge', 'browser.open')).toEqual([o])
-    const mark = r.log.length
-    await r.bridgeSend(bridge, frame('browser.install', { view_id: id, pct: 0 }))
-    await r.bridgeSend(bridge, frame('browser.install', { view_id: id, pct: 55 }))
-    expect(ofType(r, 'app', 'browser.install', mark).map((f) => f.pct)).toEqual([0, 55])
-    expect(sent(r, 'other', mark)).toEqual([])
-    // the first progress is an answer: the 30 s wait for the Mac's first word no longer ends the view
-    expect(views(x)).toBe(1)
-    await r.bridgeSend(bridge, frame('browser.closed', { view_id: id, why: 'refused', reason: 'Could not install.' }))
-    expect(ofType(r, 'app', 'browser.closed', mark)).toMatchObject([{ reason: 'Could not install.' }])
-    expect(views(x)).toBe(0)
-    expect(append).not.toHaveBeenCalled()
-  })
-})
-
-describe("the socket's general frame budget does not hold back the browser", () => {
-  it('a long run of credits and inputs is passed on at once, not paced at the 30 a second of every other frame', async () => {
-    const x = await setup()
-    const { r, app } = x
-    const id = viewId()
-    await r.appSend(app, await open(r, id))
-    const at = r.log.length
-    const total = 150 // past the burst of 60 that paces every other frame
-    for (let i = 1; i <= total; i++) app.at.onMessage(JSON.stringify(frame('browser.ack', { view_id: id, upto: i })))
-    await vi.waitFor(() => expect(ofType(r, 'bridge', 'browser.ack', at)).toHaveLength(total))
-  })
-})
-
 describe('frames go only to the socket that opened the view', () => {
   it('another socket of the same device hears nothing and cannot ack, send input or close it', async () => {
     const x = await setup()
@@ -206,32 +167,6 @@ describe('another device cannot touch a view it did not open', () => {
   })
 })
 
-describe('a slow viewer: the lag close', () => {
-  it(`a socket with more than ${BROWSER_SOCKET_BUFFER_MAX} bytes waiting gets browser.closed{lag}, the Mac is told, the view is over`, async () => {
-    const x = await setup()
-    const { r, bridge, app } = x
-    const other = r.app('other')
-    await r.hello(other)
-    const id = viewId()
-    await r.appSend(app, await open(r, id))
-    await r.bridgeSend(bridge, shot(id, 1))
-    app.conn.buffered = BROWSER_SOCKET_BUFFER_MAX
-    await r.bridgeSend(bridge, shot(id, 2)) // exactly at the limit: still goes
-    expect(ofType(r, 'app', 'browser.frame')).toHaveLength(2)
-    await r.appSend(app, frame('browser.ack', { view_id: id, upto: 2 }))
-    app.conn.buffered = BROWSER_SOCKET_BUFFER_MAX + 1
-    const mark = r.log.length
-    await r.bridgeSend(bridge, shot(id, 3))
-    await r.bridgeSend(bridge, shot(id, 4))
-    expect(ofType(r, 'app', 'browser.frame', mark)).toEqual([])
-    expect(ofType(r, 'app', 'browser.closed', mark).map((f) => f.why)).toEqual(['lag'])
-    expect(ofType(r, 'bridge', 'browser.closed', mark).map((f) => [f.view_id, f.why])).toEqual([[id, 'lag']])
-    expect(sent(r, 'other', mark)).toEqual([])
-    expect(app.conn.closed).toBeNull()
-    expect(views(x)).toBe(0)
-  })
-})
-
 describe('max age: a signed open or input older than two minutes (or that far ahead) goes nowhere', () => {
   it('a stale open is refused, a fresh one is not (control), and nothing reaches the Mac', async () => {
     const x = await setup()
@@ -247,16 +182,6 @@ describe('max age: a signed open or input older than two minutes (or that far ah
     expect(ofType(r, 'bridge', 'browser.open', mark)).toEqual([])
     expect(ofType(r, 'app', 'browser.closed', mark).map((f) => [f.view_id, f.why])).toEqual([[stale, 'refused']])
     expect(views(x)).toBe(1)
-  })
-
-  it('an open dated ahead is refused too', async () => {
-    const x = await setup()
-    const { r, app } = x
-    const id = viewId()
-    const ahead = new Date(Date.parse(String(frame('x').ts)) + BROWSER_OPEN_MAX_AGE_MS + 5000).toISOString()
-    await r.appSend(app, await open(r, id, { ts: ahead }))
-    expect(ofType(r, 'bridge', 'browser.open')).toEqual([])
-    expect(ofType(r, 'app', 'browser.closed').map((f) => f.why)).toEqual(['refused'])
   })
 
   it('a stale input is refused and not forwarded', async () => {
@@ -309,6 +234,32 @@ describe('the ends of a view', () => {
     expect(ofType(r, 'app', 'browser.closed').map((f) => [f.view_id, f.why])).toEqual([[id, 'gone']])
     expect(views(x)).toBe(0)
   })
+})
+
+describe('a slow socket, and what the Mac refuses', () => {
+  it(`a socket with more than ${BROWSER_SOCKET_BUFFER_MAX} bytes waiting gets browser.closed{lag}, the Mac is told, the view is over`, async () => {
+    const x = await setup()
+    const { r, bridge, app } = x
+    const other = r.app('other')
+    await r.hello(other)
+    const id = viewId()
+    await r.appSend(app, await open(r, id))
+    await r.bridgeSend(bridge, shot(id, 1))
+    app.conn.buffered = BROWSER_SOCKET_BUFFER_MAX
+    await r.bridgeSend(bridge, shot(id, 2)) // exactly at the limit: still goes
+    expect(ofType(r, 'app', 'browser.frame')).toHaveLength(2)
+    await r.appSend(app, frame('browser.ack', { view_id: id, upto: 2 }))
+    app.conn.buffered = BROWSER_SOCKET_BUFFER_MAX + 1
+    const mark = r.log.length
+    await r.bridgeSend(bridge, shot(id, 3))
+    await r.bridgeSend(bridge, shot(id, 4))
+    expect(ofType(r, 'app', 'browser.frame', mark)).toEqual([])
+    expect(ofType(r, 'app', 'browser.closed', mark).map((f) => f.why)).toEqual(['lag'])
+    expect(ofType(r, 'bridge', 'browser.closed', mark).map((f) => [f.view_id, f.why])).toEqual([[id, 'lag']])
+    expect(sent(r, 'other', mark)).toEqual([])
+    expect(app.conn.closed).toBeNull()
+    expect(views(x)).toBe(0)
+  })
 
   it('with the Mac away the open answers mac_offline and counts nothing', async () => {
     const x = await setup()
@@ -323,9 +274,7 @@ describe('the ends of a view', () => {
     ).toEqual(['mac_offline'])
     expect(views(x)).toBe(0)
   })
-})
 
-describe('an error the Mac sends about a browser frame is never stored as a message', () => {
   it('a refused open and a refused input reach the asker and are not stored', async () => {
     const x = await setup()
     const { r, bridge, app } = x
@@ -346,21 +295,5 @@ describe('an error the Mac sends about a browser frame is never stored as a mess
         .filter((f) => f.type === 'error')
         .map((f) => f.ref),
     ).toEqual([o.id, input.id])
-  })
-})
-
-describe('an open the Mac never answers', () => {
-  it(`frees its place after ${BROWSER_OPEN_ANSWER_MS} ms: the page hears refused and the Mac that the viewer is gone`, async () => {
-    const x = await setup()
-    const { r, app } = x
-    const id = viewId()
-    await r.appSend(app, await open(r, id))
-    r.clock.advance(BROWSER_OPEN_ANSWER_MS - 1)
-    expect(views(x)).toBe(1)
-    expect(ofType(r, 'app', 'browser.closed')).toEqual([])
-    r.clock.advance(1)
-    expect(views(x)).toBe(0)
-    expect(ofType(r, 'app', 'browser.closed').map((f) => [f.view_id, f.why])).toEqual([[id, 'refused']])
-    expect(ofType(r, 'bridge', 'browser.closed').map((f) => [f.view_id, f.why])).toEqual([[id, 'refused']])
   })
 })

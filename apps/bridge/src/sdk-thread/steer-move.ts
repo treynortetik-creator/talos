@@ -22,9 +22,8 @@ export const STEER_MOVE_RETRY_MS = 1_000
 export const STEER_MOVE_WINDOW_MS = 15_000
 
 /**
- * The tools moved to the background: commands only. T3 also moves a running subagent (Agent, Task); here that is left out, because the
- * root's result withdraws every open ask and an ask outside a turn is denied (can-use-tool.ts), so a subagent that outlived its turn
- * would lose the owner's approval cards. A command asks for nothing once it runs.
+ * The tools moved to the background: commands only. T3 also moves a running subagent (Agent, Task); here that is left out. A command
+ * asks for nothing once it runs.
  */
 export const MOVABLE = new Set(['Bash', 'PowerShell'])
 

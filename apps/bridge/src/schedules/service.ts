@@ -8,6 +8,7 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import {
+  CONFIG_PROPOSE_FEATURE,
   needsSchedulesV2,
   runsInSession,
   SCHEDULES_FEATURE,
@@ -34,6 +35,7 @@ import { JobMemory } from './job-memory.ts'
 import { newBackgroundMemoryState } from './job-memory-background.ts'
 import { proposerKey, pruneScheduleKv, startedKey } from './kv-prune.ts'
 import { beforeRead, edgeAfter, type LastRead, lookAtJobs, onlyBeat, programMark } from './refresh-when.ts'
+import { askRunNow, onRunCardResolved, recoverRunCards } from './run-card.ts'
 import { noteSleep } from './run-sleep.ts'
 import {
   applyCard,
@@ -308,6 +310,11 @@ export class ScheduleService {
         await this.runnerTick()
       })
     }
+  }
+
+  /** The run-now card is a `config` card, which an older relay does not carry. */
+  relayTakesConfigCards(): boolean {
+    return this.relayFeatures.includes(CONFIG_PROPOSE_FEATURE)
   }
 
   relaySupports(): boolean {
@@ -755,6 +762,18 @@ export class ScheduleService {
   }
 
   // ---- the agent's list and propose tools ------------------------------------------------------------------------
+
+  askRunNow(...a: Parameters<typeof askRunNow>) {
+    return askRunNow.call(this, ...a)
+  }
+
+  onRunCardResolved(...a: Parameters<typeof onRunCardResolved>) {
+    return onRunCardResolved.call(this, ...a)
+  }
+
+  recoverRunCards() {
+    return recoverRunCards.call(this)
+  }
 
   toolList(...a: Parameters<typeof toolList>) {
     return toolList.call(this, ...a)

@@ -55,6 +55,7 @@ export const OS_SANDBOX_LEAD = "Experimental. It doesn't stop everything:"
 export const OS_SANDBOX_LIMITS = [
   'MCP servers added with "claude mcp add" (they are kept in ~/.claude.json, and are checked only when a session next starts)',
   'some newer Claude Code command settings and plugins',
+  "a hook inside a project's skill or agent file",
 ] as const
 /** The help as plain lines: the lead, then one bullet each. */
 export const osSandboxHelpLines = (): string[] => [OS_SANDBOX_LEAD, ...OS_SANDBOX_LIMITS.map((l) => `- ${l}`)]

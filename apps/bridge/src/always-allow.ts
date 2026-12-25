@@ -32,7 +32,6 @@ const PLURAL: Record<AlwaysKind, string> = {
   push: 'pushing code',
   generic: 'approvals',
   schedule: 'schedule changes',
-  undo: 'undos',
   config: 'settings changes',
 }
 /** One and many, for a count ("2 pushes"). */
@@ -45,7 +44,6 @@ const COUNT_WORD: Record<AlwaysKind, readonly [string, string]> = {
   push: ['push', 'pushes'],
   generic: ['approval', 'approvals'],
   schedule: ['schedule change', 'schedule changes'],
-  undo: ['undo', 'undos'],
   config: ['settings change', 'settings changes'],
 }
 /** Passes within this long, in one thread, fold into one line. */
@@ -181,7 +179,7 @@ export async function addFromOwnerTap(ctx: BridgeContext, kind: string, threadId
 }
 
 /**
- * A card the bridge itself made (a schedule or undo card) for a kind the owner always allows: approved at once, as his tap
+ * A card the bridge itself made (a schedule card) for a kind the owner always allows: approved at once, as his tap
  * would have, with no card shown. `apply` is the same handler his tap would call. False (and the card is left as it is) when
  * the kind is not granted, the card does not qualify, or the ledger refuses. `onApproved` runs as soon as the ledger takes the
  * approval, before anything is awaited.

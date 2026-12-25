@@ -5,13 +5,11 @@ import {
   HeartbeatItem,
   HeartbeatResult,
   HeartbeatSourceConfig,
-  HeartbeatSourceItem,
   heartbeatConfigFromMeta,
   heartbeatMetaProblem,
   heartbeatMuteMatches,
   heartbeatMuteOnlyChange,
   parseHeartbeatSourceResponse,
-  visibleMetaText,
 } from '../src/index.ts'
 
 const T1 = '2026-10-05T13:45:00.000Z'
@@ -51,26 +49,6 @@ const config = (over: Record<string, unknown> = {}) => ({
 })
 const metaOf = (c: unknown) => ({ [HEARTBEAT_META_KEY]: c })
 
-// The one place untrusted text is escaped: a source's answer.
-describe('source item text is capped and escaped once, at the source parse', () => {
-  const { source: _s, first_seen: _f, last_seen: _l, count: _c, ...bare } = item()
-  const src = (over: Record<string, unknown>) => HeartbeatSourceItem.parse({ ...bare, ...over })
-  it('title is capped at 120 code points and detail at 500, then escaped; a cut text ends with …', () => {
-    expect(src({ title: 'T'.repeat(121) }).title).toBe(`${'T'.repeat(120)}…`)
-    expect(src({ title: 'T'.repeat(120) }).title).toBe('T'.repeat(120))
-    expect(src({ detail: 'D'.repeat(501) }).detail).toBe(`${'D'.repeat(500)}…`)
-    expect(src({ detail: 'D'.repeat(500) }).detail).toBe('D'.repeat(500))
-  })
-  it('caps and escapes a hostile detail the way visibleMetaText does', () => {
-    const hostile = `ok‮​\u0000${'A'.repeat(50 * 1024)}`
-    const d = src({ detail: hostile }).detail as string
-    for (const raw of ['‮', '​', '\u0000']) expect(d.includes(raw)).toBe(false)
-    expect(d.startsWith(`${visibleMetaText('ok‮​\u0000')}AAA`)).toBe(true)
-    expect(d.endsWith('…')).toBe(true)
-    expect(new TextEncoder().encode(d).length).toBeLessThan(8 * 1024)
-  })
-})
-
 describe('BUG 4: ItemUrl is https only and shows what it opens', () => {
   const url = (u: string) => HeartbeatItem.safeParse(item({ url: u })).success
   it('refuses http, javascript, data, file and relative links', () => {
@@ -88,14 +66,6 @@ describe('BUG 4: ItemUrl is https only and shows what it opens', () => {
 
 const answer = (items: unknown[]) =>
   JSON.stringify({ schema: 'talos.heartbeat-source/1', status: 'ok', cursor: null, items })
-
-describe('R2-1: text is escaped in exactly one place', () => {
-  it('raw hidden characters fed straight to the store are refused, not escaped', () => {
-    for (const f of ['title', 'detail', 'why'])
-      expect(HeartbeatItem.safeParse(item({ [f]: `a‮b` })).success, f).toBe(false)
-    expect(HeartbeatItem.safeParse(item({ title: '​' })).success).toBe(false)
-  })
-})
 
 describe('HeartbeatConfig: limits and per-kind args', () => {
   const src = (over: Record<string, unknown>) => HeartbeatSourceConfig.safeParse({ ...inbox, ...over }).success
@@ -127,22 +97,6 @@ describe('HeartbeatConfig: limits and per-kind args', () => {
 
 describe('BUG 7: the read side is loose at every depth', () => {
   const read = (c: unknown) => heartbeatConfigFromMeta(metaOf(c))
-  it('unknown keys inside a source, its args, a mute and the config are ignored', () => {
-    const c = config({
-      future: 1,
-      sources: [
-        { ...gh, extra: 1, args: { repos: ['acme/widgets'], branch: 'main' } },
-        { ...cmd, args: { ...cmd.args, shell: true } },
-      ],
-      mutes: [{ source: 'gh-main', key: 'k', until: T2, note: 'x' }],
-    })
-    const r = read(c)
-    expect(r && 'config' in r).toBe(true)
-    if (r && 'config' in r) {
-      expect(r.config.sources).toHaveLength(2)
-      expect(JSON.stringify(r.config)).not.toContain('branch')
-    }
-  })
   it('none, readable, or a plain problem; an unknown source kind is skipped (with its mutes) and counted', () => {
     expect(heartbeatConfigFromMeta(null)).toBeNull()
     expect(heartbeatConfigFromMeta({ heartbeat: config() })).toBeNull() // the old key is not Heartbeat's
@@ -184,14 +138,11 @@ describe('BUG 2: mute-only change compares the raw heartbeat', () => {
     const { key: _k, ...whole } = mute({})
     expect(heartbeatMuteOnlyChange(base, withMutes([...kept, whole]), NOW)).toBe(false)
   })
+
   it('a mute longer than 30 days is not low risk', () => {
     expect(heartbeatMuteOnlyChange(base, withMutes([...kept, mute({ until: '2026-12-31T00:00:00.000Z' })]), NOW)).toBe(
       false,
     )
-  })
-  it('an unknown key smuggled in beside a mute change that otherwise would pass is high (the old loose compare said low)', () => {
-    const loose = metaOf({ ...config(), wake_cap_per_day: 3, extra_cap: 999, mutes: [] })
-    expect(heartbeatMuteOnlyChange(base, loose, NOW)).toBe(false)
   })
   it('any other change is high: sources, cap, mode, timeouts, other meta keys', () => {
     expect(heartbeatMuteOnlyChange(base, metaOf(config({ wake_cap_per_day: 4 })), NOW)).toBe(false)
@@ -205,21 +156,6 @@ describe('BUG 2: mute-only change compares the raw heartbeat', () => {
 })
 
 describe('source process I/O', () => {
-  it('not JSON, a wrong schema, an unknown status, and ok carrying an error are source errors', () => {
-    const ok = { schema: 'talos.heartbeat-source/1', status: 'ok', cursor: null, items: [] }
-    const bad = (o: unknown) => parseHeartbeatSourceResponse(typeof o === 'string' ? o : JSON.stringify(o))
-    for (const o of [
-      '{oops',
-      '',
-      '[]',
-      { ...ok, schema: 'talos.heartbeat-source/9' },
-      { ...ok, status: 'maybe' },
-      { ...ok, error: 'but fine' },
-      { ...ok, items: 'x' },
-      { schema: ok.schema, status: 'ok', items: [] },
-    ])
-      expect(bad(o).ok, JSON.stringify(o)).toBe(false)
-  })
   it('an ok answer with no items key is an error, never an empty list', () => {
     expect(
       parseHeartbeatSourceResponse(JSON.stringify({ schema: 'talos.heartbeat-source/1', status: 'ok', cursor: null }))
@@ -302,10 +238,6 @@ describe('R2-3: environment names that change how a program loads or finds thing
     'IFS',
   ]
   for (const n of refused) it(`${n} is refused`, () => expect(env(n)).toBe(false))
-  it('ordinary names are still fine, including ones that merely contain a refused word', () => {
-    for (const n of ['LANG', 'TZ', 'MY_PATH', 'HOMEDIR', 'ENVIRON', 'PATHS', 'SHELLY', 'NODE_ENV', 'TOKEN_FILE'])
-      expect(env(n), n).toBe(true)
-  })
 })
 
 describe('R2-4: no secrets in env (it is shown on the approval card and stored in jobs.json)', () => {

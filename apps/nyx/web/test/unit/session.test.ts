@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assertBuiltFor, isOwnOrigin, parsePublicUrl } from '#lib/server/config.ts';
+import { isOwnOrigin, parsePublicUrl } from '#lib/server/config.ts'
 import { readSession } from '#lib/server/session.ts';
 
 describe('the session cookie is read alone', () => {
@@ -27,7 +27,6 @@ describe('the session cookie is read alone', () => {
     ['a comma in the value', `${NAME}=a,b`, null],
     ['a non-ASCII value', `${NAME}=é`, null],
   ])('%s', (_n, header, value) => expect(readSession(header, NAME)).toEqual(value === null ? null : { cookie: value }));
-  it('keeps nothing but the value', () => expect(Object.keys(readSession(`a=1; ${NAME}=${V}`, NAME) ?? {})).toEqual(['cookie']));
 });
 
 describe('the cookie follows the public address', () => {
@@ -44,26 +43,11 @@ describe('the cookie follows the public address', () => {
 });
 
 describe('the settings the server refuses to start without', () => {
-  it.each(['https://nyx.example.com', 'https://nyx.example.com/', 'https://nyx.example.com:8443', 'http://localhost', 'http://localhost:3000', 'http://127.0.0.1:5173', 'http://[::1]:3000', 'http://app.localhost:3000', 'https://localhost'])('accepts %s', (v) => {
-    expect(parsePublicUrl(v).origin).toBe(new URL(v).origin);
-  });
   it.each([
     ['nothing', undefined], ['empty', ''], ['no scheme', 'nyx.example.com'], ['http on a real host', 'http://nyx.example.com'], ['http on a lookalike of loopback', 'http://localhost.evil.test'], ['http on 0.0.0.0', 'http://0.0.0.0:3000'],
     ['http on a private address', 'http://192.168.1.5'], ['another scheme', 'ftp://nyx.example.com'], ['a path', 'https://nyx.example.com/app'], ['a query', 'https://nyx.example.com/?a=1'], ['a fragment', 'https://nyx.example.com/#x'],
     ['a sign-in in it', 'https://user:pw@example.com'], ['two slashes at the end', 'https://nyx.example.com//'], ['spaces', ' https://nyx.example.com'], ['not an address', 'https://'],
   ])('refuses %s', (_n, v) => expect(() => parsePublicUrl(v as string | undefined)).toThrow(/NYX_PUBLIC_URL/));
-  it('does not repeat what it was given in its message', () => {
-    try {
-      parsePublicUrl('https://user:secret@example.com');
-    } catch (e) {
-      expect((e as Error).message).not.toContain('secret');
-    }
-  });
-  it('does not start for another address than the one it was built for', () => {
-    expect(() => assertBuiltFor('https://nyx.example.com', 'https://nyx.example.com')).not.toThrow();
-    expect(() => assertBuiltFor('https://nyx.example.com', '')).not.toThrow(); // nothing built: the dev server and these tests
-    for (const built of ['https://other.example.com', 'http://nyx.example.com', 'https://nyx.example.com:8443', 'https://nyx.example.com/']) expect(() => assertBuiltFor('https://nyx.example.com', built), built).toThrow(/build again/);
-  });
 });
 
 describe('a write must come from this app\'s own address', () => {

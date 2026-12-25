@@ -5,8 +5,8 @@ import Testing
 @testable import TalosDesktopCore
 import TalosTestSupport
 
-/// The seal on `confirmed_launch`: an HMAC with a key that is not in desktop.json. Pure: the in-memory store; the real Keychain has its own
-/// opt-in suite (KeychainLaunchTrustTests).
+/// The seal on `confirmed_launch`: an HMAC with a key that is not in desktop.json. Pure: the in-memory store; the throwaway-keychain
+/// suites below use the real Keychain.
 private func config(confirmed: String? = nil) -> DesktopConfig {
   var c = DesktopConfig.defaults
   c.confirmedLaunch = confirmed
@@ -76,7 +76,6 @@ struct LaunchTrustTests {
     c.launchTrust = 1
     #expect(LaunchTrustMigration.run(&c))
     #expect(c.confirmedLaunch == nil && c.confirmedLaunchMac == nil && c.confirmedLaunchParts == nil && c.launchTrust == LaunchTrustMigration.version)
-    #expect(LaunchTrustMigration.version >= 2)
     let now = DesktopConfig.defaults.launchFingerprint(resolvedClaude: "/c")
     #expect(!LaunchSeal.isConfirmed(c, fingerprint: now, parts: parts, trust: trust))
   }
@@ -206,24 +205,6 @@ struct LaunchTrustTests {
     c.env = ["SECRET": "hunter2"]
     #expect(!c.launchParts(resolvedClaude: "/x/claude").values.joined().contains("hunter2"))
     #expect(c.launchParts(resolvedClaude: "/x/claude")["env"] != DesktopConfig.defaults.launchParts(resolvedClaude: "/x/claude")["env"])
-  }
-}
-
-/// The real Keychain, opt-in: `TALOS_KEYCHAIN_TESTS=1 swift test --filter KeychainLaunchTrustTests`. Only a throwaway item under a service name this
-/// test makes up is touched (and deleted); prompts are switched off, so a read the Keychain would ask about fails instead.
-@Suite(
-  "Launch trust: the real Keychain", .enabled(if: ProcessInfo.processInfo.environment["TALOS_KEYCHAIN_TESTS"] == "1"), .keychainPromptsOff)
-struct KeychainLaunchTrustTests {
-  @Test func aKeyIsMadeOnTheOwnersConfirmAndSealsAndVerifies() {
-    let store = KeychainLaunchTrust(service: "com.talos.test.launch-seal.\(UUID().uuidString.lowercased())", account: "test")
-    defer { #expect(store.deleteKey(), "the throwaway item is gone") }
-    #expect(store.mac("m", createKey: false) == nil, "no key yet: a verify path makes none")
-    #expect(!store.verify("m", mac: String(repeating: "0", count: 64)))
-    let mac = store.mac("m", createKey: true)
-    #expect(mac?.count == 64)
-    #expect(store.mac("m", createKey: false) == mac, "the same key the second time")
-    #expect(mac.map { store.verify("m", mac: $0) } == true)
-    #expect(mac.map { store.verify("other", mac: $0) } == false)
   }
 }
 

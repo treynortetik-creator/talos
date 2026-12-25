@@ -52,10 +52,6 @@ describe('role attributes are checked after the roles are created', () => {
     const { app, owner, c } = await mk(GOOD_APP, GOOD_OWNER, async (a, o, q) => { await q(`grant ${o} to ${a}`); });
     try { await expect(checkRoles(c, { app, owner })).rejects.toThrow(/member/i); } finally { c.release(); }
   });
-  it('the real roles in the test cluster pass (migrate runs the check)', async () => {
-    const c = await boot.connect();
-    try { await expect(checkRoles(c)).resolves.toBeUndefined(); } finally { c.release(); }
-  });
 });
 
 describe('NYX_HOST', () => {

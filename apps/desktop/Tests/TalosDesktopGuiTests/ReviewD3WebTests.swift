@@ -101,7 +101,7 @@ struct ReviewD3WebTests {
     let (c, b) = make(relay)
     _ = try #require(c.webView)
     #expect(await pumpUntil(3) { relay.saw("/ran-in-frame.png") }, "control: the agent script ran")
-    await pump(1)
+    await pump(0.5)
     #expect(b.got.isEmpty, "agent reached native: \(b.got)")
     #expect(b.opened.isEmpty, "agent opened the browser: \(b.opened)")
   }
@@ -123,7 +123,8 @@ struct ReviewD3WebTests {
     _ = try #require(c.webView)
     // Control changed with the fix (said so in the PR): the policy now refuses to frame any relay path outside /media/, so the
     // framed page is never fetched at all. The assertion that matters is unchanged: nothing reached native.
-    await pump(1.5)
+    #expect(await pumpUntil(3) { relay.saw("/") })
+    await pump(0.5)
     #expect(!relay.saw("/not-sandboxed"), "a non-media relay page was framed")
     #expect(b.got.isEmpty, "a framed document spoke as the main frame: \(b.got)")
   }
@@ -161,7 +162,7 @@ struct ReviewD3WebTests {
     ])!
     await wv.configuration.websiteDataStore.httpCookieStore.setCookie(cookie)
     await c.signOut()
-    await pump(1)
+    _ = await pumpUntil(3) { relay.saw(method: "POST", "/api/auth/logout") }
     let left = await wv.configuration.websiteDataStore.httpCookieStore.allCookies().filter { $0.name == "__Host-talos_s" }
     #expect(left.isEmpty, "the local cookie goes")
     #expect(relay.saw(method: "POST", "/api/auth/logout"), "the relay was never told; its session row is still live")
@@ -202,11 +203,11 @@ struct ReviewD3WebTests {
     let wrote = try await wv.callAsyncJavaScript(setup, contentWorld: .page) as? String
     #expect(wrote == "ok")
     await c.signOut()
-    await pump(1)
+    await pump(0.3)
     let kept = try await wv.callAsyncJavaScript(read, contentWorld: .page) as? String
     #expect(kept == "device-key")
     await c.wipeSiteData()
-    await pump(1)
+    await pump(0.3)
     let after = try await wv.callAsyncJavaScript(read, contentWorld: .page) as? String
     #expect(after == "gone", "the device key survived Forget: \(after ?? "nil")")
   }
@@ -221,7 +222,7 @@ struct ReviewD3WebTests {
     let c = WebController()
     c.configure(relay: RelayOrigin("http://127.0.0.1:\(port)"))
     c.prepare()
-    await pump(1.5)
+    #expect(await pumpUntil(5) { c.loadFailed }, "control: the first load failed")
     let relay = try FakeRelay(port: port) { _ in .init(body: "<html>app</html>") }
     defer { relay.stop() }
     c.show()
@@ -297,30 +298,19 @@ struct ReviewD3WebTests {
   }
 
   /// A dev build next to the installed app has its own WebKit store and key, and both pair as "Mac app"; so does a
-  /// reinstall. Forget in one must not revoke the other: the name is device-supplied text, not an identity.
-  @Test func forgetRevokesThisMacAndNotAnotherMacApp() async throws {
+  /// reinstall. Forget in one must not revoke the other, and must find its own after a rename: the name is device-supplied text, not an identity.
+  @Test func forgetRevokesThisMacByIdEvenRenamedAndNotAnotherMacApp() async throws {
     try await withScratchHome { home in
       let relay = try relayKnowing(Self.this)
       defer { relay.stop() }
       let r = try await forgetRun(
         home,
         Forget(devices: """
-          \(Self.this)  pinned   Mac app  [a b c d]  2026-10-30T12:00:00.000Z
+          \(Self.this)  pinned   Studio Mac  [a b c d]  2026-10-30T12:00:00.000Z
           \(Self.other)  pinned   Mac app  [e f g h]  2026-10-30T13:00:00.000Z
 
           """), relay: relay)
       #expect(r.revoked == [Self.this], "revoked \(r.revoked)")
-    }
-  }
-
-  /// The name is the only key today, so a device whose name differs is silently left pinned while its key is wiped.
-  @Test func forgetFindsThisMacAfterARename() async throws {
-    try await withScratchHome { home in
-      let relay = try relayKnowing(Self.this)
-      defer { relay.stop() }
-      let r = try await forgetRun(
-        home, Forget(devices: "\(Self.this)  pinned   Studio Mac  [a b c d]  2026-10-30T12:00:00.000Z\n"), relay: relay)
-      #expect(r.revoked == [Self.this], "revoked \(r.revoked); note: \(r.note)")
     }
   }
 

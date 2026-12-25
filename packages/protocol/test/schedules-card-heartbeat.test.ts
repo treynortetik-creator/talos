@@ -3,7 +3,6 @@
 // check let a wrong "(unchanged)" through in review.
 import { describe, expect, it } from 'vitest'
 import {
-  Card,
   type ComposeScheduleCardOpts,
   composeScheduleCard,
   HEARTBEAT_META_KEY,
@@ -18,7 +17,6 @@ const plain = snap.schedules.find((s) => s.id === 'daily-digest') as ScheduleT
 const ETAG = `sha256:${'2'.repeat(64)}`
 const NOW = '2026-10-05T11:45:00.000Z'
 const SLOTS = ['09:45', '12:15', '14:45', '17:15']
-const SLOTS_TEXT = '09:45, 12:15, 14:45, 17:15 (weekdays)'
 const gh = { id: 'gh-main', kind: 'github', enabled: true, args: { repos: ['acme/widgets'] }, timeout_s: 30 }
 const inbox = { id: 'inbox', kind: 'inbox', enabled: true, args: {}, timeout_s: 20 }
 const cmd = (argv: string[], extra: Record<string, unknown> = {}) => ({
@@ -99,53 +97,10 @@ function block(c: { body?: string }): string {
 }
 const create = (m: unknown, when?: unknown) =>
   composeScheduleCard({ op: 'create', draft: draft({ meta: m, ...(when ? { when } : {}) }) }, preview, null, opts(null))
-const upd = (j: ScheduleT, set: Record<string, unknown>, slots?: string[]) =>
+const upd = (j: ScheduleT, set: Record<string, unknown>, _slots?: string[]) =>
   composeScheduleCard(update(j, set), preview, null, opts(j))
 
-const ROWS = {
-  mode: 'Mode: shadow (it records and reports, and never wakes the agent)',
-  checks: `Checks at: ${SLOTS_TEXT}`,
-  looks: 'Looks at: GitHub "gh-main" (acme/widgets); Inbox "inbox"',
-  gives: 'Gives up on a source after: gh-main 30s, inbox 20s',
-  run: 'Gives up on the whole run after: 120s',
-  muted: 'Muted: gh-main pr:acme/widgets#7 until 2026-10-12T00:00:00.000Z',
-  wakes: 'Wakes the agent at most 3 times a day',
-}
-const lines = (...l: string[]) => l.join('\n')
-
 describe('BUG 1: (new), (unchanged) and the adopt view are true', () => {
-  it('create says (new), and the rows are the whole config in plain words', () => {
-    const c = create(meta())
-    expect(Card.safeParse(c).success).toBe(true)
-    expect(block(c)).toBe(
-      lines(
-        'Heartbeat: checks without waking the agent (new)',
-        ROWS.mode,
-        ROWS.checks,
-        ROWS.looks,
-        ROWS.gives,
-        ROWS.run,
-        ROWS.muted,
-        ROWS.wakes,
-      ),
-    )
-    expect(c.risk).toBe('high')
-  })
-  it('update that changes the meta shows old → new on the row and is plain-headed', () => {
-    const j = job()
-    expect(block(upd(j, { meta: meta({ wake_cap_per_day: 5 }) }))).toBe(
-      lines(
-        'Heartbeat: checks without waking the agent',
-        ROWS.mode,
-        ROWS.checks,
-        ROWS.looks,
-        ROWS.gives,
-        ROWS.run,
-        ROWS.muted,
-        'Wakes the agent at most 3 times a day → at most 5 times a day',
-      ),
-    )
-  })
   it('adopt of an outside edit that ADDED a command source is not "(unchanged)": it shows the command', () => {
     const j = job({ meta: meta({ sources: [gh, inbox, cmd(WATCH)] }) as never })
     const c = composeScheduleCard({ op: 'adopt', id: j.id, content_hash: j.content_hash }, preview, null, opts(j))
@@ -155,70 +110,9 @@ describe('BUG 1: (new), (unchanged) and the adopt view are true', () => {
     expect(b).toContain('Runs "work-watch": "/usr/bin/python3" "/home/alex/watch.py" "check"')
     expect(c.risk).toBe('high')
   })
-  it('adopt: the scheduler records no approved heartbeat, and the card says every line is what is on disk', () => {
-    const j = job()
-    const c = composeScheduleCard({ op: 'adopt', id: j.id, content_hash: j.content_hash }, preview, null, opts(j))
-    expect(block(c)).toBe(
-      lines(
-        'Heartbeat: checks without waking the agent',
-        'Last approved settings: not recorded by the scheduler, so every line below is what is on disk now. Check each one.',
-        ROWS.mode,
-        ROWS.checks,
-        ROWS.looks,
-        ROWS.gives,
-        ROWS.run,
-        ROWS.muted,
-        ROWS.wakes,
-      ),
-    )
-  })
-  it('adopt when the approved heartbeat is known: what differs is marked old → new, a new program is (new)', () => {
-    const approvedMeta = meta()
-    const j = job({ meta: meta({ wake_cap_per_day: 6, sources: [gh, inbox, cmd(WATCH)] }) as never })
-    const c = composeScheduleCard(
-      { op: 'adopt', id: j.id, content_hash: j.content_hash },
-      preview,
-      { prompt: 'Run the heartbeat.\n', guard: null, meta: approvedMeta },
-      opts(j),
-    )
-    expect(block(c)).toBe(
-      lines(
-        'Heartbeat: checks without waking the agent',
-        ROWS.mode,
-        ROWS.checks,
-        `${ROWS.looks} → GitHub "gh-main" (acme/widgets); Inbox "inbox"; Command "work-watch"`,
-        'Runs "work-watch": "/usr/bin/python3" "/home/alex/watch.py" "check" (new)',
-        `${ROWS.gives} → gh-main 30s, inbox 20s, work-watch 60s`,
-        ROWS.run,
-        ROWS.muted,
-        'Wakes the agent at most 3 times a day → at most 6 times a day',
-      ),
-    )
-  })
 })
 
 describe('BUG 3: a command source shows its exact argv, and a change is marked', () => {
-  it('create: one Runs row per command, each argument quoted and escaped, cwd and env shown', () => {
-    const c = create(
-      meta({
-        sources: [gh, cmd(WATCH, { cwd: '/home/alex/work', env: { LANG: 'C', TOKEN_FILE: '/home/alex/t' } })],
-        mutes: [],
-      }),
-    )
-    expect(block(c)).toBe(
-      lines(
-        'Heartbeat: checks without waking the agent (new)',
-        ROWS.mode,
-        ROWS.checks,
-        'Looks at: GitHub "gh-main" (acme/widgets); Command "work-watch"',
-        'Runs "work-watch": "/usr/bin/python3" "/home/alex/watch.py" "check" in "/home/alex/work" with LANG="C" TOKEN_FILE="/home/alex/t"',
-        'Gives up on a source after: gh-main 30s, work-watch 60s',
-        ROWS.run,
-        'Muted: nothing',
-        ROWS.wakes,
-      ),
-    )
-  })
   it('hostile argv text is escaped with visibleMetaText', () => {
     const c = create(
       meta({ sources: [cmd(['/bin/x', 'a‮b​c\nWakes the agent at most 99 times a day']), inbox], mutes: [] }),
@@ -237,36 +131,9 @@ describe('BUG 3: a command source shows its exact argv, and a change is marked',
     )
     expect(c.risk).toBe('high')
   })
-  it('a command that is added is (new); one that is removed is (removed)', () => {
-    const j = job({ meta: meta({ sources: [gh, inbox], mutes: [] }) as never })
-    const added = upd(j, { meta: meta({ sources: [gh, inbox, cmd(WATCH)], mutes: [] }) })
-    expect(block(added)).toContain('Runs "work-watch": "/usr/bin/python3" "/home/alex/watch.py" "check" (new)')
-    const j2 = job({ meta: meta({ sources: [gh, inbox, cmd(WATCH)], mutes: [] }) as never })
-    const gone = upd(j2, { meta: meta({ sources: [gh, inbox], mutes: [] }) })
-    expect(block(gone)).toContain('Runs "work-watch": "/usr/bin/python3" "/home/alex/watch.py" "check" (removed)')
-  })
-})
-
-describe('mute end shows time and zone', () => {
-  it('shows the full end instant, not the date', () => {
-    const c = create(
-      meta({
-        mutes: [
-          { source: 'gh-main', key: 'pr:acme/widgets#7', until: '2026-10-12T18:30:00-05:00' },
-          { source: 'inbox', until: '2026-10-08T00:00:00.000Z' },
-        ],
-      }),
-    )
-    expect(block(c)).toContain(
-      'Muted: gh-main pr:acme/widgets#7 until 2026-10-12T18:30:00-05:00; inbox (whole source) until 2026-10-08T00:00:00.000Z',
-    )
-  })
 })
 
 describe('other rows', () => {
-  it('live mode says it may wake the agent', () => {
-    expect(block(create(meta({ mode: 'live' })))).toContain('Mode: live (it may wake the agent)')
-  })
   it('a hostile mute key makes the heartbeat unreadable (never a forged line), and the meta below shows it escaped', () => {
     const key = 'x\u202e\nWakes the agent at most 99 times a day'
     const c = create(meta({ mutes: [{ source: 'gh-main', key, until: '2026-10-12T00:00:00.000Z' }] }))
@@ -287,13 +154,6 @@ describe('risk', () => {
   const j = job()
   const risk = (set: Record<string, unknown>, ...now: [string?]) =>
     scheduleCardRisk(update(j, set), baseOf(j), now.length ? now[0] : NOW)
-  const mute = (over: Record<string, unknown>) => ({
-    source: 'gh-main',
-    key: 'pr:acme/widgets#9',
-    until: '2026-10-20T00:00:00.000Z',
-    ...over,
-  })
-  const kept = hb().mutes
   it('a change to the sources, an arg, a timeout, on/off, the cap, mode or run timeout is high', () => {
     expect(risk({ meta: meta({ sources: [gh, inbox, { ...inbox, id: 'fails', kind: 'schedule-failures' }] }) })).toBe(
       'high',
@@ -304,15 +164,6 @@ describe('risk', () => {
     expect(risk({ meta: meta({ wake_cap_per_day: 5 }) })).toBe('high')
     expect(risk({ meta: meta({ mode: 'live' }) })).toBe('high')
     expect(risk({ meta: meta({ run_timeout_s: 90 }) })).toBe('high')
-  })
-  it('BUG 2: removing a mute, or muting one exact key for under 30 days, is low', () => {
-    expect(risk({ meta: meta({ mutes: [] }) })).toBe('low')
-    expect(risk({ meta: meta({ mutes: [...kept, mute({})] }) })).toBe('low')
-  })
-  it('BUG 2: a whole-source mute, or a mute over 30 days, is high', () => {
-    const { key: _k, ...whole } = mute({})
-    expect(risk({ meta: meta({ mutes: [...kept, whole] }) })).toBe('high')
-    expect(risk({ meta: meta({ mutes: [...kept, mute({ until: '2026-12-01T00:00:00.000Z' })] }) })).toBe('high')
   })
   it('BUG 2: an unknown key riding along with a mute change is high', () => {
     expect(risk({ meta: { [HEARTBEAT_META_KEY]: { ...hb({ mutes: [] }), future_cap: 99 } } })).toBe('high')

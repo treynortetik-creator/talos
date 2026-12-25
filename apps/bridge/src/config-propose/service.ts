@@ -63,6 +63,7 @@ import { isPermissionModeCard } from '../permission-mode.ts'
 import { PLUGIN_WORDS } from '../plugins/plugin-words.ts'
 import { isSessionErrorCard } from '../router/session-error-cards.ts'
 import { isUpdateResendCard } from '../router/update-resend.ts'
+import { isRunNowCard } from '../schedules/run-card.ts'
 import { isScreenAllowCard } from '../screen-consent.ts'
 import { isChannelPluginKey } from '../supervisor/worker-plugins.ts'
 import { assertFrameFits } from '../transport.ts'
@@ -299,6 +300,7 @@ export class ConfigProposals {
           r.binding.kind === 'config' &&
           !isScreenAllowCard(r.binding) &&
           !isPermissionModeCard(r.binding) &&
+          !isRunNowCard(r.binding) &&
           !isUpdateResendCard(r.binding) &&
           !isSessionErrorCard(r.binding) &&
           !isPeerAddressCard(r.binding),
@@ -500,6 +502,7 @@ export class ConfigProposals {
       if (
         isScreenAllowCard(row.binding) ||
         isPermissionModeCard(row.binding) ||
+        isRunNowCard(row.binding) ||
         isUpdateResendCard(row.binding) ||
         isSessionErrorCard(row.binding) ||
         isPeerAddressCard(row.binding)

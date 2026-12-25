@@ -26,7 +26,8 @@ export function liveSdkWorker(home: string, thread: string, now: number, lockHol
   if (
     supervisor <= 1 ||
     pid <= 1 ||
-    !['starting', 'live', 'busy'].includes(state) ||
+    // a warmed session reads as it did before it (parked), and is as much this thread's as any other
+    !(raw.sdk_warm === true || ['starting', 'live', 'busy'].includes(state)) ||
     ppidViaPs(pid) !== supervisor ||
     processGroup(pid) !== pid ||
     !sameStart(raw.pane_start, processStartTime(pid))

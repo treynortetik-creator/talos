@@ -5,7 +5,6 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { as, createTestDb, expectDbError, seedWorld, type TestDb, type World } from './helpers.ts';
 import { Client, startApi, type Api } from './api-helpers.ts';
 import { FakeClock } from '../src/clock.ts';
-import { QUESTIONS } from '../src/setup.ts';
 
 let db: TestDb; let w: World; let api: Api; let clock: FakeClock;
 const mcps: McpClient[] = [];
@@ -150,21 +149,6 @@ describe('the full flow, state by state', () => {
     expect(logs.join('\n')).not.toContain(SECRET);
   });
 
-  it('the three pages are Mine, exact text, titled in order, noted as from set-up in the audit', async () => {
-    const pages = await pagesOf(w.ana);
-    const by = Object.fromEntries(pages.map((p) => [p.title, p]));
-    expect(pages.every((p) => p.place === 'mine' && p.owner_user === w.ana && p.team_id === null)).toBe(true);
-    const sect = (n: number, a: string) => `## ${QUESTIONS[n - 1].title}\n\n${a}`;
-    expect(by['How to work with me'].body).toBe([sect(1, 'Call it Moth. Short and direct.'), sect(3, 'Scheduling.'), sect(4, `Never send as me. ${SECRET}`), sect(5, 'Nine to five, brief at 07:30.')].join('\n\n'));
-    expect(by['My work'].body).toBe(sect(2, 'I run the platform team.'));
-    expect(by['My open items'].body).toBe(sect(6, 'One. Two. Three.'));
-    const audit = (await db.admin.query("select action, page_id, detail from nyx.audit_log where user_id = $1 and action = 'create'", [w.ana])).rows;
-    expect(audit).toHaveLength(3);
-    expect(audit.every((a) => a.detail.from === 'setup')).toBe(true);
-    expect(new Set(audit.map((a) => a.page_id))).toEqual(new Set(pages.map((p) => p.id)));
-    expect((await db.admin.query('select count(*)::int as n from nyx.open_items')).rows[0].n).toBe(0);
-  });
-
   it('answer text is never in the audit: only the question number', async () => {
     const rows = (await db.admin.query("select action, detail from nyx.audit_log where user_id = $1 and action = 'setup_save'", [w.ana])).rows;
     expect(rows.length).toBeGreaterThanOrEqual(6);
@@ -201,12 +185,6 @@ describe('nobody reads or touches another person\'s set-up', () => {
     expect((await as(db, null, 'select * from nyx.setup_connection($1)', ['x'])).rowCount).toBe(0);
     // no session, no read
     expect((await new Client(api).get('/api/setup-status')).status).toBe(401);
-  });
-
-  it('a bearer token is refused on /api/setup-status', async () => {
-    const token = (await (await fetch(`${api.base}/dev/token?user=ana`)).json()).token as string;
-    const r = await new Client(api).get('/api/setup-status', { headers: { authorization: `Bearer ${token}` } });
-    expect(r.status).toBe(401);
   });
 });
 

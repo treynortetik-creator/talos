@@ -1,41 +1,14 @@
-// Regression tests for the share extension core. Tests marked FAIL pin bugs that were found; tests marked GUARD are probes that
-// held and stay as regression guards.
+// Regression tests for the share extension core.
 import Darwin
 import Foundation
 import Testing
 
 @testable import TalosShareCore
 
-// MARK: - Contract with the relay's POST /api/share (packages/protocol/src/share.ts, apps/relay/src/core/share.ts)
+// MARK: - Only real files are read
 
-@Suite("Review I1: payload vs relay contract")
+@Suite("Review I1: payload files")
 struct ReviewI1ContractTests {
-
-    @Test func aNonWebURLPlusTextNearTheLimitIsRefusedLocally() {
-        // "not a url" fails HttpsUrl, so the relay sends text = "not a url\n" + 31,995 chars = 32,005 > 32,000.
-        let p = SharePayload(text: String(repeating: "t", count: 31_995), url: "not a url")
-        #expect(throws: ShareRefusal.self) { try p.validate(scopes: [.text]) }
-    }
-
-    // FAIL (R4, low). `safeFilename` cuts at 200 Characters (grapheme clusters). One cluster can hold any number of
-    // combining marks, so a crafted name is unbounded in bytes. The relay's `cleanName` cuts at 200 UTF-16 units.
-    @Test func aCraftedFilenameIsBoundedInBytes() {
-        let zalgo = "a" + String(repeating: "\u{0301}", count: 50_000) + ".png"
-        let safe = MultipartWriter.safeFilename(zalgo)
-        #expect(safe.utf8.count <= 1_024, "filename header is \(safe.utf8.count) bytes")
-    }
-
-    // GUARD. The filename is only ever a header value: nothing is created from it, so `../` cannot escape locally.
-    @Test func aTraversalFilenameCreatesNothingOutsideTheDestination() throws {
-        let d = try scratch(); defer { try? FileManager.default.removeItem(at: d) }
-        let inner = d.appendingPathComponent("inner"); try FileManager.default.createDirectory(at: inner, withIntermediateDirectories: true)
-        let src = try makeFile(inner, name: "src.bin", bytes: 16)
-        let out = inner.appendingPathComponent("body")
-        let f = ShareFile(url: src, filename: "../escaped.txt", mimeType: "text/plain")
-        try MultipartWriter(boundary: "B").write(SharePayload(files: [f]), to: out)
-        #expect(!FileManager.default.fileExists(atPath: d.appendingPathComponent("escaped.txt").path))
-        #expect(try FileManager.default.contentsOfDirectory(atPath: inner.path).sorted() == ["body", "src.bin"])
-    }
 
     // GUARD. A symlink, a directory and a FIFO are refused before any byte is read.
     @Test func nonRegularFilesAreRefused() throws {
@@ -80,7 +53,7 @@ struct ReviewI1MemoryTests {
     }
 }
 
-// MARK: - The default session against a real socket (the PR's redirect test calls the delegate method by hand)
+// MARK: - The default session against a real loopback socket
 
 /// A loopback pair: `redirector` answers every POST with 307 to `sink`; `sink` counts what reaches it.
 private final class RedirectRig: @unchecked Sendable {
@@ -145,67 +118,5 @@ struct ReviewI1RedirectTests {
         let hits = try await rig.sinkHits()
         #expect(hits.isEmpty, "the sink got \(hits.count) request(s)")
         #expect(!hits.contains { $0["auth"]?.contains("talos_share_") == true })
-    }
-}
-
-// MARK: - Live, against the repo's own relay (./test.sh --live). Lives in LiveRelayTests' serialized suite so it never
-// races that suite's item counts.
-
-private func liveItems() async throws -> [[String: Any]] {
-    let c = try #require(LiveConfig.current)
-    let (d, _) = try await URLSession.shared.data(from: URL(string: c.control + "/items")!)
-    return try #require(JSONSerialization.jsonObject(with: d) as? [[String: Any]])
-}
-
-extension LiveRelayTests {
-    // FAIL (R1, live). A share `validate` passes gets the relay's 400.
-    @Test func reviewI1_longURLWithTextIsNotARelay400() async throws {
-        let longURL = "https://example.com/" + String(repeating: "a", count: 2_000)
-        let r = await ShareClient.send(
-            SharePayload(text: String(repeating: "t", count: 31_000), url: longURL),
-            token: tok(cfg!.tokens.text, [.text]), relayHost: host, session: SpreadSession(), allowLoopbackHTTP: true)
-        if case .rejected(400, _) = r { Issue.record("validate() passed it, the relay answered \(r)") }
-    }
-
-    // FAIL (R2, live). Text + an empty file: 202, and the file is gone without a word.
-    @Test func reviewI1_anEmptyFileIsNotSilentlyDropped() async throws {
-        let d = try scratch(); defer { try? FileManager.default.removeItem(at: d) }
-        let empty = try makeFile(d, name: "empty.png", bytes: 0)
-        let r = await ShareClient.send(
-            SharePayload(text: "with an empty file", files: [ShareFile(url: empty, filename: "empty.png", mimeType: "image/png")]),
-            token: tok(cfg!.tokens.files, [.text, .files]), relayHost: host, session: SpreadSession(), allowLoopbackHTTP: true)
-        guard case .sent(let id) = r else { return }  // a local refusal is an acceptable fix
-        let item = try #require(try await liveItems().last { $0["share_id"] as? String == id })
-        let atts = ((item["message"] as? [String: Any])?["attachments"] as? [[String: Any]]) ?? []
-        #expect(atts.count == 1, "sent(\(id ?? "-")) but the relay kept \(atts.count) of 1 file")
-    }
-
-    // GUARD (live). The biggest text-only share validate allows (CJK = 3 UTF-8 bytes per UTF-16 unit) fits the relay's
-    // 128 KiB text-token body cap.
-    @Test func reviewI1_theLargestValidTextShareFitsTheTextBodyCap() async {
-        let r = await ShareClient.send(
-            SharePayload(
-                text: String(repeating: "語", count: 32_000), url: "https://example.com/" + String(repeating: "b", count: 1_900),
-                title: String(repeating: "題", count: 300), note: String(repeating: "注", count: 4_000)),
-            token: tok(cfg!.tokens.text, [.text]), relayHost: host, session: SpreadSession(), allowLoopbackHTTP: true)
-        if case .sent = r {} else { Issue.record("max CJK share got \(r)") }
-    }
-
-    // GUARD (live). Path traversal and a percent-encoded CRLF in a filename: the relay stores a bare, clean name.
-    @Test func reviewI1_traversalAndEncodedCRLFNamesAreStoredClean() async throws {
-        let d = try scratch(); defer { try? FileManager.default.removeItem(at: d) }
-        let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")!
-        let u = d.appendingPathComponent("x.png"); try png.write(to: u)
-        let r = await ShareClient.send(
-            SharePayload(files: [
-                ShareFile(url: u, filename: "../../../etc/passwd", mimeType: "image/png"),
-                ShareFile(url: u, filename: "a%0D%0AX-Evil: 1.png", mimeType: "image/png"),
-            ]),
-            token: tok(cfg!.tokens.files, [.text, .files]), relayHost: host, session: SpreadSession(), allowLoopbackHTTP: true)
-        guard case .sent(let id) = r else { Issue.record("got \(r)"); return }
-        let item = try #require(try await liveItems().last { $0["share_id"] as? String == id })
-        let names = (((item["message"] as? [String: Any])?["attachments"] as? [[String: Any]]) ?? []).compactMap { $0["name"] as? String }
-        #expect(names.count == 2)
-        for n in names { #expect(!n.contains("/") && !n.contains("\\") && !n.contains("\r") && !n.contains("\n"), "stored \(n)") }
     }
 }

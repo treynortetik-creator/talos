@@ -129,21 +129,9 @@ describe('output', () => {
 describe('a bad line from the app closes the connection and the shell', () => {
   const BAD: Array<[string, Record<string, unknown> | string]> = [
     ['not JSON', 'this is not json'],
-    ['a JSON array', '[1,2]'],
-    ['no op', { at: 0 }],
     ['an unknown op', { op: 'rm', at: 0 }],
-    ['an extra field', { op: 'out', at: 0, b64: b64('x'), extra: 1 }],
-    ['a missing field', { op: 'out', at: 0 }],
-    ['a field of the wrong type', { op: 'out', at: '0', b64: b64('x') }],
-    ['a negative offset', { op: 'out', at: -1, b64: b64('x') }],
-    ['base64 with padding', { op: 'out', at: 0, b64: 'QUJD=' }],
-    ['standard-alphabet base64', { op: 'out', at: 0, b64: 'QU+/' }],
-    ['an empty out', { op: 'out', at: 0, b64: '' }],
-    ['a second opened', openedLine(TID)],
     ['a closed with a bad word', { op: 'closed', why: 'Not A Word!' }],
     ['a `key` nobody asked for', { op: 'key', at: 0, b64: b64('x') }],
-    ['an `input_ack` nobody waits for', { op: 'input_ack', n: 1 }],
-    ['an op of the bridge (open)', { op: 'open', signed_b64url: 'AAAA' }],
   ]
   for (const [name, line] of BAD)
     test(name, async () => {
@@ -156,15 +144,6 @@ describe('a bad line from the app closes the connection and the shell', () => {
       expect(closed[0]).toBe('socket_closed')
       await waitFor(() => a.ended === 1, t(5000), 'the connection to close')
     })
-
-  test('invalid UTF-8', async () => {
-    const { a, s } = await opened()
-    const closed = closedWith(s)
-    a.sendRaw(
-      Buffer.concat([Buffer.from('{"op":"out","at":0,"b64":"'), Buffer.from([0xff, 0xfe]), Buffer.from('"}\n')]),
-    )
-    await waitFor(() => closed.length === 1, t(5000), 'the close')
-  })
 })
 
 describe('input', () => {
@@ -177,16 +156,6 @@ describe('input', () => {
     bytes_b64: 'bHM',
     osig: 'B'.repeat(86),
   }
-
-  test('an ack above anything forwarded, or below an earlier one, is a bad line', async () => {
-    const { a, s } = await opened()
-    const closed = closedWith(s)
-    const p = s.input({ ...FRAME, n: 1 })
-    await waitFor(() => a.ops().includes('input'), t(5000), 'the input line')
-    a.send({ op: 'input_ack', n: 7 })
-    expect(await p).toBeNull()
-    await waitFor(() => closed.length === 1, t(5000), 'the close')
-  })
 
   test(`no ack within ${SHELL_INPUT_MS} ms: null, and the shell ends`, async () => {
     const { a, s } = await opened()

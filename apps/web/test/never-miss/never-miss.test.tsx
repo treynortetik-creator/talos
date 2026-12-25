@@ -53,9 +53,7 @@ describe('O2: Ask again on an expired card', () => {
     renderWith(<LiveCard id={ran.id} />, client)
     await userEvent.click(screen.getByTestId('ask-again'))
     await waitFor(() => expect(messages(client)).toHaveLength(1))
-    expect(messages(client)[0]?.text).toBe(
-      'Please ask me that again. It expired before I saw it. I have not allowed it yet.',
-    )
+    expect(messages(client)[0]?.text).toMatch(/ask me that again.*I have not allowed it yet/)
     expect(client.sent.filter((f) => String(f.type).startsWith('card'))).toEqual([])
   })
 

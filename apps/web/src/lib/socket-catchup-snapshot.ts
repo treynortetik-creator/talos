@@ -3,7 +3,7 @@
 
 import { type CardT, cardExpiryMs, type FrameOf } from '@talos-app/protocol'
 import { cardsAfterReset, guessExpired } from './cardCache.ts'
-import { type PlacedMessage, placePage, placeSeqOf } from './historyPlace.ts'
+import { placeOnly, placePage, placeSeqOf } from './historyPlace.ts'
 import { isoMs } from './lastUsed.ts'
 import type { FrameContext } from './socket-frames-context.ts'
 
@@ -37,13 +37,8 @@ export function onCatchupSnapshot(ctx: FrameContext, frame: FrameOf<'catchup.sna
           t,
           moved.has(t)
             ? list.flatMap((m) => {
-                // The relay gave up on it: the only copy of the owner's text. It keeps its place but not its number, which
-                // would read as "loaded from here on".
-                if (m.receipt === 'not_delivered') {
-                  const { seq: _seq, ...rest } = m
-                  const placeSeq = placeSeqOf(m)
-                  return [placeSeq === undefined ? m : ({ ...rest, placeSeq } as PlacedMessage)]
-                }
+                // The relay gave up on it: the only copy of the owner's text.
+                if (m.receipt === 'not_delivered') return [placeOnly(m)]
                 if (placeSeqOf(m) !== undefined) return []
                 // Taken by the relay but never numbered here: it comes back with its page. One still to be sent stays.
                 return m.author === 'owner' && m.receipt !== undefined && !waiting.has(m.id) ? [] : [m]
@@ -86,7 +81,7 @@ export function onCatchupSnapshot(ctx: FrameContext, frame: FrameOf<'catchup.sna
     for (const card of frame.cards) upsertCard(withKnownReason(card, held.get(card.id)))
     for (const r of frame.receipts) {
       if (r.state === 'not_delivered') lostIds.add(r.message_id)
-      patchMessage(r.message_id, (m) => ({ ...m, receipt: r.state, ...(r.undo ? { undo: r.undo } : {}) }))
+      patchMessage(r.message_id, (m) => ({ ...m, receipt: r.state }))
     }
   })
   // Inbox items are not in the snapshot: both lists are asked for again.

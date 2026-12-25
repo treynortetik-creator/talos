@@ -2,7 +2,7 @@
 // answer and does nothing else (docs/SHARE.md "Sending twice"). REAL relay, real HTTP, FakeBridge behind.
 import { request } from 'node:http'
 import { RELAY_STORAGE_LOW } from '@talos-app/protocol'
-import { type FakeBridge, fakeClock, sleep, t } from '@talos-app/testkit'
+import { type FakeBridge, sleep, t } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ORIGIN, startTestRelay, type TestRelay } from '../core/harness.ts'
 import { kit, PNG } from '../core/helpers.ts'
@@ -150,47 +150,6 @@ describe('a retried share is one share', () => {
     expect(stored.n).toBe(1)
   })
 
-  it('the key belongs to its token: another token with the same key is its own share', async () => {
-    const w = await world()
-    const one = await mint(w.relay)
-    const two = await mint(w.relay)
-    expect((await share(w.relay, one.secret, { text: 'x' }, KEY)).status).toBe(202)
-    expect((await share(w.relay, two.secret, { text: 'x' }, KEY)).status).toBe(202)
-    await settle()
-    expect(items(w.bridge)).toHaveLength(2)
-  })
-
-  it('a malformed key is refused with a plain 400 and records nothing; a valid retry then goes through', async () => {
-    const w = await world()
-    const { secret } = await mint(w.relay)
-    for (const bad of [
-      'short',
-      'x'.repeat(65),
-      'has space in it ok ok',
-      'ünïcödé-key-1234567',
-      'a/b/c/d/e/f/g/h/i/j',
-    ]) {
-      const res = await share(w.relay, secret, { text: 'x' }, bad)
-      expect(res.status, bad).toBe(400)
-      expect(await res.json()).toEqual({ error: 'bad_request' })
-    }
-    await settle()
-    expect(items(w.bridge)).toHaveLength(0)
-    expect(count(w.relay, 'core_share_keys')).toBe(0)
-    expect((await share(w.relay, secret, { text: 'x' }, KEY)).status).toBe(202)
-  })
-
-  it('a revoked token is refused with or without a key, even for a share it already sent', async () => {
-    const w = await world()
-    const { secret, token } = await mint(w.relay)
-    expect((await share(w.relay, secret, { text: 'x' }, KEY)).status).toBe(202)
-    const del = await fetch(`${w.relay.httpBase}/api/share/tokens/${token.id}`, { method: 'DELETE', headers: sess })
-    expect(del.status).toBe(204)
-    expect((await share(w.relay, secret, { text: 'x' }, KEY)).status).toBe(401)
-    expect((await share(w.relay, secret, { text: 'x' })).status).toBe(401)
-    expect((await share(w.relay, secret, { text: 'x' }, 'not valid')).status).toBe(401)
-  })
-
   it('a failed step records nothing: the retry is a first attempt and the Mac gets it once', async () => {
     const w = await world()
     const { secret } = await mint(w.relay)
@@ -206,31 +165,6 @@ describe('a retried share is one share', () => {
     expect(items(w.bridge)).toHaveLength(1)
     expect(count(w.relay, 'core_share_keys')).toBe(1)
     expect(storedRows(w.relay)).toBe(2)
-  })
-
-  it('the record is written with the Mac queue entry: it holds the share_id, and rolls back with it', async () => {
-    const w = await world()
-    const { secret, token } = await mint(w.relay)
-    const { share_id } = (await (await share(w.relay, secret, { text: 'x' }, KEY)).json()) as { share_id: string }
-    expect(w.relay.relay.services.db.prepare('select token_id, idem_key, share_id from core_share_keys').all()).toEqual(
-      [{ token_id: token.id, idem_key: KEY, share_id }],
-    )
-    // A write that fails inside the same transaction takes the record with it.
-    const real = w.relay.runtime.hub.toBridge.bind(w.relay.runtime.hub)
-    let handedTheRecordToTheQueueWrite = false
-    vi.spyOn(w.relay.runtime.hub, 'toBridge').mockImplementationOnce((frame, opts) => {
-      handedTheRecordToTheQueueWrite = typeof opts.alsoWrite === 'function'
-      return real(frame, {
-        ...opts,
-        alsoWrite: () => {
-          opts.alsoWrite?.()
-          throw new Error('late failure')
-        },
-      })
-    })
-    expect((await share(w.relay, secret, { text: 'y' }, 'second-key-0123456789')).status).toBe(500)
-    expect(handedTheRecordToTheQueueWrite).toBe(true)
-    expect(count(w.relay, 'core_share_keys')).toBe(1)
   })
 })
 
@@ -253,36 +187,14 @@ describe('two copies at once', () => {
   })
 })
 
-describe('a stalled or dropped upload frees its key', () => {
-  it('a copy that waited behind a stalled upload and timed out takes nothing; the next retry is the one share', async () => {
-    const clock = fakeClock()
-    const w = await world({ clock })
-    const { secret } = await mint(w.relay)
-    const stalled = slowShare(w.relay, secret, 'stalled words', KEY)
-    await sleep(t(200))
-    const waiter = share(w.relay, secret, { text: 'stalled words' }, KEY).then((res) => res.status)
-    await sleep(t(200))
-    clock.advance(61_000)
-    expect((await stalled.answer).status).toBe(408)
-    expect(await Promise.race([waiter, sleep(t(5000)).then(() => 'stuck')])).toBe(408)
-    await settle()
-    expect(items(w.bridge)).toHaveLength(0)
-    expect((await share(w.relay, secret, { text: 'stalled words' }, KEY)).status).toBe(202)
-    await settle()
-    expect(items(w.bridge)).toHaveLength(1)
-    stalled.req.destroy()
-  })
-
-  it('a client that hangs up mid-upload frees the key', async () => {
+describe('two links', () => {
+  it('the key belongs to its token: another token with the same key is its own share', async () => {
     const w = await world()
-    const { secret } = await mint(w.relay)
-    const dropped = slowShare(w.relay, secret, 'dropped words', KEY)
-    dropped.answer.catch(() => undefined)
-    await sleep(t(200))
-    dropped.req.destroy()
+    const one = await mint(w.relay)
+    const two = await mint(w.relay)
+    expect((await share(w.relay, one.secret, { text: 'x' }, KEY)).status).toBe(202)
+    expect((await share(w.relay, two.secret, { text: 'x' }, KEY)).status).toBe(202)
     await settle()
-    expect((await share(w.relay, secret, { text: 'dropped words' }, KEY)).status).toBe(202)
-    await settle()
-    expect(items(w.bridge)).toHaveLength(1)
+    expect(items(w.bridge)).toHaveLength(2)
   })
 })

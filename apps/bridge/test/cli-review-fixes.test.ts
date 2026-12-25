@@ -25,7 +25,10 @@ const SRC = resolve(import.meta.dir, '..', 'src')
 describe('uqr is optional at runtime', () => {
   test('a copy of the bridge whose node_modules has no uqr still runs help and status', () => {
     // what an install looks like after pulling this PR and restarting, but before `pnpm install`
-    const root = tempHome('talos-nouqr-')
+    const apps = join(tempHome('talos-nouqr-'), 'apps')
+    const root = join(apps, 'bridge')
+    mkdirSync(root, { recursive: true })
+    symlinkSync(join(SRC, '..', '..', 'web'), join(apps, 'web')) // the Help words are read from the web app's folder
     cpSync(SRC, join(root, 'src'), { recursive: true })
     cpSync(join(SRC, '..', 'package.json'), join(root, 'package.json'))
     const nm = join(SRC, '..', 'node_modules')

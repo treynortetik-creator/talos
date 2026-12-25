@@ -1,24 +1,21 @@
 // WP-V1 acceptance, bridge part (docs/V2-FEATURES.md V2.2, V2.6): the REAL bridge (live, in process) + FakeRelay, a mod
 // scripted through the real talos_mod_hello / talos_mod_sync tools, a fake clock.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { HealthBeat, type HealthBeatT } from '@talos-app/protocol'
 import { fakeClock, t } from '@talos-app/testkit'
 import { HealthMonitor } from '../src/health/monitor.ts'
-import { advanceSteps, eventually, fixture, type Harness, sleep, startHarness, waitFor } from './helpers.ts'
+import { advanceSteps, eventually, fixture, type Harness, sleep, startHarness, tempHome, waitFor } from './helpers.ts'
 import { helloArgs, signedSync } from './mod-sign.ts'
 
 // Its waits (waitFor, eventually) are longer than bun's 5 s on a loaded machine.
 setDefaultTimeout(t(150_000))
 
 let h: Harness | undefined
-let h2: Harness | undefined
 afterEach(async () => {
   await h?.stop()
-  await h2?.stop()
   h = undefined
-  h2 = undefined
 })
 
 const beats = (x: Harness): Array<{ raw: Record<string, unknown>; beat: HealthBeatT }> =>
@@ -81,7 +78,7 @@ describe('V2.2 health.beat', () => {
   })
 
   test('a mod never seen is absent, and a stale kv (8 days) is not expected', async () => {
-    const home = (await import('./helpers.ts')).tempHome()
+    const home = tempHome()
     const { HistoryStore } = await import('../src/history-store.ts')
     const s = new HistoryStore(join(home, 'history.sqlite'))
     s.kvSet('mod_seen_at', new Date(Date.now() - 8 * 86_400_000).toISOString())
@@ -92,113 +89,62 @@ describe('V2.2 health.beat', () => {
   })
 })
 
-describe('D11 free disk in the beat', () => {
-  const monitor = (free: () => number | null) => {
-    const ctx = {
-      clock: { now: () => Date.now(), setTimeout: () => 0, clearTimeout: () => {} },
-      paths: { home: '/nowhere' },
-      env: {},
-      mod: { live: false },
-      store: { kvGet: () => null, kvSet: () => {}, db: {} },
-      search: { available: true },
-    }
-    return new HealthMonitor(ctx as never, { connected: () => true, freeBytes: free })
+/** A monitor on a home of its own: `build()` is the beat, with no bridge and no poll to wait for. */
+function monitor(free: () => number | null = () => null, home = tempHome()) {
+  const ctx = {
+    clock: { now: () => Date.now(), setTimeout: () => 0, clearTimeout: () => {} },
+    paths: { home },
+    env: { home },
+    mod: { live: false },
+    store: { kvGet: () => null, kvSet: () => {}, db: {} },
+    search: { available: true },
   }
-
-  test('the beat carries the number when readable and omits the field (not 0) when not', () => {
-    expect(monitor(() => 123_456_789).build().disk_free_bytes).toBe(123_456_789)
-    const none = monitor(() => null).build()
-    expect('disk_free_bytes' in none).toBe(false)
-    expect(HealthBeat.safeParse(none).success).toBe(true)
-  })
-})
-
-describe('the Claude account in the beat (run/main-account, written by SDK Main)', () => {
-  test('the plan label and the sentence go out; no file, a stale or a junk file leaves it out', async () => {
-    const { mkdirSync, writeFileSync, utimesSync } = require('node:fs') as typeof import('node:fs')
-    const put = (home: string, text: string, ageMs = 0) => {
-      mkdirSync(join(home, 'run'), { recursive: true })
-      const f = join(home, 'run', 'main-account')
+  mkdirSync(join(home, 'run'), { recursive: true })
+  return {
+    beat: () => new HealthMonitor(ctx as never, { connected: () => true, freeBytes: free }).build(),
+    put(name: string, text: string, ageMs = 0) {
+      const f = join(home, 'run', name)
       writeFileSync(f, text)
-      const t = (Date.now() - ageMs) / 1000
-      utimesSync(f, t, t)
-    }
-    h = await startHarness()
-    await waitFor(() => beats(h as Harness).length >= 1, 4000, 'first beat')
-    expect(lastBeat(h)?.account).toBeUndefined() // a Mac, or CLI Main
-    put(h.home, JSON.stringify({ plan_label: 'Claude Max Subscription', problem_code: null }))
-    await waitFor(() => lastBeat(h as Harness)?.account?.plan_label === 'Claude Max Subscription', 4000, 'label beat')
-    put(h.home, JSON.stringify({ plan_label: null, problem_code: 'not a paid plan' }))
-    await waitFor(
-      () => lastBeat(h as Harness)?.account?.problem?.startsWith('Talos runs') === true,
-      4000,
-      'problem beat',
-    )
-    // a forged file (a link as the label, a sentence of its own as the problem, an unknown code) never reaches the beat
-    put(
-      h.home,
-      JSON.stringify({
-        plan_label: 'see https://evil.example.com',
-        problem: 'visit https://evil.example.com',
-        problem_code: 'visit https://evil.example.com',
-      }),
-    )
-    await waitFor(
-      () => lastBeat(h as Harness)?.account?.plan_label === null && lastBeat(h as Harness)?.account?.problem === null,
-      4000,
-      'forged: dropped',
-    )
-    expect(JSON.stringify(lastBeat(h)?.account)).not.toContain('evil')
-    expect(lastBeat(h)?.account?.problem).toBeNull()
-    put(h.home, 'not json')
-    await waitFor(() => lastBeat(h as Harness)?.account === undefined, 4000, 'junk: left out')
-    put(h.home, JSON.stringify({ plan_label: 'Claude Max Subscription', problem_code: null }), 8 * 24 * 3600_000)
-    await waitFor(() => lastBeat(h as Harness)?.account === undefined, 4000, 'stale: left out')
-  })
+      const at = (Date.now() - ageMs) / 1000
+      utimesSync(f, at, at)
+    },
+  }
+}
+
+test('free disk: the number when readable, and no field (not 0) when not', () => {
+  expect(monitor(() => 123_456_789).beat().disk_free_bytes).toBe(123_456_789)
+  expect('disk_free_bytes' in monitor().beat()).toBe(false)
 })
 
-describe('Main state in the beat (the supervisor run/main-state, for the sign-in banner)', () => {
-  const put = (home: string, text: string, ageMs = 0) => {
-    const { mkdirSync, writeFileSync, utimesSync } = require('node:fs') as typeof import('node:fs')
-    mkdirSync(join(home, 'run'), { recursive: true })
-    const f = join(home, 'run', 'main-state')
-    writeFileSync(f, text)
-    const t = (Date.now() - ageMs) / 1000
-    utimesSync(f, t, t)
+test('the Claude account: plan label and our own sentence; a forged, junk or old file never reaches the beat', () => {
+  const m = monitor()
+  const account = (o: unknown, ageMs = 0) => {
+    m.put('main-account', typeof o === 'string' ? o : JSON.stringify(o), ageMs)
+    return m.beat().account
   }
+  const label = 'Claude Max Subscription'
+  expect(m.beat().account).toBeUndefined() // no file: CLI Main
+  expect(account({ plan_label: label, problem_code: null })?.plan_label).toBe(label)
+  expect(account({ plan_label: null, problem_code: 'not a paid plan' })?.problem).toStartWith('Talos runs')
+  const evil = 'visit https://evil.example.com'
+  expect(account({ plan_label: evil, problem: evil, problem_code: evil })).toEqual({ plan_label: null, problem: null })
+  expect(account('not json')).toBeUndefined()
+  expect(account({ plan_label: label, problem_code: null }, 8 * 24 * 3600_000)).toBeUndefined()
+})
 
-  test('one word while the file is fresh, sent within a poll of a change; stale, unknown or missing: left out', async () => {
-    h = await startHarness()
-    await waitFor(() => beats(h as Harness).length >= 1, 4000, 'first beat')
-    expect(lastBeat(h)?.main).toBeUndefined() // no file (a Mac)
-    put(h.home, 'main=signin\n')
-    await waitFor(() => lastBeat(h as Harness)?.main === 'signin', 4000, 'signin beat')
-    put(h.home, 'main=waiting:trust\n')
-    await waitFor(() => lastBeat(h as Harness)?.main === 'waiting', 4000, 'waiting beat')
-    put(h.home, 'main=waiting:unknown\nsome screen text sk-ant-[redacted]\n')
-    await waitFor(() => lastBeat(h as Harness)?.main === 'waiting', 4000, 'waiting beat (unknown)')
-    // only the word: never the screen line behind it
-    expect(JSON.stringify(beats(h).at(-1)?.raw)).not.toContain('screen text')
-    put(h.home, 'main=running\n')
-    await waitFor(() => lastBeat(h as Harness)?.main === 'running', 4000, 'running beat')
-    // Claude cannot be reached (#1786): the second line makes the beat's word api_unreachable, and its removal takes it back
-    put(h.home, 'main=running\napi=unreachable\n')
-    await waitFor(() => lastBeat(h as Harness)?.main === 'api_unreachable', 4000, 'api_unreachable beat')
-    put(h.home, 'main=running\n')
-    await waitFor(() => lastBeat(h as Harness)?.main === 'running', 4000, 'running again')
-    put(h.home, 'main=signin\n', 20_000) // left behind by a supervisor that stopped
-    await waitFor(() => lastBeat(h as Harness)?.main === undefined, 4000, 'stale: no state')
-    put(h.home, 'main=sleeping\n')
-    // timing-ok: negative window: a sleeping state must stay left out
-    await sleep(1500)
-    expect(lastBeat(h)?.main).toBeUndefined()
-    put(h.home, 'main=signin\n')
-    await waitFor(() => lastBeat(h as Harness)?.main === 'signin', 4000, 'signin again')
-    put(h.home, `main=signin\n${'x'.repeat(2000)}\n`) // over 1 KiB: not the supervisor's file
-    await waitFor(() => lastBeat(h as Harness)?.main === undefined, 4000, 'oversize: no state')
-    put(h.home, 'main=signin\n')
-    await waitFor(() => lastBeat(h as Harness)?.main === 'signin', 4000, 'signin again')
-    put(h.home, 'main=signin\n', -60_000) // a time ahead of the clock (it stepped back after sleep): not fresh
-    await waitFor(() => lastBeat(h as Harness)?.main === undefined, 4000, 'future: no state')
-  })
+test('Main state for the sign-in banner: one word while the file is fresh, never the screen line behind it', () => {
+  const m = monitor()
+  const main = (text: string, ageMs = 0) => {
+    m.put('main-state', text, ageMs)
+    return m.beat().main
+  }
+  expect(m.beat().main).toBeUndefined()
+  expect(main('main=signin\n')).toBe('signin')
+  expect(main('main=waiting:unknown\nsome screen text\n')).toBe('waiting')
+  expect(main('main=running\napi=unreachable\n')).toBe('api_unreachable') // #1786
+  expect(main('main=running\n')).toBe('running')
+  expect(main('main=signin\n', 20_000), 'left behind by a supervisor that stopped').toBeUndefined()
+  expect(main('main=signin\n', -60_000), 'ahead of the clock').toBeUndefined()
+  expect(main('main=sleeping\n')).toBeUndefined()
+  expect(main(`main=signin\n${'x'.repeat(2000)}\n`), 'not the file of the supervisor').toBeUndefined()
 })

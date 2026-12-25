@@ -134,14 +134,6 @@
         "hooks": [
           {
             "type": "command",
-            "command": "f=\"$CLAUDE_PROJECT_DIR/hooks/claim-gate.py\"; [ -f \"$f\" ] || exit 0; py=\"${TALOS_PYTHON:-}\"; [ -f \"$py\" ] && [ -x \"$py\" ] || py=\"$(command -v python3)\"; if [ -n \"$py\" ] && [ \"$py\" -ef \"${TALOS_TEST_SHIM_PYTHON:-/usr/bin/python3}\" ]; then { [ \"$(uname)\" != Darwin ] || { command -v xcode-select >/dev/null 2>&1 && xcode-select -p >/dev/null 2>&1; }; } || py=; fi; [ -n \"$py\" ] || exit 0; \"$py\" \"$f\" inject"
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
             "command": "f=\"$CLAUDE_PROJECT_DIR/hooks/channel-debt.py\"; [ -f \"$f\" ] || exit 0; py=\"${TALOS_PYTHON:-}\"; [ -f \"$py\" ] && [ -x \"$py\" ] || py=\"$(command -v python3)\"; if [ -n \"$py\" ] && [ \"$py\" -ef \"${TALOS_TEST_SHIM_PYTHON:-/usr/bin/python3}\" ]; then { [ \"$(uname)\" != Darwin ] || { command -v xcode-select >/dev/null 2>&1 && xcode-select -p >/dev/null 2>&1; }; } || py=; fi; [ -n \"$py\" ] || exit 0; \"$py\" \"$f\" arm"
           }
         ]
@@ -176,14 +168,6 @@
       }
     ],
     "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "f=\"$CLAUDE_PROJECT_DIR/hooks/claim-gate.py\"; [ -f \"$f\" ] || exit 0; py=\"${TALOS_PYTHON:-}\"; [ -f \"$py\" ] && [ -x \"$py\" ] || py=\"$(command -v python3)\"; if [ -n \"$py\" ] && [ \"$py\" -ef \"${TALOS_TEST_SHIM_PYTHON:-/usr/bin/python3}\" ]; then { [ \"$(uname)\" != Darwin ] || { command -v xcode-select >/dev/null 2>&1 && xcode-select -p >/dev/null 2>&1; }; } || py=; fi; [ -n \"$py\" ] || exit 0; \"$py\" \"$f\""
-          }
-        ]
-      },
       {
         "hooks": [
           {

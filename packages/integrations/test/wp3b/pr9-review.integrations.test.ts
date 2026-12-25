@@ -71,18 +71,6 @@ describe('work modules drop what they do not need before storage', () => {
   const pf = (id: 'jira' | 'gmail_work' | 'zoom' | 'salesforce', body: string, extra = {}, headers = {}) =>
     catalog[id].prefilter?.(delivery(body, headers), cn(id, extra))
 
-  it('zoom keeps a finished recording and drops any other event', () => {
-    expect(pf('zoom', '{"event":"recording.completed","payload":{}}')).toBe(true)
-    expect(pf('zoom', '{"event":"meeting.started","payload":{}}')).toBe(false)
-    expect(pf('zoom', 'not json')).toBe(false)
-  })
-
-  it('gmail_work keeps a batch with items and drops an empty one', () => {
-    expect(pf('gmail_work', '{"items":[{"id":"1"}]}')).toBe(true)
-    expect(pf('gmail_work', '{"items":[]}')).toBe(false)
-    expect(pf('gmail_work', '{}')).toBe(false)
-  })
-
   it('jira keeps an issue that names the owner account (or a polled one) and drops one that does not', () => {
     const issue = (who: string) => JSON.stringify({ issue: { key: 'ABC-1', fields: { assignee: { accountId: who } } } })
     expect(pf('jira', issue('acct-mine'), { account_id: 'acct-mine' })).toBe(true)

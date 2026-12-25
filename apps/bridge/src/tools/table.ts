@@ -11,6 +11,7 @@ import { configPropose, settingsRead } from './config.ts'
 import { type AgentToolGroup, READ_THREAD_TOOLS, type ToolRecord } from './define.ts'
 import { fleetSendTool, fleetStatusTool } from './fleet.ts'
 import { handoffTool } from './handoff.ts'
+import { talosHelp } from './help.ts'
 import { jobSteps } from './job-steps.ts'
 import { libraryPinned } from './library-pinned.ts'
 import { memoryNoteReadTool } from './memory-note-read.ts'
@@ -23,8 +24,16 @@ import { permissionMode } from './permission-mode.ts'
 import { readInboundTool } from './read-inbound.ts'
 import { requestSecret } from './request-secret.ts'
 import { restartMain } from './restart-main.ts'
-import { schedulePropose, scheduleRerun, scheduleRunDone, scheduleRunStart, schedulesList } from './schedules.ts'
+import {
+  schedulePropose,
+  scheduleRerun,
+  scheduleRunDone,
+  scheduleRunNow,
+  scheduleRunStart,
+  schedulesList,
+} from './schedules.ts'
 import { SCREEN_TOOL_RECORDS } from './screen.ts'
+import { searchMessages } from './search-messages.ts'
 import { attach, reply } from './send.ts'
 import { threadSession } from './sessions.ts'
 import { slackReplyTool, slackWhoamiTool } from './slack.ts'
@@ -44,6 +53,7 @@ export const TOOL_RECORDS: readonly ToolRecord[] = [
   createThread,
   archiveThread,
   readThread,
+  searchMessages,
   inboxTriage,
   inboxRaw,
   talosModHello,
@@ -53,6 +63,7 @@ export const TOOL_RECORDS: readonly ToolRecord[] = [
   scheduleRunStart,
   scheduleRunDone,
   scheduleRerun,
+  scheduleRunNow,
   wakeMe,
   jobSteps,
   configPropose,
@@ -61,6 +72,7 @@ export const TOOL_RECORDS: readonly ToolRecord[] = [
   retryAttachmentTool,
   publishPage,
   libraryPinned,
+  talosHelp,
   ...APP_TOOL_RECORDS,
   readInboundTool,
   memoryNoteReadTool,

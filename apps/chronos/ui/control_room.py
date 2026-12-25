@@ -139,7 +139,7 @@ def honored_kill_switches(paths):
     found = []
     for p in cands:
         for line in read_text(p, 300_000).split("\n"):
-            # a string literal like "claim-gate.off" in CODE (comment lines and trailing comments are skipped)
+            # a string literal like "channel-debt.off" in CODE (comment lines and trailing comments are skipped)
             code = "" if line.lstrip().startswith("#") else line.split("  #", 1)[0]
             for m in OFF_RE.finditer(code):
                 if m.group(1) not in found:

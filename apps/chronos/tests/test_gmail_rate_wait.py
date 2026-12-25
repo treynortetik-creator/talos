@@ -2,57 +2,12 @@
 """Gmail events that wait for the rate budget are not lost once newer mail pushes them out of the newest-10 window (#1847). Runs the real `chronos triggers`."""
 import json
 import os
-import shutil
-import subprocess
 import sys
-import tempfile
 import time
 import unittest
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-CLI = os.path.join(os.path.dirname(HERE), "bin", "chronos")
-
-
-class Home:
-    def __init__(self, jobs, **extra):
-        self.root = tempfile.mkdtemp(prefix="chronos-hunt-")
-        r = self.root
-        self.cfg = dict(workspace=r + "/ws", state_dir=r + "/state", logs_dir=r + "/logs", home_dir=r + "/home",
-                        jobs_file=r + "/jobs.json", jobs_dir=r + "/jobs", **extra)
-        os.makedirs(self.cfg["workspace"])
-        self.write_cfg()
-        json.dump(jobs, open(self.cfg["jobs_file"], "w"))
-        for j in jobs:
-            os.makedirs(os.path.join(self.cfg["jobs_dir"], j["id"]))
-            open(os.path.join(self.cfg["jobs_dir"], j["id"], "prompt.md"), "w").write("do it\n")
-        self.env = dict(os.environ, CHRONOS_CONFIG=r + "/config.json")
-        self.env.pop("CHRONOS_GMAIL_COMMAND", None)       # the owner's real command must never run from a test
-
-    def write_cfg(self):
-        json.dump(self.cfg, open(self.root + "/config.json", "w"))
-
-    def run(self, *args):
-        return subprocess.run([sys.executable, CLI] + list(args), env=self.env, capture_output=True, text=True, timeout=60)
-
-    def passes(self):
-        out = self.run("triggers").stdout
-        return [ln for ln in out.splitlines() if ln and not ln.startswith("NOTICE|")]
-
-    def age(self, jid, s):
-        p = os.path.join(self.cfg["home_dir"], "trigger-state", jid + ".json")
-        if not os.path.exists(p):
-            return
-        st = json.load(open(p))
-        st["fires"] = [x - s for x in st.get("fires", [])]
-        for k in st.get("emitted", {}):
-            st["emitted"][k] -= s
-        for t in st["triggers"].values():
-            if t.get("last_poll"):
-                t["last_poll"] -= s
-        json.dump(st, open(p, "w"))
-
-    def cleanup(self):
-        shutil.rmtree(self.root, ignore_errors=True)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_file_empty_listing import Home  # noqa: E402
 
 
 class GmailEventsWaitForBudget(unittest.TestCase):

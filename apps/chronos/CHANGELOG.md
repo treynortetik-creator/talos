@@ -2,8 +2,14 @@
 
 ## Next release
 
+- **A repeating job made after its time of day first runs the next time.** A daily 09:00 job made at 10:00 started at once, inside its catch-up
+  window, while the preview said tomorrow. A time that came before the job was made now reads `not_due`. A one-shot still starts late.
 - **A slow event check no longer holds back a job whose time comes meanwhile.** The tick looks for due jobs once more when its event pass took
   long. launchd may also start the tick again after 1 second instead of 10 (`ThrottleInterval`), so a look that Talos asks for isn't put off.
+- **`orphans` says which bridge holds each run.** It left the name out, so Talos could not close its own run when it stopped before noting it,
+  and the job read `running` for up to a day.
+- **A scheduled job no longer deletes old conversations.** Claude Code removes conversations older than 30 days whenever a session starts, and a job
+  is one. Every run and the test run now pass `cleanupPeriodDays` 36500.
 - **More than 10 emails between two checks no longer vanish.** A Gmail trigger now reads up to 100 when the newest 10 are all new, and runs
   the oldest first. If it still has to skip some, it tells you up to how many, through `notify` (#2142).
 - **A job made after its time of day did not miss it.** A daily 09:00 job made at 15:00 read `missed` at once, and `health` listed it. A time

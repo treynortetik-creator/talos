@@ -80,7 +80,7 @@ if [ "$*" = "-s typecheck" ] && [ -n "$LEASE_PROBE" ]; then git ls-remote origin
 case "$*" in
   "exec vitest related"*) [ -n "$VITEST_OUT" ] && { printf '%s\\n' "$VITEST_OUT"; exit 1; } ;;
   "exec vitest run") [ -n "$VALL_OUT" ] && { printf '%s\\n' "$VALL_OUT"; exit 1; } ;;
-  "exec vitest run --project web"*) [ -n "$VPROJ_OUT" ] && { printf '%s\\n' "$VPROJ_OUT"; exit 1; } ;;
+  "exec vitest run "*"--project web"*) [ -n "$VPROJ_OUT" ] && { printf '%s\\n' "$VPROJ_OUT"; exit 1; } ;;
   "exec vitest run "[!-]*) [ -n "$READERS_FAIL" ] && case "$*" in *"$READERS_FAIL"*) printf 'FAIL %s\\n' "$READERS_FAIL"; exit 1 ;; esac ;;
 esac
 exit 0`,

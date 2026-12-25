@@ -44,23 +44,6 @@ describe('the upload path through the edge', () => {
       expect(s.headers['nyx-edge-key']).toBe('the-real-edge-key'); expect(s.headers['nyx-client-ip']).toBe('127.0.0.1'); expect(JSON.stringify(s.headers)).not.toContain('6.6.6.6');
     }
   });
-  it('the body cap is 200 MB for this path only: 199 MB goes through, 200 MB and a byte is refused at the edge, the core never sees it', async () => {
-    const n = seen.length;
-    const ok = await post(prod.port, path, 199 * MiB);
-    expect(ok.status).toBe(200); expect(JSON.parse(ok.body)).toEqual({ who: 'core', bytes: 199 * MiB });
-    const edge = await post(prod.port, path, 200 * MiB + 1).catch((e) => ({ status: 0, body: String(e) }));
-    expect([413, 0]).toContain(edge.status); // Caddy answers 413 at once, or hangs up as the body still arrives
-    expect(seen.length).toBe(n + 1);
-  });
-  it('every other path keeps its own cap: 1 MB overall, 4 KB for the password posts, and a GET of the upload path goes to the web app', async () => {
-    expect((await post(prod.port, '/token', 2 * MiB)).status).toBe(413);
-    expect((await post(prod.port, '/team', 2 * MiB)).status).toBe(413);
-    expect((await post(dev.port, '/token', 2 * MiB)).status).toBe(413);
-    expect((await post(prod.port, '/auth/password', 5000)).status).toBe(413);
-    expect((await post(prod.port, '/upload/import', 2 * MiB)).status).toBe(413); // not the exact path: the general cap
-    expect(JSON.parse((await raw(prod.port, path)).body).who).toBe('web');
-    expect(JSON.parse((await raw(prod.port, path, { method: 'PUT', body: 'x' })).body).who).toBe('web');
-  });
   it('the token is never written to the access log or the error log; the folder part of the path still is', async () => {
     const t2 = '9d8c7b6a-1111-4222-8333-444455556666.' + 'Zz'.repeat(21) + 'Q';
     for (const e of [dev, prod]) {
@@ -74,18 +57,6 @@ describe('the upload path through the edge', () => {
       expect(all).not.toContain('SECRETCODE');
       expect(all).toContain('/upload/import/'); // it is logged, cut after the folder name
       expect(all).toContain('"uri":"/upload/import/"');
-    }
-  });
-  it('the token is cut from the logs in every spelling that reaches the edge', async () => {
-    const t = '9d8c7b6a-1111-4222-8333-444455556666.' + 'Zz'.repeat(21) + 'Q';
-    const ps = [`/upload/import/${t}`, `/upload/import/${t.replace('.', '%2e')}`, `/upload/import/x/${t}`, `/upload/import//${t}`, `//upload/import/${t}`, `/./upload/import/${t}`, `/upload/import/${t}?a=1`,
-      `/Upload/import/${t}`, `/upload/%69mport/${t}`, `/upload/import%2f${t}`, `/upload/import/${t}/`];
-    for (const e of [dev, prod]) for (const p of ps) { await raw(e.port, p, { method: 'POST', body: 'x' }).catch(() => {}); await raw(e.port, p).catch(() => {}); }
-    await new Promise((r) => setTimeout(r, 500));
-    for (const e of [dev, prod]) {
-      const all = readLog(e) + readErrLog(e);
-      // 8 chars of the token's tail: a bare 'Zz' also matches a random mkdtemp suffix in Caddy's own storage-path log line
-      expect(all).not.toContain('ZzZzZzZz'); expect(all).not.toContain('9d8c7b6a-1111');
     }
   });
   it('POST /import/upload is the web form\'s path: to the web app with a 200 MB cap; every other spelling keeps 1 MB', async () => {

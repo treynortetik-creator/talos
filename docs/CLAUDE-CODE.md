@@ -567,7 +567,7 @@ again by the hook (one line, no control, bidi or zero-width characters), and it 
       are stripped from every session's environment, main's
       included, and `desktop.json` cannot set them (`ClaudeEnvScrub.shellStartup`): xtrace with a PS4 holding `$(...)` would run
       a program at every traced command. Whether `claude` loads a `.env` from its folder: checked against 2.1.322 without a
-      session (ClaudeDotEnvProbeTests: a sparse 320 MB `.env` makes Bun, the control, hold it in memory; `claude --help` does
+      session (by hand: a sparse 320 MB `.env` makes Bun, the control, hold it in memory; `claude --help` does
       not), so it does not at start; a session's later reads are not covered, and `.env*` is fenced from edits either way.
       The lists are one: the app's and the hook script's are held equal by swift-parity.test.ts.
       For an agent-folder session the hook runs the same checks again at every prompt (a hooked subagent added mid-session is

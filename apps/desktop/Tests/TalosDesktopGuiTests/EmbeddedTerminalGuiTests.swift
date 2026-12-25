@@ -58,7 +58,7 @@ struct EmbeddedTerminalGuiTests {
     t.source = facts.source
     let host = NSView(frame: CGRect(x: 0, y: 0, width: 1000, height: 700))
     open(t, in: host)
-    #expect(t.noteTextForTest == "No agent session yet. Menu → Start my agent.")
+    #expect(t.noteTextForTest == "No agent session yet. Menu → Start Talos.")
     #expect(!t.hasViewerForTest)
     facts.sessionExists = true
     t.tick()
@@ -79,7 +79,7 @@ struct EmbeddedTerminalGuiTests {
     facts.sessionExists = false
     t.tick()
     #expect(!t.hasViewerForTest, "a viewer that ended is not left as a frozen screen")
-    #expect(t.noteTextForTest == "No agent session yet. Menu → Start my agent.")
+    #expect(t.noteTextForTest == "No agent session yet. Menu → Start Talos.")
     t.close()
   }
 
@@ -144,22 +144,5 @@ struct EmbeddedTerminalGuiTests {
     t.close()
   }
 
-  /// Remembers the columns and rows a viewer reports when its frame changes.
-  final class SizeRecorder: NSObject, LocalProcessTerminalViewDelegate {
-    var cols = 0
-    var rows = 0
-    func sizeChanged(source: LocalProcessTerminalView, newCols: Int, newRows: Int) { cols = newCols; rows = newRows }
-    func setTerminalTitle(source: LocalProcessTerminalView, title: String) {}
-    func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
-    func processTerminated(source: TerminalView, exitCode: Int32?) {}
-  }
-
-  func cells(inFrameOf size: CGSize) -> (cols: Int, rows: Int) {
-    let big = SafeTerminalView(frame: CGRect(x: 0, y: 0, width: 1400, height: 900))
-    let rec = SizeRecorder()
-    big.processDelegate = rec
-    big.setFrameSize(size)
-    return (rec.cols, rec.rows)
-  }
 
 }

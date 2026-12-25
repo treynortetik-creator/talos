@@ -620,6 +620,19 @@ export function floorOf(found: readonly Floor[]): CallFloor | null {
   return best ? { ...best, ...(found.some((f) => f.opaque) ? { unreadable: true as const } : {}) } : null
 }
 
+/** The browser tools that do more than use a web page (@playwright/mcp's names, whatever the server is called). */
+function browserFinds(tool: string, input: unknown): Found {
+  const name = tool.slice(tool.lastIndexOf('__') + 2)
+  if (name === 'browser_run_code_unsafe') return [C('can run any program on this Mac')]
+  if (name === 'browser_evaluate') return [S('runs code on the web page')]
+  const paths = (input as { paths?: unknown } | null)?.paths
+  // a shortened preview is not JSON and stays text: whether it names files can't be told, so it is said
+  const files = typeof input === 'string' || (Array.isArray(paths) && paths.length > 0)
+  if ((name === 'browser_file_upload' || name === 'browser_drop') && files)
+    return [S('sends a file from this Mac to a web page')]
+  return []
+}
+
 /** Everything the floor sees in a call, each thing once, most severe first (of two alike, the one that could be read first). */
 export function permissionFindings(tool: string, input: string): Floor[] {
   let found: Found = []
@@ -642,7 +655,7 @@ export function permissionFindings(tool: string, input: string): Floor[] {
     } catch {
       // cut or not JSON: its text is looked at as it is
     }
-    found = deletesData(value) ? [D(DATA_FIND)] : []
+    found = [...(deletesData(value) ? [D(DATA_FIND)] : []), ...browserFinds(tool, value)]
   }
   const once = new Map<string, Floor>()
   for (const f of found) if (!once.has(f.why)) once.set(f.why, f)

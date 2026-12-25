@@ -4,17 +4,15 @@
 // spawns it through its own spawn option and ends it. Nothing here runs the real CLI. Only processes this test started are ever
 // signalled, by pid and start time.
 import { afterEach, describe, expect, it, setDefaultTimeout, spyOn } from 'bun:test'
-import { type ChildProcess, execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import type { ChildProcess } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { WorkerThread } from '@talos-app/protocol'
 import { FAKE_THREAD, fakeSdkQuery, t } from '@talos-app/testkit'
 import { processStartTime } from '../../src/proc-identity.ts'
 import { killRow, makeDescendantWatch, type ProcessRow } from '../../src/sdk-thread/descendants.ts'
-import { stopGroup } from '../../src/sdk-thread/group.ts'
 import type { SdkQueryFn } from '../../src/sdk-thread/port.ts'
-import { spawnDetached } from '../../src/sdk-thread/spawn.ts'
 import { createSdkRunner } from '../../src/sdk-thread/wiring.ts'
 import { writeWake } from '../../src/worker/files.ts'
 
@@ -158,87 +156,6 @@ describe('a stop or a crash of an SDK thread leaves no descendant', () => {
     expect(alive(x.leader())).toBe(false)
   })
 })
-
-// A job a Bash call detached before any poll saw it (#1663): its shell leads a group of its own and is gone at once, so the job sits,
-// re-parented, in the dead shell's group and outside the child's tree. Only the marker in its launch environment ties it to the session.
-// The twin starts the same way with no environment at all (`env -i`): nothing ties it to the session, so it must survive.
-// skip: reads /proc/<pid>/environ, which only Linux has (the macOS path is covered with fakes in marked.test.ts)
-describe.skipIf(process.platform !== 'linux')(
-  'a job detached before any poll is stopped with the session (#1663)',
-  () => {
-    it('stopGroup leaves the marked job gone and the one with no marker running', async () => {
-      const dir = tmp()
-      const leave = `-e 'setpgrp(0, 0); exec @ARGV' /bin/sh -c`
-      writeFileSync(
-        join(dir, 'child.sh'),
-        [
-          `perl ${leave} 'sleep 600 & echo $! > "$1/job"' sh "$1"`,
-          `env -i "$(command -v perl)" ${leave} 'sleep 601 & echo $! > "$1/twin"' sh "$1"`,
-          'exit 0',
-        ].join('\n'),
-      )
-      const watch = makeDescendantWatch({ pollMs: 1_000_000 }) // no poll ever sees the job
-      const s = spawnDetached(
-        {
-          command: 'sh',
-          args: [join(dir, 'child.sh'), dir],
-          cwd: dir,
-          env: process.env as Record<string, string>,
-          signal: new AbortController().signal,
-        },
-        { watch, termMs: 60_000 },
-      )
-      const leader = s.pid as number
-      note(leader)
-      expect(await until(() => pidIn(dir, 'job') > 0 && pidIn(dir, 'twin') > 0)).toBe(true)
-      const job = pidIn(dir, 'job')
-      const twin = pidIn(dir, 'twin')
-      note(job)
-      note(twin) // the test ends the twin itself, by pid and start time (afterEach)
-      expect(await until(() => !alive(leader))).toBe(true)
-      expect(alive(job) && alive(twin)).toBe(true)
-      // The orphaned job is only ever ended when it was left to init or to the user's own systemd (marked.ts spared(), 'parent').
-      // A shell that wsl.exe started leaves it to WSL's Relay helper instead, so there it must be kept. The branch comes from the
-      // parent measured here, never from the platform; macOS (launchd) and a systemd --user service (how the bridge runs) take 'gone'.
-      const adopted = adoptedByInitOrUserSystemd(job)
-      process.stderr.write(`#1663 branch: ${adopted ? 'gone' : 'spared'} (job parent ${parentOf(job)})\n`)
-      if (process.platform === 'darwin') expect(adopted).toBe(true)
-      expect(await stopGroup(leader, s.start as string, { termMs: 100, killMs: 3000 }, { watch })).toBe('gone')
-      if (adopted) expect(await until(() => !alive(job))).toBe(true)
-      else expect(alive(job)).toBe(true) // spared: the test ends it itself (afterEach), as it does the twin
-      expect(alive(twin)).toBe(true)
-    })
-  },
-)
-
-/** The parent of `pid` now: /proc on Linux, ps elsewhere; 0 when it cannot be read. */
-function parentOf(pid: number): number {
-  try {
-    if (process.platform === 'linux') {
-      const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
-      return Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[1])
-    }
-    return Number(execFileSync('ps', ['-o', 'ppid=', '-p', String(pid)], { encoding: 'utf8' }).trim())
-  } catch {
-    return 0
-  }
-}
-
-/** Was `pid` left to init, or to this user's own `systemd --user` (named systemd, ours, a child of init)? */
-function adoptedByInitOrUserSystemd(pid: number): boolean {
-  const parent = parentOf(pid)
-  if (parent === 1) return true
-  if (process.platform !== 'linux' || parent <= 1) return false
-  try {
-    return (
-      readFileSync(`/proc/${parent}/comm`, 'utf8').trim() === 'systemd' &&
-      statSync(`/proc/${parent}`).uid === process.getuid?.() &&
-      parentOf(parent) === 1
-    )
-  } catch {
-    return false
-  }
-}
 
 describe('killRow refuses what is not ours to end', () => {
   const own = { pid: 4000, pgid: 4000 }

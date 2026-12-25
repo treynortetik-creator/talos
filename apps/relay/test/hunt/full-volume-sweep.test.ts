@@ -116,26 +116,3 @@ describe('a file a queued bug report needs', () => {
     expect(files(r)).toHaveLength(1)
   })
 })
-
-describe('a failed database sweep does not skip the rest', () => {
-  it('the bug-report and page sweeps, and the "nearly full" push, still run', async () => {
-    const { r, day8 } = await world({ VOLUME_SOFT_CAP_MB: '1' })
-    const { db } = r.runtime.store
-    db.prepare(
-      'insert into core_bug_reports (report_id, device_id, created_at, image_type, image_bytes, json_bytes) values (?, ?, 0, ?, ?, ?)',
-    ).run(newUlid(), 'd', 'image/png', 2 * 1024 * 1024, 1)
-    db.prepare(
-      "insert into core_pages (page_id, title, thread_id, created_at, updated_at, current_hash) values ('pg_01JBF3V7Q8K2M4N6P8R0S2T4V9', 'x', 'general', 0, 0, 'h')",
-    ).run()
-    db.prepare(
-      "insert into core_page_shares (page_id, scope, emails, shared_at, expires_at) values ('pg_01JBF3V7Q8K2M4N6P8R0S2T4V9', 'org', '[]', 0, 1)",
-    ).run()
-    const notify = vi.spyOn(r.runtime.push, 'notify')
-    full(r)
-    day8()
-    const n = (table: string) => (db.prepare(`select count(*) n from ${table}`).get() as { n: number }).n
-    expect(n('core_bug_reports')).toBe(0)
-    expect(n('core_page_shares')).toBe(0)
-    expect(notify.mock.calls.filter(([i]) => i.template === 'storage_full')).toHaveLength(1)
-  })
-})

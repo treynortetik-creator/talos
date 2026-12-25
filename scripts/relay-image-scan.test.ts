@@ -59,32 +59,41 @@ describe('relay-image-scan.sh', () => {
     expect(r.stderr).toContain('app/awk')
     expect(scan(folder({ ...clean, 'app/doc/copyright': `Copyright ${MAIL}\n` })).status).toBe(1)
   })
-  it('a relative link inside /app is fine (pnpm node_modules are made of them)', () => {
-    const root = folder(clean)
+  it('a relative link inside /app (pnpm node_modules are made of them) and an .npmrc without a token are fine', () => {
+    const root = folder({ ...clean, 'app/.npmrc': 'registry=https://registry.example.org/\n' })
     symlinkSync('dist/index.js', join(root, 'app/main.js'))
     expect(scan(root).status).toBe(0)
   })
   it('an image with no /app is an error, never a pass', () => {
     expect(scan(folder({ 'usr/bin/x': 'x\n' })).status).toBe(2)
   })
-  it.each([
-    ['a private key block with a key body', `-----BEGIN ${'EC'} PRIVATE KEY-----\nMHcCAQEEIA${'a'.repeat(60)}\n`],
-    [
-      'a JSON-escaped private key',
-      `{"k": "-----BEGIN ${''}PRIVATE KEY-----\\nMIGHAgEAMBMGByqGSM49AgEG${'b'.repeat(40)}"}`,
-    ],
-    ['a GitHub token', `t = ghp_${'a'.repeat(36)}\n`],
-    ['a GitHub oauth token', `t = gho_${'A1'.repeat(15)}\n`],
-    ['a fine-grained GitHub token', `t = github_pat_${'a1_'.repeat(20)}\n`],
-    ['an Anthropic key', `k = sk-ant-${'api03-'}${'x'.repeat(30)}\n`],
-    ['an AWS access key id', `id = AKIA${'ABCDEFGH12345678'}\n`],
-    ['a Slack token', `t = xox${'b'}-${'1234567890'}-abcdef\n`],
-  ])('refuses %s anywhere in /app (node_modules too), naming the file, never the text', (_n, text) => {
-    const r = scan(folder({ ...clean, 'app/node_modules/dep/index.js': text }))
+  it('refuses a secret anywhere in /app (node_modules too), naming every file and never the text', () => {
+    const planted: Record<string, string> = {
+      'a private key block': `-----BEGIN ${'EC'} PRIVATE KEY-----\nMHcCAQEEIA${'a'.repeat(60)}\n`,
+      'a JSON-escaped private key': `{"k": "-----BEGIN ${''}PRIVATE KEY-----\\nMIGHAgEAMBMGByqGSM49AgEG${'b'.repeat(40)}"}`,
+      'a GitHub token': `t = ghp_${'a'.repeat(36)}\n`,
+      'a GitHub oauth token': `t = gho_${'A1'.repeat(15)}\n`,
+      'a fine-grained GitHub token': `t = github_pat_${'a1_'.repeat(20)}\n`,
+      'an Anthropic key': `k = sk-ant-${'api03-'}${'x'.repeat(30)}\n`,
+      'an AWS access key id': `id = AKIA${'ABCDEFGH12345678'}\n`,
+      'a Slack token': `t = xox${'b'}-${'1234567890'}-abcdef\n`,
+    }
+    const files = Object.entries(planted).map(([what, text]) => [`app/node_modules/dep/${what}.js`, text])
+    const secretFiles = [
+      '.env',
+      '.env.production',
+      'certs/server.pem',
+      'tls.key',
+      '.ssh/id_ed25519',
+      'cert.p12',
+      '.git/HEAD',
+    ]
+    for (const f of secretFiles) files.push([`app/${f}`, 'x\n'])
+    files.push(['app/.npmrc', '//registry.example.org/:_authToken=abc123\n'])
+    const r = scan(folder({ ...clean, ...Object.fromEntries(files) }))
     expect(r.status).toBe(1)
-    expect(r.stderr).toContain('app/node_modules/dep/index.js')
-    expect(r.stderr).not.toContain('xxxxxxxx')
-    expect(r.stderr).not.toContain('aaaaaaaa')
+    for (const [f] of files) expect(r.stderr).toContain((f as string).replace(/\/HEAD$/, ''))
+    expect(r.stderr).not.toMatch(/x{8}|a{8}|b{8}|abc123/)
   })
   it('passes a bundle that only holds redaction patterns, not values', () => {
     const redactor = [
@@ -94,23 +103,6 @@ describe('relay-image-scan.sh', () => {
       '',
     ].join('\n')
     expect(scan(folder({ ...clean, 'app/dist/index.js': redactor })).status).toBe(0)
-  })
-  it.each([
-    ['.env', 'app/.env'],
-    ['.env.production', 'app/.env.production'],
-    ['a .pem', 'app/certs/server.pem'],
-    ['a .key', 'app/tls.key'],
-    ['an id_ key', 'app/.ssh/id_ed25519'],
-    ['a .p12', 'app/cert.p12'],
-    ['a .git folder', 'app/.git/HEAD'],
-  ])('refuses %s', (_n, path) => {
-    const r = scan(folder({ ...clean, [path]: 'x\n' }))
-    expect(r.status).toBe(1)
-    expect(r.stderr).toContain(path.replace(/\/HEAD$/, ''))
-  })
-  it('refuses an .npmrc with a token, passes one without', () => {
-    expect(scan(folder({ ...clean, 'app/.npmrc': '//registry.example.org/:_authToken=abc123\n' })).status).toBe(1)
-    expect(scan(folder({ ...clean, 'app/.npmrc': 'registry=https://registry.example.org/\n' })).status).toBe(0)
   })
   it('refuses text the personal-data check refuses (a home path of a real-looking user)', () => {
     const r = scan(folder({ ...clean, 'app/dist/x.js': `const p = "${USERS}/jdoe/code"\n` }))

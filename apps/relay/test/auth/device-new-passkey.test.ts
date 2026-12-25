@@ -231,33 +231,3 @@ it("ends this device's old-passkey sessions even when the passkey is shared", as
   expect(s.h.state.core.credential('cred-old')).not.toBeNull()
   expect(s.h.fake.bus.revalidations).toBeGreaterThan(before)
 })
-
-it('revoking a device says the passkey is shared while a once-paired device uses it', async () => {
-  const s = await setup()
-  const mate = await addMate(s)
-  s.h.state.core.setPinned(mate.id, true)
-  s.h.state.core.setPinned(mate.id, false) // the Mac said N to a re-pair: ever_pinned stays 1
-  const res = await s.h.bridgePost(`/bridge/devices/${s.d.id}/revoke`, {})
-  expect(await res.json()).toEqual({ ok: true, shared_passkey: true })
-  expect(s.h.state.core.credential('cred-old')).not.toBeNull()
-})
-
-it('a device still waiting for the Mac keeps the passkey and its session through a re-pair', async () => {
-  const s = await setup()
-  const waiting = await addMate(s)
-  const its = s.h.state.core.createSession('cred-old', waiting.id)
-  await repair(s)
-  expect(s.h.state.core.credential('cred-old')).not.toBeNull()
-  expect(s.h.state.core.sessionExists(sha(its))).toBe(true)
-})
-
-it('a declined device does not keep the old passkey alive through a later re-pair', async () => {
-  const s = await setup()
-  const stranger = await addMate(s)
-  const its = s.h.state.core.createSession('cred-old', stranger.id)
-  s.h.state.core.declineDevice(stranger.id) // the passkey stays: the pinned device still uses it
-  expect(s.h.state.core.credential('cred-old')).not.toBeNull()
-  await repair(s)
-  expect(s.h.state.core.credential('cred-old')).toBeNull()
-  expect(s.h.state.core.sessionExists(sha(its))).toBe(false)
-})

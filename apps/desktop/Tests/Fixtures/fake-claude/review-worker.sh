@@ -8,8 +8,6 @@
 # FAKE_RV_PWD=<file>: log the folder the session really runs in. FAKE_RV_BOX_DELAY=<seconds>: draw the input box this long after ready.
 # FAKE_RV_DIALOG=<file>: once this file exists, draw a question with a cursor (a dialog that appears while live). With FAKE_RV_DIALOG_GONE=<file>
 # the dialog goes away when that file exists, and the input box is back.
-# FAKE_RV_SETSID_CHILD=<file>: leave a child in its own session, no tty (what Claude Code's Bash tool does: its shells are
-# their own group with no tty, OBSERVED 2026-10-30). Logs its pid.
 # FAKE_RV_READY_FILE=<file>: write `ready` only once this file exists (a start that is still "starting"). FAKE_RV_BOX_FILE=<file>: draw the
 # input box only once this file exists (the box is not on the pane yet). FAKE_RV_ECHO_BOX=1: the input box shows what is typed into it,
 # as Claude's does (raw tty, one key at a time, Backspace deletes); a line ends at Enter and only then goes to the typed log.
@@ -51,10 +49,6 @@ box_back() {  # the screen cleared, the box drawn again
 if [ -n "${FAKE_RV_CHILD:-}" ]; then
   ( trap '' TERM HUP; exec /bin/sleep 60 ) </dev/null >/dev/null 2>&1 &
   echo $! > "$FAKE_RV_CHILD.$T"
-fi
-if [ -n "${FAKE_RV_SETSID_CHILD:-}" ]; then
-  ( exec /usr/bin/perl -e 'use POSIX; POSIX::setsid(); exec "/bin/sleep", "60"' ) </dev/null >/dev/null 2>&1 &
-  echo $! > "$FAKE_RV_SETSID_CHILD.$T"
 fi
 if [ -n "${FAKE_RV_DIALOG:-}" ]; then
   # FAKE_RV_DIALOG_GONE=<file>: once this file exists the dialog is answered, the screen clears and the input box is drawn again

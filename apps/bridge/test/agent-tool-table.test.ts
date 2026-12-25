@@ -4,6 +4,7 @@ import { Database } from 'bun:sqlite'
 import { describe, expect, test } from 'bun:test'
 import type { BridgeContext } from '../src/context.ts'
 import { READ_THREAD_TOOLS, type ToolMembership } from '../src/tools/define.ts'
+import { helpParts, helpText } from '../src/tools/help.ts'
 import { callTool, toolsFor, WORKER_TOOLS } from '../src/tools/index.ts'
 import { workerStoreOf } from '../src/tools/read-inbound.ts'
 import { AGENT_TOOL_NAMES, AGENT_TOOLS, WORKER_THREAD_LOCKED_TOOLS } from '../src/tools/table.ts'
@@ -49,7 +50,7 @@ describe('AGENT_TOOLS', () => {
       const row = AGENT_TOOLS[n]
       if ('thread' in row && row.thread === 'read') expect(readers.has(n), n).toBe(true)
     }
-    expect([...READ_THREAD_TOOLS]).toEqual(['read_thread'])
+    expect([...READ_THREAD_TOOLS]).toEqual(['read_thread', 'search_messages'])
   })
 })
 
@@ -89,6 +90,7 @@ describe('a worker is held to its own thread, tool by tool (callTool -> workerRe
     'card',
     'set_status',
     'read_thread',
+    'search_messages',
     'handoff',
     'slack_reply',
     'schedule_propose',
@@ -102,7 +104,7 @@ describe('a worker is held to its own thread, tool by tool (callTool -> workerRe
   // Every tool a worker has must be classified here, so a new worker tool cannot arrive unchecked.
   // memory_note_read takes no thread id and reads one note of the owner's memory scope (memory-note-read.test.ts)
   // slack_whoami takes a connection id, not a thread id; the main bridge checks the connection posts to the session's thread (slack-reply-worker.test.ts)
-  const READ_ONLY_TOOLS = ['list_threads', 'read_inbound', 'memory_note_read', 'slack_whoami']
+  const READ_ONLY_TOOLS = ['list_threads', 'read_inbound', 'memory_note_read', 'slack_whoami', 'talos_help']
   const CARD_TOOLS = ['card_result']
   // main's Schedules service answers these over the hub, as the thread the connection proved (thread-schedules.test.ts)
   // wake_me takes no thread id either: the hub sets it for the proven thread (schedules/wake-me.test.ts, "scope")
@@ -225,5 +227,17 @@ describe('a worker is held to its own thread, tool by tool (callTool -> workerRe
     expect(got).toContain('"trip"')
     expect(got).not.toContain('garden')
     expect(got).not.toContain('Garden plans')
+  })
+})
+
+describe('talos_help', () => {
+  test('a question finds its answer and where to tap', () => {
+    const got = helpText('how do I set quiet hours?')
+    expect(got).toContain('Quiet hours\nWhere: Settings → Notifications & voice → Notifications → Quiet hours')
+    expect(helpText('')).toContain('- Fix it')
+  })
+
+  test('no marker is left in any part', () => {
+    for (const p of helpParts()) expect(`${p.head} ${p.body}`).not.toMatch(/\[\[|\]\]|\{\{|\}\}|\(\(|\)\)/)
   })
 })

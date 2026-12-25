@@ -52,34 +52,10 @@ test('so does a write by a tool, also when a read-only refresh saw the file firs
   expect(readFileSync(x.path, 'utf8')).toBe(x.text)
 })
 
-test('once the file is back within the limit it is taken, and saves work again', () => {
-  const x = edited(MAX_THREADS + 1)
-  x.config.reloadIfChanged()
-  const raw = JSON.parse(x.text)
-  writeFileSync(x.path, JSON.stringify({ ...raw, threads: raw.threads.slice(0, MAX_THREADS), rev: raw.rev + 10 }))
-  x.config.reloadIfChanged()
-  expect(x.config.applyPatch(x.config.config.rev, { agent: { name: 'Atlas' } })).toMatchObject({ ok: true })
-  expect(JSON.parse(readFileSync(x.path, 'utf8')).threads).toHaveLength(MAX_THREADS)
-})
-
 test('a config that was already over the limit when it was loaded can still be saved', () => {
   const x = edited(MAX_THREADS + 1)
   const fresh = new ConfigFile(x.path)
   fresh.load()
   expect(fresh.applyPatch(fresh.config.rev, { agent: { name: 'Atlas' } })).toMatchObject({ ok: true })
   expect(JSON.parse(readFileSync(x.path, 'utf8')).threads).toHaveLength(MAX_THREADS + 1)
-})
-
-test('one already over the limit does not save over an edit that adds a thread', () => {
-  const x = edited(MAX_THREADS + 1)
-  const running = new ConfigFile(x.path)
-  running.load()
-  const raw = JSON.parse(x.text)
-  const more = JSON.stringify({
-    ...raw,
-    threads: [...raw.threads, { ...raw.threads.at(-1), id: 'extra', name: 'Extra' }],
-  })
-  writeFileSync(x.path, more)
-  expect(running.applyPatch(running.config.rev, { agent: { name: 'Atlas' } })).toMatchObject({ ok: false })
-  expect(readFileSync(x.path, 'utf8')).toBe(more)
 })

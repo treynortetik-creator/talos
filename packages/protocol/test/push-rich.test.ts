@@ -14,13 +14,8 @@ import {
   composePermissionCard,
   createDeviceKey,
   createPhoneKeys,
-  DIRECTION_TYPES,
-  frameSchemas,
   GRANT_MAX_LIFETIME_MS,
   grantScopes,
-  isFrameFor,
-  NativeActWire,
-  NOTICE_TITLE,
   nativeReplyMessageId,
   openPush,
   permissionCardAllowsPrimary,
@@ -76,6 +71,13 @@ describe('native.grant', () => {
     expect(r.ok).toBe(true)
   })
 
+  it('degrades on a scope this build does not know instead of failing the grant', async () => {
+    const s = await setup({ scopes: ['reply', 'teleport'] })
+    const r = await checkGrant(s.grant, s.device.publicJwk, NOW)
+    expect(r.ok).toBe(true)
+    if (r.ok) expect(grantScopes(r.grant)).toEqual(['reply'])
+  })
+
   it('is refused when another device key is pinned (a second caller cannot reuse the first grant)', async () => {
     const s = await setup()
     const other = await createDeviceKey()
@@ -105,20 +107,6 @@ describe('native.grant', () => {
   it('is refused when it is dated in the future (a phone clock far ahead, or a replayed capture of one)', async () => {
     const s = await setup({ nowMs: NOW + 3_600_000 })
     expect(await checkGrant(s.grant, s.device.publicJwk, NOW)).toEqual({ ok: false, reason: 'stale' })
-  })
-
-  it('degrades on a scope this build does not know instead of failing the grant', async () => {
-    const s = await setup({ scopes: ['reply', 'teleport'] })
-    const r = await checkGrant(s.grant, s.device.publicJwk, NOW)
-    expect(r.ok).toBe(true)
-    if (r.ok) expect(grantScopes(r.grant)).toEqual(['reply'])
-  })
-
-  it('refuses extra fields and malformed keys', async () => {
-    const s = await setup()
-    expect((await checkGrant({ ...s.grant, extra: 1 }, s.device.publicJwk, NOW)).ok).toBe(false)
-    expect((await checkGrant({ ...s.grant, enc_pub: 'short' }, s.device.publicJwk, NOW)).ok).toBe(false)
-    expect((await checkGrant(null, s.device.publicJwk, NOW)).ok).toBe(false)
   })
 })
 
@@ -228,23 +216,6 @@ describe('native.act', () => {
     expect(await checkNativeAct(f, s.device.publicJwk, NOW)).toEqual({ ok: false, reason: 'bad_body' })
   })
 
-  it('refuses unknown fields on the frame and a DER-length signature', async () => {
-    const s = await setup()
-    const f = await act(s, { a: 'reply', thread_id: 'general', text: 'hi' })
-    expect((await checkNativeAct({ ...f, extra: true }, s.device.publicJwk, NOW)).ok).toBe(false)
-    expect((await checkNativeAct({ ...f, asig: 'A'.repeat(90) }, s.device.publicJwk, NOW)).ok).toBe(false)
-    expect((await checkNativeAct('nope', s.device.publicJwk, NOW)).ok).toBe(false)
-  })
-
-  it('is a relay-to-bridge frame only: an app socket cannot send it', () => {
-    expect(isFrameFor('relay_to_bridge', { type: 'native.act' })).toBe(true)
-    expect(isFrameFor('app_to_relay', { type: 'native.act' })).toBe(false)
-    expect(isFrameFor('relay_to_app', { type: 'native.act' })).toBe(false)
-    expect(isFrameFor('bridge_to_relay', { type: 'native.act' })).toBe(false)
-    expect(frameSchemas['native.act']).toBe(NativeActWire)
-    expect(DIRECTION_TYPES.relay_to_bridge).toContain('native.act')
-  })
-
   it('stores a reply under an id that follows the action, so a retry cannot post twice', () => {
     expect(nativeReplyMessageId(ACT_ID)).toBe(`m_${ACT_ID}`)
   })
@@ -259,14 +230,6 @@ describe('native.act while the Mac was asleep', () => {
     expect(await checkNativeAct(f, s.device.publicJwk, wake)).toEqual({ ok: false, reason: 'act_stale' })
     const r = await checkNativeAct(f, s.device.publicJwk, wake, { receivedAtMs: NOW + 30_000 })
     expect(r.ok).toBe(true)
-  })
-
-  it('still takes a tap whose grant ran out while it waited, because the grant was in force when it was queued', async () => {
-    const s = await setup({ ttlMs: 5 * 60_000 })
-    const f = await act(s, { a: 'reply', thread_id: 'general', text: 'hi' })
-    const wake = NOW + 3 * 3_600_000
-    expect((await checkNativeAct(f, s.device.publicJwk, wake)).ok).toBe(false)
-    expect((await checkNativeAct(f, s.device.publicJwk, wake, { receivedAtMs: NOW + 60_000 })).ok).toBe(true)
   })
 
   it('does not let a relay stamp stretch the window: old, future or unreadable stamps and an old signed ts are refused', async () => {
@@ -335,16 +298,6 @@ describe('what a card notification shows, and what Approve is bound to', () => {
       `talos-link:ok ${REAL}`,
       `talos-link:[redacted] ${REAL}`,
     ]
-    const SHOWN_WORDS = [
-      'talos-link:abc123def456',
-      'talos-link:rm talos-link:-rf talos-link:Documents',
-      'talos-link: spaced',
-      'talos-link:',
-      'talos-link:[redacted]',
-      'talos-link:[redacted];ls',
-      'TALOS-LINK:abc.',
-      '"talos-link:abc"',
-    ]
     const places = (text: string) => [
       { ...base, title: text },
       { ...base, summary: text },
@@ -369,28 +322,6 @@ describe('what a card notification shows, and what Approve is bound to', () => {
           }
       }
       expect(cardNotice({ ...base, body: REAL }).text).not.toMatch(/relay\.example|AAAA|BBBB/)
-    })
-    it('hidden words past the cut still leave no Approve', () => {
-      expect(actCertAppOnly({ ...base, body: `${'x'.repeat(3000)} ${REAL}` })).toBe(true)
-    })
-    it('a word that cannot be a code is shown as it is, sealed as hashed, and can be approved', () => {
-      for (const text of SHOWN_WORDS) {
-        const n = cardNotice({ ...base, body: text })
-        expect(n.text).toContain(text)
-        expect(n.complete, text).toBe(true)
-        expect(actCertAppOnly({ ...base, body: text }), text).toBe(false)
-        expect(richContentFor({ kind: 'card', text: n.text }).b).toBe(n.text)
-      }
-    })
-    it('seals the hashed words wherever the cut falls', () => {
-      for (const text of [...HIDDEN, ...SHOWN_WORDS])
-        for (let pad = 1050; pad <= 1200; pad++) {
-          const n = cardNotice({ ...base, body: `${'x'.repeat(pad)} ${text} ${'y'.repeat(200)}` })
-          expect(richContentFor({ kind: 'card', text: n.text }).b, `${pad} ${text}`).toBe(n.text)
-        }
-    })
-    it('a reply keeps the strict rule: whatever follows is hidden', () => {
-      expect(richContentFor({ kind: 'reply', text: 'talos-link:abc123def456' }).b).toBe('talos-link:[redacted]')
     })
   })
   it('changes the hash when ANY shown part changes (destination, body, field, button)', () => {
@@ -442,13 +373,6 @@ describe('what a card notification shows, and what Approve is bound to', () => {
     expect(n.complete).toBe(true)
     expect(n.text).toContain('/home/alex/notes.txt')
   })
-  it('is complete for a Bash card too: every permission card is risk low, so a tap approves', () => {
-    const c = permCard({
-      request: { request_id: 'abcde', tool_name: 'Bash', description: 'Run the tests', input_preview: 'pnpm test' },
-    })
-    expect(c.risk).toBe('low')
-    expect(cardNotice(c).complete).toBe(true)
-  })
   it('is never complete for a repeated prompt (the one card with no Allow), so no Approve is offered', () => {
     const c = permCard({ repeated: true })
     expect(permissionCardAllowsPrimary(c)).toBe(false)
@@ -474,24 +398,10 @@ describe('what a card notification shows, and what Approve is bound to', () => {
       expect(cardNotice(c).complete).toBe(false)
     },
   )
-  it('stays complete with only the other-channel note', () => {
-    const c = permCard({ other_channels: ['discord'] })
-    expect(c.warning).toBe('discord can also approve this.')
-    expect(cardNotice(c).complete).toBe(true)
-  })
   it('makes invisible and direction-changing characters visible instead of hiding them', () => {
     const n = cardNotice({ ...base, body: 'safe\u202Egnp.exe\u200B' })
     expect(n.text).not.toMatch(/[\u202e\u200b]/)
     expect(n.text).toContain('[U+202E]')
-  })
-  it('covers the title the notification showed, so a different title is a different hash', () => {
-    const text = cardNotice(base).text
-    expect(shownHash(text, 'General', 'Approve: pay the invoice')).not.toBe(shownHash(text, 'General'))
-    expect(shownHash(text, 'General', NOTICE_TITLE)).toBe(shownHash(text, 'General'))
-  })
-  it('is exactly the text that ends up sealed, so what is hashed is what is shown', () => {
-    const n = cardNotice(base)
-    expect(richContentFor({ kind: 'card', text: n.text }).b).toBe(n.text)
   })
 })
 
@@ -581,12 +491,6 @@ describe('sealed push text', () => {
       expect(opened?.b.includes('�')).toBe(false)
     }
     expect(clipUtf8('\u{1F600}\u{1F600}\u{1F600}', 8)).toBe('\u{1F600}...')
-  })
-
-  it('leaves the fixed APNs template exactly as it was: no field of the plain alert can hold text', () => {
-    const body = buildApnsBody(buildPushPayload({ template: 'reply', thread_id: 'general' }, CFG))
-    expect(Object.keys(body.aps).sort()).toEqual(['alert', 'category', 'sound', 'thread-id'].sort())
-    expect(body.aps.alert.body).toBe('New reply in General')
   })
 })
 

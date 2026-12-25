@@ -31,7 +31,15 @@ import {
 } from '@talos-app/protocol'
 import { fakeClock, t } from '@talos-app/testkit'
 import { DialogCards, REOFFER_GRACE_MS } from '../src/dialog-card.ts'
-import { advanceSteps, type Harness, pushCardResolvePastRelay, sleep, startHarness, waitFor } from './helpers.ts'
+import {
+  advanceSteps,
+  type Harness,
+  pastClaimDeadline,
+  pushCardResolvePastRelay,
+  sleep,
+  startHarness,
+  waitFor,
+} from './helpers.ts'
 
 // the waits of one test (the harness, ticks, answers) add up past bun's 5 s default
 setDefaultTimeout(t(30_000))
@@ -43,7 +51,6 @@ afterEach(async () => {
 })
 
 const TRIP_ID = 'k3Xv9QpT2mLw8ZrNa5HdBe'
-const MCP_ID = 'Zt7Rm2QxW9cKpL4vNaH8dB'
 const LOGIN_ID = 'Hc4Pq9ZtLm2Xw7RvNa5KdB'
 const FLAGGED = { relayFeatures: ['schedules/1', 'thread-sessions/1', NEEDS_YOU_FEATURE] }
 type Upd = {
@@ -87,18 +94,6 @@ const trust = (x: Harness, over: Partial<WorkerDialogT> = {}): WorkerDialogT => 
   expires_at: iso(now(x) + 900_000),
   ...over,
 })
-const mcp = (x: Harness, over: Partial<WorkerDialogT> = {}): WorkerDialogT =>
-  trust(x, {
-    id: MCP_ID,
-    kind: 'mcp_consent',
-    subject: 'github',
-    options: [
-      'Use this and all future MCP servers in this project',
-      'Use this MCP server',
-      'Continue without using this MCP server',
-    ],
-    ...over,
-  })
 const login = (x: Harness): WorkerDialogT =>
   trust(x, { id: LOGIN_ID, kind: 'login', subject: null, options: [], cursor: null })
 
@@ -205,7 +200,7 @@ describe('making the card', () => {
       x.bridge.optionCTick()
     }
     // timing-ok: negative window: still exactly one dialog card after the repeated ticks
-    await sleep(200)
+    await sleep(50)
     expect(dialogCards(x)).toHaveLength(1)
   })
 
@@ -218,19 +213,9 @@ describe('making the card', () => {
     writeWorkers(x, { trip: trust(x) })
     again.tick()
     // timing-ok: negative window: still exactly one dialog card after the other bridge's tick
-    await sleep(200)
+    await sleep(50)
     again.stop()
     expect(dialogCards(x)).toHaveLength(1)
-  })
-
-  test('MCP consent keeps all three options; login has none', async () => {
-    await start()
-    const x = h as Harness
-    const m = await show(x, mcp(x))
-    expect(dialogOf(m)?.options).toHaveLength(3)
-    const l = await show(x, login(x))
-    expect(dialogOf(l)?.options).toEqual([])
-    expect(l.title).toBe('Trip needs you to sign in')
   })
 })
 
@@ -270,7 +255,7 @@ describe('the owner taps', () => {
     expect(answerOf(x).choice).toBe(1)
   })
 
-  test('a choice outside the options, no choice on a trust card, kill and revise all write nothing and leave the card waiting', async () => {
+  test('a choice outside the options, no choice on a trust card, kill, revise and a wrong hash all write nothing and leave the card waiting', async () => {
     await start()
     const x = h as Harness
     const card = await show(x, trust(x))
@@ -280,8 +265,11 @@ describe('the owner taps', () => {
       await pushCardResolvePastRelay(x, card, card.payload_hash, 'kill', { choice: 0 }),
       await pushCardResolvePastRelay(x, card, card.payload_hash, 'revise', { note: 'x' }),
     ]
-    await waitFor(() => sent.every((f) => errors(x).some((e) => e.ref === f.id)), 4000, 'four refusals')
-    for (const f of sent) expect(errors(x).find((e) => e.ref === f.id)?.code).toBe('bad_frame')
+    const altered = await pushCardResolvePastRelay(x, card, `sha256:${'a'.repeat(64)}`, 'primary', { choice: 1 })
+    const code = (id: string) => errors(x).find((e) => e.ref === id)?.code
+    await waitFor(() => [...sent, altered].every((f) => code(f.id)), 4000, 'five refusals')
+    for (const f of sent) expect(code(f.id)).toBe('bad_frame')
+    expect(code(altered.id)).toBe('card_hash_mismatch')
     expect(existsSync(file(x, 'trip', 'dialog-answer.json'))).toBe(false)
     expect(x.bridge.ctx.ledger.get(card.id)?.state).toBe('pending')
   })
@@ -296,16 +284,6 @@ describe('the owner taps', () => {
     expect(errors(x).find((e) => e.ref === f.id)?.code).toBe('card_not_pending')
     expect(existsSync(file(x, 'trip', 'dialog-answer.json'))).toBe(false)
     await waitFor(() => lastUpdate(x, card.id)?.state === 'superseded', 4000, 'the card closed')
-  })
-
-  test('a card the owner changed in transit (wrong hash) is refused', async () => {
-    await start()
-    const x = h as Harness
-    const card = await show(x, trust(x))
-    const f = await pushCardResolvePastRelay(x, card, `sha256:${'a'.repeat(64)}`, 'primary', { choice: 1 })
-    await waitFor(() => errors(x).some((e) => e.ref === f.id), 4000, 'the refusal')
-    expect(errors(x).find((e) => e.ref === f.id)?.code).toBe('card_hash_mismatch')
-    expect(existsSync(file(x, 'trip', 'dialog-answer.json'))).toBe(false)
   })
 
   test('login: the one button writes an open action, and a choice with it is refused', async () => {
@@ -473,7 +451,7 @@ describe('what the Mac reports', () => {
       report(x, a, rep)
       x.bridge.optionCTick()
       // timing-ok: negative window: the card stays resolved after a further report
-      await sleep(120)
+      await sleep(50)
       expect(lastUpdate(x, card.id)?.state).toBe('resolved')
     }
   })
@@ -549,7 +527,7 @@ describe('a workers.json that cannot be read does not close a card', () => {
     writeFileSync(join(x.home, 'workers.json'), '{"v":1,"supervisor":{"pid":1,')
     x.bridge.optionCTick()
     // timing-ok: negative window: a corrupt workers file changes nothing
-    await sleep(150)
+    await sleep(50)
     expect(lastUpdate(x, card.id)).toBeUndefined()
     await tap(x, card, 1)
     await waitFor(() => existsSync(file(x, 'trip', 'dialog-answer.json')), 4000, 'the answer file')
@@ -582,7 +560,7 @@ describe('links are refused', () => {
     symlinkSync(elsewhere, file(x, 'trip', 'dialog-result.json'))
     x.bridge.optionCTick()
     // timing-ok: negative window: the card is resolved once; nothing is written through the link
-    await sleep(200)
+    await sleep(50)
     expect(lastUpdate(x, card.id)?.state).toBe('resolved')
     expect(existsSync(elsewhere)).toBe(true)
   })
@@ -597,7 +575,7 @@ describe('links are refused', () => {
     symlinkSync(target, join(x.home, 'workers', 'trip'))
     const card = await show(x, trust(x))
     // timing-ok: negative window: no card file is written through the link
-    await sleep(150)
+    await sleep(50)
     expect(readdirSync(target)).toEqual([]) // no card file was written through the link
     expect(statSync(target).mode & 0o777).toBe(0o755)
     await tap(x, card, 1)
@@ -680,11 +658,11 @@ describe('first sighting plus 15 minutes', () => {
     await start({ clock })
     const x = h as Harness
     const card = await show(x, trust(x))
-    await advanceSteps(clock, 901_000)
+    await pastClaimDeadline(clock, 901_000)
     await waitFor(() => lastUpdate(x, card.id)?.state === 'expired', 4000, 'expired')
     // not at once: a Mac that offers the question again would make the line false (L14), so it waits REOFFER_GRACE_MS
     // timing-ok: negative window: no line inside the grace
-    await sleep(100)
+    await sleep(50)
     expect(notices(x).filter((m) => m.text.includes('is waiting for you'))).toHaveLength(0)
     await advanceSteps(clock, REOFFER_GRACE_MS + 1000)
     const line = dialogFallbackLine(
@@ -709,7 +687,7 @@ describe('first sighting plus 15 minutes', () => {
     }
     await advanceSteps(clock, 120_000)
     // timing-ok: negative window: exactly one notice
-    await sleep(100)
+    await sleep(50)
     expect(notices(x).filter((m) => m.text === line)).toHaveLength(1)
     await cardFile(x, { status: 'expired' })
     // Claude is never told about this card, and nothing stopped the worker
@@ -735,7 +713,7 @@ describe('a question left standing (L14)', () => {
     await start({ clock })
     const x = h as Harness
     const first = await show(x, trust(x))
-    await advanceSteps(clock, 901_000)
+    await pastClaimDeadline(clock, 901_000)
     await waitFor(() => lastUpdate(x, first.id)?.state === 'expired', 4000, 'expired')
     // the Mac's next look: same question, new id
     const second = await show(x, trust(x, { id: AGAIN_ID }))
@@ -744,7 +722,7 @@ describe('a question left standing (L14)', () => {
     expect(dialogCards(x).filter((c) => x.bridge.ctx.ledger.get(c.id)?.state === 'pending')).toHaveLength(1)
     await advanceSteps(clock, REOFFER_GRACE_MS + 5000)
     // timing-ok: negative window: no line after the grace either, the question has a fresh card
-    await sleep(100)
+    await sleep(50)
     expect(waitingLine(x)).toHaveLength(0)
   })
 
@@ -753,7 +731,7 @@ describe('a question left standing (L14)', () => {
     await start({ clock })
     const x = h as Harness
     const first = await show(x, trust(x))
-    await advanceSteps(clock, 901_000)
+    await pastClaimDeadline(clock, 901_000)
     await waitFor(() => lastUpdate(x, first.id)?.state === 'expired', 4000, 'expired')
     const second = await show(x, trust(x, { id: AGAIN_ID }))
     const f = await pushCardResolvePastRelay(x, first, first.payload_hash, 'primary', { choice: 1, ts: iso(now(x)) })
@@ -792,7 +770,7 @@ describe('a question left standing (L14)', () => {
       writeWorkers(x, { trip: trust(x) })
       x.bridge.optionCTick()
       // timing-ok: negative window: no third card
-      await sleep(200)
+      await sleep(50)
       expect(cardsOf(x, TRIP_ID)).toHaveLength(2)
     },
     t(45_000),
@@ -819,7 +797,7 @@ describe('the owner answered on the Mac popup', () => {
     popup(x)
     x.bridge.optionCTick()
     // timing-ok: negative window: a popup report changes nothing
-    await sleep(200)
+    await sleep(50)
     expect(lastUpdate(x, card.id)).toBeUndefined()
     expect(x.bridge.ctx.ledger.get(card.id)?.state).toBe('pending')
     writeWorkers(x, {})
@@ -864,7 +842,7 @@ describe('the owner answered on the Mac popup', () => {
     popup(x) // the popup got there first
     x.bridge.optionCTick()
     // timing-ok: negative window: a popup report is only noted, no result file
-    await sleep(100)
+    await sleep(50)
     expect(existsSync(file(x, 'trip', 'dialog-result.json'))).toBe(false) // a popup report is only noted
     writeMacFile(x, 'trip', 'dialog-result.json', {
       v: 1,

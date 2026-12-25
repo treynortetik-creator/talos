@@ -10,8 +10,7 @@ import TalosDesktopCore
 @MainActor
 final class SettingsNavigator: ObservableObject {
   static let shared = SettingsNavigator()
-  /// The old Session, Connection, Permissions, Hotkeys and Companion tabs are gone: their settings moved to these five (see
-  /// docs/mac-label-map-2026-11-20.md).
+  /// The old Session, Connection, Permissions, Hotkeys and Companion tabs are gone: their settings moved to these five.
   enum Tab: String, CaseIterable {
     case agent, phone, access, general, advanced
     var title: String {
@@ -86,13 +85,21 @@ struct SettingsView: View {
   var body: some View {
     VStack(spacing: 0) {
       if !model.configured {
-        Text(BlockedText.notSetUpLine)
-          .font(OB.body(13)).foregroundStyle(SP.orange)
-          .fixedSize(horizontal: false, vertical: true)
-          .padding(.horizontal).padding(.top, 8)
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .background(SP.cream)
-          .accessibilityIdentifier("settings-not-set-up")
+        HStack(spacing: 12) {
+          Text(BlockedText.notSetUpLine)
+            .font(OB.body(13)).foregroundStyle(SP.orange)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("settings-not-set-up")
+          Button(OnboardingCopy.menuSetUp) {
+            model.setAsideIfStale()
+            _ = SetupForward.takes(model: model, via: { openWindow(id: $0) })
+          }
+          .buttonStyle(SettingsPillStyle(kind: .primary))
+          .accessibilityIdentifier("settings-set-up")
+        }
+        .padding(.horizontal).padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(SP.cream)
       }
       HStack(spacing: 0) {
         sidebar

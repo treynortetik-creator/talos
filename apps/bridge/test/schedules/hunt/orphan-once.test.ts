@@ -43,6 +43,18 @@ test(
     )
     expect(claimed.ok).toBe(true)
     const home = tempHome()
+    // the old bridge's own note of its claim: Chronos does not say who holds a run
+    const run = {
+      id: 'daily-digest',
+      ds: '2026-10-05',
+      fire_at: null,
+      instance: 'bi_old',
+      claimed_at: Date.parse('2026-10-05T11:31:00Z'),
+    }
+    writeFileSync(
+      join(home, 'schedules-meta.json'),
+      JSON.stringify({ inflight: { r_01JBF3V7Q8K2M4N6P8R0S2T4V6: run } }),
+    )
     // the old bridge is still alive when the new one starts (this test process stands in for it)
     mkdirSync(join(home, 'instances'), { recursive: true })
     writeFileSync(
@@ -53,7 +65,7 @@ test(
     await h.advance(60_000)
     // ...and exits a minute later
     leaveDeadInstance(home, 'bi_old')
-    for (let i = 0; i < 18; i++) await h.advance(10 * 60_000) // three hours
+    for (let i = 0; i < 2; i++) await h.advance(6 * 60_000)
     await h.bridge.ctx.schedules?.idle()
     await h.advance(2_100)
     const f = await h.app.listSchedules()

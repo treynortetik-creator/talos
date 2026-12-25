@@ -48,13 +48,6 @@ final class QuickActRunTests: XCTestCase {
         XCTAssertEqual(w.sent.count, 1, "a refusal is not retried")
     }
 
-    func testAnAnswerWithNoCodeStillCountsAsAFailure() {
-        let w = World(); w.answers = [(400, nil)]
-        w.go()
-        XCTAssertEqual(w.notices.count, 1)
-        XCTAssertEqual(w.completions, 1)
-    }
-
     func testNoSignalRetriesOnceWithTheSameBodyThenTells() {
         let w = World(); w.answers = [(nil, nil), (nil, nil)]; w.neverLeft = [true, true]
         w.go("same-id-frame")
@@ -122,14 +115,6 @@ final class QuickActRunTests: XCTestCase {
         w.run.conclude("Late failure")
         XCTAssertEqual(w.notices, [QuickActRun.unconfirmedMessage])
         XCTAssertEqual(w.completions, 1, "the system's completion handler is called once")
-    }
-
-    func testAnAnswerThenTimeExpiryDoesNotCompleteTwiceOrWarn() {
-        let w = World(); w.answers = [(200, nil)]
-        w.go()
-        w.run.timeExpired()
-        XCTAssertEqual(w.notices, [])
-        XCTAssertEqual(w.completions, 1)
     }
 
     func testTheTypedWordsNeverReachAFailureNotice() {

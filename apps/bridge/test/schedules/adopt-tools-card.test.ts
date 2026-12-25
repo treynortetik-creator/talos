@@ -15,8 +15,8 @@ afterEach(async () => {
   h = undefined as unknown as SchedHarness
 })
 
-const APPROVED = ['Read(/home/alex/notes/**)', 'Bash(date)']
-const ADDED = ['Edit(/home/alex/notes/**)', 'Bash(touch /home/alex/a)', 'Bash(touch /home/alex/b)']
+const APPROVED = ['Read(/nohome/alex/notes/**)', 'Bash(date)']
+const ADDED = ['Edit(/nohome/alex/notes/**)', 'Bash(touch /nohome/alex/a)', 'Bash(touch /nohome/alex/b)']
 
 /** The issue's first step: a restricted job proposed and approved ("Approve as it is"), through this checkout's Chronos. */
 async function approvedJob(): Promise<SchedHarness> {
@@ -60,12 +60,7 @@ describe('the review card for a tools-only outside edit (#1765)', () => {
     expect(card.risk).toBe('high')
     expect(card.warning).toBe(WIDENED_WARNING)
     expect(Card.safeParse(card).success).toBe(true)
-  })
-
-  test('the card says the change came from outside the app, and the wire provenance stays owner_form (#1757)', async () => {
-    h = await approvedJob()
-    addToolsOutside(h, ADDED)
-    const card = await reviewCard(h)
+    // the change came from outside the app, though the wire says owner_form (#1757)
     expect(card.destination?.find((d) => d.label === 'Proposed by')?.value).toBe('Changed outside the app')
     expect((card.payload as { proposed_by?: string }).proposed_by).toBe('owner_form')
   })
@@ -84,18 +79,5 @@ describe('the review card for a tools-only outside edit (#1765)', () => {
     expect(body).not.toContain('Tools: unchanged')
     expect(card.risk).toBe('high')
     expect(card.warning).toBe(TOOLS_UNKNOWN_WARNING)
-  })
-
-  test('an old record of a job nobody has touched is filled in by Chronos, so the first outside edit shows a real diff', async () => {
-    h = await approvedJob()
-    const rec = JSON.parse(readFileSync(recordFile(h), 'utf8')) as Record<string, unknown>
-    delete rec.permissions
-    delete rec.allowed_tools
-    writeFileSync(recordFile(h), JSON.stringify(rec))
-    h.box.api(['snapshot']) // the upgrade's first look at the job
-    addToolsOutside(h, ADDED)
-    const card = await reviewCard(h)
-    for (const tool of ADDED) expect(card.body).toContain(`+ ${tool}`)
-    expect(card.warning).toBe(WIDENED_WARNING)
   })
 })

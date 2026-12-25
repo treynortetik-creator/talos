@@ -104,7 +104,7 @@ public enum MacSettingsText {
     "Every time the agent starts, Talos presses Enter on the development-channel dialog for you, but only when it is exactly the dialog for the channel Talos launched with. Anything else waits for you."
 
   /// M26. Off still joins an agent that is already running; it only stops Talos starting a new one.
-  public static let startOnOpenTitle = "Start my agent when Talos opens"
+  public static let startOnOpenTitle = "Start Talos when the app opens"
   public static let startOnOpenHelp =
     "Off still reconnects to an agent that is already running. It only stops Talos from starting a new one."
 

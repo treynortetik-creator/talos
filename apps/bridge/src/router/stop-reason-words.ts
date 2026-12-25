@@ -76,6 +76,27 @@ export function isUsageLimit(result: { result?: unknown; errors?: unknown }, hit
   return texts.some((t) => typeof t === 'string' && /hit your (?:\w+ )?limit|usage limit/i.test(t))
 }
 
+/** Talos goes on by itself only for a reset within a day of the limit: decided once, when the limit comes. */
+export const wakesFor = (resetMs: number, nowMs: number): boolean => resetMs - nowMs <= 24 * 3600_000
+
+/**
+ * Writes down in a thread's entry when a turn that ended at the plan's limit may go on (wake-me/limit-reset.ts). A Stop, or a
+ * message's turn that ran without meeting the limit, takes it away; a typed command says nothing about it. Gives `limit` back.
+ */
+export function noteLimit<L extends { hit?: UsageLimitHit; nowMs: number }>(
+  rec: { entry: { limit_reset?: string | null }; pointerTurn: boolean },
+  result: { api_error_status?: unknown; result?: unknown; errors?: unknown },
+  ownersEnd: boolean,
+  limit: L,
+): L {
+  const at = limit.hit?.resetsAt
+  const cut = at !== undefined && result.api_error_status === 429 && isUsageLimit(result, limit.hit)
+  if (ownersEnd) rec.entry.limit_reset = null
+  else if (cut) rec.entry.limit_reset = wakesFor(at * 1000, limit.nowMs) ? new Date(at * 1000).toISOString() : null
+  else if (rec.pointerTurn) rec.entry.limit_reset = null
+  return limit
+}
+
 /** The reset as the owner's clock reads it: "at 10 pm", "at 6:30 am", and with the weekday when it is not today or within 12 hours ("on Tue at 10 pm"). */
 export function resetClock(resetsAtSec: number, nowMs: number, zone?: string): string | undefined {
   const at = resetsAtSec * 1000

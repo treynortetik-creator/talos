@@ -71,6 +71,7 @@
       "haiku"
     ],
     "media_keep_days": null,
+    "chat_keep_days": null,
     "library_pins": [],
     "memory": {},
     "dev": {

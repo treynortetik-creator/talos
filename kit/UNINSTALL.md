@@ -70,7 +70,7 @@ What to remove, in order. Nothing here happens automatically; that is on purpose
    (`~/.local/share/talos/models/fastembed` and `/models/bge-reranker-v2-m3-int8`) and the shared venv
    (`~/.local/share/talos/venv`), except that the venv stays when the voice or yt-fetch uses it too. The voice and diarization models
    are kept; the voice environments `venv-qwen` and `venv-stt` in `~/.local/share/talos/` and your own voice clip in
-   `~/.config/talos/voice/` are kept by uninstall and removed by hand (see `setup/local-models.md`, "Removing things"). Hook state (claim-gate and channel-debt records, kill
+   `~/.config/talos/voice/` are kept by uninstall and removed by hand (see `setup/local-models.md`, "Removing things"). Hook state (channel-debt records, kill
    switches) is in `~/.local/state/talos/`; it is safe to delete.
 2. **Saved approvals.** Approvals you gave in ordinary sessions live in `.claude/settings.local.json`
    inside the agent folder and leave with it. If you changed Chronos's `claude_args` to an allow-list,
@@ -85,8 +85,8 @@ What to remove, in order. Nothing here happens automatically; that is on purpose
 5. **The personal vault** (`~/private-agent-vault/`, if you made one). Yours to keep or delete. If you keep
    the agent and drop the vault, remove the "Personal vault" block from the agent's `CLAUDE.md`.
 6. **Session transcripts.** Claude Code caches transcripts in plaintext under
-   `~/.claude/projects/<folder-slug>/` for 30 days by default (`cleanupPeriodDays`). Delete the slug folder
-   for the agent. Its `memory/` subfolder is Claude Code's built-in auto memory; this kit turns that off,
+   `~/.claude/projects/<folder-slug>/`. The sessions Talos starts keep them for good; Claude Code on its own deletes them
+   after 30 days (`cleanupPeriodDays`). Delete the slug folder for the agent. Its `memory/` subfolder is Claude Code's built-in auto memory; this kit turns that off,
    but delete it too if it exists. Chronos keeps its own run logs and reports in `~/.chronos/logs` and
    `~/.chronos/state/reports`; `--purge-chronos` removes them, otherwise delete them by hand.
 7. **Copies of files you sent.** Files you sent to a thread that has its own session were copied to the hidden folder

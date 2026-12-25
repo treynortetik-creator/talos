@@ -12,6 +12,7 @@ import { BACKLOG_PART_BYTES, backlogRowBytes, type Item, type Of, oneLine } from
 import { type BacklogItem, backlogNotification, shownName, textNotification, wrapShared } from './notify.ts'
 import { threadLinks } from './thread-links.ts'
 import { improveThreadName } from './thread-namer.ts'
+import { noteSharedPage } from './trust.ts'
 
 /**
  * The owner's last message time ("what did I miss" counts from it). Sessions deliver side by side (inbound-lanes.ts), so
@@ -28,16 +29,21 @@ export function bumpLastOwnerTs(ctx: BridgeContext, ts: string): void {
  * turn in a busy lane came, so outside text that landed in between still counts as after his words). It moves forward in receive
  * order (`at` is the earlier of that and the relay's own received_at, when it has one). Called once per message the bridge has not seen (a resent client_msg_id never moves it), from onMessage and the
  * backlog. `devices revoke` from the agent reads the device so it never locks him out, and the agent checks read `at` as "when he
- * last spoke" (agent-cli.ts). Only his own typed message counts: a share is not him speaking, and nothing from a peer, a
- * hook or the agent comes through here.
+ * last spoke" (agent-cli.ts). Only his own typed words count: a page shared without any is not him speaking (it is noted as outside
+ * text, and so is one with words, just before them), and nothing from a peer, a hook or the agent comes through here.
  */
 export function noteOwnerDevice(ctx: Pick<BridgeContext, 'store'>, it: Item): void {
-  const f = it.frame as { share_content?: unknown }
-  if (f.share_content !== undefined || !it.owner?.ok) return
+  if (!it.owner?.ok) return
+  const f = it.frame as Of<'message'>
   // The relay's own receive time is unsigned, but taking the earlier of the two can only make the checks stricter: a message the relay
   // held while outside text arrived here still counts as spoken before it.
   const relayAt = Date.parse((it.raw.relay as { received_at?: unknown } | undefined)?.received_at as string)
   const at = Number.isFinite(relayAt) ? Math.min(it.receivedAt, relayAt) : it.receivedAt
+  if (f.share_content !== undefined) {
+    const typed = f.text.trim() !== ''
+    noteSharedPage(ctx, f.thread_id, { typed, sentAt: Date.parse(f.ts), gotAt: at })
+    if (!typed) return
+  }
   try {
     const prev = JSON.parse(ctx.store.kvGet('last_owner_device') ?? 'null') as { at?: number } | null
     if (typeof prev?.at === 'number' && prev.at > at) return // an earlier arrival processed later: keep the later receive
@@ -204,9 +210,7 @@ export const messagesFrames = {
       // its kv write failed: the receipt below still goes, the phone must learn the message was delivered
       this.ctx.log.warn('unseen record not kept after a hand-over', { error: (e as Error).message })
     }
-    // with the message's undo point, when the relay keeps it (undo/marks.ts)
-    const undo = this.ctx.undoMarks?.delivered(messageId)
-    this.ctx.transport.sendEphemeral(receiptFrame(this.ctx.clock.now(), messageId, 'delivered', undo))
+    this.ctx.transport.sendEphemeral(receiptFrame(this.ctx.clock.now(), messageId, 'delivered'))
   },
 
   async handleBacklog(this: Inbound, items: Item[]) {
@@ -266,11 +270,6 @@ export const messagesFrames = {
         size += backlogRowBytes(rows[end++]?.entry)
       const part = rows.slice(at, end)
       at = end
-      // a backlog is always main's turn (router.ts gives it to main): its undo point is of main's folder
-      await ctx.undo?.before({
-        messages: part.map((r) => ({ id: r.entry.messageId, thread: r.entry.thread.id })),
-        folder: ctx.undo.mainFolder(),
-      })
       await ctx.emit(
         backlogNotification({
           items: part.map((r) => r.entry),

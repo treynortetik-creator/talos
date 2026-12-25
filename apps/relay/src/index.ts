@@ -65,7 +65,7 @@ export async function startRelay(
     noServer: true,
     maxPayload: MAX_FRAME_BYTES, // counted after unpacking too
     // A client that offers compression gets it; one that does not works as before. Only frames sent with `compress` are packed
-    // (Hub.sendApp: history pages), each on its own, so no socket keeps a zlib window between frames.
+    // (Hub.sendApp, from 1 KB up), each on its own: nothing from one frame is used for the next.
     perMessageDeflate: { serverNoContextTakeover: true, clientNoContextTakeover: true },
   })
   const server = serve({

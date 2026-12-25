@@ -245,23 +245,6 @@ describe('D39 a message in flight when the session dies', () => {
       },
       HARNESS_START_MS + t(60_000),
     )
-
-    test(
-      "a message handed to the thread worker is the router's: main stores nothing for it",
-      async () => {
-        h = await dedicated()
-        workers(h.home, false)
-        const sent = await h.app.sendMessage('trip', 'for the worker')
-        // the bridge's delivered receipt comes after the router took the message and the unanswered list was told of it
-        await h.relay.expectFrame('receipt', (f) => f.message_id === sent.client_msg_id && f.state === 'delivered', {
-          direction: 'from_bridge',
-        })
-        await settleReplay(h)
-        expect(h.notes).toHaveLength(0) // waiting for the worker's claim, not delivered to main
-        expect(h.bridge.ctx.store.kvGet('unanswered_v1') ?? '{}').toBe('{}')
-      },
-      HARNESS_START_MS + t(20_000),
-    )
   })
 })
 

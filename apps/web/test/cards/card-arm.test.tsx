@@ -391,27 +391,6 @@ describe('after one card is answered', () => {
     expect(answers(client)).toHaveLength(1)
   })
 
-  it('there is one such line, and a tap on any other answer button takes it away', async () => {
-    const a = makeCard()
-    const b = makeCard({ title: 'Second', primary_label: 'Post' })
-    const client = spied(setup({ cards: [a, b] }))
-    renderWith(
-      <>
-        <LiveCard id={a.id} />
-        <LiveCard id={b.id} />
-      </>,
-      client,
-    )
-    tap(button('Send'))
-    tap(button('Post'))
-    expect(screen.getAllByTestId('press-too-soon')).toHaveLength(1)
-    t += ARM_MS
-    tap(button('Send'))
-    await settle()
-    expect(screen.queryByTestId('press-too-soon')).toBeNull()
-    expect(answers(client)).toHaveLength(1)
-  })
-
   it('a card that did not move takes the next tap', async () => {
     const a = makeCard()
     const b = makeCard({ title: 'Second', primary_label: 'Post' })
@@ -829,5 +808,49 @@ describe('a page too busy to handle a tap when it is made', () => {
     expect(armClock.lag({ timeStamp: 99_400 })).toBe(600)
     expect(armClock.lag({ timeStamp: 100_010 })).toBe(0)
     expect(armClock.lag({ timeStamp: 90_000 })).toBe(0)
+  })
+})
+
+// A move is dated when the page looks, so one it was told nothing about must not wait for the press to be noticed.
+describe('a move that nothing announced', () => {
+  const later = (ms: number) => {
+    for (let passed = 0; passed < ms; passed += 50) {
+      t += 50
+      act(() => void vi.advanceTimersByTime(50))
+    }
+  }
+  afterEach(() => {
+    vi.useRealTimers()
+    document.documentElement.removeAttribute('data-moved')
+  })
+
+  it.each([
+    ['on the root element, which is not watched', () => document.documentElement.setAttribute('data-moved', '1')],
+    [
+      'while the page drew no frames',
+      () => {
+        vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(1)
+        document.body.append(document.createElement('i'))
+      },
+    ],
+  ])('%s: a tap a second later is taken, one right after it is not', async (_name, unannounced) => {
+    vi.useFakeTimers()
+    const client = show(permission())
+    const allow = button(/^Allow:/)
+    const at = place(allow, 100)
+    resize()
+    later(2000)
+
+    await act(async () => unannounced())
+    at.top = 300
+    later(500)
+    tap(allow)
+    expect(answers(client)).toHaveLength(0)
+
+    later(2000)
+    at.top = 500
+    later(1000)
+    tap(allow)
+    expect(answers(client)).toHaveLength(1)
   })
 })

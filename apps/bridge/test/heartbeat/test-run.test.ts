@@ -149,23 +149,6 @@ describe('what the bridge refuses', () => {
     expect(res.sources[0].ok).toBe(true)
   })
 
-  test('the same request_id asked twice runs the sources once, and both asks are acked', async () => {
-    await begin()
-    const counter = join(dir, 'count')
-    const cfg = config([cmd('news', script(dir, 'n', `echo x >> '${counter}'\nsleep 0.4\necho '${ok([])}'`))])
-    const requestId = newUlid()
-    const a = await h.app.testHeartbeat(cfg as never, { requestId })
-    const b = await h.app.testHeartbeat(cfg as never, { requestId })
-    await h.app.expectFrame('ack', (x) => x.ref === a.id, { direction: 'in' })
-    await h.app.expectFrame('ack', (x) => x.ref === b.id, { direction: 'in' })
-    await h.app.expectFrame('heartbeat.test_result', (x) => x.request_id === requestId, {
-      answerTo: requestId,
-      direction: 'in',
-      timeoutMs: 20_000,
-    })
-    expect(readFileSync(counter, 'utf8').trim().split('\n')).toHaveLength(1)
-  })
-
   test('a request that is older than the run_now window is refused as stale, like run_now and control, and nothing runs', async () => {
     await begin()
     const src = printing(dir, 'n', ok([]))

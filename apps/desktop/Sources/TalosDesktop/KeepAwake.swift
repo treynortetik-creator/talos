@@ -108,6 +108,10 @@ final class KeepAwake: ObservableObject {
     }
   }
 
+  /// The switch's own words: a Mac without a battery has no lid and is always plugged in.
+  static func title(battery: Bool) -> String { battery ? "Keep my Mac awake while it's plugged in" : "Keep my Mac awake" }
+  static func scope(battery: Bool) -> String { "Only while Talos is open." + (battery ? " Closing the lid can still put it to sleep." : "") }
+
   static func caption(_ s: Status) -> String {
     let base = "Stops the Mac from sleeping on its own while it is plugged in. A closed lid, Sleep from the Apple menu and low battery can still put it to sleep."
     switch s {
@@ -119,6 +123,16 @@ final class KeepAwake: ObservableObject {
 }
 
 struct SystemPower: PowerSource {
+  /// Whether this Mac has a battery of its own (a UPS is not one). Can't tell: true, the laptop's words.
+  static var hasBattery: Bool {
+    guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+      let list = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef]
+    else { return true }
+    return list.contains {
+      (IOPSGetPowerSourceDescription(info, $0)?.takeUnretainedValue() as? [String: Any])?[kIOPSTypeKey] as? String == kIOPSInternalBatteryType
+    }
+  }
+
   var onAC: Bool {
     guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
       let type = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() as String?

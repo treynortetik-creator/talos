@@ -2,13 +2,14 @@
 // scripts/ci-runner.sh (the glue for .github/workflows/ci-runner.yml) and the workflow files themselves. The script is tested by
 // running it, with a fake `gh`, `caffeinate`, `sysctl` and tools on the PATH and a fake ci-local.sh that writes down how it was
 // called. The workflows are plain text, so what is checked is what they say: their triggers, their token, their pins.
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, describe, expect, it } from 'vitest'
 import { RUNNER_VARS } from './ci-test-env'
+import { spawnAsync } from './run-async.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = join(here, '..')
@@ -46,12 +47,12 @@ function env(extra: Record<string, string> = {}, path?: string): Record<string, 
   if (path) e.PATH = `${path}:${e.PATH}`
   return { ...e, ...extra }
 }
-function sh(code: string, extra: Record<string, string> = {}, path?: string) {
-  const r = spawnSync('bash', ['-c', `. "${script}"\n${code}`], { env: env(extra, path), encoding: 'utf8' })
+async function sh(code: string, extra: Record<string, string> = {}, path?: string) {
+  const r = await spawnAsync('bash', ['-c', `. "${script}"\n${code}`], { env: env(extra, path), encoding: 'utf8' })
   return { code: r.status, out: r.stdout, err: r.stderr }
 }
-function run(sub: string, extra: Record<string, string> = {}, path?: string, scriptPath = script) {
-  const r = spawnSync('bash', [scriptPath, sub], { env: env(extra, path), encoding: 'utf8' })
+async function run(sub: string, extra: Record<string, string> = {}, path?: string, scriptPath = script) {
+  const r = await spawnAsync('bash', [scriptPath, sub], { env: env(extra, path), encoding: 'utf8' })
   return { code: r.status, out: r.stdout, err: r.stderr }
 }
 
@@ -64,7 +65,7 @@ const prEnv = {
   PR_HEAD_REPO: 'owner/talos-app',
 }
 
-describe('a test never inherits the outer run', () => {
+describe.concurrent('a test never inherits the outer run', () => {
   // The suites run inside a ci-runner.yml job, so every variable that workflow sets is in their environment; a copy of
   // ci-runner.sh or ci-local.sh under test that read one (CI_PLAN_SHA, say) would test or post for the real commit.
   itRunnerYml('cleanEnv drops every variable ci-runner.yml sets', () => {
@@ -74,18 +75,18 @@ describe('a test never inherits the outer run', () => {
   })
 })
 
-describe('ci-runner.sh guard: a PR never runs here, plain refs do', () => {
-  it('refuses a well-formed same-repo PR, for guard and for plan, with the reason', () => {
+describe.concurrent('ci-runner.sh guard: a PR never runs here, plain refs do', () => {
+  it('refuses a well-formed same-repo PR, for guard and for plan, with the reason', async () => {
     // A branch cut before the PR move still carries a workflow that starts the self-hosted jobs; the base's script stops them.
     for (const sub of ['guard', 'plan']) {
-      const r = run(sub, prEnv)
+      const r = await run(sub, prEnv)
       expect(r.code, sub).toBe(1)
       expect(r.err, sub).toMatch(/refusing: a pull request runs on the hosted pr-hosted job \(ci-runner\.yml\)/)
       expect(r.err, sub).toMatch(/cut the branch from the current base/)
     }
   })
 
-  it('refuses every other PR too: a fork, a draft, a bad number or sha', () => {
+  it('refuses every other PR too: a fork, a draft, a bad number or sha', async () => {
     for (const extra of [
       { PR_HEAD_REPO: 'someone/talos-app' },
       { PR_HEAD_REPO: '' },
@@ -95,11 +96,11 @@ describe('ci-runner.sh guard: a PR never runs here, plain refs do', () => {
       { PR_HEAD_SHA: 'abc123' },
       { GITHUB_REPOSITORY: '' },
     ]) {
-      expect(run('guard', { ...prEnv, ...extra }).code, JSON.stringify(extra)).toBe(1)
+      expect((await run('guard', { ...prEnv, ...extra })).code, JSON.stringify(extra)).toBe(1)
     }
   })
 
-  it('refuses a dispatch ref that could be an option or a command', () => {
+  it('refuses a dispatch ref that could be an option or a command', async () => {
     for (const ref of [
       '',
       '--help',
@@ -114,35 +115,35 @@ describe('ci-runner.sh guard: a PR never runs here, plain refs do', () => {
       'a\nb',
       'x'.repeat(201),
     ]) {
-      const r = run('guard', { GITHUB_EVENT_NAME: 'workflow_dispatch', INPUT_REF: ref })
+      const r = await run('guard', { GITHUB_EVENT_NAME: 'workflow_dispatch', INPUT_REF: ref })
       expect(r.code, JSON.stringify(ref)).toBe(1)
     }
   })
 })
 
-describe('ci-runner.sh guard: the nightly schedule tests main, as a full sha', () => {
+describe.concurrent('ci-runner.sh guard: the nightly schedule tests main, as a full sha', () => {
   const nightly = {
     GITHUB_EVENT_NAME: 'schedule',
     GITHUB_REPOSITORY: 'owner/talos-app',
     GITHUB_REF: 'refs/heads/main',
     GITHUB_SHA: SHA,
   }
-  it('refuses another ref, a short or odd sha, and no repository', () => {
-    expect(run('guard', { ...nightly, GITHUB_REF: 'refs/heads/feat/x' }).code).toBe(1)
-    expect(run('guard', { ...nightly, GITHUB_SHA: SHA.slice(0, 7) }).code).toBe(1)
-    expect(run('guard', { ...nightly, GITHUB_SHA: `${SHA.slice(1)};` }).code).toBe(1)
-    expect(run('guard', { ...nightly, GITHUB_REPOSITORY: '' }).code).toBe(1)
+  it('refuses another ref, a short or odd sha, and no repository', async () => {
+    expect((await run('guard', { ...nightly, GITHUB_REF: 'refs/heads/feat/x' })).code).toBe(1)
+    expect((await run('guard', { ...nightly, GITHUB_SHA: SHA.slice(0, 7) })).code).toBe(1)
+    expect((await run('guard', { ...nightly, GITHUB_SHA: `${SHA.slice(1)};` })).code).toBe(1)
+    expect((await run('guard', { ...nightly, GITHUB_REPOSITORY: '' })).code).toBe(1)
   })
 })
 
-describe('ci-runner.sh guard: a push is tested only when it made refs/heads/main', () => {
+describe.concurrent('ci-runner.sh guard: a push is tested only when it made refs/heads/main', () => {
   const push = {
     GITHUB_EVENT_NAME: 'push',
     GITHUB_REPOSITORY: 'owner/talos-app',
     GITHUB_REF: 'refs/heads/main',
     GITHUB_SHA: SHA,
   }
-  it('refuses any other ref, a tag called main, and a missing ref, with the reason', () => {
+  it('refuses any other ref, a tag called main, and a missing ref, with the reason', async () => {
     for (const ref of [
       'refs/heads/feat/x',
       'refs/heads/main2',
@@ -152,14 +153,14 @@ describe('ci-runner.sh guard: a push is tested only when it made refs/heads/main
       'refs/pull/12/merge',
       '',
     ]) {
-      const r = run('guard', { ...push, GITHUB_REF: ref })
+      const r = await run('guard', { ...push, GITHUB_REF: ref })
       expect(r.code, JSON.stringify(ref)).toBe(1)
       expect(r.err, JSON.stringify(ref)).toContain('only refs/heads/main')
     }
   })
 })
 
-describe('ci-runner.sh run: the call into ci-local.sh', () => {
+describe.concurrent('ci-runner.sh run: the call into ci-local.sh', () => {
   /** A repo with an origin, a fake ci-local.sh that records its arguments and the settings it was given, and fake tools. */
   function setup() {
     const T = scratch()
@@ -198,13 +199,13 @@ describe('ci-runner.sh run: the call into ci-local.sh', () => {
       gh: 's=open; [ -n "$GH_PR_STATE" ] && s=$GH_PR_STATE; echo $s',
       bun: `echo ${/bun-version: ([\d.]+)/.exec(ciYml)?.[1]}`, // the pinned bun, as the workflow's tools step leaves it
     })
-    return { T, clone, copy, fakeLocal, b, real, calls: join(T, 'calls') }
+    return { T, copy, fakeLocal, b, real, calls: join(T, 'calls') }
   }
   const home = () => scratch()
 
-  it('refuses to start ci-local.sh when the bun on PATH is not the pin and the cache has no copy of it', () => {
+  it('refuses to start ci-local.sh when the bun on PATH is not the pin and the cache has no copy of it', async () => {
     const s = setup()
-    const r = run(
+    const r = await run(
       'run',
       {
         ...{ GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REPOSITORY: 'owner/talos-app', INPUT_REF: 'feat/x' },
@@ -221,10 +222,10 @@ describe('ci-runner.sh run: the call into ci-local.sh', () => {
     expect(existsSync(s.calls)).toBe(false)
   })
 
-  it("a dispatch run calls it with --ref, with the runner's settings, its scratch under the cache", () => {
+  it("a dispatch run calls it with --ref, with the runner's settings, its scratch under the cache", async () => {
     const s = setup()
     const h = home()
-    const r = run(
+    const r = await run(
       'run',
       {
         GITHUB_EVENT_NAME: 'workflow_dispatch',
@@ -253,9 +254,9 @@ describe('ci-runner.sh run: the call into ci-local.sh', () => {
     expect(r.out).toContain(`ci-runner: bun: ${pin} (${h}/.cache/talos-ci/bun-bin/${pin}/bun)`)
   })
 
-  it('the nightly run tests the sha main had when it started, with --full, so nothing is skipped', () => {
+  it('the nightly run tests the sha main had when it started, with --full, so nothing is skipped', async () => {
     const s = setup()
-    const r = run(
+    const r = await run(
       'run',
       {
         GITHUB_EVENT_NAME: 'schedule',
@@ -280,9 +281,9 @@ describe('ci-runner.sh run: the call into ci-local.sh', () => {
     expect(readFileSync(s.calls, 'utf8')).toContain('CI_NIGHTLY=1\n')
   })
 
-  it('a fork never reaches ci-local.sh', () => {
+  it('a fork never reaches ci-local.sh', async () => {
     const s = setup()
-    const r = run(
+    const r = await run(
       'run',
       {
         ...prEnv,
@@ -300,9 +301,9 @@ describe('ci-runner.sh run: the call into ci-local.sh', () => {
     expect(existsSync(s.calls)).toBe(false)
   })
 
-  it('without a token it stops: statuses could not be posted, and a green with no statuses would mislead', () => {
+  it('without a token it stops: statuses could not be posted, and a green with no statuses would mislead', async () => {
     const s = setup()
-    const r = run(
+    const r = await run(
       'run',
       {
         ...{ GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REPOSITORY: 'owner/talos-app', INPUT_REF: 'feat/x' },
@@ -319,7 +320,7 @@ describe('ci-runner.sh run: the call into ci-local.sh', () => {
   })
 })
 
-describe("ci-runner.sh sweep: a status this run left pending is closed, nobody else's is touched", () => {
+describe.concurrent("ci-runner.sh sweep: a status this run left pending is closed, nobody else's is touched", () => {
   const url = 'https://example.test/actions/runs/7'
   const fakeGh = (rows: string, readFails = false) => {
     const T = scratch()
@@ -338,7 +339,7 @@ ${readFails ? 'exit 1' : `printf '%b' '${rows}'`}`,
     return { GITHUB_REPOSITORY: 'owner/talos-app', CI_STATUS_URL: url, CI_SHA_FILE: join(T, 'sha') }
   }
 
-  it("posts error for a local-ci status that is pending and carries this run's link, and for nothing else", () => {
+  it("posts error for a local-ci status that is pending and carries this run's link, and for nothing else", async () => {
     const g = fakeGh(
       `${[
         `local-ci/check\tpending\t${url}`, // ours, pending: closed
@@ -351,7 +352,7 @@ ${readFails ? 'exit 1' : `printf '%b' '${rows}'`}`,
         `ci-part/bridge-shard-2\tpending\t${url}`, // ours, a part of check posted from another machine: closed too
       ].join('\\n')}\\n`,
     )
-    const r = run('sweep', envFor(g.T), g.b)
+    const r = await run('sweep', envFor(g.T), g.b)
     expect(r.code).toBe(0)
     const posts = g.posts()
     expect(posts).toHaveLength(4)
@@ -371,48 +372,46 @@ ${readFails ? 'exit 1' : `printf '%b' '${rows}'`}`,
   })
 })
 
-describe('ci-runner.sh verdict: the last verdict on main, and why newer commits have none', () => {
+describe.concurrent('ci-runner.sh verdict: the last verdict on main, and why newer commits have none', () => {
   const ok = (c: string) => `local-ci/${c}\tsuccess\tpassed on ci-runner in 40s`
   const five = ['check', 'mod', 'image', 'desktop', 'mobile'] // browser is cut: ad-hoc live runs, docs/CI-LOCAL.md
   const allPassed = five.map(ok)
-  const classify = (lines: string[]) =>
-    sh(`ci_classify <<'X'\n${lines.join('\n')}\nX`)
-      .out.replace(/\n$/, '')
-      .split('\t')
+  const classify = async (lines: string[]) =>
+    (await sh(`ci_classify <<'X'\n${lines.join('\n')}\nX`)).out.replace(/\n$/, '').split('\t')
 
   describe('the grading of one commit (ci_classify)', () => {
-    it('all five contexts, each "passed on ...", is green', () => {
-      expect(classify(allPassed)[0]).toBe('green')
+    it('all five contexts, each "passed on ...", is green', async () => {
+      expect((await classify(allPassed))[0]).toBe('green')
     })
     describe('local-ci/nyx: required when the run posted it, never when it did not', () => {
       const skipped = (c: string) => `local-ci/${c}\tsuccess\tskipped: no ${c} inputs changed since abc1234`
       const nyxOnly = (nyx: string) => [...five.map(skipped), nyx]
-      it('a Nyx-only plan (the five skipped as unaffected) with nyx red is red', () => {
-        expect(classify(nyxOnly('local-ci/nyx\tfailure\tfailed on ci-runner'))[0]).toBe('red')
-        expect(classify(nyxOnly('local-ci/nyx\tpending\trunning'))[0]).toBe('pending')
-        expect(classify(nyxOnly('local-ci/nyx\terror\tcancelled'))[0]).toBe('interrupted')
+      it('a Nyx-only plan (the five skipped as unaffected) with nyx red is red', async () => {
+        expect((await classify(nyxOnly('local-ci/nyx\tfailure\tfailed on ci-runner')))[0]).toBe('red')
+        expect((await classify(nyxOnly('local-ci/nyx\tpending\trunning')))[0]).toBe('pending')
+        expect((await classify(nyxOnly('local-ci/nyx\terror\tcancelled')))[0]).toBe('interrupted')
       })
     })
-    it('a cancelled run\'s "not tested:" error is no verdict, never red or green; a real failure beside it is still red', () => {
+    it('a cancelled run\'s "not tested:" error is no verdict, never red or green; a real failure beside it is still red', async () => {
       const cancelled = five.map(
         (c) => `local-ci/${c}\terror\tnot tested: run cancelled before this job reported (on ci-runner); re-run`,
       )
-      expect(classify(cancelled)[0]).not.toMatch(/^(red|green)$/)
+      expect((await classify(cancelled))[0]).not.toMatch(/^(red|green)$/)
       const half = allPassed.map((l, i) => (i < 3 ? l : (cancelled[i] as string)))
-      expect(classify(half)[0]).not.toMatch(/^(red|green)$/)
+      expect((await classify(half))[0]).not.toMatch(/^(red|green)$/)
       const red = [`local-ci/check\tfailure\tfailed on ci-runner`, ...cancelled.slice(1)]
-      expect(classify(red)[0]).toBe('red')
+      expect((await classify(red))[0]).toBe('red')
     })
 
-    it('a missing context is never green: a stubbed job or a shortened JOBS list leaves one out', () => {
+    it('a missing context is never green: a stubbed job or a shortened JOBS list leaves one out', async () => {
       for (const gone of five) {
-        const r = classify(allPassed.filter((l) => !l.startsWith(`local-ci/${gone}\t`)))
+        const r = await classify(allPassed.filter((l) => !l.startsWith(`local-ci/${gone}\t`)))
         expect(r[0], gone).toBe('partial')
         expect(r[1], gone).toContain(gone)
       }
-      expect(classify(allPassed.slice(0, 3))[0]).toBe('partial') // JOBS cut to three
+      expect((await classify(allPassed.slice(0, 3)))[0]).toBe('partial') // JOBS cut to three
     })
-    it('a skipped job is never green, whatever the reason it gives', () => {
+    it('a skipped job is never green, whatever the reason it gives', async () => {
       for (const why of [
         'skipped (no desktop changes)',
         'skipped (swift is not installed)',
@@ -420,12 +419,12 @@ describe('ci-runner.sh verdict: the last verdict on main, and why newer commits 
         'skipped (passed on a rumour)',
         '',
       ]) {
-        const r = classify([...allPassed.slice(0, 3), `local-ci/desktop\tsuccess\t${why}`, ok('mobile')])
+        const r = await classify([...allPassed.slice(0, 3), `local-ci/desktop\tsuccess\t${why}`, ok('mobile')])
         expect(r[0], why).toBe('skipped')
         expect(r[1], why).toContain('desktop')
       }
     })
-    it('that skip is read only as exactly those words, and never for check, the job that always runs', () => {
+    it('that skip is read only as exactly those words, and never for check, the job that always runs', async () => {
       const withDesktop = (d: string) => [...allPassed.slice(0, 3), `local-ci/desktop\tsuccess\t${d}`, ok('mobile')]
       for (const d of [
         'skipped: no affected files.',
@@ -434,55 +433,55 @@ describe('ci-runner.sh verdict: the last verdict on main, and why newer commits 
         'skipped (no affected files)',
         ' skipped: no affected files',
       ]) {
-        expect(classify(withDesktop(d))[0], d).toBe('skipped')
+        expect((await classify(withDesktop(d)))[0], d).toBe('skipped')
       }
       const checkSkipped = allPassed.map((l) =>
         l.startsWith('local-ci/check\t') ? 'local-ci/check\tsuccess\tskipped: no affected files' : l,
       )
-      expect(classify(checkSkipped)[0]).toBe('skipped')
-      expect(classify(checkSkipped)[1]).toContain('check')
+      expect((await classify(checkSkipped))[0]).toBe('skipped')
+      expect((await classify(checkSkipped))[1]).toContain('check')
     })
-    it('pending, failed and errored contexts are not green, and each is named', () => {
+    it('pending, failed and errored contexts are not green, and each is named', async () => {
       const swap = (c: string, state: string, d = 'x') =>
         allPassed.map((l) => (l.startsWith(`local-ci/${c}\t`) ? `local-ci/${c}\t${state}\t${d}` : l))
-      expect(classify(swap('image', 'pending'))).toEqual(['pending', 'still pending: image'])
+      expect(await classify(swap('image', 'pending'))).toEqual(['pending', 'still pending: image'])
       // a job already in error is named while others are unfinished, or never reported
       const err = swap('image', 'error', 'not tested: failed there')
       expect(
-        classify([...err.filter((r) => !r.startsWith('local-ci/mod\t')), 'local-ci/mod\tpending\trunning']),
+        await classify([...err.filter((r) => !r.startsWith('local-ci/mod\t')), 'local-ci/mod\tpending\trunning']),
       ).toEqual(['pending', 'still pending: mod; error state: image'])
-      expect(classify(err.filter((r) => !r.startsWith('local-ci/mod\t')))).toEqual([
+      expect(await classify(err.filter((r) => !r.startsWith('local-ci/mod\t')))).toEqual([
         'partial',
         'never reported: mod; error state: image',
       ])
-      expect(classify(swap('mod', 'failure'))[0]).toBe('red')
-      expect(classify(swap('mod', 'failure'))[1]).toContain('failed: mod')
-      expect(classify(swap('mod', 'error'))[0]).toBe('interrupted')
-      expect(classify(swap('mod', 'brand-new-state'))[0]).toBe('interrupted') // an unknown value degrades to not-green
+      expect((await classify(swap('mod', 'failure')))[0]).toBe('red')
+      expect((await classify(swap('mod', 'failure')))[1]).toContain('failed: mod')
+      expect((await classify(swap('mod', 'error')))[0]).toBe('interrupted')
+      expect((await classify(swap('mod', 'brand-new-state')))[0]).toBe('interrupted') // an unknown value degrades to not-green
     })
-    it('a final failure is RED even when other jobs never reported, were skipped or errored; nothing hides it', () => {
+    it('a final failure is RED even when other jobs never reported, were skipped or errored; nothing hides it', async () => {
       const failMod = allPassed.map((l) => (l.startsWith('local-ci/mod\t') ? 'local-ci/mod\tfailure\tx' : l))
       const noMobile = failMod.filter((l) => !l.startsWith('local-ci/mobile\t'))
-      const r1 = classify(noMobile)
+      const r1 = await classify(noMobile)
       expect(r1[0]).toBe('red')
       expect(r1[1]).toContain('failed: mod')
       expect(r1[1]).toContain('never reported: mobile')
       const skippedToo = failMod.map((l) =>
         l.startsWith('local-ci/desktop\t') ? 'local-ci/desktop\tsuccess\tskipped (x)' : l,
       )
-      expect(classify(skippedToo)[0]).toBe('red')
-      expect(classify(skippedToo)[1]).toContain('skipped: desktop')
+      expect((await classify(skippedToo))[0]).toBe('red')
+      expect((await classify(skippedToo))[1]).toContain('skipped: desktop')
       const errToo = failMod.map((l) => (l.startsWith('local-ci/image\t') ? 'local-ci/image\terror\tx' : l))
-      expect(classify(errToo)[0]).toBe('red')
-      expect(classify(errToo)[1]).toContain('error state: image')
+      expect((await classify(errToo))[0]).toBe('red')
+      expect((await classify(errToo))[1]).toContain('error state: image')
     })
-    it('other contexts are ignored, and the first of a repeated context (the newest) wins', () => {
-      expect(classify(['ci/other\tfailure\tx', ...allPassed])[0]).toBe('green')
-      expect(classify(['local-ci/mod\tfailure\tnew', ...allPassed])[0]).toBe('red')
-      expect(classify([...allPassed, 'local-ci/mod\tfailure\told'])[0]).toBe('green')
+    it('other contexts are ignored, and the first of a repeated context (the newest) wins', async () => {
+      expect((await classify(['ci/other\tfailure\tx', ...allPassed]))[0]).toBe('green')
+      expect((await classify(['local-ci/mod\tfailure\tnew', ...allPassed]))[0]).toBe('red')
+      expect((await classify([...allPassed, 'local-ci/mod\tfailure\told']))[0]).toBe('green')
     })
-    it('hostile description text is data: it cannot turn a skip into a pass', () => {
-      const r = classify([
+    it('hostile description text is data: it cannot turn a skip into a pass', async () => {
+      const r = await classify([
         ...allPassed.slice(0, 4),
         'local-ci/mobile\tsuccess\t$(touch /tmp/x); passed on\tpassed on x',
       ])
@@ -515,8 +514,8 @@ esac
 [ -f "$f" ] || exit 1
 head -n "$limit" "$f"`,
     })
-    const go = (args: string[] = []) => {
-      const r = spawnSync('bash', [script, 'verdict', ...args], {
+    const go = async (args: string[] = []) => {
+      const r = await spawnAsync('bash', [script, 'verdict', ...args], {
         env: env({ GITHUB_REPOSITORY: 'owner/talos-app', FIX: fix }, b),
         encoding: 'utf8',
       })
@@ -532,17 +531,17 @@ head -n "$limit" "$f"`,
   const c = (ch: string) => ch.repeat(40)
   const [A, B] = ['a', 'b'].map(c)
 
-  it('reads every status of a commit: local-ci rows past the first 30, and past the first 100, still count', () => {
+  it('reads every status of a commit: local-ci rows past the first 30, and past the first 100, still count', async () => {
     // 110 other rows come first, so the five local-ci rows sit after row 100: only a --paginate read sees them
     const noise = Array.from({ length: 110 }, (_, i) => `ci/other-${i}\tsuccess\tok`)
     const w = world([A], { [A]: [...noise, ...allPassed] })
-    const r = w.go()
+    const r = await w.go()
     expect(r.code).toBe(0)
     expect(r.out).toContain('last verdict: aaaaaaa GREEN')
     expect(r.calls).toContain('per_page=100')
   })
 
-  it('a red verdict is printed as red with the failed job named, exit 1; it is a verdict, so older commits are not read', () => {
+  it('a red verdict is printed as red with the failed job named, exit 1; it is a verdict, so older commits are not read', async () => {
     const w = world([A, B], {
       [A]: allPassed.map((l) =>
         l.replace(
@@ -552,35 +551,35 @@ head -n "$limit" "$f"`,
       ),
       [B]: allPassed,
     })
-    const r = w.go()
+    const r = await w.go()
     expect(r.code).toBe(1)
     expect(r.out).toContain('last verdict: aaaaaaa RED (failed: image')
     expect(r.out).toContain('newer commits with no verdict: none')
     expect(r.calls).not.toContain(B)
   })
 
-  it('no verdict anywhere in the window is exit 2 and says so; it never prints green', () => {
+  it('no verdict anywhere in the window is exit 2 and says so; it never prints green', async () => {
     const w = world([A, B], { [A]: [], [B]: allPassed.slice(0, 4) })
-    const r = w.go()
+    const r = await w.go()
     expect(r.code).toBe(2)
     expect(r.out).toContain('last verdict: none in the last 100 (or all there are) commits')
     expect(r.out).not.toMatch(/GREEN|RED/)
     expect(r.out).toContain('never reported: mobile')
   })
 
-  it('when GitHub cannot be read it says that, on stderr with exit 2, and prints no verdict line at all', () => {
-    const noCommits = world([], {}).go()
+  it('when GitHub cannot be read it says that, on stderr with exit 2, and prints no verdict line at all', async () => {
+    const noCommits = await world([], {}).go()
     expect(noCommits.code).toBe(2)
     expect(noCommits.err).toContain('GitHub was not read')
     expect(noCommits.out).toBe('')
-    const noStatus = world([A, B], { [B]: allPassed }).go() // A's status read fails (a 404 or a network error), B is green
+    const noStatus = await world([A, B], { [B]: allPassed }).go() // A's status read fails (a 404 or a network error), B is green
     expect(noStatus.code).toBe(2)
     expect(noStatus.err).toContain('statuses of aaaaaaa')
     expect(noStatus.out).not.toMatch(/GREEN/)
   })
 })
 
-describe('the workflows', () => {
+describe.concurrent('the workflows', () => {
   const block = (yml: string, key: string) => {
     const lines = yml.split('\n')
     const i = lines.findIndex((l) => new RegExp(`^${key}:`).test(l))
@@ -768,27 +767,25 @@ describe('the workflows', () => {
 
 // local-ci/quick (CI_PUSH_MODE=quick, docs/CI-LOCAL.md "--quick"): not one of the five. Red or pending it is red or pending main, as a
 // red local-ci/* is; passed it is no verdict at all and never green.
-describe('ci_classify and the quick check', () => {
+describe.concurrent('ci_classify and the quick check', () => {
   const five = ['check', 'mod', 'image', 'desktop', 'mobile'] // browser is cut: ad-hoc live runs, docs/CI-LOCAL.md
   const ok = (c: string) => `local-ci/${c}\tsuccess\tpassed on ci-runner in 40s`
-  const classify = (lines: string[]) =>
-    sh(`ci_classify <<'X'\n${lines.join('\n')}\nX`)
-      .out.replace(/\n$/, '')
-      .split('\t')
+  const classify = async (lines: string[]) =>
+    (await sh(`ci_classify <<'X'\n${lines.join('\n')}\nX`)).out.replace(/\n$/, '').split('\t')
   const quick = (state: string, d = 'x') => `local-ci/quick\t${state}\t${d}`
 
-  it('a failed quick check is red, whatever else is there (even nothing)', () => {
-    expect(classify([quick('failure')])).toEqual([
+  it('a failed quick check is red, whatever else is there (even nothing)', async () => {
+    expect(await classify([quick('failure')])).toEqual([
       'red',
       'failed: quick; passed: none; never reported: check mod image desktop mobile',
     ])
-    expect(classify([quick('failure'), ...five.map(ok)])[0]).toBe('red')
-    expect(classify([quick('failure'), ...five.map(ok)])[1]).toContain('failed: quick')
+    expect((await classify([quick('failure'), ...five.map(ok)]))[0]).toBe('red')
+    expect((await classify([quick('failure'), ...five.map(ok)]))[1]).toContain('failed: quick')
     // and the five red beside a passed quick is red too
-    expect(classify([quick('success', 'passed on ci-runner'), 'local-ci/check\tfailure\tx'])[0]).toBe('red')
+    expect((await classify([quick('success', 'passed on ci-runner'), 'local-ci/check\tfailure\tx']))[0]).toBe('red')
   })
-  it('a passed quick check alone is class quick: no verdict, never green', () => {
-    const r = classify([quick('success', 'passed on ci-runner in 90s')])
+  it('a passed quick check alone is class quick: no verdict, never green', async () => {
+    const r = await classify([quick('success', 'passed on ci-runner in 90s')])
     expect(r[0]).toBe('quick')
     expect(r[0]).not.toMatch(/^(red|green)$/)
   })

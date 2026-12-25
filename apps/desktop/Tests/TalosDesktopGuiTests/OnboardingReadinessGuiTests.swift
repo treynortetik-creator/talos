@@ -71,23 +71,16 @@ struct OnboardingReadinessGuiTests {
     #expect(c.factReads >= 4, "it looked several times before it believed it")
   }
 
-  @Test func onTheSdkASignInThatNeverShowsSignedInTimesOutWithPlainWords() async throws {
-    let (co, c, dirs) = try await atSignIn(sdk: true) { _, _ in .fake(signedIn: false) }
-    defer { for d in dirs.split(separator: "|") { try? FileManager.default.removeItem(atPath: String(d)) } }
-    #expect(await pumpUntil(10) { if case .failed = co.flow.signIn { return true } else { return false } })
-    #expect(co.flow.signIn == .failed(OnboardingCopy.signInNotYet))
-    #expect(co.flow.claude == .signIn && !co.flow.startEnabled)
-    #expect(c.factReads >= 3, "it polled until the limit, not once")
-  }
-
   /// On the SDK a login that ended is not a failure by itself: only the facts (or the time limit) end the wait. `auth status` says signed out
   /// here, which on the terminal runtime ends the try the moment the login ends.
-  @Test func onTheSdkALoginThatEndedWithoutSigningInIsNotAnInstantFailure() async throws {
-    let (co, _, dirs) = try await atSignIn(sdk: true, pollLimit: 4) { _, _ in .fake(signedIn: false) }
+  @Test func onTheSdkALoginThatEndedKeepsPollingUntilTheTimeLimitSaysItInPlainWords() async throws {
+    let (co, c, dirs) = try await atSignIn(sdk: true, pollLimit: 2) { _, _ in .fake(signedIn: false) }
     defer { for d in dirs.split(separator: "|") { try? FileManager.default.removeItem(atPath: String(d)) } }
-    await pump(1.2)  // the login ended long ago (it exits as soon as it has the code)
+    await pump(0.6)  // the login ended long ago (it exits as soon as it has the code)
     #expect(co.flow.signIn == .waiting)
     #expect(await pumpUntil(10) { co.flow.signIn == .failed(OnboardingCopy.signInNotYet) })
+    #expect(co.flow.claude == .signIn && !co.flow.startEnabled)
+    #expect(c.factReads >= 3, "it polled until the limit, not once")
   }
 
   /// The control: the terminal runtime still reads the login's own screen, so the same login ending ends the try at once.

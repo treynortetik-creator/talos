@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { workerConfigReaders } from '../../src/supervisor/worker-config.ts'
 import { PYTHON_RULES } from '../../src/supervisor/worker-hook.ts'
-import { foldsCase } from '../../src/supervisor/worker-policy.ts'
+import { fsProbe } from '../../src/supervisor/worker-policy.ts'
 import { buildWorkerSpec, validateSpec, type WorkerInputs } from '../../src/supervisor/worker-spec.ts'
 import { dedicatedThreads, workerPlanner } from '../../src/supervisor/workers-wiring.ts'
 import { compareLaunch, launchedRecord, wantedLaunch } from '../../src/worker-lifecycle/worker-launch.ts'
@@ -21,8 +21,14 @@ afterAll(cleanupReleases)
 
 const NO_MANAGED = join(tmpdir(), 'talos-test-no-managed-settings')
 /** The planner's fence refuses a case-folding temp folder (a Mac's): the launch tests run where the temp folder is case-exact. */
-const TMP_FOLDS = foldsCase(realpathSync(tmpdir()))
-const onCaseExactTmp = it.skipIf(TMP_FOLDS) // skip: the fence refuses a case-folding temp folder (a Mac's), as in worker-spec.test.ts
+// a Mac's temp folder folds case, which a pane's plan refuses: here the probe says it does not
+const realStat = fsProbe.stat
+beforeEach(() => {
+  fsProbe.stat = () => null
+})
+afterEach(() => {
+  fsProbe.stat = realStat
+})
 
 const TELEGRAM = 'telegram@claude-plugins-official'
 const dirs: string[] = []
@@ -57,7 +63,7 @@ const dedicated = (id: string, extra: Record<string, unknown> = {}) => ({
   name: id,
   kind: 'agent',
   session: 'dedicated',
-  session_opts: { cwd: `/home/alex/${id}` },
+  session_opts: { cwd: `/nohome/alex/${id}` },
   ...extra,
 })
 const config = (threads: unknown[]) => ({
@@ -75,7 +81,7 @@ describe('the config reading', () => {
         dedicated('odd', { plugins: 'nope' }),
         dedicated('worse', { plugins: ['a b@m'] }),
       ]),
-      '/home/alex/agent',
+      '/nohome/alex/agent',
     )
     const of = (id: string) => got?.find((t) => t.id === id)
     expect(of('trip')?.threadPlugins).toEqual(['b@m', 'c@m'])
@@ -114,20 +120,20 @@ describe('the launch signature of each thread', () => {
   it('a thread session that was launched without the list restarts, once, after its turn, naming plugins; the others stay', () => {
     const x = readers({ 'a@m': true, 'b@m': false }, [dedicated('trip'), dedicated('work')])
     const at = (id: string): WorkerThread => {
-      const t = dedicatedThreads(config([dedicated('trip'), dedicated('work')]), '/home/alex/agent')?.find(
+      const t = dedicatedThreads(config([dedicated('trip'), dedicated('work')]), '/nohome/alex/agent')?.find(
         (y) => y.id === id,
       ) as WorkerThread
       return { ...t, plugins: x.sig()[id] as string[] }
     }
-    const launchedTrip = launchedRecord(at('trip'), '/home/alex/trip')
-    const launchedWork = launchedRecord(at('work'), '/home/alex/work')
+    const launchedTrip = launchedRecord(at('trip'), '/nohome/alex/trip')
+    const launchedWork = launchedRecord(at('work'), '/nohome/alex/work')
     x.write([dedicated('trip', { plugins: ['b@m'] }), dedicated('work')])
-    const real = () => '/home/alex/trip'
+    const real = () => '/nohome/alex/trip'
     const trip = compareLaunch(launchedTrip, wantedLaunch(at('trip'), real))
     expect(trip).toMatchObject({ kind: 'restart', changed: ['plugins'] })
     const work = compareLaunch(
       launchedWork,
-      wantedLaunch(at('work'), () => '/home/alex/work'),
+      wantedLaunch(at('work'), () => '/nohome/alex/work'),
     )
     expect(work).toEqual({ kind: 'none' })
   })
@@ -172,14 +178,14 @@ describe('the launch’s own settings', () => {
     return JSON.parse(p.settingsJSON).enabledPlugins as Record<string, boolean>
   }
 
-  onCaseExactTmp('a channel plugin by name from another marketplace is never switched on either', () => {
+  it('a channel plugin by name from another marketplace is never switched on either', () => {
     const w = world({ 'a@m': true, 'telegram@other': false })
     const set = enabled(w.plan({ threadPlugins: ['telegram@other', 'a@m'] }))
     expect(set['telegram@other']).not.toBe(true)
     expect(set['a@m']).toBe(true)
   })
 
-  onCaseExactTmp('a listed plugin that is not installed is skipped, with one audit line naming it', () => {
+  it('a listed plugin that is not installed is skipped, with one audit line naming it', () => {
     const w = world()
     const set = enabled(w.plan({ threadPlugins: ['ghost@m', 'b@m'] }))
     expect(set).not.toHaveProperty('ghost@m')
@@ -229,13 +235,10 @@ describe('a thread with an MCP list and a plugin of its own that has a server', 
     return JSON.parse(p.settingsJSON)
   }
 
-  onCaseExactTmp(
-    'the list does not name its server: the plugin stays off for this thread, as the list says (a list is about servers)',
-    () => {
-      const plan = world()
-      expect(settingsOf(plan({ mcpAllow: [], threadPlugins: ['srv@m'] })).enabledPlugins['srv@m']).toBe(false)
-    },
-  )
+  it('the list does not name its server: the plugin stays off for this thread, as the list says (a list is about servers)', () => {
+    const plan = world()
+    expect(settingsOf(plan({ mcpAllow: [], threadPlugins: ['srv@m'] })).enabledPlugins['srv@m']).toBe(false)
+  })
 })
 
 describe('the last check', () => {
@@ -254,7 +257,7 @@ describe('the last check', () => {
         script: join(talosHome, 'workers', '_hook', 'permission-relay.py'),
         python: '/usr/bin/python3',
       },
-      baseEnv: { PATH: '/usr/bin', HOME: '/home/alex' },
+      baseEnv: { PATH: '/usr/bin', HOME: '/nohome/alex' },
       talosHome,
       agentDir,
       cwd: null,
@@ -278,40 +281,34 @@ describe('the last check', () => {
     outsideAgentFolder: true,
   })
 
-  onCaseExactTmp(
-    'the build writes the thread’s plugins on and never a channel plugin, even when asked; the check passes it',
-    () => {
-      const i = inputs({ settingSources: 'user', systemPromptFile: true, threadPlugins: ['b@m', TELEGRAM] })
-      const s = buildWorkerSpec(i)
-      const set = JSON.parse(s.settingsJSON).enabledPlugins
-      expect(set['b@m']).toBe(true)
-      expect(set[TELEGRAM]).toBe(false)
-      expect(() => validateSpec(s, trustedOf(i, s.cwd))).not.toThrow()
-    },
-  )
+  it('the build writes the thread’s plugins on and never a channel plugin, even when asked; the check passes it', () => {
+    const i = inputs({ settingSources: 'user', systemPromptFile: true, threadPlugins: ['b@m', TELEGRAM] })
+    const s = buildWorkerSpec(i)
+    const set = JSON.parse(s.settingsJSON).enabledPlugins
+    expect(set['b@m']).toBe(true)
+    expect(set[TELEGRAM]).toBe(false)
+    expect(() => validateSpec(s, trustedOf(i, s.cwd))).not.toThrow()
+  })
 
-  onCaseExactTmp(
-    'a settings file changed to switch a channel plugin on, or to name something that is not a plugin key, is refused',
-    () => {
-      const i = inputs({ settingSources: 'user', systemPromptFile: true, threadPlugins: ['b@m'] })
-      const s = buildWorkerSpec(i)
-      for (const edit of [
-        (e: Record<string, boolean>) => {
-          e[TELEGRAM] = true
-        },
-        (e: Record<string, boolean>) => {
-          e['x;rm -rf'] = true
-        },
-        (e: Record<string, boolean>) => {
-          e['telegram@other'] = true
-        },
-      ]) {
-        const c = structuredClone(s)
-        const j = JSON.parse(c.settingsJSON)
-        edit(j.enabledPlugins)
-        c.settingsJSON = JSON.stringify(j)
-        expect(() => validateSpec(c, trustedOf(i, c.cwd))).toThrow(/^forbidden_env/)
-      }
-    },
-  )
+  it('a settings file changed to switch a channel plugin on, or to name something that is not a plugin key, is refused', () => {
+    const i = inputs({ settingSources: 'user', systemPromptFile: true, threadPlugins: ['b@m'] })
+    const s = buildWorkerSpec(i)
+    for (const edit of [
+      (e: Record<string, boolean>) => {
+        e[TELEGRAM] = true
+      },
+      (e: Record<string, boolean>) => {
+        e['x;rm -rf'] = true
+      },
+      (e: Record<string, boolean>) => {
+        e['telegram@other'] = true
+      },
+    ]) {
+      const c = structuredClone(s)
+      const j = JSON.parse(c.settingsJSON)
+      edit(j.enabledPlugins)
+      c.settingsJSON = JSON.stringify(j)
+      expect(() => validateSpec(c, trustedOf(i, c.cwd))).toThrow(/^forbidden_env/)
+    }
+  })
 })

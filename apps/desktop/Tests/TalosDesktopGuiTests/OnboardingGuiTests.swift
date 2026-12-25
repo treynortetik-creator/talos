@@ -287,6 +287,7 @@ struct OnboardingCoordinatorGuiTests {
     #expect(await pumpUntil(3) { co.flow.step == .phone })
     #expect(c.markerDuringProvision == [true])  // a quit while it runs reopens setup
     co.actions.chooseThisMacOnly()
+    co.actions.keepAwake(false)
     #expect(co.flow.step == .hello)
     #expect(c.agentStarts == 1)
     #expect(c.shown == 1)
@@ -432,6 +433,7 @@ struct OnboardingCoordinatorGuiTests {
     co.wordsMatch(event: nil, button: NSButton())
     #expect(co.flow.pair == .connecting)
     pairing.onEvent?(.pairConnected)
+    co.actions.keepAwake(false)
     #expect(co.flow.step == .hello)
     #expect(c.agentStarts == 1)
   }
@@ -442,7 +444,8 @@ struct OnboardingCoordinatorGuiTests {
     co.send(.getStarted)
     #expect(await pumpUntil(3) { co.flow.step == .join })
     co.actions.withoutInvite()
-    #expect(await pumpUntil(3) { co.flow.step == .hello })
+    #expect(await pumpUntil(3) { co.flow.step == .awake })
+    co.actions.keepAwake(false)
     #expect(c.startNeedsServer == [false] && c.shown == 1)
     #expect(pairing.starts == 0)  // no code is attempted, so nothing can spin
     #expect(c.shown == 1)
@@ -469,6 +472,7 @@ struct OnboardingCoordinatorGuiTests {
     c.mac.onEvent?(.macFailed(OnboardingCopy.macFailed))
     #expect(co.flow.mac == .failed(OnboardingCopy.macFailed))
     co.actions.setUpWithoutServer()
+    co.actions.keepAwake(false)
     #expect(co.flow.step == .hello)
     #expect(c.shown == 1 && c.closed == 1 && c.hellos == [false])
   }
@@ -545,7 +549,8 @@ struct OnboardingCoordinatorGuiTests {
     #expect(install.has("status.json"), "not ours")
     #expect(dropped.n == 1)
     #expect(co.extras.oldRelayNote == JoinCopy.oldServerMoved(folder: "~/talos-home/" + folder))
-    #expect(await pumpUntil(3) { co.flow.step == .hello })
+    #expect(await pumpUntil(3) { co.flow.step == .awake })
+    co.actions.keepAwake(false)
     #expect(c.startNeedsServer == [false] && pairing.starts == 0 && c.mac.starts == 0)
   }
 
@@ -566,7 +571,8 @@ struct OnboardingCoordinatorGuiTests {
     #expect(try String(contentsOfFile: install.talos + "/bridge.key", encoding: .utf8) == "JOINED")
     #expect(install.has("bridge.env") && install.has("devices.json") && install.has("join-keys"))
     #expect(co.extras.oldRelayNote == JoinCopy.oldServerLeftInPlace)
-    #expect(await pumpUntil(3) { co.flow.step == .hello }, "no dead end: setup goes on without a server")
+    #expect(await pumpUntil(3) { co.flow.step == .awake }, "no dead end: setup goes on without a server")
+    co.actions.keepAwake(false)
     #expect(c.startNeedsServer == [false] && pairing.starts == 0 && c.mac.starts == 0)
   }
 
@@ -584,7 +590,8 @@ struct OnboardingCoordinatorGuiTests {
     #expect(co.flow.step == .join && install.folders.isEmpty && install.has("bridge.key"), "nothing moved, the owner stays")
     co.actions.withoutInvite()  // the screen was refreshed, so this press matches what it shows
     #expect(install.folders.count == 1 && !install.has("bridge.key"))
-    #expect(await pumpUntil(3) { co.flow.step == .hello })
+    #expect(await pumpUntil(3) { co.flow.step == .awake })
+    co.actions.keepAwake(false)
   }
 
   // MARK: #1362 R2-1: a setup that cannot reach a server has a way out, and the choice outlives a relaunch
@@ -606,6 +613,7 @@ struct OnboardingCoordinatorGuiTests {
     #expect(await pumpUntil(3) { if case .failed = co.flow.start { return true } else { return false } })
     #expect(co.flow.step == .readiness && co.flow.offersSetUpWithoutServer)
     co.actions.setUpWithoutServer()
+    co.actions.keepAwake(false)
     #expect(co.flow.step == .hello && co.flow.choseLocalSetup)
     #expect(c.shown == 1 && c.closed == 1 && c.hellos == [false])
     #expect(c.startNeedsServer == [true] && c.agentStarts == 1, "no second server wait")
@@ -626,7 +634,8 @@ struct OnboardingCoordinatorGuiTests {
       provisions: [.ok], signedIn: true, relay: true, oldRelay: true, oldRelayFresh: false, wire: markerWiring(h), hOverride: h)
     #expect(again.flow.choseLocalSetup && !again.flow.needsInviteChoice)
     again.send(.getStarted)
-    #expect(await pumpUntil(3) { again.flow.step == .hello })
+    #expect(await pumpUntil(3) { again.flow.step == .awake })
+    again.actions.keepAwake(false)
     #expect(c2.startNeedsServer == [false])
   }
 
@@ -668,6 +677,7 @@ struct OnboardingCoordinatorGuiTests {
     pairing.onEvent?(.pairWords(["amber", "falcon", "river", "stone"]))
     co.wordsMatch(event: nil, button: NSButton())
     pairing.onEvent?(.pairConnected)
+    co.actions.keepAwake(false)
     #expect(c.log == ["start", "show"], "the chat window opens last, once Talos runs and this Mac is signed in")
     #expect(c.closed == 1)
   }

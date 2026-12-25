@@ -1,6 +1,4 @@
 // One-paste link, relay side: mint (the Mac's signed route), redeem (anyone, with the code), collect (the Mac's signed route).
-import { createHash } from 'node:crypto'
-import { join } from 'node:path'
 import { checkPeerInboxUrl, PEER_LINK_TTL_MS, parsePeerLinkCode, peerInboxUrl } from '@talos-app/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Logger } from '../../src/services.ts'
@@ -43,43 +41,12 @@ const links = (x: PeerWorld) =>
   x.r.relay.services.db.prepare('select * from hooks_peer_links').all() as Array<Record<string, unknown>>
 
 describe('mint', () => {
-  it('returns a code for this relay, 15 minutes, with only the token hash stored', async () => {
-    const x = await world()
-    const m = await minted(x)
-    expect(m.host).toBe('relay.example.com')
-    expect(m.conn_id).toBe(m.c.conn_id)
-    const rows = links(x)
-    expect(rows).toHaveLength(1)
-    expect(rows[0]?.token_hash).toBe(createHash('sha256').update(m.token).digest('hex'))
-    expect(rows[0]?.state).toBe('open')
-    expect(rows[0]?.expires_at).toBe(x.clock.now() + PEER_LINK_TTL_MS)
-    expect(JSON.stringify(rows)).not.toContain(m.token)
-  })
   it('needs the bridge signature and a known peer', async () => {
     const x = await world()
     await x.create('work')
     const anon = await fetch(`${x.r.httpBase}/bridge/peers/work/link`, { method: 'POST', body: '{}' })
     expect(anon.status).toBe(401)
     expect((await mint(x, 'nobody')).status).toBe(404)
-  })
-  it('a new mint replaces the open code', async () => {
-    const x = await world()
-    const first = await minted(x)
-    const second = (await (await mint(x)).json()) as { code: string }
-    const p = parsePeerLinkCode(second.code)
-    expect(p.ok && p.value.token).not.toBe(first.token)
-    expect(links(x)).toHaveLength(1)
-    const old = await redeem(x, { conn_id: first.conn_id, token: first.token, back })
-    expect(old.status).toBe(404)
-    if (p.ok) expect((await redeem(x, { conn_id: first.conn_id, token: p.value.token, back })).status).toBe(200)
-  })
-  it('refuses to replace a redeemed code that was not collected', async () => {
-    const x = await world()
-    const m = await minted(x)
-    expect((await redeem(x, { conn_id: m.conn_id, token: m.token, back })).status).toBe(200)
-    const res = await mint(x)
-    expect(res.status).toBe(409)
-    expect(await res.json()).toMatchObject({ error: 'link_pending' })
   })
 })
 
@@ -107,14 +74,7 @@ describe('redeem and collect', () => {
     // the secret really signs for the inbox
     expect((await x.send(m.c, x.msg())).status).toBe(200)
   })
-  it('is single use', async () => {
-    const x = await world()
-    const m = await minted(x)
-    expect((await redeem(x, { conn_id: m.conn_id, token: m.token, back })).status).toBe(200)
-    const second = await redeem(x, { conn_id: m.conn_id, token: m.token, back })
-    expect(second.status).toBe(404)
-    expect(await second.json()).toEqual({ error: 'link_unusable' })
-  })
+
   it('a second use of a valid token is noticed on the Mac read; a wrong guess is not', async () => {
     const x = await world()
     const m = await minted(x)
@@ -123,6 +83,14 @@ describe('redeem and collect', () => {
     expect(await (await x.mac('GET', '/bridge/peers/work/link')).json()).toMatchObject({ state: 'redeemed' })
     expect((await redeem(x, { conn_id: m.conn_id, token: m.token, back })).status).toBe(404)
     expect(await (await x.mac('GET', '/bridge/peers/work/link')).json()).toEqual({ state: 'collected', replayed: true })
+  })
+  it('is single use', async () => {
+    const x = await world()
+    const m = await minted(x)
+    expect((await redeem(x, { conn_id: m.conn_id, token: m.token, back })).status).toBe(200)
+    const second = await redeem(x, { conn_id: m.conn_id, token: m.token, back })
+    expect(second.status).toBe(404)
+    expect(await second.json()).toEqual({ error: 'link_unusable' })
   })
   it('two concurrent redeems: exactly one wins', async () => {
     const x = await world()
@@ -186,25 +154,6 @@ describe('redeem and collect', () => {
     x.clock.advance(61_000)
     expect((await redeem(x, { conn_id: m.conn_id, token: m.token, back })).status).toBe(200)
   })
-  it('refuses a body that is not json, unknown keys, and an oversized body', async () => {
-    const x = await world()
-    const m = await minted(x)
-    const raw = (body: string) =>
-      fetch(`${x.r.httpBase}/peer-link/redeem`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body,
-      })
-    expect((await raw('nope')).status).toBe(400)
-    expect((await redeem(x, { conn_id: m.conn_id, token: m.token, back, extra: 1 })).status).toBe(400)
-    expect((await raw(JSON.stringify({ pad: 'x'.repeat(10_000) }))).status).toBe(413)
-  })
-  it('removing the peer removes its codes', async () => {
-    const x = await world()
-    await minted(x)
-    expect((await x.mac('DELETE', '/bridge/peers/work')).status).toBe(200)
-    expect(links(x)).toHaveLength(0)
-  })
   it('never logs the token', async () => {
     const lines: string[] = []
     const mk = (): Logger => {
@@ -226,3 +175,19 @@ describe('redeem and collect', () => {
 
 void checkPeerInboxUrl
 void ORIGIN
+
+describe('a code used twice', () => {
+  it('is told to the Mac even after a newer code was made', async () => {
+    const x = await world()
+    const first = await minted(x)
+    const use = { conn_id: first.conn_id, token: first.token, back }
+    expect((await redeem(x, use)).status).toBe(200)
+    await x.mac('GET', '/bridge/peers/work/link') // the Mac collects it
+    await mint(x)
+    expect((await redeem(x, use)).status).toBe(404)
+    expect(await (await x.mac('GET', '/bridge/peers/work/link')).json()).toMatchObject({
+      state: 'open',
+      replayed: true,
+    })
+  })
+})

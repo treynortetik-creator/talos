@@ -48,6 +48,7 @@ import {
 } from './frames-term.ts'
 import { ThreadDoneFrame } from './frames-thread-done.ts'
 import { ThreadTraceRequestFrame, ThreadTraceResponseFrame } from './frames-thread-trace.ts'
+import { ThreadWarmFrame } from './frames-thread-warm.ts'
 import { VoiceLocalFrame, VoiceLocalResultFrame } from './frames-voice-local.ts'
 import { WaitingRequestFrame, WaitingResultFrame } from './frames-waiting.ts'
 import { MAX_QUERY_CHARS, MAX_QUERY_TERMS } from './fts-query.ts'
@@ -69,6 +70,7 @@ import {
   Ulid,
   ViewId,
 } from './ids.ts'
+import { MacVersion } from './mac-update.ts'
 import { McpAddedRequestFrame, McpAddedResultFrame } from './mcp-added.ts'
 import { SessionMcpServersFrame } from './mcp-servers.ts'
 import {
@@ -131,8 +133,8 @@ import { ShareContent } from './share.ts'
 import { SPEAK_MAX_MARKS, SPEAK_MAX_PARTS } from './speak.ts'
 import { WAITING_HASH_MAX } from './status-waiting.ts'
 import { MAX_THREAD_SESSION_STATES, ThreadSessionStateItem, WorkersStatus } from './thread-sessions.ts'
+import { ThreadSleepFrame, ThreadUse } from './thread-use.ts'
 import { TurnPushFrame } from './turn-push.ts'
-import { UndoMark, UndoRequestFrame, UndoRequestResultFrame } from './undo.ts'
 
 // Sha256Ref lives in ids.ts (exported; SCHEDULES S2.1) so schedules.ts can use it without an import cycle.
 // The envelope builders are in frame-base.ts and the card frames in frames-cards.ts; both are part of this module's exports.
@@ -264,6 +266,8 @@ export const ReadyFrame = frame('ready', {
   not_delivered: z.array(MsgId).max(200).optional().catch(undefined),
   /** Messages still on the relay until their device is paired with the Mac (receipt `waiting`), newest first. Absent: none. */
   waiting: z.array(MsgId).max(200).optional().catch(undefined),
+  /** When each thread was last used and which ones sleep (thread-use.ts). Absent from an older relay. */
+  thread_use: ThreadUse.optional().catch(undefined),
   statuses: tolerantArray(ThreadStatus).optional(),
   /** What the RELAY supports (e.g. 'schedules/1'). The bridge mints no schedule card until this lists it (S1.5). */
   features: FeatureList.optional(),
@@ -405,8 +409,6 @@ export const ReplyFrame = frame('reply', {
 export const ReceiptFrame = frame('receipt', {
   message_id: MsgId,
   state: z.enum(['waiting', 'delivered', 'seen', 'not_delivered']),
-  /** The message's undo point, on a `delivered` from a bridge that can undo, to a relay with undo/1 (undo.ts). */
-  undo: UndoMark,
 })
 
 /**
@@ -548,9 +550,7 @@ export const CatchupSnapshotFrame = frame('catchup.snapshot', {
   /** Every card that still waits. One the device holds as waiting that is in neither list has ended. */
   pending: z.array(CardId),
   /** Delivery marks that moved meanwhile, for the rows the device keeps. */
-  receipts: z.array(
-    z.object({ message_id: MsgId, state: z.enum(['delivered', 'seen', 'not_delivered']), undo: UndoMark }),
-  ),
+  receipts: z.array(z.object({ message_id: MsgId, state: z.enum(['delivered', 'seen', 'not_delivered']) })),
   /** App views that ended meanwhile (the last `app.update` of each). */
   app_states: z.array(
     z.object({
@@ -875,6 +875,8 @@ export const RECOVER_SENT_TEXT =
 export const AgentRecoverFrame = ownerFrame('agent.recover', {
   control_id: Ulid,
   action: z.string().min(1).max(40), // unknown actions are refused by the receiver
+  /** update_mac and cancel_mac_update (mac-update.ts): the one version the owner means. Signed like the rest. */
+  update_version: MacVersion.optional(),
   stepup_token: z.string().max(200).optional(), // old apps only: ignored and stripped, not signed
 })
 export const AgentRecoverResultFrame = frame('agent.recover.result', {
@@ -1297,6 +1299,8 @@ export const frameSchemas = {
   'thread.read': ThreadReadFrame,
   'thread.unread': ThreadUnreadFrame,
   'thread.done': ThreadDoneFrame,
+  'thread.warm': ThreadWarmFrame,
+  'thread.sleep': ThreadSleepFrame,
   'config.sync': ConfigSyncFrame,
   'config.patch': ConfigPatchFrame,
   'catchup.batch': CatchupBatchFrame,
@@ -1334,8 +1338,6 @@ export const frameSchemas = {
   'thread.session.control': ThreadSessionControlFrame,
   'agent.recover': AgentRecoverFrame,
   'agent.recover.result': AgentRecoverResultFrame,
-  'undo.request': UndoRequestFrame,
-  'undo.request.result': UndoRequestResultFrame,
   'plugin.add.request': PluginAddRequestFrame,
   'plugin.add.result': PluginAddResultFrame,
   'quiet.lines': QuietLinesFrame,

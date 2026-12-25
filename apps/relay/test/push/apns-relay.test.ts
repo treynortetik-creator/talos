@@ -164,15 +164,6 @@ describe('signed registration', () => {
     expect((await post(w, await signed(w, { token: TOKEN2 }, other), other.deviceId)).status).toBe(204)
     expect(w.r.runtime.store.listPushDevices().map((d) => d.deviceId)).toEqual([other.deviceId])
   })
-
-  it('unregister removes only this phone', async () => {
-    const w = await world()
-    const other = await addDevice(w.r)
-    await register(w, { token: TOKEN })
-    await post(w, await signed(w, { token: TOKEN2 }, other), other.deviceId)
-    expect((await post(w, await signed(w, { op: 'unregister', token: undefined, env: undefined }))).status).toBe(204)
-    expect(tokens(w)).toEqual([TOKEN2])
-  })
 })
 
 describe('delivery through the real relay', () => {
@@ -189,14 +180,6 @@ describe('delivery through the real relay', () => {
       badge: 0,
       category: 'TALOS_OPEN',
     })
-  })
-
-  it('a card push to the phone carries the card category and card id', async () => {
-    const w = await world()
-    await register(w)
-    const card = 'c_01JBF3V7Q8K2M4N6P8R0S2T4V6'
-    await w.r.runtime.push.notify({ template: 'needs_you', thread_id: 'general', card_id: card })
-    expect(w.fake.requests[0]?.body.aps).toMatchObject({ category: 'TALOS_CARD' })
   })
 
   it('410 deletes the token; the next push finds no phone', async () => {
@@ -352,19 +335,6 @@ describe('rules and dedupe (CorePush over the relay store and a real sender)', (
     relay = null
     fake = null
   })
-
-  it('web push keeps working next to a phone: a browser endpoint is always sent', async () => {
-    const { w, push, web } = await rig({}, [
-      'https://fcm.googleapis.com/send/abc',
-      'https://updates.push.services.mozilla.com/x',
-    ])
-    await push.notify({ template: 'reply', thread_id: 'general' })
-    expect(w.fake.requests).toHaveLength(1)
-    expect(web.sent.map((s) => s.endpoint)).toEqual([
-      'https://fcm.googleapis.com/send/abc',
-      'https://updates.push.services.mozilla.com/x',
-    ])
-  })
 })
 
 describe('forApple (what Apple may read)', () => {
@@ -378,7 +348,6 @@ describe('forApple (what Apple may read)', () => {
         { id: slug, name: 'Severance talks with Bob', kind, order: 9, notify: 'all' },
       ],
     }) as AgentConfigT
-  const CARD = 'c_01JBF3V7Q8K2M4N6P8R0S2T4V6'
   const mint = (t: string) => `r_${t.length}XXXXXXXXXXXXXXX`.slice(0, 18)
   const apple = (mode: 'fixed_only' | 'all' | 'none', kind: 'agent' | 'fixed', cardId?: string) =>
     forApple(
@@ -400,10 +369,23 @@ describe('forApple (what Apple may read)', () => {
     expect(p.notification.navigate).toMatch(/^\/open\/r_/)
     expect(p.talos.thread_id).toBeUndefined()
   })
+
   it('a card in a named thread keeps the card (a random id) and loses the thread', () => {
+    const CARD = 'c_01JBF3V7Q8K2M4N6P8R0S2T4V6'
     const p = apple('all', 'fixed', CARD)
     expect(JSON.stringify(p)).not.toMatch(/severance/i)
     expect(p.notification.navigate).toBe(`/card/${CARD}`)
     expect(p.talos.card_id).toBe(CARD)
+  })
+})
+
+describe('turning notifications off', () => {
+  it('unregister removes only this phone', async () => {
+    const w = await world()
+    const other = await addDevice(w.r)
+    await register(w, { token: TOKEN })
+    await post(w, await signed(w, { token: TOKEN2 }, other), other.deviceId)
+    expect((await post(w, await signed(w, { op: 'unregister', token: undefined, env: undefined }))).status).toBe(204)
+    expect(tokens(w)).toEqual([TOKEN2])
   })
 })

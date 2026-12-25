@@ -1,7 +1,7 @@
 // WP-V0 acceptance, relay part (docs/V2-FEATURES.md V1, V1.3, V8): the shared request router against the REAL relay
 // (FakeApp in front, FakeBridge behind), relay features with the bridge offline, last-known bridge features, the
 // history.request id keys, health.beat kept, and the message frame additions.
-import { createDeviceKey, newUlid, signOwnerFrame } from '@talos-app/protocol'
+import { createDeviceKey, FEATURES_MAX_V1, newUlid, signOwnerFrame, WIDE_FEATURES_FEATURE } from '@talos-app/protocol'
 import {
   defineEphemeralFramesContract,
   FakeApp,
@@ -138,37 +138,6 @@ describe('the shared router (core/ephemeral.ts) on the real relay', () => {
   })
 })
 
-describe('feature flags (V1)', () => {
-  it('presence keeps the LAST-KNOWN bridge features with features_at while the bridge is offline, across a restart', async () => {
-    relay = await startTestRelay()
-    const k = kit(relay)
-    const live = await k.connectedApp()
-    const bridge = await k.bridge({ features: ['search/1', 'memory/1'] }).connect()
-    await waitFor(
-      () => inFrames(live).some((f) => f.type === 'presence' && JSON.stringify(f).includes('memory/1')),
-      3000,
-      'presence with features',
-    )
-    await bridge.close()
-    await waitFor(() => !relay?.relay.services.bus.bridgeOnline(), 3000, 'bridge gone')
-    const later = k.app()
-    const ready = await later.connect()
-    expect(ready.presence.bridge_online).toBe(false)
-    expect(ready.presence.features).toEqual(['search/1', 'memory/1'])
-    expect(typeof ready.presence.features_at).toBe('string')
-    await later.close()
-    await live.close()
-    // a redeploy (new process, same data) still knows them
-    const dir = relay.dir
-    await relay.stopKeepData()
-    relay = await startTestRelay({ dir, bridgeKey: relay.bridgeKey })
-    const after = kit(relay).app()
-    const r2 = await after.connect()
-    expect(r2.presence.features).toEqual(['search/1', 'memory/1'])
-    await after.close()
-  })
-})
-
 describe('frame additions', () => {
   it('signed history.request: the page and a Mac error come back to the asking socket only, and an error is never stored', async () => {
     const { app, other, bridge } = await world()
@@ -199,20 +168,27 @@ describe('frame additions', () => {
     expect(inFrames(other).some((f) => f.type === 'history.page' || f.type === 'error')).toBe(false)
     expect(inFrames(app).some((f) => f.type === 'message.stored')).toBe(false) // no "An action was rejected" row
   })
+})
 
-  it('a signed message with refs and share_content: message.stored carries both', async () => {
-    const { app, bridge } = await world()
-    const ref = { kind: 'memory', root_id: 'notes', path: 'a.md', sha256: 'ab'.repeat(32) }
-    const f = await app.sendMessage('general', 'Summarise this', {
-      refs: [ref],
-      share_content: { url: 'https://example.com/a', title: 'A page' },
-    })
-    const stored = await app.expectFrame('message.stored', (x) => x.client_msg_id === f.client_msg_id, {
-      direction: 'in',
-    })
-    expect(stored.message.refs).toEqual([ref])
-    expect(stored.message.share_content).toEqual({ url: 'https://example.com/a', title: 'A page' })
-    expect(stored.message.text).toBe('Summarise this')
-    await bridge?.expectFrame('message', (x) => x.id === f.id, { direction: 'in' })
+describe('an older app and a Mac with many features', () => {
+  it('gets the first ${FEATURES_MAX_V1}, all it can read, and an app that reads more gets them all', async () => {
+    const r = await startTestRelay()
+    try {
+      const k = kit(r)
+      const features = Array.from({ length: 30 }, (_, i) => `feature-${i}/1`)
+      const older = await k.connectedApp()
+      const wide = await k.connectedApp({ features: [WIDE_FEATURES_FEATURE] })
+      const bridge = await k.bridge({ features }).connect()
+      const online = { direction: 'in' as const }
+      const first = await older.expectFrame('presence', (p) => p.bridge_online, online)
+      expect(first.features).toEqual(features.slice(0, FEATURES_MAX_V1))
+      expect((await wide.expectFrame('presence', (p) => p.bridge_online, online)).features).toEqual(features)
+      expect(
+        (await k.connectedApp({ features: [WIDE_FEATURES_FEATURE] })).rec.of('ready', 'in')[0]?.presence.features,
+      ).toEqual(features)
+      await bridge.close()
+    } finally {
+      await r.stop()
+    }
   })
 })

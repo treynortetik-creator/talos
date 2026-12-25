@@ -37,6 +37,8 @@ export const debtTouchedAt = (d: Pick<Debt, 'at' | 'nudged_at'>): number => Math
 /** Settled rows stay this long, so a batch Main reads again is never armed twice. */
 export const DEBT_KEEP_MS = 14 * 24 * 3600_000
 const LIVE = "('open','nudged')"
+/** Still without an answer, so a post in the thread is one. `posted`: the owner was told (the Ask again card), and can still be answered. */
+const UNANSWERED = "('open','nudged','due','posted')"
 
 /** Only what the owner wrote himself, as text or files: never a card tap, hand-off, schedule, wake, fleet message or outside sender. */
 export function owesAnswer(meta: { trust?: unknown; kind?: unknown }): boolean {
@@ -120,7 +122,7 @@ export class ReplyDebt {
     return this.run('snapshot', new Set<string>(), (db) => {
       const rows = db
         .query<{ message_id: string }, [string]>(
-          `SELECT message_id FROM reply_debt WHERE thread_id=? AND state IN ('open','nudged','due')`,
+          `SELECT message_id FROM reply_debt WHERE thread_id=? AND state IN ${UNANSWERED}`,
         )
         .all(thread)
       return new Set(rows.map((r) => r.message_id))
@@ -130,16 +132,20 @@ export class ReplyDebt {
   /**
    * A post in `thread` (or the no-answer tool) settles the messages of `ids`, or all of that thread's when `ids` is not given. One that a
    * new start gave up counts when `ids` names it: the resumed session went on and answered, so the owner is not asked about it (#721).
+   * One the owner was told about (`posted`, its card is up) needs more: the post names it (`named`, its reply_to), or the no-answer tool
+   * is used while nothing in `ids` is newer. A post that names nothing may be a job's or a morning brief: it must not end the card.
    */
-  settle(thread: string, ids?: ReadonlySet<string>, as: 'answered' | 'no_answer' = 'answered'): number {
+  settle(thread: string, ids?: ReadonlySet<string>, as: 'answered' | 'no_answer' = 'answered', named?: string): number {
     if (ids?.size === 0) return 0
     return this.run('settle', 0, (db) => {
       let n = 0
       const q = db.query(
-        `UPDATE reply_debt SET state=? WHERE message_id=? AND thread_id=? AND state IN ('open','nudged','due','abandoned')`,
+        `UPDATE reply_debt SET state=?1 WHERE message_id=?2 AND thread_id=?3 AND state IN ('open','nudged','due','posted','abandoned')
+           AND (state<>'posted' OR CASE WHEN ?4 IS NULL THEN ?1='no_answer' AND at>=?5 ELSE message_id=?4 END)`,
       )
       const all = ids ?? this.snapshot(thread)
-      for (const id of all) n += q.run(as, id, thread).changes
+      const newest = Math.max(0, ...[...all].map((id) => this.get(id)).map((d) => (d?.thread_id === thread ? d.at : 0)))
+      for (const id of all) n += q.run(as, id, thread, named ?? null, newest).changes
       return n
     })
   }

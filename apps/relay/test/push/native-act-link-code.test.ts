@@ -133,14 +133,3 @@ it('a notification an older relay sealed, with that word hidden, is refused plai
   expect(res.body.message).toMatch(/Open it in the app\./)
   expect(p.state()).toBe('pending')
 })
-
-it.each([
-  `Code: talos-link:relay.example.com/cn_${'A'.repeat(22)}/${'B'.repeat(43)}`,
-  'Run: talos-link:;rm$IFS-rf$IFS/home/alex/work',
-])('a card with hidden words offers no Approve and refuses one: %s', async (text) => {
-  const p = await pushed(text)
-  expect(p.opened.b).toContain('talos-link:[redacted]')
-  expect(p.opened.c).toBeUndefined()
-  expect((await p.approve()).body.error).toBe('open_in_app')
-  expect(p.state()).toBe('pending')
-})

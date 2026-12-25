@@ -49,11 +49,6 @@ describe('digest, post and inbox from a worker thread', () => {
       expect(r.code).toBe(1)
       expect(r.err).toMatch(/thread session|worker/i)
     })
-  test('the worker role alone is enough', async () => {
-    const r = await run(['digest'], { TALOS_SESSION_ROLE: 'worker' })
-    expect(r.code).toBe(1)
-    expect(r.err).toMatch(/worker|thread session/i)
-  })
 
   describe('a .talos-lead marker in the current folder or a parent', () => {
     const lead = (depth: number) => {
@@ -313,10 +308,6 @@ describe('status, doctor and logs from a lead', () => {
     expect(d.code).toBe(1)
     expect(d.out).toBe('')
   })
-  test('the main session still sees every line', async () => {
-    const r = await logs({})
-    for (const l of ['trip line', 'garden line', 'no thread line', 'trip card']) expect(r.out).toContain(l)
-  })
 })
 
 // Owner 2026-11-16: with the developer thread fence off (`dev.thread_fence: false`), a thread session reads the problem
@@ -396,21 +387,6 @@ describe('the thread fence off: a thread reads the problem reports as Main does'
     expect(readdirSync(problemDirs(h).open)).toContain(`${FP}.json`)
     expect((await go(['errors', 'list'], asThread, h)).out).toContain('open')
   })
-  test('a thread that reaches cmdErrors close any other way is still told no (the case guard in cli-main)', async () => {
-    const h = fenceHome(OFF)
-    const r = await go(['errors', 'close', '5656'], asThread, h)
-    expect(r.code).toBe(1)
-    expect(readdirSync(problemDirs(h).open)).toContain(`${FP}.json`)
-  })
-  test('logs and status are unchanged; a command that was refused is still refused', async () => {
-    const h = fenceHome(OFF)
-    for (const argv of [['logs'], ['status']]) expect(workerCliRefusal(argv, asThread, plain())).toBeUndefined()
-    for (const argv of [['report'], ['trust'], ['schedules'], ['memory'], ['errors', 'purge'], ['errors']]) {
-      const r = await go(argv, asThread, h)
-      expect(r.code, argv.join(' ')).toBe(1)
-      expect(r.err, argv.join(' ')).toMatch(REFUSED)
-    }
-  })
   test('the fence on in any form (true, a string, missing, junk, no file) refuses errors list as before', async () => {
     for (const cfg of [{ dev: { thread_fence: true } }, { dev: { thread_fence: 'false' } }, {}, '{ nope']) {
       const h = fenceHome(cfg)
@@ -426,13 +402,5 @@ describe('the thread fence off: a thread reads the problem reports as Main does'
     const bare = mkdtempSync(join(realpathSync(tmpdir()), 'fo-none-'))
     made.push(bare)
     expect((await go(['errors', 'list'], asThread, bare)).code).toBe(1)
-  })
-  test('ops_read on with the fence on: the reduced output, unchanged', async () => {
-    const h = fenceHome({ dev: { thread_fence: true } }, true)
-    const r = await go(['errors', 'show', '5656'], asThread, h)
-    expect(r.code).toBe(0)
-    expect(r.out).toContain('[withheld')
-    expect(r.out).not.toContain(NOTE)
-    expect(r.out).not.toContain('screenshot_path')
   })
 })

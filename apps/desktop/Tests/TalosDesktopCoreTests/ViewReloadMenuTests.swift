@@ -7,16 +7,6 @@ import Testing
 /// owns). The agent presses it with `screen_key "cmd+r"`, which the screen tools allow only for the front app's own menu shortcuts.
 @Suite("View > Reload")
 struct ViewReloadMenuTests {
-  var reloadItem: AppMenuSpec.Item? { AppMenuSpec.viewMenu.items.compactMap { $0 }.first { $0.action == .reload } }
-
-  @Test func theViewMenuHoldsReloadOnCommandR() {
-    #expect(AppMenuSpec.viewMenu.title == "View")
-    #expect(reloadItem?.title == "Reload")
-    #expect(reloadItem?.key == "r")
-    #expect(reloadItem?.shift == false && reloadItem?.option == false)
-    #expect(AppMenuSpec.all.map(\.title) == ["Talos", "View", "Window", "Help"], "Edit is added by the app between Talos and View")
-    #expect(AppMenuSpec.actions.contains(.reload))
-  }
 
   /// A menu bar shaped like Talos's own (the spec plus the Edit menu), walked the way the live code walks it. The walk's output
   /// is what `menuShortcuts(pid:)` returns, and `screen_key` accepts a command key only when it is in that list.

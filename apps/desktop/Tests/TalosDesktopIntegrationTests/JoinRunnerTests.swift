@@ -73,6 +73,7 @@ struct JoinRunnerTests {
     #expect(f.argsSeen().contains("ARGS: [join] [--link] [-] [--json]"), Comment(rawValue: f.argsSeen()))
     #expect(f.stdinSeen() == Self.link, "the link arrives on standard input")
     #expect(!f.argsSeen().contains(Self.code), "the code is never in the arguments")
+    #expect(!f.argsSeen().contains("ENV:"), Comment(rawValue: "a session marker reached it: " + f.argsSeen()))
   }
 
   @Test func aCodeThatStartsWithADashIsOnStandardInputToo() throws {
@@ -114,14 +115,6 @@ struct JoinRunnerTests {
     let (_, f2) = try run("ok", replace: true)
     defer { f2.remove() }
     #expect(f2.argsSeen().contains("[--replace] [--json]"))
-  }
-
-  @Test func noSessionMarkerReachesTheCommand() throws {
-    let (_, f) = try run("ok")
-    defer { f.remove() }
-    let seen = f.argsSeen()
-    #expect(seen.contains("ARGS:"), "the fake ran")
-    #expect(!seen.contains("ENV:"), Comment(rawValue: "a marker reached it: " + seen))
   }
 
   @Test func switchingIsAskedNotDone() throws {

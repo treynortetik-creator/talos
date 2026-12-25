@@ -46,6 +46,15 @@ export const BUG_TEXT = {
   gathering: 'Gathering details…',
   sending: 'Sending…',
   sent: 'Sent. Thank you.',
+  /** After a send that stays on the person's own server: the same words, posted by them in public if they like. */
+  github: {
+    button: 'Also post it on GitHub',
+    note: 'Anyone can read it on GitHub: only your words and the versions go along, and you need a GitHub account to press the last button there.',
+    wentWrong: 'What went wrong:',
+    expected: 'What I expected:',
+    versions: 'Versions:',
+    cut: '(Cut here: the text was too long for one link.)',
+  },
   failed: 'Could not send the report. Nothing was lost; try again.',
   rateLimited: 'You have sent several reports lately. Try again in a little while.',
   unavailable: 'Not available from this Mac yet',

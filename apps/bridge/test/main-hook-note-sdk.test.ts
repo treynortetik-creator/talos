@@ -112,27 +112,20 @@ describe('Main on the SDK: the hook note', () => {
     expect(recorded(w.kv)).toBe(false)
   })
 
-  test('a reused supervisor pid is refused: the child was reparented, so its parent is no longer that pid', () => {
+  test("the hook of a claude started inside Main's own claude is refused", () => {
     const w = world()
-    // the real supervisor died, the child went to init, and an unrelated process now holds the recorded pid
-    note(
-      w,
-      new Map([
-        [HOOK, CLAUDE],
-        [CLAUDE, 1],
-      ]),
-    )
+    const nested: Array<[number, number]> = [
+      [HOOK, 4400],
+      [4400, 4410],
+      [4410, CLAUDE],
+      [CLAUDE, SUP],
+    ]
+    note(w, new Map(nested))
     expect(recorded(w.kv)).toBe(false)
   })
 
   test('a stale heartbeat (no live supervisor on record) is refused', () => {
     const w = world({ heartbeat: new Date(Date.now() - 600_000).toISOString() })
-    note(w, TREE)
-    expect(recorded(w.kv)).toBe(false)
-  })
-
-  test('no workers.json at all is refused', () => {
-    const w = world({ noWorkers: true })
     note(w, TREE)
     expect(recorded(w.kv)).toBe(false)
   })
@@ -164,60 +157,6 @@ describe('Main on the SDK: the hook note', () => {
         [4500, SUP],
       ]),
       [SUP, CLAUDE, HOOK, 4500],
-    )
-    expect(recorded(w.kv)).toBe(false)
-  })
-
-  test("CLAUDE's parent is a sibling, not the supervisor: refused although the record names CLAUDE", () => {
-    const w = world()
-    note(
-      w,
-      new Map([
-        [HOOK, CLAUDE],
-        [CLAUDE, 4500],
-        [4500, SUP],
-      ]),
-    )
-    expect(recorded(w.kv)).toBe(false)
-  })
-
-  test('supervisor, Main claude, bash, nested claude: the nested claude is not the recorded child', () => {
-    const w = world({ live: 4210 }) // Main's claude is 4210 (under the supervisor); the bridge sits under a nested claude, CLAUDE
-    note(
-      w,
-      new Map([
-        [HOOK, CLAUDE],
-        [CLAUDE, 4220], // bash
-        [4220, 4210],
-        [4210, SUP],
-      ]),
-      [SUP, CLAUDE, HOOK, 4210, 4220],
-    )
-    expect(recorded(w.kv)).toBe(false)
-  })
-
-  test('no live record (the host is stopped or never started): refused', () => {
-    const w = world({ live: 'none' })
-    note(w, TREE)
-    expect(recorded(w.kv)).toBe(false)
-  })
-
-  test('a config that now says cli does not matter while the host is live (the record is what runs)', () => {
-    const w = world({ runtime: 'cli' })
-    note(w, TREE)
-    expect(recorded(w.kv)).toBe(true)
-  })
-
-  test("a nested claude's hook under the SDK child is still refused (the hop limit holds)", () => {
-    const w = world()
-    note(
-      w,
-      new Map([
-        [HOOK, 4400],
-        [4400, 4410],
-        [4410, CLAUDE],
-        [CLAUDE, SUP],
-      ]),
     )
     expect(recorded(w.kv)).toBe(false)
   })

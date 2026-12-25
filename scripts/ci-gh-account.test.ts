@@ -10,7 +10,6 @@ import { fileURLToPath } from 'node:url'
 import { afterAll, describe, expect, it } from 'vitest'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const hasJq = spawnSync('jq', ['--version']).status === 0
 const dirs: string[] = []
 afterAll(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
@@ -75,14 +74,9 @@ exit 0
     return { code: p.status, out: p.stdout + p.stderr }
   }
   const calls = () => (existsSync(join(T, 'gh-calls')) ? readFileSync(join(T, 'gh-calls'), 'utf8') : '')
-  const apiCalls = () =>
-    calls()
-      .split('\n')
-      .filter((l) => / (api|workflow) /.test(l) && !l.includes(' api user'))
   const alerts = () =>
     existsSync(join(cache, 'alerts')) ? readdirSync(join(cache, 'alerts')).filter((f) => f.endsWith('.txt')) : []
-  const alertText = () => alerts().map((f) => readFileSync(join(cache, 'alerts', f), 'utf8'))
-  return { T, r, cache, login, flag, run, calls, apiCalls, alerts, alertText }
+  return { T, cache, login, flag, run, calls, alerts }
 }
 
 describe('ci-runner.sh untested (the watcher, every 10 minutes): the owner account, and an unreadable GitHub is an alert', () => {

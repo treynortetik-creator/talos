@@ -5,6 +5,7 @@ import type { WorkerEntryT, WorkerThread } from '@talos-app/protocol'
 import { markSaved } from './conversation-gone.ts'
 import { type GroupBounds, stopGroup } from './group.ts'
 import { owesStart } from './held-start.ts'
+import { lostWork, wakeWaitMs } from './lost-work.ts'
 import type { SdkThreadPort, StoredSdk } from './port.ts'
 import { type Rec, restoreRec } from './rec.ts'
 import { cutTurn } from './rerun.ts'
@@ -42,6 +43,7 @@ export async function restoreThread(h: RestoreHost, id: string, s: StoredSdk): P
   const was = stateFromFile(s.entry.state)
   const rec = h.newRec(id, { ...s.entry, runtime: 'sdk' }, stuck ? 'failed' : was, s.start)
   restoreRec(rec, s)
+  rec.lostWork = lostWork(s, p.clock.now())
   if (rec.retryable) retry.scheduleStartRetry(p, h.retryBegin, rec, 'ended_starting') // a failure that can clear: tried again from the first wait
   if (was === 'running') cutTurn(rec, p.audit, (line) => h.say(rec.id, line)) // run again once if text only, else the thread is told (rerun.ts)
   if (stuck) {
@@ -66,7 +68,19 @@ export async function restoreThread(h: RestoreHost, id: string, s: StoredSdk): P
   // handed over before the mark was kept: a transcript still on disk is marked now, so that losing it later is told
   const marked = rec.entry.turn_session
   if (markSaved(rec, p).entry.turn_session !== marked) h.save(rec)
-  if (!owesStart(rec) || p.runtime(id) !== 'sdk' || h.paid(rec)) return
+  if (rec.lostWork.length > 0) p.audit('sdk_work_lost', { thread: id, count: String(rec.lostWork.length) })
+  const wakes = rec.lostWork.length > 0 && rec.state === 'parked'
+  const wait = wakes && !owesStart(rec) ? wakeWaitMs(rec, p.clock.now()) : 0
+  if (wait > 0) {
+    // woken for lost work less than an hour ago: later, unless a message or the owner comes first
+    rec.holdTimer = p.clock.setTimeout(() => {
+      rec.holdTimer = null
+      const t = h.thread(id)
+      if (t && rec.state === 'parked' && p.runtime(id) === 'sdk') void h.begin(rec, t)
+    }, wait)
+    return
+  }
+  if (p.runtime(id) !== 'sdk' || !(wakes || (owesStart(rec) && !h.paid(rec)))) return
   const thread = h.thread(id)
   if (thread) await h.begin(rec, thread)
   else p.audit('sdk_restore_no_thread', { thread: id })

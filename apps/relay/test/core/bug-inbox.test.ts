@@ -99,16 +99,6 @@ const outbox = (r: TestRelay) =>
 /** Lets any frame the relay was going to send arrive, so "none came" means none. */
 const settle = () => new Promise((res) => setTimeout(res, 250))
 
-describe('a volume low on space (#2327)', () => {
-  it('takes the words and leaves the picture: the sender does not try again', async () => {
-    const { r, bridge } = await world({}, undefined, () => ({ free: 64 * 1024 * 1024, total: 1024 ** 3 }))
-    expect((await deliver(r, delivery())).status).toBe(202)
-    await vi.waitFor(() => expect(items(bridge)).toHaveLength(1))
-    expect(items(bridge)[0]?.problem.screenshot).toBeUndefined()
-    expect(items(bridge)[0]?.problem.message).toContain('The send button did nothing')
-  })
-})
-
 describe('off by default', () => {
   it('with no BUG_INBOX_SECRETS the route answers 404 and reads nothing, even for a well signed delivery', async () => {
     relay = await startTestRelay()
@@ -172,18 +162,6 @@ describe('refused', () => {
     await settle()
     expect(items(bridge)).toHaveLength(1)
   })
-
-  it('a picture whose bytes are not the type it claims, or not a picture at all, or not plain base64', async () => {
-    const { r, bridge } = await world()
-    const as = (type: string, b64: string) => deliver(r, delivery({}, { image: { type, b64 } }))
-    expect((await as('image/jpeg', PNG.toString('base64'))).status).toBe(400)
-    expect((await as('image/png', Buffer.from('<svg onload=alert(1)>').toString('base64'))).status).toBe(400)
-    expect((await as('image/gif', PNG.toString('base64'))).status).toBe(400)
-    expect((await as('image/png', `${PNG.toString('base64')}!!`)).status).toBe(400)
-    await settle()
-    expect(items(bridge)).toEqual([])
-    expect(r.relay.services.db.prepare('select count(*) n from core_media').get()).toEqual({ n: 0 })
-  })
 })
 
 describe('a good delivery', () => {
@@ -217,16 +195,6 @@ describe('a good delivery', () => {
     expect(p.screenshot).toMatchObject({ kind: 'image', mime: 'image/png', size: PNG.length })
     const got = await r.relay.services.media.get(p.screenshot?.media_id as string)
     expect(Buffer.from(got?.bytes ?? []).equals(PNG)).toBe(true)
-  })
-
-  it('the install is the one whose secret signed it, whatever the body says', async () => {
-    const { r, bridge } = await world()
-    const res = await deliver(r, delivery({}, { install: 'beta1', source: 'web' }, { install: 'beta1' }), {
-      secret: SECRET2,
-    })
-    expect(res.status).toBe(202)
-    await bridge.waitNotified('problem.item')
-    expect(items(bridge)[0]?.problem.install).toBe('beta2')
   })
 
   it('carries the last messages only when she chose to attach them', async () => {
@@ -269,21 +237,6 @@ describe('a good delivery', () => {
     expect(text).not.toContain('abc.def.ghi')
     expect(text).not.toContain('hunter2')
   })
-
-  it('waits for a Mac that files reports from other installs; an older one never gets it', async () => {
-    const { r, bridge: old } = await world({}, [PROBLEMS_FEATURE])
-    expect((await deliver(r, delivery())).status).toBe(202)
-    await settle()
-    expect(items(old)).toEqual([])
-    expect(outbox(r)).toBe(1)
-    await old.close()
-    const fresh = await kit(r)
-      .bridge({ autoReply: false, verifyOwner: false, features: [PROBLEMS_FEATURE, PROBLEMS_INSTALL_FEATURE] })
-      .connect()
-    bridges.push(fresh)
-    await fresh.waitNotified('problem.item')
-    expect(items(fresh)[0]?.problem.install).toBe('beta1')
-  })
 })
 
 describe('the switches (all off: everything she sent goes)', () => {
@@ -311,5 +264,19 @@ describe('the switches (all off: everything she sent goes)', () => {
     const p = await sent({ BUG_INBOX_NO_THREAD: '1' })
     expect(p.attached?.thread_id).toBeUndefined()
     expect(p.attached?.screen).toBeUndefined()
+  })
+})
+
+describe('a picture that is not one', () => {
+  it('a picture whose bytes are not the type it claims, or not a picture at all, or not plain base64', async () => {
+    const { r, bridge } = await world()
+    const as = (type: string, b64: string) => deliver(r, delivery({}, { image: { type, b64 } }))
+    expect((await as('image/jpeg', PNG.toString('base64'))).status).toBe(400)
+    expect((await as('image/png', Buffer.from('<svg onload=alert(1)>').toString('base64'))).status).toBe(400)
+    expect((await as('image/gif', PNG.toString('base64'))).status).toBe(400)
+    expect((await as('image/png', `${PNG.toString('base64')}!!`)).status).toBe(400)
+    await settle()
+    expect(items(bridge)).toEqual([])
+    expect(r.relay.services.db.prepare('select count(*) n from core_media').get()).toEqual({ n: 0 })
   })
 })

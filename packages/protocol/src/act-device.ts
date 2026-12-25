@@ -70,6 +70,7 @@ export const APP_SIGNED_PAYLOADS = [
   'peer_address',
   'screen_allow',
   'slack_send',
+  'run_now',
 ] as const
 
 /**

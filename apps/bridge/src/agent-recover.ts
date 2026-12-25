@@ -1,5 +1,5 @@
 // Owner-signed phone recovery, after Inbound verifies the pinned device and signature.
-// Restart goes to the restart request file. Start and Stop go to the live supervisor.
+// Restart goes to the restart request file. Start and Stop go to the live supervisor. Update Mac goes to the Mac app (mac-update.ts).
 // The result is recorded by control_id so a replay returns the first answer.
 import { join } from 'node:path'
 import {
@@ -11,6 +11,8 @@ import {
   type ErrorCodeT,
   type Frame,
   HELPER_RESTART_TEXT,
+  MAC_UPDATE_TEXT,
+  MacUpdateAction,
   newUlid,
   RECOVER_NEEDS_MAC_TEXT,
   RECOVER_SENT_TEXT,
@@ -18,6 +20,7 @@ import {
 import type { BridgeContext } from './context.ts'
 import { writeJsonAtomic } from './fsutil.ts'
 import { RESET_REFUSAL, signedBeforeReset } from './history-recover.ts'
+import { macUpdateOutcome, withdrawMacUpdateRequest, writeMacUpdateRequest } from './mac-update.ts'
 import { say } from './owner-words.ts'
 import { pressedAt } from './phone-clock.ts'
 import { refusalOf } from './restart-refusal.ts'
@@ -157,6 +160,11 @@ export async function onAgentRecover(
   // the history was reset after the owner signed this: whether it already ran is unknown, so it does not run
   if (signedBeforeReset(ctx.store, f.ts)) {
     record(ctx, f.control_id, RESET_REFUSAL)
+    finish()
+    return
+  }
+  if (MacUpdateAction.safeParse(f.action).success) {
+    passMacUpdate(ctx, f, raw)
     finish()
     return
   }
@@ -301,6 +309,40 @@ function followRefusal(ctx: BridgeContext, controlId: string): void {
       return
     }
     if (ctx.clock.now() < until) ctx.clock.setTimeout(look, REFUSAL_LOOK_MS)
+  }
+  ctx.clock.setTimeout(look, REFUSAL_LOOK_MS)
+}
+
+/** "Update Mac" or its Cancel: written for the Mac app, which checks the owner's signature itself. Its no is sent as a second result. */
+function passMacUpdate(ctx: BridgeContext, f: Of<'agent.recover'>, raw: Record<string, unknown>): void {
+  const home = ctx.paths.home
+  const no = (text: string) => record(ctx, f.control_id, { ok: false, text })
+  const proof = buildAgentRequestProof(raw)
+  if (!proof || !f.update_version) {
+    no(MAC_UPDATE_TEXT.not_ready)
+    return
+  }
+  try {
+    const action = MacUpdateAction.parse(f.action)
+    writeMacUpdateRequest(home, { controlId: f.control_id, action, nowMs: ctx.clock.now(), proof })
+  } catch (e) {
+    ctx.log.warn('mac update request not written', { error: (e as Error).message })
+    no(MAC_UPDATE_TEXT.no_answer)
+    return
+  }
+  record(ctx, f.control_id, { ok: true, text: MAC_UPDATE_TEXT.taken })
+  const until = ctx.clock.now() + REFUSAL_FOLLOW_MS
+  const look = () => {
+    if (ctx.closing) return
+    let outcome = macUpdateOutcome(home, f.control_id)
+    if (!outcome && ctx.clock.now() >= until) {
+      // nobody took it: it is taken back, so that "nothing was changed" stays true. Gone already: the app has it and may be updating.
+      if (!withdrawMacUpdateRequest(home, f.control_id)) return
+      outcome = 'no_answer'
+    }
+    if (outcome === 'taken') return
+    if (outcome) return no(MAC_UPDATE_TEXT[outcome])
+    ctx.clock.setTimeout(look, REFUSAL_LOOK_MS)
   }
   ctx.clock.setTimeout(look, REFUSAL_LOOK_MS)
 }

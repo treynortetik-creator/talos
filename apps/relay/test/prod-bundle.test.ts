@@ -13,7 +13,10 @@ import { describe, expect, it } from 'vitest'
 
 const RELAY = join(dirname(fileURLToPath(import.meta.url)), '..')
 
-async function bundle(): Promise<string> {
+let made: Promise<string> | undefined
+/** Built once for the file. */
+const bundle = () => (made ??= makeBundle())
+async function makeBundle(): Promise<string> {
   const out = await build({
     entryPoints: [join(RELAY, 'src/index.ts')],
     write: false,

@@ -29,13 +29,15 @@ import { mainTraceStore } from '../sdk-thread/trace-service.ts'
 import { takeMainCommand } from '../session/sdk-main-command.ts'
 import { takeMainControl } from '../session/sdk-main-control.ts'
 import { type commandsOfMessage, writeMainInventory } from '../session/sdk-main-inventory.ts'
+import { keepMainReset } from '../wake-me/limit-reset.ts'
 import { buildMainEnv } from './launch-env.ts'
 import { AddedMcpSync } from './main-added-mcp.ts'
 import { MainAgentsHost } from './main-agents-host.ts'
 import { AppSpeaksWatch } from './main-app-speaks.ts'
 import { MainBridge } from './main-bridge.ts'
-import { continuePrompt, cutMarkerFresh, MainContinuation } from './main-continuation.ts'
+import { cutMarkerFresh, MainContinuation } from './main-continuation.ts'
 import type { MainDeps } from './main-deps.ts'
+import { dropHelpersNote, readLostHelpers, restartWords } from './main-helpers-note.ts'
 import { MainLiveStamp } from './main-live-stamp.ts'
 import { MAIN_HOLD_RETRY_S } from './main-mac-host.ts'
 import { MAIN_CONNECTION_WARNING } from './main-mcp-scope.ts'
@@ -202,7 +204,9 @@ export class MainSdkHost {
     this.processFile = join(home, 'launch/main-sdk-child.json')
     const now = () => ({ session: this.state.sessionId, times: this.chain.snapshot(), reader: this.bridge.mainSession })
     this.marker = new MainTurnMarker(d, now)
-    this.asked = new MainAsks(cards, () => this.busy && !!this.child && this.state.phase === 'running', d.audit)
+    const up = () => !!this.child && this.state.phase === 'running'
+    const helper = (id: string) => up() && !!this.agents?.helperRuns(id)
+    this.asked = new MainAsks(cards, () => this.busy && up(), d.audit, helper)
   }
   status() {
     return { ...this.state, restarts: [...this.state.restarts], ...this.d.signInNeed?.status(this.signedOut()) }
@@ -357,6 +361,7 @@ export class MainSdkHost {
       if (refused) return this.hold(refused)
       const id = cfg.session.id ?? this.d.newSessionId()
       if (!cfg.session.id) this.d.saveSessionId(id)
+      if (!cfg.session.id) keepMainReset(bridgeHome, undefined) // a new conversation has nothing cut off
       const saved = this.d.sessionSaved(cfg.agentDir, id, env)
       if (saved && !cfg.session.conversationSeen) this.d.markConversationSeen?.(id)
       this.seen = saved || !!cfg.session.conversationSeen
@@ -437,7 +442,7 @@ export class MainSdkHost {
       started = child
       this.child = child
       this.limitHit = undefined // a rejected event of a child that died before its result is not this child's
-      this.ownWaits.clear()
+      this.ownWaits.begin(bridgeHome)
       this.authTold = false // nor is its sign-in mark, whether the next child comes from start() or a crash restart
       this.env = { ...env, TALOS_APP_HOME: bridgeHome, TALOS_APP_MAIN_RUNTIME: 'sdk' }
       this.mcp.launched(options.pathToClaudeCodeExecutable, options.env ?? {})
@@ -470,16 +475,21 @@ export class MainSdkHost {
       this.publish()
       void this.pump(child, cfg.agentDir, bridgeHome)
       // `cut` was judged when this launch began: the wait for the CLI to load the conversation is not time Main spent away
-      if (cut) {
-        const decision = this.chain.decide(this.d.wallMs() / 1000, ownerRequestPending(bridgeHome, turnBegan))
+      const lost = readLostHelpers(bridgeHome, id, this.d.wallMs())
+      if (cut || lost) {
+        const held = cut && ownerRequestPending(bridgeHome, turnBegan) // an open card holds back the cut turn, never the helpers' names
+        const decision = this.chain.decide(this.d.wallMs() / 1000, !!held && !lost)
         if (decision.refusal) {
           this.marker.clear()
           this.d.audit('main_continuation_refused', { why: decision.refusal })
         } else {
           this.d.audit('main_continuation', { count: String(decision.count) })
-          if (marker?.reader) this.bridge.mainSession = marker.reader // what the cut turn had read stays its own
-          this.owed = this.queueAge?.hasUnseen() ?? false
-          this.send(continuePrompt(this.owed))
+          const goOn = !!cut && !held
+          if (goOn) {
+            if (marker?.reader) this.bridge.mainSession = marker.reader // what the cut turn had read stays its own
+            this.owed = this.queueAge?.hasUnseen() ?? false
+          }
+          if (this.send(restartWords(goOn, lost, this.owed))) dropHelpersNote(bridgeHome)
         }
       }
     } catch (error) {
@@ -622,6 +632,7 @@ export class MainSdkHost {
           const cfg = this.d.config()
           if (!('error' in cfg) && cfg.agentDir === agentDir && cfg.session.id === this.state.sessionId) {
             this.d.saveSessionId(msg.session_id)
+            keepMainReset(this.env?.TALOS_APP_HOME ?? this.home, undefined)
             this.d.audit('session_followed', { from: this.state.sessionId ?? '', to: msg.session_id })
             followMainMode(this.env?.TALOS_APP_HOME ?? this.home, this.state.sessionId ?? '', msg.session_id, {
               tell: this.d.tell,
@@ -640,7 +651,7 @@ export class MainSdkHost {
           void this.mcpList.publish(child)
         }
         this.mcp.onMessage(child, msg)
-        if (this.agents?.message(msg, child)) this.writeLive() // the live file says whether a background task runs
+        if (this.asked.noting(() => this.agents?.message(msg, child))) this.writeLive() // the live file says whether a background task runs
         this.steerMove.message(msg, child)
         this.limitHit = limitFromEvent(msg) ?? this.limitHit
         this.lastLimit = rememberLimit(this.lastLimit, msg, this.d.wallMs())
@@ -669,8 +680,8 @@ export class MainSdkHost {
         }
         if (msg.type === 'result') {
           void turnUsage('main', msg, null) // the result carries its duration
-          if (!background) this.asked.withdrawAll() // a card of the turn that ended is not the owner's to answer any more
-          if (!background) this.agents?.turnEnded() // and a foreground subagent cannot outlive it
+          if (!background) this.asked.withdrawTurn(this.debt.ownerStopped) // the turn's cards go; a living helper's stays, unless he stopped
+          if (!background) this.agents?.turnEnded(this.debt.ownerStopped) // and a foreground subagent cannot outlive it
           const home = this.env?.TALOS_APP_HOME ?? this.home
           const limit = resultLimit(msg, this.limitHit, this.lastLimit, this.d.wallMs(), home)
           const line = mainResultLine(
@@ -829,7 +840,7 @@ export class MainSdkHost {
         async (id) => (await this.agents?.stop(active, id)) === true,
         undefined,
         () => this.agents?.backgroundState() ?? { live: false, unlisted: false },
-        async () => (await this.agents?.stopAll(active)) ?? { stopped: 0, failed: 0 },
+        async () => (await this.asked.stop(() => this.agents?.stopAll(active))) ?? { stopped: 0, failed: 0 },
         async () => (await this.agents?.stopMoved(active)) ?? { stopped: 0, failed: 0 },
       ).catch(() => this.d.audit('main_turn_control_failed'))
     if (active && this.state.phase === 'running') this.mcp.tick(active)
@@ -987,6 +998,7 @@ export class MainSdkHost {
   async stop(opts: { quiet?: boolean } = {}) {
     this.cancelInit?.()
     this.marker.clear()
+    if (!opts.quiet) dropHelpersNote(this.env?.TALOS_APP_HOME ?? this.home)
     this.owed = false
     this.releaseHold()
     delete this.state.needsYou

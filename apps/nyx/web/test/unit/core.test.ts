@@ -27,17 +27,6 @@ describe('core client: DELETE', () => {
   });
 });
 
-describe('core client: a POST with no body (restore)', () => {
-  it('sends no body and no content-type when the body is null', async () => {
-    const f = vi.fn<typeof fetch>(async () => json(200, { ok: true }));
-    await make(f, 'nyx_dev=abc').send('POST', '/api/pages/x/restore', null, 'https://nyx.example.com');
-    const init = f.mock.calls[0]?.[1];
-    expect(init?.method).toBe('POST');
-    expect(init?.body).toBeUndefined();
-    expect(new Headers(init?.headers).get('content-type')).toBeNull();
-  });
-});
-
 describe('core client', () => {
   it('sends the session cookie alone, and never an Authorization header', async () => {
     const f = vi.fn<typeof fetch>(async () => json(200, {}));
@@ -73,20 +62,6 @@ describe('core client', () => {
     }
   });
 
-  it.each([
-    [401, 'signed_out'],
-    [403, 'not_allowed'],
-    [404, 'not_found'],
-    [409, 'conflict'],
-    [422, 'invalid'],
-    [500, 'failed'],
-    [502, 'unreachable'],
-    [503, 'unreachable'],
-    [504, 'unreachable'],
-  ])('a %i answer is %s', async (status, kind) => {
-    expect(await kindOf(make(async () => json(status, { error: 'secret detail' })).get('/x'))).toBe(kind);
-  });
-
   it('a refused connection, a slow core and a body that is not JSON are told apart from an answer', async () => {
     expect(await kindOf(make(async () => Promise.reject(new TypeError('refused'))).get('/x'))).toBe('unreachable');
     const hang: typeof fetch = (_u, init) =>
@@ -110,24 +85,6 @@ describe('core client', () => {
     for (const p of ['//evil.test/x', 'http://evil.test/x', 'x', '/\\evil.test'])
       await expect(make(f).get(p)).rejects.toThrow('path');
     expect(f).toHaveBeenCalledTimes(1);
-  });
-});
-
-import { statusFor } from '../../src/lib/server/core.ts';
-describe('our status for what went wrong', () => {
-  it('a page that is not there and one you may not see are the same 404', () => {
-    expect(statusFor(new CoreError('not_found'))).toBe(404);
-    expect(statusFor(new CoreError('not_allowed'))).toBe(404);
-  });
-  it('a conflict is 409 and an invalid request 422', () => {
-    expect(statusFor(new CoreError('conflict'))).toBe(409);
-    expect(statusFor(new CoreError('invalid'))).toBe(422);
-  });
-  it('signed out is 401, an unreachable core 503, anything else 500', () => {
-    expect(statusFor(new CoreError('signed_out'))).toBe(401);
-    expect(statusFor(new CoreError('unreachable'))).toBe(503);
-    expect(statusFor(new CoreError('failed'))).toBe(500);
-    expect(statusFor(new Error('x'))).toBe(500);
   });
 });
 

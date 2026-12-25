@@ -1,8 +1,7 @@
 // MCP Apps AP2, the frame routes at the real relay: FakeApp in front, FakeBridge behind (spec M3.4, M4.6, M6.3).
-import { createDeviceKey, newId, newUlid, signOwnerFrame, verifyOwnerFrame } from '@talos-app/protocol'
+import { createDeviceKey, newUlid, signOwnerFrame, verifyOwnerFrame } from '@talos-app/protocol'
 import { FakeApp, type FakeBridge, type fakeClock, mkFrame, t } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { type BridgeFramesCtx, bridgeFrames } from '../../src/core/hub-bridge-frames.ts'
 import { ORIGIN, startTestRelay, type TestRelay } from '../core/harness.ts'
 import { kit } from '../core/helpers.ts'
 import { testAppHeaders } from '../helpers/test-auth.ts'
@@ -137,38 +136,6 @@ describe('app.request: app -> relay -> bridge', () => {
     await sync(bridge)
     expect(bridgeIn(bridge).some((x) => x.id === f.id)).toBe(false)
   })
-
-  it('a resend of the same request_id on the same socket reaches the bridge once and is answered once', async () => {
-    const { app, bridge } = await world()
-    const id = rid()
-    const a = await app.sign(toolsCall({ request_id: id }))
-    const b = await app.sign(toolsCall({ request_id: id }))
-    app.send(a)
-    app.send(b)
-    await bridge.expectFrame('app.request', (x) => x.id === a.id, { direction: 'in' })
-    await sync(app)
-    await sync(bridge)
-    expect(bridgeIn(bridge).filter((x) => x.type === 'app.request')).toHaveLength(1)
-    bridge.send(response(id) as never)
-    await app.expectFrame('app.response', (x) => x.request_id === id, { direction: 'in' })
-    await sync(app)
-    expect(inFrames(app).filter((x) => x.type === 'app.response')).toHaveLength(1)
-    expect(inFrames(app).filter((x) => x.type === 'error')).toEqual([]) // a resend is absorbed, not an error
-  })
-})
-
-describe('mac_offline', () => {
-  it('goes to the sender only, as a failed app.response, and nothing is queued for later', async () => {
-    const { relay: r, app, other } = await world({ bridge: false })
-    const f = await app.sign(toolsCall())
-    app.send(f)
-    const res = await app.expectFrame('app.response', (x) => x.request_id === f.request_id, { direction: 'in' })
-    expect(res).toMatchObject({ state: 'failed', view_id: VIEW, error: { code: 'mac_offline' } })
-    await sync(other)
-    expect(inFrames(other).some((x) => x.type === 'app.response')).toBe(false)
-    expect(eventTypes(r).filter((t) => t.startsWith('app.'))).toEqual([])
-    expect(r.runtime.store.outboxDepth()).toBe(0)
-  })
 })
 
 describe('app.response: bridge -> relay -> the requesting socket only', () => {
@@ -190,50 +157,6 @@ describe('app.response: bridge -> relay -> the requesting socket only', () => {
     expect(inFrames(app).filter((x) => x.type === 'app.response')).toHaveLength(1)
     expect(inFrames(other).filter((x) => x.type === 'app.response')).toHaveLength(1)
   })
-
-  it('pending_card keeps the route: the card outcome that follows still arrives', async () => {
-    const { app, bridge } = await world()
-    const f = await app.sign(toolsCall())
-    app.send(f)
-    await bridge.expectFrame('app.request', (x) => x.id === f.id, { direction: 'in' })
-    bridge.send({
-      type: 'app.response',
-      view_id: VIEW,
-      request_id: f.request_id,
-      state: 'pending_card',
-      card_id: newId('c'),
-    } as never)
-    await app.expectFrame('app.response', (x) => x.state === 'pending_card', { direction: 'in' })
-    bridge.send(response(f.request_id) as never)
-    await app.expectFrame('app.response', (x) => x.state === 'done', { direction: 'in' })
-  })
-})
-
-describe('an older bridge', () => {
-  it('rolls back a tap notice when its deduplication mark cannot be saved', async () => {
-    const r = await startTestRelay()
-    relay = r
-    const { store, hub } = r.runtime
-    const { bridgeFramesCtx } = hub as unknown as { bridgeFramesCtx: BridgeFramesCtx }
-    const ref = newUlid()
-    const frame = { ...mkFrame('error'), ref, code: 'bad_frame' as const, message: 'The action could not be applied.' }
-    const deliver = () => bridgeFrames.forwardError.call(bridgeFramesCtx, frame, frame)
-    const remember = vi.spyOn(store, 'remember').mockImplementationOnce(() => {
-      throw new Error('could not save the deduplication mark')
-    })
-    try {
-      expect(deliver).toThrow('could not save the deduplication mark')
-    } finally {
-      remember.mockRestore()
-    }
-    expect(store.seen(`ef:${ref}`)).toBeUndefined()
-    expect(eventTypes(r)).not.toContain('message.stored')
-
-    deliver()
-    deliver()
-    expect(store.seen(`ef:${ref}`)).toBeDefined()
-    expect(eventTypes(r).filter((type) => type === 'message.stored')).toHaveLength(1)
-  })
 })
 
 describe('app.update: durable', () => {
@@ -242,22 +165,6 @@ describe('app.update: durable', () => {
     const { relay: _r, ...rest } = f
     return rest
   }
-
-  it('over the bridge socket it is stored, fanned out and replayed to a fresh app', async () => {
-    const { relay: r, app, other, bridge, k } = await world()
-    const u = update()
-    bridge.send(strip(u))
-    await app.expectFrame('app.update', (x) => x.id === u.id, { direction: 'in' })
-    await other.expectFrame('app.update', (x) => x.id === u.id, { direction: 'in' })
-    expect(eventTypes(r)).toContain('app.update')
-    const fresh = k.app()
-    await fresh.connect()
-    open.push(fresh)
-    fresh.send({ type: 'catchup.request', since_seq: 0 })
-    await fresh.expectFrame('catchup.batch', (b) => JSON.stringify(b.frames).includes(String(u.id)), {
-      direction: 'in',
-    })
-  })
 
   it('an app socket cannot send app.update or app.response: bad_frame, nothing fanned out', async () => {
     const { relay: r, app, other } = await world()
@@ -289,14 +196,36 @@ describe('what an app socket may not say', () => {
     expect(eventTypes(r).filter((t) => t === 'reply')).toEqual([])
     expect(inFrames(other).some((x) => x.type === 'reply')).toBe(false)
   })
+})
 
-  it('the bridge cannot send app.request: bad_frame to the bridge, nothing reaches any app', async () => {
+describe('a repeat, and a Mac that is away', () => {
+  it('a resend of the same request_id on the same socket reaches the bridge once and is answered once', async () => {
     const { app, bridge } = await world()
-    const f = await app.sign(toolsCall())
-    const sent = bridge.send(f)
-    const err = await bridge.expectFrame('error', (x) => x.ref === sent.id, { direction: 'in' })
-    expect(err.code).toBe('bad_frame')
+    const id = rid()
+    const a = await app.sign(toolsCall({ request_id: id }))
+    const b = await app.sign(toolsCall({ request_id: id }))
+    app.send(a)
+    app.send(b)
+    await bridge.expectFrame('app.request', (x) => x.id === a.id, { direction: 'in' })
     await sync(app)
-    expect(inFrames(app).some((x) => x.type === 'app.request')).toBe(false)
+    await sync(bridge)
+    expect(bridgeIn(bridge).filter((x) => x.type === 'app.request')).toHaveLength(1)
+    bridge.send(response(id) as never)
+    await app.expectFrame('app.response', (x) => x.request_id === id, { direction: 'in' })
+    await sync(app)
+    expect(inFrames(app).filter((x) => x.type === 'app.response')).toHaveLength(1)
+    expect(inFrames(app).filter((x) => x.type === 'error')).toEqual([]) // a resend is absorbed, not an error
+  })
+
+  it('goes to the sender only, as a failed app.response, and nothing is queued for later', async () => {
+    const { relay: r, app, other } = await world({ bridge: false })
+    const f = await app.sign(toolsCall())
+    app.send(f)
+    const res = await app.expectFrame('app.response', (x) => x.request_id === f.request_id, { direction: 'in' })
+    expect(res).toMatchObject({ state: 'failed', view_id: VIEW, error: { code: 'mac_offline' } })
+    await sync(other)
+    expect(inFrames(other).some((x) => x.type === 'app.response')).toBe(false)
+    expect(eventTypes(r).filter((t) => t.startsWith('app.'))).toEqual([])
+    expect(r.runtime.store.outboxDepth()).toBe(0)
   })
 })

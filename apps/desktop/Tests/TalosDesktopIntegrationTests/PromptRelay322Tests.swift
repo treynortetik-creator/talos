@@ -4,7 +4,7 @@ import TalosDesktopCore
 import TalosSupervisor
 import TalosTestSupport
 
-@Suite("Worker prompts: the 2.1.322 sub-agent ask", .serialized, .enabled(if: Rig.hasTmux))
+@Suite("Worker prompts: the 2.1.322 sub-agent ask", .enabled(if: Rig.hasTmux))
 struct WorkerPrompt322Tests {
   static let ask = "perm-subagent-rm-120x40"
 
@@ -48,7 +48,7 @@ struct WorkerPrompt322Tests {
     #expect(log.all.first?.text.contains("Bash command") == true, "\(log.all)")
     #expect(r.wait(5) { audit(r).contains { $0.contains("worker_notice thread=trip kind=\"prompt: ") && $0.hasSuffix("outcome=sent") } }, "\(audit(r))")
     #expect(audit(r).contains { $0.hasSuffix("worker_needs_you thread=trip prompt=\"Bash command\"") }, "\(audit(r))")
-    usleep(1_500_000)
+    usleep(1_000_000)  // timing-ok: a negative window, nothing may come in it
     #expect(log.all.count == 1, "once")
   }
 
@@ -182,9 +182,8 @@ struct WorkerPrompt322Tests {
   /// The same ask blinks: another screen for about 3 s (a redraw, a moment of transcript, or the idle box), then the very same prompt
   /// again, while its flag is still held. That is one ask and it keeps its one line, however long ago the line went. The test above is
   /// the other half: a DIFFERENT prompt gets its own.
-  @Test(arguments: ["busy-transcript", "empty-input"])
-  func theSameAskBackAfterAThreeSecondFlickerKeepsItsOneLine(between: String) throws {
-    let t = try toldAsk(between: between)
+  @Test func theSameAskBackAfterAThreeSecondFlickerKeepsItsOneLine() throws {
+    let t = try toldAsk(between: "empty-input")
     defer { t.teardown() }
     t.hide()
     t.look(4)  // 3 s: longer than the 2 s after which the watch lets the prompt go, shorter than the flag's hold

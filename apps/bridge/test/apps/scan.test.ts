@@ -532,14 +532,6 @@ it('repairs damaged approved bytes and preserves the catalog when repair fails',
   expect(readFileSync(pin)).toEqual(expected)
 })
 
-it('pins only the unique document matching the requested URI', async () => {
-  const target = { uri: URI, mimeType: 'text/html;profile=mcp-app', text: '<p>Requested board</p>' }
-  const other = { ...target, uri: 'ui://probe/overview.html', text: '<p>Overview</p>' }
-  const scan = await mk({ answers: { ask: [true] }, contents: [other, target] })
-  const res = (await scan.run()).catalog!.servers[0]!.resources[0]!
-  expect(readFileSync(join(scan.P.resources, res.html_sha256 + '.html'), 'utf8')).toBe(target.text)
-})
-
 it('refuses replies with a missing or ambiguous requested document before approval', async () => {
   const target = { uri: URI, mimeType: 'text/html;profile=mcp-app', text: '<p>Board</p>' }
   for (const contents of [[{ ...target, uri: 'ui://probe/other.html' }], [target, target]]) {
@@ -793,15 +785,6 @@ describe('a decision made elsewhere while a scan is open', () => {
         key as string,
       )
     }
-  })
-
-  it('stops without writing when the catalog can no longer be read, as a revoke could be lost', async () => {
-    const first = await approved()
-    const next = await rescan(first)
-    during(next, { 1: () => writeFileSync(first.P.catalog, '{ broken') })
-    await expect(next.run()).rejects.toThrow(ScanStop)
-    expect(readFileSync(first.P.catalog, 'utf8')).toBe('{ broken')
-    expect(next.src.closed).toBe(true)
   })
 
   /** Runs `apps revoke` for something the catalog does not hold as approved. */

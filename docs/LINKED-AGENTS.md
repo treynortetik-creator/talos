@@ -144,8 +144,8 @@ over the same signed route as `peer_send`, with the same outbox, retries, 8 KB l
 
 ## Fleet relay on a Mac
 
-A Mac of your fleet can run its own relay, so linked machines reach it over your tailnet without the shared hosted relay. It is
-the same command as on Linux (`docs/linux/RELAY-LOCAL.md`); on a Mac it uses a launchd agent instead of systemd. The bridge's own
+A Mac of your fleet can run its own relay, so linked machines reach it over your tailnet without the shared hosted relay. `talos-app relay-local`
+sets it up as a launchd agent. The bridge's own
 relay link is not touched: installing this relay changes nothing in `config.json` or `bridge.env`, so a Mac that already uses
 another relay keeps using it.
 
@@ -153,7 +153,7 @@ another relay keeps using it.
 2. Build the relay and the web app (`pnpm --filter @talos-app/relay build`, `pnpm --filter @talos-app/web build`) and have Node 24
    installed; the agent runs that Node by its full path (a Homebrew `node@24` is found by itself, or set `TALOS_NODE`).
 3. `talos-app relay-local install`. It writes `~/Library/LaunchAgents/com.talos.relay-local.plist` (no keys in it), the keys in
-   `relay-local/relay.env` (mode 600) and the data in `relay-local/data`, both under this install's Talos home; logs go to
+   `relay-local/relay.env` (mode 600; back this file up, as without its `DATA_KEY` the stored data cannot be read) and the data in `relay-local/data`, both under this install's Talos home; logs go to
    `~/Library/Logs/Talos/`. It starts the agent on 127.0.0.1, waits up to 15 seconds for `/healthz`, then runs `tailscale serve`.
 4. Run it again whenever Tailscale was not ready: a rerun with nothing changed only publishes (keys are kept, the agent is left
    alone). After an update, `talos-app relay-local install --restart` restarts the agent on the new code.

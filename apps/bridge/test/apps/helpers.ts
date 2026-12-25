@@ -6,7 +6,6 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { approvalKey, type CatalogToolT, fromSpecCsp, sha256Hex } from '@talos-app/protocol'
 import { type AppCatalogT, type CatalogServerT, normaliseAnnotations, toolPrefixFor } from '../../src/apps/catalog.ts'
 import { toCatalogTool } from '../../src/apps/direct.ts'
@@ -98,12 +97,6 @@ export async function probeHttp(env: ProbeEnv = {}) {
     kill: () => child.kill('SIGKILL'),
     child,
   }
-}
-
-export async function probeHttpClient(url: string, headers: Record<string, string> = {}) {
-  const c = new Client({ name: 'apps-test', version: '1' }, { capabilities: {} })
-  await c.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers } }))
-  return c
 }
 
 /** A tool as Claude Code's SDK reports it: annotations in `{readOnly, destructive, openWorld}`, `destructive:false` omitted. */

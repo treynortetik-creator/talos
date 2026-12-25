@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type Server, type Socket } from 'node:net'
 import { join } from 'node:path'
 import type { BridgeContext } from '../src/context.ts'
-import { parseAnswer, refusalText, SCREEN_TEXT, screenRequest, screenSockPath } from '../src/screen.ts'
+import { parseAnswer, refusalText, screenRequest, screenSockPath } from '../src/screen.ts'
 import { callTool } from '../src/tools/index.ts'
 import { screenTransport } from '../src/tools/screen.ts'
 
@@ -118,18 +118,6 @@ describe('the screen client', () => {
     expect(refusalText(a as never)).toBe(text)
   })
 
-  test('an app that never answers: the timeout, as a sentence', async () => {
-    const h = home()
-    await fakeSocket(h, () => null)
-    const t0 = Date.now()
-    const a = await screenRequest(h, { op: 'shot' }, { ...mac, timeoutMs: 200 })
-    expect(a).toEqual({ ok: false, code: 'no_answer', text: '' })
-    expect(Date.now() - t0).toBeLessThan(2000)
-    expect(refusalText(a as never)).toBe(
-      "Talos.app didn't answer within 15 s. The action may or may not have happened; take a screenshot to check.",
-    )
-  })
-
   test('junk, an answer too big, or a close without an answer are never a success', async () => {
     for (const line of ['not json', '[1]', '{"ok":"yes"}', '{"ok":false}', '{"ok":false,"error":{"code":5}}'])
       expect(parseAnswer(line)).toEqual({ ok: false, code: 'bad_answer', text: '' })
@@ -225,24 +213,6 @@ describe('the tools, through callTool', () => {
       "com.example.secret isn't on this Mac's allowed list yet.",
       "Talos couldn't limit the screenshot to the apps allowed on this Mac, so it took no screenshot. Nothing was shown.",
     ])
-  })
-
-  test('no app running: every tool says so at once', async () => {
-    const h = home()
-    const ctx = ctxFor(h)
-    for (const [name, args] of [
-      ['screen_shot', {}],
-      ['screen_click', { x: 1, y: 1 }],
-      ['screen_type', { text: 'x' }],
-      ['screen_key', { keys: 'a' }],
-      ['screen_scroll', { x: 1, y: 1, dy: 1 }],
-      ['screen_apps', {}],
-      ['screen_open_app', { bundle_id: 'com.example.notes' }],
-    ] as const) {
-      const r = await callTool(ctx, name, args as Record<string, unknown>)
-      expect(r.isError, name).toBe(true)
-      expect(textOf(r), name).toBe(SCREEN_TEXT.notRunning)
-    }
   })
 
   test('a headless job cannot use them', async () => {

@@ -91,33 +91,6 @@ describe('PR6 review', () => {
     expect(digest[0]?.events.map((e: { title: string }) => e.title)).toContain('IMPORTANT')
   })
 
-  it('F6: deliveries polled in one batch are processed in the order the poller returned them', async () => {
-    const calls: string[] = []
-    const items = Array.from({ length: 8 }, (_, i) => ({
-      id: String(i + 1),
-      unread: true,
-      reason: 'mention',
-      updated_at: '2026-10-28T14:55:00Z',
-      subject: { title: `t${i + 1}`, url: 'https://api.github.com/repos/o/r/pulls/1', type: 'PullRequest' },
-      repository: { full_name: 'o/r', html_url: 'https://github.com/o/r' },
-    }))
-    const replies = [{ body: '[]' }, { body: JSON.stringify(items) }]
-    const fetchFake = (async (url: string | URL | Request) => {
-      calls.push(String(url))
-      const r = replies.shift() ?? { body: '[]' }
-      return new Response(r.body, { status: 200, headers: { 'x-poll-interval': '60' } })
-    }) as typeof fetch
-    const s = setup({ fetch: fetchFake, random: () => 0 })
-    const c = await s.create('github')
-    await s.api('POST', `/api/connections/${c.id}/credentials`, {
-      fields: { token: 'ghp_exampletoken0000000000000000000000' },
-    })
-    s.f.clock.advance(61_000)
-    await s.tick()
-    const sent = framesOf(s.f.bus.toBridgeLog, 'hook.event').map((f) => f.event.title)
-    expect(sent).toEqual(items.map((i) => i.subject.title))
-  })
-
   it('F9: a passthrough work event that lands in the quiet window reaches the Mac in the digest, not the shredder', async () => {
     const s = setup({
       modules: { slack: fakeWork('slack') },

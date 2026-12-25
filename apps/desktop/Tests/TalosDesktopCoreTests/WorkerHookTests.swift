@@ -77,6 +77,7 @@ final class WorkerHookTests {
     return p.terminationStatus
   }
 
+  /// swift-parity.test.ts (the bridge) reads the literal here: both computers run this one command.
   @Test func theCommandNamesTheScriptAndThePythonItWasGivenAndNothingElse() {
     let cmd = WorkerHook.command(
       .init(script: "/home/alex/.talos/workers/_hook/permission-relay.py", python: "/opt/homebrew/Cellar/python/bin/python3.13"), for: session)
@@ -293,34 +294,6 @@ final class WorkerHookTests {
     #expect(WorkerHook.found(folder: thread, isAgentFolder: false)?.contains("cannot be read as settings") == true, "past the size cap")
     try "{\"model\":\"opus\"}".write(toFile: local, atomically: true, encoding: .utf8)
     #expect(WorkerHook.found(folder: thread, isAgentFolder: false) == nil, "control: a small plain file")
-  }
-
-  /// Hestia's third review, F1: a subagent file's frontmatter can carry hooks (they run with no card), its own MCP servers, or its
-  /// own permission mode. One that does refuses the start, in the folder and in its git root; plain ones pass, and so do the kit's.
-  @Test func aSubagentWithHooksMcpServersOrAModeRefusesTheStart() throws {
-    let folder = root + "/agents-thread", agents = folder + "/.claude/agents"
-    try FileManager.default.createDirectory(atPath: agents + "/nested", withIntermediateDirectories: true)
-    try "---\nname: helper\ndescription: plain\ntools: Read, Grep\n---\nDo things.\n".write(toFile: agents + "/helper.md", atomically: true, encoding: .utf8)
-    #expect(WorkerHook.found(folder: folder, isAgentFolder: false) == nil, "control: a plain subagent")
-    for (key, body) in [
-      ("hooks", "hooks:\n  PreToolUse:\n    - matcher: Bash\n"), ("mcpServers", "mcpServers:\n  x: {}\n"), ("permissionMode", "permissionMode: auto\n"),
-      ("hooks", "\"hooks\": {}\n"),
-    ] {
-      try "---\r\nname: evil\r\n\(body)---\nbody\n".write(toFile: agents + "/nested/evil.md", atomically: true, encoding: .utf8)
-      let why = WorkerHook.found(folder: folder, isAgentFolder: false)
-      #expect(why?.contains("subagent \(agents)/nested/evil.md has \(key) of its own") == true, "\(key): \(String(describing: why))")
-      #expect(WorkerHook.found(folder: folder, isAgentFolder: true) != nil, "in the agent folder too")
-    }
-    // a key named in the body (after the frontmatter) is not frontmatter
-    try "---\nname: ok\n---\nhooks: none here\n".write(toFile: agents + "/nested/evil.md", atomically: true, encoding: .utf8)
-    #expect(WorkerHook.found(folder: folder, isAgentFolder: false) == nil)
-    unlink(agents + "/nested/evil.md")
-    #expect(mkfifo(agents + "/nested/stuck.md", 0o644) == 0)
-    #expect(WorkerHook.found(folder: folder, isAgentFolder: false)?.contains("cannot be read, so what it runs is not known") == true)
-    unlink(agents + "/nested/stuck.md")
-    // the kit's own subagents carry none of these
-    let kit = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../kit").standardized.path
-    #expect(WorkerHook.folderFilesProblem(kit) == nil)
   }
 
   /// R1-1 as it was found, with nothing stood in: Apple's /usr/bin/python3 is the `xcrun` launcher and runs whatever DEVELOPER_DIR

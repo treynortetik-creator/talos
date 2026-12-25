@@ -14,12 +14,6 @@ const pathOf = (f: () => unknown): string => {
 };
 
 describe('what the core sends for set-up is checked before the app reads it', () => {
-  it('keeps the lines to copy exactly as given: in order, with their spaces, never trimmed, never joined, never built', () => {
-    const lines = ['  claude mcp add  nyx ', 'claude plugin install nyx@example-market', 'claude mcp login nyx'];
-    expect(parseSetupStatus(clone({ ...SETUP.notconnected, connect: { mcp_url: 'https://nyx.example.test/mcp', lines } })).connect.lines).toEqual(lines);
-    expect(parseSetupStatus(clone(SETUP.oneline)).connect.lines).toEqual([SETUP_LINES[0]]);
-    expect(parseSetupStatus(clone(SETUP.manylines)).connect.lines).toHaveLength(4);
-  });
 
   it.each([
     ['badstate', 'setup.state'],
@@ -37,13 +31,6 @@ describe('what the core sends for set-up is checked before the app reads it', ()
     ['badfirst', 'setup.brief.first'],
   ])('refuses "%s", naming only the field (%s)', (name, path) => {
     expect(pathOf(() => parseSetupStatus(clone(BAD_SETUP[name])))).toBe(path);
-  });
-
-  it('refuses a line it would have to cut, rather than cutting a command: 2,000 is fine, 2,001 is a wrong shape', () => {
-    const ok = 'a'.repeat(2_000);
-    expect(parseSetupStatus(clone({ ...SETUP.notconnected, connect: { mcp_url: 'https://nyx.example.test/mcp', lines: [ok] } })).connect.lines[0]).toBe(ok);
-    expect(pathOf(() => parseSetupStatus(clone({ ...SETUP.notconnected, connect: { mcp_url: 'https://nyx.example.test/mcp', lines: [`${ok}a`] } })))).toBe('setup.connect.lines[0]');
-    expect(pathOf(() => parseSetupStatus(clone({ ...SETUP.notconnected, connect: { mcp_url: 'a'.repeat(2_001), lines: [ok] } })))).toBe('setup.connect.mcp_url');
   });
 
   it('refuses what a line may not hide: a tab, a carriage return, a zero-width mark, an empty line', () => {

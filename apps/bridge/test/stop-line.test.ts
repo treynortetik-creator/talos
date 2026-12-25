@@ -138,15 +138,6 @@ describe('the stop line, through the bridge', () => {
     expect(systemIn(x)).toHaveLength(1)
   })
 
-  test('a normal end posts nothing', async () => {
-    const { x, claude } = await start()
-    writeWorkers(x)
-    putTranscript(claude, fresh('normal-end'))
-    tick(x)
-    await quiet()
-    expect(systemIn(x)).toHaveLength(0)
-  })
-
   test('the quiet notice does not repeat a stop the line already told', async () => {
     const { x, claude } = await start()
     writeWorkers(x)
@@ -172,51 +163,6 @@ describe('the stop line, through the bridge', () => {
     await quiet()
     expect(systemIn(x).map((m) => m.text)).toEqual([STOP_LINE.text('Trip')])
     expect(systemIn(x).some((m) => m.text === Q.QUIET.text('Trip'))).toBe(false)
-  })
-
-  /** An owner message the session read 6 minutes ago and has not answered, asked in `askedIn`. */
-  const unanswered = (x: Harness, id: string, askedIn = 'trip') => {
-    const at = Date.now() - 6 * MIN
-    x.bridge.router?.store.addRoute({
-      message_id: id,
-      thread_id: 'trip',
-      notification: {
-        content: 'a question',
-        meta: { message_id: id, thread_id: askedIn, trust: 'owner', kind: 'text' },
-      },
-      woke_at: at - 1_000,
-      deadline_at: at + MIN,
-      cold: false,
-    })
-    x.bridge.router?.store.claim(id, 'worker:trip', at)
-  }
-  const textsIn = (x: Harness, thread = 'trip') =>
-    x.bridge.ctx.store
-      .page({ thread_id: thread, limit: 50 })
-      .messages.filter((m) => m.author === 'system')
-      .map((m) => m.text)
-  /** The session worked on after `lines`: one more record at the end, written just now. */
-  const wentOn = (lines: string[]) => [
-    ...lines,
-    JSON.stringify({
-      type: 'user',
-      uuid: '00000000-0000-4000-8000-0000000000ee',
-      timestamp: new Date().toISOString(),
-      message: { role: 'user', content: 'Merge them.' },
-    }),
-  ]
-
-  test('a session that went on after its stop line, then fell silent, still gets the quiet notice', async () => {
-    const { x, claude } = await start()
-    writeWorkers(x)
-    unanswered(x, 'm1')
-    const lines = fresh('trailing-question')
-    putTranscript(claude, lines)
-    tick(x)
-    await eventually(() => expect(textsIn(x)).toEqual([STOP_LINE.text('Trip')]))
-    putTranscript(claude, wentOn(lines), 0)
-    tick(x)
-    await eventually(() => expect(textsIn(x)).toEqual([STOP_LINE.text('Trip'), Q.QUIET.text('Trip')]))
   })
 
   test('the needs-you notice skips a stop the line already told, and speaks again once the session moved on', async () => {

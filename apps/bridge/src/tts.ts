@@ -158,9 +158,6 @@ async function runStep(
   return { ok: true, path: m4a, ext: 'm4a', mime: 'audio/mp4' }
 }
 
-/** Floor for how long kept audio and upload copies live: the app keeps history 90 days by default, and a file must outlast the row that points at it. */
-export const TTS_KEEP_MS = 7 * 24 * 3600_000
-
 /** Name prefix of the copy `MediaStore.upload` keeps in the media folder. */
 export const UPLOAD_COPY_PREFIX = 'up-'
 /** Name prefix of the per-message read-aloud index (`speak-<message id>.json`); it goes when the audio it points at goes. */
@@ -168,7 +165,7 @@ export const SPEAK_CACHE_PREFIX = 'speak-'
 
 /**
  * Deletes files in the media folder whose name starts with one of `prefixes` and that are older than `keepMs`; returns
- * how many went. Callers pass the history window, so an attachment on screen can still be asked back from the Mac.
+ * how many went. Callers pass how long chats are kept, so an attachment on screen can still be asked back from the Mac.
  */
 export function pruneKeptFiles(mediaDir: string, now: number, keepMs: number, prefixes: readonly string[]): number {
   let n = 0
@@ -191,6 +188,6 @@ export function pruneKeptFiles(mediaDir: string, now: number, keepMs: number, pr
   return n
 }
 
-/** Deletes synthesized audio (`tts-*`), read-aloud indexes (`speak-*`) and upload copies (`up-*`) older than `keepMs` (the history window). */
-export const pruneTtsFiles = (mediaDir: string, now: number, keepMs: number = TTS_KEEP_MS): number =>
+/** Deletes synthesized audio (`tts-*`), read-aloud indexes (`speak-*`) and upload copies (`up-*`) older than `keepMs`. */
+export const pruneTtsFiles = (mediaDir: string, now: number, keepMs: number): number =>
   pruneKeptFiles(mediaDir, now, keepMs, ['tts-', SPEAK_CACHE_PREFIX, UPLOAD_COPY_PREFIX])

@@ -1,7 +1,6 @@
-// The root ./install.sh on an agent folder from kit 1.x with no .talos-version: it used to refuse it (not empty, not a Talos
-// agent). Now it carries it onto this kit with the existing tools (talos-app adopt, kit/scripts/upgrade.sh,
-// kit/scripts/settings-merge.py): the plan by default, the change only with --apply. The folder is the kit 1.x copy layout
-// that kit/scripts/self-test.sh builds and ages (scripts/v1-agent-fixture.sh), in a sandbox HOME.
+// The root ./install.sh on an agent folder from kit 1.x with no .talos-version: it is carried onto this kit with the existing tools
+// (kit/scripts/upgrade.sh, kit/scripts/settings-merge.py, talos-app adopt): the plan by default, the change only with --apply. The folder
+// is scripts/v1-agent-fixture.sh (the kit 1.x copy layout) in a sandbox HOME, made once and put back from a copy for every test.
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
@@ -12,13 +11,21 @@ import {
   openSync,
   readdirSync,
   readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
-import { printedPath, REPO, run, type Sandbox, sandbox, treeHash } from './root-install-harness.ts'
+import { dirname, join } from 'node:path'
+import { describe, expect, it, vi } from 'vitest'
+import { t as scaled } from '../packages/testkit/src/time-factor.ts'
+import { cachedSandbox, printedPath, REPO, run, type Sandbox, treeHash } from './root-install-harness.ts'
+
+vi.setConfig({ testTimeout: scaled(180_000), hookTimeout: scaled(90_000) }) // whole installs, some tests run four
 
 const KIT = join(REPO, 'kit')
+/** The file the installer keeps in the folder while a carry is under way (written first, removed last). */
+const CARRY = '.talos-carry'
 // The owner's own files: every one must be byte-for-byte the same after --apply.
 const OWNER = [
   'CLAUDE.md',
@@ -31,8 +38,18 @@ const OWNER = [
   '.learnings/LEARNINGS.md',
   '.env',
 ]
-// The gate (the kit's self-test, minutes) is replaced by the installer's test hook, which says so in the output
-const NO_GATE = { TALOS_INSTALL_GATE_CMD: 'true' }
+const APPLY = ['--apply', '--yes']
+const sha = (p: string) => createHash('sha256').update(readFileSync(p)).digest('hex')
+const sums = (dir: string) => Object.fromEntries(OWNER.map((f) => [f, sha(join(dir, f))]))
+const json = (p: string) => JSON.parse(readFileSync(p, 'utf8'))
+const settings = (dir: string) => join(dir, '.claude', 'settings.json')
+const backups = (sb: Sandbox) => readdirSync(sb.home).filter((n) => n.includes('backup'))
+const lines = (p: string) => (existsSync(p) ? readFileSync(p, 'utf8').split('\n').filter(Boolean) : [])
+type Hooks = { hooks?: Record<string, { hooks: { command: string }[] }[]> }
+const hookCommands = (s: Hooks) =>
+  Object.entries(s.hooks ?? {}).flatMap(([ev, groups]) =>
+    groups.flatMap((g) => g.hooks.map((h) => `${ev} ${h.command}`)),
+  )
 
 function v1Agent(sb: Sandbox): string {
   const dir = join(sb.home, 'my-agent')
@@ -43,364 +60,371 @@ function v1Agent(sb: Sandbox): string {
   expect(r.status, r.stderr).toBe(0)
   return dir
 }
-const sha = (p: string) => createHash('sha256').update(readFileSync(p)).digest('hex')
-const sums = (dir: string) => Object.fromEntries(OWNER.map((f) => [f, sha(join(dir, f))]))
-const json = (p: string) => JSON.parse(readFileSync(p, 'utf8'))
-const hookCommands = (settings: { hooks?: Record<string, { hooks: { command: string }[] }[]> }) =>
-  Object.entries(settings.hooks ?? {}).flatMap(([ev, groups]) =>
-    groups.flatMap((g) => g.hooks.map((h) => `${ev} ${h.command}`)),
+const fresh = () => {
+  const { sb, value: dir } = cachedSandbox('v1', v1Agent)
+  return { sb, dir }
+}
+/** The gate (the kit's self-test, minutes: root-install-v1-gate.test.ts) replaced by the installer's test hook, which logs each run. */
+const gate = (sb: Sandbox, code = 0, says = '') => ({
+  TALOS_INSTALL_GATE_CMD: `echo ran >> "${join(sb.root, 'gate.log')}"; echo "${says}"; exit ${code}`,
+})
+const gateRuns = (sb: Sandbox) => lines(join(sb.root, 'gate.log')).length
+/** Memory search as a new agent gets it, setup.sh replaced by a stand-in that logs its arguments and fails if the carry is still marked under way. */
+const search = (sb: Sandbox) => ({
+  TALOS_INSTALL_MEMSEARCH_DEFAULT: 'on',
+  TALOS_INSTALL_MEMSEARCH_CMD: `[ ! -e "$2/${CARRY}" ] || exit 9; echo "$@" >> "${join(sb.root, 'search.log')}"`,
+  TALOS_MEM_BYTES: '1073741824', // under 3 GiB: the reranker step skips itself, so it downloads nothing either
+})
+const searches = (sb: Sandbox) => lines(join(sb.root, 'search.log'))
+const carry = (sb: Sandbox, dir: string, args: string[], env: Record<string, string> = gate(sb)) =>
+  run(sb, ['--agent-dir', dir, '--no-app', ...args], env)
+const rollback = (sb: Sandbox, dir: string, backup: string) =>
+  spawnSync('bash', [join(KIT, 'scripts', 'upgrade.sh'), '--rollback', backup, '--into', dir], {
+    encoding: 'utf8',
+    env: { PATH: sb.bin, HOME: sb.home, GIT_CONFIG_GLOBAL: '/dev/null' },
+  })
+
+// another clone, in the sandbox (a path under /home can stall on macOS, where /home is an automount)
+const elsewhere = (sb: Sandbox) => join(sb.root, 'other-clone', 'apps', 'bridge')
+const OWN_SERVER = { command: 'my-server', args: [] }
+const serverOfAnotherClone = (sb: Sandbox, dir: string) =>
+  writeFileSync(
+    join(dir, '.mcp.json'),
+    JSON.stringify({
+      mcpServers: {
+        'my-own-server': OWN_SERVER,
+        'talos-app': { command: 'bun', args: ['run', '--cwd', elsewhere(sb), '--silent', 'start'] },
+      },
+    }),
   )
 
-describe('root install.sh on an unstamped kit 1.x agent folder', () => {
-  it("is recognized, and without --apply prints each tool's plan and changes nothing (byte-for-byte, .git included)", () => {
-    const sb = sandbox()
-    const dir = v1Agent(sb)
-    const before = treeHash(dir)
-    const siblings = readdirSync(sb.home).sort()
-    const r = run(sb, ['--agent-dir', dir, '--no-app'], NO_GATE)
-    expect(r.code, r.out).toBe(10)
-    expect(r.out).toContain('an agent from kit 1.x with no .talos-version')
-    // a) the connect step: repair-agent-folder, then adopt, shown as the command it runs
-    expect(r.out).toContain(`adopt --agent-dir ${printedPath(dir)}`)
-    // b) upgrade.sh's own dry run: the pre-tool guard is new, the stale hook is updated, the owner's files are protected
-    expect(r.out).toContain('+ hooks/pre-tool-guard.py')
-    expect(r.out).toContain('~ hooks/session-start.py')
-    expect(r.out).toMatch(/\d+ protected/)
-    expect(r.out).toContain('DRY RUN -- nothing was written.')
-    // c) settings-merge.py's dry run
-    expect(r.out).toContain('would add pre-tool-guard.py on PreToolUse')
-    expect(r.out).toContain('Nothing was changed.')
-    expect(r.out).toContain(`--agent-dir ${printedPath(dir)} --apply`)
-    expect(treeHash(dir)).toBe(before)
-    // Library: a newer Bun (1.4.4) keeps its transpiler cache in ~/Library/Caches/bun when it runs a .ts file (adopt's dry
-    // run); that is Bun's, not something the installer left next to the folder
-    expect(
-      readdirSync(sb.home)
-        .filter((n) => n !== 'Library')
-        .sort(),
-    ).toEqual(siblings.filter((n) => n !== 'Library')) // no backup folder, nothing beside it
-    expect(existsSync(join(dir, '.talos-version'))).toBe(false)
-  }, 120_000)
+/** install.sh in a pseudo-terminal, as a person typing in Terminal has it. script(1) needs a stdin it can ask about. */
+function inTerminal(sb: Sandbox, args: string[]) {
+  const devnull = openSync('/dev/null', 'r')
+  try {
+    // macOS: `script -q /dev/null cmd args`; util-linux (Linux): `script -q -e -c 'cmd args' /dev/null` (-e passes the command's exit code on)
+    const argv = ['bash', join(REPO, 'install.sh'), ...args]
+    const quoted = argv.map((a) => `'${a.replaceAll("'", "'\\''")}'`).join(' ')
+    const scriptArgs =
+      process.platform === 'darwin' ? ['-q', '/dev/null', ...argv] : ['-q', '-e', '-c', quoted, '/dev/null']
+    const r = spawnSync('/usr/bin/script', scriptArgs, {
+      encoding: 'utf8',
+      cwd: REPO,
+      stdio: [devnull, 'pipe', 'pipe'],
+      env: {
+        PATH: sb.bin,
+        HOME: sb.home,
+        GIT_CONFIG_GLOBAL: '/dev/null',
+        PYTHONDONTWRITEBYTECODE: '1',
+        TALOS_INSTALL_OS: 'Darwin',
+        TALOS_INSTALL_MEMSEARCH_DEFAULT: 'off', // a new agent's search downloads a venv and a model: not in tests
+        TALOS_FORCE_ARCH: 'arm64',
+        TERM: 'dumb',
+      },
+    })
+    return { code: r.status, out: `${r.stdout}${r.stderr}` }
+  } finally {
+    closeSync(devnull)
+  }
+}
 
-  it('--dry-run gives the same plan and changes nothing; --apply with --dry-run is refused', () => {
-    const sb = sandbox()
-    const dir = v1Agent(sb)
+describe('root install.sh on an unstamped kit 1.x agent folder: without a yes', () => {
+  it("prints each tool's plan and changes nothing (byte-for-byte, .git included), in Terminal too", () => {
+    const { sb, dir } = fresh()
+    if (existsSync('/usr/bin/script')) {
+      const plain = treeHash(dir)
+      const typed = inTerminal(sb, ['--agent-dir', dir, '--no-app'])
+      expect(typed.code, typed.out).toBe(10) // "needs your OK"
+      expect(typed.out).toContain('would write the talos-app server into')
+      expect(typed.out).toContain('Plan only')
+      expect(treeHash(dir)).toBe(plain)
+    }
+    // a server that points at another clone, and a registered hook whose script is gone
+    serverOfAnotherClone(sb, dir)
+    const s = json(settings(dir))
+    s.hooks.Stop = [{ hooks: [{ type: 'command', command: 'python3 "$CLAUDE_PROJECT_DIR/hooks/gone.py"' }] }]
+    writeFileSync(settings(dir), JSON.stringify(s, null, 2))
     const before = treeHash(dir)
-    const r = run(sb, ['--agent-dir', dir, '--no-app', '--dry-run'], NO_GATE)
+    // Library: a newer Bun keeps its transpiler cache in ~/Library/Caches/bun when it runs adopt's dry run
+    const siblings = () => readdirSync(sb.home).filter((n) => n !== 'Library')
+    const beside = siblings()
+    const r = carry(sb, dir, [], { ...gate(sb), ...search(sb) })
     expect(r.code, r.out).toBe(10)
-    expect(r.out).toContain('would add pre-tool-guard.py')
-    const both = run(sb, ['--agent-dir', dir, '--no-app', '--dry-run', '--apply'], NO_GATE)
+    for (const line of [
+      'an agent from kit 1.x with no .talos-version',
+      '+ hooks/pre-tool-guard.py', // upgrade.sh's own dry run: the guard is new, the stale hook is updated
+      '~ hooks/session-start.py',
+      'would add pre-tool-guard.py on PreToolUse', // settings-merge.py's
+      'STALE: gone.py on Stop',
+      'next step (settings-merge.py, with a backup first) adds these entries and keeps your permissions',
+      `adopt --agent-dir ${printedPath(dir)}`,
+      elsewhere(sb),
+      `would: semantic memory search for this agent: bash ${dir}/scripts/memory/setup.sh`,
+      'reranker: would be skipped (1 GiB of memory here',
+      'Nothing was changed.',
+      `--agent-dir ${printedPath(dir)} --apply`,
+    ])
+      expect(r.out).toContain(line)
+    expect(r.out).toMatch(
+      /covers, in your folder: CLAUDE\.md, memory\/ \(\d+ files\), wiki\/ \(your notes\), \.learnings\/ \(\d+ files\), \.env, \.claude\/ \(your settings\)/,
+    )
+    expect(r.out).not.toContain('STALE: pre-tool-guard.py') // the upgrade is about to add it
+    const both = carry(sb, dir, ['--dry-run', '--apply'])
     expect(both.code).toBe(2)
     expect(both.stderr).toContain('contradict')
+    const noYes = carry(sb, dir, ['--apply'])
+    expect(noYes.code).toBe(10)
+    expect(noYes.stderr).toContain('--apply --yes')
     expect(treeHash(dir)).toBe(before)
-  }, 120_000)
-
-  it('--apply with no terminal and no --yes does not go ahead silently', () => {
-    const sb = sandbox()
-    const dir = v1Agent(sb)
-    const before = treeHash(dir)
-    const r = run(sb, ['--agent-dir', dir, '--no-app', '--apply'], NO_GATE)
-    expect(r.code).toBe(10)
-    expect(r.stderr).toContain('--apply --yes')
-    expect(treeHash(dir)).toBe(before)
-  }, 120_000)
-
-  it('--apply: code upgraded and stamped, the hook merged after a backup, every owner file byte-for-byte as it was', () => {
-    const sb = sandbox()
-    const dir = v1Agent(sb)
-    const owner = sums(dir)
-    const settingsBefore = json(join(dir, '.claude', 'settings.json'))
-    const settingsBytes = readFileSync(join(dir, '.claude', 'settings.json'))
-    const mcpBefore = readFileSync(join(dir, '.mcp.json'))
-    const r = run(sb, ['--agent-dir', dir, '--no-app', '--apply', '--yes'], NO_GATE)
-    expect(r.code, r.out).toBe(0)
-    // the owner's files
-    expect(sums(dir)).toEqual(owner)
-    // the code: the stale hook replaced, the missing one added, the stamp written as upgraded from unstamped
-    expect(sha(join(dir, 'hooks', 'session-start.py'))).toBe(sha(join(KIT, 'hooks', 'session-start.py')))
-    expect(existsSync(join(dir, 'hooks', 'pre-tool-guard.py'))).toBe(true)
-    const stamp = readFileSync(join(dir, '.talos-version'), 'utf8')
-    expect(stamp).toContain('upgraded_from=unstamped')
-    // upgrade.sh's full backup, beside the folder, holding the old bytes
-    const bak = readdirSync(sb.home).find((n) => n.startsWith('my-agent-backup-'))
-    expect(bak, readdirSync(sb.home).join(' ')).toBeDefined()
-    expect(readFileSync(join(sb.home, bak as string, 'tree', '.claude', 'settings.json'))).toEqual(settingsBytes)
-    // settings.json: its own backup first, then only the hook added; permissions and every hook it had are kept
-    const after = json(join(dir, '.claude', 'settings.json'))
-    expect(after.permissions).toEqual(settingsBefore.permissions)
-    expect(after.permissions.allow).toContain('Bash(my-own-tool:*)')
-    for (const h of hookCommands(settingsBefore)) expect(hookCommands(after)).toContain(h)
-    expect(hookCommands(after).some((h) => h.startsWith('PreToolUse') && h.includes('pre-tool-guard.py'))).toBe(true)
-    const sbak = readdirSync(join(dir, '.claude')).find((n) => n.startsWith('settings.json.bak-'))
-    expect(sbak).toBeDefined()
-    expect(readFileSync(join(dir, '.claude', sbak as string))).toEqual(settingsBytes)
-    // adopt no longer waits for a terminal: repair-agent-folder and adopt run here, the talos-app server is in .mcp.json and the owner's server stays
-    expect(r.out).not.toContain('left for you')
-    const mcpAfter = json(join(dir, '.mcp.json')).mcpServers
-    expect(mcpAfter['talos-app'].args).toContain(`${REPO}/apps/bridge/src/server.ts`)
-    expect(mcpAfter['my-own-server']).toEqual(JSON.parse(mcpBefore.toString()).mcpServers['my-own-server'])
-    // the gate is the installer's own run (upgrade.sh --no-gate), here the suite's test hook, and the output says so
-    expect(r.out).toContain('this installer runs the same gate right after it')
-    expect(r.out).toContain('TALOS_INSTALL_GATE_CMD runs instead of scripts/self-test.sh')
-    expect(r.out).toContain(`./install.sh --agent-dir ${printedPath(dir)}`)
-  }, 180_000)
-
-  it('after --apply the folder is a Talos agent: the next run takes the normal path', () => {
-    const sb = sandbox()
-    const dir = v1Agent(sb)
-    expect(run(sb, ['--agent-dir', dir, '--no-app', '--apply', '--yes'], NO_GATE).code).toBe(0)
-    const owner = sums(dir)
-    const next = run(sb, ['--agent-dir', dir, '--no-app', '--dry-run'])
-    expect(next.code, next.out).toBe(0)
-    expect(next.out).toContain('already a Talos agent')
-    expect(next.out).not.toContain('2b/7')
-    expect(sums(dir)).toEqual(owner)
-  }, 180_000)
-
-  it.skipIf(process.platform !== 'darwin')(
-    "in a terminal, --apply runs talos-app adopt: the talos-app server is added and the owner's own server kept",
-    () => {
-      const sb = sandbox()
-      const dir = v1Agent(sb)
-      const owner = sums(dir)
-      // a pseudo-terminal, as a person typing it in Terminal has (adopt refuses to run from a pipe). script(1) needs a stdin it
-      // can ask about, so it gets /dev/null as a file rather than a pipe.
-      const devnull = openSync('/dev/null', 'r')
-      const r = spawnSync(
-        '/usr/bin/script',
-        ['-q', '/dev/null', 'bash', join(REPO, 'install.sh'), '--agent-dir', dir, '--no-app', '--apply', '--yes'],
-        {
-          encoding: 'utf8',
-          cwd: REPO,
-          stdio: [devnull, 'pipe', 'pipe'],
-          env: {
-            PATH: sb.bin,
-            HOME: sb.home,
-            GIT_CONFIG_GLOBAL: '/dev/null',
-            PYTHONDONTWRITEBYTECODE: '1',
-            TALOS_INSTALL_OS: 'Darwin',
-            TALOS_INSTALL_MEMSEARCH_DEFAULT: 'off', // a new agent's search downloads a venv and a model: not in tests
-            TALOS_FORCE_ARCH: 'arm64',
-            TERM: 'dumb',
-            ...NO_GATE,
-          },
-        },
-      )
-      closeSync(devnull)
-      expect(r.status, r.stdout + r.stderr).toBe(0)
-      expect(r.stdout).toContain('connected')
-      const servers = json(join(dir, '.mcp.json')).mcpServers
-      expect(Object.keys(servers).sort()).toEqual(['my-own-server', 'talos-app'])
-      expect(sums(dir)).toEqual(owner)
-    },
-    180_000,
-  )
-
-  it('a non-empty folder that is not a kit agent is still refused, and pointed at adopt', () => {
-    const sb = sandbox()
-    const dir = join(sb.home, 'notes')
-    mkdirSync(join(dir, 'memory'), { recursive: true })
-    writeFileSync(join(dir, 'CLAUDE.md'), '# mine\n')
-    const before = treeHash(dir)
-    const r = run(sb, ['--agent-dir', dir, '--no-app', '--apply', '--yes'])
-    expect(r.code).toBe(1)
-    expect(r.stderr).toContain('is not a Talos agent')
-    expect(r.stderr).toContain(`talos-app adopt --agent-dir ${dir}`)
-    expect(treeHash(dir)).toBe(before)
+    expect(siblings()).toEqual(beside) // no backup folder, nothing beside it
+    expect([gateRuns(sb), searches(sb)]).toEqual([0, []])
   })
 })
 
-// A carried folder gets the semantic memory search a new agent gets (scripts/install-memory.sh carry_memsearch_step). The
-// harness turns the default off; these turn it on and replace setup.sh by the installer's test hook, so nothing is downloaded.
-describe('root install.sh carrying a kit 1.x folder: semantic memory search', () => {
-  const ON = { ...NO_GATE, TALOS_INSTALL_MEMSEARCH_DEFAULT: 'on' }
-  const logOf = (sb: Sandbox) => join(sb.root, 'memsearch.log')
-  /** A setup.sh stand-in that logs its arguments and exits `code`; it fails (and leaves a marker) if the carry is still marked under way. */
-  const fake = (sb: Sandbox, code: number) => ({
-    ...ON,
-    TALOS_INSTALL_MEMSEARCH_CMD: `[ ! -e "$2/.talos-carry" ] || { : > "${join(sb.root, 'carry-still-there')}"; exit 9; }; echo "$@" >> "${logOf(sb)}"; exit ${code}`,
-    TALOS_MEM_BYTES: '1073741824', // under 3 GiB: the reranker step skips itself, so it downloads nothing either
+describe('root install.sh --apply: refused before anything is written', () => {
+  type Case = [string, (sb: Sandbox, dir: string) => string | undefined, string[]]
+  const move = (to: string) => (sb: Sandbox, dir: string) => {
+    mkdirSync(join(sb.home, dirname(to)), { recursive: true })
+    renameSync(dir, join(sb.home, to))
+    return join(sb.home, to)
+  }
+  const file = (name: string, text: string) => (_sb: Sandbox, dir: string) => {
+    writeFileSync(join(dir, name), text)
+    return undefined
+  }
+  const linkOut = (name: string) => (sb: Sandbox, dir: string) => {
+    const out = join(sb.root, 'outside', name)
+    mkdirSync(dirname(out), { recursive: true })
+    if (existsSync(join(dir, name))) renameSync(join(dir, name), out)
+    symlinkSync(out, join(dir, name))
+    return undefined
+  }
+  const PROTECTED = ['inside Desktop, Documents or Downloads', '--allow-protected-folder']
+  const CASES: Case[] = [
+    ['a folder under ~/Documents', move('Documents/my-agent'), PROTECTED],
+    ['a folder under ~/documents (a Mac ignores letter case)', move('documents/my-agent'), PROTECTED],
+    ['a folder in Dropbox', move('Dropbox/my-agent'), ['cloud-synced', '--allow-synced-folder']],
+    ['a kit file that is a link out of the folder', linkOut('hooks/session-start.py'), ['hooks/session-start.py -> ']],
+    [
+      'hooks/ and .mcp.json as links, both named',
+      (sb, dir) => linkOut('hooks')(sb, dir) ?? linkOut('.mcp.json')(sb, dir),
+      ['hooks -> ', '.mcp.json -> ', 'Replace each link'],
+    ],
+    ['a .talos-version link that leads nowhere', linkOut('.talos-version'), ['.talos-version -> ']],
+    ['a settings.json that does not parse', file('.claude/settings.json', '{ "a": ,,, }\n'), ['is not valid JSON']],
+    ['an .mcp.json that does not parse', file('.mcp.json', '{ not json\n'), ['.mcp.json is not valid JSON']],
+    [
+      'an mcpServers that is not an object',
+      file('.mcp.json', '{"mcpServers": []}\n'),
+      ['mcpServers that is not an object'],
+    ],
+    [
+      'an MCP-apps catalog that does not parse',
+      (sb) => {
+        const apps = join(sb.home, '.config', 'talos', 'app', 'apps')
+        mkdirSync(apps, { recursive: true })
+        writeFileSync(join(apps, 'catalog.json'), '{ not json')
+        return undefined
+      },
+      ['catalog'],
+    ],
+    [
+      'a folder that is not a kit agent',
+      (sb) => {
+        mkdirSync(join(sb.home, 'notes', 'memory'), { recursive: true })
+        writeFileSync(join(sb.home, 'notes', 'CLAUDE.md'), '# mine\n')
+        return join(sb.home, 'notes')
+      },
+      ['is not a Talos agent', 'talos-app adopt --agent-dir '],
+    ],
+  ]
+  it.each(CASES)('%s', (_name, change, says) => {
+    const { sb, dir: made } = fresh()
+    const dir = change(sb, made) ?? made
+    const outside = () => (existsSync(join(sb.root, 'outside')) ? treeHash(join(sb.root, 'outside')) : '')
+    const before = [treeHash(dir), outside()]
+    const r = carry(sb, dir, APPLY)
+    expect(r.code, r.out).toBe(1)
+    for (const s of says) expect(r.stderr).toContain(s)
+    expect([treeHash(dir), outside()]).toEqual(before)
+    expect(backups(sb)).toEqual([])
+    expect(gateRuns(sb)).toBe(0)
   })
-  const calls = (sb: Sandbox) => (existsSync(logOf(sb)) ? readFileSync(logOf(sb), 'utf8').trim().split('\n') : [])
-  const ARGS = (dir: string, extra = '') => `--agent-dir ${dir} --embed-model auto --no-job${extra}`
 
-  it("plan only: the plan says what would be set up (the reranker in the fetch script's own words), and nothing changes", () => {
-    const sb = sandbox()
-    const dir = v1Agent(sb)
-    const before = treeHash(dir)
-    const r = run(sb, ['--agent-dir', dir, '--no-app'], fake(sb, 0))
+  it('the two folder refusals each have a flag that lets the folder through', () => {
+    const { sb, dir: made } = fresh()
+    const dir = move('Documents/Dropbox/my-agent')(sb, made)
+    const r = carry(sb, dir, ['--allow-protected-folder', '--allow-synced-folder'])
     expect(r.code, r.out).toBe(10)
-    expect(r.out).toContain(`would: semantic memory search for this agent: bash ${dir}/scripts/memory/setup.sh`)
-    expect(r.out).toContain('the install goes on if it fails')
-    // the 1 GiB computer: the fetch script's dry run says the reranker would be skipped
-    expect(r.out).toContain('reranker: would be skipped (1 GiB of memory here')
-    expect(calls(sb)).toEqual([])
-    expect(treeHash(dir)).toBe(before)
-    // with enough memory it describes the model
-    const big = run(sb, ['--agent-dir', dir, '--no-app'], { ...fake(sb, 0), TALOS_MEM_BYTES: String(8 * 2 ** 30) })
-    expect(big.out).toContain('reranker model: bge-reranker-v2-m3')
-    expect(treeHash(dir)).toBe(before)
-  }, 180_000)
+    expect(r.out).toContain('Plan only')
+  })
+})
 
-  it('--apply: setup.sh runs once, after the carry is done and its summary printed; the hook says so; the order holds', () => {
-    const sb = sandbox()
-    const dir = v1Agent(sb)
-    const r = run(sb, ['--agent-dir', dir, '--no-app', '--apply', '--yes', '--no-reranker'], fake(sb, 0))
-    expect(r.code, r.out).toBe(0)
-    expect(calls(sb)).toEqual([ARGS(dir)])
-    expect(existsSync(join(sb.root, 'carry-still-there'))).toBe(false) // .talos-carry was already gone when it ran
-    expect(existsSync(join(dir, '.index', '.wanted'))).toBe(true)
-    expect(r.out).toContain(
-      'test hook TALOS_INSTALL_MEMSEARCH_CMD runs instead of scripts/memory/setup.sh (not for normal use)',
-    )
-    const at = (t: string) => r.out.indexOf(t)
-    expect(at('Undo all of it:')).toBeGreaterThan(at('== Carried onto this kit'))
-    expect(at('== Semantic memory search')).toBeGreaterThan(at('Undo all of it:'))
-    expect(at('Still to do, typed by you')).toBeLessThan(at('== Semantic memory search'))
-    expect(at('   set up semantic memory search')).toBeGreaterThan(at('== Semantic memory search'))
-    expect(at('Next: ./install.sh')).toBeGreaterThan(at('   set up semantic memory search'))
-    expect(r.out).not.toMatch(/Done: .*semantic memory search/)
-    expect(existsSync(join(dir, '.talos-carry'))).toBe(false)
-  }, 180_000)
-
-  it('a carry that stopped and is run again finishes it, and the step runs once', () => {
-    const sb = sandbox()
-    const dir = v1Agent(sb)
-    const first = run(sb, ['--agent-dir', dir, '--no-app', '--apply', '--yes', '--no-reranker'], {
-      ...fake(sb, 0),
-      TALOS_INSTALL_GATE_CMD: 'exit 1',
+describe('root install.sh --apply --yes', () => {
+  /** A finished carry, made once; every test below starts from it. */
+  const carried = () => {
+    const { sb, value } = cachedSandbox('carried', (box) => {
+      const dir = v1Agent(box)
+      serverOfAnotherClone(box, dir)
+      const was = {
+        owner: sums(dir),
+        settings: readFileSync(settings(dir), 'utf8'),
+        mcp: readFileSync(join(dir, '.mcp.json'), 'utf8'),
+      }
+      return { dir, was, r: carry(box, dir, APPLY, { ...gate(box), ...search(box) }) }
     })
-    expect(first.code, first.out).toBe(1)
-    expect(existsSync(join(dir, '.talos-carry'))).toBe(true)
-    expect(calls(sb)).toEqual([])
-    const again = run(sb, ['--agent-dir', dir, '--no-app', '--apply', '--yes', '--no-reranker'], fake(sb, 0))
-    expect(again.code, again.out).toBe(0)
-    expect(again.out).toContain('carry onto this kit that did not finish')
-    expect(calls(sb)).toEqual([ARGS(dir)])
-    expect(existsSync(join(dir, '.talos-carry'))).toBe(false)
-  }, 240_000)
+    expect(value.r.code, value.r.out).toBe(0)
+    return { sb, ...value }
+  }
 
-  it('Chronos: --no-job unless --with-chronos (and then unless --no-jobs), even when a Chronos config exists', () => {
-    const sb = sandbox()
-    const cfg = join(sb.root, 'chronos.json')
-    writeFileSync(cfg, '{}\n')
-    const withCfg = (code: number) => ({ ...fake(sb, code), CHRONOS_CONFIG: cfg })
-    const a = v1Agent(sb)
-    expect(run(sb, ['--agent-dir', a, '--no-app', '--apply', '--yes', '--no-reranker'], withCfg(0)).code).toBe(0)
-    expect(calls(sb)).toEqual([ARGS(a)])
-    const sb2 = sandbox()
-    const cfg2 = join(sb2.root, 'chronos.json')
-    writeFileSync(cfg2, '{}\n')
-    const b = v1Agent(sb2)
-    const r = run(sb2, ['--agent-dir', b, '--no-app', '--apply', '--yes', '--no-reranker', '--with-chronos'], {
-      ...fake(sb2, 0),
-      CHRONOS_CONFIG: cfg2,
-    })
-    expect(r.code, r.out).toBe(0)
-    expect(calls(sb2)).toEqual([`--agent-dir ${b} --embed-model auto`])
-    const sb3 = sandbox()
-    const c = v1Agent(sb3)
-    run(
-      sb3,
-      ['--agent-dir', c, '--no-app', '--apply', '--yes', '--no-reranker', '--with-chronos', '--no-jobs'],
-      fake(sb3, 0),
+  it('upgrades and stamps the code, merges the hook after a backup, and leaves every owner file byte-for-byte as it was', () => {
+    const { sb, dir, was, r } = carried()
+    expect(sums(dir)).toEqual(was.owner)
+    expect(sha(join(dir, 'hooks', 'session-start.py'))).toBe(sha(join(KIT, 'hooks', 'session-start.py')))
+    expect(existsSync(join(dir, 'hooks', 'pre-tool-guard.py'))).toBe(true)
+    expect(readFileSync(join(dir, '.talos-version'), 'utf8')).toContain('upgraded_from=unstamped')
+    // upgrade.sh's full backup, beside the folder, with .mcp.json and settings.json in its receipt
+    expect(backups(sb)).toHaveLength(1)
+    const backup = join(sb.home, backups(sb)[0] as string)
+    expect(readFileSync(join(backup, 'tree', '.claude', 'settings.json'), 'utf8')).toBe(was.settings)
+    expect(lines(join(backup, '_upgrade-receipt.txt'))).toEqual(
+      expect.arrayContaining(['UPDATED\t.mcp.json', 'UPDATED\t.claude/settings.json']),
     )
-    expect(calls(sb3)).toEqual([ARGS(c)])
-  }, 360_000)
+    // settings.json: its own backup first, then only the hook added
+    const now = json(settings(dir))
+    expect(now.permissions).toEqual(JSON.parse(was.settings).permissions)
+    expect(now.permissions.allow).toContain('Bash(my-own-tool:*)')
+    expect(hookCommands(now)).toEqual(expect.arrayContaining(hookCommands(JSON.parse(was.settings))))
+    expect(hookCommands(now).some((h) => h.startsWith('PreToolUse') && h.includes('pre-tool-guard.py'))).toBe(true)
+    const own = readdirSync(join(dir, '.claude')).find((n) => n.startsWith('settings.json.bak-')) as string
+    expect(readFileSync(join(dir, '.claude', own), 'utf8')).toBe(was.settings)
+    // the talos-app server points at this clone (bun with both folder-loading flags off), the owner's own server stays
+    const bridge = join(REPO, 'apps', 'bridge')
+    const servers = json(join(dir, '.mcp.json')).mcpServers
+    expect(Object.keys(servers).sort()).toEqual(['my-own-server', 'talos-app'])
+    expect(servers['my-own-server']).toEqual(OWN_SERVER)
+    expect(servers['talos-app'].args).toEqual([
+      '--no-env-file',
+      `--config=${join(bridge, 'bunfig.toml')}`,
+      join(bridge, 'src', 'server.ts'),
+    ])
+    // the order: the code, the merge, the connection, the summary with its undo, and only then memory search, once
+    const steps = [
+      'TALOS UPGRADE',
+      'TALOS_INSTALL_GATE_CMD runs instead of scripts/self-test.sh',
+      'adding pre-tool-guard.py',
+      'connected:',
+      '== Carried onto this kit',
+      `--rollback ${backup}`,
+      '== Semantic memory search',
+      '   set up semantic memory search',
+      'reranker: skipped (1 GiB of memory here',
+      'Next: ./install.sh',
+    ].map((s) => r.out.lastIndexOf(s))
+    expect(steps).not.toContain(-1)
+    expect(steps).toEqual([...steps].sort((a, b) => a - b))
+    expect(gateRuns(sb)).toBe(1)
+    expect(searches(sb)).toEqual([`--agent-dir ${dir} --embed-model auto --no-job`])
+    expect(existsSync(join(dir, CARRY))).toBe(false)
+  })
 
-  it('--embed-model reaches setup.sh; an explicit --with-memory-search wins over the default being off', () => {
-    const sb = sandbox()
-    const dir = v1Agent(sb)
-    const env = { ...fake(sb, 0), TALOS_INSTALL_MEMSEARCH_DEFAULT: 'off' }
-    const r = run(
-      sb,
-      [
-        '--agent-dir',
-        dir,
-        '--no-app',
-        '--apply',
-        '--yes',
-        '--no-reranker',
-        '--embed-model',
-        'small',
-        '--with-memory-search',
-      ],
-      env,
-    )
+  it("the next run finds a Talos agent, not an unfinished carry (a hook the owner took out stays out), and its own notes' findings read as notes", () => {
+    const { sb, dir, was } = carried()
+    const s = json(settings(dir))
+    for (const g of s.hooks.PreToolUse)
+      g.hooks = g.hooks.filter((h: { command: string }) => !h.command.includes('pre-tool-guard'))
+    writeFileSync(settings(dir), JSON.stringify(s, null, 2))
+    const r = carry(sb, dir, ['--yes'])
     expect(r.code, r.out).toBe(0)
-    expect(calls(sb)).toEqual([`--agent-dir ${dir} --embed-model small --no-job`])
-  }, 180_000)
+    expect(r.out).toContain('already a Talos agent')
+    expect(r.out).not.toContain('2b/7')
+    expect(readFileSync(settings(dir), 'utf8')).not.toContain('pre-tool-guard')
+    expect(sums(dir)).toEqual(was.owner)
+    expect(r.out).toContain('note: wiki/_onboarding-progress.md missing')
+    expect(r.out).not.toMatch(/^ +FAIL /m)
+    expect(r.out).toContain('notes about your own files (above); the install itself is done.')
+  })
 
-  it('an explicit --with-reranker is not memory-gated and runs even when search failed', () => {
-    const sb = sandbox()
-    const dir = v1Agent(sb)
-    const r = run(sb, ['--agent-dir', dir, '--no-app', '--apply', '--yes', '--with-reranker'], fake(sb, 1))
-    // fetch-reranker.sh really runs here, without the memory gate: with no curl on the PATH it stops at once and downloads nothing
-    expect(r.code, r.out).toBe(0)
-    expect(r.out).not.toContain('reranker: skipped')
-    expect(r.out).toContain('reranker model: bge-reranker-v2-m3')
-  }, 180_000)
+  it('the rollback it prints puts .mcp.json, settings.json and the code back', () => {
+    const { sb, dir, was } = carried()
+    const back = rollback(sb, dir, join(sb.home, backups(sb)[0] as string))
+    expect(back.status, back.stdout + back.stderr).toBe(0)
+    expect(readFileSync(join(dir, '.mcp.json'), 'utf8')).toBe(was.mcp)
+    expect(readFileSync(settings(dir), 'utf8')).toBe(was.settings)
+    expect(readFileSync(join(dir, 'hooks', 'session-start.py'), 'utf8')).toContain('stale hook from kit 1.x')
+    expect(existsSync(join(dir, '.talos-version'))).toBe(false)
+    expect(sums(dir)).toEqual(was.owner)
+  })
+})
 
-  it('setup.sh exits 3 (Python 3.9): the carry still succeeds, the uv line is printed, the want marker stays for the doctor', () => {
-    const sb = sandbox()
-    const dir = v1Agent(sb)
-    const r = run(sb, ['--agent-dir', dir, '--no-app', '--apply', '--yes'], fake(sb, 3))
-    expect(r.code, r.out).toBe(0)
-    expect(r.out).toContain('needs Python 3.10+')
-    expect(r.out).toContain(`brew install uv && bash ${dir}/scripts/memory/setup.sh`)
-    expect(r.out).toContain('reranker: skipped (semantic search is not set up)')
-    expect(r.out).not.toContain('   set up semantic memory search')
-    expect(existsSync(join(dir, '.index', '.wanted'))).toBe(true)
-    expect(existsSync(join(dir, '.talos-carry'))).toBe(false)
-    expect(existsSync(join(dir, '.talos-version'))).toBe(true)
-  }, 180_000)
-
-  it('--apply on a small computer: the reranker is skipped with its own line, no marker left', () => {
-    const sb = sandbox()
-    const dir = v1Agent(sb)
-    const r = run(sb, ['--agent-dir', dir, '--no-app', '--apply', '--yes'], fake(sb, 0))
-    expect(r.code, r.out).toBe(0)
-    expect(r.out).toContain('reranker: skipped (1 GiB of memory here')
-    expect(existsSync(join(dir, '.index', '.rerank-wanted'))).toBe(false)
-  }, 180_000)
-
-  it('setup.sh fails some other way: the carry succeeds and the later command is named', () => {
-    const sb = sandbox()
-    const dir = v1Agent(sb)
-    const r = run(sb, ['--agent-dir', dir, '--no-app', '--apply', '--yes', '--no-reranker'], fake(sb, 1))
-    expect(r.code, r.out).toBe(0)
-    expect(r.out).toContain('Semantic search was NOT enabled (setup.sh exited 1)')
-    expect(r.out).toContain(`Add it later with:  bash ${dir}/scripts/memory/setup.sh`)
-  }, 180_000)
-
-  it('an unwritable .index never fails the finished carry: the summary is printed and one line says the marker is missing', () => {
-    const sb = sandbox()
-    const dir = v1Agent(sb)
-    mkdirSync(join(dir, '.index'))
-    chmodSync(join(dir, '.index'), 0o500)
-    try {
-      const r = run(sb, ['--agent-dir', dir, '--no-app', '--apply', '--yes'], {
-        ...fake(sb, 0),
-        TALOS_MEM_BYTES: String(8 * 2 ** 30),
-      })
-      expect(r.code, r.out).toBe(0)
-      expect(r.out).toContain('== Carried onto this kit')
-      expect(r.out).toContain('is not writable')
-      expect(r.out).toContain('Next: ./install.sh')
-    } finally {
-      chmodSync(join(dir, '.index'), 0o700)
+describe('root install.sh --apply: a carry that stopped halfway', () => {
+  it('a gate that fails stops it before the merge and says whose problem it is; it runs again until it passes, and a rollback takes out the .mcp.json the carry made', () => {
+    const { sb, dir } = fresh()
+    rmSync(join(dir, '.mcp.json'))
+    const stopped = (says: string) => {
+      const r = carry(sb, dir, APPLY, gate(sb, 1, says))
+      expect(r.code, r.out).toBe(1)
+      expect(r.stderr).toContain('THE GATE FAILED')
+      expect(existsSync(join(dir, '.talos-version'))).toBe(true) // stamped by upgrade.sh, but not carried
+      expect(readFileSync(join(dir, CARRY), 'utf8')).not.toContain('gate=passed')
+      expect(readFileSync(settings(dir), 'utf8')).not.toContain('pre-tool-guard')
+      return r.stderr
     }
-  }, 180_000)
+    // a kit test that fails while its copy in the folder is the kit's own, byte for byte: the kit's problem
+    const kitTest = '  FAIL  scripts/test-permission-relay.sh fails'
+    const theirs = stopped(kitTest)
+    expect(theirs).toContain("the failing tests are the kit's own (scripts/test-permission-relay.sh), unchanged")
+    expect(theirs).toMatch(/1\) roll back: bash .*upgrade\.sh --rollback .* --into /)
+    expect(theirs).toContain(`2) update the kit: git -C ${REPO} pull`)
+    expect(theirs).toContain('3) run ./install.sh --agent-dir')
+    // the same test, edited in the folder: no longer said to be the kit's
+    writeFileSync(join(dir, 'scripts', 'test-permission-relay.sh'), '# edited by the owner\n')
+    expect(stopped(kitTest)).toContain("it may be this Mac's tools or something in your folder")
+    const plan = carry(sb, dir, [])
+    expect(plan.code, plan.out).toBe(10)
+    expect(plan.out).toContain('a carry onto this kit that did not finish')
+    expect(plan.out).toContain('the gate runs again first')
+    const ok = carry(sb, dir, APPLY)
+    expect(ok.code, ok.out).toBe(0)
+    expect(gateRuns(sb)).toBe(3)
+    expect(readFileSync(settings(dir), 'utf8')).toContain('pre-tool-guard')
+    expect(existsSync(join(dir, CARRY))).toBe(false)
+    expect(backups(sb)).toHaveLength(1) // no second upgrade
+    expect(existsSync(join(dir, '.mcp.json'))).toBe(true)
+    expect(rollback(sb, dir, join(sb.home, backups(sb)[0] as string)).status).toBe(0)
+    expect(existsSync(join(dir, '.mcp.json'))).toBe(false)
+  })
 
-  it('--no-memory-search: not run, one line says it is off and how to add it later', () => {
-    const sb = sandbox()
-    const dir = v1Agent(sb)
-    const r = run(sb, ['--agent-dir', dir, '--no-app', '--apply', '--yes', '--no-memory-search'], fake(sb, 0))
-    expect(r.code, r.out).toBe(0)
-    expect(calls(sb)).toEqual([])
-    expect(r.out).toContain(
-      `semantic memory search: off (--no-memory-search). Add it later: bash ${dir}/scripts/memory/setup.sh`,
-    )
-    expect(existsSync(join(dir, '.index', '.wanted'))).toBe(false)
-  }, 180_000)
+  it('the rollback a failed gate prints ends the carry; one from another backup leaves its note alone', () => {
+    const { sb, dir } = fresh()
+    const before = sums(dir)
+    expect(carry(sb, dir, APPLY, gate(sb, 1)).code).toBe(1)
+    const backup = /^backup=(.*)$/m.exec(readFileSync(join(dir, CARRY), 'utf8'))?.[1] ?? ''
+    const rb = rollback(sb, dir, backup)
+    expect(rb.status, rb.stdout + rb.stderr).toBe(0)
+    expect(existsSync(join(dir, CARRY))).toBe(false)
+    expect(existsSync(join(dir, '.talos-version'))).toBe(false)
+    expect(sums(dir)).toEqual(before)
+    writeFileSync(join(dir, CARRY), 'backup=/nowhere/else\n')
+    expect(rollback(sb, dir, backup).stdout).toContain('kept .talos-carry: it names another backup (/nowhere/else)')
+    expect(existsSync(join(dir, CARRY))).toBe(true)
+  })
+
+  it('a step after the gate that fails (the merge) is finished by the next run, without a second gate, upgrade or memory search', () => {
+    const { sb, dir } = fresh()
+    const env = { ...gate(sb), ...search(sb) }
+    // the merge's dry run only reads .claude/; its write needs the folder writable: shut, the merge fails after upgrade.sh
+    chmodSync(join(dir, '.claude'), 0o555)
+    const first = carry(sb, dir, APPLY, env)
+    chmodSync(join(dir, '.claude'), 0o755)
+    expect(first.code, first.out).toBe(1)
+    expect(first.stderr).toContain('settings-merge.py --apply failed')
+    expect(readFileSync(join(dir, CARRY), 'utf8')).toContain('gate=passed')
+    expect(searches(sb)).toEqual([])
+    const again = carry(sb, dir, APPLY, env)
+    expect(again.code, again.out).toBe(0)
+    expect(readFileSync(settings(dir), 'utf8')).toContain('pre-tool-guard')
+    expect(existsSync(join(dir, CARRY))).toBe(false)
+    expect([gateRuns(sb), backups(sb).length, searches(sb).length]).toEqual([1, 1, 1])
+  })
 })

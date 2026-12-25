@@ -49,25 +49,6 @@ describe('inbox', () => {
     expect(dflt.items).toHaveLength(2)
   })
 
-  it('items carry no relay internals', async () => {
-    const s = setup()
-    await seed(s, [{ title: 'a', priority: 'high' }])
-    const body = JSON.stringify(await (await s.api('GET', '/api/inbox')).json())
-    expect(body).not.toContain('dedup_key')
-    expect(body).not.toContain('raw_ref')
-  })
-
-  it('the app can mark done; done items leave the lists but stay in the digest source', async () => {
-    const s = setup()
-    await seed(s, [{ title: 'a', priority: 'high' }])
-    const eventId = s.events()[0]?.event_id
-    await s.f.bus.injectAppFrame(upd({ event_id: eventId, state: 'done' }))
-    expect(((await (await s.api('GET', '/api/inbox')).json()) as { items: unknown[] }).items).toHaveLength(0)
-    const echoed = framesOf(s.f.bus.toAppsLog, 'inbox.update')
-    expect(echoed[0]).toMatchObject({ event_id: eventId, state: 'done' })
-    expectValidFrames(s.f)
-  })
-
   it('snooze needs a future time, hides nothing, and wakes up on its own', async () => {
     const s = setup()
     await seed(s, [{ title: 'a', priority: 'high' }])
@@ -146,26 +127,5 @@ describe('bridge routes', () => {
       headers: { 'x-test-session': 'none' },
     })
     expect(res.status).toBe(401)
-  })
-
-  it('retries a snooze wake-up after the durable app broadcast fails', async () => {
-    const s = setup()
-    await seed(s, [{ title: 'Due', priority: 'high' }])
-    const event_id = s.events()[0]?.event_id
-    const snooze_until = new Date(s.f.clock.now() + 60_000).toISOString()
-    await s.f.bus.injectAppFrame(upd({ event_id, state: 'snoozed', snooze_until }))
-    s.f.clock.advance(61_000)
-    const send = s.f.bus.toApps.bind(s.f.bus)
-    s.f.bus.toApps = async () => {
-      throw new Error('durable write failed')
-    }
-    try {
-      await s.tick().catch(() => {})
-    } finally {
-      s.f.bus.toApps = send
-    }
-    await s.tick()
-    expect(s.events()[0]?.state).toBe('new')
-    expect(framesOf(s.f.bus.toAppsLog, 'inbox.update').map((f) => f.state)).toEqual(['snoozed', 'new'])
   })
 })

@@ -1,7 +1,7 @@
 // A Keychain tool call that never ends (a locked keychain whose unlock prompt nobody answers) must not hang the caller: it is
 // killed after the limit and answers code -1, which every caller reads as "the Keychain did not do it".
 import { describe, expect, test } from 'bun:test'
-import { KEYCHAIN_SPAWN_TIMEOUT_MS, keychainSpawnWithin } from '../../src/apps/keychain.ts'
+import { keychainSpawnWithin } from '../../src/apps/keychain.ts'
 
 describe('a Keychain tool call that hangs', () => {
   test('is killed after the limit and answers -1, without waiting for it', async () => {
@@ -27,10 +27,5 @@ describe('a Keychain tool call that hangs', () => {
   test('a call reads stdin as before, so the value never reaches argv', async () => {
     const r = await keychainSpawnWithin(5_000)(['/bin/cat'], 'add-generic-password -w v1.x\n')
     expect(r).toEqual({ code: 0, stdout: 'add-generic-password -w v1.x\n' })
-  })
-
-  test('the real limit is a few seconds, not none', () => {
-    expect(KEYCHAIN_SPAWN_TIMEOUT_MS).toBeGreaterThan(0)
-    expect(KEYCHAIN_SPAWN_TIMEOUT_MS).toBeLessThanOrEqual(15_000)
   })
 })

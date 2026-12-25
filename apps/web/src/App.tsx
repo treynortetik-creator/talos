@@ -33,7 +33,7 @@ import { AudioOnLeave } from './features/threads/AudioOnLeave.tsx'
 import { NewThreadScreen } from './features/threads/NewThreadScreen.tsx'
 import { PdfRoute } from './features/threads/PdfPreview.tsx'
 import { ThreadScreen, ThreadView } from './features/threads/ThreadScreen.tsx'
-import { ClientProvider, type TalosClient, useTalos, useTalosClient } from './lib/client.ts'
+import { ClientProvider, initialClientState, type TalosClient, useTalos, useTalosClient } from './lib/client.ts'
 import { type ConnectionMeta, createMetaStore, MetaProvider } from './lib/connectionMeta.ts'
 import { useHasMacList } from './lib/macInfo.ts'
 import { inShell } from './lib/native/shell.ts'
@@ -103,6 +103,7 @@ function Gate({ children, soft = false }: { children: ReactNode; soft?: boolean 
   const loc = useLocation()
   const status = useSession((s) => s.status)
   const me = useSession((s) => s.me)
+  const starts = useSession((s) => s.starts)
   const [hasKey, setHasKey] = useState<boolean | null>(FAKE ? true : null)
   const [startFailed, setStartFailed] = useState<false | 'key' | 'storage' | 'wipe'>(false)
   const [startAttempt, setStartAttempt] = useState(0)
@@ -111,13 +112,15 @@ function Gate({ children, soft = false }: { children: ReactNode; soft?: boolean 
   const storage = useStorage()
   const sessionOffline = useSession((s) => s.offline)
   const nativeRefreshedFor = useRef<TalosClient | null>(null)
-  const retry = useCallback(
-    () =>
-      void useSession.getState().refresh(storage, (opts) => {
-        if (isSocket(client)) client.close(opts)
-      }),
-    [storage, client],
-  )
+  const answer = useRef<Promise<unknown>>(Promise.resolve('authed'))
+  const retry = useCallback(() => {
+    answer.current = useSession.getState().refresh(storage, (opts) => {
+      if (!isSocket(client)) return
+      client.close(opts)
+      // The chats may have been shown before the no came: whoever signs in next on this page starts without them.
+      client.store.setState(initialClientState(), true)
+    })
+  }, [storage, client])
   useHasMacList(status === 'authed' && hasKey === true && !startFailed)
   // `useNavigate` returns a new function on every location change. Reading it through a ref keeps a route change from
   // re-running /api/me (a new `me` object) and, through that, the whole sign-in effect below.
@@ -146,13 +149,17 @@ function Gate({ children, soft = false }: { children: ReactNode; soft?: boolean 
     }
   }, [sessionOffline, retry])
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: startAttempt only exists to run this again after "Try again"
+  // `starts`, not `me`: an answer that confirms the saved identity must not start a client that is still starting.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: startAttempt ("Try again") and starts only run this again
   useEffect(() => {
     if (FAKE || status !== 'authed' || !isSocket(client)) return
     let offResume: (() => void) | null = null
     let gone = false
     void (async () => {
-      const result = await startOwnerClient({ client, storage, pinned: me?.device_pinned ?? false, isGone: () => gone })
+      // The saved chats show at once; nothing leaves this device before the server said who is signed in.
+      const known = answer.current
+      const pinned = me?.device_pinned ?? false
+      const result = await startOwnerClient({ client, storage, pinned, known, isGone: () => gone })
       if (result === 'gone') return
       if (result === 'key' || result === 'storage' || result === 'wipe') {
         // Storage refused to open, the saved key cannot be read or a wipe cannot finish: never an endless splash. The owner sees why and has a way out.
@@ -162,8 +169,9 @@ function Gate({ children, soft = false }: { children: ReactNode; soft?: boolean 
       setStartFailed(false)
       setHasKey(result === 'started')
       if (result !== 'started') return
+      if ((await known) !== 'authed' || gone) return
       void resubscribeOnOpen()
-      // Once per page load: `me` changes identity on any re-read, and each pass posts a signed token registration
+      // Once per page load: this runs again after a re-read, and each pass posts a signed token registration
       // that counts against `push_apns`.
       if (nativeRefreshedFor.current !== client) {
         nativeRefreshedFor.current = client
@@ -178,7 +186,7 @@ function Gate({ children, soft = false }: { children: ReactNode; soft?: boolean 
       gone = true
       offResume?.()
     }
-  }, [client, status, me, storage, startAttempt])
+  }, [client, status, starts, storage, startAttempt])
 
   // What could not be read may read now: a storage or key failure is tried again each time the app comes to the front.
   useEffect(() => {

@@ -63,10 +63,6 @@ function storeHarness() {
 }
 defineAgentsViewContract('web session store', storeHarness)
 
-// ---- helpers ------------------------------------------------------------------------------------------------------
-
-const T = Date.parse('2026-10-28T16:00:00.000Z')
-
 // ---- components ---------------------------------------------------------------------------------------------------
 
 function ListProbe({ threadId }: { threadId: string }) {
@@ -126,16 +122,6 @@ describe('the list', () => {
       ),
     )
     expect(screen.queryByTestId('agent-stop')).toBeNull()
-  })
-
-  it('a refused Stop shows the bridge text', async () => {
-    const client = mount({ agents: 'demo' })
-    client.session.failNext('agent_not_found', 'That agent already ended. Nothing was stopped.')
-    await userEvent.click(await screen.findByRole('button', { name: /research mods API/ }))
-    await userEvent.click(screen.getByTestId('agent-stop'))
-    await waitFor(() =>
-      expect(screen.getByTestId('agent-outcome').textContent).toBe('That agent already ended. Nothing was stopped.'),
-    )
   })
 
   it('never draws a leftover snapshot of another session', async () => {

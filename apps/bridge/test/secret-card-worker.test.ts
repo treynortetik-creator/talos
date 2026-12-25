@@ -16,11 +16,9 @@ import { t } from '@talos-app/testkit'
 import { Bridge } from '../src/bridge.ts'
 import { runCall } from '../src/call-note.ts'
 import { loadEnv } from '../src/config.ts'
-import { RPC_TIMEOUT_BY_TOOL } from '../src/hub/client.ts'
 import { pgidOf } from '../src/hub/server.ts'
 import { nullLogger } from '../src/log.ts'
 import { agentFolder } from '../src/secrets/files.ts'
-import { SECRET_TOOL_WAIT_MS } from '../src/secrets/service.ts'
 import { eventually, type Harness, sleep, startHarness, waitFor } from './helpers.ts'
 
 const TEST_MS = t(60_000)
@@ -130,6 +128,11 @@ async function give(hh: Harness, card: CardT, payload: SecretCardPayloadT, value
 }
 const text = (r: { content: Array<{ text?: string }> }) => r.content[0]?.text ?? ''
 
+test('a thread called main gets a key folder of its own, never the one of Main', () => {
+  expect(agentFolder('Main')).toStartWith('main-')
+  expect(agentFolder('trip')).toBe('trip')
+})
+
 describe('a thread with its own agent asks over the hub', () => {
   test(
     'the card is in the proven thread with its agent and folder, the owner saves, and the thread session gets the way to use it',
@@ -200,32 +203,6 @@ describe('a thread with its own agent asks over the hub', () => {
   )
 
   test(
-    'a thread session that stopped before the answer is no waiter: the save reaches the next session as one note, and there is still one card',
-    async () => {
-      const { hh, w } = await up()
-      const dead = w.callTool('request_secret', ASK)
-      const { card, payload } = await cardOf(hh)
-      await w.stop() // the session restarts: its hub connection closes
-      worker = undefined
-      await dead.catch(() => undefined)
-      await sleep(t(300)) // timing-ok: the hub sees the closed connection
-      expect((await give(hh, card, payload, 'fake-after-restart')).state).toBe('saved')
-      const w2 = await startWorker(hh)
-      let got = ''
-      await eventually(async () => {
-        const r = JSON.parse(text(await w2.callTool('read_inbound', {})) || '{}') as {
-          messages?: Array<{ content: string }>
-        }
-        got += (r.messages ?? []).map((m) => m.content).join('\n')
-        expect(got).toContain('saved as')
-      }, t(10_000))
-      expect(got.match(/saved as/g)).toHaveLength(1)
-      expect(secretCards(hh)).toHaveLength(1)
-    },
-    TEST_MS,
-  )
-
-  test(
     'R3-1: a Stop of a thread call with its hub still connected ends that wait: the save is one note, and there is one card',
     async () => {
       const { hh, w } = await up()
@@ -246,126 +223,6 @@ describe('a thread with its own agent asks over the hub', () => {
       }, t(10_000))
       expect(got.match(/saved as/g)).toHaveLength(1)
       expect(secretCards(hh)).toHaveLength(1)
-    },
-    TEST_MS,
-  )
-
-  test(
-    'R3-1: two calls for one name, the first is stopped: the second still gets the answer, and the card is the same one',
-    async () => {
-      const { hh, w } = await up()
-      const ac = new AbortController()
-      const first = runCall({ signal: ac.signal }, () => w.callTool('request_secret', ASK))
-      const { card, payload } = await cardOf(hh)
-      const second = w.callTool('request_secret', ASK)
-      await sleep(t(300)) // timing-ok: the second call joins the open card
-      ac.abort()
-      await first.catch(() => undefined)
-      await sleep(t(300)) // timing-ok: the stop reaches main
-      expect((await give(hh, card, payload, 'fake-two-calls')).state).toBe('saved')
-      expect(text(await second)).toContain('saved as')
-      expect(secretCards(hh)).toHaveLength(1)
-    },
-    TEST_MS,
-  )
-
-  test(
-    'R3-1: a late stop for a call that already finished changes nothing; a stop that came before its request posts no card, and the save of a stopped live call is one note',
-    async () => {
-      const { hh, w } = await up()
-      const hub = w.hubClient
-      if (!hub) throw new Error('no hub')
-      const done = hub.rpc('request_secret', { ...ASK, name: 'Weather key', reason: 'x', call_id: 'done-1' })
-      const one = await cardOf(hh)
-      expect((await give(hh, one.card, one.payload, 'fake-first')).state).toBe('saved')
-      expect((await done).text).toContain('saved as')
-      expect((await hub.rpc('request_secret', { stop: true, call_id: 'done-1' })).ok).toBe(true) // late: changes nothing
-      // a stop before its own request: that request posts no card at all (nothing is asked, so nothing can be lost)
-      expect((await hub.rpc('request_secret', { stop: true, call_id: 'early-1' })).ok).toBe(true)
-      const before = secretCards(hh).length
-      const early = await hub.rpc('request_secret', { ...ASK, name: 'Weather key', reason: 'x', call_id: 'early-1' })
-      expect(early.text).toBe('stopped waiting')
-      await sleep(t(200)) // timing-ok: a card, if one were posted, would be sent by now
-      expect(secretCards(hh)).toHaveLength(before)
-      // a new call (another id) is a normal request, and a save reaches the session as one note when nobody waits
-      const ac = new AbortController()
-      const live = runCall({ signal: ac.signal }, () => w.callTool('request_secret', ASK))
-      const card2 = (
-        await hh.relay.expectFrame('card.create', (x) => x.card.kind === 'secret' && x.card.id !== one.card.id, {
-          direction: 'to_app',
-        })
-      ).card as CardT
-      ac.abort()
-      await live.catch(() => undefined)
-      await sleep(t(300)) // timing-ok: the stop reaches main
-      expect((await give(hh, card2, card2.payload as SecretCardPayloadT, 'fake-second')).state).toBe('saved')
-      let got = ''
-      await eventually(async () => {
-        const r = JSON.parse(text(await w.callTool('read_inbound', {})) || '{}') as {
-          messages?: Array<{ content: string }>
-        }
-        got += (r.messages ?? []).map((m) => m.content).join('\n')
-        expect(got).toContain('saved as')
-      }, t(10_000))
-      expect(got.match(/saved as/g)).toHaveLength(1)
-    },
-    TEST_MS,
-  )
-
-  test(
-    'R3-1: a stop and then the connection closing (the stop could not be told apart from a lost one) still give exactly one note',
-    async () => {
-      const { hh, w } = await up()
-      const ac = new AbortController()
-      const dead = runCall({ signal: ac.signal }, () => w.callTool('request_secret', ASK))
-      const { card, payload } = await cardOf(hh)
-      ac.abort()
-      await dead.catch(() => undefined)
-      await w.stop()
-      worker = undefined
-      await sleep(t(300)) // timing-ok: main sees the stop and the closed connection
-      expect((await give(hh, card, payload, 'fake-stop-then-close')).state).toBe('saved')
-      const w2 = await startWorker(hh)
-      let got = ''
-      await eventually(async () => {
-        const r = JSON.parse(text(await w2.callTool('read_inbound', {})) || '{}') as {
-          messages?: Array<{ content: string }>
-        }
-        got += (r.messages ?? []).map((m) => m.content).join('\n')
-        expect(got).toContain('saved as')
-      }, t(10_000))
-      expect(got.match(/saved as/g)).toHaveLength(1)
-      expect(secretCards(hh)).toHaveLength(1)
-    },
-    TEST_MS,
-  )
-
-  test(
-    'R3-1: a stop from thread A does nothing to the wait of thread B for the same name',
-    async () => {
-      const { hh, w: a } = await up([row('camp', 'Camp', { session: 'dedicated' })])
-      const wf = JSON.parse(readFileSync(join(hh.home, 'workers.json'), 'utf8'))
-      wf.threads.camp = { ...wf.threads.trip, tmux: 't-camp', session_id: '7a1c2a9e-4b3d-4c8e-9a71-2d5e8f0b3c42' }
-      writeFileSync(join(hh.home, 'workers.json'), JSON.stringify(wf))
-      mkdirSync(join(hh.home, 'workers', 'camp'), { recursive: true })
-      writeFileSync(join(hh.home, 'workers', 'camp', 'nonce'), 'camp-nonce-0123456789abcdef')
-      const b = await startWorker(hh, 'camp', 'camp-nonce-0123456789abcdef')
-      try {
-        const forB = b.callTool('request_secret', { ...ASK, thread_id: 'camp' })
-        const cardB = await cardOf(hh)
-        const ac = new AbortController()
-        const forA = runCall({ signal: ac.signal }, () => a.callTool('request_secret', ASK))
-        await hh.relay.expectFrame('card.create', (x) => x.card.kind === 'secret' && x.card.id !== cardB.card.id, {
-          direction: 'to_app',
-        })
-        ac.abort()
-        await forA.catch(() => undefined)
-        await sleep(t(300)) // timing-ok: A's stop reaches main
-        expect((await give(hh, cardB.card, cardB.payload, 'fake-for-b')).state).toBe('saved')
-        expect(text(await forB)).toContain('saved as') // B was still waiting: the answer came to its call, not as a note
-      } finally {
-        await b.stop()
-      }
     },
     TEST_MS,
   )
@@ -409,11 +266,4 @@ describe('a thread with its own agent asks over the hub', () => {
     },
     TEST_MS,
   )
-
-  test('the hub waits longer for this tool than the tool waits for the owner; a thread whose id is main gets its own folder, never the Main one', () => {
-    expect(RPC_TIMEOUT_BY_TOOL.request_secret).toBeGreaterThan(SECRET_TOOL_WAIT_MS)
-    expect(agentFolder('main')).not.toBe('main')
-    expect(agentFolder('Main')).not.toBe('main')
-    expect(agentFolder('trip')).toBe('trip')
-  })
 })

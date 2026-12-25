@@ -47,7 +47,7 @@ struct OnboardingStartFlowTests {
     var f = at(toStart)
     #expect(f.apply(.agentUp(hasServer: false, thisMacPinned: false)).isEmpty)
     #expect(f.step == .phone && !f.phoneLinkAvailable)
-    #expect(f.apply(.choosePhone) == [.finish])
+    #expect(f.apply(.choosePhone).isEmpty && f.step == .awake)
   }
 
   @Test func aFailedThisMacStaysAndTryAgainStartsANewOne() {

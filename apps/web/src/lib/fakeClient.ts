@@ -34,6 +34,7 @@ import {
   InboxItem,
   type InboxItemT,
   type JwkP256T,
+  MAC_UPDATE_TEXT,
   Message,
   type MessageT,
   newConnectionId,
@@ -112,6 +113,8 @@ import {
 } from './fakeV2.ts'
 import { createFakeVoiceLocal, type FakeVoiceLocal } from './fakeVoiceLocal.ts'
 import { HttpError } from './http.ts'
+import { withSleep } from './lastUsed.ts'
+import { createThreadWindow } from './threadWindow.ts'
 import type { TraceClient } from './traceClient.ts'
 import { quietUnread, withoutDeleted } from './unreadUpdate.ts'
 import type {
@@ -580,16 +583,6 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
     async sendOwnerFrame(frame) {
       const signed = await owner(frame)
       if (frame.type === 'session.control') session.handle(signed as Record<string, unknown>)
-      if (frame.type === 'undo.request')
-        // the demo has no folder to put back: it says so, as a Mac with nothing to undo would
-        queueMicrotask(() =>
-          emit('undo.request.result', {
-            control_id: frame.control_id,
-            ok: false,
-            text: 'Nothing to undo: the files already match.',
-            at: iso(),
-          }),
-        )
       if (frame.type === 'plugin.add.request')
         queueMicrotask(() =>
           emit('plugin.add.result', {
@@ -607,7 +600,9 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
           failed ??
           (frame.action === 'restart'
             ? RECOVER_SENT_TEXT
-            : `${frame.action === 'stop' ? 'Stopping' : 'Starting'} your main agent.`)
+            : frame.update_version
+              ? MAC_UPDATE_TEXT.taken
+              : `${frame.action === 'stop' ? 'Stopping' : 'Starting'} your main agent.`)
         queueMicrotask(() =>
           emit('agent.recover.result', { control_id: frame.control_id, ok: failed === null, text, at: iso() }),
         )
@@ -942,6 +937,19 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
     markThreadDone(threadId, since) {
       set((s) => endNeedsYou(s, threadId, since, Date.now()))
     },
+    setThreadsAsleep(threadIds, asleep) {
+      const at = iso()
+      set((s) => ({
+        threadUse: withSleep(s.threadUse ?? { since: at, used: {}, asleep: {} }, {
+          thread_ids: threadIds,
+          asleep,
+          seq: Number.MAX_SAFE_INTEGER,
+          at,
+        }),
+      }))
+      return true
+    },
+    showThread: createThreadWindow(store, 200),
     async loadHistory() {
       return {
         hasMore: false,

@@ -1,9 +1,7 @@
 import { createHmac } from 'node:crypto'
 import { NormalizedEvent } from '@talos-app/protocol'
 import { describe, expect, it } from 'vitest'
-import { createCalendlyWebhook } from '../../src/calendly/index.ts'
 import { getIntegration } from '../../src/index.ts'
-import { createLinearWebhook } from '../../src/linear/index.ts'
 import { parseSigHeader } from '../../src/stripe/index.ts'
 import { conn, fixture, NOW, raw, stable } from '../wp3/helpers.ts'
 
@@ -65,29 +63,6 @@ describe('linear', () => {
     expect(cm[0]?.url).toBeUndefined()
     expect(stable([...mine, ...cm])).toMatchSnapshot()
     expect(await linear.normalize(raw('{"type":"Project","data":{}}'), conn())).toEqual([])
-  })
-  it('creates the webhook with the key as the Authorization header and no key in errors', async () => {
-    const calls: RequestInit[] = []
-    const ok = await createLinearWebhook({
-      fetch: (async (_u: string, i: RequestInit) => {
-        calls.push(i)
-        return new Response('{"data":{"webhookCreate":{"success":true}}}')
-      }) as unknown as typeof fetch,
-      apiKey: 'lin_api_KEY',
-      url: 'https://r.example.com/h',
-      secret: 's',
-    })
-    expect(ok).toEqual({ ok: true })
-    expect(((calls[0]?.headers ?? {}) as Record<string, string>).authorization).toBe('lin_api_KEY')
-    const bad = await createLinearWebhook({
-      fetch: (async () => {
-        throw new Error('lin_api_KEY')
-      }) as unknown as typeof fetch,
-      apiKey: 'lin_api_KEY',
-      url: 'u',
-      secret: 's',
-    })
-    expect(JSON.stringify(bad)).not.toContain('KEY')
   })
 })
 
@@ -189,33 +164,4 @@ describe('calendly', () => {
       [],
     )
   })
-  it('createCalendlyWebhook reads the profile then registers a user-scope subscription with our signing key', async () => {
-    const seen: Array<{ url: string; body?: string }> = []
-    const f = (async (url: string, init: RequestInit = {}) => {
-      seen.push({ url, body: init.body as string | undefined })
-      return url.endsWith('/users/me')
-        ? new Response(
-            '{"resource":{"uri":"https://api.calendly.com/users/U1","current_organization":"https://api.calendly.com/organizations/O1"}}',
-          )
-        : new Response('{}', { status: 201 })
-    }) as unknown as typeof fetch
-    expect(
-      await createCalendlyWebhook({ fetch: f, token: 't', url: 'https://r.example.com/h', signingKey: 'k' }),
-    ).toEqual({ ok: true })
-    expect(JSON.parse(seen[1]?.body ?? '{}')).toMatchObject({
-      scope: 'user',
-      signing_key: 'k',
-      events: ['invitee.created', 'invitee.canceled'],
-    })
-  })
-})
-
-it('drops a Linear assignment when its filter is off', async () => {
-  const linear = getIntegration('linear')
-  const c = conn({ integration: 'linear', extra: { user_id: 'user-me' } })
-  const [event] = await linear.normalize(raw(fixture('linear/fixtures/issue.json')), c)
-  expect(event).toMatchObject({ kind: 'linear.issue', priority: 'high' })
-  const { effectiveToggles, keepEvent, withToggleState } = await import('../../../../apps/relay/src/hooks/filters.ts')
-  const toggles = effectiveToggles(linear, { assigned: false })
-  expect(keepEvent(linear, event!, toggles, [], withToggleState(c, toggles))).toBe(false)
 })

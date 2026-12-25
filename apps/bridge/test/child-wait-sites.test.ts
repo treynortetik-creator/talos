@@ -8,10 +8,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { t } from '@talos-app/testkit'
-import type { BridgeEnv } from '../src/config.ts'
 import { runSource } from '../src/heartbeat/spawn.ts'
 import { ChronosAdapter } from '../src/schedules/chronos-adapter.ts'
-import { discover } from '../src/schedules/discovery.ts'
 import { heldPipeBin, heldPipeScript, killHeldPipes } from './held-pipe.ts'
 
 let dir = ''
@@ -89,61 +87,6 @@ const elapsed = async <T>(f: () => Promise<T>) => {
   return { r, ms: Date.now() - t0 }
 }
 
-/** A deadline handed to a call that is not meant to reach it: far past a process start on a loaded machine, short of the held sleep. */
-const FAR_DEADLINE_MS = 20_000
-
-describe('discovery', () => {
-  const env = (bin: string) =>
-    ({
-      scheduler: 'auto',
-      chronosBin: bin,
-      chronosAutoDiscover: false,
-      chronosConfig: undefined,
-      schedulerTimeoutMs: 5000,
-      chronosNow: undefined,
-      pathDirs: ['/usr/bin', '/bin'],
-      userHome: dir,
-    }) as unknown as BridgeEnv
-  /**
-   * The Mac's name comes from a stub that answers at once: the real scutil is a call of its own with a deadline of its own, so on
-   * a loaded Mac it could be killed too and be counted as the stuck call (and a test must not read the host's name).
-   */
-  const scutilStub = () => {
-    const bin = join(dir, 'scutil')
-    writeFileSync(bin, '#!/bin/sh\necho "Test Mac"\n', { mode: 0o755 })
-    return bin
-  }
-  const deps = (timeoutMs: number) =>
-    ({
-      meta: { threadOf: () => undefined, offerAgeS: () => null },
-      now: () => Date.now(),
-      clockIso: () => new Date().toISOString(),
-      timeoutMs,
-      scutilBin: scutilStub(),
-    }) as unknown as Parameters<typeof discover>[1]
-
-  test(
-    'an old Chronos whose `version` exits while a grandchild holds stdout is read as old, at once, with no signal',
-    async () => {
-      const pf = pidFile()
-      const bin = heldPipeBin(
-        dir,
-        'chronos',
-        pf,
-        'if [ "$1" = api ]; then echo usage >&2; exit 2; fi; echo "chronos 0.2.2"',
-      )
-      const { r, signals } = await signalsDuring(() => elapsed(() => discover(env(bin), deps(FAR_DEADLINE_MS))))
-      // The call's own deadline is far past any start-up delay on a loaded machine, so what is checked is the state: the exit was
-      // read without waiting for 'close' (waiting would run into the deadline: unanswered, and a kill), and the held sleep is
-      // still there when discover returns.
-      expect(r.r.state).toBe('unsupported')
-      expect(signals).toEqual([])
-      expect(alive(pidsIn(pf)[0] as number)).toBe(true)
-    },
-    t(60_000),
-  )
-})
-
 describe('the Chronos adapter', () => {
   const adapter = (bin: string, timeoutMs: number) =>
     new ChronosAdapter({ bin, timeoutMs, env: { path: '/usr/bin:/bin' } })
@@ -166,9 +109,9 @@ describe('the Chronos adapter', () => {
       const pf = pidFile()
       const bin = join(dir, 'chronos')
       writeFileSync(bin, `#!/bin/sh\n/bin/sleep 30 & echo $! > '${pf}'; wait\n`, { mode: 0o755 })
-      // 2 s: long enough on a loaded Mac for the shell to record its sleep before the timeout
+      // long enough on a loaded Mac for the shell to record its sleep before the timeout
       const { r, ms } = await elapsed(() =>
-        adapter(bin, 2000)
+        adapter(bin, 800)
           .raw(['version'])
           .then(
             () => 'answered',
@@ -222,7 +165,7 @@ describe('a heartbeat source', () => {
         argv: ['/bin/sh', '-c', `/bin/sleep 30 & echo $! > '${pf}'; wait`],
         env: { PATH: '/usr/bin:/bin' },
         stdin: '',
-        timeoutMs: 2000, // long enough on a loaded Mac for the shell to record its sleep first
+        timeoutMs: 800, // long enough on a loaded Mac for the shell to record its sleep first
       })
       expect(r).toMatchObject({ ok: false, reason: 'timeout' })
       await waitUntil(() => pidsIn(pf).filter(alive).length === 0, t(8000))

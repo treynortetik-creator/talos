@@ -7,6 +7,7 @@ import { endNeedsYou } from './endNeedsYou.ts'
 import { APP_REQUEST_SETTLE_MS, CONFIG_APPLY_MS, HISTORY_PAGE, REQUEST_TIMEOUT_MS } from './socket-constants.ts'
 import type { SocketCtx } from './socket-ctx.ts'
 import type { SocketClient } from './socket-types.ts'
+import { createThreadWindow } from './threadWindow.ts'
 import { quietUnread } from './unreadUpdate.ts'
 
 export function createClientOwner(
@@ -21,11 +22,14 @@ export function createClientOwner(
   | 'markThreadUnread'
   | 'markThreadRead'
   | 'markThreadDone'
+  | 'setThreadsAsleep'
   | 'loadHistory'
+  | 'showThread'
   | 'uploadMedia'
   | 'signOwnerFrame'
 > {
   const { configWaiters, pending, set, settleConfig, signedTs, store } = c
+  const paging: string[] = [] // the threads of the older pages asked for and not here yet
   return {
     // CC-C3: session.control. Never queued (the bridge refuses a stale control anyway).
     async sendOwnerFrame(frame) {
@@ -175,20 +179,29 @@ export function createClientOwner(
       c.doneQueue.set(threadId, since)
       c.flushReads()
     },
+    setThreadsAsleep(threadIds, asleep) {
+      if (!c.canSend() || !store.getState().devicePinned) return false
+      c.send({ type: 'thread.sleep', thread_ids: threadIds, asleep }) // the relay's answer changes the lists
+      return true
+    },
+    showThread: createThreadWindow(store, c.cacheLimit, (id) => paging.includes(id)),
     async loadHistory(threadId, beforeSeq) {
       if (!c.canSend() || !store.getState().devicePinned) return { hasMore: false, unavailable: 'mac_offline' as const }
       const gen = c.resetGen
-      const page = await c.requestHistory(
-        {
-          request_id: newUlid(),
-          thread_id: threadId,
-          limit: HISTORY_PAGE,
-          ...(beforeSeq !== undefined ? { before_seq: beforeSeq } : {}),
-        },
-        REQUEST_TIMEOUT_MS,
-        'History did not load.',
-        false,
-      )
+      paging.push(threadId)
+      const page = await c
+        .requestHistory(
+          {
+            request_id: newUlid(),
+            thread_id: threadId,
+            limit: HISTORY_PAGE,
+            ...(beforeSeq !== undefined ? { before_seq: beforeSeq } : {}),
+          },
+          REQUEST_TIMEOUT_MS,
+          'History did not load.',
+          false,
+        )
+        .finally(() => paging.splice(paging.indexOf(threadId), 1))
       if (gen !== c.resetGen) return { hasMore: true, stale: true as const }
       return { hasMore: page.has_more, ...(page.unavailable ? { unavailable: page.unavailable } : {}) }
     },

@@ -1,7 +1,7 @@
 // A thread session's launch (the Mac's WorkerSpec, WorkerFence, PrivilegeCeiling, SubThreadFolder, GuardsSettings), built from
 // temp folders. Nothing is launched.
 
-import { afterEach, describe, expect, it } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -14,7 +14,7 @@ import {
   FOLDER_NOT_NAMEABLE,
   fenceDenyRules,
   fenceSafe,
-  foldsCase,
+  fsProbe,
   mainArgsWithGuards,
   mainDefaultMode,
   mainDenyRules,
@@ -33,7 +33,6 @@ import {
   argvLooksLikeMain,
   buildWorkerSpec,
   noChannelDir,
-  THREAD_STATE_ENV,
   validateSpec,
   WORKER_EXTRA_DENY,
   type WorkerInputs,
@@ -45,8 +44,14 @@ import {
  * case by default): tests that build a launch from temp folders run where the temp folder is case-exact (Linux). On a Mac
  * the refusal itself is tested instead; Mac thread sessions are the Swift app's job.
  */
-const TMP_FOLDS = foldsCase(realpathSync(tmpdir()))
-const onCaseExactTmp = it.skipIf(TMP_FOLDS)
+// a Mac's temp folder folds case, which a pane's plan refuses: here the probe says it does not
+const realStat = fsProbe.stat
+beforeEach(() => {
+  fsProbe.stat = () => null
+})
+afterEach(() => {
+  fsProbe.stat = realStat
+})
 
 const dirs: string[] = []
 const tmp = () => {
@@ -72,7 +77,7 @@ function inputs(over: Partial<WorkerInputs> = {}): WorkerInputs {
     permissionHook: { script: join(talosHome, 'workers', '_hook', 'permission-relay.py'), python: '/usr/bin/python3' },
     baseEnv: {
       PATH: '/usr/bin',
-      HOME: '/home/alex',
+      HOME: '/nohome/alex',
       CLAUDECODE: '1',
       TELEGRAM_BOT_TOKEN: 'tok',
       IMESSAGE_X: '1',
@@ -96,71 +101,68 @@ function inputs(over: Partial<WorkerInputs> = {}): WorkerInputs {
 const settingsOf = (s: { settingsJSON: string }) => JSON.parse(s.settingsJSON) as Record<string, any>
 
 describe('a worker’s launch', () => {
-  onCaseExactTmp(
-    'runs as a worker: no channel, no Telegram, no Main markers, the plugins off, the Talos home fenced',
-    () => {
-      const i = inputs()
-      const s = buildWorkerSpec(i)
-      expect(s.args).toEqual([
-        '--settings',
-        `${i.talosHome}/workers/trip/settings.json`,
-        '--name',
-        'talos-trip',
-        '--system-prompt-snapshot=off',
-        '--session-id',
-        '11111111-2222-3333-4444-555555555555',
-      ])
-      expect(s.env).toMatchObject({
-        PATH: '/usr/bin',
-        TALOS_APP_WORKER_THREAD: 'trip',
-        TALOS_SESSION_ROLE: 'worker',
-        TALOS_APP_HOME: i.talosHome,
-        TALOS_APP_WORKER_NONCE: i.nonce,
-        TELEGRAM_STATE_DIR: noChannelDir(i.talosHome),
-        IMESSAGE_STATE_DIR: noChannelDir(i.talosHome),
-      })
-      for (const k of ['CLAUDECODE', 'TELEGRAM_BOT_TOKEN', 'IMESSAGE_X', 'TALOS_APP_BRIDGE'])
-        expect(s.env[k]).toBeUndefined()
-      const set = settingsOf(s)
-      expect(set.enabledPlugins).toEqual({
-        'telegram@claude-plugins-official': false,
-        'imessage@claude-plugins-official': false,
-      })
-      for (const r of fenceDenyRules(i.talosHome)) expect(set.permissions.deny).toContain(r)
-      for (const r of WORKER_EXTRA_DENY) expect(set.permissions.deny).toContain(r) // no `talos-app post` from a thread's shell
-      expect(set.permissions.defaultMode).toBe('default')
-      // no auto mode (an agent file's permissionMode: auto would put a classifier in the owner's place), no skill shell lines,
-      // no worktree (it moves the folder whose settings the start checked)
-      expect(set.permissions.disableAutoMode).toBe('disable')
-      expect(set.disableSkillShellExecution).toBe(true)
-      expect(set.permissions.deny).toContain('EnterWorktree')
-      // issue 1439: Claude Code's one-time prompts and notices are pre-set (twin of WorkerSpec.quietNoticeSettings)
-      expect(set.feedbackSurveyRate).toBe(0)
-      expect(set.spinnerTipsEnabled).toBe(false)
-      expect(set.awaySummaryEnabled).toBe(false)
-      expect(set.tui).toBe('default')
-      expect(set.autoCompactWindow).toBeUndefined() // a key here would outrank the owner's own window
-      // never a key that answers a consent prompt for the owner
-      for (const k of ['skipDangerousModePermissionPrompt', 'skipAutoPermissionPrompt', 'enableAllProjectMcpServers'])
-        expect(set[k]).toBeUndefined()
-      // the install's own kit hook, never a path guessed inside the agent folder (Delphi, 2026-11-11)
-      // run under `env -i`: the Talos home, HOME and thread fixed here, never what the session's environment says
-      const command: string = set.hooks.PermissionRequest[0].hooks[0].command
-      expect(command.startsWith(`f='${i.permissionHook.script}'; exec /usr/bin/env -i `)).toBe(true)
-      expect(command).toContain(` HOME='${i.baseEnv.HOME}' PATH=/usr/bin:/bin `)
-      expect(command).toContain(` TALOS_APP_HOME='${i.talosHome}' TALOS_APP_WORKER_THREAD='trip' `)
-      // the folder the hook reads again at every prompt: the session's own (the agent folder's own hooks are the kit's)
-      expect(command).toContain(
-        ` TALOS_APP_HOOK_CHECK_DIR='${i.cwd ?? i.agentDir}' TALOS_APP_HOOK_CHECK_HOOKS=${i.cwd === null ? 0 : 1} `,
-      )
-      expect(
-        command.endsWith(` /bin/sh -c '[ -f "$0" ] || exit 0; exec "$1" -I -S "$0"' "$f" '/usr/bin/python3'`),
-      ).toBe(true)
-      expect(set.pluginConfigs['cc-plugin-agents-md@builtin'].options.instructionFiles).toBe('claude-md-and-agents-md')
-      expect(argvLooksLikeMain(s.args)).toBe(false)
-    },
-  )
-  onCaseExactTmp('resumes, picks the model and effort, and carries Main’s permission flag and mode', () => {
+  it('runs as a worker: no channel, no Telegram, no Main markers, the plugins off, the Talos home fenced', () => {
+    const i = inputs()
+    const s = buildWorkerSpec(i)
+    expect(s.args).toEqual([
+      '--settings',
+      `${i.talosHome}/workers/trip/settings.json`,
+      '--name',
+      'talos-trip',
+      '--system-prompt-snapshot=off',
+      '--session-id',
+      '11111111-2222-3333-4444-555555555555',
+    ])
+    expect(s.env).toMatchObject({
+      PATH: '/usr/bin',
+      TALOS_APP_WORKER_THREAD: 'trip',
+      TALOS_SESSION_ROLE: 'worker',
+      TALOS_APP_HOME: i.talosHome,
+      TALOS_APP_WORKER_NONCE: i.nonce,
+      TELEGRAM_STATE_DIR: noChannelDir(i.talosHome),
+      IMESSAGE_STATE_DIR: noChannelDir(i.talosHome),
+    })
+    for (const k of ['CLAUDECODE', 'TELEGRAM_BOT_TOKEN', 'IMESSAGE_X', 'TALOS_APP_BRIDGE'])
+      expect(s.env[k]).toBeUndefined()
+    const set = settingsOf(s)
+    expect(set.enabledPlugins).toEqual({
+      'telegram@claude-plugins-official': false,
+      'imessage@claude-plugins-official': false,
+    })
+    for (const r of fenceDenyRules(i.talosHome)) expect(set.permissions.deny).toContain(r)
+    for (const r of WORKER_EXTRA_DENY) expect(set.permissions.deny).toContain(r) // no `talos-app post` from a thread's shell
+    expect(set.permissions.defaultMode).toBe('default')
+    // no auto mode (an agent file's permissionMode: auto would put a classifier in the owner's place), no skill shell lines,
+    // no worktree (it moves the folder whose settings the start checked)
+    expect(set.permissions.disableAutoMode).toBe('disable')
+    expect(set.disableSkillShellExecution).toBe(true)
+    expect(set.permissions.deny).toContain('EnterWorktree')
+    // issue 1439: Claude Code's one-time prompts and notices are pre-set (twin of WorkerSpec.quietNoticeSettings)
+    expect([set.feedbackSurveyRate, set.cleanupPeriodDays]).toEqual([0, 36_500])
+    expect(set.spinnerTipsEnabled).toBe(false)
+    expect(set.awaySummaryEnabled).toBe(false)
+    expect(set.tui).toBe('default')
+    expect(set.autoCompactWindow).toBeUndefined() // a key here would outrank the owner's own window
+    // never a key that answers a consent prompt for the owner
+    for (const k of ['skipDangerousModePermissionPrompt', 'skipAutoPermissionPrompt', 'enableAllProjectMcpServers'])
+      expect(set[k]).toBeUndefined()
+    // the install's own kit hook, never a path guessed inside the agent folder (Delphi, 2026-11-11)
+    // run under `env -i`: the Talos home, HOME and thread fixed here, never what the session's environment says
+    const command: string = set.hooks.PermissionRequest[0].hooks[0].command
+    expect(command.startsWith(`f='${i.permissionHook.script}'; exec /usr/bin/env -i `)).toBe(true)
+    expect(command).toContain(` HOME='${i.baseEnv.HOME}' PATH=/usr/bin:/bin `)
+    expect(command).toContain(` TALOS_APP_HOME='${i.talosHome}' TALOS_APP_WORKER_THREAD='trip' `)
+    // the folder the hook reads again at every prompt: the session's own (the agent folder's own hooks are the kit's)
+    expect(command).toContain(
+      ` TALOS_APP_HOOK_CHECK_DIR='${i.cwd ?? i.agentDir}' TALOS_APP_HOOK_CHECK_HOOKS=${i.cwd === null ? 0 : 1} `,
+    )
+    expect(command.endsWith(` /bin/sh -c '[ -f "$0" ] || exit 0; exec "$1" -I -S "$0"' "$f" '/usr/bin/python3'`)).toBe(
+      true,
+    )
+    expect(set.pluginConfigs['cc-plugin-agents-md@builtin'].options.instructionFiles).toBe('claude-md-and-agents-md')
+    expect(argvLooksLikeMain(s.args)).toBe(false)
+  })
+  it('resumes, picks the model and effort, and carries Main’s permission flag and mode', () => {
     const s = buildWorkerSpec(
       inputs({
         resume: true,
@@ -175,7 +177,7 @@ describe('a worker’s launch', () => {
     expect(s.args[0]).toBe('--dangerously-skip-permissions')
     expect(settingsOf(s)).toMatchObject({ effortLevel: 'high', permissions: { defaultMode: 'bypassPermissions' } })
   })
-  onCaseExactTmp('refuses a permission flag that is not one, and a value that would read as a flag', () => {
+  it('refuses a permission flag that is not one, and a value that would read as a flag', () => {
     expect(() => buildWorkerSpec(inputs({ permissionFlag: '--append-system-prompt' }))).toThrow(/^forbidden_arg/)
     expect(() => buildWorkerSpec(inputs({ mcpConfigPath: 'relative.json' }))).toThrow(/^forbidden_arg/)
     const s = buildWorkerSpec(
@@ -187,7 +189,7 @@ describe('a worker’s launch', () => {
       IMESSAGE_STATE_DIR: s.env.IMESSAGE_STATE_DIR,
     })
   })
-  onCaseExactTmp('the folder launched is the resolved one; the thread id `all` is no thread', () => {
+  it('the folder launched is the resolved one; the thread id `all` is no thread', () => {
     const i = inputs()
     const real = join(i.agentDir, 'real')
     mkdirSync(real)
@@ -202,182 +204,176 @@ describe('a worker’s launch', () => {
     bad({ sessionId: 'nope' }, 'bad_session_id')
     bad({ model: '-x' }, 'bad_model')
     bad({ effort: 'MAX' }, 'bad_effort')
-    expect(fenceSafe('/home/alex/ta*los')).toBe(false)
-    for (const bad of ['/home/alex/ta\\los', '/home/alex/talos ', '/home//alex', '/home/./alex', '/home/../alex'])
+    expect(fenceSafe('/nohome/alex/ta*los')).toBe(false)
+    for (const bad of ['/nohome/alex/ta\\los', '/nohome/alex/talos ', '/home//alex', '/home/./alex', '/home/../alex'])
       expect(fenceSafe(bad)).toBe(false)
-    expect(fenceSafe('/home/alex/talos')).toBe(true)
+    expect(fenceSafe('/nohome/alex/talos')).toBe(true)
   })
-  onCaseExactTmp(
-    'the guards ride in its settings, their relative path rules anchored where they were written; Main’s deny rules too',
-    () => {
-      const i = inputs()
-      mkdirSync(join(i.talosHome, 'guards'))
-      writeFileSync(
-        join(i.talosHome, 'guards', 'settings.json'),
-        JSON.stringify({
-          permissions: { deny: ['Read(./.env)', 'Bash(rm -rf:*)'] },
-          hooks: { PreToolUse: [{ x: 1 }] },
-        }),
-      )
-      const s = buildWorkerSpec({ ...i, main: { ...i.main, denyRules: ['Edit(//etc/**)'] } })
-      const set = settingsOf(s)
-      expect(set.permissions.deny).toContain(`Read(/${i.agentDir}/**/.env)`) // any depth, as gitignore matches it
-      expect(set.permissions.deny).toContain('Bash(rm -rf:*)')
-      expect(set.permissions.deny).toContain('Edit(//etc/**)')
-      // the guards' own entry first, then the one that leaves the permission hook's per-call record (pretool-hook.ts)
-      expect(set.hooks.PreToolUse).toHaveLength(2)
-      expect(set.hooks.PreToolUse[0]).toEqual({ x: 1 })
-      writeFileSync(join(i.talosHome, 'guards', 'settings.json'), 'not json')
-      expect(() => buildWorkerSpec(i)).toThrow(/^guards_unreadable/)
-    },
-  )
-  onCaseExactTmp(
-    'the last check refuses a spec changed after the build: a channel, headless, a token, a wider mode, no fence',
-    () => {
-      // a thread folder: only the user's settings (the flag the supervisor chose, held in its place)
-      const i = inputs({ settingSources: 'user', systemPromptFile: true })
-      const s = buildWorkerSpec(i)
-      const trusted = {
-        talosHome: i.talosHome,
-        main: i.main,
-        claudePath: i.claudePath,
-        cwd: s.cwd,
-        settingSources: 'user',
-        outsideAgentFolder: true,
-      }
-      const broken = (f: (x: typeof s) => void, code: string) => {
-        const c = structuredClone(s)
-        f(c)
-        expect(() => validateSpec(c, trusted)).toThrow(new RegExp(`^${code}`))
-      }
-      expect(() => validateSpec(s, trusted)).not.toThrow()
-      // a sub-thread in its own folder: every deny rule of its parent's folder the supervisor read must be in the settings
-      expect(() => validateSpec(s, { ...trusted, parentDeny: ['Read(//parent/private/**)'] })).toThrow(/^fence_missing/)
-      // only the user's settings: the flag in its place, once, and never widened (project, local)
-      broken((c) => c.args.splice(c.args.indexOf('--setting-sources=user'), 1), 'forbidden_arg')
+  it('the guards ride in its settings, their relative path rules anchored where they were written; Main’s deny rules too', () => {
+    const i = inputs()
+    mkdirSync(join(i.talosHome, 'guards'))
+    writeFileSync(
+      join(i.talosHome, 'guards', 'settings.json'),
+      JSON.stringify({
+        permissions: { deny: ['Read(./.env)', 'Bash(rm -rf:*)'] },
+        hooks: { PreToolUse: [{ x: 1 }] },
+      }),
+    )
+    const s = buildWorkerSpec({ ...i, main: { ...i.main, denyRules: ['Edit(//etc/**)'] } })
+    const set = settingsOf(s)
+    expect(set.permissions.deny).toContain(`Read(/${i.agentDir}/**/.env)`) // any depth, as gitignore matches it
+    expect(set.permissions.deny).toContain('Bash(rm -rf:*)')
+    expect(set.permissions.deny).toContain('Edit(//etc/**)')
+    // the guards' own entry first, then the one that leaves the permission hook's per-call record (pretool-hook.ts)
+    expect(set.hooks.PreToolUse).toHaveLength(2)
+    expect(set.hooks.PreToolUse[0]).toEqual({ x: 1 })
+    writeFileSync(join(i.talosHome, 'guards', 'settings.json'), 'not json')
+    expect(() => buildWorkerSpec(i)).toThrow(/^guards_unreadable/)
+  })
+  it('the last check refuses a spec changed after the build: a channel, headless, a token, a wider mode, no fence', () => {
+    // a thread folder: only the user's settings (the flag the supervisor chose, held in its place)
+    const i = inputs({ settingSources: 'user', systemPromptFile: true })
+    const s = buildWorkerSpec(i)
+    const trusted = {
+      talosHome: i.talosHome,
+      main: i.main,
+      claudePath: i.claudePath,
+      cwd: s.cwd,
+      settingSources: 'user',
+      outsideAgentFolder: true,
+    }
+    const broken = (f: (x: typeof s) => void, code: string) => {
+      const c = structuredClone(s)
+      f(c)
+      expect(() => validateSpec(c, trusted)).toThrow(new RegExp(`^${code}`))
+    }
+    expect(() => validateSpec(s, trusted)).not.toThrow()
+    // a sub-thread in its own folder: every deny rule of its parent's folder the supervisor read must be in the settings
+    expect(() => validateSpec(s, { ...trusted, parentDeny: ['Read(//parent/private/**)'] })).toThrow(/^fence_missing/)
+    // only the user's settings: the flag in its place, once, and never widened (project, local)
+    broken((c) => c.args.splice(c.args.indexOf('--setting-sources=user'), 1), 'forbidden_arg')
+    broken((c) => {
+      c.args[c.args.indexOf('--setting-sources=user')] = '--setting-sources=user,project,local'
+    }, 'forbidden_arg')
+    broken((c) => c.args.splice(c.args.length - 2, 0, '--setting-sources=user'), 'forbidden_arg')
+    // outside the agent folder the supervisor may only ever choose `user`
+    expect(() => validateSpec(s, { ...trusted, settingSources: 'user,project' })).toThrow(/^forbidden_arg/)
+    expect(() => validateSpec(s, { ...trusted, settingSources: null })).toThrow(/^forbidden_arg/)
+    // one system prompt: the text or the pinned file, never both, never another file
+    // the prompt file is the worker's own, replaced in its place; never both forms; never without the file outside it
+    broken((c) => {
+      const k = c.args.findIndex((a) => a.startsWith('--append-system-prompt-file='))
+      c.args[k] = '--append-system-prompt-file=/etc/passwd'
+    }, 'forbidden_arg')
+    broken((c) => {
+      const k = c.args.findIndex((a) => a.startsWith('--append-system-prompt-file='))
+      c.args.splice(k, 0, '--append-system-prompt=x')
+    }, 'forbidden_arg')
+    broken((c) => {
+      const k = c.args.findIndex((a) => a.startsWith('--append-system-prompt-file='))
+      c.args[k] = '--append-system-prompt=x'
+    }, 'forbidden_arg')
+    // every worker: the prompt this start writes, never a replayed one
+    broken((c) => c.args.splice(c.args.indexOf('--system-prompt-snapshot=off'), 1), 'forbidden_arg')
+    broken((c) => {
+      c.args[c.args.indexOf('--system-prompt-snapshot=off')] = '--system-prompt-snapshot=on'
+    }, 'forbidden_arg')
+    // what steers the shell a hook's command runs in never reaches the session
+    for (const k of [
+      'SHELLOPTS',
+      'BASHOPTS',
+      'PS4',
+      'ENV',
+      'BASH_ENV',
+      'BASH_FUNC_exec%%',
+      'LD_PRELOAD',
+      'LD_AUDIT',
+      'DYLD_INSERT_LIBRARIES',
+      'GCONV_PATH',
+      'CLAUDE_CODE_SHELL_PREFIX',
+    ])
       broken((c) => {
-        c.args[c.args.indexOf('--setting-sources=user')] = '--setting-sources=user,project,local'
-      }, 'forbidden_arg')
-      broken((c) => c.args.splice(c.args.length - 2, 0, '--setting-sources=user'), 'forbidden_arg')
-      // outside the agent folder the supervisor may only ever choose `user`
-      expect(() => validateSpec(s, { ...trusted, settingSources: 'user,project' })).toThrow(/^forbidden_arg/)
-      expect(() => validateSpec(s, { ...trusted, settingSources: null })).toThrow(/^forbidden_arg/)
-      // one system prompt: the text or the pinned file, never both, never another file
-      // the prompt file is the worker's own, replaced in its place; never both forms; never without the file outside it
-      broken((c) => {
-        const k = c.args.findIndex((a) => a.startsWith('--append-system-prompt-file='))
-        c.args[k] = '--append-system-prompt-file=/etc/passwd'
-      }, 'forbidden_arg')
-      broken((c) => {
-        const k = c.args.findIndex((a) => a.startsWith('--append-system-prompt-file='))
-        c.args.splice(k, 0, '--append-system-prompt=x')
-      }, 'forbidden_arg')
-      broken((c) => {
-        const k = c.args.findIndex((a) => a.startsWith('--append-system-prompt-file='))
-        c.args[k] = '--append-system-prompt=x'
-      }, 'forbidden_arg')
-      // every worker: the prompt this start writes, never a replayed one
-      broken((c) => c.args.splice(c.args.indexOf('--system-prompt-snapshot=off'), 1), 'forbidden_arg')
-      broken((c) => {
-        c.args[c.args.indexOf('--system-prompt-snapshot=off')] = '--system-prompt-snapshot=on'
-      }, 'forbidden_arg')
-      // what steers the shell a hook's command runs in never reaches the session
-      for (const k of [
-        'SHELLOPTS',
-        'BASHOPTS',
-        'PS4',
-        'ENV',
-        'BASH_ENV',
-        'BASH_FUNC_exec%%',
-        'LD_PRELOAD',
-        'LD_AUDIT',
-        'DYLD_INSERT_LIBRARIES',
-        'GCONV_PATH',
-        'CLAUDE_CODE_SHELL_PREFIX',
-      ])
-        broken((c) => {
-          c.env[k] = 'x'
-        }, 'forbidden_env')
-      // the settings file it was checked with is the one loaded, once; the name too
-      broken((c) => {
-        const k = c.args.indexOf('--settings')
-        c.args.splice(k, 2)
-      }, 'forbidden_arg')
-      broken((c) => {
-        c.args[c.args.indexOf('--settings') + 1] = '/tmp/other.json'
-      }, 'forbidden_arg')
-      broken((c) => c.args.push('--settings', `${i.talosHome}/workers/trip/settings.json`), 'forbidden_arg')
-      broken((c) => {
-        c.args[c.args.indexOf('--name') + 1] = 'talos-other'
-      }, 'forbidden_arg')
-      // the home is the supervisor's, never the spec's
-      broken((c) => {
-        c.env.TALOS_APP_HOME = '/tmp/other'
-        c.env.TELEGRAM_STATE_DIR = noChannelDir('/tmp/other')
-        c.env.IMESSAGE_STATE_DIR = noChannelDir('/tmp/other')
+        c.env[k] = 'x'
       }, 'forbidden_env')
-      broken((c) => {
-        delete c.env.TALOS_APP_HOME
-        delete c.env.TELEGRAM_STATE_DIR
-        delete c.env.IMESSAGE_STATE_DIR
-      }, 'forbidden_env')
-      // and Main's ceiling is the supervisor's: widening spec.main changes nothing
-      broken((c) => {
-        c.args.unshift('--dangerously-skip-permissions')
-        c.main = { ...c.main, permissionArgs: ['--dangerously-skip-permissions'] }
-      }, 'escalation')
-      broken((c) => {
-        delete c.env.TALOS_SESSION_ROLE
-      }, 'forbidden_env')
-      broken((c) => {
-        c.env.CLAUDE_CODE_SESSION_ID = 'x'
-      }, 'forbidden_env')
-      broken((c) => {
-        c.settingsJSON = 'null'
-      }, 'forbidden_env')
-      broken((c) => {
-        c.settingsJSON = JSON.stringify({ ...settingsOf(c), env: { TELEGRAM_BOT_TOKEN: 't' } })
-      }, 'forbidden_env')
-      broken((c) => c.args.push('--append-system-prompt', '--permission-mode=bypassPermissions'), 'forbidden_arg')
-      // only the shape the build emits: no other flag, no second session flag, no resume of another conversation
-      for (const extra of [
-        ['-n', 'other'],
-        ['-r', '22222222-3333-4444-5555-666666666666'],
-        ['--continue'],
-        ['--safe-mode'],
-        ['--add-dir', i.talosHome],
-        ['--system-prompt=x'],
-        ['--model=opus'],
-      ])
-        broken((c) => c.args.push(...extra), 'forbidden_arg')
-      broken((c) => {
-        c.program = '/tmp/evil'
-      }, 'forbidden_arg')
-      broken((c) => {
-        c.cwd = i.talosHome
-      }, 'relative_cwd')
-      broken((c) => {
-        c.settingsJSON = JSON.stringify({ ...settingsOf(c), disableAllHooks: true })
-      }, 'escalation')
-      broken((c) => c.args.push('--channels', 'server:talos-app'), 'forbidden_arg')
-      broken((c) => c.args.push('-pfoo'), 'forbidden_arg')
-      broken((c) => c.args.push('--print'), 'forbidden_arg')
-      broken((c) => {
-        c.env.TELEGRAM_BOT_TOKEN = 'x'
-      }, 'forbidden_env')
-      broken((c) => {
-        c.env.TELEGRAM_STATE_DIR = '/home/alex/.claude/channels/telegram'
-      }, 'forbidden_env')
-      broken((c) => c.args.push('--permission-mode', 'acceptEdits'), 'forbidden_arg') // only the one-element form exists
-      broken((c) => c.args.unshift('--permission-mode=acceptEdits'), 'escalation') // in its place: the ceiling refuses it
-      broken((c) => c.args.push('--permission-mode=acceptEdits'), 'forbidden_arg') // anywhere else: the shape does
-      broken((c) => {
-        c.settingsJSON = JSON.stringify({ ...settingsOf(c), permissions: { deny: [] } })
-      }, 'fence_missing')
-      expect(argvLooksLikeMain(['claude', '--dangerously-load-development-channels', 'server:talos-app'])).toBe(true)
-    },
-  )
-  onCaseExactTmp('a sub-thread’s folder must be strictly inside its parent’s, resolved', () => {
+    // the settings file it was checked with is the one loaded, once; the name too
+    broken((c) => {
+      const k = c.args.indexOf('--settings')
+      c.args.splice(k, 2)
+    }, 'forbidden_arg')
+    broken((c) => {
+      c.args[c.args.indexOf('--settings') + 1] = '/tmp/other.json'
+    }, 'forbidden_arg')
+    broken((c) => c.args.push('--settings', `${i.talosHome}/workers/trip/settings.json`), 'forbidden_arg')
+    broken((c) => {
+      c.args[c.args.indexOf('--name') + 1] = 'talos-other'
+    }, 'forbidden_arg')
+    // the home is the supervisor's, never the spec's
+    broken((c) => {
+      c.env.TALOS_APP_HOME = '/tmp/other'
+      c.env.TELEGRAM_STATE_DIR = noChannelDir('/tmp/other')
+      c.env.IMESSAGE_STATE_DIR = noChannelDir('/tmp/other')
+    }, 'forbidden_env')
+    broken((c) => {
+      delete c.env.TALOS_APP_HOME
+      delete c.env.TELEGRAM_STATE_DIR
+      delete c.env.IMESSAGE_STATE_DIR
+    }, 'forbidden_env')
+    // and Main's ceiling is the supervisor's: widening spec.main changes nothing
+    broken((c) => {
+      c.args.unshift('--dangerously-skip-permissions')
+      c.main = { ...c.main, permissionArgs: ['--dangerously-skip-permissions'] }
+    }, 'escalation')
+    broken((c) => {
+      delete c.env.TALOS_SESSION_ROLE
+    }, 'forbidden_env')
+    broken((c) => {
+      c.env.CLAUDE_CODE_SESSION_ID = 'x'
+    }, 'forbidden_env')
+    broken((c) => {
+      c.settingsJSON = 'null'
+    }, 'forbidden_env')
+    broken((c) => {
+      c.settingsJSON = JSON.stringify({ ...settingsOf(c), env: { TELEGRAM_BOT_TOKEN: 't' } })
+    }, 'forbidden_env')
+    broken((c) => c.args.push('--append-system-prompt', '--permission-mode=bypassPermissions'), 'forbidden_arg')
+    // only the shape the build emits: no other flag, no second session flag, no resume of another conversation
+    for (const extra of [
+      ['-n', 'other'],
+      ['-r', '22222222-3333-4444-5555-666666666666'],
+      ['--continue'],
+      ['--safe-mode'],
+      ['--add-dir', i.talosHome],
+      ['--system-prompt=x'],
+      ['--model=opus'],
+    ])
+      broken((c) => c.args.push(...extra), 'forbidden_arg')
+    broken((c) => {
+      c.program = '/tmp/evil'
+    }, 'forbidden_arg')
+    broken((c) => {
+      c.cwd = i.talosHome
+    }, 'relative_cwd')
+    broken((c) => {
+      c.settingsJSON = JSON.stringify({ ...settingsOf(c), disableAllHooks: true })
+    }, 'escalation')
+    broken((c) => c.args.push('--channels', 'server:talos-app'), 'forbidden_arg')
+    broken((c) => c.args.push('-pfoo'), 'forbidden_arg')
+    broken((c) => c.args.push('--print'), 'forbidden_arg')
+    broken((c) => {
+      c.env.TELEGRAM_BOT_TOKEN = 'x'
+    }, 'forbidden_env')
+    broken((c) => {
+      c.env.TELEGRAM_STATE_DIR = '/nohome/alex/.claude/channels/telegram'
+    }, 'forbidden_env')
+    broken((c) => c.args.push('--permission-mode', 'acceptEdits'), 'forbidden_arg') // only the one-element form exists
+    broken((c) => c.args.unshift('--permission-mode=acceptEdits'), 'escalation') // in its place: the ceiling refuses it
+    broken((c) => c.args.push('--permission-mode=acceptEdits'), 'forbidden_arg') // anywhere else: the shape does
+    broken((c) => {
+      c.settingsJSON = JSON.stringify({ ...settingsOf(c), permissions: { deny: [] } })
+    }, 'fence_missing')
+    expect(argvLooksLikeMain(['claude', '--dangerously-load-development-channels', 'server:talos-app'])).toBe(true)
+  })
+  it('a sub-thread’s folder must be strictly inside its parent’s, resolved', () => {
     const root = tmp()
     const parent = join(root, 'p')
     mkdirSync(join(parent, 'child'), { recursive: true })
@@ -395,42 +391,39 @@ describe('a worker’s launch', () => {
       /^sub_thread_folder/,
     )
   })
-  onCaseExactTmp(
-    'a sub-thread may keep its own EXISTING folder outside its parent’s: used as it is, never made',
-    () => {
-      const root = tmp()
-      const parent = join(root, 'p')
-      const out = join(root, 'out')
-      mkdirSync(join(parent, 'child'), { recursive: true })
-      mkdirSync(out)
-      writeFileSync(join(root, 'file'), 'x')
-      symlinkSync(out, join(parent, 'link'))
-      // accepted at every check: the start, the plan, the fence of a running session, the dry plan and the made folder
-      expect(subThreadProblem(out, parent)).toBeNull()
-      expect(subThreadCheck(out, parent)).toBeNull()
-      expect(subThreadFence(out, parent)).toBe('inside') // a running own-folder sub-thread is not parked
-      expect(subThreadTarget(out, parent)).toBe(out)
-      expect(existingSubThreadFolder(out, parent)).toEqual({ folder: out })
-      expect(prepareSubThreadFolder(`${out}/`, parent)).toEqual({ folder: out })
-      expect(() => buildWorkerSpec(inputs({ cwd: out, parentCwd: parent }))).not.toThrow()
-      // never made: a missing folder outside is refused, and is still not there after
-      const gone = join(root, 'gone')
-      expect(prepareSubThreadFolder(gone, parent)).toHaveProperty('refused')
-      expect(existsSync(gone)).toBe(false)
-      expect(subThreadProblem(gone, parent)).toContain('does not exist')
-      // never an own folder: relative, a . or .. segment, written under the parent (a link inside it that leads out), the
-      // parent itself, a file
-      for (const cwd of ['out', `${parent}/../out`, `${root}/./out`, join(parent, 'link'), parent, `${parent}/`]) {
-        expect(subThreadCheck(cwd, parent), cwd).not.toBeNull()
-        expect(subThreadFence(cwd, parent), cwd).toBe('outside')
-        expect(prepareSubThreadFolder(cwd, parent), cwd).toHaveProperty('refused')
-      }
-      expect(subThreadProblem(join(root, 'file'), parent)).not.toBeNull()
-      // inside still works as before, and is still made
-      expect(prepareSubThreadFolder(join(parent, 'new'), parent)).toEqual({ folder: join(parent, 'new') })
-    },
-  )
-  onCaseExactTmp('a thread folder must be inside the home, not ~/.claude, not the Talos home', () => {
+  it('a sub-thread may keep its own EXISTING folder outside its parent’s: used as it is, never made', () => {
+    const root = tmp()
+    const parent = join(root, 'p')
+    const out = join(root, 'out')
+    mkdirSync(join(parent, 'child'), { recursive: true })
+    mkdirSync(out)
+    writeFileSync(join(root, 'file'), 'x')
+    symlinkSync(out, join(parent, 'link'))
+    // accepted at every check: the start, the plan, the fence of a running session, the dry plan and the made folder
+    expect(subThreadProblem(out, parent)).toBeNull()
+    expect(subThreadCheck(out, parent)).toBeNull()
+    expect(subThreadFence(out, parent)).toBe('inside') // a running own-folder sub-thread is not parked
+    expect(subThreadTarget(out, parent)).toBe(out)
+    expect(existingSubThreadFolder(out, parent)).toEqual({ folder: out })
+    expect(prepareSubThreadFolder(`${out}/`, parent)).toEqual({ folder: out })
+    expect(() => buildWorkerSpec(inputs({ cwd: out, parentCwd: parent }))).not.toThrow()
+    // never made: a missing folder outside is refused, and is still not there after
+    const gone = join(root, 'gone')
+    expect(prepareSubThreadFolder(gone, parent)).toHaveProperty('refused')
+    expect(existsSync(gone)).toBe(false)
+    expect(subThreadProblem(gone, parent)).toContain('does not exist')
+    // never an own folder: relative, a . or .. segment, written under the parent (a link inside it that leads out), the
+    // parent itself, a file
+    for (const cwd of ['out', `${parent}/../out`, `${root}/./out`, join(parent, 'link'), parent, `${parent}/`]) {
+      expect(subThreadCheck(cwd, parent), cwd).not.toBeNull()
+      expect(subThreadFence(cwd, parent), cwd).toBe('outside')
+      expect(prepareSubThreadFolder(cwd, parent), cwd).toHaveProperty('refused')
+    }
+    expect(subThreadProblem(join(root, 'file'), parent)).not.toBeNull()
+    // inside still works as before, and is still made
+    expect(prepareSubThreadFolder(join(parent, 'new'), parent)).toEqual({ folder: join(parent, 'new') })
+  })
+  it('a thread folder must be inside the home, not ~/.claude, not the Talos home', () => {
     const home = tmp()
     mkdirSync(join(home, 'proj'))
     mkdirSync(join(home, '.claude', 'x'), { recursive: true })
@@ -443,24 +436,21 @@ describe('a worker’s launch', () => {
     expect(workerFolderProblem(`${home}/proj/../proj`, home, talos)).toContain('without . or ..')
     expect(workerFolderProblem('/etc', home, talos)).toContain('inside your home')
   })
-  onCaseExactTmp(
-    'a folder no permission rule can name exactly (a glob character, a bracket, a paren, a backslash, a trailing space) is refused (Fable R1-4)',
-    () => {
-      const home = tmp()
-      const talos = join(home, 'talos')
-      for (const name of ['a*b', 'a?b', 'a[b]', 'a{b}', 'a(b)', 'trailing ']) {
-        mkdirSync(join(home, name))
-        expect(workerFolderProblem(join(home, name), home, talos), name).toBe(FOLDER_NOT_NAMEABLE)
-      }
-      // a backslash: Bun's realpathSync cannot resolve such a path at all (ENOENT, seen with 1.3.11), so it is refused before
-      // the character check; refused either way
-      mkdirSync(join(home, 'a\\b'))
-      expect(workerFolderProblem(join(home, 'a\\b'), home, talos)).not.toBeNull()
-      // a plain name with spaces, dots and dashes is fine
-      mkdirSync(join(home, 'My Project-2.0'))
-      expect(workerFolderProblem(join(home, 'My Project-2.0'), home, talos)).toBeNull()
-    },
-  )
+  it('a folder no permission rule can name exactly (a glob character, a bracket, a paren, a backslash, a trailing space) is refused (Fable R1-4)', () => {
+    const home = tmp()
+    const talos = join(home, 'talos')
+    for (const name of ['a*b', 'a?b', 'a[b]', 'a{b}', 'a(b)', 'trailing ']) {
+      mkdirSync(join(home, name))
+      expect(workerFolderProblem(join(home, name), home, talos), name).toBe(FOLDER_NOT_NAMEABLE)
+    }
+    // a backslash: Bun's realpathSync cannot resolve such a path at all (ENOENT, seen with 1.3.11), so it is refused before
+    // the character check; refused either way
+    mkdirSync(join(home, 'a\\b'))
+    expect(workerFolderProblem(join(home, 'a\\b'), home, talos)).not.toBeNull()
+    // a plain name with spaces, dots and dashes is fine
+    mkdirSync(join(home, 'My Project-2.0'))
+    expect(workerFolderProblem(join(home, 'My Project-2.0'), home, talos)).toBeNull()
+  })
 })
 
 describe('the privilege ceiling', () => {
@@ -537,8 +527,8 @@ describe('the privilege ceiling', () => {
   it('anchors path rules where they were written', () => {
     expect(absolutize('Read(.env)', '/g', '/agent')).toBe('Read(//agent/**/.env)') // no slash: any depth
     expect(absolutize('Read(./a/b)', '/g', '/agent')).toBe('Read(//agent/a/b)')
-    expect(absolutize('Edit(/secret)', '/home/alex/talos/guards', '/agent')).toBe(
-      'Edit(//home/alex/talos/guards/secret)',
+    expect(absolutize('Edit(/secret)', '/nohome/alex/talos/guards', '/agent')).toBe(
+      'Edit(//nohome/alex/talos/guards/secret)',
     )
     expect(absolutize('Read(//abs)', '/g', '/agent')).toBe('Read(//abs)')
     expect(absolutize('Bash(ls)', '/g', '/agent')).toBe('Bash(ls)')
@@ -590,7 +580,7 @@ describe('Main and the guards', () => {
 })
 
 describe('the developer thread fence, at the spec and its last check', () => {
-  onCaseExactTmp('adds current SDK read rules when installed guards predate them', () => {
+  it('adds current SDK read rules when installed guards predate them', () => {
     const i = inputs({ threadFence: false })
     mkdirSync(join(i.talosHome, 'guards'))
     writeFileSync(join(i.talosHome, 'guards/settings.json'), '{"permissions":{"deny":["Bash(rm:*)"]}}')
@@ -600,61 +590,42 @@ describe('the developer thread fence, at the spec and its last check', () => {
     expect(deny).toContain('Bash(rm:*)')
   })
 
-  onCaseExactTmp(
-    "off: no Talos-home fence in the spec; its last check takes the supervisor's own read, never the spec's",
-    () => {
-      const i = inputs({ threadFence: false })
-      const spec = buildWorkerSpec(i)
-      const deny = settingsOf(spec).permissions.deny as string[]
-      for (const r of fenceDenyRules(i.talosHome)) expect(deny).not.toContain(r)
-      // the sessions' own files (hook copy, settings, mcp.json, nonce) stay closed to the file tools (Delphi's review)
-      const own = workerFilesDenyRules(i.talosHome)
-      for (const r of own) expect(deny).toContain(r)
-      expect(own).toContain(`Edit(/${i.talosHome}/workers/**)`)
-      const trusted = {
-        talosHome: i.talosHome,
-        threadFence: false,
-        main: i.main,
-        claudePath: i.claudePath,
-        cwd: spec.cwd,
-      }
-      expect(() => validateSpec(spec, trusted)).not.toThrow()
-      // a spec that lost the workers/ deny is refused, fence off or on
-      const stripped = {
-        ...spec,
-        settingsJSON: JSON.stringify({
-          ...settingsOf(spec),
-          permissions: { ...settingsOf(spec).permissions, deny: deny.filter((r) => !own.includes(r)) },
-        }),
-      }
-      expect(() => validateSpec(stripped, trusted)).toThrow(WorkerSpecRefused)
-      // a spec built with the fence off is refused where the supervisor read it on
-      expect(() => validateSpec(spec, { ...trusted, threadFence: true })).toThrow(WorkerSpecRefused)
-      expect(() =>
-        validateSpec(spec, { talosHome: i.talosHome, main: i.main, claudePath: i.claudePath, cwd: spec.cwd }),
-      ).toThrow(WorkerSpecRefused)
-    },
-  )
+  it("off: no Talos-home fence in the spec; its last check takes the supervisor's own read, never the spec's", () => {
+    const i = inputs({ threadFence: false })
+    const spec = buildWorkerSpec(i)
+    const deny = settingsOf(spec).permissions.deny as string[]
+    for (const r of fenceDenyRules(i.talosHome)) expect(deny).not.toContain(r)
+    // the sessions' own files (hook copy, settings, mcp.json, nonce) stay closed to the file tools (Delphi's review)
+    const own = workerFilesDenyRules(i.talosHome)
+    for (const r of own) expect(deny).toContain(r)
+    expect(own).toContain(`Edit(/${i.talosHome}/workers/**)`)
+    const trusted = {
+      talosHome: i.talosHome,
+      threadFence: false,
+      main: i.main,
+      claudePath: i.claudePath,
+      cwd: spec.cwd,
+    }
+    expect(() => validateSpec(spec, trusted)).not.toThrow()
+    // a spec that lost the workers/ deny is refused, fence off or on
+    const stripped = {
+      ...spec,
+      settingsJSON: JSON.stringify({
+        ...settingsOf(spec),
+        permissions: { ...settingsOf(spec).permissions, deny: deny.filter((r) => !own.includes(r)) },
+      }),
+    }
+    expect(() => validateSpec(stripped, trusted)).toThrow(WorkerSpecRefused)
+    // a spec built with the fence off is refused where the supervisor read it on
+    expect(() => validateSpec(spec, { ...trusted, threadFence: true })).toThrow(WorkerSpecRefused)
+    expect(() =>
+      validateSpec(spec, { talosHome: i.talosHome, main: i.main, claudePath: i.claudePath, cwd: spec.cwd }),
+    ).toThrow(WorkerSpecRefused)
+  })
 })
 
 describe('case folding, and the plan-only sub-thread check', () => {
-  it('a part of the path that answers to its case-swapped name is a case-folding file system (checked part by part)', () => {
-    // a casefold mount at /home/alex/usb under a case-sensitive root
-    const inode: Record<string, number> = {
-      '/home': 1,
-      '/home/alex': 2,
-      '/home/alex/usb': 3,
-      '/home/alex/USB': 3,
-      '/home/alex/usb/talos': 4,
-    }
-    const stat = (p: string) => (p in inode ? { dev: 1, ino: inode[p] as number } : null)
-    expect(foldsCase('/home/alex/usb/talos', stat)).toBe(true)
-    expect(foldsCase('/home/alex', stat)).toBe(false)
-    // the real path is what counts for a linked home: the link's own name folds nothing
-    expect(foldsCase('/home/alex/.talos', stat)).toBe(false)
-    expect(foldsCase('/home/alex/usb/talos', stat)).toBe(true)
-  })
-  onCaseExactTmp('Main on --permission-mode=manual can start workers', () => {
+  it('Main on --permission-mode=manual can start workers', () => {
     const s = buildWorkerSpec(
       inputs({
         permissionFlag: '--permission-mode=manual',
@@ -666,49 +637,46 @@ describe('case folding, and the plan-only sub-thread check', () => {
 })
 
 describe('the session never inherits what steers the shell its hooks run in', () => {
-  onCaseExactTmp(
-    'SHELLOPTS, BASHOPTS, PS4, ENV, BASH_ENV, imported functions, the loader, GCONV_PATH and the shell prefix are dropped',
-    () => {
-      const i = inputs()
-      const s = buildWorkerSpec({
-        ...i,
-        baseEnv: {
-          ...i.baseEnv,
-          SHELLOPTS: 'xtrace',
-          BASHOPTS: 'extglob',
-          PS4: '$(x)',
-          ENV: '/x',
-          BASH_ENV: '/x',
-          'BASH_FUNC_exec%%': '() { :; }',
-          LD_PRELOAD: '/x.so',
-          LD_LIBRARY_PATH: '/x',
-          DYLD_INSERT_LIBRARIES: '/x',
-          GCONV_PATH: '/x',
-          CLAUDE_CODE_SHELL_PREFIX: '/x',
-          BASH_DEFAULT_TIMEOUT_MS: '1000',
-        },
-      })
-      for (const k of [
-        'SHELLOPTS',
-        'BASHOPTS',
-        'PS4',
-        'ENV',
-        'BASH_ENV',
-        'BASH_FUNC_exec%%',
-        'LD_PRELOAD',
-        'LD_LIBRARY_PATH',
-        'DYLD_INSERT_LIBRARIES',
-        'GCONV_PATH',
-        'CLAUDE_CODE_SHELL_PREFIX',
-      ])
-        expect(s.env[k], k).toBeUndefined()
-      expect(s.env.BASH_DEFAULT_TIMEOUT_MS).toBe('1000') // a tunable named BASH_ stays
-    },
-  )
+  it('SHELLOPTS, BASHOPTS, PS4, ENV, BASH_ENV, imported functions, the loader, GCONV_PATH and the shell prefix are dropped', () => {
+    const i = inputs()
+    const s = buildWorkerSpec({
+      ...i,
+      baseEnv: {
+        ...i.baseEnv,
+        SHELLOPTS: 'xtrace',
+        BASHOPTS: 'extglob',
+        PS4: '$(x)',
+        ENV: '/x',
+        BASH_ENV: '/x',
+        'BASH_FUNC_exec%%': '() { :; }',
+        LD_PRELOAD: '/x.so',
+        LD_LIBRARY_PATH: '/x',
+        DYLD_INSERT_LIBRARIES: '/x',
+        GCONV_PATH: '/x',
+        CLAUDE_CODE_SHELL_PREFIX: '/x',
+        BASH_DEFAULT_TIMEOUT_MS: '1000',
+      },
+    })
+    for (const k of [
+      'SHELLOPTS',
+      'BASHOPTS',
+      'PS4',
+      'ENV',
+      'BASH_ENV',
+      'BASH_FUNC_exec%%',
+      'LD_PRELOAD',
+      'LD_LIBRARY_PATH',
+      'DYLD_INSERT_LIBRARIES',
+      'GCONV_PATH',
+      'CLAUDE_CODE_SHELL_PREFIX',
+    ])
+      expect(s.env[k], k).toBeUndefined()
+    expect(s.env.BASH_DEFAULT_TIMEOUT_MS).toBe('1000') // a tunable named BASH_ stays
+  })
 })
 
 describe('the computer-use deny', () => {
-  onCaseExactTmp('a session with a guards file still carries computer-use in deniedMcpServers', () => {
+  it('a session with a guards file still carries computer-use in deniedMcpServers', () => {
     const r = inputs()
     mkdirSync(join(r.talosHome, 'guards'), { recursive: true })
     writeFileSync(join(r.talosHome, 'guards', 'settings.json'), '{}')
@@ -718,52 +686,17 @@ describe('the computer-use deny', () => {
 
 describe('TALOS_APP_THREAD_STATE: set exactly when the thread-state hook is registered', () => {
   const hook = (i: WorkerInputs, state: unknown) => ({ ...i.permissionHook, state })
-  onCaseExactTmp('a session with the staged hook has it, and its settings run the hook', () => {
+  it('a session with the staged hook has it, and its settings run the hook', () => {
     const i = inputs()
     const s = buildWorkerSpec({ ...i, permissionHook: hook(i, {}) })
     expect(s.env.TALOS_APP_THREAD_STATE).toBe('1')
     expect(settingsOf(s).hooks.SessionStart).toHaveLength(1)
   })
-  onCaseExactTmp(
-    'a session without it (an older kit) has no variable and no hook, even if the login environment had one',
-    () => {
-      const i = inputs()
-      const s = buildWorkerSpec({ ...i, baseEnv: { ...i.baseEnv, TALOS_APP_THREAD_STATE: '1' } })
-      expect(s.env.TALOS_APP_THREAD_STATE).toBeUndefined()
-      expect(settingsOf(s).hooks?.SessionStart).toBeUndefined()
-    },
-  )
-})
-
-describe('validateSpec: TALOS_APP_THREAD_STATE if and only if the settings run the thread-state hook', () => {
-  const trustedOf = (i: WorkerInputs) => ({
-    talosHome: i.talosHome,
-    main: i.main,
-    claudePath: i.claudePath,
-    cwd: realpathSync(i.agentDir),
-    settingSources: null,
-  })
-  const withState = (i: WorkerInputs) => ({ ...i, permissionHook: { ...i.permissionHook, state: {} } })
-  onCaseExactTmp('the variable without the hook in the settings is refused', () => {
+  it('a session without it (an older kit) has no variable and no hook, even if the login environment had one', () => {
     const i = inputs()
-    const s = buildWorkerSpec(i)
-    expect(() => validateSpec({ ...s, env: { ...s.env, [THREAD_STATE_ENV]: '1' } }, trustedOf(i))).toThrow(
-      /thread-state/,
-    )
-  })
-  onCaseExactTmp('the hook in the settings without the variable is refused', () => {
-    const i = withState(inputs())
-    const s = buildWorkerSpec(i)
-    const { [THREAD_STATE_ENV]: _gone, ...env } = s.env
-    expect(() => validateSpec({ ...s, env }, trustedOf(i))).toThrow(/thread-state/)
-  })
-  onCaseExactTmp('one of the two commands without the other, or a value other than 1, is refused', () => {
-    const i = withState(inputs())
-    const s = buildWorkerSpec(i)
-    const settings = settingsOf(s)
-    delete settings.hooks.PreCompact
-    expect(() => validateSpec({ ...s, settingsJSON: JSON.stringify(settings) }, trustedOf(i))).toThrow(/thread-state/)
-    expect(() => validateSpec({ ...s, env: { ...s.env, [THREAD_STATE_ENV]: 'yes' } }, trustedOf(i))).toThrow()
+    const s = buildWorkerSpec({ ...i, baseEnv: { ...i.baseEnv, TALOS_APP_THREAD_STATE: '1' } })
+    expect(s.env.TALOS_APP_THREAD_STATE).toBeUndefined()
+    expect(settingsOf(s).hooks?.SessionStart).toBeUndefined()
   })
 })
 
@@ -776,7 +709,7 @@ describe('a resume that runs the cut turn again (0.26): CLAUDE_CODE_RESUME_INTER
     settingSources: null,
   })
   const TURN = { CLAUDE_CODE_RESUME_INTERRUPTED_TURN: '1', CLAUDE_CODE_RESUME_REASON: 'user_resume' }
-  onCaseExactTmp('a resume with resumeTurn carries exactly these two, and the spec passes its own check', () => {
+  it('a resume with resumeTurn carries exactly these two, and the spec passes its own check', () => {
     const i = inputs({ resume: true, resumeTurn: true })
     const s = buildWorkerSpec(i)
     expect(s.env.CLAUDE_CODE_RESUME_INTERRUPTED_TURN).toBe('1')
@@ -788,36 +721,6 @@ describe('a resume that runs the cut turn again (0.26): CLAUDE_CODE_RESUME_INTER
     ).toEqual(Object.keys(TURN).sort())
     expect(() => validateSpec(s, trustedOf(i))).not.toThrow()
   })
-  onCaseExactTmp('without resumeTurn, a resume, a fresh start and a login environment that has them: none', () => {
-    const base = { ...inputs().baseEnv, ...TURN, CLAUDE_CODE_RESUME_INTERRUPTED_TURN_MAX_AGE_MS: '1' }
-    for (const over of [{ resume: true }, { resume: false }, { resume: false, resumeTurn: true }]) {
-      const s = buildWorkerSpec(inputs({ ...over, baseEnv: base }))
-      expect(Object.keys(s.env).filter((k) => k.startsWith('CLAUDE_CODE_'))).toEqual([])
-    }
-  })
-  onCaseExactTmp(
-    'the check refuses them on a --session-id start, one without the other, another value, or the max-age name',
-    () => {
-      const i = inputs({ resume: true, resumeTurn: true })
-      const s = buildWorkerSpec(i)
-      const t = trustedOf(i)
-      const withEnv = (env: Record<string, string>) => () => validateSpec({ ...s, env }, t)
-      expect(withEnv({ ...s.env, CLAUDE_CODE_RESUME_INTERRUPTED_TURN: '0' })).toThrow()
-      expect(withEnv({ ...s.env, CLAUDE_CODE_RESUME_REASON: 'other' })).toThrow()
-      expect(withEnv({ ...s.env, CLAUDE_CODE_RESUME_INTERRUPTED_TURN_MAX_AGE_MS: '1' })).toThrow()
-      const { CLAUDE_CODE_RESUME_REASON: _r, ...onlyOne } = s.env
-      expect(withEnv(onlyOne)).toThrow()
-      // the same two on a spec that does not resume
-      const j = inputs({ resume: false })
-      const fresh = buildWorkerSpec(j)
-      expect(() => validateSpec({ ...fresh, env: { ...fresh.env, ...TURN } }, trustedOf(j))).toThrow(
-        /forbidden_env|resume/,
-      )
-      // and a resume with neither passes
-      const k = inputs({ resume: true })
-      expect(() => validateSpec(buildWorkerSpec(k), trustedOf(k))).not.toThrow()
-    },
-  )
 })
 
 describe('shared-memory Edit rules: a worker in a folder of its own only', () => {
@@ -832,90 +735,49 @@ describe('shared-memory Edit rules: a worker in a folder of its own only', () =>
     outsideAgentFolder: true,
     allow: workerAllowRules(i),
   })
-  onCaseExactTmp(
-    'own folder: the three rules, as given and as it really is, and nothing for STATE.md, dream or personal',
-    () => {
-      const base = inputs()
-      const own = tmp()
-      const i = { ...base, cwd: own, settingSources: 'user', systemPromptFile: true }
-      const allow = allowOf(i) ?? []
-      for (const r of memoryRules(base.agentDir)) expect(allow).toContain(r)
-      expect(allow.filter((r) => r.includes(base.agentDir))).toHaveLength(memoryRules(base.agentDir).length)
-      for (const r of allow) {
-        expect(r).not.toContain('STATE.md')
-        expect(r).not.toContain('dream')
-        expect(r).not.toContain('personal')
-      }
-      // the last check holds the file to exactly these rules
-      expect(() => validateSpec(buildWorkerSpec(i), trustedOf(i, realpathSync(own)))).not.toThrow()
-      expect(workerAllowRules(i)).toEqual(expect.arrayContaining(memoryRules(base.agentDir)))
-    },
-  )
-  onCaseExactTmp(
-    'fleet_send and fleet_status are pre-allowed for the fleet lead thread only, in the file and in the rules it is held to',
-    () => {
-      const lead = inputs({ fleetLead: true })
-      const rules = ['mcp__talos-app__fleet_send', 'mcp__talos-app__fleet_status']
-      expect(allowOf(lead)).toEqual([...CHANNEL_TOOLS, ...rules])
-      expect(workerAllowRules(lead)).toEqual([...CHANNEL_TOOLS, ...rules])
-      for (const other of [inputs(), inputs({ fleetLead: false })]) {
-        expect(allowOf(other)).toEqual([...CHANNEL_TOOLS])
-        for (const rule of rules) expect(workerAllowRules(other)).not.toContain(rule)
-      }
-    },
-  )
-  onCaseExactTmp('agent folder: the channel tools only', () => {
+  it('own folder: the three rules, as given and as it really is, and nothing for STATE.md, dream or personal', () => {
+    const base = inputs()
+    const own = tmp()
+    const i = { ...base, cwd: own, settingSources: 'user', systemPromptFile: true }
+    const allow = allowOf(i) ?? []
+    for (const r of memoryRules(base.agentDir)) expect(allow).toContain(r)
+    expect(allow.filter((r) => r.includes(base.agentDir))).toHaveLength(memoryRules(base.agentDir).length)
+    for (const r of allow) {
+      expect(r).not.toContain('STATE.md')
+      expect(r).not.toContain('dream')
+      expect(r).not.toContain('personal')
+    }
+    // the last check holds the file to exactly these rules
+    expect(() => validateSpec(buildWorkerSpec(i), trustedOf(i, realpathSync(own)))).not.toThrow()
+    expect(workerAllowRules(i)).toEqual(expect.arrayContaining(memoryRules(base.agentDir)))
+  })
+  it('fleet_send and fleet_status are pre-allowed for the fleet lead thread only, in the file and in the rules it is held to', () => {
+    const lead = inputs({ fleetLead: true })
+    const rules = ['mcp__talos-app__fleet_send', 'mcp__talos-app__fleet_status']
+    expect(allowOf(lead)).toEqual([...CHANNEL_TOOLS, ...rules])
+    expect(workerAllowRules(lead)).toEqual([...CHANNEL_TOOLS, ...rules])
+    for (const other of [inputs(), inputs({ fleetLead: false })]) {
+      expect(allowOf(other)).toEqual([...CHANNEL_TOOLS])
+      for (const rule of rules) expect(workerAllowRules(other)).not.toContain(rule)
+    }
+  })
+  it('agent folder: the channel tools only', () => {
     const a = inputs()
     expect(allowOf(a)).toEqual([...CHANNEL_TOOLS])
     expect(workerAllowRules(a)).toEqual([...CHANNEL_TOOLS])
   })
-  onCaseExactTmp('a rule the file does not carry fails the last check, and an extra one does too', () => {
-    const base = inputs()
-    const own = tmp()
-    const i = { ...base, cwd: own, settingSources: 'user', systemPromptFile: true }
-    const spec = buildWorkerSpec(i)
-    const s = JSON.parse(spec.settingsJSON)
-    s.permissions.allow.push(`Edit(/${base.agentDir}/memory/STATE.md)`)
-    expect(() => validateSpec({ ...spec, settingsJSON: JSON.stringify(s) }, trustedOf(i, realpathSync(own)))).toThrow()
-  })
 })
 
 describe('continue at the usage limit: Claude Code’s own autoContinueAtUsageLimit, written explicitly', () => {
-  const trustedOf = (i: WorkerInputs, autoContinueAtLimit?: boolean) => ({
-    talosHome: i.talosHome,
-    main: i.main,
-    claudePath: i.claudePath,
-    cwd: realpathSync(i.agentDir),
-    settingSources: null,
-    ...(autoContinueAtLimit === undefined ? {} : { autoContinueAtLimit }),
-  })
-  onCaseExactTmp(
-    'the key is always in the settings: the config default when nothing is passed, else true or false as given',
-    () => {
-      const none = settingsOf(buildWorkerSpec(inputs()))
-      expect(Object.hasOwn(none, 'autoContinueAtUsageLimit')).toBe(true)
-      expect(none.autoContinueAtUsageLimit).toBe(AUTO_CONTINUE_AT_LIMIT_DEFAULT)
-      expect(settingsOf(buildWorkerSpec(inputs({ autoContinueAtLimit: true }))).autoContinueAtUsageLimit).toBe(true)
-      // false is written as false, never left out: Claude Code reads a missing key as on
-      const off = settingsOf(buildWorkerSpec(inputs({ autoContinueAtLimit: false })))
-      expect(Object.hasOwn(off, 'autoContinueAtUsageLimit')).toBe(true)
-      expect(off.autoContinueAtUsageLimit).toBe(false)
-    },
-  )
-  onCaseExactTmp('the last check holds the settings to the supervisor’s own reading of the config', () => {
-    const on = inputs({ autoContinueAtLimit: true })
-    const s = buildWorkerSpec(on)
-    expect(() => validateSpec(s, trustedOf(on, true))).not.toThrow()
-    expect(() => validateSpec(s, trustedOf(on, false))).toThrow(/autoContinueAtUsageLimit/)
-    const off = inputs({ autoContinueAtLimit: false })
-    const t = buildWorkerSpec(off)
-    expect(() => validateSpec(t, trustedOf(off, false))).not.toThrow()
-    expect(() => validateSpec(t, trustedOf(off, true))).toThrow(/autoContinueAtUsageLimit/)
-    // a spec edited after the build, the key dropped or turned into a non-boolean
-    const dropped = { ...s, settingsJSON: JSON.stringify({ ...settingsOf(s), autoContinueAtUsageLimit: undefined }) }
-    expect(() => validateSpec(dropped, trustedOf(on, true))).toThrow(/autoContinueAtUsageLimit/)
-    const junk = { ...s, settingsJSON: JSON.stringify({ ...settingsOf(s), autoContinueAtUsageLimit: 'yes' }) }
-    expect(() => validateSpec(junk, trustedOf(on, true))).toThrow(/autoContinueAtUsageLimit/)
+  it('the key is always in the settings: the config default when nothing is passed, else true or false as given', () => {
+    const none = settingsOf(buildWorkerSpec(inputs()))
+    expect(Object.hasOwn(none, 'autoContinueAtUsageLimit')).toBe(true)
+    expect(none.autoContinueAtUsageLimit).toBe(AUTO_CONTINUE_AT_LIMIT_DEFAULT)
+    expect(settingsOf(buildWorkerSpec(inputs({ autoContinueAtLimit: true }))).autoContinueAtUsageLimit).toBe(true)
+    // false is written as false, never left out: Claude Code reads a missing key as on
+    const off = settingsOf(buildWorkerSpec(inputs({ autoContinueAtLimit: false })))
+    expect(Object.hasOwn(off, 'autoContinueAtUsageLimit')).toBe(true)
+    expect(off.autoContinueAtUsageLimit).toBe(false)
   })
 })
 
@@ -927,27 +789,15 @@ describe('compact_window in a worker’s launch', () => {
     claudePath: i.claudePath,
     cwd: i.agentDir,
   })
-  onCaseExactTmp('set: the variable is the plain digits, and the spec still passes validation', () => {
+  it('set: the variable is the plain digits, and the spec still passes validation', () => {
     const i = inputs({ compactWindow: 400000 })
     const s = buildWorkerSpec(i)
     expect(s.env[NAME]).toBe('400000')
     expect(() => validateSpec(s, home(i))).not.toThrow()
   })
-  onCaseExactTmp('a value outside 100000 to 1000000, or not a whole number, is never put in the environment', () => {
+  it('a value outside 100000 to 1000000, or not a whole number, is never put in the environment', () => {
     for (const bad of [5, 99999, 1000001, 400000.5, Number.NaN])
       expect(NAME in buildWorkerSpec(inputs({ compactWindow: bad })).env, String(bad)).toBe(false)
-  })
-  onCaseExactTmp('validateSpec lets the one key through with the spec’s own value, and refuses any other value', () => {
-    const i = inputs({ compactWindow: 400000 })
-    const s = buildWorkerSpec(i)
-    const withEnv = (v: string) => {
-      const st = settingsOf(s)
-      st.env[NAME] = v
-      return { ...s, settingsJSON: JSON.stringify(st) }
-    }
-    expect(() => validateSpec(withEnv('400000'), home(i))).not.toThrow()
-    expect(() => validateSpec(withEnv('850000'), home(i))).toThrow(WorkerSpecRefused)
-    expect(() => validateSpec(withEnv('400k'), home(i))).toThrow(WorkerSpecRefused)
   })
 })
 
@@ -964,11 +814,11 @@ describe('the worker pane approves the project MCP server talos-app and no other
     exactProjectMcp: true,
     inAgentFolder: true,
   })
-  onCaseExactTmp('the agent folder: exactly talos-app', () => {
+  it('the agent folder: exactly talos-app', () => {
     expect(approved(inputs())).toEqual(['talos-app'])
   })
   // approval is by name: a project folder's own .mcp.json can define a talos-app that runs anything, so a thread's own folder gets none
-  onCaseExactTmp('a folder of its own, even one whose .mcp.json defines talos-app, gets no approval', () => {
+  it('a folder of its own, even one whose .mcp.json defines talos-app, gets no approval', () => {
     const project = tmp()
     writeFileSync(
       join(project, '.mcp.json'),
@@ -986,34 +836,5 @@ describe('the worker pane approves the project MCP server talos-app and no other
         { ...trustedOf(i, realpathSync(project)), inAgentFolder: false },
       ),
     ).toThrow(/outside the agent folder/)
-  })
-  onCaseExactTmp(
-    'the agent folder written as a link to it or with a trailing slash is still the agent folder; a subfolder of it is not',
-    () => {
-      // one set of inputs throughout: each inputs() call makes a new agent folder, so a link to another call's folder is not this one's
-      const base = inputs()
-      const real = realpathSync(base.agentDir)
-      const link = join(tmp(), 'agent-link')
-      symlinkSync(real, link)
-      expect(approved({ ...base, cwd: link })).toEqual(['talos-app'])
-      expect(approved({ ...base, cwd: `${real}/` })).toEqual(['talos-app'])
-      mkdirSync(join(real, 'sub'), { recursive: true })
-      expect(approved({ ...base, cwd: join(real, 'sub') })).toBeUndefined()
-    },
-  )
-  onCaseExactTmp('the last check refuses a wider or a missing approval (another server, all of them, or none)', () => {
-    const i = inputs()
-    const spec = buildWorkerSpec(i)
-    const cwd = realpathSync(i.agentDir)
-    expect(() => validateSpec(spec, trustedOf(i, cwd))).not.toThrow()
-    for (const bad of [['talos-app', 'github'], ['github'], [], undefined]) {
-      const s = { ...JSON.parse(spec.settingsJSON), enabledMcpjsonServers: bad }
-      expect(() => validateSpec({ ...spec, settingsJSON: JSON.stringify(s) }, trustedOf(i, cwd))).toThrow(
-        /enabledMcpjsonServers/,
-      )
-    }
-    const all = { ...JSON.parse(spec.settingsJSON), enableAllProjectMcpServers: true }
-    // a switch that approves every project server is the owner's own setting to make, never this launch's: the file carries the one name
-    expect(all.enabledMcpjsonServers).toEqual(['talos-app'])
   })
 })

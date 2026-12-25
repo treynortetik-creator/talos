@@ -58,7 +58,7 @@ function rig(list: { now: WorkerThread[] } = { now: [SDK] }, owed = false) {
       posts.push([t, text])
       return 'sent'
     },
-    loginEnv: () => ({ PATH: '/usr/bin', HOME: '/home/alex' }),
+    loginEnv: () => ({ PATH: '/usr/bin', HOME: '/nohome/alex' }),
     sessionSaved: () => true,
     newSessionId: () => `aaaaaaaa-0000-4000-8000-${String(++ids).padStart(12, '0')}`,
     maxLive: () => null,

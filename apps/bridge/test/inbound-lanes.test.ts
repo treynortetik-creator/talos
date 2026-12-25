@@ -34,12 +34,6 @@ describe('lanePlan', () => {
   test("an integration event keeps its place behind main's messages", () => {
     expect(lanePlan(ctx(), item({ type: 'hook.event' }))).toEqual({ keys: [MAIN_LANE], always: false, anyBusy: true })
   })
-  test('an answer to an undo card always waits its turn on its session (it rewrites the files that session works on)', () => {
-    expect(lanePlan(ctx('undo'), item({ type: 'card.resolve', card_id: 'c_1' }))).toEqual({
-      keys: ['trip'],
-      always: true,
-    })
-  })
   test('an answer with files is always on its lane: fetching them never holds up the other sessions', () => {
     const attachments = [{ media_id: 'md_1' }]
     for (const kind of ['dialog', 'generic'])

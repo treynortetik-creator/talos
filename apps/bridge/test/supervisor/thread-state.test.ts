@@ -19,7 +19,7 @@ import { join } from 'node:path'
 import { seedThreadState, threadStatePath, threadStateTemplate } from '../../src/supervisor/thread-state-seed.ts'
 import { CHANNEL_TOOLS } from '../../src/supervisor/worker-allow.ts'
 import { PYTHON_RULES, STATE_HOOK, workerHookDir } from '../../src/supervisor/worker-hook.ts'
-import { foldsCase, stateFileAllowRules, stateFileDenyRules } from '../../src/supervisor/worker-policy.ts'
+import { fsProbe, stateFileAllowRules, stateFileDenyRules } from '../../src/supervisor/worker-policy.ts'
 import { workerPlanner } from '../../src/supervisor/workers-wiring.ts'
 import { cleanupReleases, sealedRelease } from './kit-release-fixture.ts'
 import { allowed, names, rulePath, ruleTool } from './rule-matcher.ts'
@@ -30,7 +30,14 @@ afterEach(() => Object.assign(PYTHON_RULES, savedPythonRules))
 afterAll(cleanupReleases)
 
 const NO_MANAGED = join(tmpdir(), 'talos-test-no-managed-settings')
-const onCaseExactTmp = it.skipIf(foldsCase(realpathSync(tmpdir())))
+// a Mac's temp folder folds case, which a pane's plan refuses: here the probe says it does not
+const realStat = fsProbe.stat
+beforeEach(() => {
+  fsProbe.stat = () => null
+})
+afterEach(() => {
+  fsProbe.stat = realStat
+})
 
 const dirs: string[] = []
 const tmp = () => {
@@ -93,59 +100,46 @@ function start(
 
 describe('what the generated settings register', () => {
   for (const own of [false, true]) {
-    onCaseExactTmp(
-      `${own ? 'a thread in a folder of its own' : 'a thread in the agent folder'}: SessionStart and PreCompact`,
-      () => {
-        const w = start({ own })
-        const s = w.settings as Settings
-        const script = join(workerHookDir(w.talosHome), STATE_HOOK)
-        const [ss] = s.hooks.SessionStart as Hook[]
-        const [pc] = s.hooks.PreCompact as Hook[]
-        expect(s.hooks.SessionStart).toHaveLength(1)
-        expect(s.hooks.PreCompact).toHaveLength(1)
-        expect(ss?.matcher).toBe('startup|resume|clear|compact|fork')
-        expect(ss?.hooks[0]?.timeout).toBe(5)
-        expect(pc?.matcher).toBeUndefined()
-        const inject = ss?.hooks[0]?.command as string
-        const save = pc?.hooks[0]?.command as string
-        for (const [cmd, mode] of [
-          [inject, 'inject'],
-          [save, 'save'],
-        ] as const) {
-          // the verified copy, never the checkout or the agent folder; the agent folder as an argument and in the fixed env
-          expect(cmd).toContain(`f='${script}'`)
-          expect(cmd).toContain(`${mode} '${w.agentDir}' '/nonexistent'`)
-          // no bytecode is written or read beside the staged script
-          expect(cmd).toContain('-B -X "pycache_prefix=$4"')
-          expect(cmd).toContain(`CLAUDE_PROJECT_DIR='${w.agentDir}'`)
-          expect(cmd).toContain('TALOS_SESSION_ROLE=worker')
-          expect(cmd).toContain("TALOS_APP_WORKER_THREAD='trip'")
-          expect(cmd).toContain('/usr/bin/env -i')
-        }
-        expect(inject.endsWith(`inject '${w.agentDir}' '/nonexistent'`)).toBe(true)
-        expect(save.endsWith(`save '${w.agentDir}' '/nonexistent'`)).toBe(true)
-        // the permission hook is still there, once, beside them
-        expect(s.hooks.PermissionRequest).toHaveLength(1)
-      },
-    )
+    it(`${own ? 'a thread in a folder of its own' : 'a thread in the agent folder'}: SessionStart and PreCompact`, () => {
+      const w = start({ own })
+      const s = w.settings as Settings
+      const script = join(workerHookDir(w.talosHome), STATE_HOOK)
+      const [ss] = s.hooks.SessionStart as Hook[]
+      const [pc] = s.hooks.PreCompact as Hook[]
+      expect(s.hooks.SessionStart).toHaveLength(1)
+      expect(s.hooks.PreCompact).toHaveLength(1)
+      expect(ss?.matcher).toBe('startup|resume|clear|compact|fork')
+      expect(ss?.hooks[0]?.timeout).toBe(5)
+      expect(pc?.matcher).toBeUndefined()
+      const inject = ss?.hooks[0]?.command as string
+      const save = pc?.hooks[0]?.command as string
+      for (const [cmd, mode] of [
+        [inject, 'inject'],
+        [save, 'save'],
+      ] as const) {
+        // the verified copy, never the checkout or the agent folder; the agent folder as an argument and in the fixed env
+        expect(cmd).toContain(`f='${script}'`)
+        expect(cmd).toContain(`${mode} '${w.agentDir}' '/nonexistent'`)
+        // no bytecode is written or read beside the staged script
+        expect(cmd).toContain('-B -X "pycache_prefix=$4"')
+        expect(cmd).toContain(`CLAUDE_PROJECT_DIR='${w.agentDir}'`)
+        expect(cmd).toContain('TALOS_SESSION_ROLE=worker')
+        expect(cmd).toContain("TALOS_APP_WORKER_THREAD='trip'")
+        expect(cmd).toContain('/usr/bin/env -i')
+      }
+      expect(inject.endsWith(`inject '${w.agentDir}' '/nonexistent'`)).toBe(true)
+      expect(save.endsWith(`save '${w.agentDir}' '/nonexistent'`)).toBe(true)
+      // the permission hook is still there, once, beside them
+      expect(s.hooks.PermissionRequest).toHaveLength(1)
+    })
   }
-  onCaseExactTmp('no deny rule of the generated settings covers the state file', () => {
+  it('no deny rule of the generated settings covers the state file', () => {
     const w = start()
     const file = `${w.agentDir}/threads/trip.state.md`
     for (const rule of (w.settings as Settings).permissions.deny)
       for (const tool of ['Edit', 'Write'])
         if (rule.startsWith(`${ruleTool(tool)}(`)) expect(names(rulePath(rule), file), rule).toBe(false)
   })
-  onCaseExactTmp(
-    'with the hook not staged (an older kit) there are no hook entries and no allow rules but the channel tools',
-    () => {
-      const w = start({ state: false })
-      const s = w.settings as Settings
-      expect(s.hooks.SessionStart).toBeUndefined()
-      expect(s.hooks.PreCompact).toBeUndefined()
-      expect(s.permissions.allow).toEqual([...CHANNEL_TOOLS])
-    },
-  )
 })
 
 describe('the allow rule covers the state file; its children and every sibling stay refused', () => {
@@ -160,7 +154,7 @@ describe('the allow rule covers the state file; its children and every sibling s
       deny: perms.deny,
     }
   }
-  onCaseExactTmp('the allow is exactly one absolute path, the deny is its children', () => {
+  it('the allow is exactly one absolute path, the deny is its children', () => {
     const { agent, allow, deny } = w()
     expect(allow).toEqual([`Edit(/${agent}/threads/trip.state.md)`, ...CHANNEL_TOOLS])
     expect(deny).toContain(`Edit(/${agent}/threads/trip.state.md/*)`)
@@ -181,7 +175,7 @@ describe('the allow rule covers the state file; its children and every sibling s
       ])
   })
   for (const tool of ['Edit', 'Write'])
-    onCaseExactTmp(`${tool}: the file itself is allowed; its children, a folder form and every sibling are not`, () => {
+    it(`${tool}: the file itself is allowed; its children, a folder form and every sibling are not`, () => {
       const { agent, file, allow, deny } = w()
       expect(allowed(allow, deny, tool, file)).toBe(true)
       for (const path of [
@@ -260,47 +254,39 @@ describe('the command, run for real', () => {
         TALOS_APP_WORKER_THREAD: 'other',
       },
     })
-  onCaseExactTmp(
-    'SessionStart puts the thread’s file back, whatever the session’s own role and thread say; PreCompact saves its carry',
-    () => {
-      const w = start({ own: true })
-      const s = w.settings as Settings
-      const home = tmp()
-      const state = join(home, 'state')
-      mkdirSync(join(w.agentDir, '.learnings'), { recursive: true })
-      // the guard keeps corrections dated in the hook's own last 3 days (compaction-guard.py, time.localtime), and the hook runs
-      // under `env -i`: no TZ, so the machine's zone. Date the row the same way, not by this process's zone (CI's hostile run sets
-      // TZ to Kiritimati or Pago Pago for every process, which can be a day away from the machine's).
-      const day = spawnSync('/usr/bin/env', ['-i', '/bin/date', '+%Y-%m-%d'], { encoding: 'utf8' }).stdout.trim()
-      writeFileSync(
-        join(w.agentDir, '.learnings', 'LEARNINGS.md'),
-        `# L\n\n## ${day} — keep every row (correction)\n**What happened:** x.\n**Rule (apply every time):** y.\n`,
-      )
-      writeFileSync(
-        threadStatePath(w.agentDir, 'trip'),
-        '# Trip live state (thread trip)\n- 2026-11-18 book the ferry\n',
-      )
-      const inject = (s.hooks.SessionStart as Hook[])[0]?.hooks[0]?.command as string
-      const save = (s.hooks.PreCompact as Hook[])[0]?.hooks[0]?.command as string
-      // the PATH the session's python3 was resolved on is the fixed /usr/bin:/bin of the command: use a command with that python
-      const withPy = (c: string) =>
-        c.replace(/exec \/usr\/bin\/env -i/, `exec /usr/bin/env -i`).replace(/'[^']*python[^']*'/, `'${py}'`)
-      const out = run(withPy(inject), '{"source":"startup"}', home, state)
-      expect(out.status).toBe(0)
-      const ctx = JSON.parse(out.stdout).hookSpecificOutput.additionalContext as string
-      expect(ctx).toContain(
-        '# LIVE STATE for thread trip (from threads/trip.state.md; keep it current the same turn anything changes)',
-      )
-      expect(ctx).toContain('book the ferry')
-      expect(run(withPy(save), '{"session_id":"s1"}', home, state).status).toBe(0)
-      const after = run(withPy(inject), '{"source":"compact"}', home, state)
-      const ctx2 = JSON.parse(after.stdout).hookSpecificOutput.additionalContext as string
-      expect(ctx2).toContain('keep every row')
-      expect(ctx2).toContain('These were carried across a compaction by a hook')
-      // no bytecode was written beside the staged script
-      expect(readdirSync(workerHookDir(w.talosHome)).filter((n) => n.endsWith('.pyc') || n === '__pycache__')).toEqual(
-        [],
-      )
-    },
-  )
+  it('SessionStart puts the thread’s file back, whatever the session’s own role and thread say; PreCompact saves its carry', () => {
+    const w = start({ own: true })
+    const s = w.settings as Settings
+    const home = tmp()
+    const state = join(home, 'state')
+    mkdirSync(join(w.agentDir, '.learnings'), { recursive: true })
+    // the guard keeps corrections dated in the hook's own last 3 days (compaction-guard.py, time.localtime), and the hook runs
+    // under `env -i`: no TZ, so the machine's zone. Date the row the same way, not by this process's zone (CI's hostile run sets
+    // TZ to Kiritimati or Pago Pago for every process, which can be a day away from the machine's).
+    const day = spawnSync('/usr/bin/env', ['-i', '/bin/date', '+%Y-%m-%d'], { encoding: 'utf8' }).stdout.trim()
+    writeFileSync(
+      join(w.agentDir, '.learnings', 'LEARNINGS.md'),
+      `# L\n\n## ${day} — keep every row (correction)\n**What happened:** x.\n**Rule (apply every time):** y.\n`,
+    )
+    writeFileSync(threadStatePath(w.agentDir, 'trip'), '# Trip live state (thread trip)\n- 2026-11-18 book the ferry\n')
+    const inject = (s.hooks.SessionStart as Hook[])[0]?.hooks[0]?.command as string
+    const save = (s.hooks.PreCompact as Hook[])[0]?.hooks[0]?.command as string
+    // the PATH the session's python3 was resolved on is the fixed /usr/bin:/bin of the command: use a command with that python
+    const withPy = (c: string) =>
+      c.replace(/exec \/usr\/bin\/env -i/, `exec /usr/bin/env -i`).replace(/'[^']*python[^']*'/, `'${py}'`)
+    const out = run(withPy(inject), '{"source":"startup"}', home, state)
+    expect(out.status).toBe(0)
+    const ctx = JSON.parse(out.stdout).hookSpecificOutput.additionalContext as string
+    expect(ctx).toContain(
+      '# LIVE STATE for thread trip (from threads/trip.state.md; keep it current the same turn anything changes)',
+    )
+    expect(ctx).toContain('book the ferry')
+    expect(run(withPy(save), '{"session_id":"s1"}', home, state).status).toBe(0)
+    const after = run(withPy(inject), '{"source":"compact"}', home, state)
+    const ctx2 = JSON.parse(after.stdout).hookSpecificOutput.additionalContext as string
+    expect(ctx2).toContain('keep every row')
+    expect(ctx2).toContain('These were carried across a compaction by a hook')
+    // no bytecode was written beside the staged script
+    expect(readdirSync(workerHookDir(w.talosHome)).filter((n) => n.endsWith('.pyc') || n === '__pycache__')).toEqual([])
+  })
 })

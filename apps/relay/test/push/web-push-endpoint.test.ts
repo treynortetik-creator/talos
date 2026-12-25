@@ -7,7 +7,7 @@ import { buildPushPayload } from '@talos-app/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
 import webpush from 'web-push'
 import { DEFAULT_AGENT_CONFIG } from '../../src/core/default-config.ts'
-import { createWebPushTransport, pushEndpointAllowed } from '../../src/core/push.ts'
+import { createWebPushTransport } from '../../src/core/push.ts'
 import { type RealRelay, startRealRelay } from '../review/real-relay.ts'
 
 let r: RealRelay | null = null
@@ -69,13 +69,6 @@ describe('a push endpoint must be a public https host', () => {
     'https://2130706433/send',
     `https://name:word${'@'}push.example.com/send`,
   ]
-
-  it('says which endpoints it allows', () => {
-    for (const e of inward) expect(pushEndpointAllowed(e), e).toBe(false)
-    expect(pushEndpointAllowed('https://fcm.googleapis.com/fcm/send/abc')).toBe(true)
-    expect(pushEndpointAllowed('https://web.push.apple.com/abc')).toBe(true)
-    expect(pushEndpointAllowed('https://updates.push.services.mozilla.com/wpush/v2/abc')).toBe(true)
-  })
 
   it('subscribe refuses an inward endpoint and stores nothing', async () => {
     r = await startRealRelay()

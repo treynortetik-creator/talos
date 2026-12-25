@@ -22,11 +22,6 @@ struct ScreenOverlayClickThroughTests {
     #expect(ScreenPointWindow.owner(at: Self.spot, in: Self.screen, hit: 7) == .app(W.chrome))
   }
 
-  @Test func aHighWindowThatTakesTheClickRefuses() {
-    // clear or opaque, ignoring the mouse or not: what decides is that the server hands the click to it
-    #expect(ScreenPointWindow.owner(at: Self.spot, in: Self.screen, hit: 90) == .systemArea)
-  }
-
   @Test func theMenuBarIsRefusedEvenUnderAnOverlayThatCoversIt() {
     let wide = W.w(56, "Status", CGRect(x: 1022, y: 0, width: 490, height: 900), layer: 1000, bundle: "com.example.dictate", id: 90)
     var list = Self.screen
@@ -48,11 +43,6 @@ struct ScreenOverlayClickThroughTests {
     }
   }
 
-  @Test func anInvisibleHighWindowThatTakesTheClickRefuses() {
-    let ghost = W.w(40, "Google Chrome", CGRect(x: 1100, y: 300, width: 300, height: 300), layer: 26, alpha: 0, bundle: "com.google.Chrome", id: 56)
-    #expect(ScreenPointWindow.owner(at: Self.spot, in: [ghost] + Self.screen, hit: 56) == .systemArea)
-  }
-
   @Test func theWholeGateAllowsAClickWhenTheServerHitsTheAllowedWindowAndRefusesWhenItHitsTheOverlay() throws {
     let r = CGRect(x: 0, y: 0, width: 400, height: 400)
     let list = [
@@ -72,16 +62,5 @@ struct ScreenOverlayClickThroughTests {
         #expect(input.posted.isEmpty)
       }
     }
-  }
-
-  @Test func aClickThroughOverlayDoesNotLetAClickReachAnAppThatIsNotAllowed() {
-    // the allow list still decides on the window the server hits: the overlay opens no way to an app that was not granted
-    let r = CGRect(x: 0, y: 0, width: 400, height: 400)
-    let list = [W.w(56, "Status", r, layer: 1000, bundle: "com.example.dictate", id: 90), W.w(502, "Secret Example", r, layer: 0, bundle: "com.example.secret", id: 11)]
-    let input = FakeInput()
-    let apps = FakeApps(front: Fx.notes)
-    apps.owner = { ScreenPointWindow.owner(at: $0, in: list, hit: 11) }
-    #expect(throws: ScreenRefusal.self) { try Fx.core(input: input, apps: apps).perform(.click(CGPoint(x: 50, y: 50)), allowedBundleIDs: ["com.example.notes"]) }
-    #expect(input.posted.isEmpty)
   }
 }

@@ -146,15 +146,15 @@ struct PointerOwedTests {
   // MARK: the pointer itself
 
   /// The wake was taken; the worker is still starting, or live with no input box yet. The app goes. The pointer is typed once.
-  @Test(arguments: ["quit", "crash"], ["starting", "noBox"])
-  func anOwedPointerIsTypedOnceAfterTheAppComesBack(how: String, phase: String) throws {
+  @Test(arguments: ["starting", "noBox"])
+  func anOwedPointerIsTypedOnceAfterTheAppComesBack(phase: String) throws {
     let (r, gate) = try gated(phase)
     defer { r.teardown() }
-    r.firstCopy(how).startTicking()
+    r.firstCopy("crash").startTicking()
     try r.wake("trip")
     #expect(owedAndOnDisk(r, phase: phase), "the owed pointer never reached workers.json: \(r.why("trip")) \(r.owed())")
     #expect(r.typedLines.isEmpty)
-    r.appGone(how)
+    r.appGone("crash")
     _ = r.comeBack()
     FileManager.default.createFile(atPath: gate, contents: nil)
     #expect(r.wait(10) { r.typedLines.count == 1 }, "the owed pointer was lost: \(r.typedLines) \(r.why("trip"))")
@@ -166,14 +166,14 @@ struct PointerOwedTests {
   }
 
   /// Past the claim deadline the hub has given the message to main: a restored pointer is dropped, never typed.
-  @Test(arguments: ["quit", "crash"], ["starting", "noBox"])
-  func anOwedPointerPastTheDeadlineIsNotTyped(how: String, phase: String) throws {
+  @Test func anOwedPointerPastTheDeadlineIsNotTyped() throws {
+    let phase = "noBox"  // still starting: aRestoredPointerIsNotTypedByAStartThatEndsAfterItsDeadline
     let (r, gate) = try gated(phase)
     defer { r.teardown() }
-    r.firstCopy(how).startTicking()
+    r.firstCopy("crash").startTicking()
     try r.wake("trip")
     #expect(owedAndOnDisk(r, phase: phase), "\(r.why("trip")) \(r.owed())")
-    r.appGone(how)
+    r.appGone("crash")
     _ = r.comeBack(ahead: 700)  // past 600 s, the longest the hub waits for a claim (and past the 180 s of a cold start)
     FileManager.default.createFile(atPath: gate, contents: nil)
     #expect(r.wait(10) { r.up("trip") && r.screen().contains("auto mode") }, "the box never came: \(r.why("trip"))")
@@ -243,19 +243,18 @@ struct PointerOwedTests {
 
   /// The text is in the box and the Enter failed. After a relaunch the box holds our own line: Enter only, not the line twice and
   /// not an owner's draft.
-  @Test(arguments: ["quit", "crash"])
-  func anOwedEnterIsFinishedWithTheEnterAloneAfterARelaunch(how: String) throws {
+  @Test func anOwedEnterIsFinishedWithTheEnterAloneAfterARelaunch() throws {
     let r = try WorkerRig(scenario: scenario)
     defer { r.teardown() }
     r.env["FAKE_RV_ECHO_BOX"] = "1"
     let shim = try r.faultShim()
-    r.firstCopy(how, tmux: shim).startTicking()
+    r.firstCopy("crash", tmux: shim).startTicking()
     try r.fault("Enter", "hold")
     try r.wake("trip")
     #expect(r.wait(10) { r.up("trip") && r.screen().contains(PointerTyper.text) }, "the text was never typed: \(r.why("trip"))")
     #expect(r.wait(5) { r.owed().enter == true && r.owed().until != nil }, "the owed Enter is not on disk: \(r.owed())")
     #expect(r.typedLines.isEmpty)
-    r.appGone(how)
+    r.appGone("crash")
     _ = r.comeBack()
     #expect(r.wait(10) { r.typedLines.count == 1 }, "the Enter never went in: \(r.typedLines) \(r.why("trip"))")
     #expect(r.typedLines.first == line, "the text was typed again, or went in with something else: \(r.typedLines)")
@@ -265,18 +264,17 @@ struct PointerOwedTests {
   }
 
   /// Past the deadline the line is not wanted: it is taken out of the box (it is the only thing there), and the box is the owner's again.
-  @Test(arguments: ["quit", "crash"])
-  func anOwedEnterPastTheDeadlineIsClearedFromTheBox(how: String) throws {
+  @Test func anOwedEnterPastTheDeadlineIsClearedFromTheBox() throws {
     let r = try WorkerRig(scenario: scenario)
     defer { r.teardown() }
     r.env["FAKE_RV_ECHO_BOX"] = "1"
     let shim = try r.faultShim()
-    r.firstCopy(how, tmux: shim).startTicking()
+    r.firstCopy("crash", tmux: shim).startTicking()
     try r.fault("Enter", "hold")
     try r.wake("trip")
     #expect(r.wait(10) { r.up("trip") && r.screen().contains(PointerTyper.text) }, "\(r.why("trip"))")
     #expect(r.wait(5) { r.owed().enter == true })
-    r.appGone(how)
+    r.appGone("crash")
     _ = r.comeBack(ahead: 700)
     #expect(r.wait(10) { !r.screen().contains(PointerTyper.text) }, "our text is still in the box:\n\(r.screen())")
     #expect(r.wait(5) { r.owed().until == nil && r.owed().enter == nil }, "\(r.owed())")

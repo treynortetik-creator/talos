@@ -81,7 +81,7 @@ describe('a signed open shows the pane', () => {
   })
 })
 
-describe('tap, then leave: the order the relay frames are handled in', () => {
+describe('an open is refused like every owner frame, and nothing opens', () => {
   test('socket_closed from the relay, handled at once, beats the open that is still being verified', async () => {
     const { x, pane } = await start()
     const id = tid()
@@ -94,9 +94,7 @@ describe('tap, then leave: the order the relay frames are handled in', () => {
     expect(x.bridge.ctx.term?.viewCount()).toBe(0)
     expect(pane.made.length).toBe(0) // no tmux client was started for nobody
   })
-})
 
-describe('an open is refused like every owner frame, and nothing opens', () => {
   const none = (x: Harness) => {
     expect(x.bridge.ctx.term?.viewCount()).toBe(0)
     expect(ofType(x, 'term.opened')).toEqual([])

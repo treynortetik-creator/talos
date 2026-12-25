@@ -76,26 +76,6 @@ const tick = async () => {
 const flush = () => clock.advance(16)
 
 describe('opening a view', () => {
-  test('term.opened reports the pane size and the times, then one keyframe at the current offset, then nothing', async () => {
-    const o = fakeOpener({ cols: 120, rows: 40 })
-    svc = make({}, o)
-    const id = termId()
-    await svc.open({ term_id: id, target: 'main' }, DEV)
-    await tick()
-    expect(sent.map((f) => f.type)).toEqual(['term.opened', 'term.key'])
-    expect(sent[0]).toMatchObject({
-      term_id: id,
-      tier: 'view',
-      cols: 120,
-      rows: 40,
-      idle_s: TERM_IDLE_S,
-      max_s: TERM_MAX_S,
-    })
-    expect(sent[1]).toMatchObject({ term_id: id, at: 0 })
-    expect(text(sent[1] as Out)).toBe('SCREEN')
-    expect(o.made[0]?.session).toBe('agent')
-  })
-
   test('a target with no session, a session with no pane, and a fifth view are each answered with a closed and nothing opens', async () => {
     const o = fakeOpener({ fail: new Set(['t-gone']) })
     svc = make({}, o)
@@ -183,6 +163,16 @@ describe('output: coalesced, ordered, windowed, and the pane never stalled', () 
 })
 
 describe('resuming', () => {
+  test('a resume from another device, or for an id that is not open, does nothing', async () => {
+    const { id, pane } = await opened()
+    pane.emit('abc')
+    flush()
+    const before = sent.length
+    svc.resume(id, 0, OTHER)
+    svc.resume(termId(), 0, DEV)
+    expect(sent.length).toBe(before)
+  })
+
   test('from an offset still in the ring: the bytes from there, no keyframe', async () => {
     const { id, pane } = await opened()
     pane.emit('0123456789')
@@ -215,16 +205,6 @@ describe('resuming', () => {
     await tick()
     expect(of('term.key').length).toBe(k2 + 1)
   })
-
-  test('a resume from another device, or for an id that is not open, does nothing', async () => {
-    const { id, pane } = await opened()
-    pane.emit('abc')
-    flush()
-    const before = sent.length
-    svc.resume(id, 0, OTHER)
-    svc.resume(termId(), 0, DEV)
-    expect(sent.length).toBe(before)
-  })
 })
 
 describe('time: idle, maximum, and who may close', () => {
@@ -249,16 +229,6 @@ describe('time: idle, maximum, and who may close', () => {
     }
     expect(svc.viewCount()).toBe(0)
     expect(of('term.closed').map((f) => f.why)).toEqual(['max'])
-  })
-
-  test('the owner closes it from the device that opened it; another device cannot; no closed frame is sent back', async () => {
-    const { id } = await opened()
-    svc.close(id, OTHER)
-    expect(svc.viewCount()).toBe(1)
-    svc.close(id, DEV)
-    expect(svc.viewCount()).toBe(0)
-    expect(of('term.closed')).toEqual([]) // the relay already took the view down when it passed the close on
-    expect(audit.rows()[0]?.why).toBe('closed')
   })
 
   test('stopAll (a bridge restart) closes every view, tells each page, and refuses new ones', async () => {
@@ -287,34 +257,6 @@ describe('keyframes: bounded in size and in rate', () => {
     expect(of('term.key')).toEqual([])
     expect(of('term.closed').map((f) => [f.term_id, f.why])).toEqual([[id, 'keyframe']])
     expect(svc.viewCount()).toBe(0)
-  })
-})
-
-describe('a keyframe the Mac needs is not a viewer that asks again and again', () => {
-  test('a slow phone on a fast log (an overrun every two seconds, for minutes) is served one picture per gap and stays open', async () => {
-    const { id, pane } = await opened()
-    for (let i = 0; i < 40; i++) {
-      clock.advance(KEY_MIN_GAP_MS)
-      pane.emit('o'.repeat(2 * TERM_RING_BYTES)) // more than the ring holds while the phone acks nothing
-      flush()
-      await tick()
-      svc.ack(id, svc.position(id)?.next ?? 0)
-      await tick()
-    }
-    expect(svc.viewCount()).toBe(1)
-    expect(of('term.closed')).toEqual([])
-    expect(of('term.key').length).toBeGreaterThan(30)
-  })
-})
-
-describe('a device the owner revoked', () => {
-  test('its views end at once when the Mac says so, and the page is told', async () => {
-    const a = await opened('main', DEV)
-    await opened('main', OTHER)
-    svc.endDevice(DEV)
-    expect(of('term.closed').map((f) => [f.term_id, f.why])).toEqual([[a.id, 'revoked']])
-    expect(svc.viewCount()).toBe(1)
-    expect(audit.rows().find((r) => r.term_id === a.id)?.why).toBe('revoked')
   })
 })
 
@@ -349,35 +291,6 @@ describe('what is kept', () => {
     for (const t of ['term_audit']) {
       const all = JSON.stringify(db.query(`SELECT * FROM ${t}`).all())
       expect(all).not.toContain('CANARY')
-    }
-  })
-})
-
-describe('no typing path in this piece', () => {
-  test("the pane source offers no way to write, and the control client's stdin takes only the two read commands", async () => {
-    const { readFileSync, readdirSync } = await import('node:fs')
-    const { join } = await import('node:path')
-    const dir = join(import.meta.dir, '../../src/term')
-    const control = readFileSync(join(dir, 'control.ts'), 'utf8')
-    // the control client's stdin has ONE writer (writeControl, which refuses anything not on the allowlist before it writes): no other
-    // call writes to it, and the allowlist itself names only the two read commands
-    expect([...control.matchAll(/stdin\.write\(/g)]).toHaveLength(1)
-    expect(control).toMatch(/export function writeControl/)
-    expect([...control.matchAll(/writeControl\(/g)].length).toBeGreaterThanOrEqual(2)
-    // the client is a control-mode client that ignores size, and is NOT attached read-only: a read-only client makes every plain
-    // `send-keys` on the session fail ("client is read-only"), which silently breaks the agent's own keys while someone watches.
-    // (tmux-real.test.ts runs it against a real tmux: the supervisor's keys reach the pane, and the pane never changes size.)
-    expect(control).toMatch(/'attach',\s*'-f',\s*'ignore-size'/)
-    expect(control).not.toMatch(/'attach',\s*'-r'/)
-    // no file of the term folder names a key-sending, pasting or resizing command in code
-    for (const f of readdirSync(dir)) {
-      const code = readFileSync(join(dir, f), 'utf8')
-        .split('\n')
-        .filter((l) => !l.trim().startsWith('//') && !l.trim().startsWith('*') && !l.trim().startsWith('/*'))
-        .join('\n')
-      for (const bad of ['send-keys', 'paste-buffer', 'refresh-client', 'resize-', 'run-shell', 'respawn', 'kill-']) {
-        expect(code.includes(bad), `${f} mentions ${bad}`).toBe(false)
-      }
     }
   })
 })

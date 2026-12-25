@@ -20,23 +20,46 @@ const SEEN_KEY = 'trust_mode_seen'
 const OUTSIDE_PREFIX = 'outside_text_at:'
 const OUTSIDE_KEY = (thread: string) => `${OUTSIDE_PREFIX}${thread}`
 
+/** Kinds that carry words the owner did not write, though their trust is not `external`: see `noteOutsideText`. */
+const OUTSIDE_KINDS = new Set(['wake', 'fleet', 'job_failed'])
+
 /**
  * Records that outside text (`trust=external`: a hook event or digest, a share, an app's message or tool call, an integration
  * event, a call's tail) reached the agent in a thread: from then on the owner's earlier words there no longer count as his ask.
  * A `wake_me` note firing (`kind=wake`) counts the same way: it is the agent's own earlier words, which may carry what it read,
- * and the turn it starts is the agent's, not an answer to the owner. So does a scheduled job's post that comes with the owner's message
+ * and the turn it starts is the agent's, not an answer to the owner. A failed job's report (`kind=job_failed`) too,
+ * and a run that brings the notes of the job's earlier runs (`job_memory`). So does a scheduled job's post that comes with the owner's message
  * (clock-meta.ts): it can quote a mail, so his next message is the first one that counts as his ask again. Called for every notification the bridge emits; the
- * agent's own replies are never emitted, so they never count.
+ * agent's own replies are never emitted, so they never count. A page the owner shares is noted where it arrives (`noteSharedPage`).
  */
 export function noteOutsideText(ctx: Pick<BridgeContext, 'store' | 'clock'>, n: { meta: Record<string, string> }) {
   const thread = n.meta.thread_id
   // a fleet message is another machine's session talking (peer/fleet-arrival.ts): its words may carry what it read
   const job = carriesJobPost(n.meta)
-  if ((n.meta.trust !== 'external' && n.meta.kind !== 'wake' && n.meta.kind !== 'fleet' && !job) || !thread) return
+  const outside = n.meta.trust === 'external' || OUTSIDE_KINDS.has(n.meta.kind ?? '') || n.meta.job_memory === 'true'
+  if ((!outside && !job) || !thread) return
   try {
     // a phone's clock may run ahead: the message that carries the post never counts as sent after it
     const sent = job ? Date.parse(n.meta.ts ?? '') || 0 : 0
     ctx.store.kvSet(OUTSIDE_KEY(thread), String(Math.max(ctx.clock.now(), sent)))
+  } catch {
+    // a store that refuses the write: the ask is judged on the rows alone, as before
+  }
+}
+
+/**
+ * The owner shared a page in `thread`: its text is outside text, so what he asked before it no longer counts. With words of his own
+ * (`typed`) the message is itself his ask, so the mark stands just before it. `sentAt` is the phone's time of the message, `gotAt` when
+ * it was received. The earlier of the two is used, so the mark is never after anything he writes later, by either clock.
+ */
+export function noteSharedPage(
+  ctx: Pick<BridgeContext, 'store'>,
+  thread: string,
+  a: { typed: boolean; sentAt: number; gotAt: number },
+) {
+  const at = (Number.isFinite(a.sentAt) ? Math.min(a.sentAt, a.gotAt) : a.gotAt) - (a.typed ? 1 : 0)
+  try {
+    if (!((outsideTextAt(ctx, thread) ?? 0) >= at)) ctx.store.kvSet(OUTSIDE_KEY(thread), String(at))
   } catch {
     // a store that refuses the write: the ask is judged on the rows alone, as before
   }

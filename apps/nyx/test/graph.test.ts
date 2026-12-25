@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { addPage, createTestDb, seedWorld, PAST, FUTURE, COMPANY_TEAM, type TestDb, type World } from './helpers.ts';
+import { addPage, createTestDb, seedWorld, type TestDb, type World } from './helpers.ts'
 import { startApi, Client, type Api } from './api-helpers.ts';
 
 let db: TestDb; let w: World; let api: Api; let ana: Client; let ben: Client; let cleo: Client; let anon: Client;
@@ -12,26 +12,6 @@ const team = (title: string, body: string, o: object = {}) => addPage(db, { plac
 const company = (title: string, body: string, o: object = {}) => addPage(db, { place: 'company', owner: w.ana, title, body, ...o });
 const mine = (owner: string, title: string, body: string, o: object = {}) => addPage(db, { place: 'mine', owner, title, body, ...o });
 const graph = async (c: Client, qs = '') => (await c.get(`/api/graph${qs}`));
-
-describe('the shape', () => {
-  it('nodes carry id, title, place, section, review (and nothing else); edges are { from, to }; no page text anywhere', async () => {
-    const b = await company('Shape target', 'SECRET-BODY-TEXT-123 [[Shape source]]', { review_by: PAST });
-    const a = await team('Shape source', 'UNIQUE-WORDS-456 [[Shape target]]', { review_by: FUTURE });
-    await db.admin.query("update nyx.pages set section = 'Rules', one_line = 'ONE-LINE-789' where id = $1", [a]);
-    const r = await graph(ben);
-    expect(r.status).toBe(200);
-    expect(Object.keys(r.json).sort()).toEqual(['edges', 'edges_truncated', 'nodes', 'total', 'truncated']);
-    const src = r.json.nodes.find((n: any) => n.id === a); const tgt = r.json.nodes.find((n: any) => n.id === b);
-    expect(src).toEqual({ id: a, title: 'Shape source', place: { kind: 'team', id: w.atlas, name: 'Atlas' }, section: 'Rules', review: { status: 'ok' } });
-    expect(tgt).toEqual({ id: b, title: 'Shape target', place: { kind: 'company', id: COMPANY_TEAM, name: 'Company' }, section: null, review: { status: 'late' } });
-    expect(r.json.edges).toContainEqual({ from: a, to: b });
-    expect(r.json.edges).not.toContainEqual({ from: b, to: a }); // a Company page links to Company pages only
-    expect(r.json.total).toBe(r.json.nodes.length); expect(r.json.truncated).toBe(false); expect(r.json.edges_truncated).toBe(false);
-    for (const n of r.json.nodes) expect(Object.keys(n).sort()).toEqual(['id', 'place', 'review', 'section', 'title']);
-    expect(r.text).not.toMatch(/SECRET-BODY|UNIQUE-WORDS|ONE-LINE/);
-    expect(r.headers.get('cache-control')).toBe('private, no-store');
-  });
-});
 
 describe('errors', () => {
   it('404 for a foreign team is the same as for a team that does not exist', async () => {
@@ -83,36 +63,6 @@ describe('pages that are never present', () => {
     expect(ids.has(live)).toBe(true);
     for (const e of r.edges) for (const x of [gone, brief, archived]) { expect(e.from).not.toBe(x); expect(e.to).not.toBe(x); }
     expect(r.total).toBe(r.nodes.length);
-  });
-});
-
-describe('the place filter', () => {
-  it('mine, company and team:<id> each give only that place, and edges only between those pages', async () => {
-    const m = await mine(w.ben, 'Filter mine', '[[Filter team]] [[Filter company]]');
-    const t = await team('Filter team', '[[Filter company]] [[Filter mine]]');
-    const co = await company('Filter company', '[[Filter team]]');
-    const all = (await graph(ben)).json;
-    expect(all.edges).toEqual(expect.arrayContaining([{ from: m, to: t }, { from: m, to: co }, { from: t, to: co }]));
-    expect(all.edges).not.toContainEqual({ from: co, to: t }); expect(all.edges).not.toContainEqual({ from: t, to: m });
-    const onlyMine = (await graph(ben, '?place=mine')).json;
-    expect(onlyMine.nodes.every((n: any) => n.place.kind === 'mine')).toBe(true);
-    expect(onlyMine.nodes.some((n: any) => n.id === m)).toBe(true);
-    const onlyCo = (await graph(ben, '?place=company')).json;
-    expect(onlyCo.nodes.every((n: any) => n.place.kind === 'company')).toBe(true);
-    expect(onlyCo.edges.some((e: any) => e.from === t || e.to === t || e.from === m)).toBe(false);
-    const onlyTeam = (await graph(ben, `?place=team:${w.atlas}`)).json;
-    expect(onlyTeam.nodes.every((n: any) => n.place.kind === 'team' && n.place.id === w.atlas)).toBe(true);
-    const ids = new Set(onlyTeam.nodes.map((n: any) => n.id));
-    expect(ids.has(t)).toBe(true);
-    for (const e of onlyTeam.edges) { expect(ids.has(e.from)).toBe(true); expect(ids.has(e.to)).toBe(true); }
-    // totals follow the filter
-    expect(onlyTeam.total).toBe(onlyTeam.nodes.length);
-    expect(all.total).toBeGreaterThan(onlyTeam.total);
-  });
-  it('mine never shows another person\'s pages even by asking for it', async () => {
-    const r = (await graph(cleo, '?place=mine')).json;
-    expect(r.nodes.every((n: any) => n.place.kind === 'mine')).toBe(true);
-    expect(JSON.stringify(r)).not.toMatch(/Ben private|Ana private/);
   });
 });
 

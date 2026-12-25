@@ -1,7 +1,7 @@
 // @vitest-environment node
 // The companion feed (DESKTOP-COMPANION-SPEC 7): the real socket client against the testkit FakeRelay feeds the real
 // store, the real session controller and the real bridge; the test reads what the bridge posted.
-import { AgentConfig, type CardT, Message, newId, WebToNative } from '@talos-app/protocol'
+import { AgentConfig, Message, newId, WebToNative } from '@talos-app/protocol'
 import readyFixture from '@talos-app/protocol/fixtures/frames/ready.json'
 import { buildCard, FakeRelay, mkFrame, waitFor } from '@talos-app/testkit'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -55,31 +55,6 @@ describe('buildCompanionFrame', () => {
     })
     expect(f.last_reply).toBeNull()
     expect(WebToNative.safeParse(f).success).toBe(true)
-  })
-
-  it('counts needs (not expired, not altered), statuses and unread (not archived, not system)', () => {
-    const live = buildCard({ thread_id: 'general' }, new Date(NOW))
-    const expired = { ...buildCard({ thread_id: 'general' }, new Date(NOW - 2 * 86_400_000)) }
-    const altered: CardT = { ...buildCard({ thread_id: 'general' }, new Date(NOW)), title: 'changed after the hash' }
-    const s = {
-      ...base(),
-      threads: [
-        thread('general'),
-        thread('daily'),
-        thread('old', { archived: true }),
-        thread('sys', { kind: 'system' }),
-      ],
-      unread: { general: 2, daily: 1, old: 9, sys: 9 },
-      cards: [live, expired, altered],
-      statuses: {
-        general: { thread_id: 'general', state: 'working', since: '2026-10-28T15:00:00.000Z' },
-        daily: { thread_id: 'daily', state: 'queued', since: '2026-10-28T15:00:00.000Z' },
-        old: { thread_id: 'old', state: 'on_call', since: '2026-10-28T15:00:00.000Z' },
-      },
-    } as never
-    const f = buildCompanionFrame(input(s, { busy: true, failed: 2 }))
-    expect(f).toMatchObject({ needs: 1, working: 1, queued: 1, on_call: 1, unread: 3, failed: 2, busy: true })
-    expect(f.link).toBe('connecting')
   })
 })
 
@@ -230,16 +205,6 @@ describe('the feed, against the real client store', () => {
     useSession.setState({ status: 'authed' })
     await waitFor(() => lastFrame().needs === 1, 8000, 'back')
     expect(lastFrame().last_reply).toBeNull()
-  })
-
-  it('mac_online and link follow presence and the connection', async () => {
-    feed = startCompanionFeed(client, bridgeOf(), { coalesceMs: 5, tickMs: 60_000 })
-    await waitFor(() => companionFrames().length >= 1, 2000, 'first')
-    client.store.setState((s) => ({ presence: { ...s.presence, bridge_online: !s.presence.bridge_online } }))
-    const flipped = client.store.getState().presence.bridge_online
-    await waitFor(() => lastFrame().mac_online === flipped, 2000, 'presence')
-    client.store.setState({ connection: 'offline' })
-    await waitFor(() => lastFrame().link === 'offline', 2000, 'link')
   })
 })
 

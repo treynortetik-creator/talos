@@ -2,9 +2,9 @@
 // (threadActivityAtMs, isAutoSettlementCandidate and the seven days of resolveAutoSettlementAt; the closed group still shows the
 // thread on screen, as routeThreadOnly in packages/client-runtime/src/state/threadList.ts does.)
 //
-// Quiet threads: one nobody has used for a week is listed in a folded group at the end of the thread lists. Nothing is stored
-// about it: each app works it out from what it holds, so a new message brings the thread back by itself and the Mac, the
-// agent and the archive know nothing of it. When this device cannot tell, the thread stays where it is.
+// Quiet threads: one nobody has used for a week is listed in a folded group at the end of the thread lists. The relay
+// says when each was last used and which ones the owner put to sleep (sleep.tsx); a new message brings a thread back by itself,
+// and the Mac, the agent and the archive know nothing of it. When this device cannot tell, the thread stays where it is.
 import {
   type CardT,
   cardExpiryMs,
@@ -14,6 +14,7 @@ import {
   type WorkersStatusT,
 } from '@talos-app/protocol'
 import { useMemo, useSyncExternalStore } from 'react'
+import { cardSeqOf } from '../../lib/cardCache.ts'
 import { type ClientState, useTalos } from '../../lib/client.ts'
 import { useConnectionMeta } from '../../lib/connectionMeta.ts'
 import { cardUsedMs, isoMs, rowsUsedMs } from '../../lib/lastUsed.ts'
@@ -27,7 +28,7 @@ const QUIET_AFTER_MS = 7 * 86_400_000
 
 type QuietState = Pick<
   ClientState,
-  'threads' | 'messages' | 'unread' | 'statuses' | 'cards' | 'lastUsed' | 'missedBefore'
+  'threads' | 'messages' | 'unread' | 'statuses' | 'cards' | 'lastUsed' | 'missedBefore' | 'threadUse'
 > & {
   /** The main thread's id; undefined until the settings have arrived. */
   mainThread: string | undefined
@@ -39,6 +40,8 @@ type QuietState = Pick<
 type RowFacts = {
   /** The time of the newest row. */
   usedAt: number
+  /** The relay's number of the newest row. */
+  seq: number
   /** One of the owner's messages never reached the agent: it waits for Edit or Delete, whatever was said after it. */
   lost: boolean
 }
@@ -48,7 +51,11 @@ const factsOf = new WeakMap<readonly MessageT[], RowFacts>()
 function rowFacts(rows: readonly MessageT[]): RowFacts {
   let facts = factsOf.get(rows)
   if (!facts) {
-    facts = { usedAt: rowsUsedMs(rows), lost: rows.some((m) => m.receipt === 'not_delivered') }
+    facts = {
+      usedAt: rowsUsedMs(rows),
+      seq: rows.reduce((n, m) => Math.max(n, m.seq ?? 0), 0),
+      lost: rows.some((m) => m.receipt === 'not_delivered'),
+    }
     factsOf.set(rows, facts)
   }
   return facts
@@ -72,13 +79,20 @@ function isQuiet(s: QuietState, t: ThreadT, now: number): boolean {
   if (t.id === s.mainThread || t.kind === 'system') return false
   const rows = ownValue(s.messages, t.id) ?? []
   const noted = ownValue(s.lastUsed ?? {}, t.id) ?? 0
-  if (rows.length === 0 && noted === 0) return false // a device that never loaded this thread cannot know when it was last used
+  const use = s.threadUse
+  // without the relay's word, a device that never loaded this thread cannot know when it was last used
+  if (!use && rows.length === 0 && noted === 0) return false
   const cards = s.cards.filter((c) => c.thread_id === t.id)
   if (isOpen(s, t.id, rows, cards, now)) return false
+  // put to sleep by hand: until something newer is in it
+  const slept = ownValue(use?.asleep ?? {}, t.id)
+  if (slept !== undefined && rowFacts(rows).seq <= slept && cards.every((c) => (cardSeqOf(c) ?? 0) <= slept))
+    return true
   const usedAt = Math.max(
     rowFacts(rows).usedAt,
     noted,
-    s.missedBefore ?? 0, // it may have been used until then, in rows this device never got
+    // the relay knows every use since it began to; without it, it may have been used in rows this device never got
+    use ? isoMs(ownValue(use.used, t.id)) || isoMs(use.since) : (s.missedBefore ?? 0),
     isoMs(t.created_at),
     isoMs(ownValue(s.statuses, t.id)?.since),
     isoMs(s.workers?.threads.find((x) => x.thread_id === t.id)?.last_turn_at),
@@ -96,12 +110,37 @@ export function quietThreadIds(s: QuietState, now: number): string[] {
     .flatMap((all) => all.map((t) => t.id))
 }
 
+function useUnsent(): ReadonlySet<string> {
+  const queued = useConnectionMeta((m) => m.queuedIds)
+  const failed = useConnectionMeta((m) => m.failed)
+  return useMemo(() => new Set([...queued, ...Object.keys(failed)]), [queued, failed])
+}
+
+/** Work goes on in the thread or a side chat of it, or something there waits for the owner. Unread replies alone do not count. */
+export function useBusyThread(id: string): boolean {
+  const now = useRelayNow(30_000)
+  const workers = useWorkersStatus()
+  const unsent = useUnsent()
+  return useTalos((s) => {
+    const q = { ...s, unread: {}, mainThread: undefined, workers, unsent }
+    return s.threads.some(
+      (t) =>
+        (t.id === id || (t.parent_id === id && !t.archived)) &&
+        isOpen(
+          q,
+          t.id,
+          ownValue(s.messages, t.id) ?? [],
+          s.cards.filter((c) => c.thread_id === t.id),
+          now,
+        ),
+    )
+  })
+}
+
 export function useQuietThreadIds(): ReadonlySet<string> {
   const now = useRelayNow(30_000)
   const workers = useWorkersStatus()
-  const queued = useConnectionMeta((m) => m.queuedIds)
-  const failed = useConnectionMeta((m) => m.failed)
-  const unsent = useMemo(() => new Set([...queued, ...Object.keys(failed)]), [queued, failed])
+  const unsent = useUnsent()
   // one string, so a message that changes nothing here re-renders nothing
   const ids = useTalos((s) =>
     quietThreadIds({ ...s, mainThread: s.config?.default_thread, workers, unsent }, now).join('\n'),

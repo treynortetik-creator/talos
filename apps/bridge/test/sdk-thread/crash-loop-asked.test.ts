@@ -27,7 +27,7 @@ function rig() {
   dirs.push(home)
   const clock = fakeClock()
   const sdk = fakeSdkQuery()
-  let env: Record<string, string> | null = { PATH: '/usr/bin', HOME: '/home/alex' }
+  let env: Record<string, string> | null = { PATH: '/usr/bin', HOME: '/nohome/alex' }
   let n = 0
   const w = createSdkRunner({
     home,
@@ -113,19 +113,20 @@ async function looped() {
 }
 
 describe('a start the owner or Main asked for after a crash loop (#2169)', () => {
-  it.each(ACTIONS.flatMap((a) => [[a, 'owner'] as const, [a, 'main'] as const, [a, 'nobody named'] as const]))(
-    '%s (by %s) starts the session at once',
-    async (action, by) => {
-      const x = await looped()
-      const old = x.w.runner.entryOf('trip')?.session_id
-      await x.control(action, by === 'nobody named' ? {} : { by })
-      expect(x.sdk.children.length).toBe(x.before + 1)
-      expect(x.w.runner.stateOf('trip')).toBe('idle')
-      expect(x.saved()).toMatchObject({ restarts: [], error: null })
-      if (action === 'fresh') expect(x.w.runner.entryOf('trip')?.session_id).not.toBe(old)
-      else expect(x.w.runner.entryOf('trip')?.session_id).toBe(old)
-    },
-  )
+  it.each([
+    ...ACTIONS.map((a) => [a, 'owner'] as const),
+    ['restart', 'main'] as const,
+    ['restart', 'nobody named'] as const,
+  ])('%s (by %s) starts the session at once', async (action, by) => {
+    const x = await looped()
+    const old = x.w.runner.entryOf('trip')?.session_id
+    await x.control(action, by === 'nobody named' ? {} : { by })
+    expect(x.sdk.children.length).toBe(x.before + 1)
+    expect(x.w.runner.stateOf('trip')).toBe('idle')
+    expect(x.saved()).toMatchObject({ restarts: [], error: null })
+    if (action === 'fresh') expect(x.w.runner.entryOf('trip')?.session_id).not.toBe(old)
+    else expect(x.w.runner.entryOf('trip')?.session_id).toBe(old)
+  })
 
   it('is stopped again when it goes on crashing: the count starts over, the guard stays', async () => {
     const x = await looped()

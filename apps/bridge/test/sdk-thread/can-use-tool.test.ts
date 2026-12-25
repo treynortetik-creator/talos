@@ -4,7 +4,11 @@ import { describe, expect, it } from 'bun:test'
 import { createToolAsks, type ToolAsk, type ToolAskContext, warningsFor } from '../../src/sdk-thread/can-use-tool.ts'
 import { toSessionPermissionUpdates } from '../../src/sdk-thread/permissions.ts'
 
-const CTX: ToolAskContext = { cwd: () => '/home/alex/proj', userHome: '/home/alex', talosHome: '/home/alex/.talos-app' }
+const CTX: ToolAskContext = {
+  cwd: () => '/Users/alex/proj',
+  userHome: '/Users/alex',
+  talosHome: '/Users/alex/.talos-app',
+}
 const rule = (toolName: string, ruleContent?: string) =>
   ({
     type: 'addRules',
@@ -41,22 +45,22 @@ describe('warningsFor: notes for the card, nothing refused', () => {
     const rl =
       'A rule this adds reaches your keys, settings or Talos data (~/.claude, ~/.ssh, ~/.config, the Talos home).'
     for (const d of [
-      '/home/alex/.ssh',
-      '/home/alex/.claude/x',
+      '/Users/alex/.ssh',
+      '/Users/alex/.claude/x',
       '~/.ssh',
-      '/home/alex',
+      '/Users/alex',
       '/',
       '../.claude',
-      '/home/alex/proj/../.ssh/keys',
+      '/Users/alex/proj/../.ssh/keys',
     ])
       expect(warningsFor([dirs(d)], CTX)).toEqual([dir])
     for (const c of [
-      '//home/alex/.config/**',
-      '//home/alex/.talos-app/**',
-      '//home/alex/.ssh/**',
+      '//Users/alex/.config/**',
+      '//Users/alex/.talos-app/**',
+      '//Users/alex/.ssh/**',
       '~/.claude/**',
       '../.ssh/id_*',
-      '//home/alex/**',
+      '//Users/alex/**',
     ])
       expect(warningsFor([rule('Read', c)], CTX)).toEqual([rl])
   })

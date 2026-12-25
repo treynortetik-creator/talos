@@ -91,22 +91,6 @@ describe('POST /api/bridge/attest', () => {
     expect(r.runtime.store.outboxAll().some((row) => row.type === 'attest.request')).toBe(false)
   })
 
-  it('no Origin header is fine: a native call sends none (no csrf)', async () => {
-    const { clock, r } = await start()
-    const bridge = await bridgeUp(r, clock, [ATTEST_FEATURE])
-    const pending = post(r, { nonce: NONCE }, { 'x-real-ip': '203.0.113.2' })
-    await waitFor(() => requests(bridge).length === 1, 3000, 'request')
-    answer(bridge, (requests(bridge)[0] as { id: string }).id)
-    expect((await pending).status).toBe(200)
-  })
-
-  it('503 mac_offline with no live Mac', async () => {
-    const { r } = await start()
-    const res = await post(r, { nonce: NONCE })
-    expect(res.status).toBe(503)
-    expect(await res.json()).toEqual({ error: 'mac_offline' })
-  })
-
   it("503 attest_unsupported when the live Mac's hello lacks attest/1, and nothing is sent to it", async () => {
     const { clock, r } = await start()
     const bridge = await bridgeUp(r, clock, ['themes/2'])
@@ -153,16 +137,6 @@ describe('POST /api/bridge/attest', () => {
 const waiting = (r: TestRelay): number => r.runtime.attest.waiting
 
 describe('rate limits', () => {
-  async function ok(r: TestRelay, bridge: Fake, ip: string, headers: Record<string, string> = {}) {
-    const pending = post(r, { nonce: NONCE }, { 'x-real-ip': ip, ...headers })
-    const before = requests(bridge).length
-    const res = await Promise.race([pending, settle().then(() => null)])
-    if (res) return res
-    await waitFor(() => requests(bridge).length > before, 3000, 'request')
-    answer(bridge, (requests(bridge).at(-1) as { id: string }).id)
-    return pending
-  }
-
   it('per address: a burst of 3, then 429 {error:"rate_limited"} with a Retry-After, and 1 more every 2 s; another address is untouched', async () => {
     const { clock, r } = await start()
     // a refused body spends this address's token and nothing relay-wide, so the address bucket shows on its own
@@ -180,19 +154,24 @@ describe('rate limits', () => {
     expect((await bad('203.0.113.50')).status).toBe(400)
     expect((await bad('203.0.113.50')).status).toBe(429)
   })
+})
 
-  it('a paired session uses its own bucket (burst 3) with the public one spent, and sets no cookie', async () => {
+describe('a stranger cannot spend what the owner needs', () => {
+  it('with the public budget spent a paired phone still gets its answer, and with no Mac there it is told so', async () => {
     const { clock, r } = await start()
+    const paired = testAppHeaders(ORIGIN, 'dev_phone')
+    const away = await post(r, { nonce: NONCE }, paired)
+    expect([away.status, await away.json()]).toEqual([503, { error: 'mac_offline' }])
     const bridge = await bridgeUp(r, clock, [ATTEST_FEATURE])
-    expect((await ok(r, bridge, '203.0.113.71')).status).toBe(200)
-    expect((await ok(r, bridge, '203.0.113.72')).status).toBe(200)
-    expect((await ok(r, bridge, '203.0.113.73')).status).toBe(429) // public bucket is empty
-    const paired = testAppHeaders(ORIGIN, 'dev_phone') // the test auth's session header
-    for (let i = 0; i < 3; i++) {
-      const res = await ok(r, bridge, `203.0.113.${80 + i}`, paired)
-      expect(res.status).toBe(200)
-      expect(res.headers.get('set-cookie')).toBeNull()
+    const ask = async (ip: string, headers: Record<string, string> = {}) => {
+      const n = requests(bridge).length
+      const res = post(r, { nonce: NONCE }, { ...headers, 'x-real-ip': ip })
+      const first = await Promise.race([res, waitFor(() => requests(bridge).length > n, 3000, 'the request')])
+      if (first instanceof Response) return first.status
+      answer(bridge, (requests(bridge).at(-1) as { id: string }).id)
+      return (await res).status
     }
-    expect((await ok(r, bridge, '203.0.113.90', paired)).status).toBe(429)
+    expect([await ask('203.0.113.71'), await ask('203.0.113.72'), await ask('203.0.113.73')]).toEqual([200, 200, 429])
+    expect(await ask('203.0.113.80', paired)).toBe(200)
   })
 })

@@ -2,7 +2,7 @@
 // turns it on, each check is off until its own setting exists, it only lists and refuses (never stops anything), and a probe,
 // file or setting it can't read never makes it say "not now".
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -67,7 +67,6 @@ function machine() {
     writeFileSync(f, lines)
     utimesSync(f, stamp, stamp)
   }
-  const read = () => readFileSync(join(gdir, 'bookings.tsv'), 'utf8')
   const until = async (f: () => boolean, ms = 20_000) => {
     const end = Date.now() + ms
     while (!f()) {
@@ -75,7 +74,7 @@ function machine() {
       await sleep(50)
     }
   }
-  return { cache, env, gdir, g, first, conf, bookings, read, until }
+  return { cache, env, g, first, conf, bookings, until }
 }
 // healthy probes: lots of memory free, a quiet machine
 const calm = { HEAVY_GUARD_FREE_PCT: '90', HEAVY_GUARD_MEM_GB: '32', HEAVY_GUARD_LOAD1: '1.5', HEAVY_GUARD_CORES: '10' }
@@ -88,25 +87,6 @@ describe('heavy-guard.sh check (the hook): each check, its go and its not-now li
     expect(r.status).toBe(75)
     expect(m.first(r)).toBe('not now: memory is tight (31% free, needs 40%)')
     expect(m.g(['check', 'gate'], { ...calm, HEAVY_GUARD_FREE_PCT: '40' }).status).toBe(0)
-  })
-})
-
-describe('heavy-guard.sh book and unbook', () => {
-  const on = (m: ReturnType<typeof machine>) => m.conf('HEAVY_GUARD_BOOKINGS=1\n')
-  const e = { HEAVY_GUARD_NOW: String(NOW) }
-
-  it('books HH:MM today and the full form, prints it, writes a 0600 file outside the repo', () => {
-    const m = machine()
-    on(m)
-    const r = m.g(['book', 'alpha', '13:00', '14:30', 'a', 'long', 'eval'], e)
-    expect(r.status, r.stderr).toBe(0)
-    expect(r.stdout).toBe('booked for alpha from 13:00 to 14:30 (a long eval)\n')
-    const b = m.g(['book', 'beta', '2026-11-12T15:00', '2026-11-12T16:00'], e)
-    expect(b.stdout).toBe('booked for beta from 15:00 to 16:00\n')
-    expect(m.read()).toBe(
-      `${at('2026-11-12T13:00')}\t${at('2026-11-12T14:30')}\talpha\ta long eval\n${at('2026-11-12T15:00')}\t${at('2026-11-12T16:00')}\tbeta\t\n`,
-    )
-    expect(statSync(join(m.gdir, 'bookings.tsv')).mode & 0o777).toBe(0o600)
   })
 })
 

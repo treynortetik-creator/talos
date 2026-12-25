@@ -106,11 +106,11 @@ public enum AdoptSession {
     switch found {
     case .claude: return nil
     case .notClaude(let program):
-      return "That agent is running \(program), not Claude, so Talos can\u{2019}t take it over. Quit it, then press Start."
+      return "That agent is running \(program), not Claude, so Talos can\u{2019}t take it over. Quit it, then press Start Talos."
     case .unreadable:
       return holder.isLeftoverTelegram
         ? "\(BlockedText.telegramHolderLine(pid: holder.holderPid, command: holder.holderCommand)) There is no Claude to take over: press \u{201C}\(BlockedText.stopItButton)\u{201D} to end it."
-        : "Talos can\u{2019}t read that agent any more (it may have just quit). Press Start."
+        : "Talos can\u{2019}t read that agent any more (it may have just quit). Press Start Talos."
     }
   }
 }

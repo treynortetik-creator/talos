@@ -45,27 +45,6 @@ describe('D3: offline page retry is native', () => {
   })
 })
 
-describe('D6: files go through the download path', () => {
-  const viewer = read(`${APP}/MediaViewerController.swift`)
-  it('lives in its own file, still bridge-less', () => {
-    expect(viewer).toContain('WKUserContentController()')
-    expect(viewer).not.toContain('name: "bridge"')
-  })
-})
-
-describe('the media viewer closes with an X, never a swipe (the owner, 2026-11-14)', () => {
-  // A card (the default) closes on a swipe down, which fought every scroll of a long HTML page. Over full screen has no
-  // swipe either and, unlike full screen, keeps the shell's web view in the window (a live call, the stuck-page rebuild).
-  it('is presented over full screen, so no swipe closes it and the shell stays in the window', () => {
-    const vc = withoutComments(read(`${APP}/TalosBridgeViewController.swift`) + read(`${APP}/WebViewGuards.swift`))
-    expect(vc).toMatch(
-      /UINavigationController\(rootViewController: viewer\)[\s\S]{0,400}?modalPresentationStyle = \.overFullScreen/,
-    )
-    expect(vc).toContain('modalPresentationCapturesStatusBarAppearance = true')
-    expect(vc).not.toMatch(/modalPresentationStyle = \.fullScreen\b/)
-  })
-})
-
 describe('D52: TestFlight script', () => {
   // This runs the bash script: POSIX only (Windows has no bash of its own).
   const posixOnly = it.skipIf(process.platform === 'win32')

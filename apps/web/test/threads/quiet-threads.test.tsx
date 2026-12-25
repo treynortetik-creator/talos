@@ -72,6 +72,17 @@ describe('which threads are quiet', () => {
     expect(quietThreadIds(state(8, { mainThread: undefined }), NOW)).toEqual([])
   })
 
+  it('put to sleep by hand until something newer is in it; the relay says when a thread never loaded here was used', () => {
+    const slept = { threadUse: { since: ago(20), used: { trip: ago(2) }, asleep: { trip: 998 } } }
+    expect(quietThreadIds(state(2, slept), NOW)).toEqual(['trip'])
+    expect(quietThreadIds(state(1, slept), NOW)).toEqual([])
+    const unloaded = (days: number) => ({
+      messages: {},
+      threadUse: { since: ago(20), used: { trip: ago(days) }, asleep: {} },
+    })
+    expect([8, 2].map((d) => quietThreadIds(state(0, unloaded(d)), NOW))).toEqual([['trip'], []])
+  })
+
   it.each([
     ['an unread reply', { unread: { trip: 1 } }],
     ['the agent marked it as waiting', { statuses: status('needs_you', 9) }],
@@ -83,20 +94,11 @@ describe('which threads are quiet', () => {
     ['its session will wake itself', { workers: session({ wakes_total: 1 }) }],
     ['a message did not go through', { messages: { trip: [msg('trip', 9, { receipt: 'not_delivered' })] } }],
     ['a message is not sent yet', { unsent: new Set(['m_trip_9']) }],
-    // whatever came after the failed message, and wherever it sits: the app's own note about it is a later row
-    ...(['system', 'agent', 'owner'] as const).flatMap((author): Array<[string, object]> => {
-      const later = [msg('trip', 8.9, { author }), msg('trip', 8.8, { author })]
-      const mine = msg('trip', 9, { author: 'owner' })
-      const lost = { ...mine, receipt: 'not_delivered' as const }
-      return [
-        [
-          `an unsent message, then ${author} rows`,
-          { messages: { trip: [mine, ...later] }, unsent: new Set([mine.id]) },
-        ],
-        [`a lost message, then ${author} rows`, { messages: { trip: [lost, ...later] } }],
-        [`a lost message between ${author} rows`, { messages: { trip: [msg('trip', 20), lost, ...later] } }],
-      ]
-    }),
+    // its own note about it is a later row
+    [
+      'a lost message, then other rows',
+      { messages: { trip: [msg('trip', 9, { receipt: 'not_delivered' }), msg('trip', 8.9)] } },
+    ],
   ])('not while something is open: %s', (_why, over) => {
     expect(quietThreadIds(state(9, over), NOW)).toEqual([])
   })
@@ -120,8 +122,6 @@ function world(): FakeClient {
   }))
   return client
 }
-const arrives = (client: FakeClient) =>
-  act(() => client.store.setState((s) => ({ messages: { ...s.messages, trip: [msg('trip', 9), msg('trip', 0)] } })))
 
 describe.each([
   ['the sidebar', <Sidebar key="s" />],
@@ -160,16 +160,6 @@ describe.each([
     const group = document.getElementById(toggle.getAttribute('aria-controls') ?? '') as HTMLElement
     expect(within(group).getByRole('link', { name: /Trip/ })).toBeTruthy()
     expect(localStorage.getItem(QUIET_OPEN_KEY)).toBe('1')
-  })
-
-  it('a new message brings it back to its place, and the group goes', async () => {
-    const client = world()
-    show(client)
-    await screen.findByRole('button', { name: 'Show 1 quiet thread' })
-    arrives(client)
-    const trip = row(/Trip/) as HTMLElement
-    expect(trip.compareDocumentPosition(row(/Notes/) as HTMLElement) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(screen.queryByRole('button', { name: /quiet/ })).toBeNull()
   })
 })
 

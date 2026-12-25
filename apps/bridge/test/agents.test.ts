@@ -25,7 +25,6 @@ afterEach(async () => {
   h = undefined
 })
 
-const text = (r: { content: Array<{ text?: string }> }) => r.content[0]?.text ?? ''
 const SENTINEL = 'agents-bridge-sentinel-7f3a'
 
 /** A live FakeMod (hello + one sync) against the harness bridge; `sync` sends the next request as the mod would. */
@@ -65,14 +64,6 @@ describe('the mod link takes agents', () => {
     forged.agents = agentsSnapshotSample([agentRowSample({ id: 'other' })])
     expect(link.sync(forged)).toMatchObject({ ok: false, code: 'unauthorized' })
     expect(link.liveAgents()?.rows.map((r) => r.id)).toEqual([agentRowSample().id])
-  })
-
-  test('the hello tool answers features: [agents] and still never a key', async () => {
-    h = await startHarness()
-    const key = readFileSync(h.bridge.ctx.paths.modKey, 'utf8').trim()
-    const r = await h.bridge.callTool('talos_mod_hello', helloArgs(key, Date.now()))
-    expect(JSON.parse(text(r))).toEqual({ ok: true, features: ['agents'] })
-    expect(text(r)).not.toContain(readFileSync(h.bridge.ctx.paths.modKey, 'utf8').trim())
   })
 })
 

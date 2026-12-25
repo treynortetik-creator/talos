@@ -152,19 +152,6 @@ describe('POST /api/share', () => {
     expect(f.message.attachments[0].sha256).toMatch(/^[0-9a-f]{64}$/)
   })
 
-  it('multipart text fields work, an empty note field is ignored, a lone link in text becomes the url', async () => {
-    const w = await world()
-    const { secret } = await mint(w.relay)
-    const fd = new FormData()
-    fd.append('text', 'https://example.com/a?b=1')
-    fd.append('note', '')
-    const res = await post(w.relay, secret, fd)
-    expect(res.status).toBe(202)
-    const f = await w.bridge.expectFrame('share.item', () => true, { direction: 'in' })
-    expect(f.message.share_content).toEqual({ url: 'https://example.com/a?b=1' })
-    expect(f.message.text ?? '').toBe('')
-  })
-
   it('a file without the files scope is 403; more than 4 files is refused', async () => {
     const w = await world()
     const text = await mint(w.relay)
@@ -177,11 +164,17 @@ describe('POST /api/share', () => {
     expect((await post(w.relay, files.secret, many)).status).toBe(413)
   })
 
-  it('10 per minute per IP is enforced before the token is looked up', async () => {
+  it('multipart text fields work, an empty note field is ignored, a lone link in text becomes the url', async () => {
     const w = await world()
-    for (let i = 0; i < 10; i++) await postJson(w.relay, `talos_share_${'c'.repeat(43)}`, { text: 'x' })
-    const res = await postJson(w.relay, `talos_share_${'c'.repeat(43)}`, { text: 'x' })
-    expect(res.status).toBe(429)
+    const { secret } = await mint(w.relay)
+    const fd = new FormData()
+    fd.append('text', 'https://example.com/a?b=1')
+    fd.append('note', '')
+    const res = await post(w.relay, secret, fd)
+    expect(res.status).toBe(202)
+    const f = await w.bridge.expectFrame('share.item', () => true, { direction: 'in' })
+    expect(f.message.share_content).toEqual({ url: 'https://example.com/a?b=1' })
+    expect(f.message.text ?? '').toBe('')
   })
 
   it('share.item is replayed on every bridge hello until consumed', async () => {
@@ -213,30 +206,6 @@ describe('POST /api/share', () => {
     })
     expect((stored.message as { thread_id: string }).thread_id).toBe('inbox')
     await app.close()
-  })
-})
-
-describe('upload budget', () => {
-  it('shares have their own daily cap', async () => {
-    const w = await world()
-    const { secret } = await mint(w.relay, ['text', 'files'])
-    const db = w.relay.relay.services.db
-    db.prepare('insert into core_share_uploads (media_id, size, created_at) values (?, ?, ?)').run(
-      'md_01JBF3V7Q8K2M4N6P8R0S2T43M',
-      199 * 1024 * 1024,
-      Date.now(),
-    )
-    const fd = new FormData()
-    fd.append('file', new Blob([new Uint8Array(2 * 1024 * 1024) as BlobPart], { type: 'image/png' }), 'x.png')
-    expect(
-      (
-        await fetch(`${w.relay.httpBase}/api/share`, {
-          method: 'POST',
-          body: fd,
-          headers: { authorization: `Bearer ${secret}` },
-        })
-      ).status,
-    ).toBe(429)
   })
 })
 
@@ -326,5 +295,36 @@ describe('bridge share tokens (P1)', () => {
       scopes: ['text'],
     })
     expect(off.status).toBe(404)
+  })
+})
+
+describe('share limits', () => {
+  it('10 per minute per IP is enforced before the token is looked up', async () => {
+    const w = await world()
+    for (let i = 0; i < 10; i++) await postJson(w.relay, `talos_share_${'c'.repeat(43)}`, { text: 'x' })
+    const res = await postJson(w.relay, `talos_share_${'c'.repeat(43)}`, { text: 'x' })
+    expect(res.status).toBe(429)
+  })
+
+  it('shares have their own daily cap', async () => {
+    const w = await world()
+    const { secret } = await mint(w.relay, ['text', 'files'])
+    const db = w.relay.relay.services.db
+    db.prepare('insert into core_share_uploads (media_id, size, created_at) values (?, ?, ?)').run(
+      'md_01JBF3V7Q8K2M4N6P8R0S2T43M',
+      199 * 1024 * 1024,
+      Date.now(),
+    )
+    const fd = new FormData()
+    fd.append('file', new Blob([new Uint8Array(2 * 1024 * 1024) as BlobPart], { type: 'image/png' }), 'x.png')
+    expect(
+      (
+        await fetch(`${w.relay.httpBase}/api/share`, {
+          method: 'POST',
+          body: fd,
+          headers: { authorization: `Bearer ${secret}` },
+        })
+      ).status,
+    ).toBe(429)
   })
 })

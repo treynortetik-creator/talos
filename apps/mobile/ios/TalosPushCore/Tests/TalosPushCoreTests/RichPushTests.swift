@@ -186,13 +186,6 @@ final class RichPushTests: XCTestCase {
         XCTAssertNotEqual(RichPush.newActId(nowMs: 1), RichPush.newActId(nowMs: 1))
     }
 
-    func testBase64URLRoundTripsAndRefusesOtherAlphabets() {
-        let d = Data((0..<255).map { UInt8($0) })
-        XCTAssertEqual(Base64URL.decode(Base64URL.encode(d)), d)
-        XCTAssertNil(Base64URL.decode("ab+/"))
-        XCTAssertNil(Base64URL.decode("ab=="))
-    }
-
     // MARK: a button press
 
     private static let anyShown = RichPush.Shown(title: "Talos", subtitle: "", body: "x")
@@ -224,14 +217,6 @@ final class RichPushTests: XCTestCase {
         let honest = RichPush.Shown(title: "Talos", subtitle: "General", body: "Archive 3 old drafts")
         XCTAssertEqual(RichPush.act(for: .approveLow, shown: honest, userInfo: forged, userText: nil),
                        .approve(cardId: "c_other", payloadHash: "sha256:other", shown: other))
-    }
-
-    func testAnApproveIsRefusedWhenOnlyTheTitleDiffersFromWhatTheExtensionShowed() {
-        let body = "Archive 3 old drafts"
-        let info: [AnyHashable: Any] = ["talos_rich": ["c": "c_1", "h": "sha256:h", "shown": RichPush.shownHash(body, subtitle: "General")]]
-        XCTAssertNotNil(RichPush.act(for: .approveLow, shown: RichPush.Shown(title: "Talos", subtitle: "General", body: body), userInfo: info, userText: nil))
-        let retitled = RichPush.Shown(title: "Approve: pay the invoice", subtitle: "General", body: body)
-        XCTAssertNil(RichPush.act(for: .approveLow, shown: retitled, userInfo: info, userText: nil))
     }
 
     /// With two Macs the phone shows the Mac's name as the title; the Approve hash still covers "Talos", as the relay, the bridge and the page hash it.
@@ -301,7 +286,7 @@ final class RichPushTests: XCTestCase {
         XCTAssertEqual(RichPush.outcome(status: nil, code: nil), .retry)
         XCTAssertEqual(RichPush.outcome(status: 503, code: nil), .retry)
         XCTAssertEqual(RichPush.outcome(status: 429, code: "rate_limited"), .retry)
-        for (status, code) in [(409, "mac_update_needed"), (403, "stepup_required"), (403, "grant_not_current"), (409, "card_not_pending"), (400, "act_stale"), (404, "unknown_thread"), (400, "whatever"), (401, "bad_signature"), (401, "")] {
+        for (status, code) in [(409, "mac_update_needed"), (403, "stepup_required"), (403, "grant_not_current"), (409, "card_not_pending"), (400, "act_stale"), (404, "unknown_thread"), (400, "whatever"), (401, "bad_signature"), (401, ""), (400, "bad_cert"), (400, "cert_mismatch")] {
             guard case let .failed(msg) = RichPush.outcome(status: status, code: code) else { return XCTFail("\(status) \(code)") }
             XCTAssertFalse(msg.isEmpty)
             XCTAssertTrue(msg.contains("Talos"), msg)

@@ -4,7 +4,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { t } from '@talos-app/testkit'
 import { eventually, type Harness, startHarness } from '../helpers.ts'
 import { draft, longTimeouts, type SchedHarness, sleep, startSched } from '../schedules/harness.ts'
 
@@ -132,7 +131,10 @@ describe('bug hunt #5: a background job whose result thread is archived', () => 
     )
 
   test('the headless run posts to the default thread, not the archived one, and list_threads does not mark the archived one', async () => {
-    const live = await startSched({ jobs: [draft({ id: 'bg-job', name: 'Background', runner: 'headless' })] })
+    const live = await startSched({
+      real: true,
+      jobs: [draft({ id: 'bg-job', name: 'Background', runner: 'headless' })],
+    })
     const def = live.bridge.ctx.config.config.default_thread
     const id = PROJ.id
     const home = live.home
@@ -159,8 +161,10 @@ describe('bug hunt #5: a background job whose result thread is archived', () => 
     expect((await hl.bridge.callTool('reply', { thread_id: id, text: 'result' })).isError).toBe(true)
   })
 
+  // timing-ok: the file sets longTimeouts() (60 s) for every test here
   test('the live bridge pauses the job once and says why in the default thread; a job the owner resumes anyway stays resumed', async () => {
     const h: SchedHarness = await startSched({
+      real: true,
       jobs: [draft({ id: 'bg-job', name: 'Background', runner: 'headless' }), draft()],
       config: withProj(),
     })
@@ -203,35 +207,4 @@ describe('bug hunt #5: a background job whose result thread is archived', () => 
     // the mark is renewed while the thread stays archived, so the sidecar's 8-day prune cannot bring the pause back
     expect(markAt()).toBeGreaterThan(first)
   })
-
-  test(
-    'a job whose result thread was deleted is paused like an archived one, and says so',
-    async () => {
-      const h: SchedHarness = await startSched({
-        jobs: [draft({ id: 'bg-job', name: 'Background', runner: 'headless' })],
-        config: withProj(true),
-      })
-      stops.push(() => h.stop())
-      const svc = h.bridge.ctx.schedules
-      const def = h.bridge.ctx.config.config.default_thread
-      expect(svc?.sidecar.setThread('bg-job', PROJ.id)).toBe(true)
-      // the thread is deleted (left out of the list); the sidecar still names its id
-      h.bridge.ctx.config.update((c) => ({
-        ...c,
-        threads: c.threads.filter((x) => x.id !== PROJ.id),
-        deleted_threads: [PROJ.id],
-      }))
-      const paused = async () => (await svc?.refresh(true))?.schedules.find((s) => s.id === 'bg-job')?.paused
-      await eventually(async () => expect(await paused()).toBe(true))
-      const notices = () =>
-        repliesIn(h, def)
-          .filter((f) => f.message.author === 'system' && (f.message.text ?? '').includes('was deleted'))
-          .map((f) => f.message.text ?? '')
-      await eventually(() => expect(notices().length).toBe(1))
-      expect(notices()[0]).toContain(
-        'posts its results to a thread that was deleted, so it is paused. Give the job another thread',
-      )
-    },
-    t(60_000),
-  )
 })

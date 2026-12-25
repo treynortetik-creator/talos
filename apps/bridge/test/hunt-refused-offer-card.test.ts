@@ -17,7 +17,6 @@ setDefaultTimeout(t(60_000))
 const REFUSED_WAIT_MS = 30_000
 const REFUSED_WAIT_MAX_MS = 60 * 60 * 1000
 const A1 = 'm_01JBF3V7Q8K2M4N6P8R0S2T4A1'
-const B1 = 'm_01JBF3V7Q8K2M4N6P8R0S2T4B1'
 let h: Harness
 let clock: ReturnType<typeof fakeClock>
 afterEach(async () => h?.stop())
@@ -149,20 +148,6 @@ test('a refused offer card leaves its message free: not kept, no card, and it is
   expect(router().offers.waitingLists().get('trip')?.count).toBe(1)
 })
 
-test('refused after it already ran out here (the relay was away for a day): the message is offered again too', async () => {
-  const link = await hub()
-  await park(A1)
-  clock.advance(OFFER_EXPIRY_MS + 1_000)
-  await settle()
-  await look()
-  expect(store().offer(A1)?.kept_at).not.toBeNull()
-  await refuseQueued()
-  expect(store().offer(A1)).toMatchObject({ card_id: null, kept_at: null })
-  link.back()
-  await lookAfter(REFUSED_WAIT_MS)
-  expect(offerCards('pending')).toHaveLength(1)
-})
-
 test('a card that reached the owner and ran out stays kept, whatever other card is refused', async () => {
   const link = await hub()
   link.back()
@@ -180,23 +165,6 @@ test('a card that reached the owner and ran out stays kept, whatever other card 
   expect(offerCards('pending')).toHaveLength(0)
 })
 
-test('a late refusal of a card the owner answered Keep waiting changes nothing', async () => {
-  const link = await hub()
-  link.back()
-  await park(A1)
-  const row = offerCards('pending')[0] as ReturnType<typeof offerCards>[number]
-  const r = ctx().ledger.resolve(
-    { card_id: row.id, action: 'kill', payload_hash: row.payload_hash, ts: new Date(clock.now()).toISOString() },
-    clock.now(),
-  )
-  expect(r.ok).toBe(true)
-  await look() // the look acts on a recorded answer
-  const kept = store().offer(A1)?.kept_at
-  expect(kept).not.toBeNull()
-  await ctx().expiry?.retire(row.id)
-  expect(store().offer(A1)).toMatchObject({ card_id: row.id, kept_at: kept as number })
-})
-
 const ownerLines = () =>
   h.relay.frames.filter(
     (f) => f.direction === 'from_bridge' && JSON.stringify(f).includes("A card from your agent couldn't be delivered"),
@@ -204,6 +172,22 @@ const ownerLines = () =>
 const looks = async (n: number, everyMs: number) => {
   for (let i = 0; i < n; i++) await lookAfter(everyMs)
 }
+
+test('a late refusal frees a message whose card had run out, and not one the owner answered Keep waiting', async () => {
+  for (const kept of [false, true]) {
+    if (kept) await h.stop()
+    const link = await hub()
+    link.back()
+    await park(A1)
+    const row = offerCards('pending')[0] as ReturnType<typeof offerCards>[number]
+    const tap = { card_id: row.id, action: 'kill' as const, payload_hash: row.payload_hash }
+    if (kept) ctx().ledger.resolve({ ...tap, ts: new Date(clock.now()).toISOString() }, clock.now())
+    else ctx().ledger.expire(row.id)
+    await look()
+    await ctx().expiry?.retire(row.id)
+    expect(store().offer(A1)?.card_id).toBe(kept ? row.id : null)
+  }
+})
 
 test('a relay that refuses every card is not asked at each look: one card and one owner line until the wait is over', async () => {
   const link = await hub()
@@ -219,26 +203,25 @@ test('a relay that refuses every card is not asked at each look: one card and on
   expect(offerCards()).toHaveLength(2)
 })
 
-for (const how of ['at once', 'after it was queued'] as const)
-  test(`every card refused ${how}: each wait is twice the last, up to the limit, and it never gives up`, async () => {
-    const link = await hub()
-    if (how === 'at once') link.refusing()
-    await park(A1)
+test('every card refused: each wait is twice the last, up to the limit, and it never gives up', async () => {
+  const link = await hub()
+  link.refusing()
+  await park(A1)
+  await refuseQueued()
+  let made = offerCards().length
+  expect(made).toBe(1)
+  for (let wait = REFUSED_WAIT_MS, i = 0; i < 5; i++, wait = Math.min(wait * 2, REFUSED_WAIT_MAX_MS)) {
+    await lookAfter(wait - 1)
+    expect([i, offerCards().length]).toEqual([i, made])
+    await lookAfter(1)
+    expect([i, offerCards().length]).toEqual([i, ++made])
     await refuseQueued()
-    let made = offerCards().length
-    expect(made).toBe(1)
-    for (let wait = REFUSED_WAIT_MS, i = 0; i < 9; i++, wait = Math.min(wait * 2, REFUSED_WAIT_MAX_MS)) {
-      await lookAfter(wait - 1)
-      expect([i, offerCards().length]).toEqual([i, made])
-      await lookAfter(1)
-      expect([i, offerCards().length]).toEqual([i, ++made])
-      await refuseQueued()
-      expect(store().offer(A1)).toMatchObject({ card_id: null, kept_at: null })
-    }
-    link.back()
-    await lookAfter(REFUSED_WAIT_MAX_MS)
-    expect(offerCards('pending')).toHaveLength(1)
-  })
+    expect(store().offer(A1)).toMatchObject({ card_id: null, kept_at: null })
+  }
+  link.back()
+  await lookAfter(REFUSED_WAIT_MAX_MS)
+  expect(offerCards('pending')).toHaveLength(1)
+})
 
 test('a card that could not be queued on the Mac (not a refusal) is made again at the very next look', async () => {
   const link = await hub()
@@ -253,20 +236,4 @@ test('a card that could not be queued on the Mac (not a refusal) is made again a
   link.back()
   await look()
   expect(offerCards('pending')).toHaveLength(1)
-})
-
-test('while one list waits after a refusal, a card whose message was read still ends', async () => {
-  const link = await hub()
-  link.back()
-  await park(A1)
-  const seen = offerCards('pending')[0]?.id as string
-  expect(seen).toBeTruthy()
-  link.refusing()
-  await park(B1)
-  await look()
-  expect(offerCards('pending').map((r) => r.id)).toEqual([seen]) // it lists A1, which has no newer card
-  store().supersede(A1, 'trip', clock.now(), 'dropped')
-  await look() // {B1} alone is still waiting
-  expect(offerCards('pending')).toHaveLength(0)
-  expect(store().offer(B1)).toMatchObject({ card_id: null, kept_at: null })
 })

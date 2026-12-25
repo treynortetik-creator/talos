@@ -2,7 +2,7 @@
 // the gate's suites, the Swift suites, stress loops and evals all queue on it: first come, first served, a holder that dies frees
 // it, a nested call from inside a holder passes straight through, and a guard can hold a job back before it starts.
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -59,7 +59,6 @@ function machine(slots = '1') {
     TALOS_HEAVY_GUARD: join(cache, 'no-guard'),
   }
   const lock = join(cache, 'locks', 'mutex-suites')
-  const lock2 = join(cache, 'locks', 'mutex-suites-2')
   const queue = join(cache, 'locks.queue', 'suites')
   const run = (args: string[], extra: Record<string, string> = {}) =>
     spawnSync('bash', [HL, ...args], { env: { ...env, ...extra }, encoding: 'utf8', timeout: 30_000 * F })
@@ -84,27 +83,8 @@ function machine(slots = '1') {
       await sleep(50)
     }
   }
-  // the pid a command wrote to <tag>.ran. The file is there (ran) a moment before its text: the shell makes it, then writes. A read
-  // in between gives '' = 0, which `kill -0 0` calls alive (our own group) and no run record ever names: a 20 s wait for nothing
-  const ranPid = async (tag: string) => {
-    const read = () => {
-      const t = readFileSync(join(cache, `${tag}.ran`), 'utf8')
-      return /^\d+\n$/.test(t) ? Number(t) : 0
-    }
-    await until(() => existsSync(join(cache, `${tag}.ran`)) && read() > 0)
-    return read()
-  }
   const tickets = () => (existsSync(queue) ? readdirSync(queue) : [])
-  // a holder's run record names its command's process group: what a waiter that takes over from a dead holder stops. The holder
-  // writes it just after starting the command, so the command (and its <tag>.ran) can be there first.
-  const runs = join(cache, 'runs')
-  const recorded = (pid: number) =>
-    existsSync(runs) &&
-    readdirSync(runs).some((n) => {
-      const f = join(runs, n, 'groups')
-      return existsSync(f) && readFileSync(f, 'utf8').startsWith(`${pid} `)
-    })
-  return { cache, env, lock, lock2, queue, run, hold, ran, ranPid, until, tickets, recorded }
+  return { env, lock, run, hold, ran, until, tickets }
 }
 
 describe('heavy-lock.sh run: one holder at a time, first come first served', () => {
@@ -138,5 +118,16 @@ describe('heavy-lock.sh run: one holder at a time, first come first served', () 
     await m.until(() => m.ran('c'))
     c.go()
     expect([await a.done, await b.done, await c.done]).toEqual([0, 0, 0])
+  })
+
+  it('a holder that was killed outright frees the lock', async () => {
+    const m = machine()
+    const a = m.hold('a')
+    await m.until(() => m.ran('a'))
+    a.c.kill('SIGKILL')
+    await a.done
+    a.go()
+    const r = m.run(['run', 'b', '--', 'echo', 'ran'], { HEAVY_LOCK_TIMEOUT: '20' })
+    expect(r.stdout, r.stderr).toBe('ran\n')
   })
 })

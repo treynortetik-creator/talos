@@ -10,9 +10,6 @@ import { ThreadRouter } from '../src/router/router.ts'
 import { BridgeStopping } from '../src/stopping.ts'
 import { readInbound, workerStoreOf } from '../src/tools/read-inbound.ts'
 import { type Harness, sleep, startHarness, waitFor } from './helpers.ts'
-import { undoOn } from './undo-on.ts'
-
-undoOn()
 
 // the waits of one test (the harness, a restart's hand-over) add up past bun's 5 s default
 setDefaultTimeout(t(30_000))
@@ -192,19 +189,6 @@ describe('BSUP-4: a fallback to main that a restart cut short', () => {
     expect(ended).toEqual(['card-d'])
     expect(told).toEqual(['unknown'])
     expect(store.pendingMainHandovers()).toHaveLength(0)
-    b.close()
-  })
-
-  test('(f) an old database: main claims with no intent row are never redelivered by a start', async () => {
-    const hh = await hub()
-    const store = seed(hh, note('m-f'))
-    expect(store.claim('m-f', 'main', Date.now())).toBe(true) // claimed for main long ago, before intent rows existed
-    const after = recorder()
-    const b = new ThreadRouter(hh.bridge.ctx, after.emit, { store })
-    b.resume()
-    // timing-ok: negative window: nothing is handed over
-    await sleep(150)
-    expect(after.got).toHaveLength(0)
     b.close()
   })
 
@@ -608,17 +592,6 @@ describe('dedicated sessions turned off while a routed message is replayed', () 
       await router.offers.take([id]) // Have Main take it: once, however often it is replayed
       expect(main.got.map((m) => m.meta.message_id)).toEqual([id])
       await router.route(n)
-      expect(main.got.map((m) => m.meta.message_id)).toEqual([id])
-    } finally {
-      router.close()
-    }
-  })
-
-  test('a new message with no route row goes straight to main after disabling', async () => {
-    const { main, router, disable, id } = await setup1061()
-    try {
-      disable()
-      await router.route(ownerNote(id))
       expect(main.got.map((m) => m.meta.message_id)).toEqual([id])
     } finally {
       router.close()

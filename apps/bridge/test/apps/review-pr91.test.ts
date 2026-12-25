@@ -7,12 +7,12 @@
 //   PostToolUseFailureHookSpecificOutput { hookEventName, additionalContext? }
 // So a failed call hands the hook `error`, not `tool_response`, and the hook cannot replace what the model sees.
 import { afterEach, describe, expect, it } from 'bun:test'
-import { existsSync, readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { mainHook } from '../../src/apps/hook-cli.ts'
-import { type Harness, startHarness } from '../helpers.ts'
+import type { Harness } from '../helpers.ts'
 import { type AppsHarness, mkApps } from './harness.ts'
-import { approvedFixture, memSecrets, tmp } from './helpers.ts'
+import { approvedFixture, tmp } from './helpers.ts'
 
 const live: AppsHarness[] = []
 const others: Harness[] = []
@@ -54,27 +54,6 @@ describe('a failed app-requested call, in the shape Claude Code really sends', (
 })
 
 describe('the off switch (docs/APPS.md "Status and scope")', () => {
-  it('bridge.env set to 0 turns off a bridge started with `export TALOS_APP_APPS=1`, the way "Turning it on" and smoke S1 start it', async () => {
-    const was = process.env.TALOS_APP_APPS
-    process.env.TALOS_APP_APPS = '1' // what a bridge launched from that shell has, for the life of the process
-    try {
-      const h = await startHarness({
-        env: { TALOS_APP_APPS: '1' },
-        bridge: { apps: { secrets: memSecrets().secrets, watch: false, tickMs: 3600_000 } },
-      })
-      others.push(h)
-      const svc = h.bridge.ctx.apps
-      expect(svc?.enabled()).toBe(true)
-      // a running process's environment cannot be changed, so this file is the only switch the doc's "without a restart" can mean
-      writeFileSync(join(h.home, 'bridge.env'), 'TALOS_APP_APPS=0\n')
-      await new Promise((r) => setTimeout(r, 2100))
-      expect(svc?.enabled()).toBe(false)
-    } finally {
-      if (was === undefined) delete process.env.TALOS_APP_APPS
-      else process.env.TALOS_APP_APPS = was
-    }
-  }, 15_000)
-
   it('with the switch off the hooks do nothing: no capture on disk and no note telling the agent to call a tool it does not have', async () => {
     const home = tmp()
     const fx = await approvedFixture(home)

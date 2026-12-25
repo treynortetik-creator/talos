@@ -1,86 +1,86 @@
-// Shared by ci-local-jobs.parts.test.ts, ci-local-jobs.run.test.ts, ci-local-jobs.rest.test.ts: the helpers and fixtures of what was ci-local-jobs.test.ts, split by describe block so the parts run side by side.
-import { type ChildProcess, execFileSync, spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { afterAll, afterEach, vi } from 'vitest'
+// A sandboxed run of the real scripts/ci-local.sh, shared by the ci-local-*.test.ts files: a clone of a small repo with a local "origin", a
+// fake `gh` that writes down the statuses it is asked to post, fake `pnpm` and `bun`, and a PATH that is the test's own folder alone.
+import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterAll, vi } from 'vitest'
 import { t as scaled } from '../packages/testkit/src/time-factor.ts'
 import { cleanEnv, copyCiLocalParts } from './ci-test-env'
 import { fakeTool } from './fake-tool'
 import { fixtureGitEnv, harnessBin, harnessEnv, withoutInherited } from './harness-path'
-import { waitForFile } from './wait-loop.ts'
+import { spaceFreeTmp } from './space-free-tmp.ts'
 
-export const here = dirname(fileURLToPath(import.meta.url))
+export const here = import.meta.dirname
 export const script = join(here, 'ci-local.sh')
-vi.setConfig({ testTimeout: scaled(60_000), hookTimeout: scaled(60_000) })
+vi.setConfig({ testTimeout: scaled(120_000), hookTimeout: scaled(60_000) })
 
 export const dirs: string[] = []
-export const live: ChildProcess[] = []
-export const sandboxes: { T: string; allowed: boolean }[] = []
-/** Stop the runs a test left going: TERM first (ci-local.sh then stops its job groups and lets go of its locks), KILL after 15 s. */
-export async function stopRuns(runs: ChildProcess[]) {
-  // A run still going at the end of a test (an assertion failed, a timeout) is asked to stop with TERM first: ci-local.sh then stops its job
-  // groups and lets go of its locks. A KILL alone left the script's own forked copies, polling for good, with their parent gone.
-  for (const c of runs) c.kill('SIGTERM')
-  await Promise.all(
-    runs.map(
-      (c) =>
-        new Promise<void>((done) => {
-          if (c.exitCode !== null || c.signalCode !== null) return done()
-          const t = setTimeout(() => {
-            c.kill('SIGKILL')
-            done()
-          }, 15_000)
-          c.once('exit', () => {
-            clearTimeout(t)
-            done()
-          })
-        }),
-    ),
-  )
-}
-afterEach(async () => {
-  await stopRuns(live.splice(0))
-  // a refusing stub was called (scripts/harness-path.ts): a real tool no test stubbed. The test fails, unless it said it expects that.
-  const marked = sandboxes.splice(0).filter((b) => !b.allowed && existsSync(join(b.T, 'refused')))
-  const hits = marked.map((b) => readFileSync(join(b.T, 'refused'), 'utf8').trim()).filter(Boolean)
-  if (hits.length > 0) throw new Error(`a refusing stub was called: ${hits.join(' | ')}`)
-})
-afterAll(() => {
+const live: ChildProcess[] = []
+afterAll(async () => {
+  // A run a failed test left going is asked to stop with TERM: ci-local.sh then stops its job groups. A KILL alone would leave its forks.
+  const left = live.splice(0).filter((c) => c.exitCode === null && c.signalCode === null)
+  const gone = left.map((c) => new Promise((r) => c.once('exit', r)))
+  for (const c of left) c.kill('SIGTERM')
+  await Promise.race([Promise.all(gone), new Promise((r) => setTimeout(r, 15_000))])
+  for (const c of left) c.kill('SIGKILL')
+  // a refusing stub was called (scripts/harness-path.ts): a test reached for a real tool that nothing had replaced
+  const hits = dirs.map((T) => join(T, 'refused')).filter((f) => existsSync(f))
+  const said = hits.map((f) => readFileSync(f, 'utf8').trim())
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
+  if (said.length > 0) throw new Error(`a refusing stub was called: ${said.join(' | ')}`)
 })
 
-/** The real script with these job functions added, in a clone of a one-commit repo with fake tools on the PATH. */
-export function repo(jobs = '', tools: Record<string, string> = {}) {
-  const T = mkdtempSync(join(tmpdir(), 'cij-'))
-  dirs.push(T)
-  const sandbox = { T, allowed: false }
-  sandboxes.push(sandbox)
+const gitIn = (T: string) => {
   // a fake home, no configuration and no GIT_* of a running gate: an inherited GIT_DIR would aim a commit at the real repository
-  const git = (cwd: string, ...a: string[]) =>
+  const env = fixtureGitEnv(T)
+  return (cwd: string, ...a: string[]) =>
     execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], {
       cwd,
       encoding: 'utf8',
-      env: fixtureGitEnv(T),
+      env,
     }).trim()
-  const src = join(T, 'src')
-  mkdirSync(join(src, 'apps/bridge/scripts'), { recursive: true })
-  git(src, 'init', '-q', '-b', 'main')
-  writeFileSync(join(src, 'a.txt'), 'a\n')
-  writeFileSync(join(src, 'apps/bridge/scripts/test-parallel.ts'), '// stand-in\n')
-  git(src, 'add', '-A')
-  git(src, 'commit', '-qm', 'a')
-  const origin = join(T, 'origin.git')
-  git(T, 'clone', '-q', '--bare', src, origin)
+}
+// the one-commit origin every run starts from, made once and copied
+let first: string | undefined
+function origin(): string {
+  if (first) return first
+  const T = mkdtempSync(join(spaceFreeTmp(), 'cij-origin-'))
+  dirs.push(T)
+  const git = gitIn(T)
+  mkdirSync(join(T, 'src/apps/bridge/scripts'), { recursive: true })
+  git(join(T, 'src'), 'init', '-q', '-b', 'main')
+  writeFileSync(join(T, 'src/a.txt'), 'a\n')
+  writeFileSync(join(T, 'src/apps/bridge/scripts/test-parallel.ts'), '// stand-in\n')
+  git(join(T, 'src'), 'add', '-A')
+  git(join(T, 'src'), 'commit', '-qm', 'a')
+  git(T, 'clone', '-q', '--bare', 'src', 'origin.git')
+  first = join(T, 'origin.git')
+  return first
+}
+
+/**
+ * The real script with these job functions added (`jobs`), and more code before the run asks for its slot (`pre`). `gh repo view` answers
+ * owner/repo; a runner run gives the repository in CI_REPO instead.
+ */
+export function repo(jobs = '', tools: Record<string, string> = {}, pre = '') {
+  const T = mkdtempSync(join(spaceFreeTmp(), 'cij-')) // hostile.sh leaves its clock shift out when the path has a space
+  dirs.push(T)
+  const git = gitIn(T)
+  cpSync(origin(), join(T, 'origin.git'), { recursive: true })
   const clone = join(T, 'clone')
-  git(T, 'clone', '-q', origin, clone)
+  git(T, 'clone', '-q', join(T, 'origin.git'), clone)
   mkdirSync(join(clone, 'scripts'), { recursive: true })
   const copy = join(clone, 'scripts', 'ci-local.sh')
-  writeFileSync(copy, readFileSync(script, 'utf8').replace('\ncd "$WT"\n', `\n${jobs}\ncd "$WT"\n`))
-  copyCiLocalParts(join(clone, 'scripts')) // the parts ci-local.sh sources in place
+  writeFileSync(
+    copy,
+    readFileSync(script, 'utf8')
+      .replace('\ncd "$WT"\n', () => `\n${jobs}\ncd "$WT"\n`)
+      .replace('\nT_ASKED=$(date +%s)\n', () => `\n${pre}\nT_ASKED=$(date +%s)\n`),
+  )
+  copyCiLocalParts(join(clone, 'scripts')) // the parts ci-local.sh sources in place, and the helpers it runs from its own folder
+  for (const f of ['talos-machine.sh', 'ci-swift-retry.sh', 'ci-flake-vitest.ts'])
+    cpSync(join(here, f), join(clone, 'scripts', f))
   const bin = join(T, 'bin')
-  mkdirSync(bin)
   harnessBin(bin) // the PATH is this folder alone: real tools by name, refusing stubs for the rest (scripts/harness-path.ts)
   const home = join(T, 'home')
   mkdirSync(home)
@@ -89,15 +89,16 @@ export function repo(jobs = '', tools: Record<string, string> = {}) {
   tool('gh', 'case "$1" in repo) echo owner/repo ;; api) echo "$*" >> "$GH_LOG" ;; esac')
   // Exit 1 when the line it just wrote contains $FAIL_ON.
   const fake = (n: string) =>
-    `echo "${n} $* SKIP_BUILD=\${SKIP_BUILD:-} E2E_SKIP_BUILD=\${E2E_SKIP_BUILD:-}" >> "$CALLS"
+    `echo "${n} $* TALOS_VITEST_SKIP=\${TALOS_VITEST_SKIP:-}" >> "$CALLS"
      [ -n "\${FAIL_ON:-}" ] && [[ "$* " == *"$FAIL_ON"* ]] && exit 1
      exit 0`
   tool('pnpm', fake('pnpm'))
   tool('bun', `[ "$1" = --version ] && { echo 1.4.4; exit 0; }\n${fake('bun')}`) // a version question is not a call
   for (const [n, b] of Object.entries(tools)) tool(n, b)
-  const env = {
+  const env: Record<string, string> = {
     ...withoutInherited(cleanEnv()),
     CI_MAX_LOAD: '0',
+    GATE_LOAD: '0', // an idle machine: the real load never decides a test (scripts/talos-machine.sh)
     CI_POLL: '0.05',
     CI_LOCK_TIMEOUT: '30',
     TALOS_CI_NESTED: '0',
@@ -111,67 +112,54 @@ export function repo(jobs = '', tools: Record<string, string> = {}) {
     const child = spawn('bash', [copy, ...args], { cwd: clone, env: { ...env, ...extra } })
     live.push(child)
     let out = ''
-    child.stdout?.on('data', (d) => {
-      out += d
-    })
-    child.stderr?.on('data', (d) => {
-      out += d
-    })
+    for (const s of [child.stdout, child.stderr])
+      s?.on('data', (d) => {
+        out += d
+      })
     const done = new Promise<number>((r) => child.on('exit', (c, s) => r(c ?? (s ? 128 : -1))))
+    said.push(
+      () =>
+        `${args.join(' ')}: exit ${child.exitCode ?? child.signalCode ?? 'none'}\n${tree(child.pid)}\n${out.slice(-2000)}`,
+    )
     return { child, done, out: () => out }
   }
-  const log = (job: string, dir = '') => {
-    const sha = git(clone, 'rev-parse', '--short=7', 'HEAD')
-    return readFileSync(join(home, '.cache/talos-ci/logs', dir, `${sha}-${job}.log`), 'utf8')
-  }
-  /** more shell code in the copy, beside the job functions (an override of a lock, say) */
-  const inject = (code: string) =>
-    writeFileSync(copy, readFileSync(copy, 'utf8').replace('\ncd "$WT"\n', `\n${code}\ncd "$WT"\n`))
+  const cache = join(home, '.cache/talos-ci')
+  const read = (f: string) => (existsSync(f) ? readFileSync(f, 'utf8') : '')
+  const posted = () => read(env.GH_LOG as string)
   return {
     T,
     home,
     clone,
+    cache,
     git,
     start,
-    log,
     env,
-    inject,
-    calledLines: () => readFileSync(calls, 'utf8').trim().split('\n'),
-    allowRefused: () => {
-      sandbox.allowed = true // this test expects a refusing stub to be called
-    },
+    tool,
+    posted,
+    /** the lines that posted a final status (not pending) under `context` */
+    finals: (context: string) =>
+      posted()
+        .split('\n')
+        .filter((l) => l.includes('-X POST') && l.includes(`context=${context} `) && !l.includes('state=pending')),
+    at: (f: string) => join(home, f),
+    touch: (f: string) => writeFileSync(join(home, f), ''),
+    log: (job: string) => read(join(cache, 'logs', `${git(clone, 'rev-parse', '--short=7', 'HEAD')}-${job}.log`)),
+    calledLines: () => read(calls).trim().split('\n'),
+    locks: () => (existsSync(join(cache, 'locks')) ? readdirSync(join(cache, 'locks')) : []),
   }
 }
 export const noStatus = ['--ref', 'HEAD', '--no-status']
-
-// Titan's runner hung 4 h 23 m in `git fetch -q origin`: no credential, so git waited on a prompt for ever. A fake git that, for
-// a fetch, asks the way git does (a terminal prompt, or a helper reading stdin) or never answers; everything else is real git.
-export const realGit = spawnSync('bash', ['-c', 'unset -f git; command -v git'], { encoding: 'utf8' }).stdout.trim()
-export const askingGit = `real=${realGit}
-sub="" i=1
-while [ $i -le $# ]; do a="\${!i}"; case "$a" in -C | -c) i=$((i + 2)) ;; -*) i=$((i + 1)) ;; *) sub="$a"; break ;; esac; done
-case "$sub:\${GIT_FAKE_NET:-}" in
-  fetch:prompt | ls-remote:prompt)
-    [ "\${GIT_TERMINAL_PROMPT:-}" != 0 ] || { echo "fatal: could not read Username for 'https://github.com': terminal prompts disabled" >&2; exit 128; }
-    read -r _ ; exit 128 ;;
-  fetch:stdin | ls-remote:stdin) read -r _ ; exit 128 ;;
-  fetch:hang | ls-remote:hang) exec sleep 300 ;;
-  # stops on TERM only after a while (slow cleanup), or never; has a child; leaves a lock file of the call behind
-  fetch:slow-term | ls-remote:slow-term | fetch:no-term | ls-remote:no-term)
-    : > "$GIT_FAKE_LOCK"
-    # the trap first: the child then ignores TERM too, so only a KILL of the whole group stops it
-    if [ "\${GIT_FAKE_NET}" = slow-term ]; then trap 'echo term > "$GIT_FAKE_PIDS.term"; sleep 2; exit 143' TERM; else trap '' TERM; fi
-    sleep 300 &
-    echo "$$ $!" > "$GIT_FAKE_PIDS"
-    ${waitForFile('$GIT_FAKE_LOCK.never', { step: 1 })} ;;
-esac
-exec "$real" "$@"`
-
-// a job's log before the job has written it reads as empty
-export const tryLog = (read: () => string) => {
-  try {
-    return read()
-  } catch {
-    return ''
-  }
+/** What each run of this file has said, how it ended and what it is waiting for: a wait that times out shows it. */
+const said: (() => string)[] = []
+const tree = (pid?: number) => {
+  const rows = execFileSync('/bin/ps', ['-Ao', 'ppid=,pid=,etime=,stat=,command='], { encoding: 'utf8' }).split('\n')
+  const under = (p: string): string[] =>
+    rows
+      .filter((l) => l.trim().split(/\s+/)[0] === p)
+      .flatMap((l) => [l.slice(0, 200), ...under(l.trim().split(/\s+/)[1] as string)])
+  return under(String(pid)).join('\n')
 }
+export const until = (cond: () => boolean) =>
+  vi.waitUntil(cond, { timeout: scaled(60_000), interval: 25 }).catch((e: Error) => {
+    throw new Error(`${e.message}\n${said.map((f) => f()).join('\n---\n')}`)
+  })

@@ -279,7 +279,7 @@ extension SupervisorController {
     SuperviseAgentHost.shared.askToStopSdkMain(config: cfg, home: Self.talosHome(cfg: cfg, env: launchEnv))
   }
 
-  /// #1655: at launch, starts SDK Main again when the marker holding it off says the app's own "Quit and stop" wrote it and "Start my agent
+  /// #1655: at launch, starts SDK Main again when the marker holding it off says the app's own "Quit and stop" wrote it and "Start Talos
   /// when Talos opens" is on; any other Stop stands. It runs after the helper's install ask (a reload would drop the request), and counts as
   /// done only when the marker is gone: a start the helper did not take is sent again (3 tries). The marker is the whole memory.
   func startSdkMainAfterQuitStop(relaunch: Bool, tries: Int = 3, poll: Double = 0.5, wait: Double = 12) async {

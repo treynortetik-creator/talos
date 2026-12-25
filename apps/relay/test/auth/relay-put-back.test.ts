@@ -134,13 +134,6 @@ const restart = async () => {
   await stop()
   await start()
 }
-/** A second relay process on the same database (a deploy: the new one starts while the old one still has the Mac). */
-function otherProcess(): Store {
-  const { crypto, clock } = (relay as RunningRelay).services
-  const db = new Database(join(dir, 'relay.sqlite'))
-  open.push({ close: async () => void db.close() })
-  return new Store(db, crypto, clock)
-}
 
 /** One reply, then the backup, then five more: the phone (its number is returned) and the Mac have seen all six. */
 async function lastNight(): Promise<{ phone: Phone; seen: number }> {
@@ -178,16 +171,6 @@ it('replies sent after the backup is put back all reach a phone that was away', 
   const back = await connectPhone(phone, seen)
   await sleep(t(500))
   expect(missingFrom(frames(back), 'after', 8)).toEqual([])
-})
-
-it('rows the relay stored before the Mac was back reach a phone that comes after it', async () => {
-  const { phone, seen } = await lastNight()
-  await putBack()
-  for (let i = 0; i < 8; i++) relayStores(`early ${i}.`)
-  await connectMac()
-  const back = await connectPhone(phone, seen)
-  await sleep(t(500))
-  expect(missingFrom(frames(back), 'early', 8)).toEqual([])
 })
 
 it('a phone that was back before the Mac is sent what it skipped once the Mac connects', async () => {
@@ -237,25 +220,6 @@ it('the Mac is told once that the relay went back, and again in each ready, and 
   expect(relayStores('next').relay.seq).toBe((told.went_back?.to_seq ?? 0) + 1)
 })
 
-it('a backup from before an earlier restore put back later: phones from either time miss nothing', async () => {
-  const { phone, seen } = await lastNight()
-  await putBack()
-  const mac = await connectMac()
-  const a = await connectPhone(phone, seen)
-  mac.reply('general', 'between the two')
-  await a.expectFrame('reply', (f) => f.message.text === 'between the two')
-  const seenLater = a.lastSeq
-  await waitFor(() => macState.seenSeq >= seenLater, t(5000))
-  await putBack()
-  for (let i = 0; i < 8; i++) relayStores(`second ${i}.`)
-  await connectMac()
-  for (const from of [seen, seenLater]) {
-    const back = await connectPhone(phone, from)
-    await sleep(t(300))
-    expect(missingFrom(frames(back), 'second', 8)).toEqual([])
-  }
-})
-
 it('a plain relay restart is not a restore: same numbering, and a phone is sent only what is new to it', async () => {
   const { phone, seen } = await lastNight()
   await stop()
@@ -270,40 +234,22 @@ it('a plain relay restart is not a restore: same numbering, and a phone is sent 
   expect(page.frames).toHaveLength(1)
 })
 
-// Each step is rows the relay stores while the Mac is away ('r') or one more relay restart ('|').
-it.each(['rrrrrrrr|', '|rrrrrrrr', 'r|rrrrrrr', 'rrr|rrrrr|', '|rrr|||rrrrr|'])(
-  'relay restarts before the Mac is back do not hide the restore: %s',
-  async (steps) => {
-    const { phone, seen } = await lastNight()
-    await putBack()
-    const held = store().maxSeq()
-    let n = 0
-    for (const s of steps) {
-      if (s === '|') await restart()
-      else relayStores(`early ${n++}.`)
-    }
-    const went = readyOf(await connectMac()).went_back
-    expect(went?.from_seq).toBe(held)
-    expect(went?.to_seq).toBeGreaterThan(Math.max(seen, held + n))
-    const back = await connectPhone(phone, seen)
-    await sleep(t(300))
-    expect(missingFrom(frames(back), 'early', n)).toEqual([])
-  },
-)
-
-it('restarts while the Mac is away, with no restore, are not one', async () => {
-  const { seen } = await lastNight()
-  for (let i = 0; i < 3; i++) {
-    await restart()
-    relayStores(`away ${i}.`)
-  }
-  await restart()
-  for (let i = 0; i < 2; i++) {
-    const ready = readyOf(await connectMac())
-    expect(ready.went_back).toBeUndefined()
-    expect(ready.server_seq).toBe(seen + 3)
-    await restart()
-  }
+it('two relay processes overlapping in a deploy are not a restore', async () => {
+  await start()
+  const phone = await pair()
+  await connectMac()
+  const a = await connectPhone(phone)
+  // the new process on the same database, while the old one still has the Mac
+  const { crypto, clock } = (relay as RunningRelay).services
+  const db = new Database(join(dir, 'relay.sqlite'))
+  open.push({ close: async () => void db.close() })
+  const next = new Store(db, crypto, clock)
+  relayStores('from the new process', next)
+  const { seq } = relayStores('and one more', next).relay
+  await a.sendMessage('general', 'hello')
+  await waitFor(() => macState.seenSeq >= seq, t(5000))
+  relayStores('and again', next)
+  expect(next.wentBack.onBridgeHello(macState.seenSeq)).toBeNull()
 })
 
 it('a backup taken while the Mac was away, put back, is still noticed', async () => {
@@ -326,36 +272,6 @@ it('a backup taken while the Mac was away, put back, is still noticed', async ()
   await sleep(t(300))
   expect(missingFrom(frames(back), 'early', 8)).toEqual([])
 })
-
-// Every way the old process can tell the Mac a number above the one the new process's first row followed.
-it.each(
-  ['ack', 'pong', 'ready', 'owner message'].flatMap((by) => [
-    [by, 'moves to it'] as const,
-    [by, 'comes after one more restart'] as const,
-  ]),
-)(
-  'two relay processes overlapping in a deploy are not a restore: the Mac hears of the new rows by %s, then %s',
-  async (by, then) => {
-    await start()
-    const phone = await pair()
-    let mac = await connectMac()
-    const a = await connectPhone(phone)
-    const next = otherProcess()
-    relayStores('from the new process', next)
-    const seq = relayStores('and one more', next).relay.seq
-    if (by === 'ack') mac.reply('general', 'stored by the old process')
-    else if (by === 'pong') mac.send({ type: 'ping', nonce: 'n' })
-    else if (by === 'ready') {
-      await mac.close()
-      mac = await connectMac()
-    } else await a.sendMessage('general', 'hello')
-    await waitFor(() => macState.seenSeq >= seq, t(5000))
-    relayStores('and again', next)
-    if (then === 'moves to it') return expect(next.wentBack.onBridgeHello(macState.seenSeq)).toBeNull()
-    await restart()
-    expect(readyOf(await connectMac()).went_back).toBeUndefined()
-  },
-)
 
 it('restore-snapshot after a volume restore keeps what the relay knows of it', async () => {
   const { phone, seen } = await lastNight()

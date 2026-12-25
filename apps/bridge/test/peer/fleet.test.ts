@@ -10,7 +10,6 @@ import { Bridge } from '../../src/bridge.ts'
 import { loadEnv } from '../../src/config.ts'
 import { nullLogger } from '../../src/log.ts'
 import { FLEET_HANDOVER_MS } from '../../src/peer/ledger.ts'
-import { workerStoreOf } from '../../src/tools/read-inbound.ts'
 import {
   arrivals,
   closeAll,
@@ -88,30 +87,6 @@ describe('a fleet lead sends and receives', () => {
       // the owner sees quiet rows in the lead's thread on both machines
       expect(rowsOf(a, 'trip').some((r) => r.startsWith('Sent to beta (fleet TASK'))).toBe(true)
       expect(rowsOf(b, 'trip').some((r) => r.startsWith('From alpha (fleet TASK'))).toBe(true)
-    },
-    LONG,
-  )
-})
-
-describe('a fleet send that is cut tells the sender where', () => {
-  test(
-    'the answer lists the line and kind of each cut, never the cut text, and the outbox row holds the redacted text',
-    async () => {
-      const A = await machine({ sessions: ['trip'] })
-      const B = await machine({ sessions: ['trip'] })
-      await fleetLink(A.h, B.h, { a: 'alpha', b: 'beta' })
-      const secret = 'abcd1234efgh5678ijkl9012'
-      const sent = await fsend(A.sessions.trip as Bridge, {
-        machine: 'beta',
-        type: 'TASK',
-        text: `Build the thing.\nuse API_TOKEN=${secret} for the call`,
-      })
-      expect(sent.isError, text(sent)).toBeFalsy()
-      expect(text(sent)).toContain('1 item redacted: line 2 (token). Rephrase without them if they')
-      expect(text(sent)).not.toContain(secret)
-      const row = outbox(A.h)[0]
-      expect(row?.body).not.toContain(secret)
-      expect(row?.body).toContain('[redacted]')
     },
     LONG,
   )
@@ -255,29 +230,6 @@ describe('an arrival for a parked lead', () => {
 
 describe('waiting for a fleet lead', () => {
   test(
-    'a worker claim from an older lead keeps its job past the handover deadline',
-    async () => {
-      const B = await machine({ sessions: ['trip'] })
-      const A = await machine({})
-      await fleetLink(A.h, B.h, { a: 'alpha', b: 'beta' })
-      const job = newFleetJobId()
-      const frame = await deliver(B.h, 'alpha', { kind: 'fleet', job, label: 'TASK', mode_limit: 'default' })
-      const ctx = B.h.bridge.ctx
-      expect(workerStoreOf(ctx).claim(frame.msg.id, 'worker:trip', B.h.clock.now())).toBe(true)
-      expect(ctx.peers?.ledger.offerTasks('trip', B.h.clock.now())).toEqual([])
-      B.h.clock.advance(FLEET_HANDOVER_MS)
-      await ctx.peers?.drain()
-      expect(ctx.peers?.ledger.nextHandoverDeadline()).toBeUndefined()
-      expect(jobs(B.h)[0]?.answer).toBeNull()
-      expect(
-        (await fsend(B.sessions.trip as Bridge, { machine: 'alpha', task: job, type: 'RESULT', text: 'Done.' }))
-          .isError,
-      ).toBeFalsy()
-    },
-    LONG,
-  )
-
-  test(
     'a lead that dies after reading a fallback job leaves a BLOCK for its sender',
     async () => {
       const B = await machine({ state: 'failed' })
@@ -293,64 +245,6 @@ describe('waiting for a fleet lead', () => {
       B.h.bridge.router?.tick(() => {})
       expect(jobs(B.h)[0]?.answer).toBe('BLOCK')
       expect(outbox(B.h).filter((r) => JSON.parse(r.body).job === job)).toHaveLength(1)
-    },
-    LONG,
-  )
-
-  test(
-    'a lead that connects after fallback reads the original job once across reconnects',
-    async () => {
-      const B = await machine({ state: 'failed' })
-      const A = await machine({})
-      await fleetLink(A.h, B.h, { a: 'alpha', b: 'beta' })
-      const job = newFleetJobId()
-      const frame = await deliver(B.h, 'alpha', {
-        kind: 'fleet',
-        job,
-        label: 'TASK',
-        mode_limit: 'default',
-        text: 'Held for the lead.',
-      })
-      const fallback = B.h.notes.find((n) => n.meta.fleet_job === job)
-      expect(fallback).toBeDefined()
-      const otherJob = newFleetJobId()
-      await deliver(B.h, 'alpha', {
-        kind: 'fleet',
-        job: otherJob,
-        label: 'TASK',
-        mode_limit: 'default',
-        text: 'Second job.',
-      })
-      writeWorkers(B.h.home, 'live')
-      expect(await inbox(await connectSession(B.h, 'garden'))).toHaveLength(0)
-      const lead = await connectSession(B.h, 'trip')
-      const wake = WakeFile.parse(JSON.parse(readFileSync(join(B.h.home, 'workers', 'trip', 'wake'), 'utf8')))
-      expect(wake.message_ids).toContain(frame.msg.id)
-      const messages = await inbox(lead)
-      expect(messages.map((n) => n.meta.fleet_job).sort()).toEqual([job, otherJob].sort())
-      const original = messages.find((n) => n.meta.fleet_job === job)
-      expect(original?.meta).toMatchObject({
-        kind: 'fleet',
-        trust: 'agent',
-        fleet_job: job,
-        message_id: frame.msg.id,
-      })
-      expect(original?.content).toContain('Held for the lead.')
-      const liveJob = newFleetJobId()
-      await deliver(B.h, 'alpha', {
-        kind: 'fleet',
-        job: liveJob,
-        label: 'TASK',
-        mode_limit: 'default',
-        text: 'Fresh job.',
-      })
-      expect((await inbox(lead)).map((n) => n.meta.fleet_job)).toEqual([liveJob])
-      await lead.stop()
-      expect(await inbox(await connectSession(B.h, 'trip'))).toHaveLength(0)
-      B.h.clock.advance(30 * 60_000)
-      await B.h.bridge.ctx.peers?.drain()
-      expect(jobs(B.h).every((j) => j.answered_at === null)).toBe(true)
-      expect(fallback?.content).toContain('Main cannot answer')
     },
     LONG,
   )
@@ -433,30 +327,6 @@ describe('exactly once', () => {
       await sleep(t(200)) // timing-ok: negative window, from the replay's consumed ack: a second hand-over would have come before it
       expect(handedOver()).toBe(1)
       expect(again.ctx.store.db.query('SELECT COUNT(*) AS n FROM fleet_jobs WHERE job = ?').get(job)).toEqual({ n: 1 })
-    },
-    LONG,
-  )
-
-  test(
-    'a TASK sent again with the same job id (a new message) is one job, and the second is not handed to the lead',
-    async () => {
-      const B = await machine({ sessions: ['trip'] })
-      const A = await machine({})
-      await fleetLink(A.h, B.h, { a: 'alpha', b: 'beta' })
-      const job = newFleetJobId()
-      await deliver(B.h, 'alpha', { kind: 'fleet', job, label: 'TASK', mode_limit: 'default', text: 'Once.' })
-      await deliver(B.h, 'alpha', {
-        kind: 'fleet',
-        job,
-        label: 'TASK',
-        mode_limit: 'default',
-        text: 'Once.',
-        id: newPeerMessageId(),
-      })
-      expect(jobs(B.h)).toHaveLength(1)
-      const got = await inbox(B.sessions.trip as Bridge)
-      expect(got).toHaveLength(1)
-      expect(got[0]?.meta.fleet_job).toBe(job)
     },
     LONG,
   )

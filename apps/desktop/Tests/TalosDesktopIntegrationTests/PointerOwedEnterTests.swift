@@ -40,7 +40,7 @@ extension WorkerRig {
   }
 }
 
-@Suite("An owed Enter goes only onto our own line", .serialized, .enabled(if: Rig.hasTmux))
+@Suite("An owed Enter goes only onto our own line", .enabled(if: Rig.hasTmux))
 struct PointerOwedEnterTests {
   private let line = "trip \(PointerTyper.text)"
 
@@ -190,7 +190,7 @@ struct PointerOwedEnterTests {
     #expect(r.swallowed("Enter") == 1)
     let flagged = r.lines(audit).filter { $0.contains(EnterDetection.auditEvent) }
     #expect(flagged.count == 1 && flagged[0].hasSuffix("thread=trip pre=box_ours after=box_ours later=box_ours latest=box_ours why=line_still_in_box"), "\(flagged)")
-    usleep(2_500_000)  // more ticks: held, never entered again, said once
+    r.ticksPass(5)  // more ticks: held, never entered again, said once
     #expect(r.swallowed("Enter") == 1, "a second Enter: \(r.swallowed("Enter"))")
     #expect(log.all.count == 1 && r.typedLines.isEmpty, "\(log.all) \(r.typedLines)")
     #expect(r.owed().until != nil, "still owed while held: \(r.owed())")
@@ -198,7 +198,7 @@ struct PointerOwedEnterTests {
     #expect(r.wait(10) { r.owed().until == nil }, "not dropped at the deadline: \(r.owed())")
     // settled as a late pointer is: no client attached, so our own line is taken out of the box
     #expect(r.wait(10) { r.boxIsEmpty }, "our line left in the box: \(r.screen())")
-    usleep(1_500_000)
+    r.ticksPass()
     #expect(log.all.count == 1 && r.swallowed("Enter") == 1, "\(log.all) \(r.swallowed("Enter"))")
     #expect(m.needsYou()["trip"] == nil, "\(m.needsYou())")
   }
@@ -240,7 +240,7 @@ struct PointerOwedEnterTests {
     r.appGone("crash")
     let back = r.comeBack(clock: c, tmux: shim)
     #expect(r.wait(10) { back.needsYou()["trip"] == WorkerNotice.enterUncertainKind }, "\(back.needsYou())")
-    usleep(2_500_000)
+    r.ticksPass(5)
     #expect(r.swallowed("Enter") == 1, "entered again after the relaunch: \(r.swallowed("Enter"))")
     c.jump(PointerTyper.claimDeadlineCold + 30)
     #expect(r.wait(10) { r.owed().until == nil }, "not dropped at the deadline: \(r.owed())")
@@ -255,18 +255,19 @@ struct PointerOwedEnterTests {
     r.echoBox()
     r.env["FAKE_RV_SWALLOW_UNTIL"] = r.root + "/never"
     let c = OwedClock()
-    let m = r.manager(readyTimeout: WorkerRig.owedReadyTimeout, now: { c.now })
+    let m = r.manager(readyTimeout: WorkerRig.owedReadyTimeout, now: { c.now }, awake: { c.now })
     let log = NoticeLog()
     r.trackNotices(log, on: m)
     m.tune { $0.draftNoticeAfter = 600 }
     m.startTicking()
     try r.wake("trip")
-    #expect(r.wait(10) { r.up("trip") })
-    usleep(UInt32((WorkerManager.screenLag + 2) * 1_000_000))  // typed, never seen, held
+    #expect(r.wait(10) { r.up("trip") && r.owed().enter == true }, "never typed: \(r.why("trip"))")
+    c.jump(WorkerManager.screenLag + 2)  // typed, never seen, held
+    r.ticksPass()
     #expect(r.owed().until != nil && log.all.isEmpty, "\(r.owed()) \(log.all)")
     c.jump(PointerTyper.claimDeadlineCold + 30)
     #expect(r.wait(10) { r.owed().until == nil }, "not dropped at the deadline: \(r.owed())")
-    usleep(2_000_000)
+    r.ticksPass(5)
     #expect(log.all.isEmpty && r.typedLines.isEmpty && r.emptyEnters.isEmpty, "\(log.all) \(r.typedLines)")
     #expect(m.needsYou()["trip"] == nil, "\(m.needsYou())")
   }

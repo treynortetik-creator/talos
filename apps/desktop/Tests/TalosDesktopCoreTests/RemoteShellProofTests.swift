@@ -109,40 +109,6 @@ struct RemoteShellProofTests {
     _ = try RemoteShellProof.verifyOpen(Data(withStepup.utf8), nowMs: f.nowMs, pinnedKey: pinned, isSeen: { _ in false }).get()
   }
 
-  /// One signed field edited after signing is another frame (its JCS text changes), and is refused as one the owner did not sign.
-  @Test func aFrameWhoseCanonicalTextChangesAfterSigningIsRefused() throws {
-    let p = ShellPhone()
-    let edits: [(String, (inout [String: Any]) -> Void)] = [
-      ("cols", { $0["cols"] = 81 }), ("rows", { $0["rows"] = 25 }), ("term_id", { $0["term_id"] = "tm_01KB00000000000000000000T9" }),
-      ("id", { $0["id"] = "01KB00000000000000000000A9" }), ("ts", { $0["ts"] = ISOTime.string((Self.now + 1000) / 1000) }),
-      ("tier", { $0["tier"] = "type" }), ("an added field", { $0["extra"] = 1 }),
-    ]
-    for (name, edit) in edits {
-      let r = Self.verifyOpen(p.open(tsMs: Self.now, after: edit), as: p)
-      switch r {
-      case .failure(let why): #expect(why == .signature || (name == "an added field" && why == .shape) || (name == "tier" && why == .tier), "an open with \(name) edited: \(why)")
-      case .success: Issue.record("an open with \(name) edited after signing was accepted")
-      }
-    }
-    let inputEdits: [(String, (inout [String: Any]) -> Void)] = [
-      ("n", { $0["n"] = 2 }), ("bytes_b64", { $0["bytes_b64"] = ShellPhone.b64url(Data("rm -rf x\r".utf8)) }),
-      ("ts", { $0["ts"] = ISOTime.string((Self.now + 1000) / 1000) }), ("id", { $0["id"] = "01KB00000000000000000000B9" }),
-    ]
-    for (name, edit) in inputEdits {
-      let r = Self.verifyInput(p.input(n: 1, tsMs: Self.now, after: edit), phone: p, last: 0)
-      switch r {
-      case .failure(let why): #expect(why == .signature, "an input with \(name) edited: \(why)")
-      case .success: Issue.record("an input with \(name) edited after signing was accepted")
-      }
-    }
-    // the same fields, edited before signing, are the owner's own frame and pass
-    _ = try Self.verifyOpen(p.open(tsMs: Self.now, cols: 81, rows: 25), as: p).get()
-    // the two fields no signature covers may differ freely, and a stepup_token that is not text is not a frame
-    _ = try Self.verifyOpen(p.open(tsMs: Self.now, after: { $0["relay"] = ["seq": 99, "received_at": "2026-01-01T00:00:00.000Z"] }), as: p).get()
-    _ = try Self.verifyOpen(p.open(tsMs: Self.now, after: { $0["stepup_token"] = "old" }), as: p).get()
-    if case .failure(let r) = Self.verifyOpen(p.open(tsMs: Self.now, after: { $0["stepup_token"] = 5 }), as: p) { #expect(r == .shape) } else { Issue.record("a numeric stepup_token passed") }
-  }
-
   @Test func theFramesTheProtocolPackageSignedAreTheOwnersWordHere() throws {
     let f = Fixture.shared
     let pinned: (String) -> P256.Signing.PublicKey? = { $0 == f.deviceId ? f.key : nil }
@@ -180,6 +146,8 @@ struct RemoteShellProofTests {
     #expect(why(p.open(tsMs: Self.now, after: { $0["cols"] = 120 })) == .signature, "a value changed after signing")
     #expect(why(p.open(tsMs: Self.now, after: { $0["term_id"] = "tm_01KB00000000000000000000T9" })) == .signature, "another shell's id")
     #expect(why(p.open(tsMs: Self.now, after: { $0["osig"] = String(repeating: "A", count: 86) })) == .signature, "a signature of the right length that is nobody's")
+    #expect(why(p.open(tsMs: Self.now, after: { $0["id"] = "01KB00000000000000000000A9" })) == .signature, "a new id for a frame seen before")
+    #expect(why(p.open(tsMs: Self.now, after: { $0["stepup_token"] = 5 })) == .shape, "a stepup_token that is not text")
     // not a device that is pinned (never paired, revoked, or not that id's key)
     #expect(why(p.open(tsMs: Self.now), pinned: false) == .device, "an unpinned device")
     #expect(why(other.open(tsMs: Self.now)) == .device, "a device this Mac has no key for")

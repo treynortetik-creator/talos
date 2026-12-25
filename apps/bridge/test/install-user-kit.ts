@@ -1,4 +1,4 @@
-// What the install-path-user*.test.ts files share: running the real install.sh in a throwaway HOME, and a wrapper as another user.
+// What install-path.test.ts runs: running the real install.sh in a throwaway HOME, and a wrapper as another user.
 import { chmodSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { tempHome, writeKit } from './helpers.ts'
@@ -18,6 +18,22 @@ export function fakeBunDir(writable = true, version?: string) {
 }
 
 /**
+ * A bun that answers at once: any version is new enough, `help` prints the CLI's line, `start` becomes claude, the rest does nothing.
+ * Two real bun starts per CLI call made the wrapper tests take minutes on a busy Mac, and none of them is about the CLI.
+ */
+export const STUB_BUN = `#!/bin/sh
+case "$*" in
+  *"src/cli.ts help"*) echo '  start [--agent-dir <dir>]' ;;
+  *"src/cli.ts start"*) exec claude ;;
+esac
+`
+export function stubBunDir() {
+  const dir = tempHome('talos-bunbin-')
+  writeFileSync(join(dir, 'bun'), STUB_BUN, { mode: 0o755 })
+  return dir
+}
+
+/**
  * Runs the real script. Most tests aim the wrapper at the first PATH folder with --bin-dir (so nothing else is touched);
  * `autoPick` leaves the choice to the script, which is what the default-folder tests are about.
  * `fakeUid` puts a stub `id` first on PATH that answers `id -u` with that number (a second macOS user, without one).
@@ -32,6 +48,8 @@ export function install(opts: {
   fakeUid?: number
   /** the agent folder already has the Talos kit (the root ./install.sh put it there) */
   kit?: boolean
+  /** false: no relay address yet */
+  relay?: boolean
 }) {
   const agent = tempHome('talos-agent-')
   if (opts.kit) writeKit(agent)
@@ -44,8 +62,7 @@ export function install(opts: {
       opts.script ?? INSTALL,
       '--agent-dir',
       agent,
-      '--relay-url',
-      'https://relay.example.com',
+      ...(opts.relay === false ? [] : ['--relay-url', 'https://relay.example.com']),
       '--home',
       join(opts.home, 'app'),
       ...(opts.dryRun ? ['--dry-run'] : []),

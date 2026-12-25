@@ -4,6 +4,7 @@
 import { BUG_REPORT_LIMITS, type BugReportBodyT, PROBLEM_LIMITS, redact } from '@talos-app/protocol'
 import { cleanWords } from '../../lib/cleanWords.ts'
 import type { BugContext } from '../../lib/v2Client.ts'
+import { BUG_TEXT } from './text.ts'
 
 export type ReportInputs = {
   wentWrong: string
@@ -77,6 +78,34 @@ export function buildReport(i: ReportInputs): BugReportBodyT {
         ? redact(i.context?.logs ?? '').slice(0, BUG_REPORT_LIMITS.logChars)
         : '',
     ...(messages ? { messages } : {}),
+  }
+}
+
+/** The longest link the app's own door for outside links takes (`HttpsUrl`); GitHub refuses long addresses too. */
+const ISSUE_URL_MAX = 2000
+
+/**
+ * A new public issue, filled in from the person's words and the versions and nothing else: each field is named here, so a
+ * field added to the report never goes along by itself. The words are the report's, already cleaned.
+ */
+export function githubIssueUrl({ what_went_wrong, expected, versions: v }: BugReportBodyT): string {
+  // by code point, so a cut never splits a character in two
+  const wrong = Array.from(what_went_wrong)
+  const wanted = Array.from(expected ?? '')
+  const longest = Math.max(wrong.length, wanted.length)
+  const title = Array.from(what_went_wrong.split('\n')[0] ?? '')
+    .slice(0, 60)
+    .join('')
+  const t = BUG_TEXT.github
+  for (let keep = longest; ; keep = Math.floor(keep * 0.9)) {
+    const body = [
+      `${t.wentWrong}\n${wrong.slice(0, keep).join('')}`,
+      ...(expected ? [`${t.expected}\n${wanted.slice(0, keep).join('')}`] : []),
+      ...(keep < longest ? [t.cut] : []),
+      `${t.versions} app ${v.app}, bridge ${v.bridge}, relay ${v.relay}, Claude Code ${v.claude_code}`,
+    ].join('\n\n')
+    const url = `https://github.com/treynortetik-creator/talos/issues/new?${new URLSearchParams({ title, body })}`
+    if (url.length <= ISSUE_URL_MAX || keep === 0) return url
   }
 }
 

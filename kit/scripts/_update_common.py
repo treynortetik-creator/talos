@@ -118,15 +118,26 @@ def write_settings(agent, data):
     atomic_write(path, data, os.stat(path).st_mode & 0o777)
 
 
+def any_order(raw):
+    """settings.json with each event's hooks in one fixed order: they all run together, so their order says nothing."""
+    d = json.loads(raw.decode("utf-8"))
+    hooks = d.get("hooks") if isinstance(d, dict) else None
+    for event, entries in hooks.items() if isinstance(hooks, dict) else ():
+        if isinstance(entries, list):
+            hooks[event] = sorted(entries, key=lambda e: json.dumps(e, sort_keys=True))
+    return d
+
+
 def restore_exact(agent, was):
-    """Put settings.json back to the exact bytes `was` when it only differs from them by Talos's own changes (same JSON). Returns a line
+    """Put settings.json back to the exact bytes `was` when it only differs from them by Talos's own changes (same JSON,
+    or only the hooks in another order). Returns a line
     for the owner in a list when it is not as it was, else []."""
     path = os.path.join(agent, ".claude", "settings.json")
     if was is None:
         return []
     try:
         now = open(path, "rb").read()
-        if was != now and json.loads(was.decode("utf-8")) == json.loads(now.decode("utf-8")):
+        if was != now and any_order(was) == any_order(now):
             write_settings(agent, was)
             say("  settings.json is back to its exact original bytes")
         elif was != now:

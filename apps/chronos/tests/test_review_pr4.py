@@ -31,7 +31,7 @@ def claim_req(rid, ds=DS, fire="07:30"):
 def raw(e, args, now="2026-10-08T09:00", stdin=""):
     env = e.env(CHRONOS_NOW=now)
     env["TZ"] = NY
-    r = subprocess.run([sys.executable, CLI, "api"] + list(args), env=env, input=stdin, capture_output=True, text=True, timeout=60)
+    r = cli(["api"] + list(args), env, stdin)
     return json.loads(r.stdout), r
 
 
@@ -268,36 +268,6 @@ class ReportInput(_ReportBase):
             self.assertEqual(set(out), {"error"})
             self.assertEqual(set(out["error"]), {"code", "message", "fields"})
             self.assertEqual(out["error"]["fields"], [])
-
-
-# ----------------------------------------------------------------------------------------------------------------- flaky deadline test
-class WatchdogScope(unittest.TestCase):
-    """tests/test_api_deadlines.py::test_a_normal_tick_logs_no_deadline_and_leaves_no_watchdog_behind runs a machine-wide
-    `pgrep -f "sleep 2"`. That substring also matches `sleep 20`, `sleep 25`, `sleep 200` and any shell whose command line
-    contains `sleep 2;`, owned by anything on the box. It fails on main as well as on this PR whenever such a process exists."""
-
-    def setUp(self):
-        self.e = Env([job("alpha", time="08:30")], step_deadline_s=2, trigger_deadline_s=2)
-        self.decoy = subprocess.Popen(["sleep", "25"])                 # an unrelated process the test does not own
-
-    def tearDown(self):
-        os.kill(self.decoy.pid, signal.SIGTERM)                         # by PID only
-        self.decoy.wait()
-        self.e.cleanup()
-
-    def test_proposed_fix_scopes_the_check_to_the_ticks_process_group(self):
-        """Proposed replacement: run the tick as its own session (start_new_session=True, so its pgid is its pid; ch_step never
-        calls setsid, so a leaked watchdog keeps that pgid even after re-parenting to launchd) and look only inside that group,
-        for an exact `sleep <deadline>` command line."""
-        tick = subprocess.Popen(["/bin/bash", TICK], env=self.e.env(CHRONOS_NOW="2026-10-05T09:00"), start_new_session=True,
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        _, err = tick.communicate(timeout=60)
-        self.assertEqual(tick.returncode, 0, err)
-        pgid = tick.pid
-        self.assertTrue(self.e.wait_for(lambda: os.path.exists(os.path.join(self.e.cfg["state_dir"], "ran-alpha-2026-10-05"))))
-        time.sleep(0.5)
-        r = subprocess.run(["pgrep", "-g", str(pgid), "-f", "^sleep 2$"], capture_output=True, text=True)
-        self.assertEqual(r.stdout.split(), [], "a deadline watchdog outlived the step it guarded")
 
 
 if __name__ == "__main__":

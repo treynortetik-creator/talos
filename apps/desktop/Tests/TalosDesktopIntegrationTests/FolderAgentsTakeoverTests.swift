@@ -78,24 +78,19 @@ struct FolderAgentsTakeoverTests {
     r.start()
     #expect(r.wait(5) { foundBlock(r, .folderAgent) } && r.starts.isEmpty)
 
+    // Cancel ends nothing and gives the start up; a new Start finds it again
+    r.sup.cancelBlocked()
+    r.sup.drain()
+    #expect(stopReason(r.phase()) == .user, "\(r.phase())")
+    #expect(ProcessInspect.alive(old) && r.starts.isEmpty)
+    r.start()
+    #expect(r.wait(10) { foundBlock(r, .folderAgent) }, "\(r.phase())")
+
     r.sup.stopOthersAndContinue()
     #expect(r.wait(30) { r.sup.tickNow(); return !ProcessInspect.alive(old) }, "the claude and its group are gone: \(r.audit)")
     #expect(ProcessInspect.alive(bystander), "a claude in another folder was not touched")
     #expect(r.wait(30) { r.sup.tickNow(); return r.phase() != .idle && blockers(r.phase()) == nil && r.starts.count == 1 }, "the start went on: \(r.phase()), \(r.audit)")
     #expect(r.audit.contains("stop_other mode=group pid=\(old) sent=yes"), Comment(rawValue: r.audit))
-  }
-
-  @Test func cancelEndsNothingAndGivesTheStartUp() throws {
-    let r = try Rig(.direct, scenario: "dev-dialog.sh")
-    defer { r.teardown() }
-    let old = try spawnClaude(r, cwd: r.agentDir)
-    r.start()
-    #expect(r.wait(10) { foundBlock(r, .folderAgent) })
-    r.sup.cancelBlocked()
-    r.sup.drain()
-    #expect(stopReason(r.phase()) == .user, "\(r.phase())")
-    #expect(ProcessInspect.alive(old))
-    #expect(r.starts.isEmpty)
   }
 
   // MARK: a session at Talos's own socket that Talos did not start
@@ -191,21 +186,20 @@ struct FolderAgentsTakeoverTests {
     #expect(ProcessInspect.alive(old), "and it is not ended")
   }
 
-  @Test func aHolderThatIsNotOurSessionsPanePidStillBlocksOnATerminalHost() throws {
+  /// The same pid on someone else's tmux socket or session, or another pid in ours: none of them is Main's own pane.
+  @Test func aHolderThatIsNotOurSessionsOwnPaneStillBlocksOnATerminalHost() throws {
     let r = try Rig(.direct, scenario: "dev-dialog.sh")
     defer { r.teardown() }
-    _ = try terminalHostWithOwnPane(r) { _ in [TmuxPane(socket: "/private/tmp/tmux-501/talos", session: "agent", panePid: 2_999_999, cwd: r.agentDir)] }
+    _ = try terminalHostWithOwnPane(r) {
+      [
+        TmuxPane(socket: "/private/tmp/tmux-501/talos", session: "agent", panePid: 2_999_999, cwd: r.agentDir),
+        TmuxPane(socket: "/private/tmp/tmux-501/default", session: "agent", panePid: $0, cwd: r.agentDir),
+        TmuxPane(socket: "/private/tmp/tmux-501/talos", session: "w-trip", panePid: $0, cwd: r.agentDir),
+      ]
+    }
     r.start()
     #expect(r.wait(10) { foundBlock(r, .channels) || foundBlock(r, .folderAgent) }, "\(r.phase()), \(r.audit)")
     #expect(!r.audit.contains("adopt_own_pane"))
-  }
-
-  @Test func aPaneOnSomeoneElsesSocketOrSessionIsNotOurs() throws {
-    let r = try Rig(.direct, scenario: "dev-dialog.sh")
-    defer { r.teardown() }
-    _ = try terminalHostWithOwnPane(r) { [TmuxPane(socket: "/private/tmp/tmux-501/default", session: "agent", panePid: $0, cwd: r.agentDir), TmuxPane(socket: "/private/tmp/tmux-501/talos", session: "w-trip", panePid: $0, cwd: r.agentDir)] }
-    r.start()
-    #expect(r.wait(10) { foundBlock(r, .channels) || foundBlock(r, .folderAgent) }, "\(r.phase()), \(r.audit)")
   }
 
   /// A Blocked card whose holders are all gone continues by itself on the next look, with nobody pressing anything.
@@ -342,5 +336,4 @@ struct FolderAgentsTakeoverTests {
     #expect(r.audit.contains("attach_unanswered"), Comment(rawValue: r.audit))
     #expect(ProcessInspect.alive(pane))
   }
-
 }

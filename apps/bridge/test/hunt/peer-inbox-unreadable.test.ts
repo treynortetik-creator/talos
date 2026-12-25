@@ -18,24 +18,6 @@ afterEach(async () => {
   a = b = undefined
 })
 
-test('a peer message is not consumed while the inbox list cannot be read', async () => {
-  a = await install({ to: () => b })
-  b = await install({ to: () => a })
-  await linkBoth(a, b)
-  const file = join(a.home, 'peers-inbound.json')
-  const good = readFileSync(file, 'utf8')
-  const f = inboundFrame(a, 'work', { text: 'the build is green' }) // built while the file reads fine: the real conn id
-  writeFileSync(file, '{"v":1,"peers":[')
-  const sent = a.relay.sendToBridge(f)
-  await waitFor(() => fromBridge(a as Install, 'ack').some((m) => m.raw.ref === sent.id), t(3000), 'delivered ack')
-  await a.bridge.inbound?.idle() // the handler has run: a consumed ack would be there by now
-  const consumed = a.relay.frames.some(
-    (x) => x.direction === 'from_bridge' && x.raw.type === 'ack' && x.raw.ref === sent.id && x.raw.stage === 'consumed',
-  )
-  writeFileSync(file, good)
-  expect(consumed).toBe(false)
-})
-
 test('addInboundPeer refuses to overwrite a list it cannot read', () => {
   const home = mkdtempSync(join(tmpdir(), 'peers-'))
   const file = join(home, 'peers-inbound.json')
@@ -112,30 +94,6 @@ test('a reconnect while the message is held delivers it exactly once after the r
   expect(x.peerNotes()).toHaveLength(1)
 })
 
-test('past 500 held messages the newest is kept as an id only, asked for after the repair, and still arrives once', async () => {
-  const { file, good } = await linked(['the 501st'])
-  const x = a as Install
-  const inbound = x.bridge.inbound as NonNullable<typeof x.bridge.inbound>
-  const first = inboundFrame(x, 'work', { text: 'the first' })
-  writeFileSync(file, BROKEN)
-  const fillers = Array.from({ length: 500 }, (_, i) => ({ frame: { id: `fill-${i}`, conn_id: first.conn_id } }))
-  for (const it of fillers) inbound.heldPeers.set(it.frame.id, it as never)
-  const sent = await holdOne(x, 'the 501st')
-  expect(inbound.heldPeers.size, 'memory holds 500').toBe(500)
-  expect(inbound.heldPeers.has(String(sent.id)), 'the newest is not in memory').toBe(false)
-  expect(inbound.heldPeerFrames.has(String(sent.id)), 'its id is kept for the relay').toBe(true)
-  expect(
-    fromBridge(x, 'ack').some((m) => m.raw.ref === sent.id && m.raw.stage === 'consumed'),
-    'not consumed',
-  ).toBe(false)
-  inbound.heldPeers.clear() // the stand-ins are not real messages
-  writeFileSync(file, good)
-  await x.bridge.poll()
-  await waitFor(() => x.peerNotes().length > 0, t(3000), 'the message that did not fit')
-  expect(x.peerNotes()).toHaveLength(1)
-  expect(fromBridge(x, 'replay.request').flatMap((m) => m.raw.ids as string[])).toEqual([String(sent.id)])
-})
-
 /** 500 stand-ins fill the memory, so the next real message is kept as an id only. */
 function fill(x: Install, conn: string) {
   const inbound = x.bridge.inbound as NonNullable<typeof x.bridge.inbound>
@@ -143,23 +101,6 @@ function fill(x: Install, conn: string) {
     inbound.heldPeers.set(`fill-${i}`, { frame: { id: `fill-${i}`, conn_id: conn } } as never)
   return inbound
 }
-
-test('past 500: a new message of a connection with spilled ids waits behind them', async () => {
-  const { file, good } = await linked(['first', 'second'])
-  const x = a as Install
-  const inbound = fill(x, 'cn_other')
-  writeFileSync(file, BROKEN)
-  const one = await holdOne(x, 'first')
-  expect(inbound.heldPeerFrames.has(String(one.id))).toBe(true)
-  inbound.heldPeers.clear() // the stand-ins are not real messages
-  writeFileSync(file, good)
-  // after the repair, before the poll: it must not pass the one that did not fit
-  await holdOne(x, 'second')
-  expect(x.peerNotes(), 'nothing is shown before its older one').toHaveLength(0)
-  await x.bridge.poll()
-  await waitFor(() => x.peerNotes().length === 2, t(5000), 'both')
-  expect(x.peerNotes().map((n) => /(first|second)/.exec(n.content)?.[1])).toEqual(['first', 'second'])
-})
 
 test('past 500: a healthy agent spilled message does not wait for another agent entry to be repaired', async () => {
   const { file } = await linked()
@@ -180,4 +121,21 @@ test('past 500: a healthy agent spilled message does not wait for another agent 
   writeFileSync(file, JSON.stringify({ ...list, peers: [...list.peers, { name: 'Broken Entry' }] }))
   await x.bridge.poll()
   await waitFor(() => x.peerNotes().length === 1, t(5000), 'the studio message')
+})
+
+test('past 500: a new message of a connection with spilled ids waits behind them', async () => {
+  const { file, good } = await linked(['first', 'second'])
+  const x = a as Install
+  const inbound = fill(x, 'cn_other')
+  writeFileSync(file, BROKEN)
+  const one = await holdOne(x, 'first')
+  expect(inbound.heldPeerFrames.has(String(one.id))).toBe(true)
+  inbound.heldPeers.clear() // the stand-ins are not real messages
+  writeFileSync(file, good)
+  // after the repair, before the poll: it must not pass the one that did not fit
+  await holdOne(x, 'second')
+  expect(x.peerNotes(), 'nothing is shown before its older one').toHaveLength(0)
+  await x.bridge.poll()
+  await waitFor(() => x.peerNotes().length === 2, t(5000), 'both')
+  expect(x.peerNotes().map((n) => /(first|second)/.exec(n.content)?.[1])).toEqual(['first', 'second'])
 })

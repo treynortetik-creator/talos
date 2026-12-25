@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { createDeviceKey } from '@talos-app/protocol'
 import { runCli } from '../src/cli.ts'
 import { paths } from '../src/config.ts'
@@ -44,10 +44,20 @@ describe('tripwire', () => {
     const s = await setup()
     await s.wire.check()
     writeFileSync(s.p.configJson, '{"version":1,"rev":1,"trust_mode":1e400}\n')
-    expect(() => securityState(dirname(s.p.configJson), 'config')).not.toThrow()
     await s.wire.check()
     expect(s.alerts).toHaveLength(1)
     expect(s.alerts[0]).toContain('trust')
+  })
+
+  test('a recorded key change for an existing id raises a notice', async () => {
+    const s = await setup()
+    await s.wire.check()
+    const k = await createDeviceKey()
+    s.store.pin({ id: s.id, name: 'Phone', pubkey_jwk: k.publicJwk }, '2026-01-02T00:00:00Z')
+    await s.wire.check()
+    expect(s.alerts).toHaveLength(1)
+    expect(s.alerts[0]).toContain('key')
+    expect(s.alerts[0]).toContain("'Phone'")
   })
 
   test('talos-app devices revoke through the CLI raises a notice naming the device, not the key', async () => {
@@ -148,26 +158,34 @@ describe('tripwire', () => {
     await s.wire.check()
     expect(s.alerts).toHaveLength(1)
   })
+})
 
-  test('a normal enroll pin (the store call the bridge makes) also raises the notice', async () => {
+describe('tripwire and a device the bridge already told of', () => {
+  test('that one is left out once; another device, another key or a revoked one still gets its line', async () => {
     const s = await setup()
     await s.wire.check()
-    const k = await createDeviceKey()
-    s.store.pin({ id: k.deviceId, name: 'Tablet', pubkey_jwk: k.publicJwk }, '2026-01-02T00:00:00Z')
+    const [a, b, c, d, other] = await Promise.all([1, 2, 3, 4, 5].map(() => createDeviceKey()))
+    const at = '2026-01-02T00:00:00Z'
+    const pin = (of: typeof a, name: string, key = of) =>
+      s.store.pin({ id: of?.deviceId ?? '', name, pubkey_jwk: key?.publicJwk as never }, at)
+    const told = (of: typeof a) => s.wire.deviceAnnounced(of?.deviceId ?? '', of?.publicJwk)
+    pin(a, 'Told')
+    told(a)
+    pin(b, 'Second')
+    pin(c, 'Swapped', other)
+    told(c)
+    pin(d, 'Gone')
+    told(d)
+    s.store.revoke(d?.deviceId ?? '', at)
     await s.wire.check()
-    expect(s.alerts).toHaveLength(1)
-    expect(s.alerts[0]).toContain("'Tablet'")
-  })
-
-  test('a recorded key change for an existing id raises a notice', async () => {
-    const s = await setup()
+    expect(s.alerts.map((l) => l.split("'")[1]).sort()).toEqual(['Gone', 'Second', 'Swapped'])
+    // forgotten by the check that used it, and by one that had no use for it
+    told(other)
+    s.store.revoke(a?.deviceId ?? '', at)
     await s.wire.check()
-    const k = await createDeviceKey()
-    s.store.pin({ id: s.id, name: 'Phone', pubkey_jwk: k.publicJwk }, '2026-01-02T00:00:00Z')
+    pin(other, 'Late')
     await s.wire.check()
-    expect(s.alerts).toHaveLength(1)
-    expect(s.alerts[0]).toContain('key')
-    expect(s.alerts[0]).toContain("'Phone'")
+    expect(s.alerts.slice(3).map((l) => l.split("'")[1])).toEqual(['Told', 'Late'])
   })
 })
 

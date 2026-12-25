@@ -30,7 +30,7 @@ no(){ FAIL=$((FAIL+1)); printf '  FAIL %s\n' "$1"; [ -n "${2:-}" ] && printf '  
 
 SB="$(mktemp -d)" || exit 2
 case "$SB" in /*/*) ;; *) echo "suspicious temp dir '$SB'" >&2; exit 2 ;; esac
-trap 'chmod -R u+w "$SB" 2>/dev/null; rm -rf "$SB"' EXIT   # kit releases are read-only by design
+trap 'for p in $(jobs -p); do kill "$p" 2>/dev/null; done; chmod -R u+w "$SB" 2>/dev/null; rm -rf "$SB"' EXIT   # kit releases are read-only by design
 HOME="$SB/home" talos_test_sandbox "$SB"
 REALHOME="$HOME"
 fresh_home(){ # $1 = name; sets up an empty fake HOME and a launchctl tripwire
@@ -50,24 +50,9 @@ else
   diff -r "$STUB" "$SB/fake-chronos-made" >/dev/null && ok "the stub Chronos that shipped folders make for themselves is the fixture" || no "talos_fake_chronos (kit/scripts/_test-env.sh) differs from scripts/fixtures/fake-chronos"
 fi
 
-# ---- 1. --dry-run changes nothing
-fresh_home h1
-out="$(bash "$KIT/install.sh" --agent-dir "$HOME/agent" --chronos-path "$STUB" --notify macos --dry-run 2>&1)"; rc=$?
-[ "$rc" = 0 ] && ok "--dry-run exits 0" || no "--dry-run exited $rc" "$(printf '%s' "$out" | tail -3)"
-{ [ ! -e "$HOME/agent" ] && [ ! -e "$HOME/.config" ] && [ ! -e "$HOME/.chronos" ]; } && ok "--dry-run created nothing" || no "--dry-run wrote files"
-<<<"$out" grep -q 'would:' && ok "--dry-run prints a plan" || no "--dry-run printed no plan"
-
-# ---- 1b. --notify talos records the absolute path of talos-app, or warns when it is missing (R1-4)
-fresh_home h1b; A="$HOME/agent"
-printf '#!/bin/bash\nexit 0\n' > "$HOME/bin/talos-app"; chmod +x "$HOME/bin/talos-app"
-out="$(bash "$KIT/install.sh" --agent-dir "$A" --chronos-path "$STUB" --no-load --notify talos 2>&1)"; rc=$?
-{ [ "$rc" = 0 ] && [ "$(cat "$XDG_CONFIG_HOME/talos/talos-app-bin" 2>/dev/null)" = "$HOME/bin/talos-app" ]; } \
-  && ok "--notify talos records the absolute path of talos-app" || no "talos-app path not recorded (rc=$rc)" "$(cat "$XDG_CONFIG_HOME/talos/talos-app-bin" 2>&1)"
-fresh_home h1c; A="$HOME/agent"
-out="$(PATH="$HOME/bin:/usr/bin:/bin" bash "$KIT/install.sh" --agent-dir "$A" --chronos-path "$STUB" --no-load --notify talos 2>&1)"; rc=$?
-{ [ "$rc" = 0 ] && <<<"$out" grep -q 'warning: --notify talos: the talos-app command was not found' && [ ! -e "$XDG_CONFIG_HOME/talos/talos-app-bin" ]; } \
-  && ok "--notify talos warns, and records nothing, when talos-app is missing" || no "no warning for a missing talos-app (rc=$rc)" "$(printf '%s' "$out" | grep -i talos-app)"
-
+# The sections below are parts that share nothing but the stub Chronos: each runs in a folder of its own ($SB is the part's), side by side
+# (TALOS_TEST_JOBS at once, else a third of the cores, 2 to 6), and its lines are printed whole.
+part_fresh(){
 # ---- 2. a real install with the stub Chronos
 fresh_home h2; A="$HOME/agent"
 out="$(bash "$KIT/install.sh" --agent-dir "$A" --chronos-path "$STUB" --no-load --notify macos 2>&1)"; rc=$?
@@ -112,14 +97,37 @@ sed -i.bak 's/"matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit"/"matcher": "Ba
 vi2="$(cd "$A" && bash scripts/verify-install.sh 2>&1)"
 mv "$A/.claude/settings.json.keep" "$A/.claude/settings.json"
 <<<"$vi2" grep -q 'registered for Bash only' && ok "verify-install notes a pre-tool guard registered for Bash only (it does not cover the file tools)" || no "verify-install does not note a Bash-only pre-tool guard"
-# K5b: a fresh install is a working agent. The default is rendered, the floor rules are in it, and the closing message does not make the interview a prerequisite.
+# K5b: a fresh install is a working agent. The default is rendered, the memory rules are beside it, and the closing message does not make the interview a prerequisite.
 if ! grep -q 'talos:placeholder' "$A/CLAUDE.md"; then ok "a fresh install renders CLAUDE.md (no placeholder marker left)"; else no "fresh install left the placeholder CLAUDE.md"; fi
-_fl=""; for ph in 'do not retry or route around' 'never send, post, delete, spend or share' 'carries the substance' 'only one process may hold a channel' 'never infer authority' 'Never do these' '## 8. Guardrails'; do
-  grep -qF "$ph" "$A/CLAUDE.md" || _fl="$_fl [$ph]"; done
-[ -z "$_fl" ] && ok "the installed CLAUDE.md carries every floor rule (ACTION RULE, scheduled runs, channel reply, one poller, who approves, NEVER_DO, GUARDRAILS)" || no "installed CLAUDE.md lacks:$_fl"
+{ ! grep -q '\[R-' "$A/CLAUDE.md" && [ -f "$A/.claude/rules/talos-memory.md" ]; } \
+  && ok "the installed CLAUDE.md has no Talos rules, and the memory rules are in their own file" || no "installed CLAUDE.md or talos-memory.md wrong"
 { <<<"$out" grep -qi 'ready' && <<<"$out" grep -qi 'optional' && ! <<<"$out" grep -q 'then say:  Read BOOTSTRAP'; } \
   && ok "install's closing message says the agent is ready and the interview is optional" || no "closing message wrong" "$(printf '%s' "$out" | tail -8)"
 [ ! -e "$SB/launchctl.calls" ] && ok "launchctl was never called" || no "launchctl WAS called" "$(cat "$SB/launchctl.calls")"
+
+# ---- 3. second install is refused, with the upgrade hint for its layout (the plugin layout: talos update, not upgrade.sh)
+out="$(bash "$KIT/install.sh" --agent-dir "$A" --chronos-path "$STUB" --no-load 2>&1)"; rc=$?
+{ [ "$rc" != 0 ] && <<<"$out" grep -q 'bin/talos-update" update --agent' && ! <<<"$out" grep -q 'upgrade.sh'; } && ok "re-running install on an installed folder is refused and points at the release's talos-update" || no "second install was not refused with the talos-update hint (rc=$rc)"
+}
+
+part_variants(){
+# ---- 1. --dry-run changes nothing
+fresh_home h1
+out="$(bash "$KIT/install.sh" --agent-dir "$HOME/agent" --chronos-path "$STUB" --notify macos --dry-run 2>&1)"; rc=$?
+[ "$rc" = 0 ] && ok "--dry-run exits 0" || no "--dry-run exited $rc" "$(printf '%s' "$out" | tail -3)"
+{ [ ! -e "$HOME/agent" ] && [ ! -e "$HOME/.config" ] && [ ! -e "$HOME/.chronos" ]; } && ok "--dry-run created nothing" || no "--dry-run wrote files"
+<<<"$out" grep -q 'would:' && ok "--dry-run prints a plan" || no "--dry-run printed no plan"
+
+# ---- 1b. --notify talos records the absolute path of talos-app, or warns when it is missing (R1-4)
+fresh_home h1b; A="$HOME/agent"
+printf '#!/bin/bash\nexit 0\n' > "$HOME/bin/talos-app"; chmod +x "$HOME/bin/talos-app"
+out="$(bash "$KIT/install.sh" --agent-dir "$A" --chronos-path "$STUB" --no-load --notify talos 2>&1)"; rc=$?
+{ [ "$rc" = 0 ] && [ "$(cat "$XDG_CONFIG_HOME/talos/talos-app-bin" 2>/dev/null)" = "$HOME/bin/talos-app" ]; } \
+  && ok "--notify talos records the absolute path of talos-app" || no "talos-app path not recorded (rc=$rc)" "$(cat "$XDG_CONFIG_HOME/talos/talos-app-bin" 2>&1)"
+fresh_home h1c; A="$HOME/agent"
+out="$(PATH="$HOME/bin:/usr/bin:/bin" bash "$KIT/install.sh" --agent-dir "$A" --chronos-path "$STUB" --no-load --notify talos 2>&1)"; rc=$?
+{ [ "$rc" = 0 ] && <<<"$out" grep -q 'warning: --notify talos: the talos-app command was not found' && [ ! -e "$XDG_CONFIG_HOME/talos/talos-app-bin" ]; } \
+  && ok "--notify talos warns, and records nothing, when talos-app is missing" || no "no warning for a missing talos-app (rc=$rc)" "$(printf '%s' "$out" | grep -i talos-app)"
 
 # ---- 2b. an older Chronos without --quiet still installs; its output is shown, labelled
 fresh_home h2b
@@ -154,11 +162,9 @@ import json,sys
 d={j["id"]:j for j in json.load(open(sys.argv[1]))}
 assert all(d[i]["restricted"] is False and "allowed_tools" not in d[i] for i in ("talos-morning-brief","talos-state-sweep"))
 PY
+}
 
-# ---- 3. second install is refused, with the upgrade hint for its layout (the plugin layout: talos update, not upgrade.sh)
-out="$(bash "$KIT/install.sh" --agent-dir "$A" --chronos-path "$STUB" --no-load 2>&1)"; rc=$?
-{ [ "$rc" != 0 ] && <<<"$out" grep -q 'bin/talos-update" update --agent' && ! <<<"$out" grep -q 'upgrade.sh'; } && ok "re-running install on an installed folder is refused and points at the release's talos-update" || no "second install was not refused with the talos-update hint (rc=$rc)"
-
+part_aside(){
 # A fresh install can set aside the default folder, including an earlier stamped agent.
 for earlier in folder agent; do
   fresh_home "earlier $earlier"
@@ -191,7 +197,9 @@ for earlier in folder agent; do
     && ok "saved the earlier $earlier intact and installed a fresh agent" || no "earlier $earlier reinstall failed (rc=$rc)" "$out"
   grep -Fq 'Quit the Talos app and stop any agent sessions' <<<"$out" && ok "the move warns to quit the app and stop sessions first" || no "no quit-the-app line before the move" "$out"
 done
+}
 
+part_add(){
 # ---- 3b. --add-to-existing: Chronos and the jobs are added to an agent that exists, and nothing in the folder is overwritten
 fresh_home h3b2; A="$HOME/agent"
 bash "$KIT/install.sh" --agent-dir "$A" --no-chronos >/dev/null 2>&1 || no "setup for --add-to-existing failed"
@@ -218,7 +226,9 @@ on=$(python3 -c 'import json,sys; print(",".join(sorted(j["id"] for j in json.lo
 fresh_home h3b3; mkdir -p "$HOME/plain"; echo x > "$HOME/plain/a.txt"
 bash "$KIT/install.sh" --agent-dir "$HOME/plain" --chronos-path "$STUB" --no-load --add-to-existing >/dev/null 2>&1; rc=$?
 { [ "$rc" != 0 ] && [ ! -e "$CHRONOS_CONFIG" ] && [ ! -e "$HOME/plain/.talos-version" ]; } && ok "--add-to-existing refuses a folder that is not a Talos agent, and writes nothing" || no "--add-to-existing touched a plain folder (rc=$rc)"
+}
 
+part_vault(){
 # ---- 3c. review fixes: vault safety, idempotent re-runs, flag values, the old default folder
 fresh_home h3c; A="$HOME/agent"
 mkdir -p "$HOME/work"; ( cd "$HOME/work" && git init -q clone && git -C clone remote add origin https://github.com/someone/talos.git )
@@ -276,7 +286,9 @@ bash "$KIT/install.sh" --agent-dir "$HOME/no/such/parent/agent" --no-chronos --p
 fresh_home h3j
 out="$(bash "$KIT/uninstall.sh" --agent-dir --yes 2>&1)"; rc=$?
 { [ "$rc" = 2 ] && <<<"$out" grep -q 'needs a value'; } && ok "uninstall.sh refuses a flag as the value of --agent-dir" || no "uninstall took --yes as a folder (rc=$rc)" "$(printf '%s' "$out" | tail -2)"
+}
 
+part_owners_chronos(){
 # ---- 3e. the owner's own Chronos is left alone by a DIRECT kit call too (no root installer in front of it)
 for CASE in handmade otherpath; do
   fresh_home "h3e$CASE"; A="$HOME/agent"
@@ -340,7 +352,9 @@ out="$(bash "$KIT/install.sh" --agent-dir "$A" --add-to-existing --no-load 2>&1)
 { [ "$rc" = 0 ] && grep -q "$(cd "$KIT/.." && pwd)/apps/chronos/hooks" "$A/.claude/settings.json" && ! grep -q "$RT/hooks" "$A/.claude/settings.json"; } \
   && ok "a hook that points at the runtime copy of a Desktop checkout is repointed on the move" || no "the hook at the old runtime copy was not repointed (rc=$rc)" "$(printf '%s' "$out" | tail -3)"
 fi
+}
 
+part_refusals(){
 # ---- 4. other refusals
 fresh_home h3
 mkdir -p "$HOME/full"; echo x > "$HOME/full/mine.txt"
@@ -370,7 +384,9 @@ bash "$KIT/install.sh" --agent-dir "$HOME/agent" --no-chronos >/dev/null 2>&1; r
 { [ "$rc" = 0 ] && [ -e "$HOME/agent/BOOTSTRAP.md" ] && [ ! -e "$HOME/.config" ] && [ ! -e "$HOME/.chronos" ] && [ ! -e "$TALOS_VENDOR_DIR/chronos" ] \
   && [ -e "$TALOS_VENDOR_DIR/kit/current/talos-kit/.claude-plugin/plugin.json" ]; } \
   && ok "--no-chronos: agent installed with its plugin release, no Chronos config, no jobs, no clone" || no "--no-chronos left Chronos traces, lacks the release, or failed (rc=$rc)"
+}
 
+part_bundled(){
 # ---- 6. Chronos comes from this repository (apps/chronos): nothing is cloned, and the old clone flags are gone
 fresh_home h5
 if [ "$SHIPPED" = 1 ]; then
@@ -443,7 +459,9 @@ out="$(bash "$KIT/install.sh" --agent-dir "$HOME/agent" --chronos-path "$STUB" -
 mode="$(stat -c %a "$CHRONOS_CONFIG" 2>/dev/null || stat -f %Lp "$CHRONOS_CONFIG")"
 python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))["workspace"]==sys.argv[2] else 1)' "$CHRONOS_CONFIG" "$HOME/agent" \
   && [ "$mode" = 600 ] && [ "$rc" = 0 ] && ok "--set-chronos-workspace repoints it atomically and keeps the file mode" || no "--set-chronos-workspace failed (rc=$rc mode=$mode)"
+}
 
+part_memory(){
 # ---- 6b. --with-memory-search: the dry-run prints the plan and creates nothing; with no Python 3.10+ the install still succeeds (C3)
 fresh_home h6b
 out="$(bash "$KIT/install.sh" --agent-dir "$HOME/agent" --chronos-path "$STUB" --with-memory-search --embed-model small --dry-run 2>&1)"; rc=$?
@@ -470,12 +488,56 @@ else
     && ok "with no Python 3.10+ (and no uv) the install still succeeds, says so, and builds no venv" || no "no-python fallback wrong (rc=$rc)" "$(printf '%s' "$out" | tail -6)"
 fi
 
+# ---- 6c2. Python discovery sees a newer python3.14 (Homebrew's current default) and a plain python3 that is 3.10+
+fresh_home h6c2; mkdir -p "$HOME/pybin"
+# The wrapper must point at a REAL 3.10+ interpreter. Under the system python3 (3.9) `command -v python3` is not one, so look for any 3.10+ and skip when the machine has none.
+_py10=""; for _c in python3.14 python3.13 python3.12 python3.11 python3.10 python3; do
+  # type -P, not command -v: the sourced _talos_py.sh defines a python3() function, which command -v names instead of a file
+  _p="$(type -P "$_c" 2>/dev/null || true)"; [ -n "$_p" ] || continue
+  "$_p" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null && { _py10="$_p"; break; }
+done
+# The check needs python3.14 to be the ONLY 3.10+ on its PATH, and that PATH keeps /usr/bin and /bin for the tools setup.sh
+# runs. A system whose /usr/bin already has a 3.10+ (most Linux) would rightly be found first, so it proves nothing there.
+_sys10=""; for _p in /usr/bin/python3* /bin/python3*; do
+  case "$_p" in *-config) continue ;; esac
+  [ -x "$_p" ] && "$_p" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null && { _sys10="$_p"; break; }
+done
+if [ -n "$_sys10" ]; then
+  echo "  skip setup.sh python3.14 discovery ($_sys10 is already a Python 3.10+, so python3.14 cannot be the only one on PATH)"
+elif [ -n "$_py10" ]; then
+  printf '#!/bin/bash\nexec %s "$@"\n' "$_py10" > "$HOME/pybin/python3.14"; chmod +x "$HOME/pybin/python3.14"
+  out="$(PATH="$HOME/pybin:/usr/bin:/bin" bash "$KIT/scripts/memory/setup.sh" --dry-run 2>&1)"
+  <<<"$out" grep -q "python:  *$HOME/pybin/python3.14" && ok "setup.sh finds a python3.14 when it is the only 3.10+ on PATH" || no "python3.14 not found" "$(printf '%s' "$out" | grep python:)"
+else
+  echo "  skip setup.sh python3.14 discovery (no Python 3.10+ on this machine to wrap)"
+fi
+
+# ---- 6d. --with-vault: a private vault, validated first, never inside the agent or on synced storage (S2)
+fresh_home h6d
+out="$(bash "$KIT/install.sh" --agent-dir "$HOME/agent" --no-chronos --with-vault "$HOME/private-vault" --dry-run 2>&1)"; rc=$?
+{ [ "$rc" = 0 ] && <<<"$out" grep -q 'private-vault' && [ ! -e "$HOME/private-vault" ] && [ ! -e "$HOME/agent" ]; } && ok "--with-vault --dry-run prints the plan and creates nothing" || no "vault dry-run wrong (rc=$rc)" "$(printf '%s' "$out" | tail -4)"
+out="$(bash "$KIT/install.sh" --agent-dir "$HOME/agent" --no-chronos --with-vault "$HOME/private-vault" 2>&1)"; rc=$?
+{ [ "$rc" = 0 ] && [ -f "$HOME/private-vault/CLAUDE.md" ] && [ -f "$HOME/private-vault/_guard-terms.txt" ] && [ ! -e "$HOME/private-vault/_guard-terms.txt.example" ] \
+  && [ "$(cat "$XDG_CONFIG_HOME/talos/vault-dir")" = "$HOME/private-vault" ] && <<<"$out" grep -q '## Personal vault'; } \
+  && ok "--with-vault copies the vault template, records its path, and prints the block to add to CLAUDE.md" || no "vault install wrong (rc=$rc)" "$(printf '%s' "$out" | tail -5)"
+mode="$(stat -c %a "$HOME/private-vault" 2>/dev/null || stat -f %Lp "$HOME/private-vault")"; [ "$mode" = 700 ] && ok "the vault folder is mode 700" || no "vault mode is $mode"
+grep -v '^#' "$HOME/private-vault/_guard-terms.txt" | grep -q '[a-z]' && no "the shipped guard-terms file contains terms" || ok "the vault's guard-terms file ships with comments only, no terms"
+fresh_home h6e
+bash "$KIT/install.sh" --agent-dir "$HOME/agent" --no-chronos --with-vault "$HOME/agent/vault" >/dev/null 2>&1 && no "vault allowed inside the agent folder" || ok "--with-vault inside the agent folder is refused"
+bash "$KIT/install.sh" --agent-dir "$HOME/agent2" --no-chronos --with-vault "$HOME/Google Drive/vault" >/dev/null 2>&1 && no "vault allowed on synced storage" || ok "--with-vault on synced storage is refused"
+mkdir -p "$HOME/occupied"; echo x > "$HOME/occupied/f"; bash "$KIT/install.sh" --agent-dir "$HOME/agent3" --no-chronos --with-vault "$HOME/occupied" >/dev/null 2>&1 && no "vault allowed into a non-empty folder" || ok "--with-vault into a non-empty folder is refused"
+[ ! -e "$HOME/agent2" ] && [ ! -e "$HOME/agent3" ] && ok "a refused vault leaves no half-installed agent behind" || no "agent folder created despite a refused vault"
+mkdir -p "$HOME/Documents"; bash "$KIT/install.sh" --agent-dir "$HOME/agent4" --no-chronos --with-vault "$HOME/Documents/vault" >/dev/null 2>&1 && no "vault allowed under ~/Documents" || ok "--with-vault under ~/Documents (iCloud may sync it) is refused"
+}
+
+part_uv(){
 # ---- 6c1. memory/setup.sh on a Mac with no Python 3.10+ fetches a pinned uv into a Talos-owned folder (no network here: a fake curl,
 #      or a tarball the test hands in, which setup.sh takes only from inside the test sandbox)
 # The fake uv: `venv` makes a fake venv whose `python -m pip` works only if --seed was passed; `pip` and everything else
 # is logged and fails, so a run stops right after the step under test.
 if /usr/bin/python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null; then
   echo "skip uv fetch: /usr/bin/python3 is 3.10 or newer"
+  SKIPS=$((SKIPS + 1))
 else
   uvfetch_home(){ # $1 = name; $2 = uname -s answer; a fake curl, uname and sysctl first on PATH, and no uv anywhere
     fresh_home "$1"; export FAKE_UNAME_S="$2" FAKE_UNAME_M=arm64 FAKE_SYSCTL=1 FAKE_CURL_RC=0 FAKE_TARBALL="$SB/uv-fake.tar.gz"; rm -rf "${SB:?}/tmp"; mkdir -p "$SB/tmp"
@@ -605,48 +667,9 @@ FAKEUV
     && ok "voice/setup.sh --kokoro on a stock Mac: the shared venv is built through the fetched uv and the packages go in with it" || no "voice kokoro path wrong (rc=$rc)" "$(printf '%s' "$out" | tail -4; cat "$HOME/uv.calls" 2>/dev/null)"
   unset FAKE_UNAME_S FAKE_UNAME_M FAKE_SYSCTL FAKE_CURL_RC FAKE_TARBALL
 fi
+}
 
-# ---- 6c2. Python discovery sees a newer python3.14 (Homebrew's current default) and a plain python3 that is 3.10+
-fresh_home h6c2; mkdir -p "$HOME/pybin"
-# The wrapper must point at a REAL 3.10+ interpreter. Under the system python3 (3.9) `command -v python3` is not one, so look for any 3.10+ and skip when the machine has none.
-_py10=""; for _c in python3.14 python3.13 python3.12 python3.11 python3.10 python3; do
-  # type -P, not command -v: the sourced _talos_py.sh defines a python3() function, which command -v names instead of a file
-  _p="$(type -P "$_c" 2>/dev/null || true)"; [ -n "$_p" ] || continue
-  "$_p" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null && { _py10="$_p"; break; }
-done
-# The check needs python3.14 to be the ONLY 3.10+ on its PATH, and that PATH keeps /usr/bin and /bin for the tools setup.sh
-# runs. A system whose /usr/bin already has a 3.10+ (most Linux) would rightly be found first, so it proves nothing there.
-_sys10=""; for _p in /usr/bin/python3* /bin/python3*; do
-  case "$_p" in *-config) continue ;; esac
-  [ -x "$_p" ] && "$_p" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null && { _sys10="$_p"; break; }
-done
-if [ -n "$_sys10" ]; then
-  echo "  skip setup.sh python3.14 discovery ($_sys10 is already a Python 3.10+, so python3.14 cannot be the only one on PATH)"
-elif [ -n "$_py10" ]; then
-  printf '#!/bin/bash\nexec %s "$@"\n' "$_py10" > "$HOME/pybin/python3.14"; chmod +x "$HOME/pybin/python3.14"
-  out="$(PATH="$HOME/pybin:/usr/bin:/bin" bash "$KIT/scripts/memory/setup.sh" --dry-run 2>&1)"
-  <<<"$out" grep -q "python:  *$HOME/pybin/python3.14" && ok "setup.sh finds a python3.14 when it is the only 3.10+ on PATH" || no "python3.14 not found" "$(printf '%s' "$out" | grep python:)"
-else
-  echo "  skip setup.sh python3.14 discovery (no Python 3.10+ on this machine to wrap)"
-fi
-
-# ---- 6d. --with-vault: a private vault, validated first, never inside the agent or on synced storage (S2)
-fresh_home h6d
-out="$(bash "$KIT/install.sh" --agent-dir "$HOME/agent" --no-chronos --with-vault "$HOME/private-vault" --dry-run 2>&1)"; rc=$?
-{ [ "$rc" = 0 ] && <<<"$out" grep -q 'private-vault' && [ ! -e "$HOME/private-vault" ] && [ ! -e "$HOME/agent" ]; } && ok "--with-vault --dry-run prints the plan and creates nothing" || no "vault dry-run wrong (rc=$rc)" "$(printf '%s' "$out" | tail -4)"
-out="$(bash "$KIT/install.sh" --agent-dir "$HOME/agent" --no-chronos --with-vault "$HOME/private-vault" 2>&1)"; rc=$?
-{ [ "$rc" = 0 ] && [ -f "$HOME/private-vault/CLAUDE.md" ] && [ -f "$HOME/private-vault/_guard-terms.txt" ] && [ ! -e "$HOME/private-vault/_guard-terms.txt.example" ] \
-  && [ "$(cat "$XDG_CONFIG_HOME/talos/vault-dir")" = "$HOME/private-vault" ] && <<<"$out" grep -q '## Personal vault'; } \
-  && ok "--with-vault copies the vault template, records its path, and prints the block to add to CLAUDE.md" || no "vault install wrong (rc=$rc)" "$(printf '%s' "$out" | tail -5)"
-mode="$(stat -c %a "$HOME/private-vault" 2>/dev/null || stat -f %Lp "$HOME/private-vault")"; [ "$mode" = 700 ] && ok "the vault folder is mode 700" || no "vault mode is $mode"
-grep -v '^#' "$HOME/private-vault/_guard-terms.txt" | grep -q '[a-z]' && no "the shipped guard-terms file contains terms" || ok "the vault's guard-terms file ships with comments only, no terms"
-fresh_home h6e
-bash "$KIT/install.sh" --agent-dir "$HOME/agent" --no-chronos --with-vault "$HOME/agent/vault" >/dev/null 2>&1 && no "vault allowed inside the agent folder" || ok "--with-vault inside the agent folder is refused"
-bash "$KIT/install.sh" --agent-dir "$HOME/agent2" --no-chronos --with-vault "$HOME/Google Drive/vault" >/dev/null 2>&1 && no "vault allowed on synced storage" || ok "--with-vault on synced storage is refused"
-mkdir -p "$HOME/occupied"; echo x > "$HOME/occupied/f"; bash "$KIT/install.sh" --agent-dir "$HOME/agent3" --no-chronos --with-vault "$HOME/occupied" >/dev/null 2>&1 && no "vault allowed into a non-empty folder" || ok "--with-vault into a non-empty folder is refused"
-[ ! -e "$HOME/agent2" ] && [ ! -e "$HOME/agent3" ] && ok "a refused vault leaves no half-installed agent behind" || no "agent folder created despite a refused vault"
-mkdir -p "$HOME/Documents"; bash "$KIT/install.sh" --agent-dir "$HOME/agent4" --no-chronos --with-vault "$HOME/Documents/vault" >/dev/null 2>&1 && no "vault allowed under ~/Documents" || ok "--with-vault under ~/Documents (iCloud may sync it) is refused"
-
+part_pointer(){
 # ---- 6f. --global-pointer: an opt-in block in ~/.claude/CLAUDE.md, removed again by uninstall, nothing else touched (S7)
 fresh_home h6f; mkdir -p "$HOME/.claude"
 printf '# My global rules\n\n- be brief\n' > "$HOME/.claude/CLAUDE.md"
@@ -691,7 +714,9 @@ fresh_home h8b; A="$HOME/agent"
 bash "$KIT/install.sh" --agent-dir "$A" --chronos-path "$STUB" --no-load --no-session-hook >/dev/null 2>&1
 uout="$(bash "$A/uninstall.sh" 2>&1)"
 <<<"$uout" grep -q 'Your agent folder .* was not touched' && ok "when uninstall edited nothing in the agent folder it says it was not touched" || no "wrong message when nothing was edited" "$(printf '%s' "$uout" | tail -2)"
+}
 
+part_uninstall(){
 # ---- 7b. uninstall deletes ONLY the names the kit writes in ~/.config/talos; everything else survives (K0, R1-2)
 # Feed the answer through a real terminal. The pty queues input until uninstall reads it.
 pty(){ local typed="$1"; shift
@@ -758,7 +783,9 @@ rm -f "$A/unguarded-uninstall.sh"
 # which only read); nothing here is loaded, so nothing may be changed
 { [ -s "$SB/launchctl.calls" ] && ! grep -Eqv '^launchctl print(-disabled)? ' "$SB/launchctl.calls"; } && ok "--purge-app with no Talos login job only asks launchctl, and changes nothing there" || no "launchctl was not asked, or was asked to change something" "$(cat "$SB/launchctl.calls" 2>&1)"
 rm -f "$SB/launchctl.calls"
+}
 
+part_memory_gone(){
 # ---- 7c. --remove-memory-search removes what memory search put there, and keeps what the voice setup shares
 fresh_home h7c; DT="$HOME/.local/share/talos"
 mkdir -p "$DT/venv/bin" "$DT/models/fastembed" "$DT/models/bge-reranker-v2-m3-int8" "$DT/models/kokoro" "$DT/models/diarization"
@@ -797,6 +824,22 @@ if [ -n "${TALOS_TEST_CHRONOS:-}" ] && [ -f "$TALOS_TEST_CHRONOS/install.sh" ]; 
 else
   echo "  skip real-Chronos install (set TALOS_TEST_CHRONOS=/path/to/chronos to run it)"
 fi
+}
+
+PARTS="fresh variants aside add vault owners_chronos refusals bundled memory uv pointer uninstall memory_gone"
+J="${TALOS_TEST_JOBS:-$(( $(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 6) / 3 ))}"; [ "$J" -ge 2 ] || J=2; [ "$J" -le 6 ] || J=6
+for p in $PARTS; do
+  while [ "$(jobs -rp | wc -l)" -ge "$J" ]; do sleep 0.1; done
+  ( SB="$SB/$p"; mkdir "$SB"; PASS=0; FAIL=0; SKIPS=0; "part_$p"; echo "part done $PASS $FAIL $SKIPS" ) > "$SB/$p.log" 2>&1 &
+done
+wait
+for p in $PARTS; do
+  grep -v '^part done ' "$SB/$p.log"
+  read -r a b c <<< "$(sed -n 's/^part done //p' "$SB/$p.log")"
+  [ -n "${c:-}" ] || { no "part $p ended early" "$(tail -3 "$SB/$p.log")"; continue; }
+  [ $((a + b + c)) -gt 0 ] || no "part $p checked nothing"
+  PASS=$((PASS + a)); FAIL=$((FAIL + b)); SKIPS=$((SKIPS + c))
+done
 export HOME="$REALHOME"
 echo "  install: PASS $PASS FAIL $FAIL SKIP $SKIPS"
 [ "$FAIL" -eq 0 ]

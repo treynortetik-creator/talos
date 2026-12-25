@@ -951,10 +951,15 @@ routes.get('*', async (c, next) => {
   const dir = findRuntime(c.get('services'))?.webDir
   if (RESERVED.test(path) || !dir) return next()
   const root = resolve(dir)
-  const direct = path === '/' ? null : fileResponse(root, decodeURIComponentSafe(path), c.req.header('range'))
+  const ask = {
+    range: c.req.header('range'),
+    ifRange: c.req.header('if-range'),
+    ifNoneMatch: c.req.header('if-none-match'),
+  }
+  const direct = path === '/' ? null : fileResponse(root, decodeURIComponentSafe(path), ask)
   if (direct) return direct
   if (extname(path)) return c.json({ error: 'not_found' }, 404)
-  return fileResponse(root, '/index.html') ?? next()
+  return fileResponse(root, '/index.html', { ifNoneMatch: ask.ifNoneMatch }) ?? next()
 })
 
 function decodeURIComponentSafe(p: string): string {

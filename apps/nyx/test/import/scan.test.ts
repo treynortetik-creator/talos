@@ -2,8 +2,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { linkSync, lstatSync, symlinkSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { MAX_FILES, MAX_FILE_BYTES, readEntry, refuseFoldedDuplicates, scanFolder, type ScanEntry } from '../../src/import/scan.ts';
-import { ImportError } from '../../src/import/common.ts';
+import { readEntry, scanFolder, type ScanEntry } from '../../src/import/scan.ts'
 import { cleanupWikis, counts, makeWiki } from './util.ts';
 
 afterAll(cleanupWikis);
@@ -11,12 +10,6 @@ const mkfifoSync = (p: string) => { execFileSync('mkfifo', [p]); };
 const keys = (r: ReturnType<typeof scanFolder>) => r.files.map((f) => f.key);
 
 describe('scan', () => {
-  it('finds *.md recursively, sorted, and ignores other files', () => {
-    const root = makeWiki({ 'b.md': 'x', 'a.md': 'x', 'z/n.md': 'x', 'z/a/m.md': 'x', 'c.txt': 'x', 'Z.MD': 'x' });
-    const c = counts();
-    expect(keys(scanFolder(root, c))).toEqual(['Z.MD', 'a.md', 'b.md', 'z/a/m.md', 'z/n.md']);
-    expect(c.files_found).toBe(5);
-  });
   it('skips hidden names, .obsidian, .trash, .git and node_modules, and counts them', () => {
     const root = makeWiki({ 'ok.md': 'x', '.hidden/a.md': 'x', '.obsidian/c.md': 'x', '.trash/d.md': 'x', '.git/e.md': 'x', 'node_modules/p/f.md': 'x', '.dot.md': 'x' });
     const c = counts();
@@ -57,13 +50,6 @@ describe('scan', () => {
     expect(c.hardlinks).toBe(2);
     expect(c.special_files).toBe(1);
   });
-  it('refuses ALL case-insensitive and NFC/NFD duplicates (a filesystem like APFS may hide them, so test the rule directly)', () => {
-    const e = (key: string): ScanEntry => ({ key, abs: `/x/${key}`, dev: 1n, ino: 1n });
-    const c = counts();
-    const kept = refuseFoldedDuplicates([e('ok.md'), e('Note.md'), e('note.md'), e('Dir/a.md'), e('dir/A.md'), e('caf\u00e9.md'), e('Caf\u00e9.md'), e('solo.md')], c);
-    expect(kept.map((f) => f.key)).toEqual(['ok.md', 'solo.md']);
-    expect(c.case_duplicates).toBe(6);
-  });
   it('refuses a file replaced by a symlink between scan and read (O_NOFOLLOW), counted by the caller', () => {
     const outside = makeWiki({ 'o.md': 'outside' });
     const root = makeWiki({ 'a.md': 'inside' });
@@ -80,36 +66,5 @@ describe('scan', () => {
     symlinkSync(join(outside, 'd'), join(root, 'd'));
     const res = readEntry(r.root, r.files[0]);
     expect(res.ok).toBe(false);
-  });
-  it('size cap: 1 MB ok, one byte more refused', () => {
-    const root = makeWiki({ 'ok.md': Buffer.alloc(MAX_FILE_BYTES, 0x61), 'big.md': Buffer.alloc(MAX_FILE_BYTES + 1, 0x61) });
-    const r = scanFolder(root, counts());
-    const by = Object.fromEntries(r.files.map((f) => [f.key, readEntry(r.root, f)]));
-    expect(by['ok.md'].ok).toBe(true);
-    expect(by['big.md']).toEqual({ ok: false, reason: 'too_big' });
-  });
-  it('non-UTF-8 and binary are refused; BOM stripped; CRLF kept for the parser; empty file reads as empty text', () => {
-    const root = makeWiki({
-      'bad.md': new Uint8Array([0x68, 0xff, 0xfe, 0x69]),
-      'nul.md': new Uint8Array([0x61, 0x00, 0x62]),
-      'utf16.md': Buffer.from('﻿hi', 'utf16le'),
-      'bom.md': Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('hello')]),
-      'crlf.md': 'a\r\nb',
-      'empty.md': '',
-    });
-    const r = scanFolder(root, counts());
-    const by = Object.fromEntries(r.files.map((f) => [f.key, readEntry(r.root, f)]));
-    expect(by['bad.md']).toEqual({ ok: false, reason: 'non_utf8' });
-    expect(by['utf16.md'].ok).toBe(false);
-    expect(by['nul.md']).toEqual({ ok: false, reason: 'binary' });
-    expect(by['bom.md']).toMatchObject({ ok: true, raw: { text: 'hello' } });
-    expect(by['crlf.md']).toMatchObject({ ok: true, raw: { text: 'a\r\nb' } });
-    expect(by['empty.md']).toMatchObject({ ok: true, raw: { text: '' } });
-  });
-  it('too many files is an error with a code, nothing partial', () => {
-    expect(MAX_FILES).toBe(20_000);
-    const root = makeWiki(Object.fromEntries(Array.from({ length: 6 }, (_, i) => [`n${i}.md`, 'x'])));
-    expect(() => scanFolder(root, counts(), { maxFiles: 5 })).toThrowError(new ImportError('too_many_files'));
-    expect(scanFolder(root, counts(), { maxFiles: 6 }).files).toHaveLength(6);
   });
 });

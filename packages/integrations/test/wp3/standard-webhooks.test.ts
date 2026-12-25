@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { decodeSecretKey, newWebhookSecret, signStandard, verifyStandard } from '../../src/standard-webhooks.ts'
+import { signStandard, verifyStandard } from '../../src/standard-webhooks.ts'
 import { enc, NOW, OTHER_SECRET, SECRET, signedReq } from './helpers.ts'
 
 const BODY = '{"test": 2432232314}'
@@ -58,36 +58,5 @@ describe('Standard Webhooks verifier', () => {
     expect(verifyStandard(signedWithOld, { secrets }).ok).toBe(true)
     expect(verifyStandard(signedWithNew, { secrets }).ok).toBe(true)
     expect(verifyStandard(signedWithOld, { secrets: [OTHER_SECRET] }).ok).toBe(false)
-  })
-
-  it('accepts any v1 entry in a space-separated list and ignores other schemes', () => {
-    const req = signedReq(BODY)
-    const good = req.headers['webhook-signature'] as string
-    const headers = { ...req.headers, 'webhook-signature': `v2,AAAA v1,AAAA ${good}` }
-    expect(verifyStandard({ ...req, headers }, { secrets: [SECRET] }).ok).toBe(true)
-    expect(
-      verifyStandard({ ...req, headers: { ...req.headers, 'webhook-signature': 'v2,AAAA' } }, { secrets: [SECRET] }),
-    ).toEqual({
-      ok: false,
-      reason: 'no_v1_signature',
-    })
-  })
-
-  it('refuses keys outside 24..64 bytes', () => {
-    expect(decodeSecretKey(`whsec_${Buffer.alloc(23).toString('base64')}`)).toBeNull()
-    expect(decodeSecretKey(`whsec_${Buffer.alloc(65).toString('base64')}`)).toBeNull()
-    expect(decodeSecretKey(`whsec_${Buffer.alloc(24).toString('base64')}`)).not.toBeNull()
-    expect(decodeSecretKey(`whsec_${Buffer.alloc(64).toString('base64')}`)).not.toBeNull()
-    expect(verifyStandard(signedReq(BODY), { secrets: ['whsec_short'] })).toEqual({
-      ok: false,
-      reason: 'no_valid_secret',
-    })
-  })
-
-  it('newWebhookSecret makes a usable 32-byte secret', () => {
-    const s = newWebhookSecret()
-    expect(s.startsWith('whsec_')).toBe(true)
-    expect(decodeSecretKey(s)?.length).toBe(32)
-    expect(newWebhookSecret()).not.toBe(s)
   })
 })

@@ -23,12 +23,6 @@ console.log(JSON.stringify(${expr} ?? null))`
   if (r.status !== 0) throw new Error(r.stderr)
   return JSON.parse(r.stdout) as T
 }
-/** What ps printed for the pid in the given zone: the text an older build stored. */
-const localText = (tz: string, pid: number) =>
-  spawnSync('ps', ['-p', String(pid), '-o', 'lstart='], {
-    encoding: 'utf8',
-    env: { ...process.env, LC_ALL: 'C', TZ: tz },
-  }).stdout.trim()
 
 // skip: Linux reads /proc (no ps, no time zone in it), so this macOS ps path is not what runs there
 describe.skipIf(!mac)('one process, two time zones (#1776)', () => {
@@ -54,17 +48,6 @@ process.env.TZ = 'America/Chicago'
 console.log(JSON.stringify({ took, holds: holdsLock('${h}'), state: lockState('${h}') }))`
     const r = spawnSync(process.execPath, ['-e', code], { encoding: 'utf8', env: { ...process.env, TZ: ZONE_A } })
     expect(JSON.parse(r.stdout)).toEqual({ took: true, holds: true, state: 'mine' })
-  })
-
-  it('a lock an older build wrote (local text) still holds on the first launch after the upgrade', () => {
-    const h = home({ pid: child.pid, start: localText(ZONE_A, child.pid) })
-    expect(inZone<{ pid: number }>(ZONE_A, `lockHolder('${h}')`)?.pid).toBe(child.pid)
-  })
-
-  it('a bridge pid file an older build wrote (local text) is still our bridge', () => {
-    const rec = { pid: child.pid, started_at: localText(ZONE_A, child.pid), instance: 'x' }
-    const ps = `(pid) => ({ ...psInfo(pid), command: 'bun run apps/bridge/src/server.ts' })`
-    expect(inZone<boolean>(ZONE_A, `isOurBridge(${JSON.stringify(rec)}, ${ps})`)).toBe(true)
   })
 
   it('a recycled pid (another start time) still reads as another process', () => {

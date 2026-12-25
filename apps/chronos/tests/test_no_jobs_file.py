@@ -15,9 +15,8 @@ from api_helpers import *  # noqa: E402,F401,F403
 NOW = "2026-10-05T09:00"
 
 
-def cli(e, args):
-    env = e.env(CHRONOS_NOW=NOW)
-    return subprocess.run([sys.executable, CLI] + list(args), env=env, input="", capture_output=True, text=True, timeout=60)
+def ask(e, args):
+    return cli(args, e.env(CHRONOS_NOW=NOW))
 
 
 class NoJobsFile(unittest.TestCase):
@@ -32,20 +31,20 @@ class NoJobsFile(unittest.TestCase):
         self.assertEqual(C.load_jobs(self.e.cfg), [])
 
     def test_list_prints_nothing_and_exits_0(self):
-        r = cli(self.e, ["list"])
+        r = ask(self.e, ["list"])
         self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "", ""))
 
     def test_due_is_empty_and_exits_0(self):
-        r = cli(self.e, ["due"])
+        r = ask(self.e, ["due"])
         self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "", ""))
 
     def test_triggers_dry_exits_0(self):
-        r = cli(self.e, ["triggers", "--dry"])
+        r = ask(self.e, ["triggers", "--dry"])
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertNotIn("unreadable", r.stdout + r.stderr)
 
     def test_field_prints_empty_and_exits_0(self):
-        r = cli(self.e, ["field", "morning", "model"])
+        r = ask(self.e, ["field", "morning", "model"])
         self.assertEqual((r.returncode, r.stdout.strip()), (0, ""), r.stderr)
         self.assertNotIn("Traceback", r.stderr)
 
@@ -76,12 +75,12 @@ class CorruptJobsFile(unittest.TestCase):
         self.e.cleanup()
 
     def test_due_still_fails(self):
-        r = cli(self.e, ["due"])
+        r = ask(self.e, ["due"])
         self.assertEqual(r.returncode, 3)
         self.assertIn("unreadable", r.stderr)
 
     def test_list_fails_with_a_message_not_a_traceback(self):
-        r = cli(self.e, ["list"])
+        r = ask(self.e, ["list"])
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("unreadable", r.stderr)
         self.assertNotIn("Traceback", r.stderr)

@@ -2,7 +2,7 @@
 // is started with, what it is given on stdin, the output it will and won't accept, the timeout that kills the whole process
 // group, the cache, the floor under the model's tag, and the kill switch. The real claude is never run.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -11,7 +11,6 @@ import {
   EXPLAIN_TIMEOUT_MS,
   type Explainer,
   explainToCard,
-  resolveExplainerClaude,
 } from '../src/permission/explainer.ts'
 import { fixture, sleep, waitFor } from './helpers.ts'
 
@@ -96,12 +95,6 @@ describe('the model answers', () => {
     const r = await make().explain({ ...REQ, input: 'ls' })
     expect(r.ok && r.sentence).toBe('Shows the files in a folder[U+202E].')
   })
-
-  test('a call too long to send is not explained and the CLI is not started', async () => {
-    const r = await make().explain({ ...REQ, input: 'x'.repeat(9000) })
-    expect(r.ok).toBe(false)
-    expect(calls()).toBe(0)
-  })
 })
 
 describe('exactly how the CLI is started', () => {
@@ -130,7 +123,7 @@ describe('exactly how the CLI is started', () => {
       '--setting-sources',
       'project',
       '--settings',
-      '{"disableAllHooks":true,"disableClaudeAiConnectors":true}',
+      '{"disableAllHooks":true,"disableClaudeAiConnectors":true,"cleanupPeriodDays":36500}',
       '--system-prompt',
       EXPLAIN_SYSTEM_PROMPT,
     ])
@@ -203,17 +196,6 @@ describe('the floor under the model', () => {
     expect(stdin().split('\n')[0]).toContain('UNTRUSTED DATA')
   })
 
-  test('a run that fails still gets the floor: a call the floor finds worrying shows a ready explanation from the floor alone, no mismatch', async () => {
-    setMode('exit1')
-    const e = await explainToCard(make(), REQ)
-    expect(e).toEqual({
-      status: 'ready',
-      tag: 'Deletes',
-      mismatch: false, // a failed run said nothing about the description: no mismatch, so "for this session" still counts
-      sentence: 'Talos could not get a plain explanation, but it sees that this deletes files.',
-    })
-  })
-
   test('a timeout, an answer that does not parse and a call too long to send get the floor too', async () => {
     setMode('sleep')
     expect(await explainToCard(make({ timeoutMs: 300 }), REQ)).toMatchObject({
@@ -278,16 +260,6 @@ describe('the floor under the model', () => {
       sentence: "Deletes the folder. Talos can't read all of this command.",
       said: 'Deletes the folder.',
     })
-  })
-})
-
-describe('finding the CLI and the switch', () => {
-  test('claude in the installer’s folder under HOME counts, like the live launch (#1822)', () => {
-    mkdirSync(join(dir, 'home', '.local', 'bin'), { recursive: true })
-    writeFileSync(join(dir, 'home', '.local', 'bin', 'claude'), '#!/bin/sh\n', { mode: 0o755 })
-    expect(resolveExplainerClaude({ PATH: join(dir, 'empty'), HOME: join(dir, 'home') })).toBe(
-      join(dir, 'home', '.local', 'bin', 'claude'),
-    )
   })
 })
 

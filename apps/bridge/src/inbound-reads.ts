@@ -26,6 +26,7 @@ import type { Inbound } from './inbound.ts'
 import { type Item, type Of, READ_MAX_AGE_MS } from './inbound-shared.ts'
 import { say } from './owner-words.ts'
 import { RelayHttpError } from './relay-http.ts'
+import { warmThread } from './router/warm.ts'
 import { frameBytes } from './transport.ts'
 import { ReadError } from './v2-seams.ts'
 
@@ -209,6 +210,7 @@ export const readsFrames = {
     const fail = (code: ErrorCodeT, message: string) =>
       ctx.transport.sendEphemeral(errorFrame(now(), code, message, f.id))
     try {
+      if (f.type === 'thread.warm') return warmThread(ctx, f.thread_id) // nobody waits for an answer
       let out: Frame
       switch (f.type) {
         case 'search.query': {
@@ -483,12 +485,6 @@ export const readsFrames = {
     // A row whose stand-in is refused too (a malformed id or time) is left out.
     const ok = (m: MessageT) => Message.safeParse(m).success
     page.messages = page.messages.flatMap((m) => (ok(m) ? [m] : ok(tooLarge(m)) ? [tooLarge(m)] : []))
-    // an owner message's undo point, for the "Undo to here" action, when the relay hands it on (undo/marks.ts)
-    if (ctx.undoMarks?.on())
-      page.messages = page.messages.map((m) => {
-        const undo = m.author === 'owner' ? ctx.undoMarks?.of(m.id) : undefined
-        return undo ? { ...m, undo } : m
-      })
     let room = MAX_FRAME_BYTES - frameBytes(historyPageFrame(now, { ...head, messages: [], has_more: true })) - 64
     let kept: MessageT[] = []
     let hasMore = page.hasMore

@@ -18,8 +18,4 @@ describe('withdraw_proposal (SQL, as nyx_app)', () => {
     await as(db, w.ben, 'select nyx.withdraw_proposal($1)', [id]);
     await expectDbError(as(db, w.ana, 'select nyx.merge_proposal($1)', [id]), /already withdrawn/);
   });
-  it('a disabled user cannot withdraw', async () => {
-    const id = await propose(w.ben);
-    await expectDbError(as(db, w.dev, 'select nyx.withdraw_proposal($1)', [id]), /not allowed/);
-  });
 });

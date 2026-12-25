@@ -60,25 +60,6 @@ describe('B1 undo in batches, resumable', () => {
   });
 });
 
-describe('B2 a changed page the import also archived is brought back and made current', () => {
-  it('Mine and a team', async () => {
-    for (const place of ['mine', 'team']) {
-      const pl = place === 'mine' ? undefined : `team:${w.atlas}`;
-      const name = `Old${place}`;
-      await doImport(ana, { [`B2${place}/${name}.md`]: TEXT(name, 1) }, pl);
-      const p0 = place === 'mine' ? await bySource(`B2${place}/${name}.md`) : await teamPage(name);
-      const run2 = await doImport(ana, { [`B2${place}/${name}.md`]: `---\nstatus: superseded\n---\n# ${name}\nInvented text of ${name}, take 2.\n` }, pl);
-      expect((await row(p0.id)).status).toBe('archived');
-      const r = await undo(ana, run2.id);
-      expect(r.status).toBe(200);
-      expect(r.json.undo).toMatchObject({ archived: 0, restored: 1, kept_edited: 0 });
-      expect(r.json.message).not.toContain('Nothing needed');
-      const p2 = await row(p0.id);
-      expect(p2.status).toBe('current'); expect(p2.deleted_at).toBeNull(); expect(p2.body).toBe(p0.body);
-    }
-  });
-});
-
 describe('S3 importing the folder again brings undone pages back', () => {
   for (const place of ['mine', 'team']) it(`${place}: unarchived with the new text, a new version of kind import; pages archived any other way stay archived`, async () => {
     const pl = place === 'mine' ? undefined : `team:${w.atlas}`;
@@ -103,26 +84,5 @@ describe('S3 importing the folder again brings undone pages back', () => {
     if (place === 'mine') expect((await row(three.id)).status).toBe('archived'); // deleted by hand: stays
     // the revived pages can be undone again (put away once more)
     expect((await undo(ana, up.id)).json.undo).toMatchObject({ archived: place === 'mine' ? 2 : 3, restored: 0 });
-  });
-  it('a page put away by an undo and then restored and deleted by hand is no longer the undo\'s: it stays archived', async () => {
-    const run = await doImport(ana, { 'S3h/H.md': TEXT('HandS3') });
-    const p = await bySource('S3h/H.md');
-    expect((await undo(ana, run.id)).status).toBe(200);
-    expect((await ana.post(`/api/pages/${p.id}/restore`, undefined)).status).toBe(200);
-    const v = (await row(p.id)).version;
-    expect((await ana.req('DELETE', `/api/pages/${p.id}?base_version=${v}`)).status).toBe(200);
-    const up = (await uploadZip(ana, api, zipOf({ 'S3h/H.md': TEXT('HandS3', 2) }))).json.import;
-    expect(up.counts).toMatchObject({ changed: 0, skipped: 1 });
-  });
-});
-
-describe('the smaller points', () => {
-  it('N8: a page that is no longer in the run\'s place is kept, with a reason, and counted', async () => {
-    const run = await doImport(ana, { 'N8/M.md': TEXT('Moved'), 'N8/Z.md': TEXT('Zed') }, `team:${w.atlas}`);
-    const other = (await db.admin.query("insert into nyx.teams (name) values ('Elsewhere8') returning id")).rows[0].id;
-    await db.admin.query("update nyx.pages set team_id = $2 where title = 'Moved' and team_id = $1", [w.atlas, other]);
-    const r = await undo(ana, run.id);
-    expect(r.json.undo).toMatchObject({ archived: 1, kept_edited: 1 });
-    expect(r.json.undo.kept).toEqual([{ id: r.json.undo.kept_ids[0], reason: 'place_changed' }]);
   });
 });

@@ -469,9 +469,7 @@ describe('worker tool scope', () => {
       expect(payload.proposed_by).toBe('agent')
       expect(payload.change.op === 'create' && payload.change.draft.thread_id).toBe('trip')
       // nothing is written until the owner approves
-      expect(h.box.api<{ schedules: Array<{ id: string }> }>(['snapshot']).schedules.map((s) => s.id)).not.toContain(
-        'packing-check',
-      )
+      expect(h.jobs().map((s) => s.id)).not.toContain('packing-check')
       await h.app.resolveCard(card, 'primary', card.payload_hash, {
         stepup_token: h.relay.mintStepup(`card:${card.id}`),
       })

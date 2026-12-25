@@ -20,6 +20,8 @@ struct OnboardingExtras: Equatable {
   var replaceHelperOffered = false
   /// #1393: "Fix it and start" is running (up to two minutes): the screen says so and Start again waits.
   var replacing = false
+  /// The last question's words differ on a Mac without a battery.
+  var hasBattery = true
   /// The invite screen: what going on without an invite would set aside (nil: nothing would move).
   var oldRelayWarning: String?
   /// The screen after "Continue without an invite": what was moved, or the problem.
@@ -55,6 +57,8 @@ struct OnboardingActions {
   var withoutInvite: () -> Void = {}
   var wordsMatch: (NSEvent?, NSButton) -> Void = { _, _ in }
   var wordsDontMatch: () -> Void = {}
+  /// The answer to "Keep this Mac awake?".
+  var keepAwake: (Bool) -> Void = { _ in }
   var retryPairing: () -> Void = {}
   /// A start that failed: try again, or copy the details.
   var startAgain: () -> Void = {}
@@ -103,6 +107,7 @@ struct OnboardingRootView: View {
       case .thisMac: ThisMacScreen(flow: flow, extras: extras, actions: actions)
       case .phone: PhoneScreen(flow: flow, actions: actions)
       case .pair: PairScreen(flow: flow, actions: actions)
+      case .awake: AwakeScreen(flow: flow, battery: extras.hasBattery, actions: actions)
       case .join:
         if let join { JoinStepScreen(flow: flow, warning: extras.oldRelayWarning, model: join, actions: actions) }
       case .hello:
@@ -194,6 +199,7 @@ private struct ReadyScreen: View {
           VStack(alignment: .leading, spacing: 8) {
             setupHeading(extras.updatingFolder ? OnboardingCopy.updatingTitle : OnboardingCopy.readyTitle)
             muted(extras.updatingFolder ? OnboardingCopy.updatingBody : OnboardingCopy.readyBody)
+            muted(OnboardingCopy.readyNotes, size: 14).padding(.top, 4)
           }
         }
         // one bar for the whole step, and no time: the work comes in jumps, so any guess at the rest was wrong
@@ -451,7 +457,7 @@ private struct PhoneScreen: View {
           let c = PhoneChoiceLayout.cards
           choice(c[0].icon, c[0].title, c[0].detail, strong: true, action: actions.choosePhone)
           choice(c[1].icon, c[1].title, c[1].detail, strong: false, action: actions.chooseThisMacOnly)
-          choice(c[2].icon, c[2].title, c[2].detail, strong: false, action: actions.chooseJoin)
+          if flow.offersJoinChoice { choice(c[2].icon, c[2].title, c[2].detail, strong: false, action: actions.chooseJoin) }
         }
       }
       .padding(.horizontal, PhoneChoiceLayout.sidePadding)
@@ -460,6 +466,8 @@ private struct PhoneScreen: View {
       Spacer()
     }
   }
+
+  private var cardHeight: CGFloat { PhoneChoiceLayout.cardHeight(count: flow.offersJoinChoice ? 3 : 2) }
 
   private func choice(_ icon: String, _ title: String, _ detail: String, strong: Bool, action: @escaping () -> Void) -> some View {
     Button(action: action) {
@@ -470,7 +478,7 @@ private struct PhoneScreen: View {
           .fixedSize(horizontal: false, vertical: true)
       }
       .padding(PhoneChoiceLayout.inner)
-      .frame(maxWidth: .infinity, minHeight: PhoneChoiceLayout.cardHeight, maxHeight: PhoneChoiceLayout.cardHeight, alignment: .topLeading)
+      .frame(maxWidth: .infinity, minHeight: cardHeight, maxHeight: cardHeight, alignment: .topLeading)
       .background(RoundedRectangle(cornerRadius: 16).fill(OB.paper))
       .overlay(RoundedRectangle(cornerRadius: 16).stroke(strong ? OB.accent : OB.line, lineWidth: 2))
       .contentShape(RoundedRectangle(cornerRadius: 16))
@@ -479,6 +487,52 @@ private struct PhoneScreen: View {
     .accessibilityElement(children: .ignore)
     .accessibilityLabel("\(title). \(detail)")
     .accessibilityAddTraits(.isButton)
+  }
+}
+
+// MARK: The last question: keep this Mac awake
+
+private struct AwakeScreen: View {
+  var flow: OnboardingFlow
+  var battery: Bool
+  var actions: OnboardingActions
+
+  var body: some View {
+    OBFrame(flow: flow) {
+      VStack(alignment: .leading, spacing: 24) {
+        VStack(alignment: .leading, spacing: 8) {
+          setupHeading(OnboardingCopy.awakeTitle(battery: battery))
+          muted(OnboardingCopy.awakeBody)
+        }
+        HStack(spacing: PhoneChoiceLayout.gap) {
+          // the orange frame is the recommendation, not a choice already made: no fill, no check mark, and Return presses neither
+          choice(OnboardingCopy.awakeYes, OnboardingCopy.awakeYesBody, strong: true) { actions.keepAwake(true) }
+          choice(OnboardingCopy.awakeNo, OnboardingCopy.awakeNoBody, strong: false) { actions.keepAwake(false) }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .disabled(flow.start == .starting)  // after a restart: Talos is still starting
+        if battery { muted(OnboardingCopy.awakeLidNote, size: 14) }
+      }
+      .padding(.horizontal, 64)
+    } footer: {
+      Button(OnboardingCopy.back, action: actions.back).buttonStyle(.plain).font(OB.body(14)).foregroundStyle(OB.muted).frame(minHeight: 44)
+      Spacer()
+    }
+  }
+
+  private func choice(_ title: String, _ detail: String, strong: Bool, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      VStack(alignment: .leading, spacing: 8) {
+        Text(title).font(OB.body(17, .semibold)).fixedSize(horizontal: false, vertical: true)
+        Text(detail).font(OB.body(14)).foregroundStyle(OB.muted).fixedSize(horizontal: false, vertical: true)
+      }
+      .padding(20)
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+      .background(RoundedRectangle(cornerRadius: 16).fill(OB.paper))
+      .overlay(RoundedRectangle(cornerRadius: 16).stroke(strong ? OB.accent : OB.line, lineWidth: 2))
+      .contentShape(RoundedRectangle(cornerRadius: 16))
+    }
+    .buttonStyle(.plain)
   }
 }
 
@@ -683,7 +737,8 @@ struct OnboardingWindowView: View {
       .background(PressWindowReader(site: .setup))
       .background(
         SetupWindowWatch(
-          home: NSHomeDirectory(), finished: { coordinator.flow.step == .hello }, needed: { needed },
+          // a close at the last question is not kept as the owner's "not now": the next start asks again
+          home: NSHomeDirectory(), finished: { [.awake, .hello].contains(coordinator.flow.step) }, needed: { needed },
           closed: { coordinator.windowClosed() }, reopened: { appeared() })
       )
       .onAppear { appeared() }

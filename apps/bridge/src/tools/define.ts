@@ -19,6 +19,8 @@ export const AGENT_TOOL_GROUPS = [
   'screen',
   'browser',
   'library',
+  'help',
+  'search',
 ] as const
 export type AgentToolGroup = (typeof AGENT_TOOL_GROUPS)[number]
 
@@ -33,8 +35,8 @@ export type WorkerAccess =
   | { worker: true; locked: false; thread: 'none' | 'read' }
   | { worker: true; locked: true; thread: 'post' | 'read' }
 
-/** The tools that only read a thread's history. A worker's copy is still locked: its own thread, its sub-threads and what the owner linked (tools/index.ts). */
-export const READ_THREAD_TOOLS = ['read_thread'] as const
+/** The tools that only read a thread's history. A worker's copy is still locked: its own thread, its sub-threads and what the owner linked (tools/index.ts). `search_messages` then narrows a worker to its own thread. */
+export const READ_THREAD_TOOLS = ['read_thread', 'search_messages'] as const
 
 /**
  * The locked tools a parent's lead may also point at a sub-thread it answers (one without a lead of its own): what it needs

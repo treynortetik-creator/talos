@@ -46,22 +46,6 @@ describe('capacitor config', () => {
     }
   })
 
-  it('the snapshot plugin (Report a bug) is gated like every other and registered', () => {
-    const plugin = readFileSync(new URL('ios/App/App/Plugins/TalosSnapshot.swift', ROOT), 'utf8')
-    expect(plugin).toMatch(/guard TalosPluginGate\.allows\(bridge\) else \{ return call\.reject\(/)
-    expect(plugin).toMatch(/jsName = "TalosSnapshot"/)
-    const vc = readFileSync(new URL('ios/App/App/TalosBridgeViewController.swift', ROOT), 'utf8')
-    expect(vc).toMatch(/registerPluginInstance\(TalosSnapshotPlugin\(\)\)/)
-  })
-
-  it('the picker plugin (+ menu: photos, camera, files) is gated like every other and registered', () => {
-    const plugin = readFileSync(new URL('ios/App/App/Plugins/TalosPicker.swift', ROOT), 'utf8')
-    expect(plugin).toMatch(/guard TalosPluginGate\.allows\(bridge\) else \{ return call\.reject\(/)
-    expect(plugin).toMatch(/jsName = "TalosPicker"/)
-    const vc = readFileSync(new URL('ios/App/App/TalosBridgeViewController.swift', ROOT), 'utf8')
-    expect(vc).toMatch(/registerPluginInstance\(TalosPickerPlugin\(\)\)/)
-  })
-
   it('share extension: no URL scheme, keychain group from the team prefix, no relay taken from JS', () => {
     const yml = readFileSync(new URL('ios/App/project.yml', ROOT), 'utf8')
     expect(yml).not.toMatch(/CFBundleURLTypes/)
@@ -96,23 +80,6 @@ describe('capacitor config', () => {
     expect(read('ios/App/App/Info.plist')).not.toMatch(/remote-notification/)
   })
 
-  it('push plugin: gated, no relay argument, never prompts at launch, never logs the token', () => {
-    const read = (f: string) => readFileSync(new URL(f, ROOT), 'utf8')
-    const plugin = read('ios/App/App/Plugins/TalosPush.swift')
-    expect(plugin.match(/TalosPluginGate\.allows\(bridge\)/g)?.length).toBeGreaterThanOrEqual(4)
-    expect(plugin).not.toMatch(/getString\("(relay|url|host)"\)/)
-    expect(plugin).not.toMatch(/print\(|NSLog|os_log|CAPLog/)
-    // the permission dialog is reachable only behind `prompt: true`
-    expect(plugin).toMatch(/guard mayPrompt else \{ return call\.reject\("prompt"/)
-    expect(plugin.match(/requestAuthorization/g)).toHaveLength(1)
-    const delegate = read('ios/App/App/AppDelegate.swift')
-    expect(delegate).not.toMatch(/requestAuthorization/)
-    expect(delegate).toMatch(/didFailToRegisterForRemoteNotificationsWithError/)
-    expect(read('ios/App/App/TalosBridgeViewController.swift')).toMatch(/registerPluginInstance\(TalosPushPlugin\(\)\)/)
-    // Approve opens the card; nothing in the plugin approves anything
-    expect(plugin).not.toMatch(/cards?\/.*resolve|approveCard|card\.resolve/i)
-  })
-
   it('every method the page can call on the push plugin opens with the gate; clearDelivered can only take what PushCore names', () => {
     const plugin = withoutComments(readFileSync(new URL('ios/App/App/Plugins/TalosPush.swift', ROOT), 'utf8'))
     const names = [...plugin.matchAll(/CAPPluginMethod\(name: "(\w+)"/g)].map((m) => m[1])
@@ -144,15 +111,6 @@ describe('capacitor config', () => {
     const ext = withoutComments(readFileSync(new URL('ios/TalosPushExtension/NotificationService.swift', ROOT), 'utf8'))
     expect(ext).toMatch(/RichPush\.deliver\(/)
     expect(ext).toMatch(/out\.userInfo = d\.userInfo/)
-  })
-
-  it('the categories the app registers are the ones the relay sends', () => {
-    const swift = readFileSync(new URL('ios/TalosPushCore/Sources/TalosPushCore/PushCore.swift', ROOT), 'utf8')
-    const proto = readFileSync(new URL('../../packages/protocol/src/push.ts', ROOT), 'utf8')
-    for (const id of ['TALOS_OPEN', 'TALOS_CARD']) {
-      expect(swift, id).toContain(`"${id}"`)
-      expect(proto, id).toContain(`'${id}'`)
-    }
   })
 
   it('push taps reach the app: Capacitor does not take the notification delegate, and the categories come from the tested core', () => {

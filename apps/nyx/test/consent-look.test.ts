@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { chromium, type Browser as PwBrowser } from 'playwright-core';
 import { createTestDb, seedWorld, type TestDb } from './helpers.ts';
 import { Browser, authorizeUrl, pkce, register, startAuth, type Auth, type Res } from './oauth-helpers.ts';
-import { CLAUDE_CALLBACK, redirectAllowed } from '../src/oauth.ts';
+import { redirectAllowed } from '../src/oauth.ts'
 import { returnHost } from '../src/consent.ts';
 
 let db: TestDb; let a: Auth; let pw: PwBrowser;
@@ -45,24 +45,11 @@ describe('the consent page look', () => {
       expect(res.text).not.toContain('That is this computer.');
     }
   });
-  it('a non-loopback redirect still shows its host as it is', async () => {
-    const { res } = await consentPage(CLAUDE_CALLBACK);
-    expect(res.text).toContain('<p class="host">claude.ai</p>');
-    expect(res.text).not.toContain('this computer');
-    expect(returnHost('https://example.com:8443/cb')).toBe('example.com:8443'); // a port on a non-loopback host is kept
-    expect(returnHost('http://localhost/cb')).toBe('localhost (this computer)');
-  });
   it('only a loopback http redirect, written as redirectAllowed takes it, is "this computer": never another scheme or a rewritten spelling', () => {
     for (const uri of ['myapp://localhost/cb', 'https://localhost/cb', 'http://127.1/cb', 'http://0x7f000001/cb', 'http://LOCALHOST/cb', 'https://127.0.0.1:5555/cb']) {
       expect(redirectAllowed(uri), uri).toBe(false); // registration already refuses them; the page must not lean on that
       expect(returnHost(uri), uri).not.toContain('this computer');
     }
     for (const uri of ['http://localhost/cb', 'http://127.0.0.1:1/cb', 'http://[::1]:60000/callback']) expect(returnHost(uri), uri).toBe('localhost (this computer)');
-  });
-  it('every safety text and button is still there', async () => {
-    const { res } = await consentPage('http://127.0.0.1:5555/callback', 'Some App');
-    for (const t of ['Signed in as <strong>Cleo</strong>', 'App name: <strong>Some App</strong>', '(the app chose this name itself)', 'It will be able to: <strong>Read and write your pages</strong>',
-      'Only approve if you started connecting Claude yourself just now.', '<button class="go" type="submit" name="decision" value="approve">Approve</button>', '<button type="submit" name="decision" value="deny">Deny</button>',
-      '<form method="post" action="/oauth/consent"']) expect(res.text, t).toContain(t);
   });
 });

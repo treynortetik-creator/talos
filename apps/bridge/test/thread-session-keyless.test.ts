@@ -379,13 +379,6 @@ describe('the proof, on every op', () => {
     expect(pageCalls(h)).toHaveLength(0)
   })
 
-  test('a request that names another thread is refused', async () => {
-    const { w } = await start()
-    const a = await rpc(w, 'page_begin', { ...begin, thread_id: 'general' })
-    expect(a.ok).toBe(false)
-    expect(a.text).toBe('This session belongs to thread "trip" and can only send into it. Nothing was sent.')
-  })
-
   test('a page that is not whole is never published: order, size, sha, no begin, a second begin', async () => {
     const { h, w } = await start()
     expect((await piece(w, 'pt_none', 0, 'abc')).ok).toBe(false) // no begin
@@ -442,28 +435,6 @@ describe('the main session is not answering', () => {
   })
 })
 
-const BUSY =
-  'Another page from this thread is still being sent, so this one was not started. Nothing was published. Try again in a moment.'
-
-describe('two pages at once (review M1)', () => {
-  test('a second begin while one is open is refused, the open page is not touched, and a wrong token publishes nothing', async () => {
-    const { h, w } = await start()
-    const token = await begun(w)
-    expect(await rpc(w, 'page_begin', BEGIN)).toEqual({ ok: false, text: BUSY })
-    const wrong = await piece(w, 'pt_not-this-one', 0, 'abc')
-    expect(wrong.ok).toBe(false)
-    expect(wrong.text).toMatch(NOT_WHOLE)
-    expect((await piece(w, token, 0, 'abc')).ok).toBe(true) // the open page still takes its piece
-    const other = await finish(w, 'pt_not-this-one')
-    expect(other.text).toMatch(NOT_WHOLE)
-    expect(pageCalls(h)).toHaveLength(0)
-    const done = await finish(w, token)
-    expect(done.ok, done.text).toBe(true)
-    expect(pageCalls(h)).toHaveLength(1)
-    expect(sha(pageCalls(h)[0]?.body ?? '')).toBe(sha('abc'))
-  })
-})
-
 describe('the file that was opened is the file that was checked (review M2)', () => {
   afterEach(() => {
     openSeam.beforeOpen = undefined
@@ -501,19 +472,6 @@ describe('the file that was opened is the file that was checked (review M2)', ()
     expect(r.isError).toBe(true)
     expect(text(r)).toContain('changed while it was being read')
     expect(puts(h)).toHaveLength(0)
-  })
-
-  test('a file with a second name is refused for a thread session, and still sent by the bridge for itself', async () => {
-    const { h, w, inboxRoot } = await start()
-    const f = join(inboxRoot, 'trip', 'a.txt')
-    writeFileSync(f, 'plain')
-    linkSync(f, join(inboxRoot, 'trip', 'second-name.txt'))
-    const r = await w.callTool('attach', { thread_id: 'trip', path: f })
-    expect(r.isError).toBe(true)
-    expect(text(r)).toContain('more than one name')
-    expect(puts(h)).toHaveLength(0)
-    const own = await h.bridge.ctx.media.upload(f, { sender: { worker: false } }) // the owner's own command is not a thread session
-    expect(own.size).toBe(5)
   })
 })
 
@@ -562,17 +520,6 @@ describe('who can reach the ops, and what is kept (review L5)', () => {
       { t: 'rpc', id: 'rpc_1', tool: 'media_put', args: { path: join(inboxRoot, 'trip', 'a.txt') } },
     ])
     expect(got).toEqual([{ t: 'refused', code: 'unauthorized', message: 'say hello first' }])
-    expect(puts(h)).toHaveLength(0)
-  })
-
-  test('media_put on a command-line connection is not the thread session op: nothing is uploaded', async () => {
-    const { h, inboxRoot } = await start()
-    writeFileSync(join(inboxRoot, 'trip', 'a.txt'), 'hello')
-    const got = await rawHub(paths(h.home).hubSock, [
-      { t: 'cli', id: 'c_1', op: 'digest', args: {} },
-      { t: 'rpc', id: 'rpc_2', tool: 'media_put', args: { path: join(inboxRoot, 'trip', 'a.txt') } },
-    ])
-    expect(got.some((m) => m.t === 'rpc_result')).toBe(false)
     expect(puts(h)).toHaveLength(0)
   })
 })

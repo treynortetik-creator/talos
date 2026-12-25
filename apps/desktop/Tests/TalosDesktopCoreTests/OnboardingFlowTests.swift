@@ -43,7 +43,7 @@ struct OnboardingFlowTests {
     #expect(f.pair == .connecting)
     #expect(f.closedMidPairing() == [.cancelPairing])
     #expect(f.step == .pair && f.pair == .connecting)
-    #expect(f.apply(.pairConnected) == [.finish] && f.phoneConnected)
+    #expect(f.apply(.pairConnected).isEmpty && f.step == .awake && f.phoneConnected)
   }
 
   @Test func getStartedBeginsTheDownloadOnce() {
@@ -72,17 +72,6 @@ struct OnboardingFlowTests {
     #expect(f.stepNumber == 2)
   }
 
-  @Test func toolsPresentNeverShowsTheAppleStep() {
-    // the provisioner says nothing about Apple's window when the tools are there: only progress and done arrive
-    var f = OnboardingFlow()
-    var seen: [OnboardingFlow.Step] = []
-    for e in [OnboardingFlow.Event.getStarted, .toolsDone, .downloadProgress(pct: 10), .downloadProgress(pct: 60), .downloadDone] {
-      f.apply(e)
-      seen.append(f.step)
-    }
-    #expect(!seen.contains(.appleTools))
-  }
-
   @Test func toolsMissingShowAskingThenInstallingThenCarryOn() {
     var f = at([.getStarted])
     f.apply(.toolsAsked)
@@ -101,8 +90,9 @@ struct OnboardingFlowTests {
     var f = at(toPhone)
     #expect(f.step == .phone)
     let effects = f.apply(.chooseThisMacOnly)
+    #expect(f.step == .awake && effects.isEmpty)
+    #expect(f.apply(.keepAwake(false)) == [.keepAwake(false), .finish])
     #expect(f.step == .hello)
-    #expect(effects == [.finish])
     #expect(!f.phoneConnected)
     #expect(!effects.contains(.startPairing))
   }
@@ -112,6 +102,30 @@ struct OnboardingFlowTests {
     #expect(f.apply(.choosePhone) == [.startPairing])
     #expect(f.step == .pair)
     #expect(f.stepNumber == 3)
+  }
+
+  @Test func keepAwakeIsAskedOnceAtTheEndAndAgainAfterARestartUntilAnswered() {
+    var f = at(toPhone + [.chooseThisMacOnly])
+    #expect(f.step == .awake && f.stepNumber == 3)
+    let (again, effects) = OnboardingFlow.resumed(SetupResume(step: .awake, inviteChoice: false, joined: false), configured: true, choseLocalSetup: false)
+    #expect(again.step == .awake && effects == [.startAgent])
+    f.apply(.back)
+    #expect(f.step == .phone)
+    f.apply(.chooseThisMacOnly)
+    #expect(f.apply(.keepAwake(true)) == [.keepAwake(true), .finish])
+    #expect(f.apply(.keepAwake(false)).isEmpty && f.step == .hello, "a second press changes nothing")
+  }
+
+  @Test func aFailedStartAtTheQuestionGoesBackToStartWithTheReason() {
+    let saved = SetupResume(step: .awake, inviteChoice: false, joined: false)
+    var f = OnboardingFlow.resumed(saved, configured: true, choseLocalSetup: false).flow
+    #expect(f.apply(.keepAwake(true)).isEmpty && f.step == .awake, "no answer while Talos is still starting")
+    #expect(f.apply(.agentFailed("no")) == [.checkReadiness])
+    #expect(f.step == .readiness && f.start == .failed("no"))
+    var up = OnboardingFlow.resumed(saved, configured: true, choseLocalSetup: false).flow
+    up.apply(.agentUp(hasServer: true, thisMacPinned: true))
+    #expect(up.apply(.keepAwake(true)) == [.keepAwake(true), .finish])
+    #expect(OnboardingFlow.answersQuestion(mouseClicks: nil) && !OnboardingFlow.answersQuestion(mouseClicks: 2))
   }
 
   @Test func anExistingInstallSkipsOnboarding() {
@@ -146,15 +160,9 @@ struct OnboardingFlowTests {
 
   // MARK: offline
 
-  @Test func offlinePausesWhereItWasAndOffersOneButton() {
-    var f = at([.getStarted, .downloadProgress(pct: 62)])
-    f.apply(.downloadOffline)
-    #expect(f.download == .offline(pct: 62))
-    #expect(f.step == .ready)
-  }
-
   @Test func aLateProgressReportNeverUndoesAStop() {
     var f = at([.getStarted, .downloadProgress(pct: 40), .downloadOffline])
+    #expect(f.download == .offline(pct: 40) && f.step == .ready, "offline pauses where it was")
     f.apply(.downloadProgress(pct: 45))  // the report was in flight when the stop landed
     f.apply(.toolsAsked)
     #expect(f.download == .offline(pct: 40))
@@ -179,27 +187,21 @@ struct OnboardingFlowTests {
     #expect(f.pair == .confirm(link: "https://r.example/enroll#abc", words: ["amber", "falcon", "river", "stone"]))
   }
 
-  @Test func anIncompleteWordListIsIgnored() {
-    var f = at(toConfirm)
-    f.apply(.pairWords(["amber", "falcon"]))
-    if case .confirm(_, let w) = f.pair { #expect(w.count == 4) } else { Issue.record("left confirm") }
-  }
-
   @Test func theWordsMatchConfirmsOnceThenConnects() {
     var f = at(toConfirm)
     #expect(f.apply(.wordsMatch) == [.confirmWords])
     #expect(f.pair == .connecting)
     #expect(f.apply(.wordsMatch).isEmpty)  // a second yes writes nothing
-    #expect(f.apply(.pairConnected) == [.finish])
-    #expect(f.step == .hello)
+    #expect(f.apply(.pairConnected).isEmpty)
+    #expect(f.step == .awake)
     #expect(f.phoneConnected)
   }
 
   /// A phone paired before proves its key and is asked nothing, so setup goes on from the code itself.
   @Test func aPhoneThatSignedInAgainConnectsWithNoWords() {
     var f = at(toPhone + [.phoneLinkKnown(true), .choosePhone, .pairLink("https://relay.example.com/enroll#X")])
-    #expect(f.apply(.pairSignedInAgain) == [.finish])
-    #expect(f.step == .hello && f.phoneConnected)
+    #expect(f.apply(.pairSignedInAgain).isEmpty)
+    #expect(f.step == .awake && f.phoneConnected)
     var early = at(toPhone + [.phoneLinkKnown(true), .choosePhone])  // no code was shown yet: nothing can have used it
     #expect(early.apply(.pairSignedInAgain).isEmpty && !early.phoneConnected)
   }
@@ -219,17 +221,14 @@ struct OnboardingFlowTests {
     #expect(!f.phoneConnected)
   }
 
-  @Test func theyDontMatchNeedsTheWordsOnScreen() {
+  @Test func aYesOrNoCountsOnlyWithAllFourWordsOnScreen() {
     var f = at(toPhone + [.phoneLinkKnown(true), .choosePhone])
     #expect(f.apply(.wordsDontMatch).isEmpty)  // no question open: nothing to decline
     #expect(f.apply(.wordsMatch).isEmpty)  // and nothing to confirm
-  }
-
-  @Test func connectedBeforeAYesIsIgnored() {
-    var f = at(toConfirm)
-    #expect(f.apply(.pairConnected).isEmpty)
-    #expect(f.step == .pair)
-    #expect(!f.phoneConnected)
+    var g = at(toConfirm)
+    #expect(g.apply(.pairConnected).isEmpty && g.step == .pair && !g.phoneConnected, "connected before a yes is ignored")
+    g.apply(.pairWords(["amber", "falcon"]))
+    if case .confirm(_, let w) = g.pair { #expect(w.count == 4) } else { Issue.record("an incomplete list left confirm") }
   }
 
   @Test func aFailedPairingOffersTryAgainWithANewCode() {

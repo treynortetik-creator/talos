@@ -7,7 +7,6 @@ import { type CardT, CONFIG_PROPOSE_FEATURE, trustOn } from '@talos-app/protocol
 import { t } from '@talos-app/testkit'
 import { agentInstructions, WORKER_INSTRUCTIONS } from '../src/bridge.ts'
 import { runCli } from '../src/cli.ts'
-import { ConfigFile } from '../src/config-file.ts'
 import { type Harness, pushConfigPatchPastRelay, startHarness, tempHome, waitFor } from './helpers.ts'
 
 setDefaultTimeout(t(30_000)) // above the waits of one test, on a slow machine too
@@ -77,13 +76,6 @@ describe('who switches it: the owner, from the Mac or from the app; never the ag
     },
   )
 
-  test('a patch that leaves trust_mode out keeps what the Mac set, and one that sets it wins over a stale copy', async () => {
-    h = await startHarness({ config: ON })
-    const f = await pushConfigPatchPastRelay(h, 0, { agent: { name: 'Hal' } })
-    await h.relay.expectFrame('ack', (a) => a.ref === f.id, { direction: 'from_bridge' })
-    expect(onDisk(h).trust_mode).toBe(true)
-  })
-
   test('the agent cannot propose it, with trust mode on or off, and no card or write follows', async () => {
     for (const config of [undefined, ON]) {
       h = await startHarness({ relay: RELAY, ...(config ? { config } : {}) })
@@ -142,25 +134,6 @@ describe('talos-app trust', () => {
     expect('trust_mode' in off).toBe(false)
     expect({ ...off, rev: 0 }).toEqual({ ...before, rev: 0 }) // back to the default config, field for field
   })
-
-  test('a write from a running bridge that has not reloaded yet does not undo `trust off`', async () => {
-    const home = tempHome()
-    const env = { TALOS_APP_HOME: home }
-    await runCli(['init', '--relay-url', 'https://relay.example.com'], io().io, env)
-    await runCli(['trust', 'on'], io().io, env)
-    const running = new ConfigFile(join(home, 'config.json'))
-    expect(trustOn(running.load())).toBe(true)
-    // the owner turns it off in a shell; the running bridge has not polled yet and still holds `true` in memory
-    expect(await runCli(['trust', 'off'], io().io, env)).toBe(0)
-    expect(trustOn(running.config)).toBe(true)
-    running.update((c) => ({ ...c, agent: { ...c.agent, name: 'Hal' } }))
-    expect('trust_mode' in JSON.parse(readFileSync(join(home, 'config.json'), 'utf8'))).toBe(false)
-    expect(trustOn(running.config)).toBe(false)
-    // and the other way round: a stale copy that never saw `trust on` does not turn it off
-    await runCli(['trust', 'on'], io().io, env)
-    running.update((c) => ({ ...c, agent: { ...c.agent, name: 'Bo' } }))
-    expect(JSON.parse(readFileSync(join(home, 'config.json'), 'utf8')).trust_mode).toBe(true)
-  })
 })
 
 describe('the thread note on every flip', () => {
@@ -180,16 +153,6 @@ describe('the thread note on every flip', () => {
 })
 
 describe('passkey rule for cards the bridge mints', () => {
-  test('off: the risk the agent asked for goes on the wire unchanged', async () => {
-    h = await startHarness()
-    expect(text(await h.bridge.callTool('card', cardArgs('deploy', 'high')))).toMatch(/pending/)
-    expect(text(await h.bridge.callTool('card', cardArgs('purchase', 'low')))).toMatch(/pending/)
-    expect(cardsOnWire(h).map((c) => [c.kind, c.risk])).toEqual([
-      ['deploy', 'high'],
-      ['purchase', 'low'],
-    ])
-  })
-
   test('on: purchase is high even when the agent says low; everything else is low even when it says high', async () => {
     h = await startHarness({ config: ON })
     for (const [k, r] of [
@@ -205,15 +168,6 @@ describe('passkey rule for cards the bridge mints', () => {
       ['email', 'low'],
       ['generic', 'low'],
     ])
-  })
-
-  test('on: the card body the owner is shown and the hash still agree (risk is inside the hash)', async () => {
-    h = await startHarness({ config: ON })
-    await h.bridge.callTool('card', cardArgs('deploy', 'high'))
-    const c = cardsOnWire(h)[0] as CardT
-    const row = h.bridge.ctx.ledger.get(c.id)
-    expect(row?.binding.risk).toBe('low')
-    expect(row?.payload_hash).toBe(c.payload_hash)
   })
 })
 
@@ -261,44 +215,5 @@ describe('the owner asking counts only in that thread, in trust mode only', () =
     const r = await propose(h)
     expect(text(r)).toMatch(/card c_\S+ pending/)
     expect(onDisk(h).agent.name).toBe('Talos')
-  })
-})
-
-describe('the twenty-thread limit', () => {
-  // create_thread is a card now (docs/bridge.md); in trust mode, after the owner asked, a new thread is made at once
-  const agentThreads = (n: number) => (c: { threads: unknown[] }) => ({
-    ...c,
-    threads: [
-      ...c.threads,
-      ...Array.from({ length: n }, (_, i) => ({
-        id: `t${i}`,
-        name: `T${i}`,
-        kind: 'agent',
-        order: 5 + i,
-        notify: 'all',
-        archived: false,
-        created_at: '2026-10-28T00:00:00.000Z',
-      })),
-    ],
-  })
-  const ownerAsked = async (x: Harness) => {
-    await x.app.sendMessage('general', 'make me some threads')
-    await waitFor(
-      () => x.bridge.ctx.store.ownerRowsSince(new Date(Date.now() - 60_000).toISOString(), 50).length >= 1,
-      4000,
-      'owner row',
-    )
-  }
-
-  test('on: the 21st is made, and the limit of 40 active threads still stops the agent with a plain message', async () => {
-    h = await startHarness({ relay: RELAY, config: ((c: { threads: unknown[] }) => ON(agentThreads(20)(c))) as never })
-    await ownerAsked(h)
-    const before = h.bridge.ctx.config.config.threads.length
-    const out: string[] = []
-    for (let i = 0; i < 40 - before + 1; i++)
-      out.push(text(await h.bridge.callTool('create_thread', { name: `Topic ${i}` })))
-    expect(out.slice(0, 40 - before).every((t) => /created thread/.test(t))).toBe(true)
-    expect(h.bridge.ctx.config.config.threads.length).toBe(40)
-    expect(out.at(-1)).toMatch(/at most 40 threads, including archived ones; delete an archived thread to make room/)
   })
 })

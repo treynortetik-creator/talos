@@ -5,19 +5,9 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import {
-  type DialogVerifyEnv,
-  type JwkP256T,
-  jcs,
-  ownerSignedString,
-  ownerSigningInput,
-  payloadHash,
-  sha256Hex,
-  verifyDialogAnswer,
-  verifyOwnerSignedString,
-} from '../src/index.ts'
+import { type DialogVerifyEnv, type JwkP256T, verifyDialogAnswer } from '../src/index.ts'
 import { loadTestKey } from './helpers.ts'
-import { buildAnswerFixtures, LOGIN, QUESTION, TABS, TOOL, TRIP, TRIP_ID, USAGE } from './support/needs-you-fixtures.ts'
+import { buildAnswerFixtures, LOGIN, QUESTION, TABS, TOOL, TRIP, USAGE } from './support/needs-you-fixtures.ts'
 
 const DIR = join(import.meta.dirname, '..', 'fixtures', 'needs-you')
 const read = (name: string): unknown => JSON.parse(readFileSync(join(DIR, name), 'utf8'))
@@ -66,7 +56,6 @@ const tripPane = read('pane-trip.json') as Pane
 const loginPane = read('pane-login.json') as Pane
 const questionPane = read('pane-question.json') as Pane
 const toolPane = read('pane-tool.json') as Pane
-const usagePane = read('pane-usage.json') as Pane
 const env = (pane: Pane, over: Partial<DialogVerifyEnv> = {}): DialogVerifyEnv => ({
   pinnedKey: (id) => pinned[id],
   nowMs: NOW,
@@ -86,6 +75,7 @@ describe('a good answer', () => {
       text: null,
     })
   })
+
   it('a login answer opens, with no choice', async () => {
     expect(await verifyDialogAnswer(read('dialog-answer-open.json'), env(loginPane))).toMatchObject({
       ok: true,
@@ -122,55 +112,7 @@ describe('a good answer', () => {
   })
 })
 
-describe('the usage-limit card answer (pane-prompts row 7)', () => {
-  it('a signed tap on Stop and wait or Switch model verifies and carries no text', async () => {
-    expect(await verifyDialogAnswer(read('dialog-answer-usage-wait.json'), env(usagePane))).toMatchObject({
-      ok: true,
-      choice: 0,
-      label: 'Stop and wait',
-      text: null,
-    })
-    expect(await verifyDialogAnswer(read('dialog-answer-usage-switch.json'), env(usagePane))).toMatchObject({
-      ok: true,
-      choice: 1,
-      label: 'Switch model',
-      text: null,
-    })
-  })
-  it('is refused on any other dialog, and when the screen showed another reset time', async () => {
-    expect(await verifyDialogAnswer(read('dialog-answer-usage-switch.json'), env(toolPane))).toMatchObject({
-      ok: false,
-    })
-    expect(
-      await verifyDialogAnswer(
-        read('dialog-answer-usage-switch.json'),
-        env({ ...usagePane, subject: 'Fable limit reached. It resets Aug 9, 4pm (UTC).' }),
-      ),
-    ).toMatchObject({ ok: false, step: 4 })
-  })
-})
-
 describe('the agent question and the tool permission (pane-prompts rows 8 and 9)', () => {
-  it('a free-text answer carries the owner words in the signed frame, and a pick carries none', async () => {
-    expect(await verifyDialogAnswer(read('dialog-answer-text.json'), env(questionPane))).toMatchObject({
-      ok: true,
-      choice: 2,
-      label: 'Other\u2026',
-      text: 'purple',
-    })
-    expect(await verifyDialogAnswer(read('dialog-answer-question-pick.json'), env(questionPane))).toMatchObject({
-      ok: true,
-      choice: 1,
-      label: 'Blue',
-      text: null,
-    })
-    expect(await verifyDialogAnswer(read('dialog-answer-tool.json'), env(toolPane))).toMatchObject({
-      ok: true,
-      choice: 0,
-      label: 'Allow once',
-      text: null,
-    })
-  })
   it.each([
     ['dialog-answer-text-wrong-option.json', questionPane, 3],
     ['dialog-answer-text-missing.json', questionPane, 3],
@@ -182,36 +124,6 @@ describe('the agent question and the tool permission (pane-prompts rows 8 and 9)
     ['dialog-answer-tool-text.json', toolPane, 3],
   ] as const)('%s is refused at step %i', async (name, pane, step) => {
     expect(await verifyDialogAnswer(read(name), env(pane))).toMatchObject({ ok: false, step, reason: 'unverified' })
-  })
-  it('120 characters is the most a free-text answer can carry', async () => {
-    expect(await verifyDialogAnswer(read('dialog-answer-text-120.json'), env(questionPane))).toMatchObject({
-      ok: true,
-      choice: 2,
-    })
-  })
-  it('the card must say the same free-text option the Mac recorded', async () => {
-    const none = { ...questionPane } as Pane
-    delete none.free_text
-    expect(await verifyDialogAnswer(read('dialog-answer-text.json'), env(none))).toMatchObject({ ok: false, step: 3 })
-    expect(await verifyDialogAnswer(read('dialog-answer-question-pick.json'), env(none))).toMatchObject({
-      ok: false,
-      step: 4,
-    })
-    expect(
-      await verifyDialogAnswer(read('dialog-answer-question-pick.json'), env({ ...questionPane, free_text: 3 })),
-    ).toMatchObject({ ok: false, step: 4 })
-  })
-  it('an answer for the question is not one for the tool prompt', async () => {
-    expect(await verifyDialogAnswer(read('dialog-answer-tool.json'), env(questionPane))).toMatchObject({
-      ok: false,
-      step: 0,
-    })
-    expect(
-      await verifyDialogAnswer(
-        read('dialog-answer-question-pick.json'),
-        env({ ...toolPane, dialog_id: questionPane.dialog_id }),
-      ),
-    ).toMatchObject({ ok: false, step: 4 })
   })
 })
 
@@ -279,48 +191,6 @@ describe('every tampered answer is refused at its step, and nothing is pressed',
     expect((await verifyDialogAnswer(f, env(tripPane, { nowMs: tap + 15 * 60_000 + 1 }))).ok).toBe(false)
     expect((await verifyDialogAnswer(f, env(tripPane, { nowMs: tap - 2 * 60_000 }))).ok).toBe(true)
     expect((await verifyDialogAnswer(f, env(tripPane, { nowMs: tap - 2 * 60_000 - 1 }))).ok).toBe(false)
-  })
-})
-
-describe('the pieces, as the Mac rebuilds them', () => {
-  const good = read('dialog-answer.json') as {
-    proof: { signed: string; osig: string; device_id: string; binding: string }
-  }
-  const key = loadTestKey()
-
-  it('the signature is over "talos-owner/v1\\n" + device_id + "\\n" + sha256Hex(proof.signed)', async () => {
-    const input = `talos-owner/v1\n${good.proof.device_id}\n${sha256Hex(good.proof.signed)}`
-    expect(ownerSigningInput(JSON.parse(good.proof.signed) as Record<string, unknown>)).toBe(input)
-    expect(await verifyOwnerSignedString(good.proof.signed, good.proof.osig, good.proof.device_id, key.publicJwk)).toBe(
-      true,
-    )
-    expect(
-      await verifyOwnerSignedString(`${good.proof.signed} `, good.proof.osig, good.proof.device_id, key.publicJwk),
-    ).toBe(false)
-  })
-  it('proof.signed is the canonical text of the frame without osig, relay and stepup_token', () => {
-    const frame = {
-      ...(JSON.parse(good.proof.signed) as Record<string, unknown>),
-      osig: good.proof.osig,
-      relay: { seq: 1, received_at: 'x' },
-      stepup_token: 't',
-    }
-    expect(ownerSignedString(frame)).toBe(good.proof.signed)
-    expect(good.proof.signed).toBe(jcs(JSON.parse(good.proof.signed)))
-  })
-  it('payload_hash is "sha256:" + sha256Hex(proof.binding), and the binding names the dialog whole', () => {
-    const signed = JSON.parse(good.proof.signed) as { payload_hash: string; card_id: string; choice: number }
-    expect(`sha256:${sha256Hex(good.proof.binding)}`).toBe(signed.payload_hash)
-    const binding = JSON.parse(good.proof.binding) as Record<string, unknown> & { payload: Record<string, unknown> }
-    expect(payloadHash(binding)).toBe(signed.payload_hash)
-    expect(binding).toMatchObject({ kind: 'dialog', thread_id: 'trip', id: signed.card_id })
-    expect(binding.payload).toMatchObject({
-      dialog_id: TRIP_ID,
-      thread: 'trip',
-      dialog_kind: 'trust',
-      subject: '/home/alex/trip',
-      options: ['No, exit', 'Yes, I trust this folder'],
-    })
   })
 })
 

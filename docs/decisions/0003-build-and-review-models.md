@@ -28,6 +28,6 @@ judgement matters and Sonnet does the building.
 ## Consequences
 
 - `AGENTS.md` ("Landing a change") and `docs/CI-MACHINES.md` say Opus reviews and Sonnet builds; they no longer name Fable.
-- Historical records in the repo (audits, `docs/WINDOWS-PLAN.md`, the security notes) name Fable as the reviewer of changes made
+- Historical records in the repo (audits, the security notes) name Fable as the reviewer of changes made
   before this decision. They stay as written: they say who reviewed what at the time.
 - A change to this decision means a new decision file that replaces this one, not an edit of the model names in other docs.

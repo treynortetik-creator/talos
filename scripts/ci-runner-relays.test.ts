@@ -1,13 +1,9 @@
-// ci-runner.sh relays: a relay that must run only five-green commits and runs one whose own statuses are not green is an ALERT (an ::error::
-// line, an alert file for the lead, a non-zero exit); so is every error and warning of the check itself. A fake gh answers the deployments,
-// statuses and runs APIs from files. The environment names here are neutral inventions: the real list is not in the repository.
-// docs/CI-MACHINES.md, "The green branch".
-import { spawnSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, describe, expect, it } from 'vitest'
+import { spawnAsync } from './run-async.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const dirs: string[] = []
@@ -121,8 +117,8 @@ case "$2" in github-personal) echo "hostname github.com" ;; *) echo "hostname $2
     cfg.list = relays
     cfg.hand = hand
   }
-  const go = (extra: Record<string, string> = {}) => {
-    const p = spawnSync('bash', ['scripts/ci-runner.sh', 'relays'], {
+  const go = async (extra: Record<string, string> = {}) => {
+    const p = await spawnAsync('bash', ['scripts/ci-runner.sh', 'relays'], {
       cwd: r,
       env: {
         PATH: `${bin}:${process.env.PATH}`,
@@ -153,25 +149,18 @@ case "$2" in github-personal) echo "hostname github.com" ;; *) echo "hostname $2
     existsSync(join(cache, 'alerts')) ? readdirSync(join(cache, 'alerts')).filter((f) => f.endsWith('.txt')) : []
   const readAlert = (f: string) => readFileSync(join(cache, 'alerts', f), 'utf8')
   const ghCalls = () => (existsSync(join(T, 'gh-calls')) ? readFileSync(join(T, 'gh-calls'), 'utf8') : '')
-  // "<the GH_TOKEN a call ran with> <its arguments>" lines
-  const ghTokens = () => (existsSync(join(T, 'gh-tokens')) ? readFileSync(join(T, 'gh-tokens'), 'utf8') : '')
-  /** gh on this machine is logged in to `user`, whose token is `token` */
-  const login = (user: string, token: string) => {
-    mkdirSync(join(T, 'accounts'), { recursive: true })
-    writeFileSync(join(T, 'accounts', user), `${token}\n`)
-  }
   const one = (env = BETA, mode = 'green') => lists(`${env}\t${mode}\n`)
-  return { T, deploy, statuses, five, lists, one, run: go, tsv, alerts, readAlert, ghCalls, ghTokens, login, r, cache }
+  return { T, deploy, statuses, five, one, run: go, tsv, alerts, readAlert, ghCalls }
 }
 const ok = (id: number, s: string): Dep => ({ id, sha: s, state: 'success' })
 
-describe('ci-runner.sh relays: a green-only relay must run a commit whose own five statuses are green', () => {
-  it('a beta relay on a five-green commit is ok, and nothing is alerted', () => {
+describe.concurrent('ci-runner.sh relays: a green-only relay must run a commit whose own five statuses are green', () => {
+  it('a beta relay on a five-green commit is ok, and nothing is alerted', async () => {
     const s = setup()
     s.five(A)
     s.deploy(BETA, [ok(11, A)])
     s.one()
-    const r = s.run()
+    const r = await s.run()
     expect(r.code, r.out).toBe(0)
     expect(r.out).toContain(`${BETA} runs ${A.slice(0, 7)}`)
     expect(r.out).toContain('its own five statuses read green: ok')
@@ -180,12 +169,12 @@ describe('ci-runner.sh relays: a green-only relay must run a commit whose own fi
     expect(s.ghCalls()).not.toContain('git/ref') // no branch is read: green's tip does not matter
   })
 
-  it('a commit whose statuses are red is an ALERT: ::error::, an alert file naming everything, exit non-zero', () => {
+  it('a commit whose statuses are red is an ALERT: ::error::, an alert file naming everything, exit non-zero', async () => {
     const s = setup()
     s.five(A, { mod: 'failure' })
     s.deploy(BETA, [ok(11, A)])
     s.one()
-    const r = s.run()
+    const r = await s.run()
     expect(r.code, r.out).not.toBe(0)
     expect(r.out).toContain(`::error::ci-runner: relays: ${BETA} runs ${A.slice(0, 7)}`)
     const files = s.alerts()
@@ -198,20 +187,20 @@ describe('ci-runner.sh relays: a green-only relay must run a commit whose own fi
     expect(s.tsv()[0]?.[4]).toMatch(/^ALERT/)
   })
 
-  it('statuses for only some of the five (partial), or none at all, are never ok', () => {
+  it('statuses for only some of the five (partial), or none at all, are never ok', async () => {
     const s = setup()
     s.statuses(A, [{ job: 'check', state: 'success' }])
     s.deploy(BETA, [ok(11, A)])
     s.one()
-    expect(s.run().code).not.toBe(0)
+    expect((await s.run()).code).not.toBe(0)
     const s2 = setup()
     s2.deploy(BETA, [ok(11, B)])
     s2.one()
-    expect(s2.run().code).not.toBe(0)
+    expect((await s2.run()).code).not.toBe(0)
     expect(s2.alerts()).toHaveLength(1)
   })
 
-  it('five greens not posted by the workflow bot are untrusted: not ok, and the line says they were ignored', () => {
+  it('five greens not posted by the workflow bot are untrusted: not ok, and the line says they were ignored', async () => {
     const s = setup()
     s.statuses(
       A,
@@ -219,19 +208,19 @@ describe('ci-runner.sh relays: a green-only relay must run a commit whose own fi
     )
     s.deploy(BETA, [ok(11, A)])
     s.one()
-    const r = s.run()
+    const r = await s.run()
     expect(r.code).not.toBe(0)
     expect(r.out).toContain('relays: ignored an untrusted status')
     expect(s.alerts()).toHaveLength(1)
   })
 
-  it('statuses that cannot be read are an ERROR (an alert of its own kind), never ok and never "not green"', () => {
+  it('statuses that cannot be read are an ERROR (an alert of its own kind), never ok and never "not green"', async () => {
     const s = setup()
     s.five(A)
     writeFileSync(join(s.T, 'status', `${A}.fail`), '')
     s.deploy(BETA, [ok(11, A)])
     s.one()
-    const r = s.run()
+    const r = await s.run()
     expect(r.code).not.toBe(0)
     expect(r.out).toContain(
       `::error::ci-runner: relays: ${BETA} runs ${A.slice(0, 7)} and its statuses cannot be judged`,

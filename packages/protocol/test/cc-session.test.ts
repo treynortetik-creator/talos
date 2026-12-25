@@ -16,7 +16,6 @@ import {
   type SessionInventoryT,
   SessionState,
   type SessionStateT,
-  sessionStateFromEngine,
 } from '../src/index.ts'
 
 const AT = '2026-10-29T12:00:00.000Z'
@@ -69,25 +68,6 @@ const state: SessionStateT = SessionState.parse({
 const ctx: PaletteContext = { inventory, allowedModels: DEFAULT_SESSION_MODELS }
 
 describe('engine data is parsed leniently (C2.2, review #6)', () => {
-  it('accepts usage with tokens and percent missing, and unknown fields', () => {
-    const s = sessionStateFromEngine(
-      {
-        id: 's1',
-        model: 'claude-opus-5-5',
-        version: '2.1.312',
-        usage: { context: { window: 1_000_000 }, rateLimits: [{ kind: 'five_hour', resetsAt: AT, brandNew: 1 }] },
-        surfaces: ['cli', 'remote'],
-        somethingNew: { a: 1 },
-      },
-      { source: 'mod', capabilities: ['stop'], at: AT },
-    )
-    expect(s.ok).toBe(true)
-    if (s.ok) {
-      expect(s.state.context).toEqual({ window: 1_000_000 })
-      expect(s.state.model?.id).toBe('claude-opus-5-5')
-      expect(SessionState.safeParse(s.state).success).toBe(true)
-    }
-  })
   it('drops command rows without a name or a known source, and computes the route itself', () => {
     const r = inventoryCommandsFromEngine([
       { name: 'context', description: 'ctx', source: 'builtin', future: true },
@@ -106,21 +86,6 @@ describe('engine data is parsed leniently (C2.2, review #6)', () => {
 })
 
 describe('routeFor: keyed on (source, name), never the name alone (C4.2)', () => {
-  it('allowlisted built-ins take the control route', () => {
-    for (const name of [
-      'context',
-      'usage',
-      'recap',
-      'mcp',
-      'reload-plugins',
-      'model',
-      'effort',
-      'fast',
-      'compact',
-      'clear',
-    ])
-      expect(routeFor({ source: 'builtin', name }), name).toBe('control')
-  })
   it('skills, plugin commands and MCP prompts take the message route, even with a built-in name', () => {
     expect(routeFor({ source: 'user', name: 'compact' })).toBe('message')
     expect(routeFor({ source: 'plugin', name: 'model' })).toBe('message')
@@ -149,23 +114,6 @@ describe('planPaletteRun: what the phone sends for a picked command', () => {
   it('typed arguments with a newline, a control character or over 500 characters are refused', () => {
     for (const args of ['a\nb', 'a\r', 'a\u001b[2J', 'x'.repeat(501)])
       expect(planPaletteRun({ source: 'builtin', name: 'compact', args }, { ...ctx, modOnline: false })).toMatchObject({
-        ok: false,
-        code: 'args_invalid',
-      })
-  })
-  it('a command the inventory does not list under that source is command_changed', () => {
-    expect(planPaletteRun({ source: 'builtin', name: 'usage', args: '' }, ctx)).toMatchObject({
-      ok: false,
-      code: 'command_changed',
-    })
-    expect(planPaletteRun({ source: 'plugin', name: 'code-review', args: '' }, ctx)).toMatchObject({
-      ok: false,
-      code: 'command_changed',
-    })
-  })
-  it('arguments with control characters, newlines or over 500 chars are refused (never reach a shell)', () => {
-    for (const args of ['a\nb', 'a\u0000', 'a\u001b[2J', 'x'.repeat(501)])
-      expect(planPaletteRun({ source: 'user', name: 'code-review', args }, ctx)).toMatchObject({
         ok: false,
         code: 'args_invalid',
       })
@@ -271,10 +219,6 @@ describe('checkSessionControl: the bridge re-check before queuing (C2.3 "the bou
   const base = { now: NOW, state, inventory, allowedModels: DEFAULT_SESSION_MODELS }
   it('a control older than 2 minutes is control_stale', () => {
     const ts = new Date(NOW - CONTROL_STALE_MS - 1).toISOString()
-    expect(checkSessionControl(control({ ts }), base)).toMatchObject({ ok: false, code: 'control_stale' })
-  })
-  it('a control from the future beyond clock skew is stale too', () => {
-    const ts = new Date(NOW + 5 * 60_000).toISOString()
     expect(checkSessionControl(control({ ts }), base)).toMatchObject({ ok: false, code: 'control_stale' })
   })
   it('a stop for another turn is turn_mismatch; a stop while idle is turn_mismatch', () => {

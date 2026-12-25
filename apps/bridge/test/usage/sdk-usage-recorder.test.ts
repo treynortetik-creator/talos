@@ -150,7 +150,7 @@ describe('the get_usage probe at a session’s start', () => {
 describe('the pool, the phone meter and the governor read an SDK thread as they read a pane', () => {
   test('the governor holds an SDK start at the same thresholds as a pane, from the same defaults', () => {
     const python = spawnSync('python3', ['-c', 'import sys; print(sys.executable)'], { encoding: 'utf8' }).stdout.trim()
-    const settings = DedicatedConfig.parse({}) // thread-sessions.ts GOVERNOR_DEFAULTS: 80 / 85 / 95
+    const settings = DedicatedConfig.parse({ governor: { on: true } }) // thread-sessions.ts GOVERNOR_DEFAULTS: 80 / 85 / 95
     expect(settings.governor).toMatchObject({ five_hour: 80, weekly: 85, park_all: 95 })
     const stateAt = (kind: 'five_hour' | 'seven_day', pct: number) => {
       const state = (via: 'sdk' | 'pane') => {

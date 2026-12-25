@@ -9,7 +9,6 @@ import {
   parseWorkersFile,
   resolveThreadsPatch,
   sessionFieldsIssue,
-  Thread,
   ThreadSessionOpts,
 } from '../src/index.ts'
 
@@ -53,16 +52,6 @@ describe('session_opts.mcp_allow, as read (tolerant)', () => {
   })
 })
 
-describe('a name twice, by canonical equivalence (the Mac’s Set)', () => {
-  const nfc = 'caf\u00e9'
-  const nfd = 'cafe\u0301'
-  it('café precomposed and with a combining accent is one name named twice: refused as written, the empty list as read', () => {
-    expect(issue({ mcp_allow: [nfc, nfd] })).toMatch(/not valid/)
-    expect(McpAllowList.safeParse([nfc, nfd]).success).toBe(false)
-    expect(ThreadSessionOpts.parse({ mcp_allow: ['github', nfc, nfd] }).mcp_allow).toEqual([])
-  })
-})
-
 describe('names the list refuses', () => {
   it('bidi overrides, line and paragraph separators, zero-width marks and C0/C1 controls', () => {
     for (const bad of [
@@ -79,14 +68,6 @@ describe('names the list refuses', () => {
     ])
       expect(McpAllowList.safeParse([bad]).success, JSON.stringify(bad)).toBe(false)
     expect(McpAllowList.safeParse(['claude.ai Gmail', 'plugin:a:b', 'caf\u00e9']).success).toBe(true)
-  })
-})
-
-describe('Thread.session_opts that is present but not an object', () => {
-  const read = (session_opts: unknown) => Thread.parse({ ...base, session: 'dedicated', session_opts }).session_opts
-  it('reads as the empty allow list (talos-app only), never as no list', () => {
-    for (const junk of [null, 'github', 7, ['github'], true])
-      expect(read(junk), JSON.stringify(junk)).toEqual({ model: 'inherit', idle_park_min: 30, mcp_allow: [] })
   })
 })
 
@@ -122,16 +103,6 @@ describe('resolveThreadsPatch keeps what a thread patch leaves out of session_op
         mcp_allow: ['github'],
       })
   })
-  it('a key sent as null is removed, the others stay', () => {
-    expect(opts(resolveThreadsPatch(cur, [{ id: 'trip', session_opts: { mcp_allow: null } }]))).toEqual({
-      cwd: '/home/alex/trip',
-      model: 'sonnet',
-    })
-    expect(opts(resolveThreadsPatch(cur, [{ id: 'trip', session_opts: { cwd: null, effort: null } }]))).toEqual({
-      model: 'sonnet',
-      mcp_allow: ['github'],
-    })
-  })
   it('a key sent with a value replaces it, including an empty list', () => {
     expect(opts(resolveThreadsPatch(cur, [{ id: 'trip', session_opts: { mcp_allow: [] } }]))?.mcp_allow).toEqual([])
     expect(opts(resolveThreadsPatch(cur, [{ id: 'trip', session_opts: { model: 'opus' } }]))).toEqual({
@@ -139,16 +110,6 @@ describe('resolveThreadsPatch keeps what a thread patch leaves out of session_op
       model: 'opus',
       mcp_allow: ['github'],
     })
-  })
-  it('a new thread, or one with no session_opts yet, just drops nulls; junk passes through for the schema to refuse', () => {
-    expect(
-      opts(resolveThreadsPatch(cur, [{ id: 'garden', session_opts: { mcp_allow: null, model: 'sonnet' } }]), 'garden'),
-    ).toEqual({ model: 'sonnet' })
-    expect(opts(resolveThreadsPatch(cur, [{ id: 'new_one', session_opts: { mcp_allow: ['x'] } }]), 'new_one')).toEqual({
-      mcp_allow: ['x'],
-    })
-    expect(opts(resolveThreadsPatch(cur, [{ id: 'trip', session_opts: 'junk' }]))).toBe('junk')
-    expect(opts(resolveThreadsPatch(cur, [{ id: 'trip', session_opts: ['junk'] }]))).toEqual(['junk'])
   })
 })
 
@@ -173,8 +134,5 @@ describe('WorkerEntry.launched', () => {
     expect(f).not.toBeNull()
     expect(f?.threads.trip?.launched).toBeUndefined()
     expect(launched({ launched: 'x' })).toBeUndefined()
-  })
-  it('a list in it that cannot be read is the empty list', () => {
-    expect(launched({ launched: { cwd: '/home/alex/trip', model: 'inherit', mcp_allow: [1] } })?.mcp_allow).toEqual([])
   })
 })

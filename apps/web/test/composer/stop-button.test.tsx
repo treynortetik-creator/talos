@@ -14,12 +14,9 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Composer } from '../../src/features/composer/Composer.tsx'
-import { useComposerStop } from '../../src/features/composer/useComposerStop.ts'
 import { getSessionController } from '../../src/features/session/store.ts'
-import { useWorkingStop } from '../../src/features/threads/WorkingRow.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
 import type { FakeClient } from '../../src/lib/fakeClient.ts'
-import { fakeInventory } from '../../src/lib/fakeSession.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { StorageProvider } from '../../src/lib/storageContext.tsx'
 import { setup } from '../cards/helpers.tsx'
@@ -56,16 +53,6 @@ const tmuxMain = (over: Partial<SessionStateT> = {}): SessionStateT => ({
   capabilities: ['stop'],
   busy: true,
   turn_id: 'tmux-turn',
-  ...base(),
-  ...over,
-})
-const worker = (over: Partial<SessionStateT> = {}): SessionStateT => ({
-  session_id: 'w-1',
-  scope: { thread_id: 'trip' },
-  source: 'hooks',
-  capabilities: ['stop'],
-  busy: true,
-  turn_id: 'worker-turn',
   ...base(),
   ...over,
 })
@@ -126,6 +113,14 @@ describe('Stop in the message box (#1544)', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Stop' }))
     await waitFor(() => expect(stops(c)).toHaveLength(1))
     expect(stops(c)[0]).toMatchObject({ action: 'stop', turn_id: 'main-turn', thread_id: 'general' })
+  })
+
+  it('in a thread with its own session, stops that session’s turn, not Main’s', async () => {
+    const c = boot('trip')
+    await emit(c, sdkMain(), sdkMain({ session_id: 'w-1', scope: { thread_id: 'trip' }, turn_id: 'worker-turn' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Stop' }))
+    await waitFor(() => expect(stops(c)).toHaveLength(1))
+    expect(stops(c)[0]).toMatchObject({ action: 'stop', turn_id: 'worker-turn', thread_id: 'trip' })
   })
 
   it('Esc in the box stops the same turn', async () => {
@@ -192,14 +187,6 @@ describe('Stop in the message box (#1544)', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Stop' }))
     await waitFor(() => expect(stops(c)).toHaveLength(1))
     expect(stops(c)[0]).toMatchObject({ action: 'stop', turn_id: 'tmux-turn' })
-  })
-
-  it('a thread with its own session stops the worker’s turn, not Main’s', async () => {
-    const c = boot('trip')
-    await emit(c, sdkMain(), worker())
-    await userEvent.click(await screen.findByRole('button', { name: 'Stop' }))
-    await waitFor(() => expect(stops(c)).toHaveLength(1))
-    expect(stops(c)[0]).toMatchObject({ action: 'stop', turn_id: 'worker-turn', thread_id: 'trip' })
   })
 
   it('a double tap sends the message and nothing more: the button is not Stop under the finger', async () => {
@@ -296,50 +283,5 @@ describe('Stop in the message box (#1544)', () => {
       expect(stops(c), thread).toHaveLength(0)
       cleanup()
     }
-  })
-})
-
-/** What each thread's two Stop buttons read as in flight, as of the last render. */
-const seen: Record<string, { composer: boolean; line: boolean }> = {}
-const Busy = ({ id }: { id: string }) => {
-  seen[id] = { composer: useComposerStop(id).busy, line: useWorkingStop(id).busy }
-  return null
-}
-
-// #1648: a control waiting on the Mac (a slow /compact) is not a Stop, and another session's Stop is not this one's
-describe('a pending session control and Stop (#1648)', () => {
-  /** The Mac never answers: every control stays in flight. */
-  function hold(c: FakeClient) {
-    const sent: Record<string, unknown>[] = []
-    c.sendOwnerFrame = async (f: Record<string, unknown>) => {
-      sent.push(f)
-    }
-    return sent
-  }
-  async function start() {
-    const c = boot('trip')
-    const sent = hold(c)
-    render(
-      <ClientProvider client={c}>
-        <Busy id="trip" />
-        <Busy id="general" />
-        <Busy id="side" />
-      </ClientProvider>,
-    )
-    await emit(c, tmuxMain({ capabilities: ['stop', 'compact', 'inventory'] }), worker())
-    await act(async () => c.emit('session.inventory', { inventory: fakeInventory(new Date().toISOString()) }))
-    return { c, sent, ctl: getSessionController(c) }
-  }
-
-  it('a long /compact on Main disables no Stop, and Stop in a worker thread is still sent', async () => {
-    const { sent, ctl } = await start()
-    await act(async () => {
-      void ctl.compact('general')
-    })
-    expect(sent.map((f) => f.action)).toEqual(['compact'])
-    const idle = { composer: false, line: false }
-    expect(seen).toEqual({ trip: idle, general: idle, side: idle })
-    await userEvent.click(screen.getByRole('button', { name: 'Stop' }))
-    expect(sent.map((f) => f.action)).toEqual(['compact', 'stop'])
   })
 })

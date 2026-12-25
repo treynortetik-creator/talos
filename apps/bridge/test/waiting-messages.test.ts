@@ -147,16 +147,6 @@ test('an edit sent again after its answer got lost is done, and other words are 
 })
 
 describe('what an edit keeps', () => {
-  test('a reply keeps what it replied to, and only the words change', async () => {
-    const x = await start()
-    const first = await say(x, 'trip', 'to')
-    const id = await say(x, 'trip', 'to', { reply_to: first })
-    await ask(x, 'trip', 'replace', { message_id: id, text: 'from' })
-    const got = readInbound(x.bridge.ctx, 'trip').messages.find((m) => m.meta.message_id === id)
-    expect(got?.content).toMatch(/^\(Replying to .*\)\nfrom$/)
-    expect(got?.meta).toMatchObject({ reply_to: first, reply_quote: 'to', trust: 'owner' })
-  })
-
   test('a Run tap can be withdrawn but its command never edited', () => {
     const at = { thread: { id: 'trip', name: 'Trip' }, messageId: 'm_1', ts: '2026-10-28T00:00:00.000Z', text: 'ls' }
     expect(withNewWords(textNotification(at), 'ls', 'pwd')?.content).toBe('pwd')
@@ -254,10 +244,10 @@ async function givenToMain(x: Harness, text: string, extra: Record<string, unkno
   expect(store.claimedBy(id)).toBe('main')
   return id
 }
-const again = (x: Harness, id: string) =>
-  x.bridge.ctx.updateResend?.offer({ thread: 'trip', name: 'Trip', ids: [id], why: 'unanswered' })
 const askAgainCard = (x: Harness) =>
   x.bridge.ctx.ledger.list('pending').find((c) => 'update_resend' in (c.binding.payload as object))
+const again = (x: Harness, id: string) =>
+  x.bridge.ctx.updateResend?.offer({ thread: 'trip', name: 'Trip', ids: [id], why: 'unanswered' })
 
 describe('a message the owner gave to Main', () => {
   const NEW: Array<[string, string, string]> = [
@@ -284,17 +274,13 @@ describe('a message the owner gave to Main', () => {
       }
     })
 
-  test('Ask again shows and sends the edited words', async () => {
+  test('once a copy was sent again, the original is no longer the owner’s to change', async () => {
     const x = await start()
     const id = await givenToMain(x, 'Book the hotel')
-    await ask(x, 'trip', 'replace', { message_id: id, text: 'Book the hostel' })
-    expect(await reads.general(x)).toEqual(['Book the hostel'])
-    expect(await again(x, id)).toBe(true)
-    const card = askAgainCard(x)
-    expect(card?.binding.fields.map((f) => f.value)).toEqual(['Book the hostel'])
-    await x.bridge.ctx.updateResend?.onResolved(card as never, 'primary', 'card.resolve')
-    const sent = workerStoreOf(x.bridge.ctx).route(`${id}~again`)?.notification.content
-    expect(sent).toEndWith('\nBook the hostel')
+    await again(x, id)
+    await x.bridge.ctx.updateResend?.onResolved(askAgainCard(x) as never, 'primary', 'card.resolve')
+    expect((await ask(x, 'trip', 'list')).items?.map((i) => i.message_id)).not.toContain(id)
+    expect(await ask(x, 'trip', 'withdraw', { message_id: id })).toMatchObject({ outcome: 'taken' })
   })
 
   test('a withdrawal leaves nothing that could be sent again', async () => {
@@ -338,13 +324,4 @@ describe('a message the owner gave to Main', () => {
       expect(change(x, id)).toEqual([])
       expect(await reads.general(x)).toEqual(['Book the hotel'])
     })
-
-  test('once a copy was sent again, the original is no longer the owner’s to change', async () => {
-    const x = await start()
-    const id = await givenToMain(x, 'Book the hotel')
-    await again(x, id)
-    await x.bridge.ctx.updateResend?.onResolved(askAgainCard(x) as never, 'primary', 'card.resolve')
-    expect((await ask(x, 'trip', 'list')).items?.map((i) => i.message_id)).not.toContain(id)
-    expect(await ask(x, 'trip', 'withdraw', { message_id: id })).toMatchObject({ outcome: 'taken' })
-  })
 })

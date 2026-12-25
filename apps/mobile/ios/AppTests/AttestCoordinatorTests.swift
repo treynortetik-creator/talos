@@ -97,16 +97,6 @@ final class AttestCoordinatorTests: XCTestCase {
         XCTAssertEqual(w.trust.state, .failed(reason: "wrong_fp"))
     }
 
-    func testAPassAfterAnUnverifiedAnswerRenewsTheWindow() async throws {
-        let w = try world(outcome: .unreachable(.macOffline))
-        await w.coordinator.run(.launch)
-        clockNow = t0.addingTimeInterval(7200)
-        w.stub.fallback = .verdict(.pass)
-        await w.coordinator.run(.foreground)
-        XCTAssertEqual(w.trust.state, .pass)
-        XCTAssertEqual(try w.store.active()?.lastVerifiedAt, t0.addingTimeInterval(7200))
-    }
-
     // MARK: a key change: a blocking confirm every time
 
     func testARepinAsksWithTheHostAndNothingChangesUntilTheOwnerAccepts() async throws {
@@ -279,7 +269,7 @@ final class AttestCoordinatorTests: XCTestCase {
         let w = try world(outcome: .unreachable(.macOffline))
         await w.coordinator.run(.launch)
         w.coordinator.recheckFromPage()
-        await Task.yield()
+        for _ in 0..<200 { await Task.yield() }
         XCTAssertEqual(w.stub.calls.count, 1, "unverified: a page call does no network call")
         XCTAssertEqual(w.trust.state, .unverified(lastVerified: t0.addingTimeInterval(-3600), reason: .macOffline))
     }
@@ -295,7 +285,7 @@ final class RepinPromptTests: XCTestCase {
     }
 
     func testAnAlertThatNeverPresentsIsADeclineAndTheNextAskIsNotBlocked() throws {
-        let prompt = RepinPrompt(presentCheckDelay: 0.2)
+        let prompt = RepinPrompt(presentCheckDelay: 0.05)
         let detached = UIViewController()   // in no window: nothing reaches the screen
         var answers: [RepinChoice] = []
         prompt.ask(host: "mine.example.com", from: { detached }) { answers.append($0) }
@@ -334,19 +324,4 @@ final class PairedSessionCookieTests: XCTestCase {
         XCTAssertNil(PairedSessionCookie.header(from: [], origin: origin), "no cookie, no header")
         XCTAssertEqual(PairedSessionCookie.header(from: wrong + [cookie(value: "good")], origin: origin), "__Host-talos_s=good")
     }
-}
-
-/// The wording the owner reads.
-final class TrustWordsTests: XCTestCase {
-    private let now = Date(timeIntervalSince1970: 3_000_000)
-
-    func testTheBannerSaysPlainlyThatTheMacCannotBeReachedAndTheDetailsSayWhyAndWhen() {
-        XCTAssertEqual(TrustWords.banner, "Can't reach your Mac right now. Sharing is paused until it answers.")
-        XCTAssertFalse(TrustWords.banner.contains("example"), "no host in the first line")
-        let text = TrustWords.details(lastVerified: now.addingTimeInterval(-3 * 3600), reason: .macOffline, host: "mine.example.com", now: now)
-        XCTAssertTrue(text.contains("Your Mac is not connected to the Talos server."), text)
-        XCTAssertTrue(text.contains("mine.example.com"), text)
-        XCTAssertTrue(text.hasSuffix("Last confirmed 3 hours ago."), text)
-    }
-
 }

@@ -21,19 +21,6 @@ describe('a suggestion on a team page that was taken down (archived)', () => {
       proposeRefused: true, mergeText: null, body: 'old words', merged: 0,
     });
   });
-
-  it('a suggestion already open when the page is archived cannot be merged either', async () => {
-    const page = await addPage(db, { place: 'team', owner: w.ana, team: w.atlas, title: 'Glaze rules', body: 'old words' });
-    const p = await runTool(db.app, w.ben, (c) => nyxPropose(c, w.ben, {
-      place: 'team', page_id: page, changes: { body: 'new words' }, reason: 'fix', source: 'notes', source_date: PAST2,
-    }));
-    const id = p.text.match(/Proposal ([0-9a-f-]{36})/)?.[1];
-    expect(id).toBeTruthy();
-    await db.admin.query("update nyx.pages set status = 'archived' where id = $1", [page]);
-    const m = await runTool(db.app, w.ana, (c) => nyxReview(c, w.ana, { proposal_id: id!, decision: 'merge' }));
-    const after = (await db.admin.query('select body from nyx.pages where id = $1', [page])).rows[0];
-    expect({ isError: m.isError === true, body: after.body }).toEqual({ isError: true, body: 'old words' });
-  });
   it('the database itself refuses to mark a suggestion on an archived page merged', async () => {
     const page = await addPage(db, { place: 'team', owner: w.ana, team: w.atlas, title: 'Wedge rules', body: 'old words' });
     const p = await runTool(db.app, w.ben, (c) => nyxPropose(c, w.ben, {

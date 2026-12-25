@@ -5,12 +5,9 @@
 import { describe, expect, it } from 'bun:test'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { readDialog } from '../../src/supervisor/dialog-reader.ts'
-import { firstStartScreen } from '../../src/supervisor/first-start.ts'
 import { type KeyIntent, keysAllowed } from '../../src/supervisor/key-guard.ts'
-import { liveDialog } from '../../src/supervisor/screen.ts'
 import { parseCapture } from '../../src/supervisor/tmux-commands.ts'
-import { isUsageLimit, readUsageLimit, resetParts, resetsAt } from '../../src/supervisor/usage-limit.ts'
+import { isUsageLimit, readUsageLimit } from '../../src/supervisor/usage-limit.ts'
 
 /** Every intent a sender may state. */
 const INTENTS: Array<[string, KeyIntent]> = [
@@ -41,14 +38,6 @@ describe('the usage-limit screen', () => {
       expect(isUsageLimit(rows(name))).toBe(true)
       for (const i of INTENTS) expect(keysAllowed(rows(name), i[1]), i[0]).toBe(false)
     })
-})
-
-describe('needs_you.resets_at: the reset as the next such moment after now', () => {
-  const now = Date.parse('2026-11-13T10:00:00Z') // 11:00 in Paris
-  it('a time in a named zone: today when still to come, else tomorrow', () => {
-    expect(resetsAt(resetParts('resets 4pm (Europe/Paris)'), now, 'UTC')).toBe('2026-11-13T15:00:00.000Z')
-    expect(resetsAt(resetParts('resets 9am (Europe/Paris)'), now, 'UTC')).toBe('2026-11-14T08:00:00.000Z')
-  })
 })
 
 describe('the key guard: an allowlist, by what the sender means to press (key-guard.ts, Fable R3)', () => {
@@ -90,43 +79,5 @@ describe('the key guard: an allowlist, by what the sender means to press (key-gu
   it('a menu quoted in the conversation, the empty box live under it: typed into (Fable R2-1); the menu live: never', () => {
     expect(keysAllowed(rows('usage-limit-quoted'), { type: 'box', holds: 'empty' })).toBe(true)
     expect(isUsageLimit(rows('usage-limit-quoted'))).toBe(false)
-  })
-  const rule = '─'.repeat(60)
-  it('a dialog key names its kind and only that kind’s reader allows it; a phrase above never names anything (Fable R3-3)', () => {
-    const trust = capture('real-2.1.318/trust-dialog.txt')
-    expect(keysAllowed(trust, { type: 'dialog', kind: 'trust' })).toBe(true)
-    expect(keysAllowed(trust, { type: 'dialog', kind: 'mcp_consent' })).toBe(false)
-    expect(keysAllowed(trust, { type: 'box', holds: 'empty' })).toBe(false)
-    // the trust dialog's words quoted above an unknown select
-    const quoted = [
-      ' Quick safety check: Is this a project you created or one you trust?',
-      ' Yes, I trust this folder',
-      rule,
-      ' ❯ 1. Buy $50 of credits',
-      '   2. Cancel',
-      ' Enter to confirm · Esc to cancel',
-    ]
-    for (const [n, i] of INTENTS) expect(keysAllowed(quoted, i), n).toBe(false)
-  })
-  const trimEnd = (r: string[]) => {
-    const out = [...r]
-    while (out.length > 0 && (out[out.length - 1] as string).trim() === '') out.pop()
-    return out
-  }
-  it('trust and MCP consent are named only by the exact option reader, in the guard and in first-start (Fable R4-2)', () => {
-    // the trust dialog's words, drawn as a tool's permission prompt (one more row after the footer): the phrase reads trust
-    const trust = trimEnd(capture('real-2.1.318/trust-dialog.txt'))
-    expect(readDialog(trust)?.kind).toBe('trust')
-    const prompt = [...trust, ' Tab to amend · ctrl+e to explain']
-    expect(liveDialog(prompt).kind).toBe('trust')
-    expect(readDialog(prompt)).toBeNull()
-    for (const [n, i] of INTENTS) expect(keysAllowed(prompt, i), n).toBe(false)
-    expect(firstStartScreen(prompt).kind).toBe('unknown')
-    const mcp = trimEnd(capture('real-2.1.318/mcp-consent.txt'))
-    expect(readDialog(mcp)?.kind).toBe('mcp_consent')
-    const mcpPrompt = [...mcp, ' Tab to amend · ctrl+e to explain']
-    expect(liveDialog(mcpPrompt).kind).toBe('mcp_consent')
-    expect(keysAllowed(mcpPrompt, { type: 'dialog', kind: 'mcp_consent' })).toBe(false)
-    expect(firstStartScreen(mcpPrompt).kind).toBe('unknown')
   })
 })

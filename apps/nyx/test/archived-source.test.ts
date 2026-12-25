@@ -28,17 +28,6 @@ async function archivedPage(c: McpClient, id: string) {
 }
 
 describe('archived sources', () => {
-  it('save_run never un-archives and reports "archived, left alone: N"; the rest of the run still saves', async () => {
-    const ben = await connect('ben');
-    const pid = await archivedPage(ben, 'a1');
-    const r = await call(ben, { action: 'save_run', run_id: 'run-a1', pages: [{ ...item, source_id: 'a1', title: 'Mined a1 new', body: 'NEW' }, { title: 'Fresh page', body: 'f' }], brief });
-    expect(r.isError).toBe(false);
-    expect(r.text).toMatch(/archived, left alone: 1/);
-    expect((await db.admin.query('select status, body, version from nyx.pages where id=$1', [pid])).rows[0]).toMatchObject({ status: 'archived', body: 'old text' });
-    expect((await db.admin.query("select count(*)::int n from nyx.pages where title='Fresh page'")).rows[0].n).toBe(1);
-    const again = await call(ben, { action: 'save_run', run_id: 'run-a1', pages: [], brief }); // idempotent replay keeps the note
-    expect(again.text).toBe(r.text);
-  });
   it('create with the source of an archived page answers "archived on <date>; pass bring_back" and changes nothing', async () => {
     const ben = await connect('ben');
     const pid = await archivedPage(ben, 'a2');

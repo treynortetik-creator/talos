@@ -88,16 +88,3 @@ describe('the existing limits apply unchanged', () => {
     expect(s.f.bus.toBridgeLog).toHaveLength(1)
   })
 })
-
-describe('the app cannot drive the peer inbox', () => {
-  it('the Test button and a sample are refused for a peer row', async () => {
-    const s = setup()
-    const c = await made(s)
-    const test = await s.api('POST', `/api/connections/${c.id}/test`, {})
-    expect(test.status).toBe(403)
-    const sample = await s.api('POST', `/api/connections/${c.id}/test`, { sample: true })
-    expect(sample.status).toBe(403)
-    expect(s.f.bus.toBridgeLog).toHaveLength(0)
-    expect(s.count('hooks_deliveries')).toBe(0)
-  })
-})

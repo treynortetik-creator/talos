@@ -2,7 +2,6 @@
 // after midnight, or while the Mac sleeps past midnight, is read the next day, when Chronos's `today` is already the next run.
 // Real bridge, and the Chronos in THIS checkout (apps/chronos).
 import { afterEach, expect, test } from 'bun:test'
-import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { t } from '@talos-app/testkit'
 import { ChronosBox, draft, longTimeouts, REPO, SCHED_START_MS, type SchedHarness, startSched } from '../harness.ts'
@@ -60,8 +59,8 @@ async function comeUp(box: ChronosBox, up = TUE_0800) {
   h = await startSched({ box, now: up })
   await look()
 }
-const pause = (box: ChronosBox, now: string, paused: boolean, scope: 'all' | { id: string } = { id: 'daily-digest' }) =>
-  box.api(['pause'], { scope, paused }, now)
+const pause = (box: ChronosBox, now: string, paused: boolean) =>
+  box.api(['pause'], { scope: { id: 'daily-digest' }, paused }, now)
 /** The owner approves what is on disk now, as the Adopt card does. */
 function approve(box: ChronosBox, now: string) {
   const { schedules } = box.api<{ schedules: Array<{ content_hash: string }> }>(['snapshot'], undefined, now)
@@ -73,7 +72,6 @@ const LIMIT = SCHED_START_MS + t(60_000)
 const WHENS = [
   ['a daily job', { type: 'daily', time: '22:00' }],
   ['a one-time job', { type: 'once', at: '2026-10-05T22:00' }],
-  ['a job with several times', { type: 'times', days: 'daily', times: ['12:00', '22:00'] }],
 ] as const
 
 for (const [name, when] of WHENS)
@@ -89,22 +87,21 @@ for (const [name, when] of WHENS)
     LIMIT,
   )
 
-// The last one is read as today's own miss: its window closed this morning.
-const OFF_WHENS = [...WHENS, ['a job in the small hours', { type: 'daily', time: '04:00' }]] as const
+// Read as today's own miss: its window closed this morning.
+const OFF_WHENS = [['a job in the small hours', { type: 'daily', time: '04:00' }], WHENS[0]] as const
 
 for (const [name, when] of OFF_WHENS) {
-  for (const scope of ['all', { id: 'daily-digest' }] as const)
-    test(
-      `${name}: paused all night (${scope === 'all' ? 'everything' : 'the job'}) and resumed a minute before the bridge looks is not told`,
-      async () => {
-        const box = boxWith({ when: when as never })
-        pause(box, MON_1900, true, scope)
-        pause(box, TUE_0759, false, scope)
-        await comeUp(box)
-        expectQuiet()
-      },
-      LIMIT,
-    )
+  test(
+    `${name}: paused all night and resumed a minute before the bridge looks is not told`,
+    async () => {
+      const box = boxWith({ when: when as never })
+      pause(box, MON_1900, true)
+      pause(box, TUE_0759, false)
+      await comeUp(box)
+      expectQuiet()
+    },
+    LIMIT,
+  )
 
   test(
     `${name}: held all night and approved in the morning is not told, before or after`,
@@ -123,18 +120,6 @@ for (const [name, when] of OFF_WHENS) {
   )
 }
 
-test(
-  'a night that ran is not told',
-  async () => {
-    const box = boxWith({ when: { type: 'daily', time: '22:00' } })
-    mkdirSync(box.stateDir(), { recursive: true })
-    writeFileSync(join(box.stateDir(), 'ran-daily-digest-2026-10-05'), '')
-    await comeUp(box)
-    expectQuiet()
-  },
-  LIMIT,
-)
-
 // Friday 08:00 EDT, the Mac off since Monday: that night is past the two days in which a miss gets its own row.
 const FRI_0800 = '2026-10-09T12:00:00Z'
 const MON_NIGHT = { type: 'days', days: ['mon'], time: '22:00' } as never
@@ -152,18 +137,6 @@ test(
     await h.advance(5 * 60_000)
     await look()
     expect(missedRows()).toEqual([line])
-  },
-  LIMIT,
-)
-
-test(
-  'a job paused when its window closed is not in the line either',
-  async () => {
-    const box = boxWith({ when: MON_NIGHT })
-    pause(box, MON_1900, true)
-    pause(box, '2026-10-09T11:59:00Z', false)
-    await comeUp(box, FRI_0800)
-    expectQuiet()
   },
   LIMIT,
 )

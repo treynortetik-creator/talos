@@ -56,9 +56,9 @@ extension Rig {
 
 @Suite("Main's silent failures are told on the Mac", .serialized)
 struct MainSilentFailureTests {
-  @Test(arguments: bothHosts)
-  func aDamagedBridgeConfigIsTheReasonTheBridgeDidNotStart(kind: HostKind) throws {
-    let r = try Rig(kind, scenario: "dev-dialog-keys.sh", env: ["FAKE_RESUMED": "1"], checksBridge: true)
+  @Test(.enabled(if: Rig.hasTmux))
+  func aDamagedBridgeConfigIsTheReasonTheBridgeDidNotStart() throws {
+    let r = try Rig(.tmux, scenario: "dev-dialog-keys.sh", env: ["FAKE_RESUMED": "1"], checksBridge: true)
     defer { r.teardown() }
     try "{\"v\":1, garbage".write(toFile: r.talosHome + "/config.json", atomically: true, encoding: .utf8)
     // the log says only that the connection closed, as Claude Code's does for a server that exits at once
@@ -75,9 +75,9 @@ struct MainSilentFailureTests {
     #expect(r.allEvents.contains(.needsYou(.bridgeNotLive(why))), "raised as an event: the menu line and the banner")
   }
 
-  @Test(arguments: bothHosts)
-  func aLiveBridgeOffTheRelayIsToldAfterTheWaitAndClearedOnReconnect(kind: HostKind) throws {
-    let r = try Rig(kind, scenario: "dev-dialog-keys.sh", env: ["FAKE_RESUMED": "1"], checksBridge: true)
+  @Test(.enabled(if: Rig.hasTmux))
+  func aLiveBridgeOffTheRelayIsToldAfterTheWaitAndClearedOnReconnect() throws {
+    let r = try Rig(.tmux, scenario: "dev-dialog-keys.sh", env: ["FAKE_RESUMED": "1"], checksBridge: true)
     defer { r.teardown() }
     try r.runningWithLiveBridge()
     try r.pass(MainRestartContract.relayDownS - 20, connected: false, closeCode: 1006)
@@ -91,9 +91,9 @@ struct MainSilentFailureTests {
   }
 
   /// The replaced bridge writes its status, with the reason, and then no more while the reason stands.
-  @Test(arguments: bothHosts)
-  func aBridgeAnotherCopyReplacedIsToldWithItsReason(kind: HostKind) throws {
-    let r = try Rig(kind, scenario: "dev-dialog-keys.sh", env: ["FAKE_RESUMED": "1"], checksBridge: true)
+  @Test(.enabled(if: Rig.hasTmux))
+  func aBridgeAnotherCopyReplacedIsToldWithItsReason() throws {
+    let r = try Rig(.tmux, scenario: "dev-dialog-keys.sh", env: ["FAKE_RESUMED": "1"], checksBridge: true)
     defer { r.teardown() }
     try r.runningWithLiveBridge()
     let pid = r.sup.status.childPid ?? getpid()
@@ -165,9 +165,9 @@ struct MainSilentFailureTests {
     #expect(r.sup.status.needsYou == nil, "\(String(describing: r.sup.status.needsYou))")
   }
 
-  @Test(arguments: bothHosts)
-  func aMainThatStoppedReadingIsToldOnceAndClearedWhenItReads(kind: HostKind) throws {
-    let r = try Rig(kind, scenario: "dev-dialog-keys.sh", env: ["FAKE_RESUMED": "1"], checksBridge: true)
+  @Test(.enabled(if: Rig.hasTmux))
+  func aMainThatStoppedReadingIsToldOnceAndClearedWhenItReads() throws {
+    let r = try Rig(.tmux, scenario: "dev-dialog-keys.sh", env: ["FAKE_RESUMED": "1"], checksBridge: true)
     defer { r.teardown() }
     try r.runningWithLiveBridge()
     try r.modelHasAnswered()

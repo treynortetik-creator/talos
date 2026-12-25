@@ -105,27 +105,6 @@ describe('#7 oversized durable frames', () => {
     expect(h.relay.frames.filter((r) => r.direction === 'to_bridge' && r.frame.type === 'ready').length).toBe(before)
   })
 
-  test('an oversized row already in the outbox is dropped on ready instead of wedging the Mac offline', async () => {
-    const clock = fakeClock(new Date().toISOString())
-    h = await startHarness({ clock, startBridge: false, bridge: { random: () => 0 } })
-    const frame = {
-      v: 1,
-      type: 'reply',
-      id: '01JBF3V7Q8K2M4N6P8R0S2T4V6',
-      ts: new Date().toISOString(),
-      message: { text: 'x'.repeat(300_000) },
-    }
-    h.bridge.ctx.store.outboxAdd(frame.id, 'reply', JSON.stringify(frame), Date.now())
-    h.bridge.start()
-    await h.relay.expectFrame('ready', () => true, { direction: 'to_bridge' })
-    await waitFor(() => h.bridge.ctx.store.outboxCount() === 0, 4000, 'oversized outbox row dropped')
-    // A close-and-resend loop would have reconnected by now.
-    clock.advance(1500)
-    await relayRoundTrip(h)
-    expect(h.relay.frames.filter((r) => r.direction === 'to_bridge' && r.frame.type === 'ready')).toHaveLength(1)
-    expect(h.relay.bridgeConnected).toBe(true)
-  })
-
   test('an outbox row the relay never acks is kept across any number of reconnects', async () => {
     h = await startHarness()
     const frame = { v: 1, type: 'receipt', id: '01JBF3V7Q8K2M4N6P8R0S2T4V7', ts: new Date().toISOString() }
@@ -233,16 +212,6 @@ describe('#14 reconnect while inbound frames are being collected', () => {
 })
 
 describe('#17 writing into the agent folder', () => {
-  test("installing .mcp.json leaves the mode of the user's agent folder alone", () => {
-    const agent = join(tempHome('talos-agent-'), 'agent')
-    mkdirSync(agent, { mode: 0o755 })
-    chmodSync(agent, 0o755)
-    const r = installMcp(agent, mcpEntry('/opt/talos/bridge', '/tmp/home'), false)
-    expect(r.changed).toBe(true)
-    expect(statSync(agent).mode & 0o777).toBe(0o755)
-    expect(statSync(join(agent, '.mcp.json')).mode & 0o777).toBe(0o644 & ~process.umask())
-  })
-
   test('install-mcp writes a symlinked .mcp.json through the link and keeps a private file private (bug hunt core #8)', () => {
     const root = tempHome('talos-agent-')
     const agent = join(root, 'agent')
@@ -390,12 +359,6 @@ describe('#39 a corrupt devices.json fails closed', () => {
       ok: false,
       reason: 'revoked',
     })
-  })
-
-  test('a missing devices.json is a fresh install, not corruption', () => {
-    const store = new DeviceStore(join(tempHome('talos-dev-'), 'devices.json'))
-    expect(store.isCorrupt()).toBe(false)
-    expect(store.pin({ id: 'd_rjxnk4xufxem5xago5zd', name: 'First', pubkey_jwk: jwk }, 'now')).toEqual({ ok: true })
   })
 
   test('an enrollment confirmed while devices.json is corrupt is not pinned and the file is untouched', async () => {

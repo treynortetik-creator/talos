@@ -35,7 +35,6 @@ export const ALWAYS_ALLOWED_KIND: Record<AlwaysKind, string> = {
   push: 'Pushing code',
   generic: 'Approvals',
   schedule: 'Schedule changes',
-  undo: 'Undos',
   config: 'Settings changes',
 }
 export const ALWAYS_ALLOWED_EMPTY = 'Action cards ask every time. Tap “Always allow” on a card to add its kind here.'

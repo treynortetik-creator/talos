@@ -1,4 +1,4 @@
-// A thread whose saved conversation is gone: Claude Code deletes transcripts after a while (30 days by default), and the next start is then
+// A thread whose saved conversation is gone: Claude Code deletes old transcripts (30 days by default; the sessions Talos starts ask for CLAUDE_KEEP_DAYS, another one may not), and the next start is then
 // a blank one under the same id. The thread says so, once (#2178). `turn_session` in the entry is what tells it from one nobody wrote in.
 import type { SdkThreadPort } from './port.ts'
 import type { Rec } from './rec.ts'

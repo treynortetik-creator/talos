@@ -45,7 +45,7 @@ for f in START-HERE.md BOOTSTRAP.md SETUP-INTERVIEW.md HOMEWORK.md SEED-WIKI.md 
          UPGRADE.md .upgradeignore scripts/upgrade.sh install.sh uninstall.sh \
          jobs/jobs.json jobs/talos-morning-brief/prompt.md jobs/talos-morning-brief/guard.md \
          notify/macos.sh notify/talos.sh scripts/talos-jobs.py scripts/test-jobs.sh scripts/test-install.sh \
-         hooks/session-start.py hooks/pre-tool-guard.py hooks/_talos_common.py hooks/_talos_session.py hooks/claim-gate.py \
+         hooks/session-start.py hooks/pre-tool-guard.py hooks/_talos_common.py hooks/_talos_session.py \
          hooks/append-only-guard.py hooks/agent-log.py hooks/statusline.py hooks/channel-debt.py scripts/test-hooks.sh \
          hooks/timeline-guard.py scripts/test-timeline-guard.sh scripts/test-wiki-fields.sh \
          scripts/wiki-index.py scripts/test-wiki-index.sh \
@@ -479,8 +479,8 @@ python3 - "$KIT" "$L" <<'PY'
 import re, sys, pathlib
 kit, box = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 blob = " ".join("word%d" % i for i in range(60))          # 60 words per long answer
-LONG = {"FAMILIAR_PERSONA", "FAMILIAR_TONE", "USER_ROLE_SUMMARY", "USER_MISSION", "DELEGATE_TASKS", "NEVER_DO",
-        "KEY_PEOPLE", "OUTPUT_PREFS", "WORK_STYLE", "GUARDRAILS"}   # the free-text fields; names stay short
+LONG = {"FAMILIAR_PERSONA", "FAMILIAR_TONE", "USER_ROLE_SUMMARY", "USER_MISSION", "DELEGATE_TASKS",
+        "OUTPUT_PREFS", "WORK_STYLE", "ANYTHING_ELSE"}   # the free-text fields; names stay short
 def render(text):
     for tok in set(re.findall(r'\{\{([A-Z_]+)\}\}', (kit/'SETUP-INTERVIEW.md').read_text())):
         text = text.replace("{{%s}}" % tok, blob if tok in LONG else "Alex")
@@ -615,9 +615,9 @@ suite "$KIT/scripts/test-extras.sh" \
   "helpers: state-sweep, tts/stt wrappers, voice setup, md2html (fake say/ffmpeg/whisper on PATH)" \
   "the helper suite fails -- run scripts/test-extras.sh to see which check"
 
-# ---------- the enforcement hooks behave (claim gate, append-only guard, agent log, statusline, channel debt) ----------
+# ---------- the enforcement hooks behave (append-only guard, agent log, statusline, channel debt) ----------
 suite "$KIT/scripts/test-hooks.sh" \
-  "enforcement hooks: claim gate, append-only guard, sub-agent log, statusline, channel debt (and every one fails open)" \
+  "enforcement hooks: append-only guard, sub-agent log, statusline, channel debt (and every one fails open)" \
   "the hook suite fails -- run scripts/test-hooks.sh to see which check"
 
 # ---------- a thread session's own state file (the Talos app's dedicated threads) ----------
@@ -753,7 +753,6 @@ _expect .claude/skills/talos-memory-recall/SKILL.md CODE
 _expect scripts/recall.py             CODE
 _expect .claude/agents/qa-gate.md     CODE
 _expect scripts/state-sweep.py        CODE
-_expect hooks/claim-gate.py           CODE
 _expect hooks/_talos_common.py        CODE
 _expect hooks/_talos_session.py       CODE
 _expect scripts/memory/setup.sh       CODE

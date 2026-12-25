@@ -62,7 +62,7 @@ struct RelaunchWatchdogTests {
     let w = try #require(
       RelaunchWatchdog.start(pid: v.processIdentifier, app: "/Applications/Fake.app", settleSeconds: "0.1", opener: r.opener))
     defer { if w.isRunning { w.terminate() } }
-    Thread.sleep(forTimeInterval: 0.5)
+    Thread.sleep(forTimeInterval: 0.3)  // timing-ok: a negative window, nothing may come in it
     #expect(!FileManager.default.fileExists(atPath: r.marker.path), "nothing opens while the app is alive")
     kill(v.processIdentifier, SIGKILL)  // what macOS does for Quit & Reopen
     #expect(wait(8) { FileManager.default.fileExists(atPath: r.marker.path) }, "the app was not reopened")

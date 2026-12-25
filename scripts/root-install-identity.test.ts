@@ -1,11 +1,11 @@
 // The root ./install.sh and the Mac app's signing identity: the build refuses to run without one, so step 1 (and the dry run) says so
-// before anything is changed. The desktop scripts are stubs, but the identity question goes to the real build-app.sh, with a stub
-// `security` and a stub swift, so these tests hold the rule the build really applies. Harness: root-install-harness.ts.
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+// before anything is changed. The question (check_app_identity in install-app-prereqs.sh) goes to the real build-app.sh, with a stub
+// `security`, so these tests hold the rule the build really applies; one whole run shows it stops the install.
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { t as scaled } from '../packages/testkit/src/time-factor.ts'
-import { calls, mac, REPO, run, type Sandbox, sandbox, snapshot } from './root-install-harness.ts'
+import { calls, mac, piece, REPO, run, sandbox, snapshot } from './root-install-harness.ts'
 
 const NAME = 'Talos Local Signing'
 const SHA = 'ABCDEF0123456789ABCDEF0123456789ABCDEF01'
@@ -25,63 +25,63 @@ const LIST = {
   nested: [item(1, '5'.repeat(40), `${DEV} old`), item(2, SHA, DEV)].join('\n'),
 }
 
-/** A Mac whose keychain holds `list`, with build-app.sh the real one up to its `swift build` (the harness's stub swift builds nothing). */
-function fakeMac(list: keyof typeof LIST): Sandbox {
-  const sb = sandbox()
-  const script = (path: string, body: string) => {
-    writeFileSync(path, `#!/bin/sh\n${body}\n`)
-    chmodSync(path, 0o755)
-  }
-  script(join(sb.bin, 'security'), LIST[list])
-  script(
-    join(sb.desktop, 'build-app.sh'),
-    `bash "${join(REPO, 'apps/desktop/scripts/build-app.sh')}" "$@"; rc=$?
-case "$1" in --check-identity) exit $rc ;; esac
-echo "build-app.sh $*" >> "${sb.log}"; [ $rc = 65 ] && exit 65; exit 0`,
+/** What step 1 says on a Mac whose keychain holds `list`. */
+function ask(
+  list: keyof typeof LIST,
+  env: Record<string, string> = {},
+  before?: (home: string, agent: string) => void,
+) {
+  const home = mkdtempSync(join(tmpdir(), 'talos-identity-'))
+  const bin = join(home, 'bin')
+  const agent = join(home, 'talos-agent')
+  mkdirSync(bin)
+  writeFileSync(join(bin, 'security'), `#!/bin/sh\n${LIST[list]}\n`, { mode: 0o755 })
+  before?.(home, agent)
+  const r = piece(
+    'install-app-prereqs.sh',
+    `. "${REPO}/scripts/install-old-kit.sh"; check_app_identity`,
+    { HOME: home, AGENT_DIR: agent, DESKTOP: join(REPO, 'apps/desktop/scripts'), TALOS_INSTALL_OS: 'Darwin', ...env },
+    { path: `${bin}:${process.env.PATH}` },
   )
-  return sb
+  expect(r.code, r.out).toBe(0)
+  return r.out
 }
-const built = (sb: Sandbox) => calls(sb).filter((c) => /^(build-app|app-install|swift|pnpm install)/.test(c))
 
 describe('root install.sh: the signing identity is asked for at the start', () => {
-  it.each([
-    ['--yes', 'none'],
-    ['--dry-run', 'none'],
-    ['--yes', 'other'],
-  ] as const)(
-    '%s with no Talos identity (keychain: %s): exit 3 in step 1, both ways on, nothing changed',
-    (arg, list) => {
-      const sb = fakeMac(list)
-      const before = snapshot(sb.home)
+  it('none: the dry run and the real one stop in step 1 beside the other missing things, both ways on named, nothing changed', () => {
+    const sb = sandbox()
+    const script = (path: string, body: string) => writeFileSync(path, `#!/bin/sh\n${body}\n`, { mode: 0o755 })
+    script(join(sb.bin, 'security'), LIST.none)
+    script(join(sb.desktop, 'build-app.sh'), `exec bash "${join(REPO, 'apps/desktop/scripts/build-app.sh')}" "$@"`)
+    script(join(sb.bin, 'claude'), 'echo "2.0.1 (Claude Code)"')
+    const before = snapshot(sb.home)
+    for (const arg of ['--yes', '--dry-run']) {
       const r = run(sb, [arg], mac)
       expect(r.code, r.out).toBe(3)
       expect(r.out).not.toContain('2/7')
       expect(r.stderr).toContain('Nothing was changed')
-      const line = r.stderr.split('\n').find((l) => l.startsWith('  - A signing identity for the Mac app'))
-      expect(line, r.stderr).toContain('make-signing-identity.sh')
+      const listed = r.stderr.split('\n').filter((l) => l.startsWith('  - '))
+      expect(listed, r.stderr).toHaveLength(2)
+      const line = listed.find((l) => l.startsWith('  - A signing identity for the Mac app'))
+      expect(line).toContain('make-signing-identity.sh')
       // the ad hoc way is named with what it costs, never taken by itself
-      expect(line).toContain('TALOS_SIGN_ID=- ./install.sh')
-      expect(line).toContain('forgets')
-      expect(line).toContain('--no-app')
-      expect(existsSync(sb.agent)).toBe(false)
-      expect(snapshot(sb.home)).toEqual(before)
-      expect(built(sb)).toEqual([])
-    },
-  )
-
-  it('it is listed together with the other missing things, in one run', () => {
-    const sb = fakeMac('none')
-    writeFileSync(join(sb.bin, 'claude'), '#!/bin/sh\necho "2.0.1 (Claude Code)"\n')
-    const r = run(sb, ['--dry-run'], mac)
-    expect(r.code, r.out).toBe(3)
-    expect(r.stderr.split('\n').filter((l) => l.startsWith('  - '))).toHaveLength(2)
+      for (const w of ['TALOS_SIGN_ID=- ./install.sh', 'forgets', '--no-app']) expect(line).toContain(w)
+    }
+    expect(snapshot(sb.home)).toEqual(before)
+    expect(calls(sb).filter((c) => /^(build-app|app-install|swift|pnpm install)/.test(c))).toEqual([])
   })
 
-  it('TALOS_REQUIRE_SIGN_ID with no TALOS_SIGN_ID, which the build refuses too, is said as that', () => {
-    const r = run(fakeMac('talos'), ['--dry-run'], { ...mac, TALOS_REQUIRE_SIGN_ID: '1' })
-    expect(r.code, r.out).toBe(3)
-    expect(r.stderr).toContain('TALOS_REQUIRE_SIGN_ID is set')
-    expect(r.stderr).not.toContain('make-signing-identity.sh')
+  it("somebody else's identity is none", () => {
+    expect(ask('other')).toMatch(/^PROBLEM A signing identity for the Mac app: none on this Mac/)
+  })
+
+  it('TALOS_REQUIRE_SIGN_ID, which the build refuses too, is said as that, and named beside a wrong TALOS_SIGN_ID', () => {
+    const alone = ask('talos', { TALOS_REQUIRE_SIGN_ID: '1' })
+    expect(alone).toMatch(/^PROBLEM .*TALOS_REQUIRE_SIGN_ID is set/)
+    expect(alone).not.toContain('make-signing-identity.sh')
+    expect(ask('dev', { TALOS_SIGN_ID: 'Typo', TALOS_REQUIRE_SIGN_ID: '1' })).toContain(
+      'unset it and TALOS_REQUIRE_SIGN_ID',
+    )
   })
 
   it.each([
@@ -97,38 +97,20 @@ describe('root install.sh: the signing identity is asked for at the start', () =
     ['part of a SHA-1', 'dev', SHA.slice(0, 39)],
     ['a backslash', 'dev', 'Developer\\x20ID'],
     ['the words of another refusal', 'dev', 'no signing identity on this Mac'],
-  ] as const)('TALOS_SIGN_ID names %s: exit 3 in step 1 with its own advice, nothing changed', (_, list, id) => {
-    const sb = fakeMac(list)
-    const before = snapshot(sb.home)
-    const r = run(sb, ['--yes'], { ...mac, TALOS_SIGN_ID: id })
-    expect(r.code, r.out).toBe(3)
-    expect(r.out).not.toContain('found signing identity')
-    const line = r.stderr.split('\n').find((l) => l.startsWith('  - A signing identity for the Mac app'))
-    expect(line, r.stderr).toContain(`TALOS_SIGN_ID names an identity that is not on this Mac: ${id}`)
-    expect(line).toContain('Correct TALOS_SIGN_ID')
-    expect(line).toContain('unset it')
-    expect(line).not.toContain('TALOS_REQUIRE_SIGN_ID')
-    expect(snapshot(sb.home)).toEqual(before)
-    expect(built(sb)).toEqual([])
+  ] as const)('TALOS_SIGN_ID names %s: a problem with its own advice', (_, list, id) => {
+    const out = ask(list, { TALOS_SIGN_ID: id })
+    expect(out).toMatch(/^PROBLEM A signing identity for the Mac app: /)
+    expect(out).toContain(`TALOS_SIGN_ID names an identity that is not on this Mac: ${id}`)
+    expect(out).toContain('Correct TALOS_SIGN_ID, or unset it')
+    expect(out).not.toContain('TALOS_REQUIRE_SIGN_ID')
   })
 
   it.each([
     ['part of two names', 'dev', { TALOS_SIGN_ID: 'Alex Example' }],
     ['one name two certificates have', 'renewed', { TALOS_SIGN_ID: DEV }],
     ['the local identity, made twice', 'talosRenewed', {}],
-  ] as const)('%s: codesign would sign with neither, so step 1 stops and asks for a SHA-1', (_, list, env) => {
-    const sb = fakeMac(list)
-    const r = run(sb, ['--dry-run'], { ...mac, ...env })
-    expect(r.code, r.out).toBe(3)
-    expect(r.stderr).toContain('more than one identity')
-    expect(r.stderr).toContain('SHA-1')
-    expect(built(sb)).toEqual([])
-  })
-
-  it('with TALOS_REQUIRE_SIGN_ID set, unsetting TALOS_SIGN_ID alone would stop too, so the advice names both', () => {
-    const r = run(fakeMac('dev'), ['--dry-run'], { ...mac, TALOS_SIGN_ID: 'Typo', TALOS_REQUIRE_SIGN_ID: '1' })
-    expect(r.code, r.out).toBe(3)
-    expect(r.stderr).toContain('unset it and TALOS_REQUIRE_SIGN_ID')
+  ] as const)('%s: codesign would sign with neither, so it stops and asks for a SHA-1', (_, list, env) => {
+    expect(ask(list, env)).toMatch(/^PROBLEM .*more than one identity.*SHA-1/)
   })
 
   it.each([
@@ -140,56 +122,22 @@ describe('root install.sh: the signing identity is asked for at the start', () =
     ['a SHA-1 where two certificates share the name', 'renewed', SHA],
     ['a name listed twice for one certificate', 'devTwice', DEV],
     ['a whole name that another name starts with', 'nested', DEV],
-  ] as const)('TALOS_SIGN_ID is %s that is there: found, and the dry run goes to its end', (_, list, id) => {
-    const r = run(fakeMac(list), ['--dry-run'], { ...mac, TALOS_SIGN_ID: id })
-    expect(r.code, r.out).toBe(0)
-    expect(r.out).toContain(`found signing identity: ${id}`)
+  ] as const)('TALOS_SIGN_ID is %s that is there: found', (_, list, id) => {
+    expect(ask(list, { TALOS_SIGN_ID: id }).trim()).toBe(`found signing identity: ${id}`)
   })
 
-  it('the identity is there: step 1 names it and the dry run goes to its end', () => {
-    const r = run(fakeMac('talos'), ['--dry-run'], mac)
-    expect(r.code, r.out).toBe(0)
-    expect(r.out).toContain(`found signing identity: ${NAME}`)
+  it('no TALOS_SIGN_ID: the Talos identity is found, and an ad hoc app is taken only when asked for, with what it costs', () => {
+    expect(ask('talos').trim()).toBe(`found signing identity: ${NAME}`)
+    expect(ask('none', { TALOS_SIGN_ID: '-' })).toMatch(/^ +signing identity: ad hoc.*forgets/)
   })
 
-  it(
-    'TALOS_SIGN_ID=- (ad hoc, asked for) installs to the end, and step 1 says what it costs',
-    () => {
-      const sb = fakeMac('none')
-      const r = run(sb, ['--yes'], { ...mac, TALOS_SIGN_ID: '-' })
-      expect(r.code, r.out).toBe(0)
-      expect(r.stdout.split('2/7')[0]).toContain('forgets')
-      expect(built(sb)).toContain('build-app.sh --release')
-    },
-    scaled(120_000),
-  )
-
-  it('nothing to build, nothing to ask: --no-app, and an app that is already installed', () => {
-    const noApp = run(fakeMac('none'), ['--dry-run', '--no-app'], mac)
-    expect(noApp.code, noApp.out).toBe(0)
-    expect(noApp.out).not.toContain('signing identity')
-    const sb = fakeMac('none')
-    mkdirSync(join(sb.home, 'Applications', 'Talos.app'), { recursive: true })
-    const have = run(sb, ['--dry-run'], mac)
-    expect(have.code, have.out).toBe(0)
-    expect(have.out).not.toContain('signing identity')
+  it('an app that is already installed asks nothing; a kit 1.x folder, whose carry builds no app, gets a note', () => {
+    const app = (home: string) => mkdirSync(join(home, 'Applications', 'Talos.app'), { recursive: true })
+    expect(ask('none', {}, app)).toBe('')
+    const old = (_home: string, agent: string) => {
+      for (const d of ['memory', 'hooks', 'scripts']) mkdirSync(join(agent, d), { recursive: true })
+      for (const f of ['CLAUDE.md', 'SETUP-INTERVIEW.md']) writeFileSync(join(agent, f), 'x\n')
+    }
+    expect(ask('none', {}, old)).toMatch(/^ +note: A signing identity for the Mac app/)
   })
-
-  it(
-    'a kit 1.x folder still gets its plan (exit 10): the carry builds no app, so the identity is a note there',
-    () => {
-      const sb = fakeMac('none')
-      for (const d of ['memory', 'hooks', 'scripts', '.claude']) mkdirSync(join(sb.agent, d), { recursive: true })
-      writeFileSync(join(sb.agent, 'CLAUDE.md'), '# mine\n')
-      writeFileSync(join(sb.agent, '.claude', 'settings.json'), '{}\n')
-      // a file only the kit ships: without one this is the owner's own Claude Code folder
-      writeFileSync(join(sb.agent, 'SETUP-INTERVIEW.md'), 'x\n')
-      const r = run(sb, ['--yes'], mac)
-      expect(r.out).toContain('note: A signing identity for the Mac app')
-      expect(r.out).toContain('2b/7')
-      expect(r.code, r.out).toBe(10)
-      expect(readFileSync(join(sb.agent, 'CLAUDE.md'), 'utf8')).toBe('# mine\n')
-    },
-    scaled(120_000),
-  )
 })

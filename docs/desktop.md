@@ -155,6 +155,8 @@ owner switches it on.
   your own typing, or a message you just sent, still holds it. Unsent text in Main's box holds it until the text has been the same for 2 hours; a copy is kept.
 - **An agent that runs inside Talos (the default for a new install) is not part of that look.** An automatic update can interrupt it in the middle of an
   answer, after the notice below. Talos sends that work again, or tells you.
+  A thread there that runs background work is waited for like the others (3 minutes at most). The update ends that work; Talos then wakes the
+  thread, tells it what was stopped, and names it in the main chat.
 - Setup counts too. While the setup window is open, setup is unfinished and somebody was busy in it in the last 30 minutes (a
   press, typing, a new step, or a download or install still running), no automatic update swaps the app. A closed or abandoned setup
   holds nothing, and your own **Update now** does not wait for it.
@@ -228,6 +230,8 @@ owner switches it on.
   prepare, swap and health gate, skipping the wait for the agents and the 2-minute notice. **It does not wait for your agent**: what the agent was doing
   is cut off, and Talos sends it again or tells you. Only your own typing, or a message you just sent, still holds it, and then nothing moves
   (the code folder stays on the old commit under the old app). One quiet look is enough. After 2 hours of waiting it gives up with nothing moved.
+  Once the code folder has moved, the last look follows after 2 seconds, not at the next 30-second look. After every update the new app looks every 2 seconds
+  until it is settled, and reports healthy only after 20 good seconds in a row (`AutoUpdaterLooks.swift`).
   "What's new" (Command-I) opens that release's notes in the browser: the tag comes from the verified manifest, the address is always the
   public repo's releases page, and the button shows only while the window names that same version. A page that is gone is said in an alert;
   the alert and a lookup still running end with that button (window closed, update moved on, newer release).
@@ -317,6 +321,9 @@ use "Advanced: use a folder I already have" below: without an invite, the setup 
 6. **Use Talos on your phone?** (only with a server). Press **Yes, on my phone too**, scan the code with the phone's camera, and press
    **The words match** only if both show the same four words. **Just this Mac for now** skips it; **Connect a phone…** in Mac Permissions & Startup, Phone & Mac,
    does it later.
+7. **Keep this Mac awake?** Every setup ends with this question, once. **Yes, keep it awake** stops the Mac from sleeping on its
+   own while Talos is open and it is plugged in; a closed lid can still put it to sleep. You can change your answer in
+   Mac Permissions & Startup, General.
 
 The Talos window then opens on your agent's greeting: "Let's do one small thing now. What would help?", with three buttons. Tap
 one, or type whatever you like.
@@ -387,7 +394,7 @@ with your relay as another device. It runs `talos-app enroll --label "Mac app"` 
 An agent that runs on the Claude Code CLI instead of inside Talos (one set up before that was the default, or one
 Talos took over while it was running) starts in a pane, and Claude Code asks about the development channel at every start. A new install never sees this.
 
-If that agent is still running in a terminal, quit it there, then choose **Start my agent** in the Talos menu. The pane shows the warning;
+If that agent is still running in a terminal, quit it there, then choose **Start Talos** in the Talos menu. The pane shows the warning;
 Talos presses Enter for you, every time, when it is exactly the warning for the one channel Talos adds, `server:talos-app`. Anything
 else stays on screen and the menu says Talos needs you, and the warning comes up as a **Needs-you popup on the Mac**: "Allow Talos's development channel?" with the screen's own two buttons,
 "I am using this for local development" and "Exit". When the start came from your phone, from a recovery or from a crash restart (you are probably away), the phone gets one plain line per start ("Main is waiting at your Mac: answer the Talos popup there"); a start you make yourself at the Mac gets none. Main's own bridge cannot run while Main sits on this warning (it is Main's child), so no card can be posted
@@ -440,14 +447,14 @@ channels"), so a chat channel does not lose its connection by accident.
   reopening the setup window finds the same sign-in; a second one never starts. This signs in Claude Code, not Talos (that is
   **Sign this device in**, below). Talos shows only official claude.ai, claude.com and anthropic.com https links, never logs
   the link's query or the code, and never keeps the code.
-- **Start your agent.** An agent on the Claude Code CLI asks about its development channel, answered in the Talos popup. This step says "done" only when
+- **Start Talos.** An agent on the Claude Code CLI asks about its development channel, answered in the Talos popup. This step says "done" only when
   Main's Talos bridge is live (`status.json`, written by a process of Main's group). If it never comes up, the line shows
   the reason from Claude Code's MCP log for the `talos-app` server. A trust, connector or sign-in question from Claude says to
   look at the Terminal pane; only the development-channel warning is answered in the Talos popup.
 - **Rules for your agent.** One box of plain sentences, empty by default (for example a rule to keep patient details out
   of anything the agent writes). Saved as `<agent folder>/.claude/rules/owner-rules.md`, which Claude Code reads at the
   start of a session, so it applies the next time the agent starts. It is a file of its own beside the kit's
-  `talos-defaults.md`: an update never replaces it, and Talos only ever changes a file it wrote (it carries a first line
+  `talos-defaults.md` and `talos-memory.md`: an update never replaces it, and Talos only ever changes a file it wrote (it carries a first line
   saying so). Empty text removes that file.
 - **Show questions as cards.** A new install (`talos-app init`) turns `permission_relay` on; the agent folder's
   `.mcp.json` is written with bun's absolute path. An install you already have is not changed. To turn the cards off:
@@ -488,7 +495,7 @@ The menu under the icon is short, with no submenus:
 
 1. One line that says how things are ("Talos is working", "Your agent is off", "Talos can't reach its server", ...), and at
    most one button under it that fixes it.
-2. **Open Talos**, **Send a quick message…**, **Restart my agent** (not shown while the button above is **Start my agent**).
+2. **Open Talos**, **Send a quick message…**, **Restart my agent** (not shown while the button above is **Start Talos**).
 3. **Sign in to Claude…** (with the agent on the SDK it is always there, since the app cannot always tell that the sign-in
    ran out; in the terminal, only while the agent is signed out), **Install update…** (only when one is ready),
    **Allow updates…** (only while an answer is owed), **Settings…**, Mac Permissions & Startup…, and, below a divider, one Quit item:

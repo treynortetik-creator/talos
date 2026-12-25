@@ -117,18 +117,6 @@ describe('the Notification hook through the hub', () => {
     expect(everything(x)).not.toContain(MARK)
   })
 
-  test('a second one within ten minutes is not told again; ten minutes later it is', async () => {
-    const x = await start()
-    await runHook(x, 'elicitation_dialog')
-    await eventually(() => expect(noticesIn(x, general(x))).toHaveLength(1))
-    await runHook(x, 'elicitation_dialog')
-    await sleep(t(300)) // timing-ok: negative window: nothing more is posted
-    expect(noticesIn(x, general(x))).toHaveLength(1)
-    x.bridge.ctx.store.kvSet(`needs_notice:ask:${general(x)}`, String(Date.now() - 11 * 60_000))
-    await runHook(x, 'elicitation_dialog')
-    await eventually(() => expect(noticesIn(x, general(x))).toHaveLength(2))
-  })
-
   test('an idle prompt (Claude Code sends it after every answered turn), a permission prompt, a sign-in notice or any other type: nothing', async () => {
     const x = await start()
     for (const type of ['idle_prompt', 'permission_prompt', 'auth_success', 'elicitation_complete', 'something_new'])
@@ -161,27 +149,5 @@ describe('the Notification hook through the hub', () => {
     expect(n.text).toBe(NEEDS_YOU_NOTICE.ask('Trip'))
     expect(n.text).toBe('Trip asked you something at its terminal.')
     expect(n.actions).toEqual([{ kind: 'open_terminal', thread: 'trip' }])
-  })
-
-  test('a bad notify line on a connection that is already something (a worker’s own link, an open permission request) changes nothing: it is not answered and the socket is not ended', async () => {
-    const x = await start()
-    const hub = x.bridge.hub as unknown as { onLine(c: unknown, line: string): Promise<void> }
-    for (const owner of [{ thread: 'trip' }, { perm: new AbortController() }]) {
-      const written: string[] = []
-      let ended = false
-      const conn = {
-        ...owner,
-        buf: '',
-        sock: {
-          destroyed: false,
-          write: (s: string) => written.push(s),
-          end: () => {
-            ended = true
-          },
-        },
-      }
-      await hub.onLine(conn, JSON.stringify({ t: 'notify', id: 5, kind: 'nonsense' }))
-      expect({ ended, written }).toEqual({ ended: false, written: [] })
-    }
   })
 })

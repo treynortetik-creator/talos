@@ -402,10 +402,11 @@ else
   say "   note: the hooks and guards are registered in .claude/settings.json and run in every session, trusted folder or not. The plugin's skills and agents load once you trust this folder (the first claude here asks)."
   say "   copied the kit, built the plugin release ($KIT_HOME/current/talos-kit), linked hooks/ and scripts/ to it, wrote .claude/settings.json and .talos-version"
   # A fresh agent works right away: render the default config over the shipped placeholder. A failure here is loud, never skipped.
-  if "$PY" "$AGENT_DIR/scripts/render-default.py" --into "$AGENT_DIR" >/dev/null; then
+  # This kit's renderer, not the folder's: beside an older `current` the folder's scripts/ is that release, which refuses this placeholder.
+  if "$PY" "$KIT/scripts/render-default.py" --into "$AGENT_DIR" >/dev/null; then
     say "   rendered the default CLAUDE.md and the memory files (the setup interview is optional)"
   else
-    say "   WARNING: could not render the default CLAUDE.md. The agent has only the placeholder. Retry: $PY $AGENT_DIR/scripts/render-default.py --into $AGENT_DIR"
+    say "   WARNING: could not render the default CLAUDE.md. The agent has only the placeholder. Retry: $PY $KIT_HOME/releases/$VERSION/talos-kit/scripts/render-default.py --into $AGENT_DIR"
   fi
 fi
 

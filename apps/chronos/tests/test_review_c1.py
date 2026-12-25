@@ -23,7 +23,7 @@ NOW = "2026-10-05T09:00"          # a Monday
 def make(e, jid, **kw):
     kw.setdefault("when", {"type": "weekdays", "time": "08:30"})
     kw.setdefault("runner", "headless")
-    return apply_ok(e, create_change(jid, **kw))
+    return apply_ok(e, create_change(jid, **kw), now="2026-10-05T08:00")      # made before its time: one made after it first runs the next day
 
 
 def edit_prompt(e, jid, extra="\nAlso do something new.\n"):
@@ -36,34 +36,6 @@ def hand_edit_record(e, jid, **fields):
         if j["id"] == jid:
             j.update(fields)
     json.dump(jobs, open(e.cfg["jobs_file"], "w"))
-
-
-# --------------------------------------------------------------------------- R1 (HIGH): the tick spawns session-only jobs
-class R1TickHonoursHeadlessFalse(unittest.TestCase):
-    """S2.1: runner `session` = {in_session:true, headless:false}: "Offered to the live session only. The tick never spawns it."
-    `chronos api apply` creates exactly that record (runner defaults to session), but due_jobs never reads `headless`, so the
-    launchd tick spawns `claude -p` for it after grace_min: the automatic headless fallback owner decision (a) rejected."""
-
-    def test_due_never_lists_a_session_only_job(self):
-        e = Env([job("sess", in_session=True, headless=False, time="08:30"), job("hl", time="08:30")])
-        try:
-            r, lines = e.due(NOW)
-            self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertEqual([l.split("|")[0] for l in lines], ["hl"])
-        finally:
-            e.cleanup()
-
-    def test_the_tick_does_not_run_an_api_created_session_job(self):
-        e = Env([])
-        try:
-            apply_ok(e, create_change("sess", when={"type": "weekdays", "time": "08:30"}))      # runner: session (the default)
-            r = e.run(["/bin/bash", TICK], CHRONOS_NOW=NOW)
-            self.assertEqual(r.returncode, 0, r.stderr)
-            time.sleep(3)
-            st = os.listdir(e.cfg["state_dir"])
-            self.assertFalse([n for n in st if n.startswith(("claim-sess", "ran-sess", "failed-sess"))], st)
-        finally:
-            e.cleanup()
 
 
 # --------------------------------------------------------------------------- R2 (HIGH): an API update un-holds an outside change
@@ -82,11 +54,10 @@ class R2UpdateOnAHeldJobDoesNotApproveTheOutsideChange(unittest.TestCase):
             self.assertEqual(s["today"], "held")
             change = {"op": "update", "id": "alpha", "base_etag": s["etag"], "set": {"name": "Renamed"}}
             env = e.env(CHRONOS_NOW=NOW, TZ=NY)
-            v = subprocess.run([sys.executable, CLI, "api", "validate"], env=env, input=json.dumps(change), capture_output=True, text=True)
+            v = cli(["api", "validate"], env, json.dumps(change))
             if v.returncode == 0:
                 vv = json.loads(v.stdout)
-                subprocess.run([sys.executable, CLI, "api", "apply"], env=env, capture_output=True, text=True,
-                               input=json.dumps({"change": vv["normalized"], "expected_etag": vv["expected_etag"]}))
+                cli(["api", "apply"], env, json.dumps({"change": vv["normalized"], "expected_etag": vv["expected_etag"]}))
             self.assertEqual(sched(e, "alpha", now=NOW)["today"], "held", "a rename approved a prompt nobody reviewed")
             self.assertEqual(due_ids(e), [])
         finally:
@@ -227,7 +198,7 @@ class R8InvalidTZ(unittest.TestCase):
             env = e.env()
             env.pop("CHRONOS_NOW", None)
             env["TZ"] = "Not/AZone"
-            r = subprocess.run([sys.executable, CLI, "api", "snapshot"], env=env, capture_output=True, text=True)
+            r = subprocess.run([sys.executable, CLI, "api", "snapshot"], env=env, capture_output=True, text=True)      # the zone is read as the program starts
             as_of = datetime.datetime.fromisoformat(json.loads(r.stdout)["as_of"])
             self.assertLess(abs(as_of.timestamp() - time.time()), 30, as_of.isoformat())
         finally:

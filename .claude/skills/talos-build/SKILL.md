@@ -3,7 +3,7 @@
 name: talos-build
 description: The shared rules for building, reviewing and landing changes to this repository (Talos), on any machine. Use for every Talos build, fix, test run, review or landing - before writing code, before running a suite or a time-limited command, and before any push, handoff or worktree removal. A builder brief can say "load talos-build" instead of pasting these rules.
 disable-model-invocation: true
-version: 1.6.0
+version: 1.6.1
 ---
 
 # talos-build: how every builder works in this repo
@@ -141,10 +141,9 @@ session.
   under `apps/desktop`) counts as a failure for you. It is heavy: load checked first, one at a time (the Swift tests take
   the machine's desktop lock themselves). A builder that does not touch Swift may skip it and grep its changed files under
   `apps/desktop` for `/Users/` instead.
-- **Fast checks.** `bash scripts/gate.sh --checks-only` runs typecheck, lint, the personal check, the size budget and the timing lint
+- **Fast checks.** `bash scripts/gate.sh --checks-only` runs typecheck, lint, the personal check and the timing lint
   (a literal wait or a test whose waits outrun its timeout, on the lines you changed: `// timing-ok: <reason>` allows one; a
-  skipped test needs `// skip: <why>`) in seconds. Run it after your LAST commit and after any rebase, and report its result, including its `size: warning:` lines (a production file over 1,000 lines is a warning, never a refusal; list
-  them, do not shuffle code just to get under the cap). A formatter or type error on the
+  skipped test needs `// skip: <why>`) in seconds. Run it after your LAST commit and after any rebase, and report its result. A formatter or type error on the
   final head is the most common refused push. `bash scripts/gate.sh --plan` prints what the full gate would run.
 
 ## 6. Pushing and handing off
@@ -210,6 +209,7 @@ newest copy.
 
 ## Changelog
 
+- 1.6.1: section 5: the gate has no file size step or warning.
 - 1.6.0: section 2: no new test by default; only the two cases `docs/TESTING.md` allows (the owner's rule, 2026-12-23).
 - 1.5.0: section 2: every fix is proven, but a test is kept only for the harms `docs/TESTING.md` names.
 - 1.4.0: section 4: T3 Code (MIT) files may be taken or ported with T3's wording, a one-line header and a notices row.

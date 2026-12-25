@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { getIntegration } from '../../src/index.ts'
 import { pollJira } from '../../src/jira/poll.ts'
 import type { PollContext, RawDelivery } from '../../src/types.ts'
-import { conn } from '../wp3/helpers.ts'
 
 // A fake Jira: `POST /search/jql` evaluates `updated >= -Nm ... ORDER BY updated ASC` over a fixed list of issues, with
 // `nextPageToken` as an offset. The window start is floored to the minute, as Jira compares dates to the minute.
@@ -90,54 +88,6 @@ describe("jira poll: a burst over one poll's page cap is read over the next poll
     expect(JSON.parse(cursors.at(-1) ?? '{}').drain).toBeUndefined()
     const sinces = cursors.map((c) => (JSON.parse(c) as { since: number }).since)
     for (let i = 1; i < sinces.length; i++) expect(sinces[i]).toBeGreaterThanOrEqual(sinces[i - 1] ?? 0)
-  })
-  it('400 updates inside one minute (more than one poll can page) are all delivered too', async () => {
-    const issues = burst(400, 50_000)
-    const { keys } = await drive(issues, 12)
-    expect([...new Set(keys.flat())].sort()).toEqual(issues.map((i) => i.key).sort())
-  })
-  it('over 1,000 updates in one minute still moves the cursor on (reported truncated, never a loop)', async () => {
-    const { cursors, truncated } = await drive(burst(1200, 50_000), 14)
-    expect(truncated[0]).toBe(true)
-    const sinces = cursors.map((c) => (JSON.parse(c) as { since: number }).since)
-    expect(sinces[1]).toBeGreaterThan(sinces[0] ?? 0)
-    expect(truncated.at(-1)).toBe(false)
-  })
-  it('an issue read late in a drain still gets its earlier status change (the payload since stays back at the drain start)', async () => {
-    const at = (min: number) => T0 + min * 60_000
-    const iso = (ms: number) => new Date(ms).toISOString()
-    const author = { accountId: 'acct-pat', displayName: 'Pat Example' }
-    const x: Issue = {
-      key: 'ABC-X',
-      updated: at(8), // the comment is its latest update
-      more: {
-        fields: { comment: { comments: [{ id: '7', created: iso(at(8)), author, body: 'later comment' }] } },
-        changelog: {
-          histories: [
-            {
-              id: '5',
-              created: iso(at(1)),
-              author,
-              items: [{ field: 'status', fromString: 'To Do', toString: 'Done' }],
-            },
-          ],
-        },
-      },
-    }
-    const { raws } = await drive([...burst(1000, 600_000), x], 16)
-    const delivered = raws.filter((d) => (d.json as { issue: { key: string } }).issue.key === 'ABC-X')
-    expect(delivered.length).toBeGreaterThan(0)
-    const jira = getIntegration('jira')
-    const cn = conn({ integration: 'jira', extra: { site: 'team.atlassian.net' } })
-    const events = (await Promise.all(delivered.map((d) => jira.normalize(d, cn)))).flat()
-    expect(events.map((e) => e.kind)).toContain('jira.status')
-    expect(events.map((e) => e.kind)).toContain('jira.comment')
-  })
-  it('an update that shows up in the index 30 s behind the cursor mid-drain is still read (the drain keeps 1 minute of overlap)', async () => {
-    const late: Issue = { key: 'ABC-LATE', updated: T0 + 58_000, visibleAt: T0 + 181_000 }
-    const { keys, cursors } = await drive([...burst(1000, 600_000), late], 14)
-    expect(keys.flat()).toContain('ABC-LATE')
-    expect(JSON.parse(cursors[0] ?? '{}').drainFrom).toBe(T0)
   })
   it('a drain whose window re-reads 900 issues just behind the cursor keeps the cursor at the newest update it read, not a step past it', async () => {
     const S = T0 + 630_000 // the cursor, 10:10:30

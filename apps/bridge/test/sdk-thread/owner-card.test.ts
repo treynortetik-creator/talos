@@ -77,8 +77,8 @@ async function rig(o: { nonce?: string | null; hubPath?: string; mode?: string; 
     audit: (e) => void audits.push(e),
   })
   asks = createToolAsks(sink, 'trip', () => true, {
-    cwd: () => '/home/alex/proj',
-    userHome: '/home/alex',
+    cwd: () => '/nohome/alex/proj',
+    userHome: '/nohome/alex',
     ...(o.mode ? { mode: () => o.mode } : {}),
   })
   const canUseTool = asks.canUseTool as unknown as Parameters<typeof askCanUseTool>[0]
@@ -94,7 +94,7 @@ describe('an SDK ask becomes the owner card', () => {
     expect(l).toMatchObject({
       t: 'perm',
       thread_id: 'trip',
-      cwd: '/home/alex/proj',
+      cwd: '/nohome/alex/proj',
       nonce: NONCE,
       sdk: true,
       tool_name: 'Bash',
@@ -157,7 +157,7 @@ describe('an SDK ask becomes the owner card', () => {
     const p = startCanUseTool(
       x.canUseTool,
       'Edit',
-      { file_path: '/home/alex/proj/a.ts' },
+      { file_path: '/nohome/alex/proj/a.ts' },
       { suggestions: [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }] },
     )
     await until(() => x.h.lines.length === 1)

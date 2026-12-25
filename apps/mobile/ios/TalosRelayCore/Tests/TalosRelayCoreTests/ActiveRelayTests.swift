@@ -38,9 +38,7 @@ final class ActiveRelayTests: XCTestCase {
         XCTAssertNil(a?.dataStoreId, "the build-time fallback uses the default data store")
         XCTAssertNil(ActiveRelay.resolve(store: s, buildTimeURL: buildTime, allowBuildTime: false))
         XCTAssertNil(ActiveRelay.resolve(store: s, buildTimeURL: nil, allowBuildTime: true))
-    }
-
-    func testNoStoreBehavesLikeNoProfile() {
+        // no store at all reads as no profile
         XCTAssertEqual(ActiveRelay.resolve(store: nil, buildTimeURL: buildTime, allowBuildTime: true)?.origin, buildTime)
         XCTAssertNil(ActiveRelay.resolve(store: nil, buildTimeURL: buildTime, allowBuildTime: false))
     }
@@ -48,13 +46,6 @@ final class ActiveRelayTests: XCTestCase {
     func testADamagedStoreNeverFallsBack() {
         let s = RelayStore(backing: DamagedKeychain())
         XCTAssertNil(ActiveRelay.resolve(store: s, buildTimeURL: buildTime, allowBuildTime: true))
-    }
-
-    func testARemovedRelayIsNoLongerActive() throws {
-        let s = RelayStore(backing: InMemoryKeychain())
-        try s.add(profile(idA))
-        try s.remove(id: idA)
-        XCTAssertNil(ActiveRelay.resolve(store: s, buildTimeURL: nil, allowBuildTime: false))
     }
 
     func testOrphanedStoresAreEveryStoreNoProfileOwns() {

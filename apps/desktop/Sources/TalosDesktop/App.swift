@@ -95,7 +95,9 @@ struct TalosApp: App {
           }
           web.signInToClaude = { model.showSignIn(startNow: true) }
           web.claudeSignedOut = { model.claudeSignInSeenGone }
+          web.openSetup = { _ = SetupForward.takes(model: model, via: { openWindow(id: $0) }) }
           web.startLocalTalos = {
+            if SetupForward.takes(model: model, via: { openWindow(id: $0) }) { return }
             if !model.configured || model.sessionIsUp || model.status.sdkMainUp || !model.start() {
               web.openLocalSettings?()
             }

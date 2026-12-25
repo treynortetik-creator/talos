@@ -31,7 +31,7 @@ assets/mascot/web/*-sheet.json
 # Private design docs whose "## Appendix P" must never appear in the repo (see check-no-personal.sh). Never commit.
 scripts/private-docs.txt
 
-# Python bytecode (the vendored Chronos is run by tests; never commit what the run writes)
+# Python bytecode (tests run Chronos; never commit what the run writes)
 __pycache__/
 
 # Desktop app (SwiftPM build output, packed apps)

@@ -2,15 +2,15 @@
 // else, at most one a minute, only for a hello with the right nonce), and the worker's client asks again, slower each time, with one
 // log line per change, until the record is true. The proof itself (hub/server.ts checkWorkerProof) is not touched here: a hello with
 // no recorded pane is refused exactly as before. Real hub bridge; the hello is the hub's own check, or a real client.
-import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
+import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { type fakeClock, t } from '@talos-app/testkit'
 import { HubClient } from '../src/hub/client.ts'
 import { pgidOf } from '../src/hub/server.ts'
-import { createLogger } from '../src/log.ts'
-import { type Harness, sleep, startHarness, waitFor } from './helpers.ts'
+import { nullLogger } from '../src/log.ts'
+import { type Harness, startHarness, tempHome, waitFor } from './helpers.ts'
 
 setDefaultTimeout(t(60_000))
 
@@ -103,35 +103,20 @@ describe('the hub nudges the supervisor after a refused hello', () => {
   })
 })
 
-describe('a reply sent while a hello hangs', () => {
-  test('a hub that accepts and never answers: one socket at a time, and out() gives up within two hello timeouts', async () => {
-    const hh = await hub()
-    const sockPath = join(hh.home, 'hung-hub.sock')
-    let conns = 0
-    const srv = createServer((s) => {
-      conns++
-      s.on('error', () => {})
-    }) // accepts, never answers
-    await new Promise<void>((r) => srv.listen(sockPath, () => r()))
-    try {
-      client = new HubClient({
-        sockPath,
-        threadId: 'trip',
-        nonce: NONCE,
-        log: createLogger(null, 'info', () => {}),
-        reconnectMs: 30,
-      })
-      void client.connect() // a hello in flight
-      await sleep(100) // timing-ok: the first socket is open
-      const t0 = Date.now()
-      const a = await client.out({ type: 'x', id: 'f1' })
-      const took = Date.now() - t0
-      expect(a.state === 'refused' || a.state === undefined).toBe(true)
-      expect(took).toBeLessThan(t(11_000))
-      // the in-flight try, then exactly one more: never a second socket beside a live one
-      expect(conns).toBeLessThanOrEqual(2)
-    } finally {
-      srv.close()
-    }
-  })
+test('a hub that accepts and never answers: a reply gives up instead of waiting for ever', async () => {
+  const sockPath = join(tempHome(), 'hung.sock')
+  const srv = createServer((s) => void s.on('error', () => {}))
+  await new Promise<void>((r) => srv.listen(sockPath, () => r()))
+  const real = globalThis.setTimeout
+  const fast = spyOn(globalThis, 'setTimeout')
+  fast.mockImplementation(((f: () => void, ms = 0) => real(f, ms / 200)) as typeof setTimeout) // 5 s are 25 ms
+  try {
+    client = new HubClient({ sockPath, threadId: 'trip', nonce: NONCE, log: nullLogger })
+    void client.connect() // a hello in flight
+    const late = new Promise((r) => real(() => r('still waiting'), t(1_000)))
+    expect(await Promise.race([client.out({ type: 'x', id: 'f1' }), late])).not.toBe('still waiting')
+  } finally {
+    fast.mockRestore()
+    srv.close()
+  }
 })

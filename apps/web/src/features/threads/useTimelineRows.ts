@@ -2,6 +2,7 @@
 import { type CardT, cardExpiryMs, type MessageT, ownValue } from '@talos-app/protocol'
 import { useMemo } from 'react'
 import { useTalos, useTalosShallow } from '../../lib/client.ts'
+import { useShownThread } from '../../lib/threadWindow.ts'
 import { placedAt } from '../cards/logic.ts'
 import { useRelayNow } from '../cards/util.ts'
 import { collapseNoticeBursts } from './noticeBursts.ts'
@@ -14,6 +15,7 @@ const EMPTY: MessageT[] = []
 type TimelineRows = { rows: Row[]; messages: MessageT[]; cards: CardT[]; waiting: string }
 /** The thread's rows: its messages plus its cards, ordered by `orderTimelineRows`; `waiting`: waitingCards.ts. */
 export function useTimelineRows(threadId: string): TimelineRows {
+  useShownThread(threadId)
   const messages = useTalos((s) => ownValue(s.messages, threadId)) ?? EMPTY
   // Shallow-equal: a card changing in another thread leaves this thread's list as it was, so this timeline stays put.
   const cards = useTalosShallow((s) => s.cards.filter((c) => c.thread_id === threadId))

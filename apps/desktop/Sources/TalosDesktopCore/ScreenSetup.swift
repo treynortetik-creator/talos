@@ -118,7 +118,10 @@ public enum ScreenSetupText {
     }
   }
 
-  public static func notServing(_ why: String) -> String { "The screen helper isn't running, so your agent can't use the screen: \(why)" }
+  /// The screen helper is not answering. Why it is not goes to the log (`ScreenHelperHost`), never onto the screen.
+  public static func notServing(setUp: Bool) -> String {
+    setUp ? "Screen use isn't ready yet. Quit Talos and open it again." : "Screen use isn't ready yet. It starts once Talos is set up."
+  }
   public static func probeFailed(_ d: String) -> String { "Talos couldn't send a test event: \(d)." }
 
   /// A refusal in the owner's words: a missing grant names where to turn it on.
@@ -154,6 +157,8 @@ public final class ScreenSetupModel: @unchecked Sendable {
   /// Nil while the screen socket answers; the reason when it is not running.
   let serving: @Sendable () -> String?
   let memory: (any ScreenGrantMemory)?
+  /// Whether Talos is set up: before that the helper has nothing to start from.
+  let isSetUp: @Sendable () -> Bool
 
   public private(set) var last: ScreenLiveTest?
   public private(set) var testing = false
@@ -162,13 +167,15 @@ public final class ScreenSetupModel: @unchecked Sendable {
 
   public init(
     permissions: any ScreenPermissionProbe, grants: any ScreenGrantActions, test: @escaping @Sendable () async -> ScreenLiveTest,
-    serving: @escaping @Sendable () -> String? = { nil }, memory: (any ScreenGrantMemory)? = nil
+    serving: @escaping @Sendable () -> String? = { nil }, memory: (any ScreenGrantMemory)? = nil,
+    isSetUp: @escaping @Sendable () -> Bool = { true }
   ) {
     self.permissions = permissions
     self.grants = grants
     self.test = test
     self.serving = serving
     self.memory = memory
+    self.isSetUp = isSetUp
   }
 
   /// Grant for Screen Recording was pressed in an earlier run, and macOS still says no after that relaunch: the line that says how
@@ -187,12 +194,17 @@ public final class ScreenSetupModel: @unchecked Sendable {
      row(.accessibility, .accessibility, permissions.accessibility(), last?.control)]
   }
 
+  /// What the screen row prints under its name: each part's word, and one sentence only once when both say the same.
+  public var statusLines: [String] {
+    rows.compactMap(\.status).reduce(into: []) { out, s in if !out.contains(s) { out.append(s) } }
+  }
+
   func row(_ kind: PermissionsModel.Kind, _ part: ScreenSetupText.Part, _ granted: Bool, _ result: ScreenLiveResult?) -> Row {
     let pane = part == .screenRecording ? "Privacy_ScreenCapture" : "Privacy_Accessibility"
     var status: String?
     var working = false
-    if let notServing = serving() {
-      status = ScreenSetupText.notServing(notServing)
+    if serving() != nil {
+      status = ScreenSetupText.notServing(setUp: isSetUp())
     } else if !granted {
       status = ScreenSetupText.missing(part)
     } else {

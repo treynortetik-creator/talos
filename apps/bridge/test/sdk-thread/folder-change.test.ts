@@ -166,19 +166,18 @@ function rig() {
 }
 
 describe('a start in another folder that never ran a turn', () => {
-  for (const restart of [false, true])
-    it(`keeps the conversation: the old folder set back resumes it${restart ? ', after a bridge restart too' : ''}`, async () => {
-      const x = rig()
-      const id = await x.talkedInA()
-      x.set({ cwd: x.b })
-      x.refused.add(x.b)
-      for (let k = 0; k < 6; k++) await x.message() // each message tries again
-      expect(x.runner().stateOf('trip')).toBe('failed')
-      if (restart) await x.restartBridge()
-      x.set({ cwd: x.a })
-      await x.message()
-      expect(x.starts.at(-1)).toEqual({ cwd: x.a, id, resume: true })
-    })
+  it('keeps the conversation: the old folder set back resumes it, after a bridge restart too', async () => {
+    const x = rig()
+    const id = await x.talkedInA()
+    x.set({ cwd: x.b })
+    x.refused.add(x.b)
+    for (let k = 0; k < 6; k++) await x.message() // each message tries again
+    expect(x.runner().stateOf('trip')).toBe('failed')
+    await x.restartBridge()
+    x.set({ cwd: x.a })
+    await x.message()
+    expect(x.starts.at(-1)).toEqual({ cwd: x.a, id, resume: true })
+  })
 
   it('keeps it when the session came up there, was sent nothing and was parked', async () => {
     const x = rig()
@@ -318,7 +317,6 @@ describe('a bridge that goes away before a turn ran in the new folder', () => {
 describe('an entry with no record of its launch (an older build wrote it)', () => {
   for (const [what, folder, refused] of [
     ['is refused', 'b', true],
-    ['is not there', 'nowhere', true],
     ['came up and the bridge went away', 'b', false],
   ] as const)
     it(`keeps the conversation when the new folder ${what}`, async () => {

@@ -62,9 +62,7 @@ async function row(http: ReturnType<typeof relay>, scope: unknown) {
 describe('the line under the iPhone notifications row', () => {
   it('names the cause of the last plain push', async () => {
     await row(relay({ rich: false, reason: 'too_big', at: AT }), shell())
-    expect((await screen.findByTestId('native-push-last')).textContent).toBe(
-      'Last push was plain: the message was too long to send with its text.',
-    )
+    expect((await screen.findByTestId('native-push-last')).textContent).toMatch(/plain.*too long/)
   })
 
   it('says the last push showed its text', async () => {

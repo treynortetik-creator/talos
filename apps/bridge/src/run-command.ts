@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process'
+import { bytesToName, nameBytes } from './byte-names.ts'
 import { CHILD_GRACE_MS, stillRunning, waitChild } from './child-wait.ts'
-import { bytesToName, nameBytes } from './undo/names.ts'
 
 export type RunResult = { code: number; out: string }
 /** What a caller may ask of one run: a time limit, and a whole environment for the command (none: it inherits this process's). */
@@ -30,9 +30,9 @@ export type AsyncRunResult = { code: number; stdout: string; stderr: string; sto
 export type AsyncRunOpts = {
   env?: Record<string, string | undefined>
   signal?: AbortSignal
-  /** Written to the command's stdin, which is then closed (none: stdin is empty). A name holding escaped bytes (undo/names.ts) is written as those bytes. */
+  /** Written to the command's stdin, which is then closed (none: stdin is empty). A name holding escaped bytes (byte-names.ts) is written as those bytes. */
   input?: string
-  /** stdout is read as bytes: each byte that is not valid UTF-8 comes back as an escape (undo/names.ts), never a replacement character. */
+  /** stdout is read as bytes: each byte that is not valid UTF-8 comes back as an escape (byte-names.ts), never a replacement character. */
   bytes?: true
   /** Stop the command once stdout holds more than `nuls` NUL bytes or more than `bytes` characters (a long -z list). */
   stopAt?: { nuls: number; bytes: number }

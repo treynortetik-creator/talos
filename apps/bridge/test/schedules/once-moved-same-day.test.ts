@@ -79,30 +79,26 @@ async function jumpTo(ms: number) {
   h.clock.jump(ms - h.clock.now())
   h.box.now = new Date(h.clock.now()).toISOString()
   for (let i = 0; i < 6; i++) {
-    await sleep(t(300))
+    await sleep(t(50))
     h.clock.advance(5_000)
   }
   await waitFor(() => h.bridge.client?.connected === true, 20_000)
   await h.advance(120_000)
-  await sleep(t(500))
+  await h.bridge.ctx.schedules?.idle()
 }
 
-const jobsOnDisk = (x: SchedHarness) =>
-  x.box.api<{ schedules: Array<{ id: string; etag: string; enabled: boolean }> }>(['snapshot']).schedules
+const jobsOnDisk = (x: SchedHarness) => x.jobs()
 
-for (const [name, at] of [
-  ['later the same day', '2026-10-05T17:00'],
-  ['the next day (control)', '2026-10-06T17:00'],
-] as const)
-  test(`a one-shot that ran and is moved to ${name} runs then, once`, async () => {
-    await ranThenMoved(at)
-    await jumpTo(Date.parse(`${at}:00-04:00`) - 60_000)
-    expect(runs()).toHaveLength(2)
-    // the new time runs once: later ticks offer nothing more, and the run that ended switched the job off
-    const second = runs()[1]
-    if (!second) throw new Error('no second run')
-    expect((await h.agent.run(second)).done).toBe('recorded')
-    await h.advance(180_000)
-    expect(runs()).toHaveLength(2)
-    expect(jobsOnDisk(h).find((j) => j.id === 'call-bank')?.enabled).toBe(false)
-  })
+test('a one-shot that ran and is moved to later the same day runs then, once', async () => {
+  const at = '2026-10-05T17:00'
+  await ranThenMoved(at)
+  await jumpTo(Date.parse(`${at}:00-04:00`) - 60_000)
+  expect(runs()).toHaveLength(2)
+  // the new time runs once: later ticks offer nothing more, and the run that ended switched the job off
+  const second = runs()[1]
+  if (!second) throw new Error('no second run')
+  expect((await h.agent.run(second)).done).toBe('recorded')
+  await h.advance(180_000)
+  expect(runs()).toHaveLength(2)
+  expect(jobsOnDisk(h).find((j) => j.id === 'call-bank')?.enabled).toBe(false)
+})

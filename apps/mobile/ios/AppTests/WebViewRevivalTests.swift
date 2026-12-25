@@ -56,15 +56,7 @@ final class WebViewRevivalTests: XCTestCase {
         XCTAssertTrue(r.pings.isEmpty, "nothing to ask: there is no document")
     }
 
-    // MARK: A live page
-
-    func testALivePageIsLeftAlone() {
-        let r = Rig()
-        r.revival.appDidForeground()
-        r.answer(0, .answered)
-        r.turn()
-        XCTAssertEqual(r.reloads + r.rebuilds, 0)
-    }
+    // MARK: A slow page
 
     func testASlowPageThatAnswersTheSecondAskIsLeftAlone() {
         let r = Rig()
@@ -150,24 +142,6 @@ final class WebViewRevivalTests: XCTestCase {
         XCTAssertEqual(r.pings.count, 1, "the reload does not start another check")
         r.revival.appDidForeground(); r.answer(1, .failed); r.turn()
         XCTAssertEqual(r.reloads, 2, "the next foreground is a new chance")
-    }
-
-}
-
-/// `WebViewRevival.ping` and how an error reads, with a fake script runner and clock.
-@MainActor
-final class WebViewPingTests: XCTestCase {
-    @MainActor
-    private final class Rig {
-        var replies: [(Any?, Error?) -> Void] = []
-        var timers: [(TimeInterval, () -> Void)] = []
-        var results: [PagePulse] = []
-        init(timeout: TimeInterval = 2) {
-            // The stored closures reach the rig weakly, so it is freed with the test.
-            WebViewRevival.ping(
-                timeout: timeout, evaluate: { [weak self] in self?.replies.append($0) },
-                after: { [weak self] in self?.timers.append(($0, $1)) }, { [weak self] in self?.results.append($0) })
-        }
     }
 
 }

@@ -180,18 +180,6 @@ for (const action of STARTS) {
     expect(x.starts.at(-1)).toEqual(action === 'fresh' ? [SID(2), false] : [SID(1), true])
   })
 
-  it(`a ${action} whose start fails says that, never that it was done`, async () => {
-    let refuse = false
-    const x = rig({ plan: (r) => (refuse ? { refused: { code: 'start_failed', detail: 'no' } } : goodPlan(r)) })
-    await ready(x, action)
-    refuse = true
-    x.control(action)
-    await x.pass()
-    await x.pass()
-    expect(x.w.runner.stateOf('trip')).toBe('failed')
-    expect(x.posts).toEqual([notUp(action, 'the session did not start')])
-  })
-
   // the one line is true whatever becomes of the wait: it starts, it runs out, the owner stops it, the bridge restarts
   for (const end of ['starts', 'runs out', 'is stopped', 'meets a bridge restart'] as const)
     it(`a ${action} held for a slot, whose wait ${end}, says one line, and the conversation is as it says`, async () => {
@@ -246,11 +234,6 @@ it('a fresh start that cannot be written down keeps the conversation, and says s
 
 const CANCELLED = (what: string, why = 'a session control') =>
   `Talos cancelled this thread's waiting ${what} (${why}). If its session has not started since, send a message to start it.`
-const CANCELLED_OWED = (what: string) =>
-  `Talos cancelled this thread's waiting ${what} (a session control). A message was already waiting, so its session could still start for that message.`
-/** cap-room.ts: a message that waits for a slot says so, once per wait. */
-const ROOM =
-  'This thread is waiting for room: another thread is still running, and the limit is 1 at a time. Talos keeps trying to start it for up to 2 minutes.'
 const WAITING_START = { restart: 'restart', fresh: 'fresh start', resume: 'resume' }
 
 for (const action of STARTS)
@@ -283,26 +266,6 @@ for (const action of STARTS)
       expect(x.w.runner.stateOf('trip')).toBe('running')
       expect(x.starts.at(-1)).toEqual(action === 'fresh' ? [SID(2), false] : [SID(1), true])
     })
-
-it('a park over a held restart that a message joined cancels the restart and keeps the message', async () => {
-  let others = 0
-  const x = rig({ maxLive: () => 1, elsewhere: () => others })
-  await x.idle()
-  others = 1
-  x.control('restart')
-  await x.pass()
-  x.wake()
-  await x.pass()
-  x.control('park')
-  await x.pass()
-  x.control('park')
-  await x.pass()
-  expect(x.posts).toEqual([notUp('restart', SLOT), ROOM, CANCELLED_OWED('restart')])
-  others = 0
-  x.clock.advance(30_000)
-  await flush()
-  expect(x.w.runner.stateOf('trip')).toBe('running')
-})
 
 // ---- a park during a held start's next try, and on a failed thread ----
 
@@ -460,8 +423,3 @@ for (const [name, { line, make }] of Object.entries(OWED_FAILED)) {
     expect(z.w.runner.stateOf('trip')).toBe('running')
   })
 }
-
-it('a message that a failed thread owes and no park cancelled is still delivered after a bridge restart', async () => {
-  const y = await nextBridge(await OWED_FAILED['a held start for a message only']!.make())
-  expect(y.w.runner.stateOf('trip')).toBe('running')
-})

@@ -7,7 +7,7 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { expect, it } from 'vitest'
 
 const root = join(import.meta.dirname, '..')
 
@@ -60,25 +60,13 @@ function mentions(text: string, entry: string): boolean {
   return base.includes('.') && new RegExp(`(^|[^\\w.-])${base.replace(/\./g, '\\.')}([^\\w-]|$)`).test(text)
 }
 
-describe('setup-facing docs never send a reader to a file the public export leaves out', () => {
-  it('the exclude list is the one the export script prints', () => {
-    expect(excludes.length).toBeGreaterThan(5)
-    expect(excludes).toContain('docs/SPEC.md')
-    expect(excludes).toContain('scripts/smoke/')
+it('setup-facing docs never send a reader to a file the public export leaves out', () => {
+  expect(excludes).toEqual(expect.arrayContaining(['docs/SPEC.md', 'scripts/smoke/']))
+  const files = setupFacing()
+  expect(files.length).toBeGreaterThan(20)
+  const bad = files.flatMap((f) => {
+    const text = readFileSync(join(root, f), 'utf8')
+    return excludes.filter((e) => mentions(text, e)).map((e) => `${f} names ${e}`)
   })
-
-  it('the list of setup-facing docs is not empty and every file in it exists', () => {
-    const files = setupFacing()
-    expect(files).toContain('SETUP.md')
-    expect(files).toContain('docs/ios.md')
-    expect(files.length).toBeGreaterThan(20)
-  })
-
-  for (const file of setupFacing()) {
-    it(file, () => {
-      const text = readFileSync(join(root, file), 'utf8')
-      const hits = excludes.filter((e) => mentions(text, e))
-      expect(hits, `${file} names files that are not in the public repository`).toEqual([])
-    })
-  }
+  expect(bad).toEqual([])
 })

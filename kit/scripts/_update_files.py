@@ -11,19 +11,70 @@ import shutil
 
 from _update_common import HALF, PLUGIN_DIR, Stop, say, unique_bak, warn
 
+# The memory rules are kept beside agent-files/ in a release, not in it: an updater from before this file existed
+# copies all of agent-files/ into every folder, also into one whose own CLAUDE.md already holds these rules.
+MEMORY_DIR = "memory-files"
+MEMORY_RULES = ".claude/rules/talos-memory.md"
+OLD_MEMORY_KEY = b"[R-07]"
+
+
+def has_own_memory_rules(agent):
+    """True when the agent's CLAUDE.md holds the old memory rules, or cannot be read (nothing doubled)."""
+    path = os.path.join(agent, "CLAUDE.md")
+    if not os.path.lexists(path):
+        return False
+    try:
+        if not os.path.isfile(path):
+            return True
+        with open(path, "rb") as fh:
+            return OLD_MEMORY_KEY in fh.read()
+    except OSError:
+        return True
+
+
+def memory_rules_missing(agent, release):
+    """True when `release` ships the memory rules and this folder should hold them but does not: an updater from
+    before they existed brought it to that release, or the file was deleted (it is placed again, like any Talos
+    file). A folder that cannot be written is not behind: every try would fail there."""
+    parent = os.path.dirname(os.path.join(agent, MEMORY_RULES))
+    while not os.path.lexists(parent) and parent != agent:
+        parent = os.path.dirname(parent)
+    return (os.path.isfile(stock(release, MEMORY_RULES)) and not os.path.lexists(os.path.join(agent, MEMORY_RULES))
+            and os.access(parent, os.W_OK | os.X_OK) and not why_not_ours(agent, MEMORY_RULES) and not has_own_memory_rules(agent))
+
+
+def place_memory_rules(agent, release):
+    """Puts the memory rules in where they are missing. The hook list step (plugin-settings.py reconcile) calls this,
+    because an updater from before this file existed runs that step from the NEW release: so one update is enough."""
+    if memory_rules_missing(agent, release):
+        try:
+            put(stock(release, MEMORY_RULES), os.path.join(agent, MEMORY_RULES))
+            say("  added %s" % MEMORY_RULES)
+        except OSError as e:
+            warn("talos update: could not add %s: %s" % (MEMORY_RULES, e))
+
+
+def memory_rules_left(agent, from_rel, to_rel):
+    """The line for a rollback to a release without the memory rules that leaves Talos's copy in the folder, or None."""
+    src, dst = stock(from_rel, MEMORY_RULES), os.path.join(agent, MEMORY_RULES)
+    if os.path.isfile(stock(to_rel, MEMORY_RULES)) or not same_bytes(src, dst):
+        return None
+    return "%s: the version you went back to does not have this file; it stays in your folder and does no harm" % MEMORY_RULES
+
 
 def agent_files(release):
-    base = os.path.join(release, "agent-files")
     out = []
-    for dp, dn, fn in os.walk(base):
-        dn.sort()
-        for n in sorted(fn):
-            out.append(os.path.relpath(os.path.join(dp, n), base).replace(os.sep, "/"))
+    for folder in ("agent-files", MEMORY_DIR):
+        base = os.path.join(release, folder)
+        for dp, dn, fn in os.walk(base):
+            dn.sort()
+            for n in sorted(fn):
+                out.append(os.path.relpath(os.path.join(dp, n), base).replace(os.sep, "/"))
     return out
 
 
 def stock(release, rel):
-    return os.path.join(release, "agent-files", *rel.split("/"))
+    return os.path.join(release, MEMORY_DIR if rel == MEMORY_RULES else "agent-files", *rel.split("/"))
 
 
 def same_bytes(a, b):
@@ -100,6 +151,8 @@ def sync_agent_files(agent, new_rel, old_rel, tag, record=None, save=None):
     todo = []
     for rel in agent_files(new_rel):
         src, dst = stock(new_rel, rel), os.path.join(agent, rel)
+        if rel == MEMORY_RULES and has_own_memory_rules(agent):
+            continue                # not placed, or left as it is; never recorded, so no undo touches it
         why = why_not_ours(agent, rel)
         if why:
             warn("talos update: %s %s; left alone" % (rel, why))
@@ -229,3 +282,41 @@ def own_backups(agent, record):
             out.append("%s: your version is kept as %s" % (rel, bak))
     return out
 
+
+# A script Talos dropped for good, and what it wrote into the agent's state folder. Its hook entries go also when the owner changed them:
+# without the script they fail the start check, or stop every message.
+RETIRED_RECORDS = {"claim-gate.py": ("claim-gate.json", "claim-gate-pending.json", "claim-gate.jsonl")}
+
+
+def hook_line(hook):
+    """A hook's command with its `args`, as one line."""
+    args = hook.get("args")
+    return " ".join(w for w in [hook.get("command")] + (args if isinstance(args, list) else []) if isinstance(w, str))
+
+
+def retired_script(hook, release):
+    """The dropped script that this hook names as a whole file name, by any path (my-claim-gate.py is another file), or None."""
+    for name in RETIRED_RECORDS if isinstance(hook, dict) else ():
+        if not os.path.isfile(os.path.join(release, "hooks", name)) \
+                and re.search(r"(?<![\w.@+%%,-])%s(?![\w/@+%%,-]|\.\w)" % re.escape(name), hook_line(hook)):
+            return name
+    return None
+
+
+def hooks_of(removed):
+    """(event, hook) for each hook in drop_retired_hooks' answer."""
+    return [(r["event"], h) for r in removed for h in (r["value"]["hooks"] if r["whole"] else r["value"])]
+
+
+def drop_retired_records(agent, release):
+    real = os.path.realpath(agent)        # the folder _talos_common.state_dir() names
+    state = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "talos",
+                         "%s-%s" % (os.path.basename(real) or "agent", hashlib.sha1(real.encode("utf-8")).hexdigest()[:8]))
+    for script, names in RETIRED_RECORDS.items():
+        if os.path.isfile(os.path.join(release, "hooks", script)):
+            continue
+        for name in names:
+            try:
+                os.remove(os.path.join(state, name))
+            except OSError:
+                pass

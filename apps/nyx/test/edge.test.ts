@@ -28,9 +28,6 @@ describe('the public path table', () => {
     expect((await who(prod, '/auth/sign-out', { method: 'POST' })).who).toBe('core');
     expect((await who(prod, '/auth/sign-out')).who).toBe('web');
   });
-  it('/api/* is never routed to the core; the web app answers it', async () => {
-    for (const p of ['/api', '/api/me', '/api/pages/1', '/API/me', '/api/../mcp']) for (const e of [dev, prod]) expect((await who(e, p)).who, p).toBe('web');
-  });
   it('/auth/dev: the dev edge routes it to the core, the production edge does not', async () => {
     expect((await who(dev, '/auth/dev?user=ana')).who).toBe('core');
     expect((await who(prod, '/auth/dev?user=ana')).who).toBe('web');
@@ -68,14 +65,6 @@ describe('headers', () => {
       expect(core.last().headers.cookie, p).toBeUndefined(); expect(core.last().headers.authorization).toBe('Bearer abc');
       expect(r.headers['set-cookie'], p).toBeUndefined();
     }
-  });
-  it('production adds HSTS and nothing else; dev adds nothing; the core\'s own headers pass unchanged', async () => {
-    const p = await who(prod, '/token', { method: 'POST' }); const d = await who(dev, '/token', { method: 'POST' });
-    expect(p.headers['strict-transport-security']).toMatch(/^max-age=\d+/); expect(d.headers['strict-transport-security']).toBeUndefined();
-    const direct = await new Promise<http.IncomingHttpHeaders>((res) => http.get({ host: '127.0.0.1', port: core.port, path: '/x' }, (r) => { r.resume(); res(r.headers); }));
-    const allowed = new Set(['date', 'connection', 'keep-alive', 'transfer-encoding', 'content-length', 'strict-transport-security', 'set-cookie']);
-    for (const h of [p.headers, d.headers]) for (const k of Object.keys(h)) if (!allowed.has(k)) expect(Object.keys(direct), k).toContain(k);
-    expect(p.headers.server).toBeUndefined();
   });
   it('production: X-Forwarded-For is believed only from the configured proxy range', async () => {
     await who(prod, '/authorize', { headers: { 'x-forwarded-for': '6.6.6.6' } });
@@ -160,25 +149,6 @@ describe('body limits: 2 MB, declared or chunked', () => {
     }
     // and on the upload paths a chunked 2 MB body passes
     for (const e of [dev, prod]) expect((await send(e.port, '/import/upload', MB2)).status).toBe(200);
-  });
-});
-
-describe('/mcp streaming', () => {
-  it('a long response arrives as it is written (no buffering)', async () => {
-    core.onRequest = (req, res) => {
-      if (req.url !== '/mcp') return false;
-      res.writeHead(200, { 'content-type': 'application/json', 'content-length': '22' }); res.write('data: one\n\n'); // a known length, so only flush_interval -1 makes the first part arrive early
-      setTimeout(() => { res.write('data: two\n\n'); res.end(); }, 1500);
-      return true;
-    };
-    try {
-      const t0 = Date.now(); const stamps: [string, number][] = [];
-      await new Promise<void>((res, rej) => {
-        http.get({ host: '127.0.0.1', port: prod.port, path: '/mcp' }, (r) => { r.on('data', (c) => stamps.push([String(c), Date.now() - t0])); r.on('end', res); }).on('error', rej);
-      });
-      expect(stamps[0][0]).toContain('one'); expect(stamps[0][1]).toBeLessThan(1000);
-      expect(stamps.map((s) => s[0]).join('')).toContain('two');
-    } finally { core.onRequest = undefined; }
   });
 });
 

@@ -37,7 +37,7 @@ it.each(['/join', '/join#c=short', '/join?code=ExampleInviteCode1234'])(
   },
 )
 
-it('offers manual copying when the clipboard is unavailable', async () => {
+it('a copy the browser refused is not called copied: it says where to copy by hand', async () => {
   vi.spyOn(getPlatform().clipboard, 'write').mockResolvedValue(false)
   openInvite(path)
   fireEvent.click(await screen.findByRole('button', { name: 'Copy invite link' }))

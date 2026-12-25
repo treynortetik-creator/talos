@@ -116,9 +116,15 @@ describe('companion art (assets/mascot/3d/tools)', () => {
     expect(r.status).not.toBe(0)
   })
 
-  runIf('the unit tests, including every case that must go red on broken art, pass', { timeout: 240_000 }, async () => {
-    const r = await unit()
-    expect(r.stderr).toMatch(/OK/)
-    expect(r.status).toBe(0)
-  })
+  // skip: the checker's own tests take a minute: only for a change to the art or to the checker
+  const unitIf = artChanged() ? it : it.skip
+  unitIf(
+    'the unit tests, including every case that must go red on broken art, pass',
+    { timeout: 240_000 },
+    async () => {
+      const r = await unit()
+      expect(r.stderr).toMatch(/OK/)
+      expect(r.status).toBe(0)
+    },
+  )
 })

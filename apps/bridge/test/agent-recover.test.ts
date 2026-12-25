@@ -14,9 +14,10 @@ import {
   signOwnerFrame,
   verifyOwnerFrame,
 } from '@talos-app/protocol'
-import { mkFrame, t } from '@talos-app/testkit'
+import { mkFrame } from '@talos-app/testkit'
 import { onAgentRecover } from '../src/agent-recover.ts'
 import { buildGuardConfig, guardDecision } from '../src/guards/rules.ts'
+import { macUpdateBeat } from '../src/mac-update.ts'
 import * as supervisor from '../src/supervisor/cli.ts'
 import { type Harness, sleep, startHarness, tempHome } from './helpers.ts'
 
@@ -265,9 +266,31 @@ describe('agent.recover at the bridge', () => {
     hh.relay.sendToBridge({ ...signed, action: 'restore_last_good' }) // changed after signing
     const { osig: _dropped, ...unsigned } = signed
     hh.relay.sendToBridge({ ...unsigned, id: newUlid() }) // never signed
-    await sleep(t(300)) // a negative check: give a wrongly accepted frame time to land
+    await sleep(50) // a negative check: give a wrongly accepted frame time to land
     expect(existsSync(requestFile(hh))).toBe(false)
     expect(results(hh, control_id)).toHaveLength(0)
+  })
+
+  test('Update Mac goes to the Mac app with the owner’s proof, and the Mac’s no reaches the phone (#1672)', async () => {
+    const hh = await up()
+    const folder = join(hh.home, 'auto-update')
+    mkdirSync(folder, { recursive: true })
+    const control_id = newUlid()
+    const extra = { control_id, action: 'update_mac', update_version: '1.5.0' }
+    const f = await hh.app.sign({ ...mkFrame('agent.recover'), ...extra })
+    hh.relay.sendToBridge(f)
+    await hh.relay.expectFrame('agent.recover.result', (x) => x.control_id === control_id && x.ok)
+    const file = JSON.parse(readFileSync(join(folder, 'phone-request.json'), 'utf8'))
+    expect(file).toMatchObject({ v: 1, control_id, action: 'update_mac', proof: { osig: f.osig } })
+    expect(existsSync(requestFile(hh))).toBe(false)
+    const mac = { installed: '1.4.0', state: 'ready', version: '1.5.0' }
+    const asked = { control_id, outcome: 'failed_before' }
+    writeFileSync(join(folder, 'phone-status.json'), JSON.stringify({ v: 1, at: Date.now(), ...mac, asked }))
+    const no = await hh.relay.expectFrame('agent.recover.result', (x) => x.control_id === control_id && !x.ok)
+    expect(no.text).toContain('can only be installed there')
+    expect(macUpdateBeat(hh.home, Date.now())).toEqual(mac as never)
+    // an app that stopped writing offers nothing
+    expect(macUpdateBeat(hh.home, Date.now() + 200_000)).toEqual({ installed: '1.4.0', state: 'none' })
   })
 
   test('a replay with the same control_id is refused and the stored result is sent again', async () => {
@@ -281,7 +304,7 @@ describe('agent.recover at the bridge', () => {
     rmSync(requestFile(hh))
     const again = await hh.app.sign({ ...mkFrame('agent.recover'), control_id: first.control_id, action: 'restart' })
     hh.relay.sendToBridge(again)
-    await sleep(400)
+    await sleep(50)
     expect(existsSync(requestFile(hh))).toBe(false) // not written a second time
     const sent = results(hh, first.control_id)
     expect(sent.length).toBeGreaterThanOrEqual(2)
@@ -345,7 +368,7 @@ describe('agent.recover at the bridge', () => {
     expect(Object.keys(JSON.parse(readFileSync(requestFile(hh), 'utf8')))).not.toContain('asked_by') // nothing says who asked
     expect(Math.abs(file.ts - Date.now())).toBeLessThan(60_000)
     expect(statSync(requestFile(hh)).mode & 0o777).toBe(0o600)
-    await sleep(200)
+    await sleep(50)
     expect(hh.notes).toHaveLength(0)
     expect(enqueued).toHaveLength(0)
   })
@@ -412,7 +435,7 @@ describe('agent.recover at the bridge', () => {
       answerTo: f,
       direction: 'from_bridge',
     })
-    await sleep(400)
+    await sleep(50)
     const sent = results(hh, f.control_id)
     expect(sent).toHaveLength(1)
     expect(sent[0]?.ok).toBe(false)

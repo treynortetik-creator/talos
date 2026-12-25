@@ -39,7 +39,6 @@ export const ALWAYS_COVERS: Record<AlwaysKind, string> = {
   push: 'every code push',
   generic: 'every general approval',
   schedule: 'every schedule change',
-  undo: 'every undo',
   config: 'every settings change',
 }
 

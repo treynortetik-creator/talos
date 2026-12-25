@@ -37,7 +37,7 @@ export type PushApproveRefusal =
   | 'shown_mismatch'
 
 /** The payload keys of the bridge's own config cards that are answered in the app only (apps/bridge/src/inbound-cards.ts). */
-const APP_ONLY_PAYLOAD_KEYS = ['permission_mode', 'update_resend', 'session_error', 'peer_address'] as const
+const APP_ONLY_PAYLOAD_KEYS = ['permission_mode', 'update_resend', 'session_error', 'peer_address', 'run_now'] as const
 
 /** True for a card the bridge refuses from a notification and answers only from the app. */
 export function isAppOnlyCard(card: Pick<CardT, 'kind' | 'fields' | 'payload'>): boolean {

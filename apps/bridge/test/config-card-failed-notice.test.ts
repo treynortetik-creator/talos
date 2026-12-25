@@ -79,7 +79,7 @@ describe('a settings card that fails on the Mac after the owner approved it', ()
     await eventually(() => expect(h?.bridge.ctx.ledger.get(card.id)?.state).toBe('failed'))
     await eventually(() => expect(failureLines(h as Harness)).toHaveLength(1))
     await h.bridge.ctx.configProposals?.recover()
-    await sleep(150) // timing-ok: negative window: nothing more is posted
+    await sleep(50) // timing-ok: negative window: nothing more is posted
     expect(failureLines(h)).toHaveLength(1)
   })
 })

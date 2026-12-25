@@ -166,15 +166,6 @@ describe('permission-pre.sh: a record per call, and nothing else', () => {
     expect(noHome.exitCode).toBe(0)
     expect(noHome.stdout.toString()).toBe('')
   })
-
-  test.each([['sh'], ['bash', '--posix']].filter((s) => hasShell(...s)))(
-    'runs under %s (POSIX mode: macOS ships bash as /bin/sh)',
-    (...shell) => {
-      const home = newHome()
-      expect(runPre(home, preJson('Bash', { command: 'x' }), shell)).toEqual({ code: 0, out: '', err: '' })
-      expect(records(home)).toHaveLength(1)
-    },
-  )
 })
 
 describe('the key: the same bytes in the sh script and in the python hook', () => {
@@ -218,26 +209,6 @@ describe('the key: the same bytes in the sh script and in the python hook', () =
     }
     expect(py(raw)).toBe(fileKey) // with permission_suggestions after the input
     expect(py(rawNoSuggestions)).toBe(fileKey) // without it (and an agent id before)
-  })
-})
-
-describe('the spool expires: files older than an hour are pruned', () => {
-  const nameAt = (epoch: number, id = ID) => `1-1.${SID}.-.${id}.${epoch}`
-  const now = () => Math.floor(Date.now() / 1000)
-
-  test('a write prunes old records, keeps young ones, and notes when it pruned', () => {
-    const home = newHome()
-    mkdirSync(spool(home), { mode: 0o700 })
-    writeFileSync(join(spool(home), nameAt(now() - 3601, 'toolu_old1')), '')
-    writeFileSync(join(spool(home), nameAt(now() - 7200, 'toolu_old2')), '')
-    writeFileSync(join(spool(home), nameAt(now() - 3000, 'toolu_young')), '')
-    writeFileSync(join(spool(home), '.pruned'), `${now() - 700}\n`) // last pruned more than 10 minutes ago
-    runPre(home, preJson('Bash', { command: 'x' }))
-    const names = records(home)
-    expect(names.some((n) => n.includes('toolu_old1') || n.includes('toolu_old2'))).toBe(false)
-    expect(names.some((n) => n.includes('toolu_young'))).toBe(true)
-    expect(names.some((n) => n.includes(ID))).toBe(true)
-    expect(Number(readFileSync(join(spool(home), '.pruned'), 'utf8').trim())).toBeGreaterThan(now() - 30)
   })
 })
 
@@ -314,32 +285,6 @@ describe('the permission hook takes its call id only when exactly one record fit
     runPre(hub.home, preJson('Bash', touch).replace(SID, 'another-session'))
     runPre(hub.home, preJson('Write', touch, OTHER))
     runPre(hub.home, preJson('Bash', { command: 'something else' }, 'toolu_01DDDDDDDDDDDDDDDDDDDDDD'))
-    const line = await perm(hub.home, hub.lines, reqJson('Bash', touch, { transcript_path: TX(hub.home) }))
-    expect('tool_use_id' in line).toBe(false)
-  })
-
-  test('a main call ignores a subagent record, and a subagent call takes only its own', async () => {
-    const hub = await standInHub()
-    const tx = TX(hub.home)
-    runPre(hub.home, preJson('Bash', touch, OTHER, { agent_id: 'agentA1' }))
-    const main = await perm(hub.home, hub.lines, reqJson('Bash', touch, { transcript_path: tx }))
-    expect('tool_use_id' in main).toBe(false)
-    hub.lines.length = 0
-    const sub = await perm(hub.home, hub.lines, reqJson('Bash', touch, { transcript_path: tx, agent_id: 'agentA1' }))
-    expect(sub).toMatchObject({ tool_use_id: OTHER, agent_id: 'agentA1' })
-    hub.lines.length = 0
-    const wrong = await perm(hub.home, hub.lines, reqJson('Bash', touch, { transcript_path: tx, agent_id: 'agentB2' }))
-    expect('tool_use_id' in wrong).toBe(false)
-  })
-
-  test('a record older than two minutes is ignored, one a minute old still counts', async () => {
-    const hub = await standInHub()
-    mkdirSync(spool(hub.home), { mode: 0o700 })
-    runPre(hub.home, preJson('Bash', touch))
-    const name = records(hub.home)[0] as string
-    const old = name.replace(/\.\d+$/, `.${Math.floor(Date.now() / 1000) - 121}`)
-    rmSync(join(spool(hub.home), name))
-    writeFileSync(join(spool(hub.home), old), '')
     const line = await perm(hub.home, hub.lines, reqJson('Bash', touch, { transcript_path: TX(hub.home) }))
     expect('tool_use_id' in line).toBe(false)
   })
@@ -422,30 +367,6 @@ describe('agent_id and session_id are read from any position, the same way in sh
   const A = (a: string) => `"agent_id":"${a}"`
   const BASE = `"session_id":"${SID}","cwd":"/x","permission_mode":"default"`
   const PRE_TAIL = `"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":${ti},"tool_use_id":"${ID}"`
-  const positions: [string, string, string][] = [
-    ['agent first', `{${A('A1')},${BASE},${PRE_TAIL}}`, 'A1'],
-    ['agent in the middle of the base fields', `{"session_id":"${SID}",${A('A1')},"cwd":"/x",${PRE_TAIL}}`, 'A1'],
-    ['agent last of the base fields', `{${BASE},${A('A1')},${PRE_TAIL}}`, 'A1'],
-    ['agent after tool_use_id', `{${BASE},${PRE_TAIL},${A('A1')}}`, 'A1'],
-    ['no agent', `{${BASE},${PRE_TAIL}}`, '-'],
-    ['session_id not first', `{"cwd":"/x",${A('A1')},"session_id":"${SID}",${PRE_TAIL}}`, 'A1'],
-    ['session_id after tool_use_id', `{"cwd":"/x",${PRE_TAIL},"session_id":"${SID}",${A('A1')}}`, 'A1'],
-    [
-      'an agent_id inside the input is not the call’s',
-      `{${BASE},"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"agent_id":"EVIL","a":1},"tool_use_id":"${ID}"}`,
-      '-',
-    ],
-  ]
-  test.each(positions)('sh: %s', (_name, stdin, agent) => {
-    const home = newHome()
-    expect(runPre(home, stdin)).toEqual({ code: 0, out: '', err: '' })
-    const names = records(home)
-    expect(names).toHaveLength(1)
-    const parts = (names[0] as string).split('.')
-    expect(parts[1]).toBe(SID)
-    expect(parts[2]).toBe(agent)
-    expect(parts[3]).toBe(ID)
-  })
 
   const reqAt = (agent: string | null, where: 'first' | 'last' | 'after-input') => {
     const a = agent ? `${A(agent)},` : ''

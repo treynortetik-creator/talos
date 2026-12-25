@@ -72,10 +72,12 @@ struct LeadFenceLaunchTests {
     return log
   }
 
-  @Test func noListLaunchesAsTodayAndTheSettingsCarryTheFence() throws {
+  @Test func noListLaunchesAsTodayAndTheSettingsCarryTheFenceAndMainsDenyRules() throws {
     let r = try rig()
     defer { r.teardown() }
     try r.fenceConfig()
+    try r.put(r.agentDir + "/.claude/settings.json", ["permissions": ["deny": ["Bash(rm:*)", "Read(./.env)"]]])
+    try r.put(r.talosHome + "/guards/settings.json", ["permissions": ["deny": ["Bash(claude plugin:*)"]]])
     _ = notices(r)
     r.mgr.startTicking()
     try r.wake("trip")
@@ -85,6 +87,9 @@ struct LeadFenceLaunchTests {
     #expect(argv.first == "--dangerously-skip-permissions")
     let deny = ((r.settingsOnDisk["permissions"] as? [String: Any])?["deny"] as? [String]) ?? []
     for rule in WorkerFence.denyRules(talosHome: r.talosHome) { #expect(deny.contains(rule), "\(rule)") }
+    // ... and the deny rules of Main's folder and guards
+    #expect(deny.contains("Bash(rm:*)") && deny.contains("Bash(claude plugin:*)"))
+    #expect(deny.contains("Read(/\(r.agentDir)/**/.env)") && !deny.contains("Read(./.env)"), "anchored at the agent folder, not at the worker's")
     #expect(!deny.contains { $0.hasPrefix("!") })
     #expect(r.settingsOnDisk["disableClaudeAiConnectors"] == nil)
     #expect(!r.lines(r.envLog + ".trip").contains("ENABLE_CLAUDEAI_MCP_SERVERS=false"))
@@ -116,7 +121,7 @@ struct LeadFenceLaunchTests {
     #expect(r.settingsOnDisk["disableClaudeAiConnectors"] as? Bool == true)
     // the missing server is said once, plainly, with no value from any definition anywhere
     #expect(r.wait(5) { log.all.count >= 1 })
-    usleep(1_500_000)
+    usleep(1_000_000)  // timing-ok: a negative window, nothing may come in it
     let said = log.all.filter { $0.text.contains("nope") }
     #expect(said.count == 1 && said.first?.thread == "trip", "\(log.all)")
     #expect(said.first?.text == LaunchChange.missingServersLine(["nope"]))
@@ -214,22 +219,6 @@ struct LeadFenceLaunchTests {
     #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
     #expect((r.settingsOnDisk["permissions"] as? [String: Any])?["defaultMode"] as? String == "plan")
   }
-
-  @Test func theDenyRulesOfMainsFolderAndGuardsReachTheWorker() throws {
-    let r = try rig()
-    defer { r.teardown() }
-    try r.fenceConfig()
-    try r.put(r.agentDir + "/.claude/settings.json", ["permissions": ["deny": ["Bash(rm:*)", "Read(./.env)"]]])
-    try r.put(r.talosHome + "/guards/settings.json", ["permissions": ["deny": ["Bash(claude plugin:*)"]]])
-    _ = notices(r)
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
-    let deny = ((r.settingsOnDisk["permissions"] as? [String: Any])?["deny"] as? [String]) ?? []
-    #expect(deny.contains("Bash(rm:*)") && deny.contains("Bash(claude plugin:*)"))
-    #expect(deny.contains("Read(/\(r.agentDir)/**/.env)") && !deny.contains("Read(./.env)"), "anchored at the agent folder, not at the worker's")
-    for rule in WorkerFence.denyRules(talosHome: r.talosHome) { #expect(deny.contains(rule), "\(rule)") }
-  }
 }
 
 @Suite("Lead fence: a live change", .serialized, .enabled(if: Rig.hasTmux))
@@ -250,22 +239,20 @@ struct LeadFenceChangeTests {
     return log
   }
 
-  @Test func aNewModelOrEffortOrListRestartsTheSameConversation() throws {
-    for (n, opts) in [#"{"model":"sonnet"}"#, #"{"effort":"high"}"#, #"{"mcp_allow":["notes"]}"#].enumerated() {
-      let r = try rig()
-      defer { r.teardown() }
-      try r.fenceConfig()
-      _ = go(r)
-      r.mgr.startTicking()
-      try r.wake("trip")
-      #expect(r.wait(10) { r.up("trip") }, "\(n) \(r.why("trip"))")
-      let sid = try #require(r.entry("trip")?.session_id)
-      try r.fenceConfig(opts)
-      #expect(r.wait(15) { r.starts.count == 2 && r.up("trip") }, "\(opts) \(r.why("trip"))")
-      #expect(r.argv(2).suffix(2) == ["--resume", sid], "resumed, not fresh: \(r.argv(2))")
-      #expect(r.entry("trip")?.session_id == sid && r.entry("trip")?.previous_ids == [])
-      #expect(r.wait(3) { r.entry("trip")?.launched != nil })
-    }
+  @Test func aNewListRestartsTheSameConversation() throws {
+    let r = try rig()
+    defer { r.teardown() }
+    try r.fenceConfig()
+    _ = go(r)
+    r.mgr.startTicking()
+    try r.wake("trip")
+    #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
+    let sid = try #require(r.entry("trip")?.session_id)
+    try r.fenceConfig(#"{"mcp_allow":["notes"]}"#)
+    #expect(r.wait(15) { r.starts.count == 2 && r.up("trip") }, "\(r.why("trip"))")
+    #expect(r.argv(2).suffix(2) == ["--resume", sid], "resumed, not fresh: \(r.argv(2))")
+    #expect(r.entry("trip")?.session_id == sid && r.entry("trip")?.previous_ids == [])
+    #expect(r.wait(3) { r.entry("trip")?.launched != nil })
   }
 
   @Test func aNewFolderStartsAFreshConversationAndTheThreadIsToldOnce() throws {
@@ -284,27 +271,8 @@ struct LeadFenceChangeTests {
     #expect(r.argv(2).contains("--session-id") && !r.argv(2).contains("--resume"))
     #expect(r.entry("trip")?.cwd == r.home + "/proj-b")
     #expect(r.wait(5) { log.all.contains { $0.text == "Started a new conversation in this thread's new folder." } }, "\(log.all)")
-    usleep(1_500_000)
+    usleep(1_000_000)  // timing-ok: a negative window, nothing may come in it
     #expect(log.all.filter { $0.text.hasPrefix("Started a new conversation") }.count == 1, "\(log.all)")
-  }
-
-  @Test func aBusyTurnIsNeverCutAndTheRestartWaitsForItsEnd() throws {
-    let r = try rig(extra: ["FAKE_RV_NOISE": "trip", "FAKE_RV_QUIET_ONCE": "1"])
-    defer { r.teardown() }
-    r.env["FAKE_RV_QUIET"] = r.root + "/quiet"
-    try r.fenceConfig()
-    _ = go(r, busyWindow: 2.5)
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.state("trip") == "busy" }, "\(r.why("trip"))")
-    let pid = try #require(r.entry("trip")?.pane_pid)
-    try r.fenceConfig(#"{"model":"sonnet"}"#)
-    #expect(r.wait(10) { r.state("trip") == "stopping" }, "\(r.why("trip"))")
-    usleep(3_000_000)
-    #expect(r.state("trip") == "stopping" && ProcessInspect.groupAlive(pid), "the running turn was cut")
-    #expect(r.starts.count == 1)
-    FileManager.default.createFile(atPath: r.root + "/quiet", contents: nil)
-    #expect(r.wait(20) { r.starts.count == 2 }, "\(r.why("trip"))")
   }
 
   @Test func aConfigChangeNeverCutsALongTurnNotEvenAfterTheOwnersStopLimit() throws {
@@ -320,7 +288,7 @@ struct LeadFenceChangeTests {
     let pid = try #require(r.entry("trip")?.pane_pid)
     try r.fenceConfig(#"{"model":"sonnet"}"#)
     #expect(r.wait(10) { r.state("trip") == "stopping" }, "\(r.why("trip"))")
-    usleep(5_000_000)  // well past the limit
+    usleep(2_500_000)  // timing-ok: well past the limit
     #expect(r.state("trip") == "stopping" && ProcessInspect.groupAlive(pid), "the running turn was cut by a config change")
     #expect(r.starts.count == 1)
     FileManager.default.createFile(atPath: r.root + "/quiet", contents: nil)

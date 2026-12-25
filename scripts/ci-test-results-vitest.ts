@@ -1,6 +1,6 @@
 // A Vitest reporter for check (scripts/ci-local/jobs-check.sh, step_vitest): every test of the run as one line of
-// CI_TEST_RESULTS_DIR/vitest.tsv, "vitest<TAB>file<TAB>name<TAB>state", for check's per-test file (scripts/ci-test-results.ts,
-// docs/CI-MACHINES.md, "check on Titan"). state: pass, fail, skip, todo, or flaky (failed, then passed on the retry). A file that
+// CI_TEST_RESULTS_DIR/vitest.tsv, "vitest<TAB>file<TAB>name<TAB>state", for check's per-test file (scripts/ci-test-results.ts).
+// state: pass, fail, skip, todo, or flaky (failed, then passed on the retry). A file that
 // reported no test, or failed outside its tests (an import that threw, an error after the tests), gets one line "*<TAB>fail".
 // Without CI_TEST_RESULTS_DIR it does nothing. The default reporter beside it prints the run.
 import { appendFileSync, mkdirSync } from 'node:fs'

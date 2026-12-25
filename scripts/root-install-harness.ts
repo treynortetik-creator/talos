@@ -14,13 +14,13 @@ import {
   readlinkSync,
   realpathSync,
   rmSync,
-  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { afterAll, beforeAll, expect } from 'vitest'
+import { spawnAsync } from './run-async.ts'
 import { spaceFreeTmp } from './space-free-tmp.ts'
 
 export const REPO = resolve(__dirname, '..')
@@ -180,12 +180,10 @@ my $s = shift; our $pid = fork() // die "fork: $!";
 if (!$pid) { setpgrp(0, 0); exec @ARGV or die "exec: $!" }
 alarm $s; waitpid($pid, 0); exit($? & 127 ? 128 + ($? & 127) : $? >> 8)`
 
-export function run(
-  sb: Sandbox,
-  args: string[],
-  env: Record<string, string> = {},
-  opts: { groupTimeoutMs?: number; chronos?: boolean; keepChronos?: boolean; script?: string } = {},
-) {
+type RunOptions = { groupTimeoutMs?: number; chronos?: boolean; keepChronos?: boolean; script?: string }
+
+/** The command line and environment of one install in this sandbox. */
+function command(sb: Sandbox, args: string[], env: Record<string, string>, opts: RunOptions) {
   const limit = opts.groupTimeoutMs
   const script = opts.script ?? SCRIPT // another clone's install.sh (a test that must not read this checkout's kit/)
   // Chronos installs by default on a Mac (and this harness is one: TALOS_INSTALL_OS). A test about something else runs without it
@@ -197,7 +195,7 @@ export function run(
   const [cmd, argv] = limit
     ? ['perl', ['-e', GROUP_LIMIT, String(Math.ceil(limit / 1000)), 'bash', script, ...all]]
     : ['bash', [script, ...all]]
-  const r = spawnSync(cmd as string, argv as string[], {
+  const options = {
     encoding: 'utf8',
     cwd: REPO,
     env: {
@@ -217,15 +215,52 @@ export function run(
       TALOS_MEMSEARCH_NO_UV_FETCH: '1',
       ...env,
     },
-  })
+  } as const
+  return [cmd as string, argv as string[], options] as const
+}
+function result(sb: Sandbox, r: { status: number | null; stdout: string; stderr: string }) {
   // no test may reach launchd: the stub on the sandbox PATH records any call, and a run that made one fails here
-  expect(
-    readFileSync(sb.log, 'utf8')
-      .split('\n')
-      .filter((l) => l.startsWith('launchctl')),
-    'launchctl was called',
-  ).toEqual([])
+  const asked = readFileSync(sb.log, 'utf8')
+    .split('\n')
+    .filter((l) => l.startsWith('launchctl'))
+  expect(asked, 'launchctl was called').toEqual([])
   return { code: r.status, out: `${r.stdout}${r.stderr}`, stdout: r.stdout, stderr: r.stderr }
+}
+export const run = (sb: Sandbox, args: string[], env: Record<string, string> = {}, opts: RunOptions = {}) =>
+  result(sb, spawnSync(...command(sb, args, env, opts)))
+/** The same install without blocking the file's other tests: for describe.concurrent, in a sandbox of the test's own (never a cached one). */
+export const runAside = async (sb: Sandbox, args: string[], env: Record<string, string> = {}, opts: RunOptions = {}) =>
+  result(sb, await spawnAsync(...command(sb, args, env, opts)))
+
+/**
+ * One function of a scripts/install-*.sh file (install.sh sources them), run with install.sh's own small helpers around it: a rule a whole
+ * install takes seconds to reach is asked directly. `args` are "$@"; every variable the function reads comes from `env`.
+ */
+export function piece(
+  file: string,
+  body: string,
+  env: Record<string, string> = {},
+  opts: { args?: string[]; cwd?: string; path?: string } = {},
+) {
+  const helpers = `say() { printf '%s\\n' "$*"; }; step() { say "== $*"; }; plan() { say "would: $*"; }; skip() { say "ok, already done: $*"; }
+did() { say "DID $*"; }; found() { say "found $*"; }; problem() { say "PROBLEM $1"; }; fail() { say "FAILED $2"; exit "$1"; }`
+  const r = spawnSync(
+    'bash',
+    ['-c', `set -euo pipefail\n${helpers}\n. "${REPO}/scripts/${file}"; ${body}`, 'x', ...(opts.args ?? [])],
+    {
+      encoding: 'utf8',
+      cwd: opts.cwd,
+      env: {
+        PATH: opts.path ?? process.env.PATH ?? '',
+        HOME: tmpdir(),
+        REPO,
+        KIT: join(REPO, 'kit'),
+        GIT_CONFIG_GLOBAL: '/dev/null',
+        ...env,
+      },
+    },
+  )
+  return { code: r.status, out: `${r.stdout}${r.stderr}` }
 }
 
 type Cached = { sb: Sandbox; copy: string; value: unknown; test: string }
@@ -237,11 +272,15 @@ const cachedSandboxes = new Map<string, Cached>()
  * copy of that moment, which costs a copy instead of the set-up. `value` is what `make` returned. A test that asks for the same
  * key twice (two sandboxes at once would be one folder) gets a new sandbox and a real run of `make` instead.
  */
-export function cachedSandbox<T>(key: string, make: (sb: Sandbox) => T): { sb: Sandbox; value: T } {
+export function cachedSandbox<T>(
+  key: string,
+  make: (sb: Sandbox) => T,
+  fresh: () => Sandbox = sandbox,
+): { sb: Sandbox; value: T } {
   const test = expect.getState().currentTestName ?? ''
   const have = cachedSandboxes.get(key)
   if (!have) {
-    const sb = sandbox()
+    const sb = fresh()
     const value = make(sb)
     const copy = `${sb.root}-first`
     made.push(copy)
@@ -250,7 +289,7 @@ export function cachedSandbox<T>(key: string, make: (sb: Sandbox) => T): { sb: S
     return { sb, value }
   }
   if (have.test === test) {
-    const sb = sandbox()
+    const sb = fresh()
     return { sb, value: make(sb) }
   }
   spawnSync('chmod', ['-R', 'u+w', have.sb.root])

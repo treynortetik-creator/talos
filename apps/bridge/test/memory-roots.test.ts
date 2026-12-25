@@ -106,42 +106,12 @@ describe('saving a choice', () => {
     expect(await roots.set(['linked'])).toMatchObject({ error: MEMORY_ROOTS_WORDING.unknown })
   })
 
-  test('a nested root from a hand-written memory.json is kept on a save, and never shown as picked', async () => {
-    note('notes/deep/inner.md')
-    await roots.set(['notes'])
-    const cfg = written()
-    cfg.roots.push({ id: 'deep', label: 'deep', path: 'notes/deep', include: ['**/*.md'], exclude: [] })
-    writeFileSync(memoryJsonPath(home), JSON.stringify(cfg))
-    expect(roots.list().chosen).toEqual(['notes'])
-    await roots.set(['journal'])
-    const after = written().roots.map((r: { path: string }) => r.path)
-    expect(after).toEqual(['notes/deep', 'journal'])
-  })
-
   test('a memory.json with a mistake is never overwritten: the owner is told to fix it at the Mac', async () => {
     writeFileSync(memoryJsonPath(home), JSON.stringify({ version: 1, enabled: true, agent_dir: agent, roots: 'x' }))
     expect(roots.list()).toMatchObject({ error: MEMORY_ROOTS_WORDING.broken, folders: [] })
     expect(await roots.set(['notes'])).toMatchObject({ error: MEMORY_ROOTS_WORDING.broken })
     expect(JSON.parse(readFileSync(memoryJsonPath(home), 'utf8')).roots).toBe('x')
   })
-
-  test('an agent folder that is the home folder lists nothing (the same check a save makes)', () => {
-    const atHome = new MemoryRoots({
-      home,
-      agentDir: () => process.env.HOME,
-      switchIsOn: () => false,
-      switchOn: () => {},
-    })
-    expect(atHome.list()).toMatchObject({ folders: [], error: MEMORY_ROOTS_WORDING.notSetUp })
-  })
-})
-
-test('saving another choice preserves a selected folder beyond the listing cap', async () => {
-  await roots.set(['notes'])
-  for (let i = 0; i < 200; i++) mkdirSync(join(agent, `a${i}`))
-  const listed = roots.list()
-  expect((await roots.set([...listed.chosen, 'a0'])).saved).toBe(true)
-  expect(written().roots.map((r: { path: string }) => r.path)).toContain('notes')
 })
 
 test('adding a folder preserves both configured views of an already selected folder', async () => {

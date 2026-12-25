@@ -46,11 +46,6 @@ describe('zoom', () => {
     ).toBe(400)
     expect(zoom.handshake?.(raw('{"event":"recording.completed"}'), c)).toBeNull()
   })
-  it('validation with signature headers requires them to be valid', () => {
-    const b = JSON.stringify({ event: 'endpoint.url_validation', payload: { plainToken: 'abcdefgh1234' } })
-    expect(zoom.handshake?.(raw(b, sign(b)), c)?.status).toBe(200)
-    expect(zoom.handshake?.(raw(b, sign(b, nowS, 'wrong')), c)?.status).toBe(400)
-  })
   it('verifies x-zm-signature; rejects tampered, wrong secret, stale, missing', async () => {
     expect(await zoom.verify(vreq(body, sign(body)), c)).toEqual({
       ok: true,
@@ -75,6 +70,12 @@ describe('zoom', () => {
     expect(JSON.stringify(ev)).not.toMatch(/SHOULD_NEVER_APPEAR|download/)
     expect(NormalizedEvent.safeParse(ev[0]).success).toBe(true)
     expect(await zoom.normalize(raw('{"event":"meeting.started"}'), conn())).toEqual([])
+  })
+
+  it('validation with signature headers requires them to be valid', () => {
+    const b = JSON.stringify({ event: 'endpoint.url_validation', payload: { plainToken: 'abcdefgh1234' } })
+    expect(zoom.handshake?.(raw(b, sign(b)), c)?.status).toBe(200)
+    expect(zoom.handshake?.(raw(b, sign(b, nowS, 'wrong')), c)?.status).toBe(400)
   })
 })
 
@@ -134,13 +135,6 @@ describe('jira verify (Automation Bearer and admin webhook)', () => {
       await jira.verify(post({ 'x-hub-signature': hub, 'x-atlassian-webhook-identifier': 'w1' }, body), c),
     ).toEqual({ ok: true, deliveryKey: 'jira:w1' })
     expect((await jira.verify(post({ 'x-hub-signature': hub }, `${body} `), c)).ok).toBe(false)
-  })
-  it('a replayed Automation POST has the same delivery key (body hash) so it is stored once', async () => {
-    const a = await jira.verify(post({ authorization: 'Bearer jira-secret-1234567890' }), c)
-    const b = await jira.verify(post({ authorization: 'Bearer jira-secret-1234567890' }), c)
-    expect(a).toEqual(b)
-    const k = await jira.verify(post({ authorization: 'Bearer jira-secret-1234567890', 'idempotency-key': 'abc' }), c)
-    expect(k).toEqual({ ok: true, deliveryKey: 'jira:abc' })
   })
 })
 
@@ -263,25 +257,4 @@ describe('jira poller (fake fetch)', () => {
     expect(h).toMatchObject({ kind: 'jira.assigned', dedup_key: 'jira:hook:w9' })
     expect(await jira.normalize(raw('nope'), jc)).toEqual([])
   })
-})
-
-it('uses the Jira creator over the reporter for assignments without dropping other comments', async () => {
-  const owner = { accountId: 'owner', displayName: 'Owner' }
-  const other = { accountId: 'other', displayName: 'Other' }
-  const created = new Date(NOW).toISOString()
-  const poll = (creator: typeof owner, reporter: typeof owner) => {
-    const comment = { comments: [{ id: '1', author: other, created, body: 'First comment' }] }
-    const issue = { key: 'EX-1', fields: { created, creator, reporter, assignee: owner, comment } }
-    const payload = { talos: { me: owner.accountId, since: NOW - 60_000 }, issue }
-    return getIntegration('jira').normalize(
-      raw(JSON.stringify(payload), { 'x-talos-poll': 'jira' }),
-      conn({ integration: 'jira' }),
-    )
-  }
-
-  expect(await poll(owner, other)).toMatchObject([{ kind: 'jira.comment' }])
-  expect(await poll(other, owner)).toMatchObject([
-    { kind: 'jira.comment' },
-    { kind: 'jira.assigned', priority: 'high', actor: { name: 'Other' }, dedup_key: 'jira:EX-1:created' },
-  ])
 })

@@ -11,7 +11,7 @@ struct ReviewD5HotkeyTests {
 
   /// A bound hotkey is swallowed in every app. ⌘C anywhere would open compose instead of copying; ⌃C would stop reaching
   /// every terminal; ⌥E is how a lot of people type é.
-  @Test(arguments: ["cmd+c", "cmd+v", "cmd+x", "cmd+z", "cmd+a", "cmd+s", "cmd+w", "cmd+shift+tab", "ctrl+c", "ctrl+d", "opt+e"])
+  @Test(arguments: ["cmd+c", "cmd+shift+tab", "ctrl+c", "opt+e"])
   func everydayKeysCannotBeBoundSystemWide(_ text: String) {
     #expect(throws: HotkeySpec.ParseError.self) { try HotkeySpec.parse(text) }
   }

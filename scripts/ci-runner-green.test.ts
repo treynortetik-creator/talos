@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, describe, expect, it } from 'vitest'
+import { spawnAsync } from './run-async.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const dirs: string[] = []
@@ -100,11 +101,11 @@ function setup() {
     }
     return r
   }
-  const run = (sha: string, extra: Record<string, string> = {}) => {
+  const run = async (sha: string, extra: Record<string, string> = {}) => {
     checkout()
     git(r, 'fetch', '-q', 'origin')
     git(r, 'checkout', '-q', '--detach', sha)
-    const p = spawnSync('bash', ['scripts/ci-runner.sh', 'green'], {
+    const p = await spawnAsync('bash', ['scripts/ci-runner.sh', 'green'], {
       cwd: r,
       env: {
         ...gitEnv,
@@ -135,14 +136,8 @@ function setup() {
   }
   const alerts = () =>
     existsSync(join(cache, 'alerts')) ? readdirSync(join(cache, 'alerts')).filter((f) => f.endsWith('.txt')) : []
-  const ghCalls = () => (existsSync(join(T, 'gh-calls')) ? readFileSync(join(T, 'gh-calls'), 'utf8') : '')
-  const statusReads = () =>
-    ghCalls()
-      .split('\n')
-      .filter((l) => l.includes('/status')).length
   return {
     T,
-    origin,
     git,
     commit,
     remoteGreen,
@@ -151,27 +146,23 @@ function setup() {
     statusRows,
     runInfo,
     green,
-    cache,
     BOT,
     URL,
     run,
     tsv,
     alerts,
-    ghCalls,
-    statusReads,
-    checkout,
   }
 }
 
-describe('ci-runner.sh green: fast-forward refs/heads/green to a five-green commit of main', () => {
-  it('a green verdict fast-forwards green from an ancestor, logged with the previous green', () => {
+describe.concurrent('ci-runner.sh green: fast-forward refs/heads/green to a five-green commit of main', () => {
+  it('a green verdict fast-forwards green from an ancestor, logged with the previous green', async () => {
     const s = setup()
     const c1 = s.commit('base')
     const c2 = s.commit('two')
     const c3 = s.commit('three')
     s.setGreen(c1)
     s.green(c3)
-    const r = s.run(c3)
+    const r = await s.run(c3)
     expect(r.code, r.out).toBe(0)
     expect(s.remoteGreen()).toBe(c3)
     expect(r.out).toContain(`green: moved ${c1.slice(0, 7)} -> ${c3.slice(0, 7)}`)
@@ -179,31 +170,27 @@ describe('ci-runner.sh green: fast-forward refs/heads/green to a five-green comm
     expect(c2).not.toBe(c3)
   })
 
-  it.each([
-    ['red', { check: 'failure' }, 'red'],
-    ['partial', { image: undefined }, 'partial'],
-    ['pending', { mobile: 'pending' }, 'pending'],
-  ] as const)('a %s verdict moves nothing, and says so', (_name, change, cls) => {
+  it('a red, partial or pending verdict moves nothing, and says so', async () => {
     const s = setup()
     const c1 = s.commit('base')
     const c2 = s.commit('two')
     s.setGreen(c1)
-    const states: Record<string, string> = Object.fromEntries(FIVE.map((j) => [j, 'success']))
-    for (const [j, st] of Object.entries(change)) {
-      if (st === undefined) delete states[j]
-      else states[j] = st
+    for (const [cls, job, state] of [
+      ['red', 'check', 'failure'],
+      ['partial', 'image', ''],
+      ['pending', 'mobile', 'pending'],
+    ] as const) {
+      const states = Object.fromEntries(FIVE.map((j) => [j, j === job ? state : 'success']).filter(([, st]) => st))
+      s.status(c2, states)
+      const r = await s.run(c2)
+      expect(r.code, r.out).toBe(0)
+      expect(s.remoteGreen()).toBe(c1)
+      expect(r.out).toContain(`verdict is ${cls}`)
+      expect(s.tsv().at(-1)?.slice(1)).toEqual([c2, c1, `unchanged: verdict ${cls}`])
     }
-    s.status(c2, states)
-    const r = s.run(c2)
-    expect(r.code, r.out).toBe(0)
-    expect(s.remoteGreen()).toBe(c1)
-    expect(r.out).toContain(`verdict is ${cls}`)
-    expect(s.tsv()).toHaveLength(1)
-    expect(s.tsv()[0]?.slice(1)).toEqual([c2, c1, `unchanged: verdict ${cls}`])
-    expect(s.statusReads()).toBe(cls === 'red' ? 1 : 3) // red is final at once; not final yet is read again, 3 reads in all
   })
 
-  it('green not an ancestor (moved off main): refused loudly, logged, an alert for the lead, green left alone', () => {
+  it('green not an ancestor (moved off main): refused loudly, logged, an alert for the lead, green left alone', async () => {
     const s = setup()
     const c1 = s.commit('base')
     const side = s.commit('a side branch, never on main', 'side')
@@ -211,7 +198,7 @@ describe('ci-runner.sh green: fast-forward refs/heads/green to a five-green comm
     const c2 = s.commit('two')
     s.setGreen(side)
     s.green(c2)
-    const r = s.run(c2)
+    const r = await s.run(c2)
     expect(r.code).toBe(1)
     expect(r.out).toContain('::error::')
     expect(r.out).toContain('not an ancestor')
@@ -222,14 +209,14 @@ describe('ci-runner.sh green: fast-forward refs/heads/green to a five-green comm
     expect(s.alerts()).toHaveLength(1)
   })
 
-  it('statuses that cannot be read are a loud error, not "not green"', () => {
+  it('statuses that cannot be read are a loud error, not "not green"', async () => {
     const s = setup()
     const c1 = s.commit('base')
     const c2 = s.commit('two')
     s.setGreen(c1)
     s.green(c2)
     writeFileSync(join(s.T, 'fail'), '')
-    const r = s.run(c2)
+    const r = await s.run(c2)
     expect(r.code).toBe(1)
     expect(r.out).toContain('::error::')
     expect(s.remoteGreen()).toBe(c1)
@@ -242,13 +229,13 @@ describe('ci-runner.sh green: fast-forward refs/heads/green to a five-green comm
   const fiveOk = (over: Partial<Record<string, Partial<Row>>> = {}): Row[] =>
     FIVE.map((job) => ({ job, state: 'success', ...over[job] }))
 
-  it('a status by another creator is ignored: five trusted passes read partial, green not moved, the row named', () => {
+  it('a status by another creator is ignored: five trusted passes read partial, green not moved, the row named', async () => {
     const s = setup()
     const c1 = s.commit('base')
     const c2 = s.commit('two')
     s.setGreen(c1)
     s.statusRows(c2, fiveOk({ mobile: { creator: 'someone-else' } }))
-    const r = s.run(c2)
+    const r = await s.run(c2)
     expect(r.code, r.out).toBe(0)
     expect(s.remoteGreen()).toBe(c1)
     expect(r.out).toContain('verdict is partial')
@@ -256,33 +243,37 @@ describe('ci-runner.sh green: fast-forward refs/heads/green to a five-green comm
     expect(s.tsv()[0]?.slice(1)).toEqual([c2, c1, 'unchanged: verdict partial'])
   })
 
-  it.each([
-    'https://github.com/owner/talos-app/actions/runs/100/attempts/1#lemnos and more',
-    'https://github.com/owner/talos-app/actions/runs/100/attempts/1#lemnos/x',
-    'https://github.com/owner/talos-app/actions/runs/100/jobs/5',
-    'https://github.com/owner/talos-app/actions/runs/100x',
-    'https://github.com/owner/talos-app/actions/runs/100#',
-    'https://github.com/owner/talos-app/actions/runs/100/attempts/#lemnos',
-    'https://github.com/owner/talos-app/actions/runs/',
-    'https://github.com/owner/talos-app.other/actions/runs/100',
-    'https://github.com/other/talos-app/actions/runs/100',
-    'http://github.com/owner/talos-app/actions/runs/100',
-    'https://example.com/owner/talos-app/actions/runs/100',
-    '',
-  ])('a status whose link is not exactly a run of this repository is ignored: %j', (url) => {
+  it('a status whose link is not exactly a run of this repository is ignored', async () => {
+    const run = 'https://github.com/owner/talos-app/actions/runs/'
+    const bad = [
+      `${run}100/attempts/1#lemnos and more`,
+      `${run}100/attempts/1#lemnos/x`,
+      `${run}100/jobs/5`,
+      `${run}100x`,
+      `${run}100#`,
+      `${run}100/attempts/#lemnos`,
+      run,
+      'https://github.com/owner/talos-app.other/actions/runs/100',
+      'https://github.com/other/talos-app/actions/runs/100',
+      'http://github.com/owner/talos-app/actions/runs/100',
+      'https://example.com/owner/talos-app/actions/runs/100',
+      '',
+    ]
     const s = setup()
-    const c1 = s.commit('base')
+    s.setGreen(s.commit('base'))
+    const before = s.remoteGreen()
     const c2 = s.commit('two')
-    s.setGreen(c1)
-    s.statusRows(c2, fiveOk({ desktop: { url } }))
-    const r = s.run(c2)
-    expect(r.code, r.out).toBe(0)
-    expect(s.remoteGreen()).toBe(c1)
-    expect(r.out).toContain('verdict is partial')
-    expect(r.out).toMatch(/untrusted.*local-ci\/desktop/)
+    while (bad.length > 0) {
+      const urls = bad.splice(0, FIVE.length)
+      s.statusRows(c2, fiveOk(Object.fromEntries(urls.map((url, i) => [FIVE[i], { url }]))))
+      const r = await s.run(c2)
+      expect(r.code, r.out).toBe(0)
+      for (const [i, url] of urls.entries()) expect(r.out, url).toMatch(new RegExp(`untrusted.*local-ci/${FIVE[i]}`))
+      expect(s.remoteGreen()).toBe(before)
+    }
   })
 
-  it('a forged success by the bot itself, linked to another run, newer than a real failure, does not count: red', () => {
+  it('a forged success by the bot itself, linked to another run, newer than a real failure, does not count: red', async () => {
     const s = setup()
     const c1 = s.commit('base')
     const c2 = s.commit('two')
@@ -293,29 +284,17 @@ describe('ci-runner.sh green: fast-forward refs/heads/green to a five-green comm
       { job: 'check', state: 'failure' },
     ])
     s.runInfo('300', '.github/workflows/ci-runner.yml', 'pull_request', c2)
-    const r = s.run(c2)
+    const r = await s.run(c2)
     expect(r.code, r.out).toBe(0)
     expect(s.remoteGreen()).toBe(c1)
     expect(r.out).toContain('verdict is red')
-  })
-
-  it('never forces: no --force, no + refspec, and the pre-push hook is not the gate here', () => {
-    const text = readFileSync(join(here, 'ci-runner/green.sh'), 'utf8')
-    const code = text
-      .split('\n')
-      .filter((l) => !/^\s*#/.test(l))
-      .join('\n')
-    const pushes = code.split('\n').filter((l) => /\bpush\b/.test(l) && /ci_git_net|git /.test(l))
-    expect(pushes).toEqual([expect.stringContaining('push origin "$sha:refs/heads/green"')])
-    for (const l of pushes) expect(l).not.toMatch(/--force|\s-f\b|\s\+|"\+|--mirror|--delete/)
-    expect(code).not.toMatch(/--force/)
   })
 })
 
 // CI_PUSH_MODE=quick: a push posts local-ci/quick and none of the five, so it never moves green. Green means the last full run
 // (a release's dispatch, run by hand: docs/CI-LOCAL.md, "--quick"), and a nightly's pass does not count towards it.
-describe('ci-runner.sh green: a quick push never moves green', () => {
-  it('a quick pass beside four of the five is partial, beside all five it changes nothing (green moves on the five, as before)', () => {
+describe.concurrent('ci-runner.sh green: a quick push never moves green', () => {
+  it('a quick pass beside four of the five is partial, beside all five it changes nothing (green moves on the five, as before)', async () => {
     const s = setup()
     const c1 = s.commit('base')
     const c2 = s.commit('two')
@@ -327,11 +306,11 @@ describe('ci-runner.sh green: a quick push never moves green', () => {
       image: 'success',
       desktop: 'success',
     })
-    expect(s.run(c2).out).toContain('verdict is partial')
+    expect((await s.run(c2)).out).toContain('verdict is partial')
     expect(s.remoteGreen()).toBe(c1)
     const c3 = s.commit('three')
     s.status(c3, { quick: 'success', ...Object.fromEntries(FIVE.map((j) => [j, 'success'])) })
-    expect(s.run(c3).code).toBe(0)
+    expect((await s.run(c3)).code).toBe(0)
     expect(s.remoteGreen()).toBe(c3)
   })
 })

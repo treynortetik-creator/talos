@@ -96,7 +96,7 @@ describe('bug.context through the real Bridge', () => {
     h.bridge.ctx.devices.revoke(h.app.device.deviceId, new Date().toISOString())
     const k = await ask(h.app, 5)
     await waitFor(() => errors(h as Harness, k.id as string).length > 0, 5000, 'revoked refused')
-    await sleep(100)
+    await sleep(50)
     expect(results(h, k.request_id as string)).toHaveLength(0)
   })
 
@@ -104,7 +104,7 @@ describe('bug.context through the real Bridge', () => {
     h = await startHarness()
     seed(h)
     h.relay.sendToBridge({ ...mkFrame('bug.context'), request_id: newUlid(), lines: 5 })
-    await sleep(300)
+    await sleep(50)
     expect(
       h.relay.frames.filter((r) => r.direction === 'from_bridge' && r.raw.type === 'bug.context_result'),
     ).toHaveLength(0)

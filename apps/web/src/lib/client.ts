@@ -19,6 +19,7 @@ import type {
   ThreadStatusT,
   ThreadT,
   ThreadTraceResponseT,
+  ThreadUseT,
 } from '@talos-app/protocol'
 import { createContext, createElement, type ReactNode, useContext, useEffect, useRef } from 'react'
 import { type StoreApi, useStore } from 'zustand'
@@ -115,6 +116,8 @@ export type ClientState = {
    * than that, in any thread. Null until that frame arrives. Persisted with the cache.
    */
   missedBefore?: number | null
+  /** The relay's word on when each thread was last used and which ones sleep. Absent from an older relay. */
+  threadUse?: ThreadUseT
   /**
    * The relay's clock minus this device's, in ms, as learned from the last `ready` (0 or absent: the same, or not known
    * yet). Card expiry times are the relay's and the Mac's, so anything that asks "has this card run out" adds this to
@@ -130,7 +133,10 @@ export type ClientState = {
   inboxCountOffsets?: RouteRes<'inboxList'>['counts']
   catchup: CatchupSummary | null
   lastSeq: number
-  /** Per thread, the seq of the last `catchup.snapshot` that replaced its rows: what the timeline knew about older rows is void then. */
+  /**
+   * Per thread, the newest seq here when its older rows last went (a `catchup.snapshot`, or threadWindow.ts): what the
+   * timeline knew about older rows is void then.
+   */
   windowCuts?: Record<string, number>
   /** The relay's newest seq at the last `ready` (0 before one). `lastSeq` stays 0 on a device that has not caught up. */
   serverSeq?: number
@@ -219,6 +225,8 @@ export interface TalosClient {
     start(server: string): Promise<{ ok: boolean; why?: string; url?: string }>
     complete(server: string, pasted?: string): Promise<{ ok: boolean; status: string; why?: string }>
   }
+  /** Tells the Mac the owner is typing into a sleeping thread (`thread.warm`). Sent only while connected; nothing answers. */
+  warmThread?(threadId: string): void
   readMainTrace?(after: number): Promise<Pick<ThreadTraceResponseT, 'events' | 'next_seq' | 'has_more'>>
   /** zustand vanilla store; `useTalos` subscribes through it. */
   readonly store: StoreApi<ClientState>
@@ -272,6 +280,8 @@ export interface TalosClient {
    * so a mark the agent sets later is not taken off. Goes from this screen at once, and to the relay now or when it is back.
    */
   markThreadDone(threadId: string, since: string): void
+  /** Puts threads to sleep or wakes them, on every device. False when it could not be sent: nothing changes then. */
+  setThreadsAsleep(threadIds: string[], asleep: boolean): boolean
   /** Older messages from the relay buffer, or the Mac when beyond it. */
   /**
    * `stale`: the relay wiped the cache window while the request was out, so the page was dropped and the caller should ask
@@ -281,6 +291,8 @@ export interface TalosClient {
     threadId: string,
     beforeSeq?: number,
   ): Promise<{ hasMore: boolean; unavailable?: 'mac_offline'; stale?: true }>
+  /** The thread is on screen until the returned function is called. Once nothing shows it, its older rows go. */
+  showThread?(threadId: string): () => void
   /** Uploads bytes to POST /api/media. `sha256` is the lowercase hex digest the bridge will verify. */
   uploadMedia(blob: Blob, meta: UploadMeta): Promise<AttachmentRefT>
   /** Signs a RAW object with the device key (adds device_id and osig). Pass every field, empty arrays included. */

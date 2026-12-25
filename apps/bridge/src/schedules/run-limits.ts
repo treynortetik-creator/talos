@@ -21,8 +21,8 @@ export const RUNNING_LONG_TEXT = 'Running long. The session is still working on 
  * "Visibly working", told from dead. The Mac's Claude session reports its own state to the bridge about every ten seconds (the Talos
  * mod's sync). It is visibly working when that report is current (the mod was heard from within its live window) and says a turn is
  * running (busy), and the owner has not stopped it at the Mac. Dead is everything else: no report in the live window (the session
- * or the mod is gone), a session that says idle (its turn ended and the run never reported), or one stopped at the Mac. A session
- * the bridge cannot see (a thread's own session) is never "visibly working", so such a run ends as before.
+ * or the mod is gone), a session that says idle (its turn ended and the run never reported), or one stopped at the Mac. A thread's
+ * own session is not in this report: the supervisor's file speaks for it (service-runner.ts threadWorking).
  */
 export function visiblyWorking(state: { busy?: boolean; stopped_at_mac?: boolean } | undefined): boolean {
   return state?.busy === true && state.stopped_at_mac !== true

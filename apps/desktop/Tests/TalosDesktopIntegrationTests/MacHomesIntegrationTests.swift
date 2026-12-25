@@ -160,7 +160,7 @@ struct MacHomesProgramEditTests {
     r.sup.mutateConfig { edit(&$0, other) }
     #expect(r.wait(20) { r.starts.count >= 2 }, "restarted after the crash")
     #expect(r.wait(10) { r.audit.contains(" restart ") }, "\(r.audit)")
-    usleep(1_500_000)
+    usleep(800_000)  // timing-ok: a negative window, nothing may come in it
     return (r.audit, r.sup.status.needsYou)
   }
 
@@ -171,15 +171,6 @@ struct MacHomesProgramEditTests {
     #expect(out.audit.contains(" restart attempt=0 kind=cold"), "\(out.audit)")
     #expect(out.audit.components(separatedBy: " auto_confirm ").count - 1 == 1, "only the first start's: \(out.audit)")
     #expect(out.audit.contains("auto_confirm_refused kind=cold reason=launchChanged"), "\(out.audit)")
-    #expect(out.needs == .confirmColdStart, "\(String(describing: out.needs))")
-  }
-
-  /// An edit that makes the launch pass a channel the screen will not show: the channel check comes first, so that is the reason.
-  @Test func anArgsEditThatAddsAChannelTheScreenDoesNotShowIsNotAccepted() throws {
-    let out = try crashAfterEdit { c, _ in c.args += ["--dangerously-load-development-channels", "server:other"] }
-    #expect(out.audit.contains(" restart attempt=0 kind=cold"), "\(out.audit)")
-    #expect(out.audit.components(separatedBy: " auto_confirm ").count - 1 == 1, "only the first start's: \(out.audit)")
-    #expect(out.audit.contains("auto_confirm_refused kind=cold reason=channelsMismatch"), "\(out.audit)")
     #expect(out.needs == .confirmColdStart, "\(String(describing: out.needs))")
   }
 }

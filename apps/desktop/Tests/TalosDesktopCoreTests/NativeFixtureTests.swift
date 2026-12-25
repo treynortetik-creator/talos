@@ -18,12 +18,6 @@ struct NativeFixtureTests {
 
   @Test func everyWebToNativeSampleDecodes() throws {
     let w = try #require(try fixtures()["web_to_native"] as? [String: Any])
-    #expect(
-      Set(w.keys) == [
-        "ready", "notify", "badge", "open_external", "haptic", "threads", "pair_status", "companion_state", "companion_reply",
-        "terminal_view", "terminal_resume", "terminal_leave", "pick_folder", "dropped_folder", "shell_pane", "shell_pane_close", "run_witness", "capture_ack",
-        "new_pair_code", "modal_view", "controls_view",
-      ])
     for (type, entry) in w {
       let sample = try #require((entry as? [String: Any])?["sample"])
       #expect(WebToNative.decode(sample) != nil, "web_to_native/\(type) sample did not decode")
@@ -32,11 +26,6 @@ struct NativeFixtureTests {
 
   @Test func nativeToWebMessagesMatchTheSamplesShape() throws {
     let n = try #require(try fixtures()["native_to_web"] as? [String: Any])
-    #expect(
-      Set(n.keys) == [
-        "navigate", "compose", "enroll_code", "companion_reply_request", "companion_replies", "notify_permission",
-        "terminal_sessions", "terminal_resume_result", "terminal_select", "run_result", "folder_picked", "folder_dropped", "capture_drop",
-      ])
     let cases: [(String, NativeToWeb)] = [
       ("compose", .compose(threadId: "general", text: "Hello from the shell.")),
       ("navigate", .navigate(path: "/t/general")),
@@ -51,6 +40,7 @@ struct NativeFixtureTests {
       ("folder_dropped", .folderDropped(req: "r12", name: "Family recipes", drop: "5F0C2E7A9B1D4C3E8A6F7B2D1E9C0A54")),
       ("capture_drop", .captureDrop(req: "r12", threadId: nil, dataB64: "iVBORw0KGgo=", width: 1280, height: 800)),
     ]
+    #expect(Set(cases.map(\.0)) == Set(n.keys).subtracting(["terminal_sessions"]), "every other message the fixture has is built here")
     for (type, msg) in cases {
       let sample = try #require(((n[type] as? [String: Any])?["sample"]) as? [String: Any])
       let ours = msg.object

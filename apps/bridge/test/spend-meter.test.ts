@@ -117,7 +117,7 @@ describe('what it keeps', () => {
 // ---- the pool -------------------------------------------------------------------------------------------------------
 
 describe('the usage governor', () => {
-  const settings = DedicatedConfig.parse({ enabled: true })
+  const settings = DedicatedConfig.parse({ enabled: true, governor: { on: true } })
   const spend = (percent: number): RateLimitT => ({
     kind: 'spend_limit',
     percent,

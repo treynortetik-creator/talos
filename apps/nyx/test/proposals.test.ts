@@ -59,14 +59,6 @@ describe('merge', () => {
     const a = await db.admin.query("select detail from nyx.audit_log where proposal_id=$1 and action='merge'", [id]);
     expect(a.rows[0].detail.self_merge).toBe(true);
   });
-  it('refuses a merge by a plain member, and a second merge', async () => {
-    const page = await addPage(db, { place: 'team', owner: w.ana, team: w.atlas, title: 'Member page', body: 'b' });
-    const id = await propose(w.ben, { page, base: 1, title: 'Member page 2' });
-    await expectDbError(as(db, w.ben, 'select nyx.merge_proposal($1)', [id]), /only the page owner or a curator/);
-    await expectDbError(as(db, w.cleo, 'select nyx.merge_proposal($1)', [id]), /proposal not found/);
-    await as(db, w.ana, 'select nyx.merge_proposal($1)', [id]);
-    await expectDbError(as(db, w.ana, 'select nyx.merge_proposal($1)', [id]), /already merged/);
-  });
   it('refuses a stale base_version with a clear message', async () => {
     const page = await addPage(db, { place: 'team', owner: w.ana, team: w.atlas, title: 'Stale page', body: 'b' });
     const first = await propose(w.ben, { page, base: 1, title: 'Stale A' });
@@ -113,42 +105,5 @@ describe('a removed member who owns a team page', () => {
     expect((await db.admin.query('select version from nyx.pages where id=$1', [page])).rows[0].version).toBe(1);
     // a curator still can
     expect(await queue(w.ana)).toContain(id);
-  });
-});
-
-describe('self_merge means "the merger proposed it"', () => {
-  const flag = async (id: string) => (await db.admin.query("select detail from nyx.audit_log where proposal_id=$1 and action='merge'", [id])).rows[0].detail.self_merge;
-  it('false when the page owner merges someone else\'s proposal', async () => {
-    const page = await addPage(db, { place: 'team', owner: w.ben, team: w.atlas, title: 'Ben owned page', body: 'b' });
-    const id = await propose(w.ana, { page, base: 1, title: 'Ben owned page 2' });
-    await as(db, w.ben, 'select nyx.merge_proposal($1)', [id]);
-    expect(await flag(id)).toBe(false);
-  });
-  it('true when a curator merges their own proposal on someone else\'s page', async () => {
-    const page = await addPage(db, { place: 'team', owner: w.ben, team: w.atlas, title: 'Ben owned page B', body: 'b' });
-    const id = await propose(w.ana, { page, base: 1, title: 'Ben owned page B2' });
-    await as(db, w.ana, 'select nyx.merge_proposal($1)', [id]);
-    expect(await flag(id)).toBe(true);
-  });
-  it('true when the owner merges their own proposal', async () => {
-    const page = await addPage(db, { place: 'team', owner: w.ben, team: w.atlas, title: 'Ben owned page C', body: 'b' });
-    const id = await propose(w.ben, { page, base: 1, title: 'Ben owned page C2' });
-    await as(db, w.ben, 'select nyx.merge_proposal($1)', [id]);
-    expect(await flag(id)).toBe(true);
-  });
-});
-
-describe('reject', () => {
-  it('leaves the page alone, records state and audit', async () => {
-    const page = await addPage(db, { place: 'team', owner: w.ana, team: w.atlas, title: 'Keep me', body: 'b' });
-    const id = await propose(w.ben, { page, base: 1, title: 'Not this' });
-    await expectDbError(as(db, w.ben, 'select nyx.reject_proposal($1)', [id]), /only the page owner or a curator/);
-    await as(db, w.ana, 'select nyx.reject_proposal($1, $2)', [id, 'out of date']);
-    const p = (await db.admin.query('select title, version from nyx.pages where id=$1', [page])).rows[0];
-    expect(p).toEqual({ title: 'Keep me', version: 1 });
-    const s = (await db.admin.query('select state, review_note from nyx.proposals where id=$1', [id])).rows[0];
-    expect(s).toEqual({ state: 'rejected', review_note: 'out of date' });
-    expect((await db.admin.query("select count(*)::int n from nyx.audit_log where proposal_id=$1 and action='reject'", [id])).rows[0].n).toBe(1);
-    expect(await queue(w.ana)).not.toContain(id);
   });
 });

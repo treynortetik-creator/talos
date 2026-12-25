@@ -243,8 +243,8 @@ export const HOME_NEVER = [
   // the secret store's folder on a computer with no keyring (secrets/store.ts): values sit in files here; a session goes through
   // `talos-app peer ...`, never the raw file
   'secrets',
-  // the undo copy store (undo/snapshot.ts): only the bridge touches it. A dropped folder: its copy under way, and what the bridge
-  // asks the Mac app about it
+  // `undo`: copies of folders that the removed Undo feature saved and that still lie there: nothing uses them.
+  // A dropped folder: its copy under way, and what the bridge asks the Mac app about it
   ...['undo', ...FOLDER_DROP_PASS],
   ...SIGNIN_NEVER,
   ...SUPERVISOR_NEVER,
@@ -360,7 +360,7 @@ export const HOME_WRITE_DENIED = [
   'secret-backend',
   'secrets',
   'python', // the app's own python: every hook runs it; read and run, never write (pip too: pip-guard.ts)
-  ...['undo', ...FOLDER_DROP_PASS], // only the bridge and the app write them: a planted undo copy would be restored, a changed answer would have other files copied than the card shows
+  ...['undo', ...FOLDER_DROP_PASS], // only the bridge and the app write them: a changed answer would have other files copied than the card shows
   // the supervisor's worker events (worker-lifecycle/event-log.ts) and their one older file: the bridge acts on each line
   'worker-events.jsonl',
   'worker-events.jsonl.1',

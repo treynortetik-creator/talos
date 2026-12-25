@@ -4,9 +4,11 @@
 import { AbsolutePath, WORKER_TIMING, type WorkerEntryT, type WorkerThread } from '@talos-app/protocol'
 import type { UsageLimitHit } from '../router/stop-reason-words.ts'
 import { type LaunchDebounce, NO_CHANGE_PENDING, type WorkerAsked } from '../worker-lifecycle/index.ts'
+import { helperRuns } from './background-tasks.ts'
 import { createToolAsks, type ToolAskSink, type ToolAsks } from './can-use-tool.ts'
 import { saysFolderGone } from './folder-gone.ts'
 import type { SdkInput } from './input.ts'
+import type { McpSkip } from './mcp-stall.ts'
 import type { Clock, RewindResult, SdkMessage, SdkQuery, StoredSdk } from './port.ts'
 import type { TurnRecord } from './rerun.ts'
 import { isoOf, SDK_HOLD_S } from './runner-util.ts'
@@ -15,6 +17,7 @@ import type { StartDiag } from './start-diag.ts'
 import { FILE_STATE, type SdkState, stateFromFile } from './states.ts'
 import { clearMoves, noSteer, releaseSteer, type SteerState } from './steer.ts'
 import type { TurnSeen } from './unclaimed.ts'
+import { settleWarm, type Warm } from './warm.ts'
 
 /**
  * The entry's own words for a conversation: its id, the ids before it, the folder it ran in and the launch record there (named, even when
@@ -69,6 +72,10 @@ export type Rec = {
   turn: TurnRecord | null
   /** The next pointer is the re-run of a cut turn. */
   rerunNext: boolean
+  /** The background work the last bridge's end cut off, until the thread was told (lost-work.ts). Kept in the file. */
+  lostWork: string[]
+  /** When it was last woken for that (ms). Kept in the file. */
+  workWokeAt: number | null
   resumeTimer: unknown
   /** The wait before the next start of a thread that failed to start (start-retry.ts), the tries made since the last good start, and a retry that is starting now. */
   retryTimer: unknown
@@ -105,6 +112,12 @@ export type Rec = {
   /** The permission mode the child was started in. */
   reportedMode?: string
   mode: string | undefined
+  /** The session was started because the owner is typing, and nothing has gone into it (warm.ts); and when that last happened. */
+  warm: Warm | null
+  warmedAt: number | null
+  lockNote: string | null
+  /** The MCP servers this thread's starts leave out for an hour (mcp-stall.ts). */
+  mcpSkip: McpSkip | null
   /** A message steered into the running turn and not yet taken, and the uuids sent to this child (steer.ts). */
   steer: SteerState
 }
@@ -132,8 +145,12 @@ function settleMove(rec: Rec, to: SdkState): void {
 
 /** What every state move does to the record (runner.ts `go`): the asks and what was noted of the turn, the conversation a folder change left, and the file's word. */
 export function enterState(rec: Rec, to: SdkState): void {
-  if (to !== 'running') forgetTurn(rec) // a turn that ended, a park, a stop or a child that left: no ask outlives it, nor what was noted of it
+  // a turn that ended, a park, a stop or a child that left: nothing noted of it stays, and no ask but a living helper's after a turn
+  if (to !== 'running') forgetTurn(rec, to !== 'idle')
   settleMove(rec, to)
+  if (to === 'off') rec.lostWork = [] // the owner stopped it: nothing wakes it
+  if (to === 'running' && rec.pointerTurn) rec.entry = { ...rec.entry, limit_reset: null } // a turn runs again
+  settleWarm(rec, to)
   rec.entry = { ...rec.entry, state: FILE_STATE[to] }
 }
 
@@ -168,6 +185,8 @@ export function makeRec(id: string, entry: WorkerEntryT, state: SdkState, start:
     switchingUntil: null,
     turn: null,
     rerunNext: false,
+    lostWork: [],
+    workWokeAt: null,
     resumeTimer: null,
     retryTimer: null,
     requestTimer: null,
@@ -186,6 +205,10 @@ export function makeRec(id: string, entry: WorkerEntryT, state: SdkState, start:
     asks,
     reply: new SlashReply(undefined, () => rec.q),
     mode: undefined,
+    warm: null,
+    warmedAt: null,
+    lockNote: null,
+    mcpSkip: null,
     steer: noSteer(),
   }
   return rec
@@ -229,6 +252,7 @@ export function recAsks(
     },
     {
       cwd: () => recs.get(id)?.entry.cwd ?? '',
+      helperRuns: (agentId) => helperRuns(recs.get(id), agentId),
       mode: () => recs.get(id)?.mode,
       setMode: (m) => {
         const r = recs.get(id)
@@ -275,8 +299,13 @@ export function openTurn(rec: Rec, at: string): void {
 }
 
 /** `stopped_why` for an end that was asked for: the cap, the idle limit and Talos's own silence end are their own; a stop says none; the rest is the owner's. */
-export function stoppedWhyOf(asked: WorkerAsked): WorkerEntryT['stopped_why'] {
+function stoppedWhyOf(asked: WorkerAsked): WorkerEntryT['stopped_why'] {
   return asked === 'stop' ? null : asked === 'cap' || asked === 'idle' || asked === 'steer_silence' ? asked : 'owner'
+}
+
+/** The entry as an asked end begins. Parked by hand, the thread does not go on by itself at the plan's reset (wake-me/limit-reset.ts); a restart does. */
+export function askedEntry(entry: WorkerEntryT, asked: WorkerAsked): WorkerEntryT {
+  return { ...entry, stopped_why: stoppedWhyOf(asked), ...(asked === 'owner' ? { limit_reset: null } : {}) }
 }
 
 /** The child's group is gone: the entry no longer names a pid. */
@@ -286,9 +315,9 @@ export function forgetChild(rec: Rec): void {
   rec.entry = { ...rec.entry, pane_pid: 0 }
 }
 
-/** The turn is over: its open asks are withdrawn and what was noted of it is dropped, also when it was cut and no result came (the next session's turn must not be judged by it). */
-export function forgetTurn(rec: Rec): void {
-  rec.asks.withdrawAll()
+/** The turn is over: its open asks are withdrawn and what was noted of it is dropped, also when it was cut and no result came (the next session's turn must not be judged by it). `stopped`: a living helper's asks go too. */
+export function forgetTurn(rec: Rec, stopped?: boolean): void {
+  rec.asks.withdrawTurn(stopped)
   rec.seen = { tools: [] }
   rec.pointerTurn = false
   rec.sentUuid = null
@@ -377,8 +406,10 @@ export function restoreRec(rec: Rec, s: StoredSdk): void {
   // the bridge went away before a turn in the new folder; settled here, on every path, as its session is never taken up again
   rec.folderUnknown = s.folderUnknown === true // first: a conversation given back brings its own word on the folder
   rec.movedFrom = s.movedFrom ?? null
+  rec.mcpSkip = s.mcpSkip ?? null
   settleMove(rec, 'parked')
   rec.rewindResult = s.rewindResult
+  rec.workWokeAt = s.workWokeAt ?? null
   rec.switchingUntil = s.switchingUntil ?? null
   rec.owed = s.owed // on every path (an old group that will not end too): a later save must not drop the message
   rec.startCancelled = s.owed && s.startCancelled === true

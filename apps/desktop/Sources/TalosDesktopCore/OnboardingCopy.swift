@@ -19,10 +19,22 @@ public enum OnboardingCopy {
   // 2 Getting Talos ready
   public static let readyTitle = "Getting Talos ready"
   public static let readyBody = "This can take several minutes. It goes on by itself, so you can do something else."
+  /// While that runs, macOS announces the login items and checks what was downloaded: none of it asks the person for anything.
+  public static let readyNotes = "macOS may show a few notes about Talos meanwhile. You don\u{2019}t have to do anything."
   /// The three lines, each named for the work that runs while it spins (`OnboardingFlow.readyLines`).
   public static let readyLines = ["Downloading Talos", "Adding the tools it needs", "Setting up your agent"]
   public static let continueButton = "Continue"
   public static func stepLabel(_ n: Int) -> String { "Step \(n) of 3" }
+
+  // The last question: keep this Mac awake
+  public static func awakeTitle(battery: Bool) -> String { battery ? "Keep this Mac awake while it's plugged in?" : "Keep this Mac awake?" }
+  public static let awakeBody = "A sleeping Mac can't answer you."
+  public static let awakeYes = "Yes, keep it awake"
+  public static let awakeYesBody = "The screen can still turn off."
+  public static let awakeNo = "No, let it sleep"
+  public static let awakeNoBody = "Messages wait until it wakes."
+  /// Only on a Mac with a battery.
+  public static let awakeLidNote = "Closing the lid can still put it to sleep. On battery it sleeps as usual."
 
   // 2b An install from Apple
   public static let appleTitle = "First, an install from Apple"
@@ -83,9 +95,9 @@ public enum OnboardingCopy {
   // 3 The readiness screen (replaces the separate sign-in and starting steps)
   public static let readinessTitle = "Get Talos going"
   public static let readinessBody = "Talos needs your Claude account."
-  public static let readinessStartHint = "Start lights up when Claude is ready."
+  public static let readinessStartHint = "Start Talos lights up when Claude is ready."
   public static let rowClaude = "Claude"
-  public static let rowChecking = "Checking\u{2026}"
+  public static let rowChecking = "Checking whether you\u{2019}re signed in to Claude\u{2026}"
   public static let rowInstalling = "Installing Claude on this Mac\u{2026}"
   public static let rowInstall = "Claude isn't on this Mac yet."
   public static let rowUpdate = "Claude on this Mac is out of date."
@@ -224,7 +236,7 @@ public enum OnboardingCopy {
   /// Everything above that a screen can show, for the guard.
   public static var all: [String] {
     var s: [String] = [
-      windowTitle, welcomeTitle, welcomeBody, getStarted, robotAlt, readyTitle, readyBody,
+      windowTitle, welcomeTitle, welcomeBody, getStarted, robotAlt, readyTitle, readyBody, readyNotes,
       continueButton, appleTitle, appleAsking, appleClick, appleClickRest, appleNoWindow, appleBehind, appleInstalling,
       appleInstallingLabel, appleWorking, appleWindowTitle, appleWindowText, appleWindowAgree, appleFooter, appleClosed, tryAgain, spaceTitle, spaceBody(have: 19_160_000_000), spaceHow, spaceAnyway, spaceFooter, signInTitle, signInBody,
       details, signInButton, signInNotYet, signInCouldNot, signInCodeSend, signInWaiting, signInNoBrowser, signInFooter, back, phoneTitle, phoneBody, phoneYes, phoneYesBody, phoneNo,
@@ -238,6 +250,7 @@ public enum OnboardingCopy {
       readinessTitle, readinessBody, readinessStartHint, rowClaude, rowChecking, rowInstalling, rowInstall, rowUpdate,
       rowSignIn, rowAttention, rowUnreadable, rowReady, rowReadyPlan("Claude Max"), phoneNext, noPlan, noPlanAnswer, noPlanLink, installButton, updateButton, startButton, installFailed,
       helloStatusConnected, helloStatusNoPhone,
+      awakeTitle(battery: true), awakeTitle(battery: false), awakeBody, awakeYes, awakeYesBody, awakeNo, awakeNoBody, awakeLidNote,
     ]
     s += PastChatsCopy.all + PermissionMode.allCases.map(welcomeMode)
     s += readyLines + welcomeSteps + appleWindowButtons + pairStepsCamera + pairStepsApp + helloGreeting + helloOffers + helloChips + helloChipsNoPhone

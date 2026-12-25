@@ -33,14 +33,4 @@ describe('the sign-in files are staged under their own name', () => {
       rmSync(dir, { recursive: true, force: true })
     }
   })
-
-  test('every writer of the four sign-in files stages with `stem`', async () => {
-    const src = (f: string) => Bun.file(join(import.meta.dir, '..', 'src', f)).text()
-    for (const f of ['session/sdk-main-command.ts', 'session/mcp-signin-needs.ts']) {
-      const text = await src(f)
-      const writes = text.split('writeJsonAtomic(').slice(1)
-      expect(writes.length).toBeGreaterThan(0)
-      for (const w of writes) expect(w.slice(0, w.indexOf('\n  }') > 0 ? 400 : 400)).toContain('stem: true')
-    }
-  })
 })

@@ -96,6 +96,13 @@ export type McpSignInResult = { ok: boolean; text: string; url?: string; status?
 const note = (d: McpSignInDeps, event: string, name: string, extra: Record<string, string> = {}) =>
   d.audit?.(event, { server: name.slice(0, NAME_LOG_MAX), ...extra })
 
+let signedInAt = 0
+/** When a sign-in last went through in this process: a server that hung a thread's start is then tried again (mcp-stall.ts). */
+export const lastSignInAt = (): number => signedInAt
+const signedIn = (d: McpSignInDeps): void => {
+  signedInAt = d.now?.() ?? Date.now()
+}
+
 /** True for a status that asks for a sign-in. */
 export const needsSignIn = (m: { status: string }): boolean => m.status === 'needs-auth'
 
@@ -224,6 +231,7 @@ export async function mcpSignInComplete(d: McpSignInDeps, name: string, pasted: 
   if (status === undefined) return { ok: false, text: MCP_SIGN_IN_WORDS.noServer(name) }
   if (status === 'connected') {
     d.flows?.delete(name)
+    signedIn(d)
     return { ok: true, text: MCP_SIGN_IN_WORDS.done(name), status }
   }
   let flow: McpSignInFlow | null | undefined
@@ -257,6 +265,7 @@ export async function mcpSignInComplete(d: McpSignInDeps, name: string, pasted: 
   }
   d.flows?.delete(name)
   note(d, 'mcp_signin_done', name, { status: after })
+  if (after === 'connected') signedIn(d)
   return after === 'connected'
     ? { ok: true, text: MCP_SIGN_IN_WORDS.done(name), status: after }
     : { ok: false, text: MCP_SIGN_IN_WORDS.notDone(name, after), status: after }

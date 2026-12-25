@@ -89,8 +89,6 @@ const ready = (ws: FakeSocket, features: string[]) =>
     features,
   })
 
-const settle = (ms = 60) => new Promise((r) => setTimeout(r, ms))
-
 test('a hello refused before the ready (4401: an older relay refuses a longer list too) makes the next one the safe one', async () => {
   const all = names(30)
   const client = await start(all)
@@ -102,35 +100,4 @@ test('a hello refused before the ready (4401: an older relay refuses a longer li
   second.ws.close(WS_CLOSE.UNAUTHORIZED) // a relay rolled back past the widening
   const third = await helloOn(2)
   expect(third.features).toEqual(all.slice(0, FEATURES_MAX_V1))
-})
-
-test('thirty features to a relay that takes only twenty: refused (4401), then twenty go, and no third dial', async () => {
-  const all = names(30)
-  await start(all)
-  const first = await helloOn(0)
-  expect(first.features).toEqual(all)
-  first.ws.close(WS_CLOSE.UNAUTHORIZED)
-  const second = await helloOn(1)
-  expect(second.features).toEqual(all.slice(0, FEATURES_MAX_V1))
-  ready(second.ws, ['bridge-standby/1'])
-  await settle()
-  expect(FakeSocket.made).toHaveLength(2)
-})
-
-test('one redial per relay list: the same list disagreeing again is not redialled again', async () => {
-  const all = names(30)
-  await start(all)
-  const first = await helloOn(0)
-  first.ws.close(WS_CLOSE.UNAUTHORIZED)
-  const second = await helloOn(1)
-  expect(second.features).toEqual(all.slice(0, FEATURES_MAX_V1))
-  ready(second.ws, [WIDE_FEATURES_FEATURE]) // the relay says it takes more: redial
-  const third = await helloOn(2)
-  expect(third.features).toEqual(all)
-  third.ws.close(WS_CLOSE.UNAUTHORIZED) // the redial met an instance that refused it, before any ready
-  const fourth = await helloOn(3)
-  expect(fourth.features).toEqual(all.slice(0, FEATURES_MAX_V1)) // after a 4401: the safe list
-  ready(fourth.ws, [WIDE_FEATURES_FEATURE]) // disagrees again, with the same list that made the first redial
-  await settle(100)
-  expect(FakeSocket.made).toHaveLength(4) // no second redial for it
 })

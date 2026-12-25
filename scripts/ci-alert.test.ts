@@ -2,13 +2,12 @@
 // the first red commit and how long main has been red, the commits since the last green), and one "green again" when it clears;
 // within a streak, one "still RED" when the set of failing tests changes. The step only writes the message to ~/.cache/talos-ci/alerts; scripts/ci-alerts.sh is how a session
 // on this Mac picks it up (its Monitor) and passes it on.
-import { spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, afterEach, describe, expect, it } from 'vitest'
-import { killGroup } from '../packages/testkit/src/pid-guard.ts'
 import { comments, fakeGh } from './lead-inbox-fixture.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -79,16 +78,6 @@ function setup() {
         )
         .join(''),
     )
-  // main's commits as GitHub lists them, newest first
-  // when: when each commit landed (its committer date, ISO); the "untested" gap is timed from the oldest untested one
-  const main = (list: [string, string][]) =>
-    writeFileSync(
-      join(T, 'main'),
-      `${[...list]
-        .reverse()
-        .map(([sha, when]) => `${sha}\t${when}`)
-        .join('\n')}\n`,
-    )
   const green = (sha: string, at?: string) => status(sha, Object.fromEntries(FIVE.map((j) => [j, 'success'])), at)
   const red = (sha: string, jobs: string[]) =>
     status(sha, Object.fromEntries(FIVE.map((j) => [j, jobs.includes(j) ? 'failure' : 'success'])))
@@ -96,11 +85,6 @@ function setup() {
   const log = (sha: string, job: string, text: string, dir = 'logs') => {
     mkdirSync(join(cache, dir), { recursive: true })
     writeFileSync(join(cache, dir, `${sha.slice(0, 7)}-${job}.log`), text)
-  }
-  // the NOT RUN lines a job wrote (ci-local's not_run): the file beside its log that a report reads, and only that
-  const notrun = (sha: string, job: string, text: string, dir = 'logs') => {
-    mkdirSync(join(cache, dir), { recursive: true })
-    writeFileSync(join(cache, dir, `${sha.slice(0, 7)}-${job}.notrun`), text)
   }
   const alert = (sha: string, extra: Record<string, string> = {}) => {
     if (!existsSync(r)) {
@@ -138,75 +122,20 @@ function setup() {
       env: { ...gitEnv, TALOS_CI_CACHE: cache },
       encoding: 'utf8',
     })
-  // a long-running watcher, as under a Monitor: its own process group (so a kill takes its sleep and its untested check too), the
-  // fake gh, a fast loop; out() is everything it has printed so far
-  const watcher = () => {
-    const p = spawn('bash', [join(here, 'ci-alerts.sh'), 'watch'], {
-      cwd: T,
-      env: {
-        ...gitEnv,
-        PATH: `${bin}:${process.env.PATH}`,
-        HOME: T,
-        TALOS_CI_CACHE: cache,
-        GH_TOKEN: 't',
-        TALOS_CI_ALERTS_EVERY: '0.2',
-      },
-      detached: true,
-      stdio: ['ignore', 'pipe', 'ignore'],
-    })
-    let text = ''
-    p.stdout.on('data', (b: Buffer) => {
-      text += b.toString()
-    })
-    const exited = new Promise((done) => p.on('exit', done))
-    const stop = () => {
-      try {
-        killGroup(p.pid, 'SIGKILL')
-      } catch {} // already gone
-    }
-    kills.push(stop)
-    return {
-      out: () => text,
-      kill: async () => {
-        stop()
-        await exited
-      },
-    }
-  }
-  const untested = () => {
-    alert(shas[0] as string) // makes the runner's checkout once
-    return spawnSync('bash', ['scripts/ci-runner.sh', 'untested'], {
-      cwd: r,
-      env: {
-        ...gitEnv,
-        PATH: `${bin}:${process.env.PATH}`,
-        HOME: T,
-        TALOS_CI_CACHE: cache,
-        GH_TOKEN: 't',
-        GITHUB_REPOSITORY: 'owner/talos-app',
-      },
-      encoding: 'utf8',
-    })
-  }
   return {
     T,
     r,
     cache,
     inbox,
-    git,
     commit,
     green,
     red,
     status,
-    main,
     log,
-    notrun,
     alert,
     alerts,
     read,
     watch,
-    watcher,
-    untested,
   }
 }
 

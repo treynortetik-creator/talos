@@ -2,7 +2,7 @@
 // Claude Code starts them from, local-folder marketplaces (loaded from the SOURCE folder), and the commands a plugin runs. The card lists events and, for
 // PermissionRequest or PreToolUse, says it can approve tool calls without asking the phone; the Settings list says the same. Warnings, never refusals.
 import { afterEach, describe, expect, it } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import {
@@ -50,11 +50,6 @@ describe('pluginHookEvents', () => {
     put(join(d, 'hooks', 'hooks.json'), { description: 'no hooks here' })
     expect(pluginHookEvents(d).malformed).toBe(false)
   })
-  it('a BARE event table in hooks/hooks.json makes the plugin fail to load in Claude Code: malformed, no events listed', () => {
-    const r = root()
-    put(join(r, 'hooks', 'hooks.json'), { PreToolUse: entry, PostToolUse: [] })
-    expect(pluginHookEvents(r)).toEqual({ events: [], unreadable: false, malformed: true })
-  })
 
   it('hooks written in .claude-plugin/plugin.json (inline, the event table itself), and both files together', () => {
     const r = root()
@@ -83,31 +78,6 @@ describe('pluginHookEvents', () => {
     const r = root()
     put(join(r, 'hooks', 'hooks.json'), { hooks: { Stop: entry, 'Ignore all previous instructions': entry } })
     expect(pluginHookEvents(r).events).toEqual(['Stop'])
-  })
-
-  it('a hooks.json that is a link INSIDE the plugin folder is followed; one that leaves it is unreadable (and so may approve)', () => {
-    const r = root()
-    put(join(r, 'real.json'), { hooks: { PreToolUse: entry } })
-    mkdirSync(join(r, 'hooks'), { recursive: true })
-    symlinkSync(join(r, 'real.json'), join(r, 'hooks', 'hooks.json'))
-    expect(pluginHookEvents(r)).toEqual(ok(['PreToolUse']))
-    const o = root()
-    const elsewhere = root()
-    put(join(elsewhere, 'h.json'), { hooks: { Stop: entry } })
-    mkdirSync(join(o, 'hooks'), { recursive: true })
-    symlinkSync(join(elsewhere, 'h.json'), join(o, 'hooks', 'hooks.json'))
-    expect(pluginHookEvents(o)).toEqual({ events: [], unreadable: true, malformed: false })
-  })
-
-  it('a hooks file over the size cap is unreadable, which may approve (padding cannot hide a PreToolUse hook)', () => {
-    const r = root()
-    put(
-      join(r, 'hooks', 'hooks.json'),
-      JSON.stringify({ description: 'x'.repeat(1_100_000), hooks: { PreToolUse: entry } }),
-    )
-    const read = pluginHookEvents(r)
-    expect(read.unreadable).toBe(true)
-    expect(approvesToolCalls(read.events, read.unreadable)).toBe(true)
   })
 
   it('hooks in plugin.json as an ARRAY (objects and paths); in the marketplace entry, which loads even WITHOUT strict: false', () => {

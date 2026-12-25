@@ -65,7 +65,7 @@ log_typed_lines() {
   done
 }
 
-# Whether this fake session may go on: every polling loop ends after FAKE_MAX_LIFETIME seconds (the rig sets 120), so a run that was killed
+# Whether this fake session may go on: every polling loop ends after FAKE_MAX_LIFETIME seconds (the rig sets 900), so a run that was killed
 # before its teardown leaves nothing that spins for ever. (bash's SECONDS, counted from the start of the script; a subshell inherits it.)
 fake_alive() { [ "$SECONDS" -lt "${FAKE_MAX_LIFETIME:-600}" ]; }
 

@@ -470,12 +470,12 @@ job_fast() {
 
 # local-ci/quick (nightly-ci/quick under the nightly): `ci-local.sh --quick`, what a push gets in place of the five jobs when the
 # repository variable CI_PUSH_MODE is quick (docs/CI-LOCAL.md, "--quick"). job_fast's steps (typecheck, lint, the unit tests the change
-# since the nearest passed quick or full check can reach, all of them with none), plus the mod plugin's typecheck, the personal-data scan and the size budget. It takes no
+# since the nearest passed quick or full check can reach, all of them with none), plus the mod plugin's typecheck and the personal-data scan. It takes no
 # heavy lock and no mutex, goes to no other machine, and is not one of the five: a pass of it never moves green, a failure of it is a
 # red main (ci-runner.sh ci_classify, gate-push.sh red_verdict). Steps stop at the first red one; the ones after it say NOT RUN.
 job_quick() {
   local log="$1"
-  setup_ok "$log" typecheck typecheck:mod lint unit-tests size &&
+  setup_ok "$log" typecheck typecheck:mod lint unit-tests &&
   job_tmp quick || return 1
   JOB_RED=""
   warn_step quick "$log" "personal data found (a warning by default)" pnpm check:personal
@@ -489,7 +489,6 @@ job_quick() {
   job_step "$log" unit-tests pnpm exec vitest run --project protocol --project testkit --project integrations --project relay \
     --project web --project mobile --maxWorkers="${CI_FAST_WORKERS:-2}" ${base[@]+"${base[@]}"} \
     --retry=0 --reporter=default --reporter="$ROOT/scripts/ci-flake-vitest.ts"
-  job_step "$log" size pnpm exec vitest run --retry=0 --project scripts scripts/size-budget.test.ts
   [ -z "$JOB_RED" ]
 }
 

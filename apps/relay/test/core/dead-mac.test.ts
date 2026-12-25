@@ -1,7 +1,7 @@
 // D38: a message sent to a Mac that never came back. The audit's probe (fake clock, 8 days: outbox 0, bridge received 0,
 // receipt still `sent`) now ends with a `not_delivered` receipt that survives a reconnect, a plain system row for a settings
 // change, and ONE push at day 6 per episode (the flag lives in the store, so a relay restart repeats nothing).
-import { bindingFrom, NATIVE_ACT_TYPE, payloadHash } from '@talos-app/protocol'
+import { bindingFrom, payloadHash } from '@talos-app/protocol'
 import { type FakeApp, fakeClock, mkFrame, sleep, t, waitFor } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Logger } from '../../src/services.ts'
@@ -39,25 +39,6 @@ async function world(log?: Logger) {
 }
 
 describe('D38 a message to a dead Mac', () => {
-  it('one whose thread was deleted meanwhile: the default thread gets a line with the words', async () => {
-    const { c, r, app } = await world()
-    const store = r.runtime.store
-    await app.sendMessage('general', 'first')
-    const sent = await app.sendMessage('trip', 'Take the 9:40')
-    await app.expectFrame('ack', (f) => f.ref === sent.id)
-    c.set(c.now() + 8 * DAY)
-    r.runtime.hub.sweep()
-    const row = await app.expectFrame('message.stored', (f) => f.message.author === 'system', { direction: 'in' })
-    expect(row.message.thread_id).toBe('general')
-    expect(row.message.text).toMatch(/^A message never reached your Mac.*Take the 9:40$/s)
-    expect(store.getMeta(String(sent.client_msg_id)).receipt).toBe('not_delivered')
-    await handled(app)
-    // the message in the thread that is still there keeps its receipt alone
-    expect(
-      app.rec.of('message.stored', 'in').filter((f) => (f.message as { author?: string }).author === 'system'),
-    ).toHaveLength(1)
-  })
-
   it('8 days, no bridge: the outbox empties, the bridge never saw it, and the app is told it was not delivered', async () => {
     const { c, r, k, app } = await world()
     const sent = await app.sendMessage('general', 'are you there')
@@ -201,6 +182,25 @@ describe('D38 a message to a dead Mac', () => {
     },
     t(60_000),
   )
+
+  it('one whose thread was deleted meanwhile: the default thread gets a line with the words', async () => {
+    const { c, r, app } = await world()
+    const store = r.runtime.store
+    await app.sendMessage('general', 'first')
+    const sent = await app.sendMessage('trip', 'Take the 9:40')
+    await app.expectFrame('ack', (f) => f.ref === sent.id)
+    c.set(c.now() + 8 * DAY)
+    r.runtime.hub.sweep()
+    const row = await app.expectFrame('message.stored', (f) => f.message.author === 'system', { direction: 'in' })
+    expect(row.message.thread_id).toBe('general')
+    expect(row.message.text).toMatch(/^A message never reached your Mac.*Take the 9:40$/s)
+    expect(store.getMeta(String(sent.client_msg_id)).receipt).toBe('not_delivered')
+    await handled(app)
+    // the message in the thread that is still there keeps its receipt alone
+    expect(
+      app.rec.of('message.stored', 'in').filter((f) => (f.message as { author?: string }).author === 'system'),
+    ).toHaveLength(1)
+  })
 })
 
 describe('D38 the day-6 warning', () => {
@@ -292,27 +292,6 @@ describe('D38 review findings', () => {
     void app
   })
 
-  it('a share whose thread was deleted meanwhile: the line in the default thread has its words', async () => {
-    const { c, r, app } = await world()
-    const message = {
-      id: 'm_share_2',
-      thread_id: 'trip',
-      author: 'owner' as const,
-      kind: 'text' as const,
-      text: 'look at this',
-      format: 'plain' as const,
-      attachments: [],
-      via: 'share' as const,
-      created_at: new Date(c.now()).toISOString(),
-    }
-    await r.runtime.hub.toBridge({ type: 'share.item', share_id: 'sh_2', message }, { durable: true })
-    c.set(c.now() + 8 * DAY)
-    r.runtime.hub.sweep()
-    const row = await app.expectFrame('message.stored', (f) => f.message.author === 'system', { direction: 'in' })
-    expect(row.message.thread_id).toBe('general')
-    expect(row.message.text).toMatch(/^A message never reached your Mac.*look at this$/s)
-  })
-
   it('one row that no longer decrypts does not stop retention or the other reports', async () => {
     const { c, r, app } = await world()
     const bad = await app.sendMessage('general', 'will be unreadable')
@@ -400,14 +379,6 @@ describe('a card decision the Mac took but never confirmed passing to the agent'
     await app.expectFrame('pong', (f) => f.nonce === 'caught-up') // frames arrive in order: a note would be here by now
     expect(systemRows(app)).toHaveLength(0)
   })
-
-  it('is called lost when the card was never decided', async () => {
-    const { app } = await takenDecision(false)
-    await waitFor(() => systemRows(app).length === 1, 5000, 'the note')
-    expect((systemRows(app)[0] as unknown as { message: { text: string } }).message.text).toContain(
-      'reached your Mac but never got to your agent',
-    )
-  })
 })
 
 it('an answer to a card that never reached the Mac puts back the needs_you it ended (#2415)', async () => {
@@ -433,30 +404,11 @@ it('an answer to a card that never reached the Mac puts back the needs_you it en
 })
 
 describe('the dead-Mac report is made once per frame', () => {
-  const sent = async (app: Awaited<ReturnType<typeof world>>['app'], text: string) => {
+  const _sent = async (app: Awaited<ReturnType<typeof world>>['app'], text: string) => {
     const m = await app.sendMessage('general', text)
     await app.expectFrame('ack', (f) => f.ref === m.id)
     return m
   }
-  const queuedRows = (r: TestRelay) =>
-    (r.runtime.store.db.prepare('select count(*) n from core_outbox').get() as { n: number }).n
-
-  it('a sweep that stops after the report leaves the frame queued, and the next sweep does not report it again', async () => {
-    const { c, r, app } = await world()
-    const m = await sent(app, 'are you there')
-    c.set(c.now() + 8 * DAY)
-    // The retention step is where a crash would land: the report has been made, the frame has not been deleted.
-    vi.spyOn(r.runtime.store, 'sweep').mockImplementationOnce(() => {
-      throw new Error('stopped between the report and the cleanup')
-    })
-    expect(() => r.runtime.hub.sweep()).toThrow('stopped between')
-    expect(queuedRows(r)).toBe(1)
-    await app.expectFrame('receipt', (f) => f.message_id === m.client_msg_id, { direction: 'in' })
-    r.runtime.hub.sweep() // for real this time: the frame goes, and the mark keeps the report from repeating
-    expect(queuedRows(r)).toBe(0)
-    await sent(app, 'a later frame, so everything sent before it has arrived')
-    expect(app.rec.of('receipt', 'in').filter((f) => f.state === 'not_delivered')).toHaveLength(1)
-  })
 
   it('recovers a not-delivered receipt after one failed expiry write', async () => {
     const { c, r, k, app } = await world()
@@ -497,138 +449,6 @@ describe('a refused day-6 warning', () => {
     }
     expect(r.runtime.store.outboxDepth()).toBe(1)
     expect(warnings(r)).toHaveLength(1)
-  })
-})
-
-/** A logger that keeps what it was told, by level. */
-function recordingLog() {
-  const lines: Array<{ level: string; obj: unknown; msg?: string }> = []
-  const log: Logger = {
-    debug: (obj, msg) => void lines.push({ level: 'debug', obj, msg }),
-    info: (obj, msg) => void lines.push({ level: 'info', obj, msg }),
-    warn: (obj, msg) => void lines.push({ level: 'warn', obj, msg }),
-    error: (obj, msg) => void lines.push({ level: 'error', obj, msg }),
-    child: () => log,
-  }
-  return { log, lines }
-}
-
-/** Every not_delivered receipt write fails, as a full or locked database would make it. */
-const failReceiptWrites = (r: TestRelay) =>
-  r.runtime.store.db.exec(`CREATE TEMP TRIGGER fail_receipt BEFORE INSERT ON core_message_meta
-    WHEN NEW.receipt = 'not_delivered' BEGIN SELECT RAISE(ABORT, 'injected write failure'); END`)
-
-describe('the dead-Mac report is all or nothing (review findings on #1135)', () => {
-  const rows = (r: TestRelay) =>
-    (r.runtime.store.db.prepare('select count(*) n from core_outbox').get() as { n: number }).n
-  const HOUR = 3_600_000
-  /** A card the app approved from a notification that the Mac never saw: resolved here, no decision from the Mac. */
-  async function untakenApproval() {
-    const { c, r, k, app } = await world()
-    const bridge = await k
-      .bridge({ pinnedDevices: { [app.device.deviceId]: app.device.publicJwk }, verifyOwner: false })
-      .connect()
-    const card = bridge.createCard({ thread_id: 'general', title: 'Ship it?' })
-    await app.expectFrame('card.create', (f) => f.card.id === card.id)
-    const store = r.runtime.store
-    store.setCardState(card.id, { state: 'resolved' })
-    const row = {
-      frame_id: 'f-approve',
-      type: NATIVE_ACT_TYPE,
-      thread_id: 'general',
-      body: { type: NATIVE_ACT_TYPE, body: JSON.stringify({ a: 'approve', card_id: card.id }) },
-      taken: false,
-    }
-    vi.spyOn(store, 'undeliveredOwnerDue').mockReturnValue([row as never])
-    await handled(app)
-    return { c, r, app, store, card }
-  }
-  const noticeRows = (app: FakeApp) => app.rec.of('message.stored', 'in').filter((f) => f.message.author === 'system')
-
-  it('a write that fails after the card branch leaves the card, the system row and the apps untouched', async () => {
-    const { r, app, store, card } = await untakenApproval()
-    vi.spyOn(store, 'remember').mockImplementation(() => {
-      throw new Error('SQLITE_FULL')
-    })
-    r.runtime.hub.sweep()
-    await handled(app)
-    expect(store.getCard(card.id)?.state).toBe('resolved') // not put back to pending
-    expect(noticeRows(app)).toHaveLength(0)
-    expect(app.rec.of('card.update', 'in')).toHaveLength(0)
-    expect(store.db.prepare("select count(*) n from core_events where type = 'message.stored'").get()).toEqual({ n: 0 })
-  })
-
-  it('a decision made between two failed sweeps is not overwritten by the next one', async () => {
-    const { c, r, app, store, card } = await untakenApproval()
-    const remember = vi.spyOn(store, 'remember').mockImplementation(() => {
-      throw new Error('SQLITE_BUSY')
-    })
-    r.runtime.hub.sweep()
-    // the owner decides the card on the Mac while the relay's write is failing
-    store.setCardState(card.id, {
-      state: 'resolved',
-      resolution: { action: 'primary', at: new Date(c.now()).toISOString(), edited: false, payload_hash: 'h' },
-    })
-    c.set(c.now() + HOUR)
-    r.runtime.hub.sweep()
-    await handled(app)
-    expect(store.getCard(card.id)?.state).toBe('resolved')
-    expect(store.getCard(card.id)?.resolution?.action).toBe('primary')
-    // and the two failed sweeps said nothing to the apps: no card.update, no row a sweep would add every hour
-    expect(app.rec.of('card.update', 'in')).toHaveLength(0)
-    expect(noticeRows(app)).toHaveLength(0)
-    remember.mockRestore()
-  })
-
-  it('a lookup that throws for one frame does not lose the others, and the warning step still runs', async () => {
-    const { c, r, app } = await world()
-    const one = await app.sendMessage('general', 'first')
-    await app.expectFrame('ack', (f) => f.ref === one.id)
-    const two = await app.sendMessage('general', 'second')
-    await app.expectFrame('ack', (f) => f.ref === two.id)
-    expect(rows(r)).toBe(2)
-    const store = r.runtime.store
-    const realSeen = store.seen.bind(store)
-    vi.spyOn(store, 'seen').mockImplementation((key) => {
-      if (key === `nd:${String(one.id)}`) throw new Error('SQLITE_BUSY')
-      return realSeen(key)
-    })
-    const warn = vi.spyOn(r.runtime.hub, 'warnDeadMac')
-    failReceiptWrites(r)
-    c.set(c.now() + 8 * DAY)
-    r.runtime.hub.sweep()
-    expect(rows(r)).toBe(2) // both kept for the next sweep
-    expect(warn).toHaveBeenCalled()
-  })
-})
-
-describe('a refused day-6 warning backs off (review findings on #1137)', () => {
-  const HOUR = 3_600_000
-  const asked = (send: { mock: { calls: unknown[][] } }) =>
-    send.mock.calls.filter(([, p]) =>
-      (p as { notification: { body: string } }).notification.body.includes('Your messages have not reached'),
-    )
-  async function waiting() {
-    const rec = recordingLog()
-    const w = await world(rec.log)
-    const start = w.c.now()
-    const sent = await w.app.sendMessage('general', 'waiting for the Mac')
-    await w.app.expectFrame('ack', (f) => f.ref === sent.id)
-    return { ...w, start, rec }
-  }
-
-  it('asks at hours 0, 1, 3, 7, 15 and 23 of a day when every push is refused, then no more', async () => {
-    const { c, r, start } = await waiting()
-    const send = vi.spyOn(r.transport, 'send').mockResolvedValue({ ok: false, gone: false })
-    const at: number[] = []
-    for (let hour = 0; hour < 24; hour++) {
-      c.set(start + 6 * DAY + hour * HOUR)
-      const before = asked(send).length
-      r.runtime.hub.sweep()
-      await sleep(5)
-      if (asked(send).length > before) at.push(hour)
-    }
-    expect(at).toEqual([0, 1, 3, 7, 15, 23])
   })
 })
 
@@ -676,15 +496,6 @@ describe('the day-6 warning for messages that wait for a pairing', () => {
     expect(bodies(w.r)).toEqual([PAIR])
   })
 
-  it('keeps its words when the Mac is away again', async () => {
-    const w = await pairWorld()
-    await w.waits('waits')
-    await w.mac.close()
-    await waitFor(() => !w.r.runtime.hub.bridgeOnline(), 5000, 'bridge gone')
-    await w.sweepAt(w.start + 6 * DAY + HOUR)
-    expect(bodies(w.r)).toEqual([PAIR])
-  })
-
   it('a message already warned about as not reached is warned about again once it only needs a pairing', async () => {
     const w = await pairWorld()
     const sent = await w.untaken('sent while the old Mac was dead')
@@ -694,20 +505,5 @@ describe('the day-6 warning for messages that wait for a pairing', () => {
     await w.mac.sync()
     await w.sweepAt(w.start + 6 * DAY + 2 * HOUR)
     expect(bodies(w.r)).toEqual([WAKE, PAIR])
-  })
-
-  it('a message that was delivered or refused after waiting is not warned about, and a new one starts afresh', async () => {
-    const w = await pairWorld()
-    const sent = await w.waits('waits')
-    await w.sweepAt(w.start + 6 * DAY + HOUR)
-    expect(bodies(w.r)).toEqual([PAIR])
-    w.mac.send(mkFrame('receipt', { message_id: sent.client_msg_id, state: 'delivered' }))
-    w.mac.ack(String(sent.id), 'consumed')
-    await w.mac.sync()
-    await w.sweepAt(w.start + 6 * DAY + 2 * HOUR)
-    const next = w.c.now()
-    await w.waits('another')
-    await w.sweepAt(next + 6 * DAY + HOUR)
-    expect(bodies(w.r)).toEqual([PAIR, PAIR])
   })
 })

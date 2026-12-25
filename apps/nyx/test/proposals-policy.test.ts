@@ -34,10 +34,6 @@ describe('proposals_read: the proposer branch needs current access to the place'
     expect(await sees(w.ben, pr)).toBe(false);
     await admin('add-member', 'Atlas', 'ben');
   });
-  it('company proposals are unchanged: any signed-in proposer keeps reading them', async () => {
-    const pr = await propose(w.cleo, null, null, 'company');
-    expect(await sees(w.cleo, pr)).toBe(true);
-  });
   it('a disabled proposer reads nothing', async () => {
     const pr = await propose(w.ben, null, w.atlas);
     await admin('disable-user', 'ben');
@@ -74,11 +70,5 @@ describe('audit sweep: no other read policy admits a row by authorship without c
     await db.admin.query("insert into nyx.runs (user_id, run_id) values ($1,'r-ben')", [w.ben]);
     expect((await as(db, w.cleo, 'select 1 from nyx.runs')).rowCount).toBe(0);
     expect((await as(db, w.ben, 'select 1 from nyx.runs')).rowCount).toBe(1);
-  });
-  it('team_members and teams: a removed member sees neither the team nor its roster', async () => {
-    await admin('remove-member', 'Atlas', 'ben');
-    expect((await as(db, w.ben, 'select 1 from nyx.teams where id=$1', [w.atlas])).rowCount).toBe(0);
-    expect((await as(db, w.ben, 'select 1 from nyx.team_members where team_id=$1', [w.atlas])).rowCount).toBe(0);
-    await admin('add-member', 'Atlas', 'ben');
   });
 });

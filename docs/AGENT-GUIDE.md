@@ -14,7 +14,7 @@ parts talk to each other:
 
 - **App** (`apps/web`, wrapped by `apps/mobile` on iPhone): what the owner sees.
 - **Relay** (`apps/relay`): a small server on Railway. The Mac dials out to it; it never reaches into the Mac.
-- **Bridge** (`apps/bridge`): runs on the Mac as an MCP server for the agent, and keeps the messages (90 days unless the owner chooses longer).
+- **Bridge** (`apps/bridge`): runs on the Mac as an MCP server for the agent, and keeps the messages (for good unless the owner chooses a time).
 
 `apps/desktop` is the optional Swift menu-bar app that starts and watches the agent. `packages/protocol` is the contract all of
 them share. The one-screen picture is [`docs/ARCHITECTURE.md`](ARCHITECTURE.md).
@@ -58,30 +58,18 @@ pnpm lint                        # Biome: 2 spaces, single quotes, no semicolons
 pnpm test                        # Vitest: protocol, testkit, integrations, relay, web, mobile, scripts
 pnpm test:bun                    # the bridge runs under bun test
 pnpm check:personal              # exits 1 if personal data (names, emails, machine paths) is in the repo
-node scripts/size-report.ts      # line counts by area, the files and functions over the limits, and any listed one that grew
+node scripts/size-report.ts      # line counts by area
 ```
 
-`pnpm sandbox up` starts a throwaway Talos beside your own and `pnpm sandbox drive` plays its owner, for break tests ([`docs/SANDBOX.md`](SANDBOX.md)). There are no browser tests in CI or the gate (owner rule, 2026-12-11). `apps/desktop/scripts/test.sh` runs the Swift tests. Full CI
+`pnpm sandbox up` starts a throwaway Talos beside your own and `pnpm sandbox drive` plays its owner, for break tests ([`docs/SANDBOX.md`](SANDBOX.md)). Changed the agent text? `scripts/agent-text-check.ts` compares old and new, by hand (same page). There are no browser tests in CI or the gate (owner rule, 2026-12-11). `apps/desktop/scripts/test.sh` runs the Swift tests. Full CI
 (`scripts/ci-local.sh`) runs the same jobs on a Mac, or in the cloud through the manual `.github/workflows/ci.yml` workflow; do not edit that file unless your task
-is about CI. Before a push, `scripts/gate.sh` runs the type check, Biome, the personal-data check, the size budget and the tests
-of what you changed (`--full` runs every suite); it refuses on any failure. The pre-push hook (`scripts/pre-push.sh`) runs it.
+is about CI. Before a push, `scripts/gate.sh` runs the type check, Biome, the personal-data check and the tests of what you
+changed (`--full` runs every suite); it refuses on any failure. The pre-push hook (`scripts/pre-push.sh`) runs it.
 Stress loops and evals: `scripts/heavy-lock.sh run <name> -- <cmd>` (heavy lock: a few slots).
 
 ## Size rules
 
-Big files and functions are where parallel work collides and one agent can no longer hold the whole thing in mind.
-`scripts/size-budget.test.ts` (run by `pnpm test`) warns on these limits against `scripts/size-budget.json`. A warning
-never fails the gate:
-
-- **Prefer no new production file over 1,000 lines and no new function over 300 lines.** A "line" is a physical line, as
-  `wc -l` counts it. Tests are not capped. Files are measured in every language; functions are measured for TypeScript only
-  (.ts, .tsx).
-- **The list is closed.** Those already over are in that JSON file and may stay; adding one or raising a
-  number warns. After splitting one below the limit, or deleting it, run `node scripts/size-report.ts --refresh-budget` to
-  drop and lower entries. `node scripts/size-report.ts` prints growth in a listed one, so move code out when it is easy.
-- **This file stays under 12,000 characters.** This limit fails the test.
-
-`scripts/size-report.ts` is the one definition of what counts. Quote its numbers, not a count of your own.
+Split a file where the subject changes.
 
 ## Rules for every change
 
@@ -94,12 +82,12 @@ Every agent, every PR.
    `packages/protocol`.
 4. **One list per thing.** Before adding a setting, card kind or agent tool, find where the existing ones are listed and add to
    that list. Do not start a second hand-kept list.
-5. **Mind the size limits above.** Prefer splitting to growing.
-6. **No new test by default** ([`docs/TESTING.md`](TESTING.md)). One that is allowed goes in the test file for that behavior, named for
+5. **No new test by default** ([`docs/TESTING.md`](TESTING.md)). One that is allowed goes in the test file for that behavior, named for
    it, never after a review, a PR number or a work package.
-7. **No plan or ticket labels in code, comments or docs.** Say what the code does, in plain words. Rewrite a changed
+6. **No plan or ticket labels in code, comments or docs.** Say what the code does, in plain words. Rewrite a changed
    fact; don't append a dated note.
-8. **Once modules exist:** with every module removed, the core must still build and pass its tests.
+7. **Once modules exist:** with every module removed, the core must still build and pass its tests.
+8. **Most changes need no doc.** Never list fields, files or times, or retell the code.
 
 ## Safety rules that are easy to break
 
@@ -116,7 +104,6 @@ Every agent, every PR.
   fixtures. Write all text in your own words. `pnpm check:personal` stops the push in the pre-push hook and the gate, and
   warns in CI by default (`docs/CI-LOCAL.md`, "The personal-data scan").
 - **Never commit** keys, tokens, `.env` files, `*.p8` or `*.p12` files. `.env.example` holds placeholders and empty values only; keep it that way.
-- **`third_party` is read-only** reference code with its licences. `THIRD_PARTY_NOTICES.md` lists it.
 
 ## How to test a change
 

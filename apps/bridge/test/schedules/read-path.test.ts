@@ -93,6 +93,7 @@ describe('discovery (S1.4)', () => {
 describe('read path (S3.1)', () => {
   test('a signed schedules.list answers ack{ref} (no seq) and a snapshot whose when_text equals `chronos list`', async () => {
     h = await startSched({
+      real: true,
       jobs: [
         draft(),
         draft({ id: 'weekday-brief', name: 'Weekday Brief', when: { type: 'weekdays', time: '08:15' } }),
@@ -117,7 +118,7 @@ describe('read path (S3.1)', () => {
   })
 
   test('an unreadable row is one entry plus an issue, not a dead list', async () => {
-    h = await startSched({ jobs: [draft()] })
+    h = await startSched({ real: true, jobs: [draft()] })
     const jobsFile = join(h.box.home, '.config', 'chronos', 'jobs.json')
     const raw = JSON.parse(readFileSync(jobsFile, 'utf8')) as { jobs?: unknown[] } | unknown[]
     const list = (Array.isArray(raw) ? raw : (raw.jobs ?? [])) as Array<Record<string, unknown>>

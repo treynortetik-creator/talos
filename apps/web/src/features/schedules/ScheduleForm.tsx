@@ -59,7 +59,7 @@ const DAY_LABEL: Record<(typeof WEEKDAYS)[number], string> = {
   sun: 'Sun',
 }
 
-/** The same rule Chronos applies to an allowed_tools entry (TOOL_RE in third_party/chronos/lib/chronoslib.py). */
+/** The same rule Chronos applies to an allowed_tools entry (TOOL_RE in apps/chronos/lib/chronoslib.py). */
 const TOOL_ENTRY_RE = /^[A-Za-z][A-Za-z0-9_-]{0,80}(\([^,\n]{1,180}\))?$/
 
 /** Which error a form field answers for: a change to the field takes that error away. */

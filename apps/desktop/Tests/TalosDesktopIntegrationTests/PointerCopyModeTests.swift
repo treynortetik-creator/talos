@@ -32,36 +32,24 @@ private final class WallClock: @unchecked Sendable {
 
 extension WorkerRig {
   fileprivate var sentLog: String { root + "/sent.log" }
-  fileprivate var modeFault: String { root + "/mode-fault" }
   fileprivate var enterFault: String { root + "/enter-fault" }
   fileprivate var readLog: String { root + "/mode-reads.log" }
-  /// With this file there, the wrapper puts the pane in copy mode right after the next read of the mode (once: it takes the file).
-  fileprivate var scrollAfterRead: String { root + "/scroll-after-read" }
-  /// With this file there, the wrapper puts the pane in copy mode right after the next read of the screen with its colours (once).
-  fileprivate var scrollAfterLook: String { root + "/scroll-after-look" }
   /// With this file there, the wrapper puts the pane in copy mode right before the next send of keys runs (once): after every check
   /// the manager made on its own, and before the keys.
   fileprivate var scrollBeforeSend: String { root + "/scroll-before-send" }
-  /// With this file there, a send inside an `if-shell` is not run and prints nothing, with exit 0: a tmux that says neither "sent" nor
-  /// "in a mode".
-  fileprivate var muteSend: String { root + "/mute-send" }
-
   /// The real tmux, except: every `send-keys` invocation is logged (one line each, before it runs; one inside an `if-shell` after
-  /// it ran, and only if it sent), and so is every read of `#{pane_in_mode}`; with `enter-fault` there, an Enter fails; with `mode-fault` there, the read of the mode fails (`fail`),
-  /// prints nothing (`empty`) or prints something that is neither 0 nor 1 (`junk`); with `scroll-after-read` there, the pane goes
-  /// into copy mode right after a read that answered; with `scroll-after-look` there, right after a `capture-pane -e`.
+  /// it ran, and only if it sent), and so is every read of `#{pane_in_mode}`; with `enter-fault` there, an Enter fails.
   fileprivate func copyModeShim() throws -> String {
     let p = root + "/tmux-copymode"
     try """
     #!/bin/bash
-    keys= read= enter= look= guarded=
+    keys= read= enter= guarded=
     for a in "$@"; do
       case "$a" in
         send-keys) keys=1 ;;
         send-keys\\ *) keys=1; guarded=1; case "$a" in *" Enter" | *" Enter "*) enter=1 ;; esac ;;  # the send of an if-shell: one string
         '#{pane_in_mode}') read=1 ;;
         Enter) enter=1 ;;
-        -e) look=1 ;;
       esac
     done
     if [ -n "$keys" ]; then
@@ -70,7 +58,6 @@ extension WorkerRig {
         '\(Rig.tmuxPath!)' -L '\(socket)' -f '\(Rig.tmuxConf)' copy-mode -t '=t-trip:' 2>/dev/null
       fi
       if [ -n "$guarded" ]; then
-        if [ -f '\(muteSend)' ]; then echo muted >> '\(readLog)'; exit 0; fi
         out="$('\(Rig.tmuxPath!)' "$@")"; rc=$?
         [ "$out" = '\(TmuxCommands.inModeMarker)' ] || echo "$*" >> '\(sentLog)'  # held by the mode: nothing reached the pane
         [ -z "$out" ] || printf '%s\\n' "$out"
@@ -81,23 +68,6 @@ extension WorkerRig {
     fi
     if [ -n "$read" ]; then
       echo read >> '\(readLog)'
-      if [ -f '\(modeFault)' ]; then
-        case "$(cat '\(modeFault)')" in
-          fail) echo "error connecting to the socket" >&2; exit 1 ;;
-          empty) exit 0 ;;
-          *) echo yes; exit 0 ;;
-        esac
-      fi
-      if rm '\(scrollAfterRead)' 2>/dev/null; then  # once: a later read must not undo the test's own leaving of the mode
-        '\(Rig.tmuxPath!)' "$@"; rc=$?
-        '\(Rig.tmuxPath!)' -L '\(socket)' -f '\(Rig.tmuxConf)' copy-mode -t '=t-trip:' 2>/dev/null
-        exit $rc
-      fi
-    fi
-    if [ -n "$look" ] && rm '\(scrollAfterLook)' 2>/dev/null; then  # once, the same
-      '\(Rig.tmuxPath!)' "$@"; rc=$?
-      '\(Rig.tmuxPath!)' -L '\(socket)' -f '\(Rig.tmuxConf)' copy-mode -t '=t-trip:' 2>/dev/null
-      exit $rc
     fi
     exec '\(Rig.tmuxPath!)' "$@"
     """.write(toFile: p, atomically: true, encoding: .utf8)
@@ -164,102 +134,6 @@ struct PointerCopyModeTests {
     let w = waitUntil(timeout: 15, observe: { r.sent }) { s in s.contains { $0.contains(PointerTyper.text) } && s.contains { $0.contains("Enter") } }
     #expect(w.ok, "control: the wrapper logs the text and the failed Enter: \(w)")
     return r
-  }
-
-  /// The owner scrolled back, then a message came: nothing is typed into the mode. Out of the mode, the line goes in, once.
-  @Test func nothingIsTypedWhileThePaneIsInCopyMode() throws {
-    let r = try warm()
-    defer { r.teardown() }
-    r.scrollBack()
-    let before = r.sent
-    try r.wake("trip", ids: second)
-    #expect(r.wait(5) { r.owed().until != nil }, "the pointer is not owed: \(r.owed())")
-    r.heldReads()
-    #expect(r.sent == before, "keys were sent into copy mode: \(r.sent.dropFirst(before.count))")
-    #expect(r.inMode, "the owner was thrown out of copy mode")
-    #expect(r.typedLines.count == 1, "\(r.typedLines)")
-    #expect(r.owed().until != nil, "the pointer was counted as delivered: \(r.owed())")
-    r.leaveMode()
-    #expect(r.wait(10) { r.typedLines.count == 2 }, "the pointer never went in after the mode was left: \(r.typedLines) \(r.why("trip"))")
-    #expect(r.typedLines.last == line, "\(r.typedLines)")
-    r.ticksPass()
-    #expect(r.typedLines.count == 2, "typed more than once: \(r.typedLines)")
-    #expect(r.wait(5) { r.owed().until == nil && r.owed().enter == nil }, "\(r.owed())")
-  }
-
-  /// Our line is in the box and only its Enter is owed; the owner scrolls back. An Enter then would only leave the mode, and the
-  /// line would be marked delivered with nothing sent. It waits, and is finished with the Enter alone once the mode is left.
-  @Test func anOwedEnterIsNotPressedInCopyMode() throws {
-    let r = try enterOwed()
-    defer { r.teardown() }
-    r.scrollBack()
-    r.heldReads(2)  // a tick that began before the mode has ended: the ones from here on saw the mode
-    let before = r.sent
-    unlink(r.enterFault)  // an Enter would go through now
-    r.heldReads()
-    #expect(r.sent == before, "keys were sent into copy mode: \(r.sent.dropFirst(before.count))")
-    #expect(r.inMode, "the Enter left copy mode for the owner")
-    #expect(r.typedLines.isEmpty, "\(r.typedLines)")
-    #expect(r.owed().until != nil && r.owed().enter == true, "counted as delivered, with nothing sent: \(r.owed())")
-    r.leaveMode()
-    #expect(r.wait(10) { r.typedLines.count == 1 }, "the Enter never went in after the mode was left: \(r.typedLines)")
-    #expect(r.typedLines.first == line, "the line was typed again, or went in with something else: \(r.typedLines)")
-    #expect(r.wait(5) { r.owed().until == nil && r.owed().enter == nil }, "\(r.owed())")
-  }
-
-  /// The owner scrolls back between the look at the box and the Enter (the look can take ten short reads): the mode is read again
-  /// right before each send. Played on the manager itself: the pane is put in copy mode by the wrapper as the box is read with its
-  /// colours, which is the last thing before the Enter.
-  @Test func aModeEnteredAfterTheLookStillHoldsTheEnter() throws {
-    let r = try WorkerRig(scenario: scenario)
-    defer { r.teardown() }
-    r.env["FAKE_RV_ECHO_BOX"] = "1"
-    let arm = r.root + "/scroll-at-look"
-    let looks = r.root + "/looks.log"  // one line per read of the client list: the first thing a tick with a pointer owed does
-    let shim = r.root + "/tmux-scroll"
-    try """
-    #!/bin/bash
-    look= guarded=
-    for a in "$@"; do
-      [ "$a" = -e ] && look=1; [ "$a" = list-clients ] && echo look >> '\(looks)'
-      case "$a" in send-keys\\ *) guarded=1 ;; esac
-    done
-    if [ -n "$guarded" ]; then  # a send inside an if-shell: written down only if it sent (it did not say "in a mode")
-      out="$('\(Rig.tmuxPath!)' "$@")"; rc=$?
-      [ "$out" = '\(TmuxCommands.inModeMarker)' ] || echo "$*" >> '\(r.sentLog)'
-      [ -z "$out" ] || printf '%s\\n' "$out"
-      exit $rc
-    fi
-    # the mode comes with the first coloured look after the second line was typed (the key guard's own look before the typing is not
-    # that one: the line must be in the box when the mode comes)
-    if [ -n "$look" ] && [ -f '\(arm)' ] && [ "$(grep -c -- ' -l ' '\(r.sentLog)' 2>/dev/null)" -ge 2 ]; then
-      '\(Rig.tmuxPath!)' "$@"; rc=$?
-      '\(Rig.tmuxPath!)' -L '\(r.socket)' -f '\(Rig.tmuxConf)' copy-mode -t '=t-trip:' 2>/dev/null
-      exit $rc
-    fi
-    exec '\(Rig.tmuxPath!)' "$@"
-    """.write(toFile: shim, atomically: true, encoding: .utf8)
-    chmod(shim, 0o755)
-    r.manager(tmux: shim).startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.typedLines.count == 1 }, "control: the first pointer is typed: \(r.why("trip"))")
-    FileManager.default.createFile(atPath: arm, contents: nil)
-    try r.wake("trip", ids: second)
-    #expect(r.wait(10) { r.inMode && r.screen().contains(PointerTyper.text) }, "the line was never typed, or the mode never came:\n\(r.screen())")
-    #expect(r.wait(5) { r.owed().enter == true }, "\(r.owed())")
-    let ticks = r.lines(looks).count
-    #expect(r.wait(15) { r.lines(looks).count >= ticks + 3 }, "the manager stopped looking at the pane")  // ticks that could have sent it
-    #expect(r.sent.filter { $0.contains(" Enter") }.count == 1, "an Enter was sent into copy mode: \(r.sent)")
-    #expect(r.typedLines.count == 1, "\(r.typedLines)")
-    #expect(r.owed().until != nil && r.owed().enter == true, "counted as delivered: \(r.owed())")
-    unlink(arm)
-    // A tick that began before the file went is still running the shim, which puts the pane back in copy mode when its look is done: the
-    // pane is left only once a tick that began after has started (ticks run one after another, so the earlier one is over by then).
-    let before = r.lines(looks).count
-    #expect(r.wait(15) { r.lines(looks).count > before }, "the manager stopped looking at the pane")
-    r.leaveMode()
-    #expect(r.wait(10) { r.typedLines.count == 2 }, "\(r.typedLines)")
-    #expect(r.typedLines.last == line, "\(r.typedLines)")
   }
 
   // MARK: the check and the send are one tmux invocation

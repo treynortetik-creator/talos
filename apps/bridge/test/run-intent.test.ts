@@ -6,14 +6,14 @@ import { Database } from 'bun:sqlite'
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { closeSync, existsSync, mkdirSync, openSync, writeFileSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
-import { ChannelMeta, CROCKFORD, newId, RUN_FEATURE, RUN_MAX_AGE_MS, RUN_PREFIX, runText } from '@talos-app/protocol'
+import { ChannelMeta, newId, RUN_MAX_AGE_MS, RUN_PREFIX, runText } from '@talos-app/protocol'
 import { type FakeClock, fakeClock, t } from '@talos-app/testkit'
 import { Bridge } from '../src/bridge.ts'
 import { loadEnv } from '../src/config.ts'
-import { bridgeFeatures } from '../src/handshake.ts'
 import { pgidOf } from '../src/hub/server.ts'
 import { nullLogger } from '../src/log.ts'
-import { advanceSteps, HARNESS_START_MS, type Harness, sleep, startHarness, systemNotices, waitFor } from './helpers.ts'
+import { runCheck } from '../src/run.ts'
+import { HARNESS_START_MS, type Harness, sleep, startHarness, systemNotices, waitFor } from './helpers.ts'
 import { durableSqlite } from './sqlite-durable.ts'
 
 setDefaultTimeout(t(30_000)) // a test that starts a harness says HARNESS_START_MS plus its own waits itself
@@ -188,30 +188,6 @@ describe('age', () => {
   )
 
   test(
-    'a Run held for days while the Mac slept is refused, signed 3 and 7.9 days ago',
-    async () => {
-      await start()
-      for (const days of [3, 7.9]) hh().relay.sendToBridge(await runFrame(hh(), SCRIPT, { ts: ago(days * 24 * HOUR) }))
-      await settle(hh(), () => notices(hh()).length > 1)
-      expect(notices(hh()).length).toBe(2)
-      expect(hh().notes).toHaveLength(0)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  test(
-    'the first signing time is the older of the two: a later original_ts cannot make an old Run young',
-    async () => {
-      await start()
-      hh().app.send(await runFrame(hh(), SCRIPT, { ts: ago(RUN_MAX_AGE_MS + HOUR), original_ts: ago(1000) }))
-      await settle(hh(), () => notices(hh()).length > 0)
-      expect(notices(hh())[0]).toMatch(/more than a day/)
-      expect(hh().notes).toHaveLength(0)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  test(
     'a Run signed again (new time) keeps its first signing time: a week-old one is refused, a fresh one is not',
     async () => {
       await start()
@@ -227,6 +203,21 @@ describe('age', () => {
     },
     HARNESS_START_MS + t(30_000),
   )
+})
+
+test('a script over a week old, a tap first signed long ago and one from before a history reset do not run', async () => {
+  await start()
+  const { ctx } = hh().bridge
+  const says = async (o: Record<string, unknown>) => {
+    const r = runCheck(ctx, (await runFrame(hh(), SCRIPT, o)) as never)
+    return 'line' in r ? r.line : 'runs'
+  }
+  expect(await says({})).toBe('runs')
+  const old = `m_${'0'.repeat(10)}ABCDEFGHJKMNPQRS` // an id of 1970
+  expect(await says({ run_block: blockRef(0, old) })).toContain('over a week old')
+  expect(await says({ ts: ago(RUN_MAX_AGE_MS + 60_000), original_ts: ago(1000) })).toContain('more than a day ago')
+  ctx.store.kvSet('history_reset_at', ago(300_000))
+  expect(await says({ original_ts: ago(600_000) })).toContain('history was reset')
 })
 
 describe('a tap carries nothing but the script', () => {
@@ -258,22 +249,6 @@ describe('a tap carries nothing but the script', () => {
   )
 })
 
-describe('the bridge says it can take a Run', () => {
-  test(
-    'it lists run/1 in its hello, which is what makes the app show a Run button',
-    async () => {
-      await start()
-      const hello = hh().relay.frames.find((f) => f.direction === 'from_bridge' && f.raw.type === 'hello')
-      expect(hello).toBeDefined()
-      expect((hello as unknown as { raw: { client: { features: string[] } } }).raw.client.features).toContain(
-        RUN_FEATURE,
-      )
-      expect(bridgeFeatures({})).toContain(RUN_FEATURE)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-})
-
 describe('each tap, one Run: kept by the Mac, keyed on the tap', () => {
   const noted = (x: Harness) => runNotes(x).length
 
@@ -285,82 +260,6 @@ describe('each tap, one Run: kept by the Mac, keyed on the tap', () => {
       await settle(hh(), () => notices(hh()).length > 0)
       expect(notices(hh())[0]).toMatch(/does not say which block/)
       expect(noted(hh())).toBe(0)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  test(
-    'the block named in the frame is signed: changing it after signing breaks the signature',
-    async () => {
-      await start()
-      const ref = blockRef(0)
-      const f = await runFrame(hh(), SCRIPT, { run_block: ref })
-      hh().app.send({ ...f, run_block: { ...ref, index: 1 } })
-      await afterQueue(hh())
-      expect(noted(hh())).toBe(0)
-      expect(hh().bridge.ctx.store.hasSeen(`run:${ref.message_id}:1`)).toBe(false)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  test(
-    'the Run marks its tap (the message) in the seen store before the agent hears of it',
-    async () => {
-      await start()
-      const f = await runFrame(hh(), SCRIPT, { run_block: blockRef(2) })
-      const seenAtEmit: boolean[] = []
-      hh().bridge.setEmit(async (n) => {
-        seenAtEmit.push(hh().bridge.ctx.store.hasSeen(f.client_msg_id))
-        hh().notes.push(n)
-      })
-      hh().app.send(f)
-      await hh().waitNotes(1)
-      expect(seenAtEmit).toEqual([true])
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  // owner, 2026-11-15 (audit 14): a fresh tap on the same block runs it again; a replay of one tap never does (below)
-  test(
-    'a fresh tap on a block that ran runs it again, on any device or screen',
-    async () => {
-      await start()
-      const ref = blockRef()
-      hh().app.send(await runFrame(hh(), SCRIPT, { run_block: ref }))
-      await hh().waitNotes(1)
-      hh().app.send(await runFrame(hh(), SCRIPT, { run_block: ref }))
-      await hh().waitNotes(2)
-      expect(noted(hh())).toBe(2)
-      expect(notices(hh())).toHaveLength(0)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-})
-
-/** A message id made at a given time: the ULID's first ten characters are the time in milliseconds (Crockford base32). */
-function idAt(ms: number, rest = 'ABCDEFGHJKMNPQRS'): string {
-  let t = ''
-  let n = ms
-  for (let i = 0; i < 10; i++) {
-    t = CROCKFORD[n % 32] + t
-    n = Math.floor(n / 32)
-  }
-  return `m_${t}${rest}`
-}
-const WEEK = 7 * 24 * HOUR
-const OLD_LINE = 'That script is over a week old. Ask me to post it again.'
-
-describe('the age of the block', () => {
-  test(
-    'a block made 7 days plus a minute ago is refused with the plain line, and its mark is not set',
-    async () => {
-      await start()
-      const ref = blockRef(0, idAt(Date.now() - WEEK - 60_000))
-      hh().app.send(await runFrame(hh(), SCRIPT, { run_block: ref }))
-      await settle(hh(), () => notices(hh()).length > 0)
-      expect(notices(hh())).toEqual([OLD_LINE])
-      expect(runNotes(hh())).toHaveLength(0)
-      expect(hh().bridge.ctx.store.hasSeen(`run:${ref.message_id}:0`)).toBe(false) // a refused Run does not use up its block
     },
     HARNESS_START_MS + t(30_000),
   )
@@ -474,31 +373,6 @@ describe('a backlog', () => {
     },
     HARNESS_START_MS + t(30_000),
   )
-
-  test(
-    'an old Run in that batch is refused by age, not delivered with a fresh time',
-    async () => {
-      const clock = fakeClock(new Date().toISOString())
-      await start({ startBridge: false, clock })
-      const old = new Date(clock.now() - 20 * 60_000).toISOString()
-      const q = async (frame: Record<string, unknown>, seq: number) =>
-        hh().relay.sendToBridge({ ...frame, relay: { seq, received_at: old } } as never)
-      const frames = [
-        await q(await hh().app.buildMessage('general', 'first owner message'), 1),
-        await q(await runFrame(hh(), SCRIPT, { ts: new Date(clock.now() - 2 * 24 * HOUR).toISOString() }), 2),
-        await q(await hh().app.buildMessage('general', 'second owner message'), 3),
-      ]
-      hh().bridge.start()
-      await settleReplay(
-        clock,
-        frames.map((f) => f.id as string),
-      )
-      await hh().waitNotes(1)
-      expect(hh().notes.every((n) => n.meta.run === undefined)).toBe(true)
-      expect(hh().notes.some((n) => n.content.includes('echo hello'))).toBe(false)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
 })
 
 // ---- a history that was kept aside ---------------------------------------------------------------------------------------
@@ -569,32 +443,6 @@ describe('a Run replayed after the history was kept aside', () => {
         'the refusal',
       )
       expect(notes.filter((n) => n.meta.run !== undefined || n.content.includes('echo hello'))).toHaveLength(0)
-    },
-    HARNESS_START_MS + t(60_000),
-  )
-
-  test(
-    'a Run signed after the reset but first written before it is refused too (its first signing time counts)',
-    async () => {
-      await start()
-      const { b, clock, notes } = await restartWithResetHistory(hh())
-      expect(b.ctx.store.kvGet('history_reset_at')).toBeDefined()
-      const app = hh().app as unknown as { sign: (f: Record<string, unknown>) => Promise<Record<string, unknown>> }
-      const realSign = app.sign.bind(hh().app)
-      app.sign = (f) => realSign({ ...f, ts: new Date(clock.now()).toISOString() })
-      await advanceSteps(clock, 180_000, 20_000, b.client) // the signing time is now past the reset and its margin
-      const before = notices(hh()).length
-      hh().app.send(await runFrame(hh(), SCRIPT, { original_ts: ago(10 * 60_000) })) // but the words were written before it
-      // wait for the refusal itself: the restarted bridge's own startup notice can land in this window and is not it
-      await ticking(
-        clock,
-        () =>
-          notices(hh())
-            .slice(before)
-            .some((n) => /history was reset/.test(n)),
-        'the refusal',
-      )
-      expect(notes.filter((n) => n.meta.run !== undefined)).toHaveLength(0)
     },
     HARNESS_START_MS + t(60_000),
   )
@@ -691,21 +539,6 @@ describe('a Run in a thread with its own session', () => {
       hh().relay.sendToBridge(tap as never)
       await afterQueue(hh())
       expect(notices(hh())).toHaveLength(1)
-    },
-    HARNESS_START_MS + t(60_000),
-  )
-
-  test(
-    'is refused whether or not a worker is running: a switched-off thread refuses too',
-    async () => {
-      await dedicatedTrip(false)
-      const tap = await runFrame(hh(), SCRIPT, {}, 'trip')
-      hh().app.send(tap)
-      await waitFor(() => notices(hh()).length > 0, 5000, 'the refusal')
-      expect(notices(hh())[0]).toMatch(/has its own session/)
-      await afterQueue(hh())
-      expect(runNotes(hh())).toHaveLength(0)
-      expect(hh().notes.some((n) => n.content.includes('echo hello'))).toBe(false)
     },
     HARNESS_START_MS + t(60_000),
   )

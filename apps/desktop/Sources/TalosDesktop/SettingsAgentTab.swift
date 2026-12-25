@@ -18,7 +18,8 @@ extension SettingsView {
           .accessibilityIdentifier("agent-restart"))
     ) {
       agentNowCard
-      modeSection
+      // before setup the one line at the top of the window says it; nothing here says it again
+      if model.configured { modeSection }
       SettingsCard {
         SettingsSwitchRow(title: MacSettingsText.startOnOpenTitle, isOn: bind(\.startSessionOnLaunch))
         SettingsDivider()
@@ -29,7 +30,7 @@ extension SettingsView {
         SettingsDivider()
         problemsRow
       }
-      if let why = keepWorkingLock {
+      if model.configured, let why = keepWorkingLock {
         SettingsCaption(why, color: SP.orange, size: 12).accessibilityIdentifier("keep-working-locked")
       }
       if let pending = HostChoice.startBlock(saved: cfg.host, runningTmux: model.hostKind == .tmux, tmuxUsable: model.tmuxUsable) {
@@ -61,14 +62,16 @@ extension SettingsView {
             }
           }
           if model.configured {
-            ForEach(Array(SuperviseAgent.menuLines(helper.state, problem: helper.lastProblem).enumerated()), id: \.offset) { _, line in
+            ForEach(
+              Array(SuperviseAgent.cardLines(helper.state, problem: helper.lastProblem, runtime: model.status.mainRuntime).enumerated()),
+              id: \.offset
+            ) { _, line in
               agentNowLine(line)
             }
             if SuperviseAgent.menuOffersReplace(helper.state, problem: helper.lastProblem) {
               Button(OnboardingCopy.replaceHelperOnly) { Task { await model.retrySuperviseAgent() } }.buttonStyle(SettingsPillStyle())
             }
-            if let runtime = model.status.mainRuntime {
-              agentNowLine(MainRuntimeChoice.menuLine(runtime, advanced: false))
+            if model.status.mainRuntime != nil {
               if let next = model.status.mainRuntimeChange { agentNowLine(MainRuntimeChoice.changeLine(to: next)) }
               if model.status.mainWaitsOnSdkHost { agentNowLine(MainRuntimeChoice.waitsOnSdkHostLine) }
             }
@@ -123,32 +126,28 @@ extension SettingsView {
   private var modeSection: some View {
     let reading = PermissionModeSetting.read(cfg.args)
     return SettingsSection(title: PermissionModeSetting.title) {
-      if model.configured {
-        HStack(alignment: .top, spacing: 10) {
-          ForEach(PermissionMode.allCases, id: \.self) { m in modeCard(m, picked: reading == .mode(m)) }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(PermissionModeSetting.title)
-        if reading == .mode(.bypass) {
-          SettingsCaption(PermissionModeSetting.bypassLine, color: SP.orange, size: 12)
-            .accessibilityIdentifier("permission-bypass-line")
-        }
-        if reading == .custom {
-          SettingsCaption(PermissionModeSetting.customLine, size: 12)
-        }
-        if let line = unappliedLine {
-          HStack(spacing: 6) {
-            SettingsCaption(line, color: keptFromChat ? SP.muted : SP.orange, size: 12).accessibilityIdentifier("permission-unapplied-line")
-            if !keptFromChat {
-              Button("Restart") { restartForMode(chosen: false) }.buttonStyle(SettingsLinkStyle()).accessibilityIdentifier("permission-restart")
-            }
+      HStack(alignment: .top, spacing: 10) {
+        ForEach(PermissionMode.allCases, id: \.self) { m in modeCard(m, picked: reading == .mode(m)) }
+      }
+      .accessibilityElement(children: .contain)
+      .accessibilityLabel(PermissionModeSetting.title)
+      if reading == .mode(.bypass) {
+        SettingsCaption(PermissionModeSetting.bypassLine, color: SP.orange, size: 12)
+          .accessibilityIdentifier("permission-bypass-line")
+      }
+      if reading == .custom {
+        SettingsCaption(PermissionModeSetting.customLine, size: 12)
+      }
+      if let line = unappliedLine {
+        HStack(spacing: 6) {
+          SettingsCaption(line, color: keptFromChat ? SP.muted : SP.orange, size: 12).accessibilityIdentifier("permission-unapplied-line")
+          if !keptFromChat {
+            Button("Restart") { restartForMode(chosen: false) }.buttonStyle(SettingsLinkStyle()).accessibilityIdentifier("permission-restart")
           }
         }
-        if !modeNote.isEmpty {
-          SettingsCaption(modeNote, size: 12).accessibilityIdentifier("permission-mode-note")
-        }
-      } else {
-        SettingsCaption(SetupText.launchNeedsSetup, size: 12)
+      }
+      if !modeNote.isEmpty {
+        SettingsCaption(modeNote, size: 12).accessibilityIdentifier("permission-mode-note")
       }
     }
     // the agent's own file and process say what runs, and nothing announces a change there: looked at while the page is open
@@ -291,7 +290,7 @@ extension SettingsView {
         .frame(width: 170)
         .accessibilityLabel(MacSettingsText.problemsInTitle)
       }
-      if !threads.readable {
+      if !threads.readable, model.configured {
         SettingsCaption(ThreadChoices.note(threads), color: SP.orange, size: 12).padding(.horizontal, 18).padding(.bottom, 10)
       }
     }

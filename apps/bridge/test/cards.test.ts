@@ -82,6 +82,17 @@ describe('cards', () => {
     expect(h.notes).toHaveLength(1)
   })
 
+  test('a tap on an undo card left open by an older version closes it and says nothing changed', async () => {
+    h = await startHarness()
+    const card = { ...(await makeCard()), id: 'c_01JBF3V7Q8K2M4N6P8R0S2T4V1', kind: 'undo' } as CardT
+    card.payload_hash = payloadHash(bindingFrom(card))
+    h.bridge.ctx.ledger.create(card, 'bridge')
+    await pushCardResolvePastRelay(h, card, card.payload_hash)
+    const failed = await h.relay.expectFrame('card.update', (f) => f.card_id === card.id && f.state === 'failed')
+    expect(failed.result?.text).toBe('Undo was removed from Talos. Nothing was changed.')
+    expect(h.notes).toHaveLength(0)
+  })
+
   test('replaying the same card.resolve frame is answered consumed and never runs twice', async () => {
     h = await startHarness()
     const card = await makeCard()
@@ -294,7 +305,7 @@ describe('cards', () => {
   test(
     'a waiting card the relay lost is sent again after a reconnect and can be answered; an answered one is not',
     async () => {
-      h = await startHarness()
+      h = await startHarness({ bridge: { random: () => -1.9 } }) // redials after 40 ms, not a second
       const creates = (id: string) =>
         h.relay.rec.of('card.create', 'from_bridge').filter((f) => (f as { card: CardT }).card.id === id)
       const answered = await makeCard({ title: 'Answered' })
@@ -643,7 +654,7 @@ describe('an in-app tap made before the Mac slept', () => {
         const state = dropRefusals()
         h.relay.sendToBridge(f, { durable: true })
         await waitFor(() => state.tried === 1, 5000, 'the bridge to try the refusal')
-        await sleep(t(300)) // start point: the failed send was seen just above; then the bridge would have marked the tap seen
+        await sleep(50) // start point: the failed send was seen just above; then the bridge would have marked the tap seen
         expect(h.bridge.ctx.store.hasSeen(f.id)).toBe(false) // not forgotten
         expect(state.acks).toBe(0)
         state.drop = false
@@ -688,7 +699,7 @@ describe('an in-app tap made before the Mac slept', () => {
         state.drop = true
         h.relay.sendToBridge(f, { durable: true })
         await eventually(() => expect(state.tried).toBe(1))
-        await sleep(t(300)) // start point: the failed resend was seen just above; an ack would have followed it
+        await sleep(50) // start point: the failed resend was seen just above; an ack would have followed it
         expect(state.acks).toBe(2)
       },
       t(60_000),
@@ -705,7 +716,7 @@ describe('an in-app tap made before the Mac slept', () => {
         await h.waitNotes(1)
         h.relay.sendToBridge(f, { durable: true })
         await pinged() // start point (bridge side: the replay has reached the bridge); then a quiet window
-        await sleep(t(300))
+        await sleep(50)
         expect(h.notes).toHaveLength(1)
         expect(state.tried).toBe(0)
         expect(errorsFor(String(f.id))).toHaveLength(0)

@@ -1,5 +1,5 @@
-// Which shipped files change a login session's launchd, and that each asks its guard (or an injected runner) first. A read-only
-// scan, split from scripts/chronos-launchctl-reach.test.ts (whose installer runs are slow) so it can be gated on every file it reads.
+// Which shipped files change a login session's launchd, and that each asks its guard (or an injected runner) first. A read-only scan;
+// the guard itself is run in chronos-launchd-guard.test.ts, uninstall-chronos-moved.test.ts and uninstall-purge-app.test.ts.
 // The bridge and the desktop app are scanned too (LAUNCHD-REACH-BRIDGE, #2077). Two shapes count as a call: launchctl next to its verb
 // (a shell line, `run('launchctl', ['kickstart'`, Swift's `["/bin/launchctl", "kickstart"`), and, in a file that names launchctl, a
 // runner given an argument list that starts with the verb (`ctl(['bootout', svc])`).

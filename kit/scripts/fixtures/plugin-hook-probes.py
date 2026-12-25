@@ -6,7 +6,7 @@ Claude Code would (CLAUDE_PROJECT_DIR = the agent, the working directory = the a
 a temp HOME and XDG folders. The checks:
   * every registered command runs and does not crash;
   * the hooks that read the agent (session-start, statusline, memory-reflex, append-only-guard, timeline-guard, ...) act on the
-    agent's files, and the ones that write (claim-gate, channel-debt, agent-log, compaction-guard, hands-free) write into the
+    agent's files, and the ones that write (channel-debt, agent-log, compaction-guard, hands-free) write into the
     agent folder or the agent's own state folder, named after the agent;
   * nothing is created, changed or removed inside the release, and the state folder holds no dir named after the release.
 The hook scripts are never given the agent folder any other way, so a hook that still used its own location fails here.
@@ -162,10 +162,6 @@ r = run("bsd-sed-guard.py", "", {"tool_name": "Bash", "tool_input": {"command": 
 check("bsd-sed-guard runs (it blocks only with Apple's sed; elsewhere it stands down)", not crashed(r), r.stderr[-200:])
 
 # ---------------------------------------------------------------- the ones that write
-r = run("claim-gate.py", "", {"last_assistant_message": "There is no such file in the project.", "session_id": "s1"})
-check("claim-gate (Stop) queues its notice in the agent's state folder", os.path.isfile(os.path.join(SD, "claim-gate-pending.json")), r.stderr[-200:])
-r = run("claim-gate.py", "inject", {"prompt": "next", "session_id": "s1"})
-check("claim-gate (inject) hands the notice back from there", "CLAIM GATE" in r.stdout, r.stdout[:200] + r.stderr[:200])
 run("channel-debt.py", "arm", {"prompt": '<channel source="talos-app" chat_id="4242" message_id="1" kind="text">hello</channel>'})
 check("channel-debt (arm) records the debt in the agent's state folder", os.path.isfile(os.path.join(SD, "channel-debt.json")))
 r = run("channel-debt.py", "check", {})

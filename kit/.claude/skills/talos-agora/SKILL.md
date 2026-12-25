@@ -55,8 +55,7 @@ Save to `memory/briefs/council-<date>-<slug>.md` and show the user the short ver
 4. **What would change the call:** the facts to check first, cheapest first.
 5. **Your own disagreement**, if you have one. You are a seat in the room too; do not launder your view as consensus.
 
-Then log it as a judgment call in `memory/decisions-ledger.md` with `outcome: pending` and a falsifiable condition
-([R-25]), so the council's track record can be graded later.
+Then log it as a judgment call in `memory/decisions-ledger.md` with `outcome: pending` and a falsifiable condition, so the council's track record can be graded later.
 
 ## Rules
 

@@ -120,16 +120,6 @@ describe('thread management via config.patch', () => {
     expect(h.notes.some((n) => n.content.startsWith('The owner changed threads'))).toBe(false)
   })
 
-  test('a bad colour key is refused as bad_frame and nothing is written', async () => {
-    h = await startHarness()
-    await h.relay.expectFrame('config.sync', () => true, { direction: 'from_bridge' })
-    const cfg = onDisk()
-    const threads = cfg.threads.map((t: object) => ({ ...t, color: '#ff0000' }))
-    const f = await h.app.sendConfigPatch(cfg.rev, { threads })
-    expect(await errFor(f.id)).toBe('bad_frame')
-    expect(onDisk().rev).toBe(cfg.rev)
-  })
-
   test('patch semantics per thread: an omitted key keeps its value, null clears it; the sync names the patch', async () => {
     h = await startHarness()
     await h.relay.expectFrame('config.sync', () => true, { direction: 'from_bridge' })

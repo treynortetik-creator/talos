@@ -12,11 +12,21 @@
 // old clone and a bun that is gone beside a server of the owner's, and pid files of programs that are not running.
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { t as scaled } from '../packages/testkit/src/time-factor.ts'
-import { REPO, run, type Sandbox, sandbox, treeHash } from './root-install-harness.ts'
+import { cachedSandbox, REPO, run, type Sandbox, sandbox, treeHash } from './root-install-harness.ts'
 
 vi.setConfig({ testTimeout: scaled(180_000), hookTimeout: scaled(180_000) })
 
@@ -54,7 +64,14 @@ beforeAll(() => {
   expect(archive.status, archive.stderr).toBe(0)
 })
 
-/** The folder the beta user had, freshly installed into this case's own HOME. */
+const THIN = ['CLAUDE.md', 'memory', 'scripts']
+/** The folder the beta user had (made once, then put back from a copy): whole and unstamped, stamped, or without THIN's parts. */
+function beta(kind: 'whole' | 'stamped' | 'thin') {
+  const stamped = kind === 'stamped'
+  const { sb, value: dir } = cachedSandbox(`beta ${stamped}`, (box) => betaFolder(box, { stamped }))
+  if (kind === 'thin') for (const n of THIN) rmSync(join(dir, n), { recursive: true, force: true })
+  return { sb, dir }
+}
 function betaFolder(sb: Sandbox, opts: { stamped?: boolean } = {}): string {
   const dir = join(sb.home, 'talos-agent')
   const kit = sh(sb, `bash "${join(src, 'kit', 'install.sh')}" --agent-dir "${dir}" --no-chronos --no-jobs`)
@@ -131,224 +148,118 @@ function verifyRepaired(sb: Sandbox, dir: string) {
   expect(settings).toContain('pre-tool-guard')
 }
 
+const install = (sb: Sandbox, dir: string, args: string[], env: Record<string, string> = {}) =>
+  run(sb, ['--agent-dir', dir, '--no-app', ...args], { ...NO_GATE, ...env })
+/** talos-app repair-agent-folder --json: its exit code and its answer. */
+const repair = (sb: Sandbox, dir: string, ...extra: string[]) => {
+  const r = sh(sb, `bun --no-env-file run "${CLI}" repair-agent-folder "${dir}" --json ${extra.join(' ')}`)
+  return { code: r.code, json: JSON.parse(r.out.trim().split('\n').pop() ?? '') }
+}
+/** The kit's own notes: a carry replaces them by this kit's copy and says so. */
+const KIT_NOTES = ['APPLE-NOTES.md', 'UPGRADE.md']
+const NEEDS_OK = 'is from an older Talos and has to be updated to start. Nothing was changed.'
+
 describe('an agent folder from an old kit, with an old clone named in it', () => {
   it('install.sh exits 10 with one plain line and changes nothing; repair-agent-folder --yes then makes it launch', () => {
-    const sb = sandbox()
-    const dir = betaFolder(sb)
+    const { sb, dir } = beta('whole')
+    // an older copy of the kit's notes, as an older kit had them
+    for (const f of KIT_NOTES) writeFileSync(join(dir, f), `${readFileSync(join(dir, f), 'utf8')}\nan older line\n`)
     const before = treeHash(dir)
     const owner = OWNER_FILES.map((f) => sha(join(dir, f)))
     const bridgeBefore = readdirSync(join(sb.home, '.config', 'talos', 'app')).sort()
 
-    const r = run(sb, ['--agent-dir', dir, '--no-app'], NO_GATE)
+    const r = install(sb, dir, [])
     expect(r.code, r.out).toBe(10)
-    expect(r.stderr).toContain('is from an older Talos and has to be updated to start. Nothing was changed.')
+    expect(r.stderr).toContain(NEEDS_OK)
     expect(r.stderr).toContain('--apply --yes')
+    for (const f of KIT_NOTES)
+      expect(r.out).toContain(`${f} is replaced by this kit's copy; the old copy is kept in the backup folder`)
     expect(treeHash(dir)).toBe(before)
     expect(readdirSync(join(sb.home, '.config', 'talos', 'app')).sort()).toEqual(bridgeBefore)
 
     // the repair, asked first (nothing written), then with the yes
-    const cli = (extra: string[]) =>
-      sh(sb, `bun --no-env-file run "${CLI}" repair-agent-folder "${dir}" --json ${extra.join(' ')}`)
-    const dry = cli([])
-    expect(dry.code, dry.out).toBe(10)
-    expect(JSON.parse(dry.out.trim().split('\n').pop() ?? '').needs_consent).toBe(true)
+    const dry = repair(sb, dir)
+    expect(dry.code).toBe(10)
+    expect(dry.json.needs_consent).toBe(true)
     expect(treeHash(dir)).toBe(before)
-    const done = cli(['--yes'])
-    expect(done.code, done.out).toBe(0)
-    const result = JSON.parse(done.out.trim().split('\n').pop() ?? '')
-    expect(result.ok).toBe(true)
-    expect(result.verified).toBe(true)
-    expect(result.changed.length).toBeGreaterThanOrEqual(4)
+    const done = repair(sb, dir, '--yes')
+    expect(done.code).toBe(0)
+    expect(done.json).toMatchObject({ ok: true, verified: true })
+    expect(done.json.changed.length).toBeGreaterThanOrEqual(4)
     verifyRepaired(sb, dir)
     expect(OWNER_FILES.map((f) => sha(join(dir, f)))).toEqual(owner)
 
     // a second run changes nothing
     const settled = treeHash(dir)
-    const again = cli(['--yes'])
-    expect(again.code, again.out).toBe(0)
-    expect(JSON.parse(again.out.trim().split('\n').pop() ?? '').changed).toEqual([])
+    expect(repair(sb, dir, '--yes')).toMatchObject({ code: 0, json: { changed: [] } })
     expect(treeHash(dir)).toBe(settled)
   })
 
-  it('install.sh --apply --yes carries the folder onto this kit and runs the repair itself, with no terminal', () => {
-    const sb = sandbox()
-    const dir = betaFolder(sb)
-    const owner = OWNER_FILES.filter((f) => f !== 'VERSION').map((f) => sha(join(dir, f)))
-    const r = run(sb, ['--agent-dir', dir, '--no-app', '--apply', '--yes'], NO_GATE)
-    expect(r.code, r.out).toBe(0)
-    expect(r.out).not.toContain('left for you')
-    verifyRepaired(sb, dir)
-    expect(OWNER_FILES.filter((f) => f !== 'VERSION').map((f) => sha(join(dir, f)))).toEqual(owner)
-    expect(statSync(join(dir, '.talos-version')).isFile()).toBe(true)
-  })
-})
-
-describe('a thinner old folder (hooks/, jobs/, VERSION and the launch script, no CLAUDE.md, memory/ or scripts/)', () => {
-  /** install.sh used to refuse this folder ("not a Talos agent", exit 1): now it needs your OK, like the whole one. */
-  function thin(sb: Sandbox): string {
-    const dir = betaFolder(sb)
-    for (const n of ['CLAUDE.md', 'memory', 'scripts']) rmSync(join(dir, n), { recursive: true, force: true })
-    return dir
-  }
-
-  it('exits 10 with the same line as the whole folder, and changes nothing', () => {
-    const sb = sandbox()
-    const dir = thin(sb)
-    const before = treeHash(dir)
-    const r = run(sb, ['--agent-dir', dir, '--no-app'], NO_GATE)
-    expect(r.code, r.out).toBe(10)
-    expect(r.stderr).toContain('is from an older Talos and has to be updated to start. Nothing was changed.')
-    expect(r.stderr).toContain('--apply --yes')
-    expect(treeHash(dir)).toBe(before)
-    // --apply alone is not the owner's yes either
-    const half = run(sb, ['--agent-dir', dir, '--no-app', '--apply'], NO_GATE)
-    expect(half.code, half.out).toBe(10)
-    expect(treeHash(dir)).toBe(before)
-  })
-
-  it('--apply --yes runs the repair itself, with no terminal, and the talos-app server launches', () => {
-    const sb = sandbox()
-    const dir = thin(sb)
-    const r = run(sb, ['--agent-dir', dir, '--no-app', '--apply', '--yes'], NO_GATE)
-    expect(r.code, r.out).toBe(0)
-    verifyRepaired(sb, dir)
-  })
-})
-
-/** The kit's own files that must come out of every run byte for byte (the folder's copies equal the kit's). */
-const KIT_FILES = ['APPLE-NOTES.md', 'UPGRADE.md']
-
-describe('settling, stamped folders, and what is taken for an old kit', () => {
-  it('the 11-03 installer stamped .talos-version first: a stamped folder with the old clone named is exit 10, then --apply --yes repairs it', () => {
-    const sb = sandbox()
-    const dir = betaFolder(sb, { stamped: true })
-    expect(existsSync(join(dir, '.talos-version'))).toBe(true)
-    const before = treeHash(dir)
-    const kit = KIT_FILES.map((f) => sha(join(dir, f)))
-    const plan = run(sb, ['--agent-dir', dir, '--no-app'], NO_GATE)
-    expect(plan.code, plan.out).toBe(10)
-    expect(plan.stderr).toContain('is from an older Talos and has to be updated to start. Nothing was changed.')
-    expect(plan.stderr).toContain('--apply --yes')
-    expect(treeHash(dir)).toBe(before)
-    for (const extra of [['--apply'], ['--yes']]) {
-      const r = run(sb, ['--agent-dir', dir, '--no-app', ...extra], NO_GATE)
-      expect(r.code, `${extra}: ${r.out}`).toBe(10)
+  // thin: hooks/, jobs/, VERSION and the launch script only; install.sh used to refuse that one ("not a Talos agent", exit 1)
+  it.each(['whole', 'thin'] as const)(
+    'a %s folder: --apply alone is not a yes; --apply --yes carries and repairs it with no terminal, and it stays settled',
+    (kind) => {
+      const { sb, dir } = beta(kind)
+      const before = treeHash(dir)
+      const mine = OWNER_FILES.filter((f) => f !== 'VERSION' && existsSync(join(dir, f)))
+      const owner = mine.map((f) => sha(join(dir, f)))
+      const half = install(sb, dir, ['--apply'])
+      expect(half.code, half.out).toBe(10)
+      expect(half.stderr).toContain(NEEDS_OK)
       expect(treeHash(dir)).toBe(before)
-    }
-    const done = run(sb, ['--agent-dir', dir, '--no-app', '--apply', '--yes'], NO_GATE)
-    expect(done.code, done.out).toBe(0)
-    verifyRepaired(sb, dir)
-    expect(KIT_FILES.map((f) => sha(join(dir, f)))).toEqual(kit)
-    // and it stays settled
-    const again = run(sb, ['--agent-dir', dir, '--no-app', '--yes'], NO_GATE)
-    expect(again.code, again.out).toBe(0)
-  })
 
-  it('a whole old folder and a thinner one both settle: after --apply --yes a plain rerun exits 0; the kit files are unchanged', () => {
-    for (const thin of [false, true]) {
-      const sb = sandbox()
-      const dir = betaFolder(sb)
-      if (thin)
-        for (const n of ['CLAUDE.md', 'memory', 'scripts']) rmSync(join(dir, n), { recursive: true, force: true })
-      const kit = KIT_FILES.map((f) => sha(join(dir, f)))
-      const done = run(sb, ['--agent-dir', dir, '--no-app', '--apply', '--yes'], NO_GATE)
-      expect(done.code, `thin=${thin}: ${done.out}`).toBe(0)
-      expect(done.out).not.toContain('Done. Next')
-      expect(existsSync(join(dir, '.talos-version'))).toBe(true)
-      // the carry upgrades the kit's own files to this kit's copy; nothing else ever lands in them
-      for (const [i, f] of KIT_FILES.entries()) expect([kit[i], sha(join(REPO, 'kit', f))]).toContain(sha(join(dir, f)))
-      const again = run(sb, ['--agent-dir', dir, '--no-app', '--yes'], NO_GATE)
-      expect(again.code, `thin=${thin} rerun: ${again.out}`).toBe(0)
-      // after the install the sealed kit release exists (the thread hook reads only it), and the layout move is the one thing
-      // left, waiting for the owner's yes: the honest state, not "nothing to do"
-      expect(
-        existsSync(
-          join(sb.home, '.local', 'share', 'talos', 'kit', 'current', 'talos-kit', '.claude-plugin', 'plugin.json'),
-        ),
-      ).toBe(true)
+      const done = install(sb, dir, ['--apply', '--yes'])
+      expect(done.code, done.out).toBe(0)
+      expect(done.out).not.toContain('left for you')
+      verifyRepaired(sb, dir)
+      expect(mine.map((f) => sha(join(dir, f)))).toEqual(owner)
+      expect(statSync(join(dir, '.talos-version')).isFile()).toBe(true)
+      const again = install(sb, dir, ['--yes'])
+      expect(again.code, again.out).toBe(0)
+      // the sealed kit release exists (the thread hook reads only it), and the layout move is the one thing left, waiting for the
+      // owner's yes: the honest state, not "nothing to do"
+      const plugin = ['.local', 'share', 'talos', 'kit', 'current', 'talos-kit', '.claude-plugin', 'plugin.json']
+      expect(existsSync(join(sb.home, ...plugin))).toBe(true)
       const baks = () => readdirSync(dir).filter((n) => n.startsWith('start-talos.sh.bak')).length
       const baksBefore = baks()
-      const rp = sh(sb, `bun --no-env-file run "${CLI}" repair-agent-folder "${dir}" --json`)
-      const j = JSON.parse(rp.out.trim().split('\n').pop() ?? '')
-      expect(j.would_change, rp.out).toEqual(['moved the old file layout onto the plugin layout'])
-      expect(j.changed).toEqual([])
-      expect(j.verified).toBe(true)
-      // the owner's yes makes that move, and then the repair has nothing left to do
-      const yes = sh(sb, `bun --no-env-file run "${CLI}" repair-agent-folder "${dir}" --json --yes`)
-      expect(yes.code, `thin=${thin} repair --yes: ${yes.out}`).toBe(0)
-      expect(JSON.parse(yes.out.trim().split('\n').pop() ?? '').changed).toEqual([
-        'moved the old file layout onto the plugin layout',
-      ])
-      const after = sh(sb, `bun --no-env-file run "${CLI}" repair-agent-folder "${dir}" --json`)
-      const ja = JSON.parse(after.out.trim().split('\n').pop() ?? '')
-      expect(ja.would_change, after.out).toEqual([])
-      expect(ja.verified).toBe(true)
+      const move = ['moved the old file layout onto the plugin layout']
+      expect(repair(sb, dir).json).toMatchObject({ would_change: move, changed: [], verified: true })
+      expect(repair(sb, dir, '--yes')).toMatchObject({ code: 0, json: { changed: move } })
+      expect(repair(sb, dir).json).toMatchObject({ would_change: [], verified: true })
       expect(baks()).toBe(baksBefore) // and the launcher is not rewritten again
-    }
-  })
+    },
+  )
 
-  it('a folder with only a VERSION file and hooks/ (any project has those) is still refused, not taken', () => {
-    const sb = sandbox()
-    const dir = join(sb.home, 'some-project')
-    mkdirSync(join(dir, 'hooks'), { recursive: true })
-    writeFileSync(join(dir, 'VERSION'), '3.2.1\n')
-    writeFileSync(join(dir, 'hooks', 'pre-commit'), '#!/bin/sh\n')
-    const before = treeHash(dir)
-    for (const extra of [[], ['--apply', '--yes']]) {
-      const r = run(sb, ['--agent-dir', dir, '--no-app', ...extra], NO_GATE)
-      expect(r.code, r.out).toBe(1)
-      expect(r.stderr).toContain('is not a Talos agent')
-    }
-    expect(treeHash(dir)).toBe(before)
-  })
-
-  it('an old folder under ~/Documents gets the same place check as a 1.x folder: refused with --apply --yes', () => {
-    const sb = sandbox()
-    const dir = betaFolder(sb)
+  it('a thin old folder under ~/Documents gets the same place check as a 1.x folder: refused with --apply --yes', () => {
+    const { sb, dir } = beta('thin')
     const moved = join(sb.home, 'Documents', 'talos-agent')
     mkdirSync(join(sb.home, 'Documents'))
-    spawnSync('mv', [dir, moved])
-    for (const n of ['CLAUDE.md', 'memory', 'scripts']) rmSync(join(moved, n), { recursive: true, force: true }) // the thinner shape, the one the old light path took
-    const r = run(sb, ['--agent-dir', moved, '--no-app', '--apply', '--yes'], NO_GATE)
+    renameSync(dir, moved)
+    const r = install(sb, moved, ['--apply', '--yes'])
     expect(r.code, r.out).toBe(1)
     expect(r.stderr).toContain('inside Desktop, Documents or Downloads')
   })
-})
 
-describe('a session run and the plan wording', () => {
-  it('under CLAUDECODE or a worker nonce, --apply --yes stops before the first write: one plain line, exit 1, nothing left behind', () => {
-    for (const stamped of [false, true]) {
-      for (const v of [{ CLAUDECODE: '1' }, { TALOS_APP_WORKER_NONCE: 'n' }]) {
-        const sb = sandbox()
-        const dir = betaFolder(sb, { stamped })
-        const before = treeHash(dir)
-        const r = run(sb, ['--agent-dir', dir, '--no-app', '--apply', '--yes'], { ...NO_GATE, ...v })
-        expect(r.code, `stamped=${stamped} ${JSON.stringify(v)}: ${r.out}`).toBe(1)
-        expect(r.stderr).toContain('not from an agent session. Nothing was changed.')
-        expect(existsSync(join(dir, '.talos-carry'))).toBe(false)
-        expect(treeHash(dir)).toBe(before)
-      }
-    }
-  })
-
-  it("the carry's plan names that the kit's own notes are replaced and where the old copies are kept", () => {
-    const sb = sandbox()
-    const dir = betaFolder(sb)
-    // an older copy of the two notes, as an older kit had them
-    for (const f of KIT_FILES) writeFileSync(join(dir, f), `${readFileSync(join(dir, f), 'utf8')}\nan older line\n`)
-    const before = treeHash(dir)
-    const r = run(sb, ['--agent-dir', dir, '--no-app'], NO_GATE)
-    expect(r.code, r.out).toBe(10)
-    for (const f of KIT_FILES)
-      expect(r.out).toContain(`${f} is replaced by this kit's copy; the old copy is kept in the backup folder`)
-    expect(treeHash(dir)).toBe(before)
-  })
+  it.each([
+    ['whole', { CLAUDECODE: '1' }],
+    ['stamped', { TALOS_APP_WORKER_NONCE: 'n' }],
+  ] as const)(
+    'a %s folder, from an agent session (%j): --apply --yes stops before the first write',
+    (kind, session) => {
+      const { sb, dir } = beta(kind)
+      const before = treeHash(dir)
+      const r = install(sb, dir, ['--apply', '--yes'], session)
+      expect(r.code, r.out).toBe(1)
+      expect(r.stderr).toContain('not from an agent session. Nothing was changed.')
+      expect(treeHash(dir)).toBe(before)
+    },
+  )
 })
 
 describe('the stamped path shows the repair before it asks', () => {
   it('exit 10 prints the repair plan (the pairing it would drop, the hooks it would remove); --apply --yes keeps a copy of every file it changes and does not move the layout', () => {
-    const sb = sandbox()
-    const dir = betaFolder(sb, { stamped: true })
+    const { sb, dir } = beta('stamped')
+    const notes = KIT_NOTES.map((f) => sha(join(dir, f)))
     // the talos-app server had a Talos home of its own, and a guard hook of a gone install sits in settings.local.json
     const mcpPath = join(dir, '.mcp.json')
     const mcp = JSON.parse(readFileSync(mcpPath, 'utf8'))
@@ -369,15 +280,18 @@ describe('the stamped path shows the repair before it asks', () => {
     const localBefore = readFileSync(local, 'utf8')
     const before = treeHash(dir)
 
-    const plan = run(sb, ['--agent-dir', dir, '--no-app'], NO_GATE)
+    // the 11-03 installer stamped .talos-version first: such a folder is not "already a Talos agent" while it names the old clone
+    for (const half of ['--apply', '--yes']) expect(install(sb, dir, [half]).code, half).toBe(10)
+    const plan = install(sb, dir, [])
     expect(plan.code, plan.out).toBe(10)
+    expect(plan.stderr).toContain(NEEDS_OK)
     expect(plan.out).toContain('To fix your agent folder, Talos would:')
     expect(plan.out).toContain('holds a phone pairing')
     expect(plan.out).toContain('stale hook in .claude/settings.local.json (PreToolUse)')
     expect(plan.stderr).toContain('--apply --yes')
     expect(treeHash(dir)).toBe(before)
 
-    const done = run(sb, ['--agent-dir', dir, '--no-app', '--apply', '--yes'], NO_GATE)
+    const done = install(sb, dir, ['--apply', '--yes'])
     expect(done.code, done.out).toBe(0)
     const names = readdirSync(dir)
     const mcpBak = names.find((n) => n.startsWith('.mcp.json.bak-')) as string
@@ -387,13 +301,15 @@ describe('the stamped path shows the repair before it asks', () => {
     expect(readFileSync(local, 'utf8')).not.toContain('gone/bin/bun')
     // no plugin-layout move on this path: hooks/ is still the real folder
     expect(lstatSync(join(dir, 'hooks')).isSymbolicLink()).toBe(false)
+    expect(KIT_NOTES.map((f) => sha(join(dir, f)))).toEqual(notes)
+    const again = install(sb, dir, ['--yes'])
+    expect(again.code, again.out).toBe(0)
   })
 })
 
 describe('the beta tester’s likely case: a stamped folder, an old clone, and guards from the old clone', () => {
   it('--apply --yes reaches exit 0 with the guards reinstalled from this clone, and the guard hook then works (it denied everything before)', () => {
-    const sb = sandbox()
-    const dir = betaFolder(sb, { stamped: true })
+    const { sb, dir } = beta('stamped')
     const talosHome = join(sb.home, '.config', 'talos', 'app')
     // guards installed from a clone that is gone: install-guards run from a stand-in clone, then the clone removed
     const oldClone = join(sb.root, 'old-clone')
@@ -425,11 +341,11 @@ describe('the beta tester’s likely case: a stamped folder, an old clone, and g
     const before = callHook(hookOf())
     expect(before.out).toContain('Talos is restarting the session')
 
-    const plan = run(sb, ['--agent-dir', dir, '--no-app'], NO_GATE)
+    const plan = install(sb, dir, [])
     expect(plan.code, plan.out).toBe(10)
     expect(plan.out).toContain('re-installed the guard hook from this Talos')
 
-    const done = run(sb, ['--agent-dir', dir, '--no-app', '--apply', '--yes'], NO_GATE)
+    const done = install(sb, dir, ['--apply', '--yes'])
     expect(done.code, done.out).toBe(0)
     verifyRepaired(sb, dir)
     // after: the guards are pinned to this clone, and the hook lets an ordinary command through

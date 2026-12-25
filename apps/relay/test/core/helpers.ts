@@ -22,7 +22,6 @@ export function kit(relay: TestRelay) {
   return { app, bridge, connectedApp }
 }
 
-/** Moves a fake clock forward in steps, letting socket I/O (pongs, acks) run between steps. */
 /** When the relay's hub last heard from its connected bridge (its own dead-man clock), or undefined with no bridge connected. */
 export function bridgeHeardAt(r: TestRelay): number | undefined {
   const b = (r.runtime.hub as unknown as { bridge?: { authed?: boolean; lastInbound: number } | null }).bridge
@@ -49,23 +48,30 @@ export async function advanceHeard(clock: FakeClock, ms: number, relays: readonl
   }
 }
 
+/** Lets what a clock step started run: a loopback message takes a few turns of the event loop, sealing and signing a push a few ms. */
+async function settle() {
+  for (let i = 0; i < 8; i++) await new Promise<void>((r) => setImmediate(r))
+  await sleep(3)
+}
+
+/** Moves a fake clock forward in steps, letting socket I/O (pongs, acks) run between steps. */
 export async function advance(clock: FakeClock, ms: number, step = 20_000) {
   for (let left = ms; left > 0; left -= step) {
     clock.advance(Math.min(step, left))
-    await sleep(15)
+    await settle()
   }
 }
 
 /**
  * `ms` of fake time with no bridge to ping, as a Mac or a relay asleep: the clock jumps to `tail` before the end (each timer
  * that came due fires once, not once per step), then the last `tail` goes in ordinary steps, so the looks just before the end
- * still run. Stepping hours in 5-minute steps cost a 15 ms real pause each, seconds a test.
+ * still run. Stepping hours costs a real pause each step, seconds a test.
  */
 export async function asleep(clock: FakeClock, ms: number, tail = 3_600_000, step = 5 * 60_000) {
   if (ms > tail) {
     clock.set(clock.now() + ms - tail)
     clock.advance(0)
-    await sleep(15)
+    await settle()
   }
   await advance(clock, Math.min(ms, tail), step)
 }
@@ -160,8 +166,6 @@ export async function silentBridge(
       }),
   }
 }
-
-export const newConn = () => `cn_${'a'.repeat(22)}`
 export const sub = (n = 1) => ({
   endpoint: `https://push.example.com/send/${n}`,
   keys: { p256dh: 'p256dh-key', auth: 'auth-key' },

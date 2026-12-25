@@ -53,9 +53,12 @@ struct SlackBotsTests {
     #expect(GuardsRefresh.resolveCommand(settings: nil, bunCandidates: [], unsafeRoots: [], isExecutable: { _ in true }, realPath: { $0 }, fileExists: { _ in true }) == .failed("guards settings unreadable"))
   }
 
+  /// #2051: every reader of the thread folders sees the SDK threads too (the pane lists leave them out: they are the bridge runner's).
   @Test func theSharedFolderListHoldsPaneAndSdkThreadsAndEveryUserOfItSeesThem() {
     let cfg = Data(#"{"default_thread":"general","dedicated":{"enabled":true},"threads":[{"id":"general","kind":"fixed"},{"id":"p","kind":"fixed","session":"dedicated","session_opts":{"cwd":"/home/alex/pane"}},{"id":"s","kind":"fixed","session":"dedicated","runtime":"sdk","session_opts":{"cwd":"/home/alex/sdk"}}]}"#.utf8)
-    #expect(Set(DedicatedSettings.parse(cfg).folders) == ["/home/alex/pane", "/home/alex/sdk"])
+    let parsed = DedicatedSettings.parse(cfg)
+    #expect(parsed.sdkThreads["s"] != nil && parsed.threads["s"] == nil, "an SDK thread is not in the pane list")
+    #expect(Set(parsed.folders) == ["/home/alex/pane", "/home/alex/sdk"])
     let guards = GuardsRefresh.sessionFolders(talosHome: "/home/alex/.talos", agentDir: "/home/alex/agent", configJSON: cfg, tmpRoots: [], realPath: { $0 })
     #expect(guards.contains("/home/alex/sdk") && guards.contains("/home/alex/pane"))
     let setup = AgentFolderSetup.sessionFolders(talosHome: "/home/alex/.talos", agentDir: "/home/alex/agent", configJSON: cfg, supportDir: "/home/alex/support")

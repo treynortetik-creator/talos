@@ -226,6 +226,16 @@ export function createSocketRequests(c: SocketCtx) {
     })
   }
 
+  /** Signs and sends a frame nothing answers (`thread.warm`): only while connected and paired, never queued. */
+  async function tellMac(frame: Record<string, unknown>): Promise<void> {
+    if (!c.canSend() || !store.getState().devicePinned) return
+    const k = await c.ensureKey()
+    const head = { v: 1, id: newUlid(), ts: signedTs() }
+    const signed = await signOwnerFrame({ ...head, ...frame, device_id: k.deviceId }, k.privateKey)
+    if (c.canSend()) c.ws?.send(JSON.stringify(signed))
+  }
+
+  c.tellMac = tellMac
   c.askRead = askRead
   c.fetchMediaSigned = fetchMediaSigned
   c.flushMediaFetches = flushMediaFetches

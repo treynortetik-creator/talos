@@ -13,7 +13,7 @@ public enum RestartAgentMenu {
   }
 
   /// #1655: the SDK menu's Start: shown whenever the helper's Main is stopped (the owner's Stop, a failed start), whatever the
-  /// "Start my agent when Talos opens" setting says (that one only decides what an open does on its own).
+  /// "Start Talos when the app opens" setting says (that one only decides what an open does on its own).
   public static func offersStart(configured: Bool, onSdk: Bool, sdkMainRunning: Bool, helperStopped: Bool) -> Bool {
     configured && onSdk && helperStopped && !sdkMainRunning
   }

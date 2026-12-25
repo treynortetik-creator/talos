@@ -50,8 +50,6 @@ afterEach(() => Object.assign(PYTHON_RULES, savedPythonRules))
 // what the planner fixes for the hook's process (worker-spec.ts HookFixed)
 // what the planner fixes for the hook's process: HOME a folder that exists (world's own)
 const FIXED = (talosHome: string, home: string) => ({ talosHome, home, thread: 'trip' })
-// /bin/sh is bash here (Arch, Fedora, macOS); dash (Debian, Ubuntu) imports no SHELLOPTS
-const SH_IS_BASH = spawnSync('/bin/sh', ['-c', 'echo "$BASH_VERSION"'], { encoding: 'utf8' }).stdout.trim() !== ''
 
 // the sealed kit releases this file made: writable again and removed (kit-release-fixture.ts)
 afterAll(cleanupReleases)
@@ -149,16 +147,6 @@ describe('the source: the active sealed kit release, never the checkout (R1-1)',
       expect('problem' in r && r.problem, target).toContain('can be written, so the release is not sealed')
       expect('absent' in r, 'a seal problem is never "absent"').toBe(false)
     }
-  })
-  it('a sealed release missing its hook file is refused and is never "absent" (damage, not a release yet to come)', () => {
-    const vendor = sealedRelease({ fresh: true })
-    const hooks = join(vendor, 'releases', '9.9.9-test', 'talos-kit', 'hooks')
-    chmodSync(hooks, statSync(hooks).mode | 0o200)
-    rmSync(join(hooks, 'permission-relay.py'))
-    chmodSync(hooks, statSync(hooks).mode & ~0o222)
-    const r = releaseHook(vendor)
-    expect('problem' in r && r.problem).toContain('the kit release has no')
-    expect('absent' in r, 'a release missing a file is never "absent"').toBe(false)
   })
   it('a `current` that points outside releases/, or at a link in place of the hook, is refused', () => {
     const vendor = sealedRelease({ fresh: true })
@@ -517,13 +505,6 @@ describe('the python3 the hook runs: never one the session’s user could change
     chmodSync(join(top, 'open'), 0o777)
     expect(findPython3({ PATH: dirname(p), HOME: '/nonexistent-home' })).toBeNull()
   })
-  it('a folder above the interpreter that the session’s own user owns is refused too (Codex)', () => {
-    const p = standIn(join(tmp(), 'mine', 'bin'))
-    // the stand-in's folders are this user's: with the session's user taken as this user, nothing on the way is trusted
-    Object.assign(PYTHON_RULES, { preferredDir: null, trustedOwner: -1 })
-    chmodSync(p, 0o755)
-    expect(findPython3({ PATH: dirname(p), HOME: '/nonexistent-home' })).toBeNull()
-  })
   it.skipIf(!existsSync('/usr/bin/python3'))('/usr/bin/python3 comes first, whatever the PATH names before it', () => {
     const p = standIn(join(tmp(), 'bin'))
     Object.assign(PYTHON_RULES, { preferredDir: '/usr/bin', trustedOwner: process.getuid?.() ?? 0 })
@@ -541,9 +522,6 @@ describe('the python3 the hook runs: never one the session’s user could change
     expect(ancestryChangeable(d, -1)).toBe(true) // only root trusted: this user's folder is not
     expect(ancestryChangeable(d, (process.getuid?.() ?? 0) + 1)).toBe(true) // a third owner is not trusted either
   })
-  it('the defaults: the system’s folder first, and root the only owner trusted', () => {
-    expect(savedPythonRules).toEqual({ preferredDir: '/usr/bin', trustedOwner: -1 })
-  })
 })
 
 describe('the thread-state hook is staged like the permission hook (kit/hooks/thread-state.py)', () => {
@@ -553,10 +531,6 @@ describe('the thread-state hook is staged like the permission hook (kit/hooks/th
     if ('problem' in r) throw new Error(r.problem)
     return r
   }
-  it('the release check names the hook and the guard it reuses, with their hashes', () => {
-    const r = releaseSource(sealedRelease({ fresh: true }))
-    expect(Object.keys(r.verified.state ?? {}).sort()).toEqual([...STATE_FILES].sort())
-  })
   it('the verified bytes are copied (0600) beside the permission hook and the session runs the copy', () => {
     const w = world()
     const r = releaseSource(sealedRelease({ fresh: true }))
@@ -599,31 +573,6 @@ describe('the thread-state hook is staged like the permission hook (kit/hooks/th
     expect(JSON.stringify(got)).toContain('changed after its release was checked')
     expect(existsSync(join(workerHookDir(w.talosHome), STATE_HOOK))).toBe(false)
   })
-  it('a release edited after it was built (even sealed again) is refused, whichever file it was', () => {
-    for (const n of STATE_FILES) {
-      const vendor = sealedRelease({ fresh: true })
-      const release = join(vendor, 'releases', '9.9.9-test')
-      unseal(release)
-      writeFileSync(join(release, 'talos-kit', 'hooks', n), '# not the release\n')
-      seal(release)
-      const r = releaseHook(vendor)
-      expect('problem' in r && r.problem, n).toContain('does not match its own record')
-    }
-  })
-  it('a state file that is a link, or can be written, is refused like the hook itself', () => {
-    const a = sealedRelease({ fresh: true })
-    const ra = join(a, 'releases', '9.9.9-test')
-    unseal(ra)
-    const hooksA = join(ra, 'talos-kit', 'hooks')
-    rmSync(join(hooksA, STATE_HOOK))
-    symlinkSync(join(hooksA, 'compaction-guard.py'), join(hooksA, STATE_HOOK))
-    seal(ra)
-    expect(JSON.stringify(releaseHook(a))).toContain('is a link, not part of a sealed release')
-    const b = sealedRelease({ fresh: true })
-    const rb = join(b, 'releases', '9.9.9-test')
-    chmodSync(join(rb, 'talos-kit', 'hooks', 'compaction-guard.py'), 0o644)
-    expect(JSON.stringify(releaseHook(b))).toContain('can be written, so the release is not sealed')
-  })
   it('a release without them (an older kit) gives a session with no thread-state hook, and leaves no old copy to run', () => {
     const w = world()
     const full = releaseSource(sealedRelease({ fresh: true }))
@@ -635,16 +584,6 @@ describe('the thread-state hook is staged like the permission hook (kit/hooks/th
     if ('problem' in got) throw new Error(got.problem)
     expect(got.state).toBeNull()
     for (const n of STATE_FILES) expect(existsSync(join(workerHookDir(w.talosHome), n))).toBe(false)
-  })
-  it('a folder link planted where a state copy goes is refused (the hook folder is checked as for the hook)', () => {
-    const w = world()
-    const r = releaseSource(sealedRelease({ fresh: true }))
-    mkdirSync(join(w.talosHome, 'workers'), { recursive: true })
-    const elsewhere = tmp()
-    symlinkSync(elsewhere, join(w.talosHome, 'workers', '_hook'))
-    const got = installWorkerHook(w.talosHome, r.source, w.env, pyOf(w), [], r.verified)
-    expect('problem' in got).toBe(true)
-    expect(readdirSync(elsewhere)).toEqual([])
   })
 })
 

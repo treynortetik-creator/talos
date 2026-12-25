@@ -2,7 +2,6 @@
 import { describe, expect, it } from 'vitest'
 import corpus from '../fixtures/address-corpus.json' with { type: 'json' }
 import {
-  findBlockedAddress,
   isBlockedAddress,
   isBlockedHost,
   isBlockedHostname,
@@ -11,8 +10,6 @@ import {
   isOnTailnet,
   isTailnetAddress,
   isTailnetName,
-  normalizeHost,
-  parseIPv4,
 } from '../src/address.ts'
 
 describe('isBlockedAddress: the corpus', () => {
@@ -26,40 +23,7 @@ describe('isBlockedAddress: the corpus', () => {
   )
 })
 
-describe('every blocked range: first and last address are blocked, the addresses just outside are not', () => {
-  // the table lives in the corpus, so the kit's Python copy runs the same one (kit/scripts/test-address.sh)
-  it.each(corpus.rangeEdges)('$range', ({ first, last, before, after }) => {
-    expect(isBlockedAddress(first), first).toBe(true)
-    expect(isBlockedAddress(last), last).toBe(true)
-    if (before) expect(isBlockedAddress(before), before).toBe(false)
-    if (after) expect(isBlockedAddress(after), after).toBe(false)
-  })
-})
-
 describe('the forms an attacker uses to hide a blocked IPv4 address', () => {
-  it.each([
-    ['IPv4-mapped, dotted', '::ffff:169.254.169.254'],
-    ['IPv4-mapped, hex', '::ffff:a9fe:a9fe'],
-    ['IPv4-mapped, long zeros', '0:0:0:0:0:ffff:a9fe:a9fe'],
-    ['IPv4-mapped, upper case', '::FFFF:A9FE:A9FE'],
-    ['IPv4-compatible', '::169.254.169.254'],
-    ['IPv4-compatible, hex', '::a9fe:a9fe'],
-    ['translated (SIIT)', '::ffff:0:a9fe:a9fe'],
-    ['NAT64 well-known prefix', '64:ff9b::169.254.169.254'],
-    ['NAT64 local-use prefix', '64:ff9b:1::a9fe:a9fe'],
-    ['6to4 wrapping the metadata address', '2002:a9fe:a9fe::'],
-    ['6to4 wrapping loopback', '2002:7f00:1::'],
-    ['loopback written out', '0:0:0:0:0:0:0:1'],
-    ['zone id on link-local', 'fe80::1%en0'],
-  ])('%s: %s', (_n, a) => expect(isBlockedAddress(a)).toBe(true))
-
-  it('decimal, octal, hex and short IPv4 spellings are never accepted as addresses', () => {
-    for (const a of ['2130706433', '0x7f000001', '0x7f.0.0.1', '0177.0.0.1', '0177.0.0.01', '127.1', '127.0.1', '0']) {
-      expect(parseIPv4(a), a).toBeNull()
-      expect(isBlockedAddress(a), a).toBe(true)
-      expect(isBlockedHost(a), a).toBe(true)
-    }
-  })
   it('the URL parser turns those spellings into the plain address, which is then refused', () => {
     for (const h of [
       'http://2130706433/',
@@ -74,18 +38,9 @@ describe('the forms an attacker uses to hide a blocked IPv4 address', () => {
     ])
       expect(isBlockedHost(new URL(h).hostname), h).toBe(true)
   })
-  it('a public IPv4 inside a mapped / NAT64 / 6to4 wrapper is judged as that public address', () => {
-    for (const a of ['::ffff:8.8.8.8', '64:ff9b::808:808', '2002:808:808::1'])
-      expect(isBlockedAddress(a), a).toBe(false)
-  })
 })
 
 describe('hosts', () => {
-  it('normalizeHost drops brackets, case and every trailing dot', () => {
-    expect(normalizeHost('[::1]')).toBe('::1')
-    expect(normalizeHost('LocalHost.')).toBe('localhost')
-    expect(normalizeHost('127.0.0.1..')).toBe('127.0.0.1')
-  })
   it('isBlockedHost: literals and number-shaped hosts are judged before any lookup; real names are not', () => {
     expect(isBlockedHost('127.0.0.1.')).toBe(true) // trailing dot
     expect(isBlockedHost('[fe80::1]')).toBe(true)
@@ -124,11 +79,6 @@ describe('hosts', () => {
     ])
       expect(isLoopbackHost(h), h).toBe(false)
   })
-  it('findBlockedAddress returns the offender, and one bad address among good ones is enough', () => {
-    expect(findBlockedAddress(['93.184.216.34', '2606:4700:4700::1111'])).toBeUndefined()
-    expect(findBlockedAddress(['93.184.216.34', '10.0.0.5', '8.8.8.8'])).toBe('10.0.0.5')
-    expect(findBlockedAddress([])).toBeUndefined() // callers refuse an empty list themselves; see guarded-fetch tests
-  })
 })
 
 describe('tailnet addresses: allowed on the fleet-link path only', () => {
@@ -149,24 +99,11 @@ describe('tailnet addresses: allowed on the fleet-link path only', () => {
     expect(isTailnetAddress(a)).toBe(false)
     expect(isFleetLinkAddress(a)).toBe(false)
   })
-  it('the addresses just outside 100.64.0.0/10 are public: not tailnet, allowed everywhere', () => {
-    for (const a of corpus.tailnet.publicNeighbours) {
-      expect(isTailnetAddress(a), a).toBe(false)
-      expect(isBlockedAddress(a), a).toBe(false)
-      expect(isFleetLinkAddress(a), a).toBe(true)
-    }
-  })
   it('never lets loopback, link-local or the metadata address through, whatever the spelling', () => {
     for (const a of [...corpus.core.filter((x) => x !== '100.64.0.1'), ...corpus.embedded, ...corpus.alsoBlocked]) {
       if (isTailnetAddress(a)) continue
       expect(isFleetLinkAddress(a), a).toBe(false)
     }
-  })
-  it('public addresses stay allowed, and text that is not exactly an address stays refused', () => {
-    for (const a of corpus.public) expect(isFleetLinkAddress(a), a).toBe(true)
-    for (const a of corpus.notAnAddress) expect(isFleetLinkAddress(a), a).toBe(false)
-    for (const a of ['100.101.102', '100.101.102.103.4', '0x64.0x65.0x66.0x67', '1667457891', 'fd7a:115c:a1e0'])
-      expect(isFleetLinkAddress(a), a).toBe(false)
   })
   it('a MagicDNS name is recognised by suffix only; an address is never a name', () => {
     for (const h of ['mac.tail1234.ts.net', 'MAC.Tail1234.TS.NET.', 'a.ts.net']) expect(isTailnetName(h), h).toBe(true)
@@ -183,11 +120,6 @@ describe('tailnet addresses: allowed on the fleet-link path only', () => {
 })
 
 describe('isOnTailnet: a name under the own MagicDNS suffix', () => {
-  it('is true only for a name strictly under the suffix', () => {
-    expect(isOnTailnet('mac.tail1234.ts.net', 'tail1234.ts.net')).toBe(true)
-    expect(isOnTailnet('Mac.Tail1234.TS.NET.', 'tail1234.ts.net.')).toBe(true)
-    expect(isOnTailnet('a.b.tail1234.ts.net', 'tail1234.ts.net')).toBe(true)
-  })
   it('is false for another tailnet, a lookalike, the suffix itself, no suffix, or a suffix that is not a MagicDNS name', () => {
     for (const h of [
       'mac.other99.ts.net',

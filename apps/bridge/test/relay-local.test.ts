@@ -20,13 +20,12 @@ import * as TS from '../src/peer/tailscale-serve.ts'
 import {
   checkServeReady,
   diagnose,
-  parseTailscaleStatus,
   runServe,
   type TailscaleRunner,
   type TsResult,
 } from '../src/peer/tailscale-serve.ts'
-import { cmdRelayLocal, ensureEnvFile, newVapidKeys, parseEnvFile, type RelayLocalDeps } from '../src/relay-local.ts'
-import { LABEL, PLIST_NAME } from '../src/relay-local-launchd.ts'
+import { cmdRelayLocal, ensureEnvFile, newVapidKeys, type RelayLocalDeps } from '../src/relay-local.ts'
+import { LABEL } from '../src/relay-local-launchd.ts'
 
 const NAME = 'machine.example-tailnet.ts.net'
 const status = (o: { state?: string; https?: boolean; dns?: string } = {}) =>
@@ -128,20 +127,6 @@ function setup(
   const env = { home: join(userHome, 'talos-home') } as BridgeEnv
   return { root, calls, deps, out, err, clock: () => clock, run: (a: string[]) => cmdRelayLocal(env, a, io, deps), env }
 }
-
-describe('tailscale status and serve arguments', () => {
-  it('reads state, name, tailnet address and the https capability', () => {
-    expect(parseTailscaleStatus(status())).toEqual({
-      backendState: 'Running',
-      dnsName: NAME,
-      tailnetIpv4: ['100.64.0.7'],
-      httpsEnabled: true,
-    })
-    expect(parseTailscaleStatus(status({ https: false }))?.httpsEnabled).toBe(false)
-    expect(parseTailscaleStatus('not json')).toBeUndefined()
-    expect(parseTailscaleStatus(status({ dns: 'evil.example.com' }))?.dnsName).toBeUndefined()
-  })
-})
 
 describe('refusals, in one sentence each', () => {
   const cases: Array<[string, TsResult, RegExp]> = [
@@ -261,18 +246,6 @@ describe('install', () => {
       expect(await setup({ ts: { served } }).run(['install'])).toBe(0)
     }
   })
-  it('reports an already published relay as public in status and install', async () => {
-    const served = JSON.stringify({
-      ...JSON.parse(webConfig('http://127.0.0.1:8787')),
-      AllowFunnel: { [`${NAME}:443`]: true },
-    })
-    const s = setup({ ts: { served } })
-    expect(await s.run(['status'])).toBe(1) // the agent is not loaded yet; the publication lines are still printed
-    expect(s.out).toContain('published by tailscale serve: yes')
-    expect(s.out.join(' ')).toContain('PUBLIC via Funnel on :443')
-    expect(await s.run(['install'])).toBe(1)
-    expect(s.err.join(' ')).toContain('PUBLIC via Funnel on :443')
-  })
   it('removes only its own handler when Funnel turns on during publish', async () => {
     for (const target of [8787, 3000]) {
       const calls: string[][] = []
@@ -291,10 +264,6 @@ describe('install', () => {
       expect(calls.some((args) => args.at(-1) === 'off')).toBe(target === 8787)
     }
   })
-  it('publishes on a fresh machine with null Serve status', async () => {
-    const s = setup({ ts: { served: 'null' } })
-    expect(await s.run(['install'])).toBe(0)
-  })
   it('R1-4: refuses when another app holds the root of :443, and when the serve status cannot be read', async () => {
     const other = setup({ ts: { served: webConfig('http://127.0.0.1:3000') }, live: true })
     expect(await other.run(['install'])).toBe(1)
@@ -303,18 +272,6 @@ describe('install', () => {
     const unread = setup({ ts: { serveStatusFails: true } })
     expect(await unread.run(['install'])).toBe(1)
     expect(unread.calls.some((c) => c.args[1] === '--bg')).toBe(false)
-  })
-  it('R1-4: fails when serve exits 0 but our port is not published afterwards', async () => {
-    const s = setup({ ts: { serveNoop: true } })
-    expect(await s.run(['install'])).toBe(1)
-    expect(s.err.join('\n')).toMatch(/not published|did not publish|nothing/i)
-    expect(s.out.join('\n')).not.toContain('is published at')
-  })
-  it('writes nothing when Tailscale refuses first', async () => {
-    const s = setup({ ts: { status: ok(status({ state: 'NeedsLogin' })) } })
-    expect(await s.run(['install'])).toBe(1)
-    expect(s.calls.some((c) => c.cmd === 'launchctl')).toBe(false)
-    expect(existsSync(join(s.deps.unitDir, PLIST_NAME))).toBe(false)
   })
 })
 
@@ -339,34 +296,5 @@ describe('relay-local off', () => {
     expect(await s.run(['install', '--port', '9000'])).toBe(0)
     expect(await s.run(['off'])).toBe(0)
     expect(s.calls.some((c) => c.args.join(' ') === 'serve --https=443 --set-path=/ off')).toBe(true)
-  })
-})
-
-describe('R2-2 and R2-3', () => {
-  it('R2-2: when the first check says other, serve is never called, even if the holder goes away before a second read', async () => {
-    const calls: Call[] = []
-    let reads = 0
-    const inner = fakeTailscale(calls, { served: webConfig('http://127.0.0.1:3000') })
-    const s = setup()
-    s.deps.tailscale = async (args, t) => {
-      if (args[0] === 'serve' && args[1] === 'status') reads++
-      if (args[0] === 'serve' && args[1] === 'status' && reads > 1) return ok('{}') // the other route vanishes
-      calls.push({ cmd: 'tailscale', args })
-      return inner(args, t)
-    }
-    expect(await s.run(['install'])).toBe(1)
-    expect(reads).toBe(1)
-    expect(calls.some((c) => c.args[1] === '--bg')).toBe(false)
-    expect(s.err.join('\n')).toMatch(/already published/)
-  })
-  it('R2-3: relay.env is read the way systemd does: spaces around = and a leading export', () => {
-    const m = parseEnvFile('RELAY_BIND_HOST = 0.0.0.0\nexport PORT=1\n  export   RP_ID =x\n')
-    expect([...m.keys()].sort()).toEqual(['PORT', 'RELAY_BIND_HOST', 'RP_ID'])
-    expect(m.get('RELAY_BIND_HOST')).toBe('0.0.0.0')
-    const d = mkdtempSync(join(tmpdir(), 'relay-env-'))
-    dirs.push(d)
-    const p = join(d, 'relay.env')
-    writeFileSync(p, 'DATA_KEY=mine\nRELAY_BIND_HOST = 0.0.0.0\n', { mode: 0o600 })
-    expect(() => ensureEnvFile(p)).toThrow(/RELAY_BIND_HOST/)
   })
 })

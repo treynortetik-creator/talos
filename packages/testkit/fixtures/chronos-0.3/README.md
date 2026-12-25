@@ -6,9 +6,9 @@ temp HOME is printed as `$HOME`. Covers the WP-C1 verbs and the WP-C2 run verbs 
 session-prompt, probe, health).
 
 - **Source:** Chronos (https://github.com/treynortetik-creator/chronos), tag `v0.3.0` (commit `eafbb85ec129cc036b51879e8dc99dbcc08796dd`),
-  `tests/golden/api/*.json`, copied byte for byte (`git show v0.3.0:tests/golden/api/<file>`). The same commit is
-  vendored as code in `third_party/chronos/`.
-- **Refresh:** from the next tag, together with `third_party/chronos/`.
+  `tests/golden/api/*.json`, copied byte for byte (`git show v0.3.0:tests/golden/api/<file>`). The code the tests run
+  is `apps/chronos`, which is newer than these recordings.
+- **Refresh:** from the next tag.
 - **Licence:** MIT, from the upstream repository's `LICENSE`.
 - **Read-only.** `packages/protocol/test/chronos-goldens.test.ts` parses every file with the protocol schema for its
   verb and fails on any file it can't map. `packages/protocol/scripts/gen-fixtures.ts` builds the `schedule*` frame

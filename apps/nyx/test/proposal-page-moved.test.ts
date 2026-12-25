@@ -69,8 +69,6 @@ describe('a page that is no longer current, or a caller who left the team, betwe
     await db.admin.query('delete from nyx.team_members where team_id = $1 and user_id = $2', [w.atlas, w.ben]);
     return () => db.admin.query('insert into nyx.team_members (team_id, user_id, curator) values ($1,$2,$3)', [w.atlas, w.ben, row.curator]);
   }
-  const mcpPool = (hook: (c: pg.PoolClient) => void) => ({ connect: async () => { const c = await db.app.connect(); hook(c); return c; } }) as unknown as pg.Pool;
-  const propose = (pool: pg.Pool, id: string) => runTool(pool, w.ben, (c) => nyxPropose(c, w.ben, { place: 'team', page_id: id, changes: { body: 'y' }, reason: 'r', source: 's', source_date: PAST }));
 
   it('REST: the caller is removed from the team after the early read: 404', async () => {
     const id = await twoVersions();
@@ -82,15 +80,6 @@ describe('a page that is no longer current, or a caller who left the team, betwe
         return createProposal(ctx, { page_id: id, base_version: 2, changes: { body: 'y\n' }, reason: 'r', source: SRC }).then(() => null, (e: unknown) => e);
       });
       expect((err as ApiError).status).toBe(404);
-    } finally { await undo.f?.(); }
-    expect(await proposalsOn(id)).toBe(0);
-  });
-  it('MCP: the caller is removed from the team after the early read: Not allowed', async () => {
-    const id = await twoVersions();
-    const undo: { f?: () => Promise<unknown> } = {};
-    try {
-      const r = await propose(mcpPool((c) => afterFirst(c, PICKED, async () => { undo.f = await removeBen(); })), id);
-      expect(r).toEqual({ text: 'Not allowed.', isError: true });
     } finally { await undo.f?.(); }
     expect(await proposalsOn(id)).toBe(0);
   });

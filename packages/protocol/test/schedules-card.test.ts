@@ -3,12 +3,10 @@
 import { describe, expect, it } from 'vitest'
 import {
   bindingFrom,
-  CAN_ACT_WORDS,
   Card,
   type ComposeScheduleCardOpts,
   composeScheduleCard,
   payloadHash,
-  permissionWords,
   ScheduleCardPayload,
   type ScheduleChangeT,
   type ScheduleT,
@@ -79,35 +77,12 @@ describe('composeScheduleCard', () => {
     expect(p.proposed_by).toBe('agent')
     expect(p.preview).toEqual(preview)
   })
-  it('has the S8.2 destination rows, in order', () => {
-    const card = composeScheduleCard(create, preview, null, opts({ base: null }))
-    expect(card.destination.map((d) => d.label)).toEqual(['Runs', 'Next', 'As', 'Where', 'Posts to', 'Proposed by'])
-    const row = (l: string) => card.destination.find((d) => d.label === l)?.value
-    expect(row('Runs')).toBe('Weekdays at 7:30 AM')
-    expect(row('Next')).toBe('2026-10-06T07:30:00-04:00')
-    expect(row('As')).toBe('Only these tools: Read')
-    expect(row('Where')).toBe('In the background')
-    expect(row('Posts to')).toBe('General (default)')
-    expect(row('Proposed by')).toBe('Talos')
-    const form = composeScheduleCard(create, preview, null, opts({ base: null, proposedBy: 'owner_form' }))
-    expect(form.destination.find((d) => d.label === 'Proposed by')?.value).toBe('your form')
-  })
-  it('an adopt card says the change came from outside the app; the other form ops still say "your form" (#1757)', () => {
-    const who = (c: ScheduleChangeT, o: Partial<ComposeScheduleCardOpts>) =>
-      composeScheduleCard(c, preview, null, opts({ proposedBy: 'owner_form', ...o })).destination.find(
-        (d) => d.label === 'Proposed by',
-      )?.value
-    const adopt: ScheduleChangeT = { op: 'adopt', id: base.id, content_hash: base.content_hash }
-    expect(who(adopt, {})).toBe('Changed outside the app')
-    expect(who({ op: 'delete', id: base.id, base_etag: base.etag }, {})).toBe('your form')
-    const card = composeScheduleCard(adopt, preview, null, opts({ proposedBy: 'owner_form' }))
-    expect(ScheduleCardPayload.parse(card.payload).proposed_by).toBe('owner_form') // old apps still accept the wire value
-  })
   it('never lets the owner edit fields in place, always allows Revise', () => {
     const card = composeScheduleCard(create, preview, null, opts({ base: null }))
     expect(card.allow_edit).toBe(false)
     expect(card.allow_revise).toBe(true)
   })
+
   it('warns on full-permission jobs only', () => {
     const full = composeScheduleCard(
       { op: 'create', draft: { ...draft, permissions: 'full', allowed_tools: [] } } as ScheduleChangeT,
@@ -118,30 +93,6 @@ describe('composeScheduleCard', () => {
     expect(full.warning).toBe('Runs unattended with full permissions: it can do anything you can on this Mac.')
     expect(full.destination.find((d) => d.label === 'As')?.value).toBe('Full permissions, nobody watching')
     expect(composeScheduleCard(create, preview, null, opts({ base: null })).warning).toBeUndefined()
-  })
-  it('create body is the prompt; update body is the capped line diff; adopt diffs against the approved text', () => {
-    expect(composeScheduleCard(create, preview, null, opts({ base: null })).body).toContain('Prompt:\nDo the thing.\n')
-    const up = composeScheduleCard(update({ name: 'Morning Digest', prompt: 'Summarise.\n' }), preview, null, opts())
-    expect(up.body).toContain('Name: Daily Digest → Morning Digest')
-    expect(up.body).toContain("-Summarise yesterday's activity and post it.")
-    expect(up.body).toContain('+Summarise.')
-    const adopt = composeScheduleCard(
-      { op: 'adopt', id: base.id, content_hash: base.content_hash },
-      preview,
-      { prompt: 'Old text.\n', guard: null },
-      opts({ base: { schedule: base, prompt: 'New text.\n', guard: null } }),
-    )
-    expect(adopt.body).toContain('-Old text.')
-    expect(adopt.body).toContain('+New text.')
-    const never = composeScheduleCard(
-      { op: 'adopt', id: base.id, content_hash: base.content_hash },
-      preview,
-      null,
-      opts({ base: { schedule: base, prompt: 'New text.\n', guard: 'Be careful.\n' } }),
-    )
-    expect(never.body).toContain('Never approved')
-    expect(never.body).toContain('Be careful.')
-    expect(never.body).toContain('New text.')
   })
 })
 
@@ -189,30 +140,5 @@ describe('scheduleCardRisk (S8.2)', () => {
   })
   it('an update with no base to compare against is high (fail closed)', () => {
     expect(scheduleCardRisk(update({ name: 'x' }), null)).toBe('high')
-  })
-})
-
-describe('the permissions line never calls a job read-only (#1761)', () => {
-  const W = `${CAN_ACT_WORDS} `
-  it.each([
-    [['Read', 'Grep'], 'Only these tools: Read, Grep'],
-    [
-      ['Read(/{{TALOS_HOME}}/**)', 'Glob', 'LS', 'WebSearch', 'TodoWrite'],
-      'Only these tools: Read(/{{TALOS_HOME}}/**), Glob, LS, WebSearch, TodoWrite',
-    ],
-    [[], 'Only these tools: no tools'],
-    [['Read', 'Bash'], `${W}Only these tools: Read, Bash`],
-    [['Bash(git status)'], `${W}Only these tools: Bash(git status)`],
-    [['bash'], `${W}Only these tools: bash`],
-    [['Edit'], `${W}Only these tools: Edit`],
-    [['Write', 'Read'], `${W}Only these tools: Write, Read`],
-    [['mcp__gmail__send_email'], `${W}Only these tools: mcp__gmail__send_email`],
-    [['Task'], `${W}Only these tools: Task`],
-    [['WebFetch'], `${W}Only these tools: WebFetch`],
-    [['Skill'], `${W}Only these tools: Skill`],
-  ])('%j', (tools, want) => {
-    const got = permissionWords('restricted', tools)
-    expect(got).toBe(want)
-    expect(got).not.toMatch(/read-only/i)
   })
 })

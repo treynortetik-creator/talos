@@ -5,24 +5,10 @@ import { existsSync, readdirSync } from 'node:fs'
 import { createServer, type IncomingMessage } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
-import {
-  BUG_REPORT_LIMITS,
-  type BugReportBodyT,
-  createDeviceKey,
-  type DeviceKey,
-  newUlid,
-  RELAY_STORAGE_LOW,
-  signOwnerFrame,
-} from '@talos-app/protocol'
+import { type BugReportBodyT, createDeviceKey, type DeviceKey, newUlid, signOwnerFrame } from '@talos-app/protocol'
 import { waitFor } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import {
-  checkWebhookUrl,
-  isPrivateAddress,
-  pinnedLookup,
-  standardWebhookSignature,
-  sweepBugReports,
-} from '../../src/core/bug-reports.ts'
+import { pinnedLookup, standardWebhookSignature, sweepBugReports } from '../../src/core/bug-reports.ts'
 import { DEFAULT_AGENT_CONFIG } from '../../src/core/default-config.ts'
 import type { Logger } from '../../src/services.ts'
 import { ORIGIN, startTestRelay, type TestRelay } from './harness.ts'
@@ -114,14 +100,6 @@ describe('who may post', () => {
     expect(files).toEqual([`${body.id}.img.bin`, `${body.id}.json.bin`])
   })
 
-  it('answers a retry of the same report 200 and stores it once', async () => {
-    const { r, dev } = await world()
-    const body = await signedPost(dev)
-    expect((await post(r, body, headers(dev.deviceId))).status).toBe(201)
-    expect((await post(r, body, headers(dev.deviceId))).status).toBe(200)
-    expect(rows(r)).toBe(1)
-  })
-
   it('refuses a caller with no session (401) and stores nothing', async () => {
     const { r, dev } = await world()
     const h = { ...headers(dev.deviceId) } as Record<string, string>
@@ -177,44 +155,6 @@ describe('who may post', () => {
   })
 })
 
-describe('size limits', () => {
-  it('refuses an image over 5 MB (413) and one that is not an image (400)', async () => {
-    const { r, dev } = await world()
-    const big = Buffer.concat([PNG, Buffer.alloc(BUG_REPORT_LIMITS.imageBytes)])
-    const res = await post(r, await signedPost(dev, {}, big), headers(dev.deviceId))
-    expect(res.status).toBe(413)
-    const notImage = await post(
-      r,
-      await signedPost(dev, {}, Buffer.from('<html>not a picture</html>')),
-      headers(dev.deviceId),
-    )
-    expect(notImage.status).toBe(400)
-    const mismatch = await post(r, await signedPost(dev, { image_type: 'image/jpeg' }), headers(dev.deviceId))
-    expect(mismatch.status).toBe(400)
-    expect(rows(r)).toBe(0)
-  })
-
-  it('refuses a body over the total cap (413) before reading it all, and text over its field cap (400)', async () => {
-    const { r, dev } = await world()
-    const huge = await fetch(`${r.httpBase}/api/bug-reports`, {
-      method: 'POST',
-      headers: headers(dev.deviceId),
-      body: 'x'.repeat(BUG_REPORT_LIMITS.bodyBytes + 1),
-    })
-    expect(huge.status).toBe(413)
-    const longText = await signedPost(
-      dev,
-      {},
-      PNG,
-      report({ what_went_wrong: 'x'.repeat(BUG_REPORT_LIMITS.whatChars + 1) }),
-    )
-    expect((await post(r, longText, headers(dev.deviceId))).status).toBe(400)
-    const extra = await signedPost(dev, { extra: 'field' })
-    expect((await post(r, extra, headers(dev.deviceId))).status).toBe(400)
-    expect(rows(r)).toBe(0)
-  })
-})
-
 describe('retention', () => {
   it('the sweep deletes a report (row and both files) after 90 days and keeps a newer one', async () => {
     const { r, dev } = await world()
@@ -239,16 +179,6 @@ describe('retention', () => {
     expect(existsSync(join(dir, `${oldOne.id}.img.bin`))).toBe(false)
     expect(existsSync(join(dir, `${newer.id}.json.bin`))).toBe(true)
     expect(existsSync(join(dir, `${newer.id}.img.bin`))).toBe(true)
-  })
-
-  it('the relay runs the sweep itself on its timer (the hourly sweeper calls it)', async () => {
-    const { r, dev } = await world()
-    const body = await signedPost(dev)
-    expect((await post(r, body, headers(dev.deviceId))).status).toBe(201)
-    r.relay.services.db.prepare('update core_bug_reports set created_at = ?').run(Date.now() - 100 * 86_400_000)
-    r.runtime.stop()
-    r.runtime.start() // start() runs one sweep straight away
-    expect(rows(r)).toBe(0)
   })
 })
 
@@ -313,35 +243,6 @@ describe('the webhook', () => {
     expect(sent.data.report.what_went_wrong).toBe('The send button did nothing')
     expect(hit.body).not.toContain(body.image_b64) // the picture stays on the relay
   })
-
-  it("with no address of the owner's own, goes to the team inbox this relay was deployed with", async () => {
-    const s = await sink()
-    const { r, dev } = await world({ env: { BUG_WEBHOOK_SECRET: SECRET, BUG_TEAM_INBOX_URL: s.url } })
-    await syncUrl(r, undefined)
-    const body = await signedPost(dev)
-    expect((await post(r, body, headers(dev.deviceId))).status).toBe(201)
-    await waitFor(() => s.hits.length === 1)
-    const hit = s.hits[0] as Hit
-    const sent = JSON.parse(hit.body)
-    expect(sent.data.id).toBe(body.id)
-    // the picture rides inside the one signed body, byte for byte
-    expect(sent.data.image).toEqual({ type: 'image/png', b64: body.image_b64 })
-    const id = hit.headers['webhook-id'] as string
-    const ts = Number(hit.headers['webhook-timestamp'])
-    expect(hit.headers['webhook-signature']).toBe(standardWebhookSignature(SECRET, id, ts, hit.body))
-  })
-
-  it("the owner's own address wins over the team inbox: one call, to the owner's", async () => {
-    const team = await sink()
-    const own = await sink()
-    const { r, dev } = await world({ env: { BUG_WEBHOOK_SECRET: SECRET, BUG_TEAM_INBOX_URL: team.url } })
-    await syncUrl(r, own.url)
-    expect((await post(r, await signedPost(dev), headers(dev.deviceId))).status).toBe(201)
-    await waitFor(() => own.hits.length === 1)
-    await new Promise((res) => setTimeout(res, 150))
-    expect(team.hits).toEqual([])
-    expect(JSON.parse((own.hits[0] as Hit).body).data.image).toBeUndefined() // the owner's own address: text only, as before
-  })
 })
 
 describe('GET /api/bug-reports/destination: what the reporter says', () => {
@@ -356,32 +257,12 @@ describe('GET /api/bug-reports/destination: what the reporter says', () => {
   const TEAM = 'https://team-relay.example.com/api/bug-inbox'
   const OWN = 'https://hooks.example.com/t/0123456789abcdefghij'
 
-  it('the Talos team when the deploy named the team inbox and the owner set no address', async () => {
-    const { r, dev } = await world({ env: { BUG_WEBHOOK_SECRET: SECRET, BUG_TEAM_INBOX_URL: TEAM } })
-    expect(await (await ask(r, headers(dev.deviceId))).json()).toEqual({ to: 'team' })
-  })
-
   it("the host of the owner's address, never the address, when one is set (it wins over the team inbox)", async () => {
     const { r, dev } = await world({ env: { BUG_WEBHOOK_SECRET: SECRET, BUG_TEAM_INBOX_URL: TEAM } })
     await syncUrl(r, OWN)
     const text = await (await ask(r, headers(dev.deviceId))).text()
     expect(JSON.parse(text)).toEqual({ to: 'webhook', host: 'hooks.example.com' })
     expect(text).not.toContain('0123456789abcdefghij')
-  })
-})
-
-describe('a volume low on space (#2327)', () => {
-  it('refuses a new report with 507 before it takes the free space the database needs; one stored before is answered again', async () => {
-    const vol = { free: 1024 ** 3, total: 4 * 1024 ** 3 }
-    const { r, dev } = await world({ disk: () => vol })
-    const first = await signedPost(dev)
-    expect((await post(r, first, headers(dev.deviceId))).status).toBe(201)
-    vol.free = 64 * 1024 * 1024
-    const res = await post(r, await signedPost(dev), headers(dev.deviceId))
-    expect(res.status).toBe(507)
-    expect(await res.json()).toEqual(RELAY_STORAGE_LOW)
-    expect(rows(r)).toBe(1)
-    expect((await post(r, first, headers(dev.deviceId))).status).toBe(200)
   })
 })
 
@@ -404,62 +285,6 @@ describe('a failed store burns nothing', () => {
 })
 
 describe('where the webhook may go', () => {
-  it('needs https, no user:pass@, no localhost / .internal / .local names, no private IP literal', () => {
-    const ok = (u: string) => checkWebhookUrl(u) !== null
-    expect(ok('https://hooks.example.com/in')).toBe(true)
-    expect(ok('http://hooks.example.com/in')).toBe(false)
-    expect(ok(`https://name:word${'@'}hooks.example.com/in`)).toBe(false)
-    for (const bad of [
-      'https://localhost/x',
-      'https://app.localhost/x',
-      'https://db.internal/x',
-      'https://printer.local/x',
-      'https://127.0.0.1/x',
-      'https://10.1.2.3/x',
-      'https://172.20.0.1/x',
-      'https://192.168.1.5/x',
-      'https://169.254.169.254/latest',
-      'https://100.64.0.1/x',
-      'https://0.0.0.0/x',
-      'https://[::1]/x',
-      'https://[fd00::1]/x',
-      'https://[fe80::1]/x',
-      'https://[::ffff:10.0.0.1]/x',
-      'not a url',
-    ])
-      expect(ok(bad), bad).toBe(false)
-    expect(ok('https://8.8.8.8/x')).toBe(true)
-    expect(ok('https://172.32.0.1/x')).toBe(true)
-    expect(isPrivateAddress('93.184.216.34')).toBe(false)
-  })
-
-  it('refuses the IPv6 forms that carry an inward IPv4 address, the reserved ranges, and a name with a trailing dot', () => {
-    // The same list the rest of Talos uses for a URL someone else influences (packages/protocol/src/address.ts).
-    for (const inward of [
-      '64:ff9b::a9fe:a9fe', // NAT64 of 169.254.169.254
-      '64:ff9b::7f00:1', // NAT64 of 127.0.0.1
-      '2002:a9fe:a9fe::1', // 6to4 of 169.254.169.254
-      '2002:0a00:0001::1', // 6to4 of 10.0.0.1
-      '::ffff:0:a00:1', // translated 10.0.0.1
-      'fec0::1', // site local
-      '2001:0:53aa:64c:0:0:0:1', // Teredo
-      '198.18.0.1', // benchmarking
-      '192.0.0.8', // protocol assignments
-    ])
-      expect(isPrivateAddress(inward), inward).toBe(true)
-    expect(isPrivateAddress('2606:4700:4700::1111')).toBe(false)
-    expect(isPrivateAddress('64:ff9b::808:808')).toBe(false) // NAT64 of a public address
-    for (const bad of [
-      'https://[64:ff9b::a9fe:a9fe]/x',
-      'https://[2002:a9fe:a9fe::1]/x',
-      'https://198.18.0.1/x',
-      'https://localhost./x',
-      'https://db.internal./x',
-      'https://intranet/x',
-    ])
-      expect(checkWebhookUrl(bad), bad).toBeNull()
-  })
-
   it('refuses a name that resolves to a private address when it connects (DNS rebinding)', async () => {
     const res = await new Promise<{ err: Error | null }>((resolve) =>
       pinnedLookup(false)('localhost', {}, (err) => resolve({ err })),

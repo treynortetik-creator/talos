@@ -322,6 +322,8 @@ function macCollapseLine(card: CardT, o: { agent: string; nowMs: number }): stri
         return `… Working on it${at(r?.at)}`
       }
       if (card.result && !card.result.ok) return failureLine(card, o.agent).line
+      // nothing ran and nothing failed: the card's own words say why it ended ("Your agent has already answered.")
+      if (card.result?.ran === false) return `✓ ${card.result.text}`
       // Nothing says it was approved (no approval on record, no result): never claim it was sent.
       if (r?.action !== 'primary' && !card.result) return '✓ Finished'
       return `✓ ${doneWord(card)}${at(card.result?.at ?? r?.at)}`

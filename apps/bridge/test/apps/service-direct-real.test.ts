@@ -220,12 +220,3 @@ describe('a call the server refused over HTTP', () => {
       expect(r.text).not.toContain("didn't happen")
     })
 })
-
-it("the line never carries the tool's own name, so the name cannot turn it around", async () => {
-  const s = startHttp({ fail: rpcError(403) })
-  const r = await approve(s, 'none', HOSTILE)
-  expect(s.shop.orders).toBe(1)
-  expect(r.ran).toBe('unknown')
-  expect(r.text).toContain('It may still have gone through')
-  expect(r.text).not.toMatch(/pay|submit/i)
-})

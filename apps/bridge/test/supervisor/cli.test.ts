@@ -1,6 +1,4 @@
-// ci-requires: tmux
-// (CI deals this file only to a machine that has tmux 3.2+: docs/CI-MACHINES.md, "Tools a test file needs".)
-// `talos-app supervise`: its settings file, its lock, its unit and its tmux.conf. The running loop is main.ts's (main.test.ts).
+// `talos-app supervise`: its settings file, its lock and its commands.
 import { afterEach, describe, expect, it } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -36,9 +34,9 @@ describe('supervisor.json', () => {
   it('needs only the agent folder; the rest has the defaults, and ~ is the owner’s home', () => {
     const home = tmp()
     writeFileSync(join(home, SUPERVISOR_FILES.config), JSON.stringify({ agent_dir: '~/agent' }))
-    expect(readSupervisorConfig(home, '/home/alex')).toEqual({
+    expect(readSupervisorConfig(home, '/nohome/alex')).toEqual({
       runtime: 'cli',
-      agentDir: '/home/alex/agent',
+      agentDir: '/nohome/alex/agent',
       claudePath: 'auto',
       args: ['--dangerously-load-development-channels', 'server:talos-app'],
       env: {},
@@ -101,8 +99,8 @@ describe('a conversation was seen (session.conversation_seen, the Mac’s name)'
     const path = join(home, SUPERVISOR_FILES.config)
     for (const k of ['CLAUDE_CODE_OAUTH_TOKEN', 'TALOS_APP_OAUTH_TOKEN_FILE']) {
       writeFileSync(path, JSON.stringify({ agent_dir: '/a', env: { [k]: '/home/talos/x' } }))
-      expect(readSupervisorConfig(home, '/home/alex'), k).toMatchObject({ error: expect.stringContaining(k) })
-      expect(readSupervisorConfig(home, '/home/alex'), k).toMatchObject({
+      expect(readSupervisorConfig(home, '/nohome/alex'), k).toMatchObject({ error: expect.stringContaining(k) })
+      expect(readSupervisorConfig(home, '/nohome/alex'), k).toMatchObject({
         error: expect.stringContaining('sign in to Claude Code'),
       })
     }
@@ -121,17 +119,18 @@ describe('a conversation was seen (session.conversation_seen, the Mac’s name)'
       { id: X, previous_ids: [X, '-c'] },
     ]) {
       writeFileSync(path, JSON.stringify({ agent_dir: '/a', session }))
-      expect(readSupervisorConfig(home, '/home/alex'), JSON.stringify(session)).toHaveProperty('error')
+      expect(readSupervisorConfig(home, '/nohome/alex'), JSON.stringify(session)).toHaveProperty('error')
     }
     writeFileSync(path, JSON.stringify({ agent_dir: '/a', session: { id: X, previous_ids: [Y] } }))
-    expect(readSupervisorConfig(home, '/home/alex')).not.toHaveProperty('error')
+    expect(readSupervisorConfig(home, '/nohome/alex')).not.toHaveProperty('error')
   })
 })
 
 // P3d3: the commands the thread-session notices name. restart-thread goes through the running supervisor's own path (a control
 // wake).
 describe('supervise restart-thread', () => {
-  const io = (sleep = (ms: number) => Bun.sleep(ms)) => {
+  /** `sleep`: the wait for the supervisor to take the request; by default nobody takes it and no time passes. */
+  const io = (sleep: (ms: number) => Promise<unknown> = async () => {}) => {
     const out: string[] = []
     const err: string[] = []
     return { out, err, io: { sleep, out: (l: string) => out.push(l), err: (l: string) => err.push(l) } as never }
@@ -176,21 +175,6 @@ describe('supervise restart-thread', () => {
     releaseLock(w.home)
   })
 
-  it("a worker terminal cannot clear the owner's Stop just by having a tty", async () => {
-    const w = world()
-    writeFileSync(join(w.home, SUPERVISOR_FILES.stopped), stopMarkerText('stop'))
-    const previous = process.env.TALOS_SESSION_ROLE
-    try {
-      process.env.TALOS_SESSION_ROLE = 'worker'
-      const c = io()
-      expect(await cmdSupervise(w.env, ['start'], c.io)).toBe(1)
-      expect(c.err.join(' ')).toContain('the owner stopped Main')
-    } finally {
-      if (previous === undefined) delete process.env.TALOS_SESSION_ROLE
-      else process.env.TALOS_SESSION_ROLE = previous
-    }
-  })
-
   it(
     'a pending phone Stop cannot be replaced by a terminal command before the supervisor claims it',
     async () => {
@@ -211,10 +195,8 @@ describe('supervise restart-thread', () => {
     expect(takeLock(w.home)).toBe(true)
     const control = join(w.home, SUPERVISOR_FILES.control)
     // a supervisor that takes it: the file is gone within its next look
-    let c = io()
-    const took = setTimeout(() => rmSync(control, { force: true }), 600)
+    let c = io(async () => rmSync(control, { force: true }))
     expect(await cmdSupervise(w.env, ['stop'], c.io)).toBe(0)
-    clearTimeout(took)
     expect(c.out.join('\n')).toContain('the supervisor took the request to stop Main')
     // one that does not: nothing is claimed, and the request is not left behind for a later supervisor
     c = io()
@@ -329,16 +311,15 @@ describe('supervise restart-thread', () => {
         if (claudecode) process.env.CLAUDECODE = '1'
         else delete process.env.CLAUDECODE
         let word = ''
-        const took = setTimeout(() => {
+        const take = async () => {
           word = readFileSync(control, 'utf8').trim()
           rmSync(control, { force: true })
-        }, 400)
+        }
         try {
-          const c = io()
+          const c = io(take)
           ;(c.io as { isTerminal?: boolean }).isTerminal = tty
           expect(await cmdSupervise(w.env, ['stop'], c.io)).toBe(0)
         } finally {
-          clearTimeout(took)
           if (was === undefined) delete process.env.CLAUDECODE
           else process.env.CLAUDECODE = was
         }
@@ -380,17 +361,16 @@ describe('supervise restart-thread', () => {
         if (claudecode) process.env.CLAUDECODE = '1'
         else delete process.env.CLAUDECODE
         let word = ''
-        const took = setTimeout(() => {
+        const take = async () => {
           word = readFileSync(control, 'utf8').trim()
           rmSync(control, { force: true })
           if (word === 'stop-quit') writeFileSync(join(w.home, SUPERVISOR_FILES.stopped), stopMarkerText(word)) // a helper that knows the word
-        }, 400)
+        }
         try {
-          const c = io()
+          const c = io(take)
           ;(c.io as { isTerminal?: boolean }).isTerminal = true
           expect(await cmdSupervise(w.env, args, c.io)).toBe(0)
         } finally {
-          clearTimeout(took)
           if (was === undefined) delete process.env.CLAUDECODE
           else process.env.CLAUDECODE = was
         }

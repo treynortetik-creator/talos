@@ -21,8 +21,8 @@ import {
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
 import { followStateFrame } from '../frames-out.ts'
 import type { Notification } from '../notify.ts'
-import { BridgeStopping, isStopping } from '../stopping.ts'
-import { noteHandOver, pointBefore, waitForRestore, workerFolder } from '../undo/route-point.ts'
+import { handOver, workerFolder } from '../session-activity.ts'
+import { BridgeStopping, isStopping, refuseWhenStopping } from '../stopping.ts'
 import { dropWake, keepWake, recheckWake } from '../wake-me/drop.ts'
 import { WakeMeStore } from '../wake-me/store.ts'
 import { deadlineWhy } from '../worker/busy-line.ts'
@@ -228,8 +228,7 @@ export class ThreadRouter {
     const lead =
       row.dir === 'linked' ? leadThreadFor(ctx.config.config, row.lead) : row.dir === 'to_lead' ? row.lead : undefined
     const into = lead ? { worker: workerFolder(ctx, this.workers.read(), lead) } : 'main'
-    await waitForRestore(ctx, into)
-    noteHandOver(ctx, into)
+    handOver(ctx, into)
     if (lead) {
       const decision = this.reach(lead)
       const cold = decision.to === 'worker' ? decision.cold : true
@@ -370,23 +369,17 @@ export class ThreadRouter {
 
   /** The emit the bridge installs (after driving-mode meta). */
   async route(n: Notification, supersedes?: string): Promise<void> {
-    const first = this.decide(n)
-    // nothing starts a turn in a folder being undone (a message, a run, a notice alike); then decide again after the wait. pointBefore waits once more.
-    await waitForRestore(
-      this.ctx,
-      first.to === 'worker' ? { worker: workerFolder(this.ctx, this.workers.read(), first.thread) } : 'main',
-    )
+    refuseWhenStopping(this.ctx)
     const messageId = n.meta.message_id ?? ''
     if (n.meta.kind === 'wake' && messageId && this.store.route(messageId)) return
     const d = this.decide(n)
     if (supersedes !== undefined && this.store.claimedBy(supersedes) === 'main') throw new SupersededByMain() // main answered the original while this waited
-    // an owner message's undo point is taken of the folder its turn runs in, right before each hand-over
     if (d.to === 'main') {
       // a replay of a routed message (dedicated sessions were turned off since): an owner message stays where it is (the next look parks it
       // and offers it); anything else is decided by the route's claim, as for any late hand-over
       if (messageId && this.store.route(messageId) !== undefined)
         return parkable(n) ? this.replaySeen(n, messageId) : this.mainLate(n, messageId, n.meta.thread_id ?? '')
-      await pointBefore(this.ctx, n, 'main')
+      handOver(this.ctx, 'main')
       return this.mainEmit(n)
     }
     if (d.to === 'fallback' && tryHold(this, n, d, messageId, supersedes)) return // a minute's wait first (hold.ts)
@@ -403,7 +396,7 @@ export class ThreadRouter {
       this.ctx.log.warn('files not placed in the thread inbox', { thread: d.thread, error: (e as Error).message })
       return this.routeFallback(n, d.thread, 'worker_unavailable', messageId, 'files', supersedes)
     }
-    await pointBefore(this.ctx, n, { worker: workerFolder(this.ctx, this.workers.read(), d.thread) })
+    handOver(this.ctx, { worker: workerFolder(this.ctx, this.workers.read(), d.thread) })
     this.ctx.seen.routerOwns(messageId)
     const now = this.ctx.clock.now()
     const row: RouteRow = {
@@ -476,7 +469,7 @@ export class ThreadRouter {
    */
   private async mainLate(n: Notification, messageId: string, thread: string): Promise<void> {
     if (!this.claimLate(messageId)) return this.notHandedOver(messageId, thread)
-    await this.pointBeforeLate(n, messageId, { replace: 'elsewhere' })
+    this.handOverLate(messageId)
     await this.mainEmit(n)
     this.retries.end(messageId)
   }
@@ -576,17 +569,11 @@ export class ThreadRouter {
   }
 
   /**
-   * main's point before a hand-over of a message this call claimed with `claimLate`. The claim leaves `claiming` when the
-   * hand-over begins, or when the wait failed for a reason other than stopping (then it is as it always was); a refusal because
-   * the bridge is stopping leaves it for `close()` to give back.
+   * The hand-over to main of a message this call claimed with `claimLate`. The claim leaves `claiming` when the hand-over
+   * begins; a refusal because the bridge is stopping leaves it for `close()` to give back.
    */
-  private async pointBeforeLate(n: Notification, messageId: string, opts: { replace?: boolean | 'elsewhere' } = {}) {
-    try {
-      await pointBefore(this.ctx, n, 'main', opts)
-    } catch (e) {
-      if (!isStopping(e)) this.claiming.delete(messageId)
-      throw e
-    }
+  private handOverLate(messageId: string) {
+    handOver(this.ctx, 'main')
     this.claiming.delete(messageId)
   }
 
@@ -610,7 +597,7 @@ export class ThreadRouter {
       return this.parkNew(n, lead, reason, messageId, why, supersedes)
     if (messageId && this.store.route(messageId)) {
       if (!this.claimLate(messageId)) return this.notHandedOver(messageId, lead)
-      await this.pointBeforeLate(n, messageId)
+      this.handOverLate(messageId)
       // a failed emit (not a stop) leaves claim and row and the replay is refused; the next start's `resume` hands it over: a delay, not a loss
       return this.fallback(n, lead, reason, () => this.retries.end(messageId))
     }
@@ -619,7 +606,7 @@ export class ThreadRouter {
     // its replay must reach main. This build claims after the emit, and the frame is marked done at once after that, so a replay
     // that finds the claim can only come from a crash between the two: a duplicate inside the documented window, never a loss.
     if (messageId && this.store.claimedBy(messageId)?.startsWith('worker:')) return this.notHandedOver(messageId, lead)
-    await pointBefore(this.ctx, n, 'main')
+    handOver(this.ctx, 'main')
     return this.fallback(n, lead, reason, () => {
       if (!messageId) return
       try {
@@ -672,8 +659,7 @@ export class ThreadRouter {
    * A fallback with nobody waiting on the write (a deadline or a switch-off, not the caller's own emit). The caller of
    * `route` hears a failed write and ends the card itself; here nobody does, so a card decision that main cannot be
    * told about ends the card and tells the owner. Anything else is logged by the caller.
-   * `again`: a start repeating a hand-over a stop cut short. main may already have run that turn, so its point is taken only
-   * when the one recorded is of another folder (as `route` does for an id it saw before).
+   * `again`: a start repeating a hand-over a stop cut short.
    * While the hand-over runs a `main_handover` row stands (written with the claim by `claimLate`, deleted when `mainEmit`
    * returns); only a row left behind is repeated by `resume`.
    */
@@ -691,10 +677,7 @@ export class ThreadRouter {
       this.handing.delete(claimed) // main has it: what fails after this is not the hand-over
     }
     try {
-      // main runs it now, in its own folder: that point replaces the one taken of the worker's
-      await waitForRestore(this.ctx, 'main')
-      await pointBefore(this.ctx, n, 'main', { replace: again ? 'elsewhere' : true })
-      this.claiming.delete(claimed) // the hand-over begins: the claim stays
+      this.handOverLate(claimed) // the hand-over begins: the claim stays
       await this.fallback(n, thread, reason, delivered, asked)
     } catch (e) {
       if (isStopping(e)) throw e // not delivered, and no failure to tell the owner of: `close()` gave the claim back
@@ -889,7 +872,7 @@ export class ThreadRouter {
     this.offers.rewake(file)
     void this.offers.reconcile()
     this.syncLines()
-    // a held wake waits for a session that is not running and says nothing about a turn (as in undo/busy.ts)
+    // a held wake waits for a session that is not running and says nothing about a turn (as in session-activity.ts)
     settleWorkingRows(ctx, file, now, (thread) =>
       this.store.waiting(thread).some((r) => r.notification.meta.kind !== 'wake'),
     )
@@ -902,6 +885,7 @@ export class ThreadRouter {
       this.unanswered.reportUnanswered(file, now)
     }
     this.debts?.tick(file, now)
+    void ctx.updateResend?.closeAnswered()
     this.parkAll.tick(file, g, now)
     const status = this.status(file, g, now)
     this.lastStatus = status

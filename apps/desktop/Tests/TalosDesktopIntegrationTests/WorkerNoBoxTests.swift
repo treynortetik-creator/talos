@@ -22,26 +22,6 @@ struct WorkerNoBoxTests {
     for n in 1...3 { unlink(box + ".\(n)") }
   }
 
-  /// A worker that is live (ready written) over a blank pane gets nothing typed; the line goes in once, after the box is drawn.
-  @Test func nothingIsTypedOverABlankPaneAndOneLineGoesInOnceTheBoxIsDrawn() throws {
-    let (r, box) = try rig()
-    defer { cleanUp(r, box) }
-    let log = NoticeLog()
-    r.trackNotices(log)
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
-    usleep(2_500_000)  // a dozen ticks over the blank pane
-    #expect(r.typedLines.isEmpty, "typed into a pane with no input box: \(r.typedLines)")
-    #expect(r.mgr.needsYou().isEmpty, "the wait is not yet long enough to bother the owner")
-    drawBox(box)
-    #expect(r.wait(10) { r.typedLines.count == 1 }, "the box is up: \(r.why("trip"))")
-    #expect(r.typedLines.first == "trip \(PointerTyper.text)")
-    usleep(1_500_000)
-    #expect(r.typedLines.count == 1, "exactly one line: \(r.typedLines)")
-    #expect(log.all.isEmpty, "\(log.all)")
-  }
-
   /// No box for longer than the ready timeout: the thread is told once, the worker shows Needs you, nothing is typed and the worker
   /// is not stopped. When the box appears the line is typed once, the hold clears, and a later hold tells the thread again.
   @Test func aPaneWithNoBoxTellsTheThreadOnceHoldsAndThenReleases() throws {
@@ -52,10 +32,13 @@ struct WorkerNoBoxTests {
     r.mgr.startTicking()
     try r.wake("trip")
     #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
-    r.mgr.tune { $0.readyTimeout = 1.5 }  // the notice debounce stays at its default (600 s): a later hold is a new hold
+    usleep(1_000_000)  // timing-ok: live over a blank pane, short of the timeout
+    #expect(r.typedLines.isEmpty, "typed into a pane with no input box: \(r.typedLines)")
+    #expect(r.mgr.needsYou().isEmpty, "the wait is not yet long enough to bother the owner")
+    r.mgr.tune { $0.readyTimeout = 1 }  // timing-ok: the notice debounce stays at its default (600 s): a later hold is a new hold
     #expect(r.wait(10) { r.mgr.needsYou()["trip"] == WorkerNotice.noBoxKind }, "\(r.mgr.needsYou())")
     #expect(r.wait(5) { log.all.count == 1 }, "\(log.all)")
-    usleep(3_500_000)  // well past two more timeouts: still one
+    usleep(2_500_000)  // timing-ok: well past two more timeouts: still one
     #expect(log.all.count == 1, "once per hold, not every timeout: \(log.all)")
     #expect(log.all.first?.thread == "trip")
     #expect(log.all.first?.text == "This thread's session isn't showing its input box yet. If it stays that way, restart this thread's session from this thread's settings (Its own agent, then Restart).")

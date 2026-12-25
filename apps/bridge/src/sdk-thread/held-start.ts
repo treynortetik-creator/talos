@@ -41,8 +41,12 @@ export function waitsOf(rec: Rec | undefined, registryUnread = false) {
 export type CancelledStart = { what: AskedStart | 'start'; message: 'goes on' | 'cancelled' | null }
 
 /** A park of a thread whose session is down: the start a control asked for is cancelled (a failed thread's, whoever asked). */
-export function parkHeldStart(rec: Rec, clock: Clock, save: () => void): CancelledStart | undefined {
+export function parkHeldStart(rec: Rec, clock: Clock, save: () => void, byOwner = false): CancelledStart | undefined {
   if (!down(rec)) return
+  if (byOwner && rec.lostWork.length > 0 && !rec.owed) {
+    rec.lostWork = [] // nothing wakes it for its old work (after a park for the plan's limit, its next start still tells it)
+    save()
+  }
   // a failed thread's message can have no start left in this bridge (its tries are used up), but the next bridge would start for it
   const waited = waits(rec) || (rec.state === 'failed' && owesStart(rec))
   const asked = askedStart(rec)

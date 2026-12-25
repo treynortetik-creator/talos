@@ -75,11 +75,8 @@ export type BridgeOptions = {
   ) => import('./schedules/adapter.ts').SchedulerAdapter
   /** Test seam: the shared-files poll interval in ms (default 10 s). */
   pollMs?: number
-  /** Test seam: main's agent folder for undo points and the first-device setup check (production reads TALOS_AGENT_DIR), and the snapshot itself. */
-  undo?: {
-    agentDir?: string | undefined
-    snapshot?: import('./undo/service.ts').UndoDeps['snapshot']
-  }
+  /** Test seam: main's agent folder, also for the first-device setup check (production reads TALOS_AGENT_DIR). */
+  agentDir?: string | undefined
   /**
    * Test seam: awaited inside stop(), after the work that was already under way settled and before the relay socket is closed
    * (a hub that is slow to close, a disk that does not answer). A test holds it open to keep a bridge "stopping" for as long as

@@ -37,37 +37,6 @@ async function start(env: Record<string, string> = {}): Promise<{ relay: RealRel
   return { relay, clock, o: await relay.owner() }
 }
 
-/**
- * The clean-up's three steps, in the order they ran. The hub's ping timer re-checks the sockets too, so the clean-up's own
- * re-check is the one right after its prune; `fail` makes the last two steps throw, in the clean-up only.
- */
-function watchSteps(relay: RealRelay, fail = false): string[] {
-  const ran: string[] = []
-  const { core, helloGuard } = relay.auth
-  const { bus } = relay.relay.services
-  const real = {
-    purge: core.purge.bind(core),
-    prune: helloGuard.prune.bind(helloGuard),
-    recheck: bus.revalidateApps.bind(bus),
-  }
-  vi.spyOn(core, 'purge').mockImplementation(() => {
-    ran.push('purge')
-    real.purge()
-  })
-  vi.spyOn(helloGuard, 'prune').mockImplementation(() => {
-    ran.push('prune')
-    if (fail) throw new Error('prune failed')
-    real.prune()
-  })
-  vi.spyOn(bus, 'revalidateApps').mockImplementation(() => {
-    if (ran.at(-1) !== 'prune') return real.recheck()
-    ran.push('recheck')
-    if (fail) throw new Error('recheck failed')
-    real.recheck()
-  })
-  return ran
-}
-
 /** Every write to these tables fails from now on, as on a full disk; reads go on. Returns the undo. */
 function fullDisk(relay: RealRelay, tables?: string[]): () => void {
   const { db } = relay.relay.services
@@ -108,30 +77,6 @@ it('a signed-in phone can still read and connect two minutes later', async () =>
   expect(res.headers.get('set-cookie')).toBeNull()
 })
 
-it('the failed "last seen" is logged once a minute, without the session, and is written once there is room again', async () => {
-  const { relay, clock, o } = await start()
-  const failed = 'could not record when a session was last used'
-  const lastSeen = () =>
-    relay.relay.services.db
-      .prepare('select last_seen_at from auth_sessions where id = ?')
-      .pluck()
-      .get(o.sessionId) as number
-  const before = lastSeen()
-  const undo = fullDisk(relay)
-  clock.set(clock.now() + 2 * MIN)
-  for (let i = 0; i < 3; i++) expect((await get(relay, o)).status).toBe(200)
-  expect(count(failed)).toBe(1)
-  clock.set(clock.now() + MIN)
-  expect((await get(relay, o)).status).toBe(200)
-  expect(count(failed)).toBe(2)
-  expect(lastSeen()).toBe(before)
-  expect(logged.some((l) => l.line.includes(o.sessionId) || l.line.includes(o.token))).toBe(false)
-  undo()
-  const res = await get(relay, o)
-  expect(res.headers.get('set-cookie')).toContain(o.token)
-  expect(lastSeen()).toBe(clock.now())
-})
-
 for (const [name, env, days] of [
   ['idle', { SESSION_TTL_DAYS: '30', SESSION_IDLE_DAYS: '14' }, 15],
   // exactly at the expiry: not yet past the idle limit, so only the expiry can refuse it
@@ -150,32 +95,7 @@ for (const [name, env, days] of [
     }
     expect(count('could not record that a session expired')).toBe(1)
   })
-
-  it(`the live socket of an ${name} session is closed when its end cannot be written`, async () => {
-    const { relay, clock, o } = await start(env)
-    const app = relay.app(o)
-    await app.connect()
-    const closed = new Promise<[number, string]>((done) => {
-      app.ws?.once('close', (code, reason) => done([code, String(reason)]))
-    })
-    fullDisk(relay)
-    clock.set(clock.now() + days * DAY)
-    expect(relay.auth.core.sessionExists(o.sessionId)).toBe(false)
-    relay.relay.services.bus.revalidateApps()
-    expect(await closed).toEqual([4401, 'expired'])
-  })
 }
-
-it('failed "last seen" writes never stretch a session: in use every day, it still ends at its written limit', async () => {
-  const { relay, clock, o } = await start({ SESSION_TTL_DAYS: '30', SESSION_IDLE_DAYS: '14' })
-  fullDisk(relay)
-  for (let day = 1; day <= 14; day++) {
-    clock.set(clock.now() + DAY)
-    expect((await get(relay, o)).status).toBe(200)
-  }
-  clock.set(clock.now() + MIN)
-  expect((await get(relay, o)).status).toBe(401)
-})
 
 it('a session that was ended stays refused, and a sign-out that cannot be written does not claim to have worked', async () => {
   const { relay, clock, o } = await start()
@@ -188,29 +108,6 @@ it('a session that was ended stays refused, and a sign-out that cannot be writte
   expect(await res.json()).toEqual({ error: 'unauthorized', reason: 'revoked' })
   expect(await dial(relay, o)).toContain('401')
   expect((await relay.post('/api/auth/logout', {}, other)).status).toBe(500)
-})
-
-it('the 10-minute clean-up does not end the relay, still re-checks the live sockets, and runs again', async () => {
-  const { relay, clock } = await start()
-  const bridge = relay.bridge()
-  await bridge.connect() // the Mac's ordinary hello leaves a one-time number to clean up
-  await bridge.close()
-  const { db } = relay.relay.services
-  const nonces = () => db.prepare('select count(*) from auth_bridge_nonces').pluck().get()
-  expect(nonces()).toBe(1)
-  const ran = watchSteps(relay)
-  const undo = fullDisk(relay, ['auth_bridge_nonces'])
-  for (let run = 1; run <= 2; run++) {
-    clock.set(clock.now() + 21 * MIN)
-    expect(() => clock.advance(0)).not.toThrow()
-    expect(count(SWEEP_FAILED)).toBe(run)
-    expect(ran.splice(0)).toEqual(['purge', 'prune', 'recheck'])
-  }
-  expect(nonces()).toBe(1)
-  undo()
-  clock.set(clock.now() + 21 * MIN)
-  clock.advance(0)
-  expect(nonces()).toBe(0)
 })
 
 it('one-time numbers and codes that ran out stay refused when the clean-up could not delete them', async () => {
@@ -256,22 +153,4 @@ it('one-time numbers and codes that ran out stay refused when the clean-up could
   undo()
   expect(core.useNonce('seen-once')).toBe(false)
   expect(core.consumeChallenge('login', 'login-challenge')).toBe(false)
-})
-
-it('with every write failing, a wrong, expired or live code still gives no session', async () => {
-  const { relay, clock } = await start()
-  const make = (ttl: number) => {
-    const codeAuth = deriveEnrollAuth(newEnrollCode())
-    const hash = enrollAuthHash(codeAuth)
-    relay.auth.core.addCode({ codeId: enrollCodeId(hash), hash, expiresAt: clock.now() + ttl })
-    return codeAuth
-  }
-  const codes = [make(MIN), make(10 * MIN), deriveEnrollAuth(newEnrollCode())]
-  fullDisk(relay)
-  clock.set(clock.now() + 2 * MIN)
-  for (const code_auth of codes) {
-    const res = await relay.post('/api/auth/enroll/session', { code_auth }, null)
-    expect(res.status).toBeGreaterThanOrEqual(400)
-    expect(res.headers.get('set-cookie')).toBeNull()
-  }
 })

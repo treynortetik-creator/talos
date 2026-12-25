@@ -11,6 +11,7 @@ import {
   APP_HOLD_WORD,
   MAIN_SWITCH_FILE,
   MAIN_SWITCH_FIRST_FILE,
+  MAIN_SWITCH_MAX_AGE_MS,
   MAIN_SWITCH_TOLD_FILE,
   mainSwitchPending,
 } from '../../src/main-wake.ts'
@@ -38,17 +39,6 @@ function appWrites(h: string, at: number, first?: number) {
   }
 }
 
-it('a hold refreshed every 30 s expires 15 minutes after its FIRST time, not its last write', () => {
-  const h = home()
-  const t0 = 1_800_000_000_000
-  for (let s = 0; s <= 14 * 60 + 30; s += 30) {
-    appWrites(h, t0 + s * 1000, t0)
-    expect(mainSwitchPending(h, t0 + s * 1000, true, true)).toBe(true)
-  }
-  appWrites(h, t0 + 15 * MIN + 30_000, t0) // freshly written, but the switch began 15.5 minutes ago
-  expect(mainSwitchPending(h, t0 + 15 * MIN + 30_000, true, true)).toBe(false)
-})
-
 function fakeCtx(h: string, clock: { t: number }, send: () => Promise<void> = async () => {}) {
   const notices: string[] = []
   const ctx = {
@@ -66,6 +56,17 @@ function fakeCtx(h: string, clock: { t: number }, send: () => Promise<void> = as
   return { ctx: ctx as never, notices }
 }
 const settle = () => new Promise((r) => setTimeout(r, 5))
+
+it('a hold left by a supervisor that is gone, or not written again in time, no longer keeps messages from Main', () => {
+  const h = home()
+  const now = 1_000_000_000_000
+  const hold = (pid: number) => writeFileSync(join(h, MAIN_SWITCH_FILE), JSON.stringify({ pid, at: now }))
+  hold(process.pid)
+  expect(mainSwitchPending(h, now + MAIN_SWITCH_MAX_AGE_MS)).toBe(true)
+  expect(mainSwitchPending(h, now + MAIN_SWITCH_MAX_AGE_MS + 1)).toBe(false)
+  hold(2_000_000_000) // no such process
+  expect(mainSwitchPending(h, now)).toBe(false)
+})
 
 it('at 15 minutes the owner is told once, however long the switch keeps waiting; an independent switch has a fresh deadline', async () => {
   const h = home()

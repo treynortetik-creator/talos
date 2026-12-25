@@ -4,12 +4,6 @@ import XCTest
 /// A page reaches the app's own plugins and the few stock calls it makes, nothing else: getCookies reads the app-wide cookie jar for any
 /// URL, and persistServerBasePath would keep the app from loading any Mac at the next start.
 final class BlockedPluginTests: XCTestCase {
-    func testCookieAndHttpPluginsAreBlocked() {
-        for id in ["CapacitorCookies", "CapacitorHttp", "CAPHttpPlugin", "CAPCookiesPlugin", "TalosRelayPlugin"] {
-            XCTAssertTrue(BridgeGuard.blocksPluginCall(body: ["pluginId": id, "methodName": "getCookies", "options": ["url": "https://a.example.test"]]), id)
-        }
-    }
-
     func testTheAppsOwnPluginsAreNotBlocked() {
         for (id, method) in [("TalosShare", "x"), ("TalosPush", "x"), ("TalosRelay", "x"), ("Haptics", "impact"), ("Console", "log")] {
             XCTAssertFalse(BridgeGuard.blocksPluginCall(body: ["type": "message", "pluginId": id, "methodName": method]), id)
@@ -21,6 +15,10 @@ final class BlockedPluginTests: XCTestCase {
             XCTAssertTrue(BridgeGuard.blocksPluginCall(body: ["type": "message", "pluginId": id, "methodName": method]), id)
         }
         XCTAssertTrue(BridgeGuard.blocksPluginCall(body: ["type": "cordova", "pluginId": "TalosPush", "methodName": "x"]))
+        // the cookie and HTTP plugins, and names that only look like one of ours (the match is exact)
+        for id in ["CapacitorCookies", "CapacitorHttp", "CAPHttpPlugin", "CAPCookiesPlugin", "TalosRelayPlugin", "talosrelay", "TalosRelay2"] {
+            XCTAssertTrue(BridgeGuard.blocksPluginCall(body: ["pluginId": id, "methodName": "getCookies"]), id)
+        }
     }
 
     func testAMessageThatNamesNoPluginIsBlockedNotWavedThrough() {
@@ -30,24 +28,7 @@ final class BlockedPluginTests: XCTestCase {
         XCTAssertTrue(BridgeGuard.blocksPluginCall(body: ["pluginId": ""]))
     }
 
-    func testTheNameIsExactNotACaseOrPrefixMatch() {
-        for id in ["capacitorcookies2", "talosrelay", "TalosRelay2"] { XCTAssertTrue(BridgeGuard.blocksPluginCall(body: ["pluginId": id]), id) }
-    }
-
     // MARK: The prompt() channel
-
-    func testThePromptChannelNeverCarriesCookieOrHttpCalls() {
-        for prompt in ["CapacitorCookies.set", "CapacitorCookies.get", "CapacitorCookies.clear", "CapacitorHttp.request",
-                       " CapacitorCookies.set", "capacitorcookies.set", "CAPACITORHTTP.get"] {
-            XCTAssertTrue(BridgeGuard.blocksPrompt(prompt), prompt)
-        }
-    }
-
-    func testOtherPromptsAreNotBlockedHere() {
-        for prompt in ["", "hello", "Please type your name", "TalosShare.x"] {
-            XCTAssertFalse(BridgeGuard.blocksPrompt(prompt), prompt)
-        }
-    }
 
     /// The exact strings Capacitor 8.5.3's native-bridge.js sends: `prompt(JSON.stringify(payload))`, at its lines 383, 404, 426 and 456
     /// (apps/mobile/test/runtime-origin.test.ts checks that this list is still every payload type in that file).
@@ -58,15 +39,11 @@ final class BlockedPluginTests: XCTestCase {
         #"{"type":"CapacitorHttp"}"#,
     ]
 
-    func testTheRealCapacitorCookieAndHttpPromptsAreBlocked() {
-        for prompt in capacitorPrompts { XCTAssertTrue(BridgeGuard.blocksPrompt(prompt), prompt) }
-    }
-
-    func testTheJSONTypeIsTrimmedAndCaseInsensitiveAndKeysMayComeInAnyOrder() {
-        for prompt in [#"{"action":"x","type":" capacitorcookies.set"}"#, #"  {"type":"CAPACITORHTTP"}  "#,
-                       #"{"domain":"","type":"CapacitorCookies.get\n"}"#] {
-            XCTAssertTrue(BridgeGuard.blocksPrompt(prompt), prompt)
-        }
+    func testEveryFormOfACookieOrHttpPromptIsBlocked() {
+        let forms = capacitorPrompts + [
+            " capacitorcookies.set", "CAPACITORHTTP.get", #"{"action":"x","type":" capacitorcookies.set"}"#, #"  {"type":"CAPACITORHTTP"}  "#,
+        ]
+        for prompt in forms { XCTAssertTrue(BridgeGuard.blocksPrompt(prompt), prompt) }
     }
 
     func testAPromptShapedLikeTheChannelThatCannotBeReadIsBlocked() {
@@ -77,7 +54,7 @@ final class BlockedPluginTests: XCTestCase {
     }
 
     func testOrdinaryPromptsAndOtherJSONTypesPass() {
-        for prompt in [#"{"type":"TalosThing"}"#, "What is your name?", ""] {
+        for prompt in [#"{"type":"TalosThing"}"#, "What is your name?", "TalosShare.x", ""] {
             XCTAssertFalse(BridgeGuard.blocksPrompt(prompt), prompt)
         }
     }

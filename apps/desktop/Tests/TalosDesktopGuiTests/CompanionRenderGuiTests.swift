@@ -7,7 +7,6 @@ import UniformTypeIdentifiers
 
 @testable import TalosDesktop
 @testable import TalosDesktopCore
-import TalosTestSupport
 
 /// Draws the real sprite view with the real bundled art, no window and no screen: the view's layer tree rendered into a bitmap on a
 /// transparent background. The figure and the glow must be there, the app icon fallback must not be. Set `TALOS_RENDER_OUT` to
@@ -81,22 +80,6 @@ struct CompanionRenderGuiTests {
     #expect(CGImageDestinationFinalize(dest), "\(name).png written")
   }
 
-  /// The real art as an older build shipped it: no loops sheet and no loop clips. A copy in a temp folder; the caller removes it.
-  static func artWithoutLoops() throws -> URL {
-    let tmp = URL(fileURLWithPath: TestTemp.base + "companion-noloops-\(UUID().uuidString)", isDirectory: true)
-    try FileManager.default.copyItem(at: art, to: tmp)
-    var m = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: tmp.appendingPathComponent("companion.json"))) as? [String: Any])
-    var clips = m["clips"] as! [String: Any]
-    var atlases = m["atlases"] as! [String: Any]
-    for n in ["idle-loop", "idle-look", "needs-loop", "needs-beckon", "needs-tap"] { clips[n] = nil }
-    atlases["talos-loops"] = nil
-    m["clips"] = clips
-    m["atlases"] = atlases
-    try JSONSerialization.data(withJSONObject: m).write(to: tmp.appendingPathComponent("companion.json"))
-    for f in ["talos-loops-1x.png", "talos-loops-2x.png"] { try FileManager.default.removeItem(at: tmp.appendingPathComponent(f)) }
-    return tmp
-  }
-
   func view(mini: Bool, scale: Int) throws -> CompanionSpriteView {
     _ = NSApplication.shared
     let atlas: LoadedAtlas
@@ -143,18 +126,4 @@ struct CompanionRenderGuiTests {
     }
   }
 
-  func pixelBytes(_ img: CGImage) -> [UInt8] {
-    let w = img.width, h = img.height
-    var px = [UInt8](repeating: 0, count: w * h * 4)
-    let ctx = CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-    ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
-    return px
-  }
-
-  func lowestOpaqueRow(_ img: CGImage) -> Int {
-    let px = pixelBytes(img)
-    var low = 0
-    for y in 0..<img.height where (0..<img.width).contains(where: { px[(y * img.width + $0) * 4 + 3] > 200 }) { low = y }
-    return low
-  }
 }

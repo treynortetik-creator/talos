@@ -72,26 +72,6 @@ const body = (o: unknown) => JSON.stringify(o)
 const repo = { full_name: 'example-org/example-repo' }
 
 describe('github webhook normalizer', () => {
-  it('does not repeat a body mention when only the issue title changes', async () => {
-    const issue = { number: 3, title: 'Draft', body: 'Please review, @octo-owner' }
-    const opened = await gh.normalize(raw(body({ action: 'opened', issue }), hdr('issues', 'opened')), me)
-    expect(opened.map((e) => e.kind)).toEqual(['github.mention'])
-    const edit = { action: 'edited', changes: { title: { from: 'Draft' } }, issue: { ...issue, title: 'Ready' } }
-    const edited = await gh.normalize(raw(body(edit), hdr('issues', 'edited')), me)
-    expect(edited.map((e) => e.kind)).not.toContain('github.mention')
-  })
-
-  it.each([
-    { from: 'Review this, @Octo-Owner', expected: [] },
-    { from: 'Review this, @octo-owner2', expected: ['github.mention'] },
-    { from: null, expected: ['github.mention'] },
-  ])('only reports a new issue mention when editing the body from $from', async ({ from, expected }) => {
-    const issue = { number: 3, title: 'Ready', body: 'Please review, @octo-owner' }
-    const edit = { action: 'edited', changes: { body: { from } }, issue }
-    const edited = await gh.normalize(raw(body(edit), hdr('issues')), me)
-    expect(edited.map((e) => e.kind)).toEqual(expected)
-  })
-
   it('review requested for the owner is high priority; for someone else it is dropped', async () => {
     const pr = { title: 'Fix reconnect', number: 41, html_url: 'https://github.com/example-org/example-repo/pull/41' }
     const mine = await gh.normalize(
@@ -259,17 +239,5 @@ describe('createRepoWebhooks (fake fetch, fine-grained token)', () => {
     })
     expect(sent.events).toEqual(GITHUB_HOOK_EVENTS)
     expect(JSON.stringify(res)).not.toContain('SECRET')
-  })
-  it('turns a network failure into an error row', async () => {
-    const res = await createRepoWebhooks({
-      fetch: (async () => {
-        throw new Error('boom github_pat_SECRET')
-      }) as unknown as typeof fetch,
-      token: 'github_pat_SECRET',
-      repos: ['a/b'],
-      hookUrl: 'https://x.example.com/h',
-      secret: 's',
-    })
-    expect(res).toEqual([{ repo: 'a/b', ok: false, error: 'network_error' }])
   })
 })

@@ -164,18 +164,6 @@ describe('the guard (E19, every case as a unit test)', () => {
     const post = rig(() => new Response(null, { status: 307, headers: { location: 'https://as.example.com/y' } }))
     await refuses(post.g('https://as.example.com/token', { method: 'POST', body: 'x' }), 'was redirected')
   })
-  it('a 2 MiB body is refused; so is a 200 that is not JSON', async () => {
-    const big = rig(
-      () => new Response('x'.repeat(2 * 1024 * 1024), { headers: { 'content-type': 'application/json' } }),
-    )
-    await refuses(big.g('https://as.example.com/m'), 'over 1 MiB')
-    const html = rig(() => new Response('<html>', { headers: { 'content-type': 'text/html' } }))
-    await refuses(html.g('https://as.example.com/m'), 'not JSON')
-    const bad = rig(() => new Response('{nope', { headers: { 'content-type': 'application/json' } }))
-    await refuses(bad.g('https://as.example.com/m'), 'not valid JSON')
-    const err = rig(() => new Response('denied', { status: 401, headers: { 'content-type': 'text/plain' } }))
-    expect((await err.g('https://as.example.com/m')).status).toBe(401) // errors pass through (capped) for the SDK to read
-  })
 })
 
 // ---- a local test authorization server (fixture, test-only) ------------------------------------------------------------

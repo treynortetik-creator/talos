@@ -38,8 +38,8 @@ describe('the login environment cache', () => {
     x.cache.refreshIfDue() // one read at a time
     expect(x.reads()).toBe(1)
     expect(x.cache.current()).toBeNull()
-    await x.answer({ PATH: '/opt/bin:/usr/bin', HOME: '/home/alex' })
-    expect(x.cache.current()).toEqual({ PATH: '/opt/bin:/usr/bin', HOME: '/home/alex' })
+    await x.answer({ PATH: '/opt/bin:/usr/bin', HOME: '/nohome/alex' })
+    expect(x.cache.current()).toEqual({ PATH: '/opt/bin:/usr/bin', HOME: '/nohome/alex' })
   })
   it('a failed read keeps the last good one, and is tried again sooner than a normal refresh', async () => {
     const x = setup()

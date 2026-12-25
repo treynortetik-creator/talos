@@ -3,6 +3,7 @@
 // v1.1): no /api/health, no HEALTH_TOKEN, no external_check field.
 import { z } from 'zod'
 import { IsoTs } from './ids.ts'
+import { MacUpdateBeat } from './mac-update.ts'
 import { MainState } from './main-state.ts'
 
 export const HEALTH_FEATURE = 'health/1'
@@ -36,7 +37,7 @@ export const ModHealth = z.object({
   expected: z.boolean(), // the mod synced at least once in the last 7 days (bridge kv `mod_seen_at`)
 })
 
-/** The retention choices the app offers for media_keep_days, in days (null, keep for good, is the default). */
+/** The choices the app offers for media_keep_days and chat_keep_days, in days (null, keep for good, is the default). */
 export const MEDIA_KEEP_CHOICES = [30, 90, 180, 365] as const
 
 /** bridge -> relay, every 60 s and within 2 s of a change. No content: no thread names, paths or text. */
@@ -94,6 +95,8 @@ export const HealthBeat = z.object({
     })
     .optional()
     .catch(undefined),
+  /** The Mac app's version and where an update stands (mac-update.ts). Absent without the Mac app, or from an older one. */
+  mac_update: MacUpdateBeat.optional().catch(undefined),
   search: z.object({ state: z.enum(['off', 'indexing', 'ready', 'dirty']), docs: z.number().int() }).optional(),
   memory: z
     .object({ state: z.enum(['off', 'indexing', 'ready']), files: z.number().int(), truncated: z.boolean() })

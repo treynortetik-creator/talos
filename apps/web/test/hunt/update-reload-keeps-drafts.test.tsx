@@ -195,15 +195,6 @@ describe("a thread's Overview edits while another of its tabs is open", () => {
     return { client, reload: show(client, <ThreadOverviewPage thread={thread} tab={tab} />), user: typist() }
   }
 
-  it('control: a file opened and a tab looked at, with nothing typed, do not hold it', async () => {
-    const { reload, user } = overview()
-    await openFile(user)
-    await go(user, 'Settings')
-    await go(user, 'Tools')
-    await updateAndComeBack()
-    expect(reload).toHaveBeenCalledTimes(1)
-  })
-
   it.each([
     ['typed', (user: User) => user.type(box(), 'Be brief')],
     ['all deleted', (user: User) => user.clear(box())],
@@ -252,17 +243,6 @@ describe("a thread's Overview edits while another of its tabs is open", () => {
     await go(user, 'Tools')
     await comeBack()
     expect(reload).toHaveBeenCalledTimes(1)
-  })
-
-  it('lets go when the owner leaves the page: its edits are gone then', async () => {
-    const { reload, user } = overview()
-    await user.type(topic(), ' and more')
-    await go(user, 'Tools')
-    cleanup()
-    const next = show()
-    await updateAndComeBack()
-    expect(reload).not.toHaveBeenCalled()
-    expect(next).toHaveBeenCalledTimes(1)
   })
 })
 

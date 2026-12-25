@@ -337,6 +337,22 @@ const ACTION_TITLES: ReadonlyArray<[RegExp, string]> = [
   [/^gets the newest /i, 'Get the newest version of the project?'],
 ]
 const DELETING = /delet|eras|remov|empt|throw|trash/i
+/** On a doubted card an everyday finding is a warning line too. This one says no more than these titles do. */
+const CHANGES_FILES = findSentence('changes files')
+const CHANGING: ReadonlySet<string> = new Set([
+  'Copy a file?',
+  'Copy something?',
+  'Move something?',
+  'Pack files into one?',
+  'Make a folder?',
+  'Make an empty file?',
+])
+
+/** The words of the command's one step, a `cd` aside; null when there are more. A sentence need not name every step. */
+function onlyStep(card: CardT): readonly string[] | null {
+  const steps = commandParts(commandOf(card) ?? '')?.filter((p) => p.words[0] !== 'cd')
+  return steps?.length === 1 ? (steps[0]?.words ?? null) : null
+}
 
 /** What a command deletes, as far as its own words tell: a folder, a file, or no more than "something". */
 function deleteTitle(card: CardT, said: string): string {
@@ -382,13 +398,24 @@ export function plainTitle(card: CardT): string {
   if (has('installs') || /install|downloads a (?:tool|program)/i.test(text)) return 'Install a program?'
   if (/(?:^|, then )installs /i.test(said)) return 'Install a program?'
   if (has('sends') || /\bsends\b/i.test(text) || /(?:^|, then )sends /i.test(said)) return 'Send something out?'
-  if (said === '' || more.length > 0) return general
+  if (said === '') return general
   const titles = said
     .replace(/\.$/, '')
     .split(', then ')
     .map((part) => ACTION_TITLES.find(([start]) => start.test(part))?.[1] ?? general)
+  const step = onlyStep(card)
+  // one `cp` of a name with an ending, without the options that take a folder along
+  if (
+    step?.[0] === 'cp' &&
+    !step.some((w) => /^-\w*[rRa]/.test(w)) &&
+    /^copies \u201c[^\u201d]*\.\w+\u201d/i.test(said)
+  )
+    titles[0] = 'Copy a file?'
+  const changing = step !== null && titles.every((t) => CHANGING.has(t))
+  if (more.some((w) => !(changing && w.text === CHANGES_FILES))) return general
   if (titles.every((t) => t === titles[0])) return titles[0] as string
-  return warned.length > 0 ? 'Run a program?' : general
+  // past the line above, only a warning about a program is left to choose this title
+  return warned.length > more.length ? 'Run a program?' : general
 }
 
 // ---- how sure the card is -------------------------------------------------------------------------------------------------------------

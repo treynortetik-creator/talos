@@ -111,7 +111,9 @@ struct ScreenSetupModelTests {
   @Test func aScreenHelperThatIsNotRunningIsSaidSoWhateverTheGrants() async {
     let m = model(FlipPermissions(screen: true, ax: true), serving: "another Talos app already answers on /home/alex/.talos/run/screen.sock")
     await m.runTest()
-    #expect(m.rows.allSatisfy { $0.status?.hasPrefix("The screen helper isn't running") == true && !$0.working })
+    #expect(m.rows.allSatisfy { !$0.working })
+    // one sentence for both parts, and the reason (a folder's path) stays in the log
+    #expect(m.statusLines == [ScreenSetupText.notServing(setUp: true)])
   }
 
 }

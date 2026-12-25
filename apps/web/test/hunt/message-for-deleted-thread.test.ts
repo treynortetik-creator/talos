@@ -60,6 +60,7 @@ afterEach(async () => {
   for (const c of clients.splice(0)) c.close()
   await mac.close()
   await r.stop()
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
   window.localStorage.clear()
 })
@@ -174,6 +175,10 @@ it(
   'on a network that blocks WebSockets, messages and replies pass over HTTPS, once and in order',
   async () => {
     gate.up = false
+    // the pauses between two tries are cut short
+    const real = globalThis.setTimeout
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number, ...a: unknown[]) =>
+      real(fn, ms !== undefined && ms >= 500 && ms <= 5000 ? ms / 20 : ms, ...a)) as typeof setTimeout)
     let asked = 0
     vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
       if (path === '/api/me') return Response.json({ device_pinned: true })

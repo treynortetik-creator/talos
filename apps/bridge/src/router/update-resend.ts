@@ -178,6 +178,7 @@ export const UPDATE_RESEND_TEXT = {
   sent: (n: number) => (n === 1 ? 'Sent it again.' : `Sent ${n} messages again.`),
   dismissed: 'Left as it is.',
   already: 'It was already sent again.',
+  answered: 'Your agent has already answered.',
   notFromHere: 'Open the card in the app to send it again.',
   gone: "Talos no longer holds that message, so it can't be sent again. Send it again yourself.",
   failed: 'Talos could not send it again. Send it again yourself.',
@@ -191,6 +192,12 @@ export function isUpdateResendCard(binding: Pick<CardBinding, 'kind' | 'payload'
   if (binding.kind !== 'config') return false
   const p = binding.payload as Record<string, unknown> | null | undefined
   return typeof p === 'object' && p !== null && typeof p.update_resend === 'object' && p.update_resend !== null
+}
+
+/** Has this message had its answer, by the reply debt's own record (a post in its thread, or `no_answer`)? */
+const answered = (ctx: BridgeContext, id: string): boolean => {
+  const state = ctx.seen?.debt?.get(id)?.state
+  return state === 'answered' || state === 'no_answer'
 }
 
 const resentKey = (id: string) => `update_resent:${id}`
@@ -277,6 +284,22 @@ export class UpdateResendCards {
     return true
   }
 
+  /** Ends each Ask again card whose every message has had its answer since. An update's card stays: the answer may be to half of it. */
+  async closeAnswered(): Promise<void> {
+    const { ctx } = this
+    for (const row of ctx.ledger.list('pending')) {
+      if (!isUpdateResendCard(row.binding)) continue
+      const p = (row.binding.payload as { update_resend: { ids?: unknown; why?: unknown } }).update_resend
+      if (p.why !== 'unanswered' || !Array.isArray(p.ids) || !p.ids.every((id) => answered(ctx, String(id)))) continue
+      if (!ctx.ledger.closeUnasked(row.id)) continue
+      ctx.expiry?.cancel(row.id)
+      // no result: the apps then say "Finished", which claims nothing
+      await ctx.transport
+        .sendDurable(cardUpdateFrame(ctx.clock.now(), { card_id: row.id, state: 'done' }))
+        .catch((e) => ctx.log.warn('card.update not sent', { error: (e as Error).message }))
+    }
+  }
+
   /** The owner answered (inbound has checked the tap and moved the ledger). Only the in-app Send again sends anything. */
   async onResolved(row: LedgerRow, action: 'primary' | 'kill' | 'revise', via: string): Promise<void> {
     if (action !== 'primary') return this.end(row, true, UPDATE_RESEND_TEXT.dismissed)
@@ -288,9 +311,12 @@ export class UpdateResendCards {
     const ids = Array.isArray(p?.ids) ? p.ids.filter((i): i is string => typeof i === 'string') : []
     if (!ids.length || ids.length > OFFER_MAX_MESSAGES) return this.end(row, false, UPDATE_RESEND_TEXT.failed)
     const { ctx } = this
+    // asked at the tap too: the card may still be open on a phone that was offline when the answer came
+    const done = (id: string) => why === 'unanswered' && answered(ctx, id)
+    if (ids.every(done)) return this.end(row, true, UPDATE_RESEND_TEXT.answered, true)
     // what the owner was shown must still be what would go: the card's own lines against the held messages now
     const shown = row.binding.fields.map((f) => f.value)
-    if (ids.length !== shown.length || ids.some((id, i) => shownLine(this.held(id, why)) !== shown[i]))
+    if (ids.length !== shown.length || ids.some((id, i) => !done(id) && shownLine(this.held(id, why)) !== shown[i]))
       return this.end(row, false, UPDATE_RESEND_TEXT.gone)
     let sent = 0
     let gone = 0
@@ -300,7 +326,7 @@ export class UpdateResendCards {
       const key = resentKey(id)
       const claim = resendingKey(id)
       // once per message, whoever taps and however often
-      if (askedAgain(ctx.store, id)) continue
+      if (done(id) || askedAgain(ctx.store, id)) continue
       const n = this.held(id, why)
       if (!offerable(n) || n.meta.thread_id !== row.thread_id) {
         gone++
@@ -326,7 +352,8 @@ export class UpdateResendCards {
     return this.end(row, false, gone ? UPDATE_RESEND_TEXT.gone : UPDATE_RESEND_TEXT.already)
   }
 
-  private async end(row: LedgerRow, ok: boolean, text: string): Promise<void> {
+  /** `nothingRan`: nothing was sent, so the app shows these words as the card's headline. */
+  private async end(row: LedgerRow, ok: boolean, text: string, nothingRan = false): Promise<void> {
     const { ctx } = this
     ctx.ledger.finish(row.id, ok)
     await ctx.transport
@@ -334,7 +361,12 @@ export class UpdateResendCards {
         cardUpdateFrame(ctx.clock.now(), {
           card_id: row.id,
           state: ok ? 'done' : 'failed',
-          result: { ok, text: clipUnits(text, 500), at: new Date(ctx.clock.now()).toISOString() },
+          result: {
+            ok,
+            text: clipUnits(text, 500),
+            at: new Date(ctx.clock.now()).toISOString(),
+            ...(nothingRan ? { ran: false as const } : {}),
+          },
         }),
       )
       .catch((e) => ctx.log.warn('card.update not sent', { error: (e as Error).message }))

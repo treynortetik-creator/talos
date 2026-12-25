@@ -6,8 +6,12 @@ import { removeFile, writeJsonAtomic } from '../fsutil.ts'
 import { MAIN_AGENTS_REFRESH_MS, MAIN_AGENTS_WRITE_MS, readMainTurnThread } from '../main-wake.ts'
 import { BACKGROUND_TASK_CEILING_MS } from '../sdk-thread/background-tasks.ts'
 import type { SdkMessage, SdkQuery } from '../sdk-thread/port.ts'
+import { dropHelpersNote, writeHelpersNote } from './main-helpers-note.ts'
 import { ReportWait } from './main-report-wait.ts'
 import { MainTaskTracker } from './main-task-tracker.ts'
+
+/** The note of the helpers counts for a day (main-helpers-note.ts), so an hour's age does no harm. */
+const NOTE_AGAIN_MS = 60 * 60_000
 
 export class MainAgentsHost {
   private readonly tracker: MainTaskTracker
@@ -19,6 +23,11 @@ export class MainAgentsHost {
   private wroteEpoch: string | undefined
   /** Each moved command's task id to the thread whose turn moved it, oldest first: the oldest living one keeps the line. */
   private readonly movedBy = new Map<string, string>()
+  /** Helpers that ran when the owner pressed Stop: a restart says nothing of them. */
+  private readonly stopped = new Set<string>()
+  /** What the note on disk holds of this child; '' while it noted nothing, so an unsent note of an earlier one is left alone. */
+  private noted = ''
+  private notedAt = 0
   /** How many moved commands the live file last said ran. */
   private movedSaid = 0
 
@@ -59,6 +68,7 @@ export class MainAgentsHost {
 
   /** An idle Stop: stop every live task, however many the sheet lists. Each call is its own try: one that fails does not spare the rest. */
   async stopAll(child: SdkQuery): Promise<{ stopped: number; failed: number }> {
+    this.forgetHelpers()
     const ids = this.tracker.stoppableIds()
     const stopTask = child.stopTask?.bind(child)
     const results = await Promise.allSettled(
@@ -74,8 +84,9 @@ export class MainAgentsHost {
   }
 
   /** The host's own end of a turn (not a background notification's result): foreground subagents are over with it. */
-  turnEnded(): void {
+  turnEnded(ownerStopped = false): void {
     if (this.tracker.turnEnded()) this.write(true)
+    if (ownerStopped) this.forgetHelpers()
     // the turn's epoch changes right after this: the thread it answered is read now and given to the commands it moved
     this.noteMoved(readMainTurnThread(this.d.home, this.d.epoch()))
   }
@@ -124,6 +135,11 @@ export class MainAgentsHost {
     return { stopped: ids.length - failed, failed }
   }
 
+  /** The background helper with this id runs now (its asks may outlive Main's turn). */
+  helperRuns(id: string): boolean {
+    return this.tracker.runsInBackground(id)
+  }
+
   /** A sub-agent or other task is still running that the turn's end waits for (reply debt, #2058). */
   holdsCompletion(): boolean {
     return this.tracker.holdsCompletion()
@@ -156,6 +172,7 @@ export class MainAgentsHost {
   exited(): void {
     this.canStop = false
     this.movedBy.clear()
+    this.noted = ''
     this.report.reset()
     if (this.tracker.exited()) this.write(true, true)
   }
@@ -180,8 +197,30 @@ export class MainAgentsHost {
     removeFile(this.d.file)
   }
 
+  /** The owner's Stop: the helpers that run now are not named after a restart. */
+  private forgetHelpers(): void {
+    for (const h of this.tracker.helpers()?.rows ?? []) this.stopped.add(h.id)
+    dropHelpersNote(this.d.home)
+    this.noted = ''
+  }
+
+  /** Keeps the names of the running helpers on disk (main-helpers-note.ts). `refresh`: written again now and then, so its age stays true. */
+  private note(refresh = false): void {
+    const now = this.tracker.helpers()
+    if (!now) return // the child left: what it ran stays noted for the next start
+    const names = now.rows.filter((h) => !this.stopped.has(h.id)).map((h) => h.name)
+    const key = names.length > 0 ? JSON.stringify([now.session, names]) : ''
+    const at = this.d.wallMs()
+    // not at every refresh: each write moves the folder the bridge watches, and it would look through everything again
+    if (key === this.noted && (key === '' || !refresh || at - this.notedAt < NOTE_AGAIN_MS)) return
+    this.noted = key
+    this.notedAt = at
+    writeHelpersNote(this.d.home, now.session, names, at)
+  }
+
   private write(changed: boolean, now = false): void {
     if (changed) this.dirty = true
+    if (changed) this.note()
     const mono = this.d.monoMs()
     const due =
       mono - this.wroteAt >= MAIN_AGENTS_REFRESH_MS ||
@@ -196,6 +235,7 @@ export class MainAgentsHost {
       this.wroteAt = mono
       this.wroteEpoch = epoch
       this.dirty = false
+      this.note(true)
     } catch {
       if (!this.failed) this.d.audit('main_agents_write_failed')
       this.failed = true

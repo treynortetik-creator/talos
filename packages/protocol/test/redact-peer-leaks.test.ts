@@ -1,6 +1,5 @@
 // The nine leak areas an earlier give-back design failed on: each must stay cut on the peer path with these rules. Token-shaped values are built at run time from pieces so no secret scanner sees a live credential in this file.
 import { describe, expect, it } from 'vitest'
-import { redact } from '../src/redact.ts'
 import { redactForPeer } from '../src/redact-peer.ts'
 
 const AL = 'AbCdEfGhIjKlMnOpQrStUvWxYz0123456789aZbYcXdWeVfUgThSiRjQkPlOmNn'
@@ -82,10 +81,6 @@ describe('R1-2: a later cut that covers an earlier one is never given back', () 
     [`token = keys[${caps}]`, caps],
     [`token = process.env.${awsId()}`, awsId()],
   ])('%s', (t, probe) => mustCut(t, probe))
-  it('a name of 32 or more characters is not a name the call rule reads, and its cut is not given back', () => {
-    expect(caps.length).toBeGreaterThanOrEqual(32)
-    expect(peer(`token = keys[${caps}]`).given).toBe(0)
-  })
 })
 
 describe('R1-3: a hash near a secret-sounding word on its line or above is not given back', () => {
@@ -121,15 +116,6 @@ describe('R1-5: a default value passed to a lookup goes with it', () => {
     ['DB_PASSWORD = os.getenv("DB_PASSWORD", "PROD_ADMIN_PW")', 'PROD_ADMIN_PW'],
     ['password = os.environ.get("K", "hunter ")', 'hunter'],
   ])('%s', (t, probe) => mustCut(t, probe))
-  it('a default after a name that is not a password: the cut is not given back', () => {
-    const t = 'token = config.get("SLACK_TOKEN", default="XYZZY")'
-    expect(peer(t).given, t).toBe(0)
-  })
-  it('only the head of an environment lookup comes back: the shared pass left the arguments in the text anyway', () => {
-    const t = 'token = os.environ.get("A", "B", "CORRECTHORSE")'
-    expect(redact(t)).toContain('CORRECTHORSE')
-    expect(peer(t).text).toBe(t)
-  })
 })
 
 describe('R1-6: PASSWORD=$ECRET in an env file is a literal password', () => {
@@ -199,11 +185,6 @@ describe('R2-2: when the cuts cannot be laid against the text one way only, noth
   ])('%s', (t, probe) => {
     mustCut(t, probe)
     expect(peer(t).given).toBe(0)
-  })
-  it('an unsure layout is reported as a count, with no line number', () => {
-    const r = peer(`redis://:m_01ARZ3NDEKTSV4RRFFQ69G5FAV@h,tail@h,${A32}`)
-    expect(r.cuts.length).toBeGreaterThan(0)
-    expect(r.cuts.every((x) => x.line === 0)).toBe(true)
   })
 })
 

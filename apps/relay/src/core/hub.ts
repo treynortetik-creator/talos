@@ -76,7 +76,7 @@ import { READ_ANSWER_MS, READ_BUCKETS } from './read-buckets.ts'
 import { ScheduleRouter } from './schedules.ts'
 import type { Store, StoredFrame } from './store.ts'
 import { TermRouter } from './term.ts'
-import { DAY_MS, mkFrame } from './util.ts'
+import { DAY_MS, mkFrame, PACKED } from './util.ts'
 
 export { type AppConn, type Conn, FrameRejected, type HubDeps, type Ref } from './hub-types.ts'
 
@@ -579,7 +579,7 @@ export class Hub implements Bus {
       if (!a.authed || a.id === except) continue
       if (onlyDeviceId && a.deviceId !== onlyDeviceId) continue
       if (!this.refreshPairing(a)) continue
-      if (a.limited && !PAIRING_OUT.has(type)) continue
+      if (a.limited ? !PAIRING_OUT.has(type) : type === 'thread.sleep' && !a.threadSleep) continue
       if (a.wideFeatures && wide === undefined) wide = this.bridgeFeatures.widenText(frame, text)
       a.conn.send(textFor(a, a.wideFeatures ? (wide as string) : text))
     }
@@ -588,7 +588,7 @@ export class Hub implements Bus {
   private sendApp(a: AppConn, frame: Record<string, unknown>): void {
     const full = a.wideFeatures ? this.bridgeFeatures.widen(this.complete(frame)) : this.complete(frame)
     if (a.limited && !PAIRING_OUT.has(String(full.type))) return
-    a.conn.send(textFor(a, JSON.stringify(full)), full.type === 'history.page') // opening a thread: packed (#435)
+    a.conn.send(textFor(a, JSON.stringify(full)), PACKED.has(String(full.type)))
   }
 
   /**

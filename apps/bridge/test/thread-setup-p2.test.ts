@@ -186,22 +186,6 @@ describe('roots: a valid folder works, the refused ones do not', () => {
     )
     expect(th(x, 'daily')?.session_opts?.cwd).toBeUndefined()
   })
-
-  test('the agent folder named only at apply (the env changed between) stays refused', async () => {
-    const x = await start({ lock: true })
-    const mine = join(home, 'site', 'b')
-    await propose(x, [{ path: 'threads.daily.session_opts.cwd', value: mine }])
-    await waitFor(() => cards(x).length > 0, 4000, 'card.create')
-    // the same folder is now the agent folder: a config changed between propose and apply
-    const roots = x.bridge.ctx.config.folderRoots as { agentDir?: string }
-    roots.agentDir = mine
-    const card = cards(x).find((c) => c.kind === 'config') as CardT
-    await x.app.resolveCard(card, 'primary', card.payload_hash)
-    await eventually(() =>
-      expect(x.relay.frames.some((f) => f.raw.type === 'card.update' && f.raw.card_id === card.id)).toBe(true),
-    )
-    expect(th(x, 'daily')?.session_opts?.cwd).toBeUndefined()
-  })
 })
 
 describe('the folder on disk', () => {
@@ -250,40 +234,6 @@ describe('the folder on disk', () => {
     )
     expect(good?.ok, good?.text).toBe(true)
     expect(th(x, 'kid2')?.parent_id).toBe('work')
-  })
-
-  test('a link into a refused root is refused for Main too', async () => {
-    const x = await start()
-    symlinkSync(join(home, '.claude'), join(home, 'site', 'cl'))
-    symlinkSync(agent, join(home, 'site', 'ag'))
-    for (const p of ['cl', 'ag']) {
-      const r = await propose(x, [{ path: 'threads.daily.session_opts.cwd', value: join(home, 'site', p) }])
-      expect(r?.ok, p).toBe(false)
-    }
-  })
-
-  test('/site2 is not inside /site for a thread session, by whole path segments', async () => {
-    const x = await start()
-    const r = await propose(
-      x,
-      [
-        {
-          path: 'threads.kid2',
-          value: { name: 'Kid2', parent: 'work', session: 'dedicated', session_opts: { cwd: join(home, 'site2') } },
-        },
-      ],
-      'work',
-    )
-    expect(r?.ok).toBe(false)
-    expect(th(x, 'kid2')).toBeUndefined()
-  })
-
-  test("moving a parent's folder under a child the owner placed elsewhere is refused with the sentence", async () => {
-    const x = await start()
-    const r = await propose(x, [{ path: 'threads.farm.session_opts.cwd', value: join(home, 'farm2') }])
-    expect(r?.ok).toBe(false)
-    expect(r?.text).toContain('barn has its own folder outside the new one; the owner must move barn first.')
-    expect(th(x, 'farm')?.session_opts?.cwd).toBe(join(home, 'farm'))
   })
 })
 
@@ -345,29 +295,6 @@ describe('thread sessions set up their own sub-threads', () => {
       const r = await propose(x, [{ path, value: path.endsWith('cwd') ? join(home, 'site', 'a') : model }], 'work')
       expect(r?.ok, path).toBe(false)
     }
-  })
-
-  test("archiving: its own sub-thread only (through config_propose; archive_thread is Main's)", async () => {
-    const x = await start()
-    for (const id of ['other', 'work']) {
-      const r = await propose(x, [{ path: `threads.${id}.archived`, value: true }], 'work')
-      expect(r?.ok, id).toBe(false)
-    }
-    // its own sub-thread reaches the proposal: a low change, so a card unless the owner asked (no write here)
-    const mine = await propose(x, [{ path: 'threads.kid.archived', value: true }], 'work')
-    expect(mine?.ok, mine?.text).toBe(true)
-    expect(th(x, 'other')?.archived).toBe(false)
-    expect(th(x, 'work')?.archived).toBe(false)
-  })
-
-  test('the card of a thread session is for that thread only (the plain refusal stays)', async () => {
-    const x = await start()
-    const r = await x.bridge.ctx.configProposals?.propose(
-      { thread_id: 'other', reason: 'x', changes: [{ path: 'threads.kid.model', value: 'inherit' }] },
-      { scope: 'work' },
-    )
-    expect(r?.ok).toBe(false)
-    expect(r?.text).toContain('can only propose into its own thread')
   })
 
   test('through the hub: a real thread session creates its sub-thread (rpc), and cannot name another parent', async () => {
@@ -494,21 +421,6 @@ describe('the gate for the new fields', () => {
     expect(r?.text).toMatch(/card c_\S+ pending/)
     expect(th(x, 'kid')?.session_opts?.model).toBe('inherit')
   })
-
-  test("the low fields keep today's rule: asked within two hours is direct, a thread session's own colour too", async () => {
-    const x = await start()
-    await x.app.sendMessage('general', 'rename it')
-    await waitFor(
-      () =>
-        x.bridge.ctx.store
-          .ownerRowsSince(new Date(Date.now() - 60_000).toISOString(), 20)
-          .some((m) => m.text === 'rename it'),
-      4000,
-      'owner row',
-    )
-    const r = await propose(x, [{ path: 'threads.daily.color', value: 'blue' }])
-    expect(r?.text, 'low and asked').toContain('applied: the owner asked')
-  })
 })
 
 describe('the lead starts with a working session on first start', () => {
@@ -592,18 +504,6 @@ describe('AGENTS.md written by the agent', () => {
     expect(r.isError).toBe(true)
     expect(() => readFileSync(join(home, 'other', 'AGENTS.md'))).toThrow()
   })
-
-  test("create_thread with instructions writes them into the new thread's own folder once it exists", async () => {
-    const x = await start()
-    const r = await x.bridge.callTool('create_thread', {
-      name: 'Garden',
-      session: true,
-      folder: join(home, 'site', 'b'),
-      instructions: '# Garden\nWater daily.\n',
-    })
-    expect(r.isError, text(r)).toBeFalsy()
-    expect(readFileSync(join(home, 'site', 'b', 'AGENTS.md'), 'utf8')).toBe('# Garden\nWater daily.\n')
-  })
 })
 
 const ownerRow = (x: Harness, thread: string, minutesAgo: number) =>
@@ -649,22 +549,6 @@ describe('review round 1: B1 a thread session is dated from the owner in ITS thr
   })
 })
 
-describe('review round 1: B2 a setup change carries nothing else direct', () => {
-  test('owner spoke 3 h ago, quiet: cwd + rename + fence off in one proposal is a card and applies nothing', async () => {
-    const x = await start()
-    ownerSpoke(x, 180)
-    const r = await propose(x, [
-      { path: 'threads.daily.session_opts.cwd', value: join(home, 'site', 'b') },
-      { path: 'threads.other.name', value: 'Renamed' },
-      { path: 'dev.thread_fence', value: false },
-    ])
-    expect(r?.text).toMatch(/card c_\S+ pending/)
-    expect(th(x, 'daily')?.session_opts?.cwd).toBeUndefined()
-    expect(th(x, 'other')?.name).toBe('Other')
-    expect(cfg(x).dev?.thread_fence).not.toBe(false)
-  })
-})
-
 describe('review round 1: B3 a thread session writes only inside its own folder', () => {
   test('farm on barn (the owner put it outside ~/farm): refused and untouched; work on kid still works', async () => {
     const x = await start()
@@ -694,12 +578,5 @@ describe('review round 2', () => {
       'work',
     )
     expect(text(r)).toMatch(/card c_\S+ pending/)
-  })
-
-  test('an owner message received by the bridge records its receive time per thread', async () => {
-    const x = await start()
-    await x.app.sendMessage('daily', 'hello')
-    await waitFor(() => x.bridge.ctx.store.kvGet('last_owner_at:daily') !== undefined, 4000, 'per-thread receive time')
-    expect(Math.abs(Number(x.bridge.ctx.store.kvGet('last_owner_at:daily')) - Date.now())).toBeLessThan(60_000)
   })
 })

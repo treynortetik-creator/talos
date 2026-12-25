@@ -8,7 +8,6 @@ import { agentConfigPatch } from '@talos-app/protocol'
 import { fakeClock, loadExampleConfig } from '@talos-app/testkit'
 import { ConfigFile } from '../../src/config-file.ts'
 import type { BridgeContext } from '../../src/context.ts'
-import { TERMINAL_RETURN_MS } from '../../src/sdk-thread/terminal-flip.ts'
 import { terminalFlip } from '../../src/term/wiring.ts'
 
 const dirs: string[] = []
@@ -66,12 +65,7 @@ function openTerminal() {
 describe('an agent change while a terminal is open on an SDK thread', () => {
   for (const [what, change] of [
     ['makes a new thread', { path: 'threads.errands', new: { name: 'Errands' } }],
-    ['renames another thread', { path: 'threads.general.name', new: 'Front desk' }],
-    ['archives another thread', { path: 'threads.garden.archived', new: true }],
-    ['adds a plugin to another thread', { path: 'threads.garden.plugins', new: ['notes@example'] }],
     ['renames the thread itself', { path: 'threads.trip.name', new: 'Trip to Rome' }],
-    ['adds a plugin to the thread itself', { path: 'threads.trip.plugins', new: ['notes@example'] }],
-    ['archives the thread itself', { path: 'threads.trip.archived', new: true }],
   ] as const)
     test(`the agent ${what}: closing the terminal still returns the thread to the SDK`, () => {
       const x = openTerminal()
@@ -80,15 +74,4 @@ describe('an agent change while a terminal is open on an SDK thread', () => {
       expect(x.runtime()).toBe('sdk')
       expect(x.runtime('garden')).toBe('sdk')
     })
-
-  test('the owner choosing cli after an agent change still wins: never given back', () => {
-    const x = openTerminal()
-    x.agent({ path: 'threads.general.name', new: 'Front desk' })
-    const threads = x.config.config.threads.map((t) => (t.id === 'trip' ? { id: t.id, runtime: 'cli' } : { id: t.id }))
-    expect(x.config.applyPatch(x.config.config.rev, { threads })).toMatchObject({ ok: true })
-    x.flip.released('trip')
-    x.clock.advance(TERMINAL_RETURN_MS + 1)
-    x.flip.tick()
-    expect(x.runtime()).toBe('cli')
-  })
 })

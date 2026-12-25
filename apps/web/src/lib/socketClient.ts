@@ -212,6 +212,7 @@ export function createSocketClient(opts: SocketClientOptions): SocketClient {
     schedules,
     search,
     memory,
+    warmThread: (threadId) => void c.tellMac({ type: 'thread.warm', thread_id: threadId }).catch(() => undefined),
     mcpSignIn: {
       async start(server) {
         const f = McpSignInStartedFrame.parse(

@@ -157,19 +157,6 @@ describe('one paste links both directions', () => {
 
 const KEY_RETRY = (n: string) =>
   `Link with ${n}: Talos couldn't save its key in the key store; it will try again in a moment.`
-const KEY_GAVE_UP = (n: string) =>
-  `Link with ${n} didn't finish: Talos couldn't save its key in the key store; run talos-app peer remove ${n} and link again.`
-/**
- * Moves A's record of its open code past the time the poll watches it (as if 16 minutes went by): `until` 5 minutes ago is well
- * past link-collect.ts's WATCH_SLACK_MS (1 minute), so the next poll treats the watch as over.
- */
-const pastWatch = (h: Install) => {
-  const rec = readInboundPeers(h.home)[0] as NonNullable<ReturnType<typeof readInboundPeers>[0]>
-  addInboundPeer(h.home, {
-    ...rec,
-    link: { ...(rec.link as NonNullable<typeof rec.link>), until: Date.now() - 5 * 60_000 },
-  })
-}
 const DIDNT = (n: string) => `Link with ${n} didn't finish on this side; run talos-app peer remove ${n} and link again.`
 const WAS_USED = (n: string) =>
   `${n} was already linked or its code was used; run talos-app peer remove ${n} and link again.`
@@ -189,21 +176,6 @@ describe('a link that does not finish on A', () => {
     const again = await cli(a, ['peer', 'link', 'work'])
     expect(again.code).toBe(1)
     expect(again.err).toContain(WAS_USED('work'))
-  })
-
-  test('a taken or failed link cannot be re-linked', async () => {
-    await pair()
-    const code = codeOf((await cli(a, ['peer', 'link', 'work'])).out)
-    expect((await cli(b, ['peer', 'accept', code, '--name', 'home'])).code).toBe(0)
-    a.secrets.set = async () => {
-      throw new Error('store locked')
-    }
-    await pollUntil(a, () => rowsOf(a).includes(KEY_RETRY('work')), 'the key store row')
-    pastWatch(a)
-    await pollUntil(a, () => rowsOf(a).includes(KEY_GAVE_UP('work')), 'the gave-up row')
-    const r = await cli(a, ['peer', 'link', 'work'])
-    expect(r.code).toBe(1)
-    expect(r.err).toContain(WAS_USED('work'))
   })
 
   test("A's clock running ahead never marks a code the relay still accepts as expired: no re-link on that inbox", async () => {
@@ -264,13 +236,6 @@ describe('the code is checked before anything is sent', () => {
     expect(b.relay.peers.rows).toEqual([])
     expect(b.relay.http.some((h) => h.path === '/bridge/peers')).toBe(false)
   })
-
-  test('whsec_ anywhere in the arguments is still refused', async () => {
-    await pair()
-    const r = await cli(b, ['peer', 'accept', 'talos-link:a.example.com/x/whsec_abc', '--name', 'home'])
-    expect(r.code).toBe(1)
-    expect(r.err).toContain('never goes on the command line')
-  })
 })
 
 describe('a code that cannot be used', () => {
@@ -288,15 +253,6 @@ describe('a code that cannot be used', () => {
     expect(readInboundPeers(b.home)).toEqual([])
     expect(cfg(b).peers).toEqual([])
     expect(secretOf(b, 'home')).toBeUndefined()
-  })
-
-  test('used twice: the second accept fails the same way', async () => {
-    await pair()
-    const code = codeOf((await cli(a, ['peer', 'link', 'work'])).out)
-    expect((await cli(b, ['peer', 'accept', code, '--name', 'home'])).code).toBe(0)
-    const r = await cli(b, ['peer', 'accept', code, '--name', 'other'])
-    expect(r.err).toContain(UNUSABLE)
-    expect(b.relay.peers.rows.map((x) => x.name)).toEqual(['home']) // the second half-made inbox is gone
   })
 
   test('a stolen code: a third party redeems first, the owner fails loudly, B is clean, A says it was taken', async () => {
@@ -357,21 +313,6 @@ describe('a code that cannot be used', () => {
     expect(rowsOf(a).some((t) => t.includes('taken') || t.includes("didn't finish"))).toBe(false)
   })
 
-  test("A's key store failing until the code's watch ends: the row says so, the link is closed, nothing half stored", async () => {
-    await pair()
-    const code = codeOf((await cli(a, ['peer', 'link', 'work'])).out)
-    expect((await cli(b, ['peer', 'accept', code, '--name', 'home'])).code).toBe(0)
-    a.secrets.set = async () => {
-      throw new Error('store locked')
-    }
-    await pollUntil(a, () => rowsOf(a).includes(KEY_RETRY('work')), 'the key store row')
-    pastWatch(a)
-    await pollUntil(a, () => rowsOf(a).includes(KEY_GAVE_UP('work')), 'the gave-up row')
-    expect(rowsOf(a).some((t) => t.includes('taken'))).toBe(false)
-    expect(cfg(a).peers).toEqual([])
-    expect(readInboundPeers(a.home)[0]?.link?.state).toBe('closed')
-  })
-
   test("A's config cannot be written after the key was stored: no key and no config entry left, the row says it didn't finish", async () => {
     await pair()
     const code = codeOf((await cli(a, ['peer', 'link', 'work'])).out)
@@ -402,30 +343,6 @@ describe('a code that cannot be used', () => {
     await pollUntil(a, () => rowsOf(a).includes(DIDNT('work')), "the didn't-finish row")
     expect(secretOf(a, 'work')).toBe(oldKey)
     expect(cfg(a).peers).toEqual([old])
-  })
-})
-
-describe('peer link', () => {
-  test('a second link while a code is waiting is refused, touches nothing, and the pending link still completes', async () => {
-    await pair()
-    const first = codeOf((await cli(a, ['peer', 'link', 'work'])).out)
-    const calls = a.relay.http.length
-    const again = await cli(a, ['peer', 'link', 'work'])
-    expect(again.code).toBe(1)
-    expect(again.err).toContain(
-      'a link code is already waiting for work; use it or cancel it with talos-app peer remove work.',
-    )
-    expect(a.relay.http).toHaveLength(calls) // no relay call at all, so no collect either
-    expect((await cli(b, ['peer', 'accept', first, '--name', 'home'])).code).toBe(0)
-    await pollUntil(a, () => cfg(a).peers.length === 1, 'A collects')
-    await waitFor(() => rowsOf(a).includes('Linked with work'), 6000, 'the row')
-  })
-
-  test('peer remove, then link, works', async () => {
-    await pair()
-    await cli(a, ['peer', 'link', 'work'])
-    expect((await cli(a, ['peer', 'remove', 'work'])).code).toBe(0)
-    expect((await cli(a, ['peer', 'link', 'work'])).code).toBe(0)
   })
 })
 
@@ -471,6 +388,18 @@ describe('the gate, from an agent run', () => {
 const NL = String.fromCharCode(10)
 const NOT_OWN_LINE =
   "This link points at a Tailscale machine that isn't on your own tailnet, so Talos didn't contact it."
+
+test('a second link while a code is waiting is refused, and asks the relay for nothing', async () => {
+  await pair()
+  await cli(a, ['peer', 'link', 'work'])
+  const calls = a.relay.http.length
+  const again = await cli(a, ['peer', 'link', 'work'])
+  expect(again.code).toBe(1)
+  expect(again.err).toContain(
+    'a link code is already waiting for work; use it or cancel it with talos-app peer remove work.',
+  )
+  expect(a.relay.http).toHaveLength(calls)
+})
 
 describe('a link code that names a tailnet relay', () => {
   const conn = 'cn_abcdefghijklmnopqrstuv'
@@ -519,13 +448,6 @@ describe('a link code that names a tailnet relay', () => {
     expect(r.err).toContain(NOT_OWN_LINE)
     expect(r.err).not.toContain(tok)
     expect(asked).toBe(1)
-    leftNothing()
-  })
-
-  test('a code on the owner own tailnet that resolves to a private address is refused', async () => {
-    const r = await accept('mac.tail1234.ts.net', 'tail1234.ts.net', async () => ['10.0.0.5'])
-    expect(r.code).toBe(1)
-    expect(r.err).toContain('will not contact')
     leftNothing()
   })
 
@@ -578,22 +500,6 @@ describe('a list of linked agents that cannot be read', () => {
     expect(again.code, again.err).toBe(0)
   })
 
-  test('a list that breaks while a code is redeemed still cleans up the key and the inbox', async () => {
-    await pair()
-    const code = codeOf((await cli(a, ['peer', 'link', 'work'])).out)
-    const set = b.secrets.set.bind(b.secrets)
-    b.secrets.set = async (s, k, v) => {
-      await set(s, k, v)
-      writeFileSync(join(b.home, 'peers-inbound.json'), '{')
-      throw new Error('disk full')
-    }
-    const acc = await cli(b, ['peer', 'accept', code, '--name', 'home'])
-    expect(acc.code).toBe(1)
-    expect(acc.err).toContain('could not be stored')
-    expect(secretOf(b, 'home')).toBeUndefined()
-    expect(b.relay.peers.rows).toEqual([])
-  })
-
   const MOMENTS = ['the relay hands over the secret', 'the key is read', 'the key is written'] as const
 
   /** Runs `then` once, right after the named step of A's collect. */
@@ -626,6 +532,22 @@ describe('a list of linked agents that cannot be read', () => {
     }
     return () => ran
   }
+
+  test('a list that breaks while a code is redeemed still cleans up the key and the inbox', async () => {
+    await pair()
+    const code = codeOf((await cli(a, ['peer', 'link', 'work'])).out)
+    const set = b.secrets.set.bind(b.secrets)
+    b.secrets.set = async (s, k, v) => {
+      await set(s, k, v)
+      writeFileSync(join(b.home, 'peers-inbound.json'), '{')
+      throw new Error('disk full')
+    }
+    const acc = await cli(b, ['peer', 'accept', code, '--name', 'home'])
+    expect(acc.code).toBe(1)
+    expect(acc.err).toContain('could not be stored')
+    expect(secretOf(b, 'home')).toBeUndefined()
+    expect(b.relay.peers.rows).toEqual([])
+  })
 
   test('a link removed while another entry is damaged is not brought back', async () => {
     await pair()

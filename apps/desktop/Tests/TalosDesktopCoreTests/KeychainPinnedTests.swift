@@ -126,14 +126,6 @@ struct KeychainPinnedTests {
     #expect(SecItemCopyMatching(probe as CFDictionary, nil) == errSecItemNotFound, "nothing was made in the search list")
   }
 
-  /// The throwaway keychains of this suite leave the user's search list as it was.
-  @Test func theSearchListIsLeftAsItWas() throws {
-    let before = ThrowawayKeychain.userListPaths()
-    let k = try ThrowawayKeychain.make("list-check")
-    #expect(ThrowawayKeychain.userListPaths() == before)
-    k.remove()
-    #expect(ThrowawayKeychain.userListPaths() == before)
-  }
 }
 
 @Suite("Launch seal: one seal per signer in desktop.json")

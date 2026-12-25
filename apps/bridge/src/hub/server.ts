@@ -13,6 +13,7 @@ import {
   type HubPermT,
   type HubRuleNoticeT,
   HubWorkerLine,
+  isSpokenFollowUp,
   MAX_FRAME_BYTES,
   parseFrame,
   sdkNoteProblem,
@@ -934,6 +935,8 @@ export class HubServer {
     // a dedicated thread's agent reply goes out with `push: false` while the relay takes turn pushes (unless the
     // owner has the thread on for everything): its turn pushes once, at its end
     // (router/turn-push.ts). What the turn owes is written now, before the send: a slow ack must not put the reply after the turn's end.
+    // nothing of its live text follows it (#1720); a voice follow-up may arrive while the next reply is being written
+    if (f.type === 'reply' && !isSpokenFollowUp(f.message)) ctx.session?.noteReplySent(f.message.thread_id)
     const owed = f.type === 'reply' ? ctx.turnPush?.take(thread, f.message, f.silent === true) : undefined
     const out: Frame = f.type === 'reply' ? { ...f } : f
     if (out.type === 'reply') {

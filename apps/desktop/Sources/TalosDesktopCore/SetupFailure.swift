@@ -259,11 +259,10 @@ public struct SetupFailure: Equatable, Sendable {
   // MARK: the report sheet ("Report a bug" in setup)
 
   public static let reportTitle = "Report a bug"
-  public static func reportBody(logPath: String, talosWindow: Bool) -> String {
-    "Talos keeps a log of this setup in \(logPath). Send that file with your report: it says what stopped and why."
+  public static func reportBody(talosWindow: Bool) -> String {
+    "Talos keeps a log of this setup. Send it to the person who gave you Talos: it says what stopped and why."
       + (talosWindow ? " The Talos window has a Report a bug button that can attach it." : "")
   }
-  public static let reportCopyPath = "Copy the file\u{2019}s path"
   public static let reportShowFile = "Show the file"
   public static let reportOpenTalos = "Open the Talos window"
   public static let reportClose = "Close"

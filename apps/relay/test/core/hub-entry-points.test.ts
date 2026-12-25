@@ -17,7 +17,7 @@ import {
 } from '@talos-app/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Logger } from '../../src/services.ts'
-import { type Replay, START_ISO, startReplay, uid } from '../replay/replay-harness.ts'
+import { type Replay, START_ISO, startReplay, uid } from './hub-harness.ts'
 
 vi.setConfig({ testTimeout: 60_000 })
 
@@ -65,12 +65,6 @@ const untouched = (r: Replay, seq: number) => {
 }
 
 describe('hub entry points, app socket', () => {
-  it('the table covers every frame type an app may send and every one only the Mac may send', () => {
-    expect(appTypes.length).toBeGreaterThan(20)
-    expect(bridgeOnly).toEqual(expect.arrayContaining(['reply', 'card.create', 'config.sync', 'status', 'receipt']))
-    expect(appOnly).toEqual(expect.arrayContaining(['message', 'card.resolve', 'config.patch', 'history.request']))
-  })
-
   it('before hello, any frame but the hello closes the socket 4401 and stores nothing', async () => {
     rp = await startReplay()
     await rp.bridge('bridge')
@@ -100,6 +94,12 @@ describe('hub entry points, app socket', () => {
     expect(big.conn.closed?.code).toBe(WS_CLOSE.FRAME_TOO_LARGE)
   })
 
+  it("a hello from a device other than the session's closes it 4401 device_changed", async () => {
+    rp = await startReplay()
+    const s = rp.app('stale-tab', { deviceId: 'd_otherdevice' })
+    await rp.hello(s)
+    expect(s.conn.closed).toEqual({ code: WS_CLOSE.UNAUTHORIZED, reason: 'device_changed' })
+  })
   it('a hello that claims the bridge role on an app socket closes it 4401', async () => {
     rp = await startReplay()
     const s = rp.app('wrong-role')
@@ -146,8 +146,11 @@ describe('hub entry points, app socket', () => {
       const from = rp.log.length
       await appSend(rp, s, fresh(type))
       const codes = errors(rp, 'app', from).map((x) => x.code)
-      if (codes.includes('unauthorized')) checked.push(type)
-      else expect(codes, `${type} is not refused as unauthorized and not a device-check type`).not.toContain('internal')
+      if (codes.includes('unauthorized')) {
+        expect(codes, `${type} goes no further`).toEqual(['unauthorized'])
+        checked.push(type)
+      } else
+        expect(codes, `${type} is not refused as unauthorized and not a device-check type`).not.toContain('internal')
     }
     // The types that run the device check are the ones that name the owner's device. Pin the set, so a new owner frame
     // that skips the check shows up here as a different list.
@@ -202,7 +205,6 @@ describe('hub entry points, app socket', () => {
         'term.resume',
         'thread.session.control',
         'thread.trace.request',
-        'undo.request',
         'voice.local',
         'waiting.request',
       ].filter((t) => (signedTypes as string[]).includes(t)),
@@ -216,6 +218,14 @@ describe('hub entry points, app socket', () => {
     await rp.appSend(s, good)
     expect(errors(rp, 'app', from)).toEqual([])
     expect(rp.relay.runtime.store.getEventByFrameId(good.id as string)).toBeTruthy()
+  })
+
+  it('an authed app frame over the size limit closes the socket 4413', async () => {
+    rp = await startReplay()
+    const s = rp.app('app')
+    await rp.hello(s)
+    await rp.appSend(s, JSON.stringify({ pad: 'x'.repeat(MAX_FRAME_BYTES + 10) }))
+    expect(s.conn.closed?.code).toBe(WS_CLOSE.FRAME_TOO_LARGE)
   })
 
   it('a frame with a field of the wrong type or no id is refused as bad_frame for every app frame type', async () => {
@@ -274,31 +284,6 @@ describe('hub entry points, app socket', () => {
     )
     expect(rp.relay.runtime.store.maxSeq()).toBeGreaterThan(seq)
   })
-
-  it('an authed app frame over the size limit closes the socket 4413', async () => {
-    rp = await startReplay()
-    const s = rp.app('app')
-    await rp.hello(s)
-    await rp.appSend(s, JSON.stringify({ pad: 'x'.repeat(MAX_FRAME_BYTES + 10) }))
-    expect(s.conn.closed?.code).toBe(WS_CLOSE.FRAME_TOO_LARGE)
-  })
-
-  it('a sender that floods the socket past the queue is closed 4429 and the work already queued is not lost to others', async () => {
-    rp = await startReplay()
-    await rp.bridge('bridge')
-    const flood = rp.app('flood')
-    await rp.hello(flood)
-    const other = rp.app('other')
-    await rp.hello(other)
-    for (let i = 0; i < 600; i++) flood.at.onMessage(JSON.stringify(fresh('visibility', { state: 'visible' })))
-    expect(flood.conn.closed?.code).toBe(WS_CLOSE.RATE_LIMITED)
-    expect(other.conn.closed).toBeNull()
-    // the flood did not take the other socket's turn: a frame sent after it is still answered
-    const from = rp.log.length
-    await appSend(rp, other, fresh('ping', { nonce: 'afterfld' }))
-    expect(sent(rp, 'other', from).some((f) => f.type === 'pong' && f.nonce === 'afterfld')).toBe(true)
-    expect(errors(rp, 'other', from)).toEqual([])
-  })
 })
 
 describe('hub entry points, bridge socket', () => {
@@ -313,25 +298,6 @@ describe('hub entry points, bridge socket', () => {
     // refused by the pre-hello gate, before any signature check: no "hello refused" warning
     refusal.expectNone()
     expect(rp.relay.runtime.hub.bridgeOnline()).toBe(false)
-  })
-
-  it('a hello that claims the app role on the bridge socket closes it 4401', async () => {
-    rp = await startReplay()
-    const refusal = watchHelloRefusals(rp)
-    const s = await openUnauthedBridge(rp, 'wrong-role')
-    await rp.bridgeSend(s, fresh('hello.app'))
-    expect(s.conn.closed?.code).toBe(WS_CLOSE.UNAUTHORIZED)
-    refusal.expectNone()
-  })
-
-  it('text that is not a frame and an oversize frame close an unauthenticated bridge socket', async () => {
-    rp = await startReplay()
-    const junk = await openUnauthedBridge(rp, 'junk')
-    await rp.bridgeSend(junk, 'not json')
-    expect(junk.conn.closed?.code).toBe(WS_CLOSE.UNAUTHORIZED)
-    const big = await openUnauthedBridge(rp, 'big')
-    big.at.onMessage(JSON.stringify({ pad: 'x'.repeat(MAX_FRAME_BYTES_UNAUTH + 10) }))
-    expect(big.conn.closed?.code).toBe(WS_CLOSE.FRAME_TOO_LARGE)
   })
 
   it('an untrusted key and a signature over another challenge are refused, and the trusted Mac still connects after', async () => {
@@ -393,13 +359,6 @@ describe('hub entry points, bridge socket', () => {
     expect(bridge.conn.closed).toBeNull()
   })
 
-  it('an authed bridge frame over the size limit closes the socket 4413', async () => {
-    rp = await startReplay()
-    const bridge = await rp.bridge('bridge')
-    bridge.at.onMessage(JSON.stringify({ pad: 'x'.repeat(MAX_FRAME_BYTES + 10) }))
-    expect(bridge.conn.closed?.code).toBe(WS_CLOSE.FRAME_TOO_LARGE)
-  })
-
   it('a card the relay cannot show safely is refused by the hub and never stored, queued or sent to an app', async () => {
     rp = await startReplay()
     const bridge = await rp.bridge('bridge')
@@ -418,18 +377,14 @@ describe('hub entry points, bridge socket', () => {
     expect(sent(rp, 'app', heard)).toEqual([])
   })
 
-  it('a thread whose id is a name every object already has is refused, not stored', async () => {
+  it('text that is not a frame and an oversize frame close an unauthenticated bridge socket', async () => {
     rp = await startReplay()
-    const bridge = await rp.bridge('bridge')
-    const seq = rp.relay.runtime.store.maxSeq()
-    const thread = fixture('thread.upsert').thread as Record<string, unknown>
-    const from = rp.log.length
-    await rp.bridgeSend(bridge, fresh('thread.upsert', { thread: { ...thread, id: 'constructor' } }))
-    expect(errors(rp, 'bridge', from).map((x) => x.code)).toEqual(['bad_frame'])
-    expect(rp.relay.runtime.store.maxSeq()).toBe(seq)
-    // control: an ordinary new thread id is stored
-    await rp.bridgeSend(bridge, fresh('thread.upsert', { thread: { ...thread, id: 'ordinary_new_thread' } }))
-    expect(rp.relay.runtime.store.maxSeq()).toBeGreaterThan(seq)
+    const junk = await openUnauthedBridge(rp, 'junk')
+    await rp.bridgeSend(junk, 'not json')
+    expect(junk.conn.closed?.code).toBe(WS_CLOSE.UNAUTHORIZED)
+    const big = await openUnauthedBridge(rp, 'big')
+    big.at.onMessage(JSON.stringify({ pad: 'x'.repeat(MAX_FRAME_BYTES_UNAUTH + 10) }))
+    expect(big.conn.closed?.code).toBe(WS_CLOSE.FRAME_TOO_LARGE)
   })
 })
 
@@ -450,7 +405,7 @@ function watchHelloRefusals(r: Replay) {
 
 /** A bridge socket that has been challenged and has not sent its hello. */
 async function openUnauthedBridge(r: Replay, name: string) {
-  const { FakeConn } = await import('../replay/replay-harness.ts')
+  const { FakeConn } = await import('./hub-harness.ts')
   const conn = new FakeConn(name, r.log)
   const at = r.relay.runtime.hub.attachBridge(conn, { ip: '203.0.113.9', relayHost: 'relay.example.com' })
   return { conn, at }

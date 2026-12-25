@@ -391,8 +391,9 @@ export function defineSchedulerAdapterContract(
       it('a clock claim after the window on a day that already ran is window_passed (the window is checked first)', {
         timeout: t,
       }, async () => {
-        const { adapter, setNow } = await start({ now: at(MON, '07:45') })
+        const { adapter, setNow } = await start()
         await applyThroughSeam(adapter, { op: 'create', draft: contractDraft() })
+        await setNow(at(MON, '07:45'))
         await adapter.claim('daily-digest', { ...claimArgs(4, MON, null), manual: true })
         await adapter.finish('daily-digest', finishArgs(4, true))
         await setNow(at(MON, '12:00'))

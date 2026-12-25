@@ -70,7 +70,7 @@ describe('media retention', () => {
     const w = await world()
     expect(w.ctx.config.config.media_keep_days).toBeNull()
     w.retention.tick()
-    w.clock.advance(400 * DAY)
+    w.clock.set(w.clock.now() + 400 * DAY) // a jump: a year of the bridge's own timers would run for seconds
     w.retention.tick()
     expect(existsSync(w.old)).toBe(true)
   })
@@ -147,7 +147,7 @@ describe('media retention', () => {
       const t = (w.clock.now() - 5 * DAY) / 1000
       utimesSync(join(w.dir, n), t, t)
     }
-    w.clock.advance(365 * DAY)
+    w.clock.set(w.clock.now() + 365 * DAY)
     w.retention.tick()
     expect(readdirSync(w.dir).filter((n) => n.endsWith('.jpg') && n.includes('EEEE')).length).toBe(150)
   })

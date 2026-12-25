@@ -31,6 +31,8 @@ export function ComposerToolbar(p: {
   clearNote: () => void
   taRef: RefObject<HTMLTextAreaElement | null>
   syncFromDom: () => void
+  /** The box's words as the owner's own typing left them. */
+  onTyped: (text: string) => void
   onKeyDown: (e: KeyboardEvent<HTMLTextAreaElement>) => void
   onPaste: (e: ClipboardEvent<HTMLTextAreaElement>) => void
   picker: ReturnType<typeof useSlashPicker>
@@ -123,6 +125,7 @@ export function ComposerToolbar(p: {
         rows={1}
         onChange={(e) => {
           p.setText(e.target.value)
+          p.onTyped(e.target.value)
           mentions.onTyped(e.target)
           p.clearNote()
         }}

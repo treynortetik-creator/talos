@@ -13,6 +13,7 @@
 // foreground one, would push a ceiling counted from them back for ever. The hold ends when the list empties. Six hours is the longest wait the worker
 // limit wait already uses (worker-limit-wait.ts). After it the idle park happens as it always did.
 
+import { oneLine } from '@talos-app/protocol'
 import type { Clock, SdkMessage } from './port.ts'
 import { clearTimer, type Rec } from './rec.ts'
 
@@ -28,25 +29,40 @@ export const REPORT_GRACE_MS = 60_000
 type Seen = {
   gen: number
   level: boolean
-  ids: Set<string>
+  /** The live tasks: id, and the words they were started with. */
+  ids: Map<string, string>
   since: number | null
   ended: { at: number; turn: number } | null
+  /** The names the file has (`workChanged`). */
+  filed: string
 }
 const seen = new WeakMap<Rec, Seen>()
 
 function seenOf(rec: Rec): Seen {
   let s = seen.get(rec)
   if (!s || s.gen !== rec.gen) {
-    s = { gen: rec.gen, level: false, ids: new Set(), since: null, ended: null }
+    s = { gen: rec.gen, level: false, ids: new Map(), since: null, ended: null, filed: '' }
     seen.set(rec, s)
   }
   return s
 }
 
+const UNNAMED = 'a background command'
 const text = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null)
+
+/** Does the background helper `id` run in this session's child now? A session that is ending, or has no child, runs none. */
+export function helperRuns(rec: Rec | undefined, id: string): boolean {
+  if (!rec?.q || rec.ending || (rec.state !== 'idle' && rec.state !== 'running')) return false
+  const s = seen.get(rec)
+  return !!s && s.gen === rec.gen && s.ids.has(id)
+}
 
 /** One frame of the child. True when it was the one that left no task running (the idle park may be armed again from now). */
 export function noteBackgroundTasks(rec: Rec, m: SdkMessage, now = Date.now()): boolean {
+  return rec.asks.noting(() => noteTaskFrame(rec, m, now)) // a helper that ended takes its cards with it
+}
+
+function noteTaskFrame(rec: Rec, m: SdkMessage, now: number): boolean {
   const sub = m.type === 'system' ? m.subtype : undefined
   if (sub !== 'background_tasks_changed' && !(typeof sub === 'string' && sub.startsWith('task_'))) return false
   const o = m as Record<string, unknown>
@@ -55,17 +71,18 @@ export function noteBackgroundTasks(rec: Rec, m: SdkMessage, now = Date.now()): 
   if (sub === 'background_tasks_changed') {
     if (!Array.isArray(o.tasks)) return false
     s.level = true
-    s.ids = new Set()
+    s.ids = new Map()
     for (const t of o.tasks as Array<Record<string, unknown> | null>) {
       const id = text(t?.task_id)
-      if (id && t?.ambient !== true) s.ids.add(id)
+      if (id && t?.ambient !== true) s.ids.set(id, text(t?.description) ?? UNNAMED)
     }
   } else if (!s.level) {
     const id = text(o.task_id)
     const patch = (o.patch ?? {}) as Record<string, unknown>
     if (id && sub === 'task_started' && o.is_backgrounded === true && o.ambient !== true && o.skip_transcript !== true)
-      s.ids.add(id)
-    else if (id && sub === 'task_updated' && patch.is_backgrounded === true) s.ids.add(id)
+      s.ids.set(id, text(o.description) ?? UNNAMED)
+    else if (id && sub === 'task_updated' && patch.is_backgrounded === true)
+      s.ids.set(id, text(patch.description) ?? s.ids.get(id) ?? UNNAMED)
     else if (id && sub === 'task_notification') s.ids.delete(id)
     else if (id && sub === 'task_updated' && /^(completed|failed|killed)$/.test(String(patch.status))) s.ids.delete(id)
   }
@@ -80,6 +97,25 @@ export function noteBackgroundTasks(rec: Rec, m: SdkMessage, now = Date.now()): 
 export function holdsBackground(rec: Rec): boolean {
   const s = seen.get(rec)
   return !!s && s.gen === rec.gen && s.ids.size > 0
+}
+
+/**
+ * The names of the background tasks the child runs now, short: kept in the file, for the update's look and for the next bridge
+ * (lost-work.ts). None once the owner's park waits for the turn's end: that ends the work, and nothing may wake the thread for it.
+ */
+export function runningWork(rec: Rec): string[] {
+  const s = seen.get(rec)
+  if (!rec.q || s?.gen !== rec.gen || rec.parkAfterTurn === 'owner') return []
+  return [...s.ids.values()].slice(0, 100).map((n) => oneLine(n, 80) || UNNAMED)
+}
+
+/** Did the names change since this was last asked? Then the file is behind. */
+export function workChanged(rec: Rec): boolean {
+  const s = seenOf(rec)
+  const now = [...s.ids.values()].join('\n')
+  if (now === s.filed) return false
+  s.filed = now
+  return true
 }
 
 /**

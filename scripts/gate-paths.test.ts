@@ -197,7 +197,7 @@ describe('check-ref-personal.sh and personal-watch.sh find a hit in every odd na
   const shown = (f: string) => f.replace(/\t/g, '%09')
 
   it.each(QUOTE)('core.quotePath=%s', (quote) => {
-    const e = watchSetup()
+    const e = watchSetup('the committed one') // the odd names below hold a value of the public list
     const env = { GIT_CONFIG_GLOBAL: quoteConfig(quote) }
     expect(watch(e, [], env).code).toBe(0) // the first pass takes main as it is
     const files: Record<string, string> = {}

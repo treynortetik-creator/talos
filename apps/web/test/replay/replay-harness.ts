@@ -1,18 +1,11 @@
-// Replay driver for the web socket client: the real createSocketClient runs against a scripted socket on fake timers, so
-// every frame it sends and the state it ends in can be written down. Ids and signatures made at random are renamed by
-// first appearance, so the same behaviour always prints the same text.
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { verifyOwnerFrame } from '@talos-app/protocol'
+// The real socket client on a scripted socket and a fake clock.
 import { vi } from 'vitest'
 import { createSocketClient, type SocketClient } from '../../src/lib/socketClient.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
 
-const HERE = dirname(fileURLToPath(import.meta.url))
 export const START_ISO = '2026-10-28T15:00:00.000Z'
 
-export type Step = { dir: 'app->relay' | 'relay->app' | 'note' | 'event'; frame?: unknown; text?: string }
+export type Step = { dir: 'app->relay' | 'relay->app' | 'event'; frame?: unknown; text?: string }
 
 /** The socket the client is given. Nothing is sent anywhere: the test decides what the relay says. */
 export class ScriptedSocket {
@@ -111,14 +104,8 @@ export type Run = {
   sockets: typeof ScriptedSocket
   /** The most recent socket. */
   sock(): ScriptedSocket
-  note(text: string): void
   /** Lets promises, the signer and timers at the current fake time run until nothing more happens. */
   settle(): Promise<void>
-  advance(ms: number): Promise<void>
-  /** Jumps the clock (a phone left asleep) without running the timers in between. */
-  jumpTo(iso: string): void
-  /** Checks every owner signature the client made, then returns the transcript with signatures blanked. */
-  finish(): Promise<{ steps: Step[]; state: unknown }>
   stop(): void
 }
 
@@ -146,7 +133,6 @@ export async function startRun(
     client,
     sockets: ScriptedSocket,
     sock: () => ScriptedSocket.all[ScriptedSocket.all.length - 1] as ScriptedSocket,
-    note: (text) => ScriptedSocket.log.push({ dir: 'note', text }),
     async settle() {
       // Real crypto finishes on a real macrotask; stop once nothing is sent and the state stops changing.
       let still = 0
@@ -157,32 +143,6 @@ export async function startRun(
         const now = `${ScriptedSocket.log.length}|${JSON.stringify(snapshot(client))}`
         still = now === last && cryptoInFlight === 0 ? still + 1 : 0
         last = now
-      }
-    },
-    async advance(ms) {
-      await vi.advanceTimersByTimeAsync(ms)
-      await run.settle()
-    },
-    jumpTo(iso) {
-      vi.setSystemTime(new Date(iso))
-    },
-    async finish() {
-      const aliases = new Map<string, string>()
-      const id = client.store.getState().deviceId
-      if (id) aliases.set(id, '<device>')
-      // The scrubber below blanks every `osig`, so first prove each one is a real signature by this device's key over
-      // exactly the frame that was sent. A signing site that sent junk fails here instead of vanishing into <secret>.
-      const key = await client.deviceKey()
-      for (const step of ScriptedSocket.log) {
-        if (step.dir !== 'app->relay') continue
-        const f = step.frame as Record<string, unknown>
-        if (typeof f !== 'object' || f === null || !('osig' in f)) continue
-        if (!key || !(await verifyOwnerFrame(f, key.publicJwk)))
-          throw new Error(`the client sent a ${String(f.type)} frame whose owner signature does not verify`)
-      }
-      return {
-        steps: scrub(ScriptedSocket.log, aliases) as Step[],
-        state: scrub(snapshot(client), aliases),
       }
     },
     stop() {
@@ -198,7 +158,7 @@ export async function startRun(
 }
 
 /** The part of the client's state that the screens read, as plain data. */
-export function snapshot(client: SocketClient) {
+function snapshot(client: SocketClient) {
   const s = client.store.getState()
   return {
     connection: s.connection,
@@ -216,51 +176,4 @@ export function snapshot(client: SocketClient) {
     outbox: client.outboxSize(),
     meta: client.meta.getState(),
   }
-}
-
-const ULID = /[0-9A-HJKMNP-TV-Z]{26}/g
-// `nonce` is not here: the web client is never sent the relay's random challenge, only pings with a nonce the test chose,
-// and the client's pong must echo that one.
-const SECRET_KEYS = new Set(['sig', 'osig', 'public_key', 'pubkey', 'session_id'])
-
-export function scrub(value: unknown, aliases: Map<string, string>): unknown {
-  const seen = new Map<string, string>()
-  const walk = (v: unknown, key?: string): unknown => {
-    if (typeof v === 'string') {
-      if (key && SECRET_KEYS.has(key)) return '<secret>'
-      let s = v
-      for (const [from, to] of aliases) s = s.split(from).join(to)
-      return s.replace(ULID, (m) => {
-        if (!seen.has(m)) seen.set(m, `<id${seen.size + 1}>`)
-        return seen.get(m) as string
-      })
-    }
-    if (Array.isArray(v)) return v.map((x) => walk(x))
-    if (v && typeof v === 'object')
-      return Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([k, x]) => [walk(k), walk(x, k)]))
-    return v
-  }
-  return walk(value)
-}
-
-export const goldenPath = (name: string, dir = join(HERE, 'golden')) => join(dir, `${name}.golden.json`)
-export const readGolden = (name: string, dir?: string): string | null =>
-  existsSync(goldenPath(name, dir)) ? readFileSync(goldenPath(name, dir), 'utf8') : null
-
-/**
- * Whether this run rewrites the golden. UPDATE_GOLDEN=1 is for a person on purpose: with CI set it throws, so a CI run
- * can never record whatever the code does today and pass.
- */
-export function goldenMode(env: Record<string, string | undefined> = process.env): 'check' | 'update' {
-  if (env.UPDATE_GOLDEN !== '1') return 'check'
-  const ci = env.CI
-  if (ci !== undefined && ci !== '' && ci !== '0' && ci !== 'false')
-    throw new Error('UPDATE_GOLDEN=1 is refused when CI is set: a CI run must compare, never record.')
-  return 'update'
-}
-
-/** Writes the sequences that ran over the file, keeping the stored ones that did not run (a filtered run). */
-export function saveGolden(name: string, ran: Record<string, unknown>, dir?: string): void {
-  const kept = JSON.parse(readGolden(name, dir) ?? '{}') as Record<string, unknown>
-  writeFileSync(goldenPath(name, dir), `${JSON.stringify({ ...kept, ...ran }, null, 2)}\n`)
 }

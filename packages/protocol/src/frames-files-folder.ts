@@ -34,7 +34,7 @@ export const FILES_FOLDER_WORDING = {
   inside: "That folder is already in this thread's folder.",
   holds: "This thread's folder is inside that one, so it can't be copied.",
   otherDisk: "This thread's folder is on another disk, so a folder can't be copied into it yet.",
-  diskFull: "There isn't enough free space on the Mac to copy that folder.",
+  diskFull: 'Talos keeps 5 GB free on this Mac. Free some space and try again.',
   badName: "A folder with that name can't be copied here. Rename it and try again.",
   clash: 'There are already too many folders with that name here.',
   changed: 'That folder changed while it was being copied. Nothing was added. Try again.',

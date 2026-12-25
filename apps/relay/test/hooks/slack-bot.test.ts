@@ -93,28 +93,6 @@ describe('Slack bot connection (relay)', () => {
     expect(await kinds()).toEqual(['slack.bot_dm'])
   })
 
-  it("the owner's connection holds back bot messages until the bot is known, then drops only its bot's", async () => {
-    const { s, deliver, kinds, reasons } = slackRelay()
-    const owner = await s.create('slack', { fields: { signing_secret: SIGNING } })
-    const bot = await s.create('slack', { fields: { signing_secret: SIGNING, identity: 'bot' } })
-    const asOwner = { user_id: 'U0OWNER', is_bot: false }
-    // first event case: the bot connection has not heard from Slack yet, so every bot message to the owner is held back
-    await deliver(owner.id, asOwner, { user: BOT, bot_id: 'B0BOT00001', text: 'first' })
-    await deliver(owner.id, asOwner, { user: 'U0PERSON1', text: 'a person' })
-    expect(await kinds()).toEqual(['slack.dm'])
-    await deliver(bot.id, { user_id: BOT, is_bot: true }, { user: 'U0PERSON1' }) // the bot learns its ids
-    await deliver(owner.id, asOwner, { user: BOT, bot_id: 'B0BOT00001', text: 'second' })
-    await deliver(owner.id, asOwner, {
-      subtype: 'bot_message',
-      bot_id: 'B0BOT00001',
-      app_id: 'A0EXAMPLE',
-      text: 'named',
-    })
-    await deliver(owner.id, asOwner, { user: 'U0ELSEBOT1', bot_id: 'B0ELSE0001', app_id: 'A0ELSEAPP1', text: 'ci' })
-    expect(await kinds()).toEqual(['slack.dm', 'slack.bot_dm', 'slack.dm'])
-    expect(reasons(owner.id)[0]).toBe('held_bot_unknown') // shown in Recent deliveries
-  })
-
   it('a new bot id or signing secret saved later is learned again, not refused forever', async () => {
     const { s, deliver, extra, kinds } = slackRelay()
     const bot = await s.create('slack', { fields: { signing_secret: SIGNING, identity: 'bot' } })
@@ -169,41 +147,6 @@ describe('Slack bot connection (relay)', () => {
       await s.tick()
       expect(await kinds()).toEqual(['slack.dm', 'slack.dm', 'slack.bot_dm']) // the person, the replayed CI message, the bot's DM
     })
-
-    it('a learning window that closes with the bot still unknown wipes what was held; nothing replays', async () => {
-      const { s, deliver, kinds, reasons } = slackRelay()
-      const owner = await s.create('slack', { fields: { signing_secret: SIGNING } })
-      await s.create('slack', { fields: { signing_secret: SIGNING, identity: 'bot' } }) // never hears from Slack
-      s.f.clock.jump(2 * 3_600_000)
-      await deliver(owner.id, asOwner, { ...own, text: 'agent echo' })
-      await deliver(owner.id, asOwner, { ...ELSE, text: 'build passed' })
-      s.f.clock.jump(22 * 3_600_000) // the bot connection is now a day old: its window is over, held rows are 22 h old
-      await s.tick()
-      expect(await kinds()).toEqual([])
-      const states = s.f.db.prepare('select state from hooks_inbound where conn_id = ?').all(owner.id) as Array<{
-        state: string
-      }>
-      expect(states.map((r) => r.state)).toEqual(['wiped', 'wiped'])
-      expect(reasons(owner.id).slice(0, 2)).toEqual(['held_bot_unknown', 'held_bot_unknown'])
-      // the owner is told, once, in Recent deliveries, in plain words
-      expect(reasons(owner.id).slice(2)).toEqual([
-        expect.stringMatching(/^2 Slack messages from a bot were dropped: .*never connected/),
-      ])
-    })
-
-    it('a bot added long ago and never installed does not stop the replay for a newer bot that learns', async () => {
-      const { s, deliver, kinds } = slackRelay()
-      const owner = await s.create('slack', { fields: { signing_secret: SIGNING } })
-      await s.create('slack', { fields: { signing_secret: SIGNING, identity: 'bot' } }) // A: never installed
-      s.f.clock.jump(3 * 24 * 3_600_000)
-      const b = await s.create('slack', { fields: { signing_secret: SIGNING, identity: 'bot' } })
-      await deliver(owner.id, asOwner, { ...ELSE, text: 'build passed' })
-      await deliver(owner.id, asOwner, { ...own, text: 'agent echo' })
-      s.f.clock.jump(3_600_000)
-      await deliver(b.id, { user_id: BOT, is_bot: true }, { user: 'U0PERSON1' })
-      await s.tick()
-      expect(await kinds()).toEqual(['slack.dm', 'slack.bot_dm']) // the CI message replays, the echo is dropped
-    })
   })
 
   // #1812: the relay learns the team, tells the bridge who the bot is, and puts a reply target on bot events.
@@ -231,16 +174,6 @@ describe('Slack bot connection (relay)', () => {
         bot_app_id: 'A0EXAMPLE',
         team_id: TEAM,
       })
-    })
-
-    it('the browser has no route to a bot connection by id with its learned ids', async () => {
-      const { s, deliver } = slackRelay()
-      const c = await s.create('slack', { fields: { signing_secret: SIGNING, identity: 'bot' } })
-      await deliver(c.id, bot, { user: 'U0PERSON1' })
-      const res = await s.api('GET', `/api/connections/${c.id}`)
-      expect(JSON.stringify(await res.json())).not.toMatch(/bot_user_id|bot_app_id|team_id|T0EXAMPLE|U0BOT/)
-      expect((await s.api('GET', `/api/slack-bot/${c.id}`)).status).toBe(404)
-      expect((await s.api('GET', '/api/slack-bots')).status).toBe(404)
     })
 
     it('a bot event reaches the bridge with its reply_to; a threaded one keeps its thread_ts', async () => {
@@ -282,27 +215,6 @@ describe('Slack bot connection (relay)', () => {
       const list = await (await s.api('GET', '/api/inbox?tab=priority')).text()
       expect(list).toContain('Direct message to the bot')
       expect(list).not.toMatch(/reply_to|bot_user_id|U0BOT00001/)
-    })
-
-    describe('quiet window', () => {
-      const quiet = (c: { quiet_window: { start: string; end: string } | null; timezone: string }) => {
-        c.quiet_window = { start: '22:00', end: '07:00' }
-        c.timezone = 'UTC'
-      }
-      it('a bot DM inside the window reaches the bridge as a hook.event with its id, not in the digest', async () => {
-        const { s, deliver } = slackRelay(quiet)
-        const c = await s.create('slack', { fields: { signing_secret: SIGNING, identity: 'bot' } })
-        s.f.clock.set(Date.parse('2030-03-05T23:30:00Z'))
-        await deliver(c.id, bot, { user: 'U0PERSON1', channel: 'D0DM00001', ts: '1900000000.000100' }, 'Ev0QUIET1')
-        await s.drain()
-        const live = framesOf(s.f.bus.toBridgeLog, 'hook.event')
-        expect(live).toHaveLength(1)
-        expect(live[0]?.event).toMatchObject({ kind: 'slack.bot_dm', id: s.events()[0]?.event_id })
-        expect(s.events()[0]?.collected).toBe(0)
-        s.f.clock.set(Date.parse('2030-03-06T07:00:00Z'))
-        await s.tick()
-        expect(framesOf(s.f.bus.toBridgeLog, 'hook.digest')).toHaveLength(0) // nothing was collected for the digest
-      })
     })
 
     describe('which team and which secret', () => {

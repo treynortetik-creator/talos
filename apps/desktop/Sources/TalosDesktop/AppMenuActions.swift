@@ -45,10 +45,22 @@ enum SettingsRouter {
   }
 }
 
+/// The app's side of `OnboardingLaunch.takesDoor`: the setup window comes to the front.
+@MainActor
+enum SetupForward {
+  static func takes(model: SupervisorController, via open: (String) -> Void) -> Bool {
+    OnboardingLaunch.takesDoor(configured: model.configured, pending: OnboardingMarker.isPending(home: NSHomeDirectory())) {
+      open($0)
+      NSApp.activate(ignoringOtherApps: true)
+    }
+  }
+}
+
 /// Help is a page in the Talos window (`HelpPage`): every door, the top menu, the menu bar and the setup checklist, opens it here.
 @MainActor
 enum HelpRouter {
   static func open(model: SupervisorController, via open: (String) -> Void, web: WebController = .shared) {
+    if SetupForward.takes(model: model, via: open) { return }
     switch HelpPage.plan(hasRelay: web.hasRelay) {
     case .showPage(let path):
       web.show()
@@ -97,7 +109,7 @@ enum AppMenuActions {
       window(OnboardingMarker.isNeeded(configured: model.configured, pending: OnboardingMarker.isPending(home: NSHomeDirectory())) ? "onboarding" : "advanced-setup")
     case .about: window("about")  // the Talos About window, never the stock panel
     case .checkForUpdates: UpdateController.shared.menuChoice()
-    case .showTalos: web.show()
+    case .showTalos: if !SetupForward.takes(model: model, via: open) { web.show() }
     case .showTerminal:
       TerminalWindowController.shared.attach(model: model)
       TerminalWindowController.shared.show()

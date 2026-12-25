@@ -1,7 +1,7 @@
 // The number in a push, for a thread that waits on the owner with no card: Home's "Needs you", the open app's icon and the
 // push the relay sends say the same number. Real relay, the app's real socket client, Home's own grouping.
 import type { AgentConfigT, WorkersStatusT } from '@talos-app/protocol'
-import { t as budget, type Clock, sleep, waitFor } from '@talos-app/testkit'
+import { t as budget, type Clock, waitFor } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WebSocket } from 'ws'
 import { buildHome } from '../../../web/src/features/home/groups.ts'
@@ -126,20 +126,6 @@ describe('the number for a thread that waits with no card', () => {
     await waitFor(() => a.workers() !== undefined, 5000, 'the waits')
     expect(a.home()).toBe(1)
     expect(a.icon()).toBe(1)
-  })
-
-  it('a thread the agent marked needs_you counts, once also when its session waits too, and no more once it is over', async () => {
-    const { r, b, pushed } = await start()
-    b.send({ type: 'status', thread_id: 'trip', state: 'needs_you', since: ago(0) })
-    await waitFor(() => r.runtime.store.getStatus('trip')?.state === 'needs_you', 5000, 'the mark')
-    expect(await pushed()).toBe(1)
-    b.send(waits(['trip'], true, 1))
-    await sleep(budget(80))
-    expect(await pushed()).toBe(1)
-    b.send(waits([]))
-    b.send({ type: 'status', thread_id: 'trip', state: 'idle', since: ago(0) })
-    await waitFor(() => r.runtime.store.getStatus('trip')?.state === 'idle', 5000, 'the end')
-    expect(await pushed()).toBe(0)
   })
 
   it('archived and system threads and threads the config no longer has are left out; one with alerts off is counted, as on Home', async () => {

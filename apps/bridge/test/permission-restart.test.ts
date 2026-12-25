@@ -60,7 +60,7 @@ describe('SDK Main: the relay switch needs no restart', () => {
       const h = await startHarness({
         config: (c) => ({ ...c, permission_relay: atStart }),
         env: { TALOS_APP_MAIN_RUNTIME: 'sdk' },
-        bridge: { pollMs: 100 },
+        bridge: { pollMs: 25 },
       })
       try {
         const d = startDeclaration({ worker: false, mainSdk: true, relayOn: h.bridge.permissionRelayEnabled })
@@ -72,7 +72,7 @@ describe('SDK Main: the relay switch needs no restart', () => {
         // the channel relay stays off: SDK Main never declared it, so a hook from Main's claude must not wait for a channel
         // twin that cannot come, nor say "another card for this call" (review R1-1)
         expect(p.enabled).toBe(false)
-        await sleep(800) // timing-ok: negative window: about eight polls at 100 ms, and no notice
+        await sleep(200) // timing-ok: negative window: about eight polls at 25 ms, and no notice
         const told = h.relay.frames.filter(
           (f) =>
             f.direction === 'from_bridge' &&

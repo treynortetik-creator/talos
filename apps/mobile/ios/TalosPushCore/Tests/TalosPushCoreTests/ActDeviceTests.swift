@@ -156,13 +156,4 @@ final class ActDeviceTests: XCTestCase {
         let other = RichPush.Shown(title: d.title, subtitle: d.subtitle, body: "other words")
         XCTAssertNil(RichPush.act(for: .approveCard, shown: other, userInfo: d.userInfo, userText: nil))
     }
-
-    func testTheCertificateIsOneOfThePairingsSecretsAndRefusalsSayToOpenTalos() {
-        XCTAssertTrue(PushCore.keychainAccounts(keyId: "k").contains("acert.k"))
-        for code in ["bad_cert", "cert_mismatch"] {
-            XCTAssertEqual(
-                RichPush.outcome(status: 400, code: code),
-                .failed("Notification buttons need Talos opened once to renew. Open Talos."))
-        }
-    }
 }

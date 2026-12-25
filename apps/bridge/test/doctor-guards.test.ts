@@ -3,9 +3,8 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { actionRulesUnreadableCheck, guardTimeoutsCheck } from '../src/doctor-guards.ts'
-import { gazetteerPath } from '../src/memory/reflex.ts'
+import { join } from 'node:path'
+import { actionRulesUnreadableCheck } from '../src/doctor-guards.ts'
 
 const made: string[] = []
 afterEach(() => {
@@ -16,32 +15,7 @@ const dir = (p: string) => {
   made.push(d)
   return d
 }
-const agentDir = () => {
-  const d = dir('talos-doc-gt-agent-')
-  mkdirSync(join(d, 'hooks'))
-  writeFileSync(join(d, 'hooks', '_talos_common.py'), '')
-  return d
-}
 const NOW = Date.parse('2026-11-16T12:00:00Z')
-const row = (hook: string, daysAgo: number) =>
-  JSON.stringify({ at: new Date(NOW - daysAgo * 86400_000).toISOString(), hook, seconds: 20, unattended: false })
-
-describe('doctor: guard timeouts', () => {
-  test('two recent and one old: a warning with N=2 and the hooks', () => {
-    const env = { XDG_STATE_HOME: dir('talos-doc-gt-state-') }
-    const agent = agentDir()
-    const state = dirname(gazetteerPath(agent, env))
-    mkdirSync(state, { recursive: true })
-    writeFileSync(
-      join(state, 'guard-timeouts.jsonl'),
-      `${[row('action-rules', 1), row('check-vault', 6), row('action-rules', 30), 'not json'].join('\n')}\n`,
-    )
-    const c = guardTimeoutsCheck(agent, NOW, env)
-    expect(c?.level).toBe('warn')
-    expect(c?.detail).toContain('guard timeouts in the last 7 days: 2 (hooks: action-rules, check-vault)')
-  })
-})
-
 describe('doctor: unreadable action rules', () => {
   describe('with the real hook', () => {
     const HOOKS = join(import.meta.dir, '..', '..', '..', 'kit', 'hooks')

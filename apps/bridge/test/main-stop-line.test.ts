@@ -67,7 +67,7 @@ async function start(relay = false) {
   return { x: h, claude }
 }
 
-/** The mod link says Main's session is `session` (the way undo/busy.ts reads it). */
+/** The mod link says Main's session is `session` (the way session-activity.ts reads it). */
 const modLive = (x: Harness, session: string, busy = false) => {
   x.bridge.ctx.mod.liveState = () =>
     ({

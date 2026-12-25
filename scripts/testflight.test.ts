@@ -128,15 +128,15 @@ describe('testflight.sh and the attest guard', () => {
     ['is missing', '    public static let somethingElse = true'],
     ['has no file', null],
   ]
-  for (const [name, trust] of cases) {
-    for (const args of [[], ['--dry-run']]) {
-      it(`refuses ${args.join(' ') || 'a real run'} when the constant ${name}, before any xcodebuild call`, () => {
-        const w = world(trust)
+  it('refuses a real run and a dry run when the constant is off, odd or missing, before any xcodebuild call', () => {
+    for (const [name, trust] of cases) {
+      const w = world(trust)
+      for (const args of [[], ['--dry-run']]) {
         const r = w.run(args, {})
-        expect(r.code, r.out).toBe(65)
+        expect(r.code, `${name}: ${r.out}`).toBe(65)
         expect(r.out).toContain('verifiesTheMac')
-        expect(w.calls()).toEqual([])
-      })
+      }
+      expect(w.calls()).toEqual([])
     }
-  }
+  })
 })

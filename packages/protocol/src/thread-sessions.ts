@@ -105,7 +105,7 @@ export type ThreadSessionOptsT = z.infer<typeof ThreadSessionOpts>
 
 // ---- the global switch -------------------------------------------------------------------------------------------
 
-const GOVERNOR_DEFAULTS = { five_hour: 80, weekly: 85, park_all: 95, off: false }
+const GOVERNOR_DEFAULTS = { five_hour: 80, weekly: 85, park_all: 95, on: false }
 export const DEFAULT_MAX_LIVE = 3
 
 /** What the Mac accepts in a write (`sessionFieldsIssue`). */
@@ -117,7 +117,7 @@ export const DedicatedConfigStrict = z.object({
       five_hour: z.number().min(1).max(100).default(GOVERNOR_DEFAULTS.five_hour),
       weekly: z.number().min(1).max(100).default(GOVERNOR_DEFAULTS.weekly),
       park_all: z.number().min(1).max(100).default(GOVERNOR_DEFAULTS.park_all),
-      off: z.boolean().default(GOVERNOR_DEFAULTS.off),
+      on: z.boolean().default(GOVERNOR_DEFAULTS.on),
     })
     .default(GOVERNOR_DEFAULTS),
   restart_on_update: z.boolean().default(true),
@@ -125,17 +125,32 @@ export const DedicatedConfigStrict = z.object({
 
 const percent = (fallback: number) => z.number().min(1).max(100).default(fallback).catch(fallback)
 
-/** The limits as read: each falls back on its own (see DedicatedConfig). */
-export const DedicatedGovernor = z.object({
+/**
+ * A config from before the brake was off by default has only `off`, and every save wrote `off: false`, chosen or not. Changed
+ * numbers are the one sign the brake was wanted, so only those keep it on.
+ */
+function keepChosenBrake(v: unknown): unknown {
+  if (typeof v !== 'object' || v === null || 'on' in v) return v
+  const g = v as Record<string, unknown>
+  const changed = (['five_hour', 'weekly', 'park_all'] as const).some(
+    (k) => typeof g[k] === 'number' && g[k] !== GOVERNOR_DEFAULTS[k],
+  )
+  return changed && g.off !== true ? { ...g, on: true } : v
+}
+
+const GovernorRead = z.object({
   /** No new starts or resumes at or above this 5-hour usage percent. */
   five_hour: percent(GOVERNOR_DEFAULTS.five_hour),
   /** No new starts or resumes at or above this weekly usage percent. */
   weekly: percent(GOVERNOR_DEFAULTS.weekly),
   /** Park every worker after its current turn at or above this percent on either window. */
   park_all: percent(GOVERNOR_DEFAULTS.park_all),
-  /** The owner turned the governor off. */
-  off: z.boolean().default(GOVERNOR_DEFAULTS.off).catch(GOVERNOR_DEFAULTS.off),
+  /** The brake: the three marks above count only when this was switched on (the owner asks the agent; Settings has no row). */
+  on: z.boolean().default(GOVERNOR_DEFAULTS.on).catch(GOVERNOR_DEFAULTS.on),
 })
+
+/** The limits as read: each falls back on its own (see DedicatedConfig). */
+export const DedicatedGovernor = z.preprocess(keepChosenBrake, GovernorRead)
 
 /**
  * As read. Per field, so one value this build can't read (a newer Mac allowing `max_live` 8) never loses the master
@@ -464,6 +479,8 @@ export const WorkerEntry = z.object({
   pointer_hold: WorkerPointerHold.nullish().catch(undefined),
   /** Claude Code's own wait at a usage limit, first seen on the pane (worker-limit-wait.ts). A value that does not fit reads as none. */
   limit_wait: WorkerLimitWait.nullish().catch(undefined),
+  /** When the plan's limit that cut the last turn of an SDK session resets; gone when a turn runs again. */
+  limit_reset: IsoTs.nullish().catch(undefined),
   /**
    * What runs this entry: `sdk` = an Agent SDK session inside the bridge (apps/bridge/src/sdk-thread/), no tmux pane; absent = a
    * Claude Code pane, as always. An older reader strips the key (it is not in its schema) and reads the entry as a pane that is
@@ -906,6 +923,8 @@ export const WorkersStatus = z.object({
   save_key: z.literal(true).optional().catch(undefined),
   /** This Mac counts and copies a dropped folder (`files.folder`). Here for the same reason as `rewind`. */
   folder_drop: z.literal(true).optional().catch(undefined),
+  /** This bridge takes `thread.warm` (THREAD_WARM_FEATURE is the relay's half). Here for the same reason as `rewind`. */
+  warm: z.literal(true).optional().catch(undefined),
 })
 export type WorkersStatusT = z.infer<typeof WorkersStatus>
 

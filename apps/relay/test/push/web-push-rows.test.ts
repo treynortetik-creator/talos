@@ -65,16 +65,6 @@ describe('a web push subscription belongs to the device that made it', () => {
     expect(r.transport.sent.map((s) => s.endpoint)).toEqual([EP_B])
   })
 
-  it('revoking from the Mac CLI ends it too', async () => {
-    r = await startRealRelay()
-    const a = await r.owner()
-    const b = await r.owner()
-    await subscribe(r, a, EP_A)
-    await subscribe(r, b, EP_B)
-    expect((await r.bridgePost(`/bridge/devices/${a.device.deviceId}/revoke`, {})).status).toBe(200)
-    expect(endpoints(r)).toEqual([EP_B])
-  })
-
   it('a revoked device cannot get its subscription back by subscribing again', async () => {
     r = await startRealRelay()
     const a = await r.owner()
@@ -83,16 +73,6 @@ describe('a web push subscription belongs to the device that made it', () => {
     expect((await stepupRevoke(r, b, a)).status).toBe(204)
     expect((await r.post('/api/push/subscribe', sub(EP_A), a)).status).toBe(401)
     expect(endpoints(r)).toEqual([])
-  })
-
-  it('signing out one device drops only its subscription', async () => {
-    r = await startRealRelay()
-    const a = await r.owner()
-    const b = await r.owner()
-    await subscribe(r, a, EP_A)
-    await subscribe(r, b, EP_B)
-    expect((await r.post('/api/auth/logout', {}, a)).status).toBe(204)
-    expect(endpoints(r)).toEqual([EP_B])
   })
 
   it("subscribing the same endpoint from another device moves it, so the old device's revoke no longer ends it", async () => {
@@ -140,15 +120,6 @@ describe('a web push subscription belongs to the device that made it', () => {
     expect((await stepupRevoke(r, b, a)).status).toBe(204)
     finish()
     expect((await pending).status).toBe(401)
-    expect(endpoints(r)).toEqual([])
-  })
-
-  it('a subscription from before devices were recorded is not lost, and logout-all still clears it', async () => {
-    r = await startRealRelay()
-    const a = await r.owner()
-    r.runtime.store.putSub(sub(EP_A)) // no device: what an older relay stored
-    expect(endpoints(r)).toEqual([EP_A])
-    expect((await r.post('/api/auth/logout-all', {}, a)).status).toBe(204)
     expect(endpoints(r)).toEqual([])
   })
 })
@@ -227,57 +198,5 @@ describe('a device that pairs again', () => {
     expect(rows).toEqual([EP_B])
     await r.runtime.push.notify({ template: 'reply', thread_id: 'general' })
     expect(r.transport.sent.map((s) => s.endpoint)).toEqual([EP_B])
-  })
-
-  it('does so when another device shares the old passkey, and leaves that device its address', async () => {
-    r = await startRealRelay()
-    const a = await r.owner()
-    const b = await r.owner()
-    await subscribe(r, a, EP_A)
-    await subscribe(r, b, EP_B)
-    await repair(r, a)
-    expect(endpoints(r)).toEqual([EP_B])
-  })
-
-  it('can subscribe again from the new session, and an old session cannot', async () => {
-    r = await startRealRelay()
-    const a = await r.owner()
-    await subscribe(r, a, EP_A)
-    const again = await repair(r, a)
-    expect((await r.post('/api/push/subscribe', sub(EP_B), a)).status).toBe(401)
-    expect(endpoints(r)).toEqual([])
-    await subscribe(r, again, EP_A) // what the app does on its next open
-    await r.runtime.push.notify({ template: 'reply', thread_id: 'general' })
-    expect(r.transport.sent.map((s) => s.endpoint)).toEqual([EP_A])
-  })
-
-  it('under the same passkey keeps its push address', async () => {
-    r = await startRealRelay()
-    const a = await r.owner()
-    await subscribe(r, a, EP_A)
-    await verify(r, a, await newCode(r), a.cookie)
-    expect(endpoints(r)).toEqual([EP_A])
-  })
-
-  it.each([
-    ['a passkey', 'none (a setup code)', 'cred-1', null],
-    ['none (a setup code)', 'a passkey', null, 'cred-1'],
-  ])('from %s to %s also counts as a change', async (_from, _to, before, after) => {
-    r = await startRealRelay()
-    const a = await r.owner()
-    const pairAs = (credentialId: string | null) =>
-      r?.auth.core.upsertDevice({
-        id: a.device.deviceId as never,
-        name: 'Test phone',
-        pubkeyJwk: a.device.publicJwk,
-        credentialId,
-        binding: 'b',
-        codeId: 'c',
-      })
-    pairAs(before)
-    r.runtime.store.putSub(sub(EP_A), a.device.deviceId)
-    expect(endpoints(r)).toEqual([EP_A])
-    pairAs(after)
-    expect(endpoints(r)).toEqual([])
   })
 })

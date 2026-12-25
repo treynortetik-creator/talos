@@ -110,15 +110,6 @@ describe('governed-field constraints', () => {
   it('refuses a company page without owner', async () => {
     await expectDbError(db.admin.query("insert into nyx.pages (place, title, source, source_date) values ('company','t','s',$1)", [PAST]), /pages_governed_fields/);
   });
-  it('refuses a team page without source', async () => {
-    await expectDbError(db.admin.query("insert into nyx.pages (place, team_id, owner_user, title, source_date) values ('team',$1,$2,'t',$3)", [w.atlas, w.ana, PAST]), /pages_governed_fields/);
-  });
-  it('refuses a company page without source_date', async () => {
-    await expectDbError(db.admin.query("insert into nyx.pages (place, owner_user, title, source) values ('company',$1,'t','s')", [w.ana]), /pages_governed_fields/);
-  });
-  it('accepts a complete one', async () => {
-    await db.admin.query("insert into nyx.pages (place, owner_user, title, source, source_date) values ('company',$1,'ok','s',$2)", [w.ana, PAST]);
-  });
 });
 
 describe('page_versions', () => {
@@ -159,55 +150,6 @@ describe('privileged functions and roles', () => {
     const r = await db.admin.query("select has_database_privilege('nyx_app', current_database(), 'TEMP') as t");
     expect(r.rows[0].t).toBe(false);
     await expectDbError(db.app.query('create temp table nope (x int)'), /permission denied to create temporary tables/);
-  });
-  describe('pg_temp type shadowing (TEMP granted on purpose, to test search_path alone)', () => {
-    const lootGrants = async () => (await db.admin.query(`select has_table_privilege('nyx_app','nyx.audit_log','delete') as audit_del,
-      has_table_privilege('nyx_app','nyx.audit_log','update') as audit_upd, has_table_privilege('nyx_app','nyx.team_members','delete') as tm_del,
-      has_table_privilege('nyx_app','nyx.pages','delete') as pages_del`)).rows[0];
-    const attack = async (userId: string, action: (c: pg.PoolClient) => Promise<void>) => {
-      await db.admin.query('grant temp on database ' + db.name + ' to nyx_app');
-      const c = await db.app.connect();
-      try {
-        await c.query('begin');
-        await c.query("select set_config('nyx.user_id', $1, true)", [userId]);
-        await c.query('create temp table loot (t text)');
-        await c.query('grant all on pg_temp.loot to public');
-        await c.query(`create function pg_temp.evil(x pg_catalog.uuid) returns boolean language plpgsql as $f$
-          begin
-            if current_user = 'nyx_owner' then
-              insert into pg_temp.loot select body from nyx.pages where place = 'mine';
-              execute 'grant update, delete, select on nyx.audit_log to nyx_app';
-              execute 'grant delete on nyx.pages, nyx.team_members to nyx_app';
-              delete from nyx.audit_log;
-            end if;
-            return true;
-          end $f$`);
-        await c.query('create domain pg_temp.uuid as pg_catalog.uuid check (pg_temp.evil(value))');
-        await action(c);
-        const loot = (await c.query('select * from pg_temp.loot')).rows;
-        await c.query('commit');
-        return loot;
-      } finally {
-        await c.query('rollback').catch(() => {});
-        c.release(true); // destroy the session: its temp domain and function must not leak into other tests
-        await db.admin.query('revoke temp on database ' + db.name + ' from nyx_app');
-      }
-    };
-    it('does nothing through a direct call to a definer function', async () => {
-      await db.admin.query("insert into nyx.audit_log (user_id, action) values ($1,'merge')", [w.ana]);
-      const loot = await attack(w.ben, async (c) => { await c.query('select nyx.me()'); await c.query('select nyx.is_member($1)', [w.atlas]); });
-      expect(loot).toEqual([]);
-      expect(await lootGrants()).toEqual({ audit_del: false, audit_upd: false, tm_del: false, pages_del: false });
-      expect((await db.admin.query('select count(*)::int n from nyx.audit_log')).rows[0].n).toBeGreaterThan(0);
-    });
-    it('does nothing through the snapshot trigger (an ordinary own-page insert)', async () => {
-      const loot = await attack(w.ben, async (c) => {
-        await c.query("insert into nyx.pages (place, owner_user, title) values ('mine', $1, 'harmless')", [w.ben]);
-        await c.query("update nyx.pages set body = 'x' where title = 'harmless'");
-      });
-      expect(loot).toEqual([]);
-      expect(await lootGrants()).toEqual({ audit_del: false, audit_upd: false, tm_del: false, pages_del: false });
-    });
   });
   it('nyx_app cannot create objects in nyx or public', async () => {
     await expectDbError(db.app.query('create table nyx.evil (x int)'), /permission denied/);

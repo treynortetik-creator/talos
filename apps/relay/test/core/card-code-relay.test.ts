@@ -10,7 +10,7 @@ import { b64urlEncode, CARD_CODE_FEATURE, createDeviceKey, payloadHash } from '@
 import { t } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Logger } from '../../src/services.ts'
-import { bindingFrom, buildCard, frame, type Replay, START_ISO, startReplay, uid } from '../replay/replay-harness.ts'
+import { bindingFrom, buildCard, frame, type Replay, START_ISO, startReplay, uid } from './hub-harness.ts'
 
 vi.setConfig({ testTimeout: t(60_000) })
 
@@ -115,17 +115,6 @@ describe('card.code goes to the socket that sent the approving tap, and to no ot
     expect(sent(c.r, 'other', at)).toEqual([])
   })
 
-  it('a socket whose page did not list card-code/1 is sent nothing', async () => {
-    const c = await setup()
-    const old = c.r.app('old')
-    await c.r.hello(old, { client: CLIENT })
-    const { card, tap } = await tapped(c, old)
-    const at = c.r.log.length
-    await c.r.bridgeSend(c.bridge, code(tap.id, card.id))
-    expect(everyAppSaw(c, at)).toEqual([])
-    expect(ofType(c.r, 'old', 'card.code', at)).toEqual([])
-  })
-
   it("a ref that is not that card's tap reaches nobody: another card, a frame that is not a card.resolve, an unknown id", async () => {
     const c = await setup()
     const one = await tapped(c)
@@ -166,16 +155,15 @@ describe('card.code goes to the socket that sent the approving tap, and to no ot
     expect(everyAppSaw(c, at)).toEqual([])
   })
 
-  it('if the socket is gone the frame is dropped: no other socket gets it, nothing is stored, nothing comes back', async () => {
+  it('a socket whose page did not list card-code/1 is sent nothing', async () => {
     const c = await setup()
-    const { card, tap } = await tapped(c)
-    c.app.at.onClose()
+    const old = c.r.app('old')
+    await c.r.hello(old, { client: CLIENT })
+    const { card, tap } = await tapped(c, old)
     const at = c.r.log.length
-    const seq = c.r.relay.runtime.store.maxSeq()
     await c.r.bridgeSend(c.bridge, code(tap.id, card.id))
     expect(everyAppSaw(c, at)).toEqual([])
-    expect(sent(c.r, 'bridge', at)).toEqual([])
-    expect(c.r.relay.runtime.store.maxSeq()).toBe(seq)
+    expect(ofType(c.r, 'old', 'card.code', at)).toEqual([])
   })
 })
 
@@ -210,28 +198,6 @@ describe('a peer link card is approved only from a page that can show its code',
     expect(ofType(c.r, 'bridge', 'card.resolve', at)).toEqual([])
     expect(c.r.relay.runtime.store.getCard(card.id)?.state).toBe('pending')
     expect(c.r.relay.runtime.store.seen(`of:${tap.id}`)).toBeUndefined()
-  })
-
-  it('an older page can still decline: Kill and Ask for changes are accepted, and primary from it is still refused', async () => {
-    const c = await setup()
-    const old = c.r.app('old')
-    await c.r.hello(old, { client: CLIENT })
-    for (const action of ['kill', 'revise']) {
-      const card = await newCard(c, LINK_FIELDS)
-      const at = c.r.log.length
-      const tap = await resolveOf(c, card, action)
-      await c.r.appSend(old, tap)
-      expect(ofType(c.r, 'old', 'error', at), action).toEqual([])
-      expect(
-        ofType(c.r, 'bridge', 'card.resolve', at).map((f) => f.id),
-        action,
-      ).toEqual([tap.id])
-    }
-    const card = await newCard(c, LINK_FIELDS)
-    const at = c.r.log.length
-    await c.r.appSend(old, await resolveOf(c, card))
-    expect(ofType(c.r, 'old', 'error', at).map((e) => e.code)).toEqual(['app_update_needed'])
-    expect(ofType(c.r, 'bridge', 'card.resolve', at)).toEqual([])
   })
 })
 

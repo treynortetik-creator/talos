@@ -19,6 +19,7 @@ import { FrameRejected } from './hub-types.ts'
 import { isScheduleOwnerType, type ScheduleRouter } from './schedules.ts'
 import type { StoredFrame } from './store.ts'
 import type { TermRouter } from './term.ts'
+import { setSleep } from './thread-use.ts'
 import { mkFrame } from './util.ts'
 
 /** What the app-frame switch uses of Hub, and nothing else. Hub builds it in its constructor. */
@@ -66,8 +67,6 @@ export const appFrames = {
         return configFrames.onConfigPatch.call(this.configCtx, a, frame, raw)
       case 'agent.recover':
         return configFrames.onAgentRecover.call(this.configCtx, a, frame, raw)
-      case 'undo.request':
-        return configFrames.onUndoRequest.call(this.configCtx, a, frame, raw)
       case 'plugin.add.request':
         return configFrames.onPluginAddRequest.call(this.configCtx, a, frame, raw)
       case 'inbox.update': {
@@ -144,6 +143,10 @@ export const appFrames = {
           }),
         )
       }
+      case 'thread.sleep': // to every app that knows the frame (hub.ts fanOut)
+        return this.fanOut(
+          mkFrame(this.d.clock, 'thread.sleep', setSleep(store.db, frame, store.maxSeq(), this.d.clock.now())),
+        )
       case 'thread.done':
         return this.chatCtx.clearNeedsYou(frame.thread_id, frame.since)
       case 'catchup.request':

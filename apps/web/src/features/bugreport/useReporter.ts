@@ -10,7 +10,7 @@ import { appVersion, deviceKind } from '../problems/environment.ts'
 import { routeName, routeTrail } from '../problems/routes.ts'
 import { exportPicture } from './capture.ts'
 import type { Mark, Tool } from './ink.ts'
-import { buildReport, previewText, screenOf } from './payload.ts'
+import { buildReport, githubIssueUrl, previewText, screenOf } from './payload.ts'
 import { useBugReport } from './store.ts'
 import { BUG_TEXT } from './text.ts'
 
@@ -21,7 +21,11 @@ function trailEndingHere(pathname: string): string[] {
   return trail[trail.length - 1] === here ? trail : [...trail, here]
 }
 
-export type Phase = { kind: 'idle' } | { kind: 'sending' } | { kind: 'sent' } | { kind: 'failed'; text: string }
+export type Phase =
+  | { kind: 'idle' }
+  | { kind: 'sending' }
+  | { kind: 'sent'; report: BugReportBodyT }
+  | { kind: 'failed'; text: string }
 type Ctx = { state: 'loading' } | { state: 'ready'; ctx: BugContext } | { state: 'unavailable' }
 /** The parts of the report the owner can leave out (the last five messages are off until asked for). */
 export type AttachKey = 'versions' | 'thread' | 'errors' | 'logs' | 'messages'
@@ -172,7 +176,7 @@ export function useReporter() {
       if (!client.bugs) throw new TalosClientError('internal', BUG_TEXT.failed)
       const pic = await exportPicture(capture.canvas, marks)
       await client.bugs.send(report, { type: pic.type, bytes: new Uint8Array(await pic.blob.arrayBuffer()) })
-      if (round.current === mine) setPhase({ kind: 'sent' })
+      if (round.current === mine) setPhase({ kind: 'sent', report })
     } catch (e) {
       if (round.current !== mine) return
       setPhase({
@@ -209,6 +213,8 @@ export function useReporter() {
     gathering: ctx.state === 'loading' || capturing,
     sending: phase.kind === 'sending',
     sent: phase.kind === 'sent',
+    /** Only when the report stays on the person's own server: the team or their own address already has it otherwise. */
+    issueUrl: phase.kind === 'sent' && destination?.to === 'relay' ? githubIssueUrl(phase.report) : null,
     missing: asked && !report.what_went_wrong,
     ids,
     ctxState: ctx.state,

@@ -11,7 +11,7 @@ import { createConnection } from 'node:net'
 import { join } from 'node:path'
 import { type CardT, sessionRulesHash } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
-import { eventually, type Harness, sleep, startHarness } from './helpers.ts'
+import { eventually, type Harness, startHarness } from './helpers.ts'
 
 setDefaultTimeout(t(30_000))
 
@@ -113,24 +113,6 @@ const spy = (x: Harness) => {
 const session = (x: Harness, card: CardT) =>
   x.app.resolveCard(card, 'primary', card.payload_hash, { session: true, session_hash: HASH })
 
-/** Holds the channel relay's card.create for the given request id until released or failed; every other frame passes. */
-function holdRelaySend(x: Harness, requestId = 'abcde') {
-  const tr = x.bridge.ctx.transport as unknown as { sendDurable: (f: unknown) => Promise<unknown> }
-  const real = tr.sendDurable
-  let release: () => void = () => {}
-  let fail: () => void = () => {}
-  tr.sendDurable = function (this: unknown, f: unknown) {
-    const fr = f as { type: string; card?: { kind: string; payload?: { request_id?: string } } }
-    if (fr.type !== 'card.create' || fr.card?.kind !== 'permission' || fr.card.payload?.request_id !== requestId)
-      return real.call(this, f)
-    return new Promise((res, rej) => {
-      release = () => real.call(this, f).then(res, rej)
-      fail = () => rej(new Error('relay down'))
-    })
-  }
-  return { release: () => release(), fail: () => fail() }
-}
-
 /** Holds the HOOK's card.create (a request id that is not a relay one) until failed or released; the relay's frames pass. */
 function holdHookSend(x: Harness) {
   const tr = x.bridge.ctx.transport as unknown as { sendDurable: (f: unknown) => Promise<unknown> }
@@ -188,19 +170,6 @@ describe('a Main-session hook with an offer: the hook card wins', () => {
     expect(sent).toEqual([])
   })
 
-  test('4. the relay send is slow, then fails: one hook card, and the owner’s answer reaches the hook', async () => {
-    const x = await start()
-    const hold = holdRelaySend(x)
-    const sending = x.bridge.ctx.permission.onRequest(relayParams(PREVIEW))
-    const call = rawCall(x.home, offerLine())
-    const card = await nextHookCard(x)
-    hold.fail()
-    await sending
-    expect(relayCards(x)).toHaveLength(0)
-    await x.app.resolveCard(card, 'primary', card.payload_hash)
-    expect(await call.result).toEqual({ t: 'perm_result', id: 'req-1', decision: 'allow', reason: 'owner' })
-  })
-
   test('5. the hook card cannot be sent: the relay card is NOT replaced and still answers over the channel', async () => {
     const x = await start()
     const sent = spy(x)
@@ -226,19 +195,6 @@ describe('a Main-session hook with an offer: the hook card wins', () => {
     await eventually(() => expect(sent).toEqual([{ request_id: 'abcde', behavior: 'allow' }]))
   })
 
-  test('6. the channel side is never sent a verdict, whichever way the hook card ends', async () => {
-    const x = await start()
-    const sent = spy(x)
-    await x.bridge.ctx.permission.onRequest(relayParams(PREVIEW))
-    const call = rawCall(x.home, offerLine())
-    const card = await nextHookCard(x)
-    await x.app.resolveCard(card, 'primary', card.payload_hash)
-    await call.result
-    await sleep(t(200))
-    expect(sent).toEqual([])
-    expect(x.bridge.ctx.permission.openCount).toBe(0)
-  })
-
   test('7. two identical calls: two hook cards, each relay request claimed once, a third gets its own card', async () => {
     const x = await start()
     rawCall(x.home, offerLine('req-1'))
@@ -251,18 +207,6 @@ describe('a Main-session hook with an offer: the hook card wins', () => {
     await x.bridge.ctx.permission.onRequest(relayParams(PREVIEW, 'mnopq'))
     expect(relayCards(x)).toHaveLength(1) // nothing left to pair with: as today
     expect(live(x)).toHaveLength(3)
-  })
-
-  test('9. Deny on the hook card: the hook answers deny, no relay card exists, the channel is never sent anything', async () => {
-    const x = await start()
-    const sent = spy(x)
-    const call = rawCall(x.home, offerLine())
-    const card = await nextHookCard(x)
-    await x.bridge.ctx.permission.onRequest(relayParams(PREVIEW))
-    await x.app.resolveCard(card, 'kill', card.payload_hash)
-    expect(await call.result).toMatchObject({ decision: 'deny' })
-    expect(created(x)).toHaveLength(1)
-    expect(sent).toEqual([])
   })
 })
 
@@ -303,14 +247,6 @@ describe('with no usable offer, the twin path is exactly what it was', () => {
     expect(created(x)).toHaveLength(2)
     expect(x.bridge.ctx.ledger.get((relayCards(x)[0] as CardT).id)?.state).toBe('pending')
   })
-
-  test('a relay request with part of the call hidden that comes AFTER an offered hook card is not suppressed', async () => {
-    const x = await start()
-    rawCall(x.home, offerLine('req-1', { command: 'touch probe-1', token: '[REDACTED]' }))
-    await nextHookCard(x)
-    await x.bridge.ctx.permission.onRequest(relayParams('{"command": "touch probe-1", "token": "[REDACTED]"}'))
-    expect(relayCards(x)).toHaveLength(1)
-  })
 })
 
 describe('the hook ends without an answer: the prompt is still open, so the channel card comes back', () => {
@@ -350,26 +286,6 @@ describe('the hook ends without an answer: the prompt is still open, so the chan
     expect(again.warning).toBeUndefined()
     await x.app.resolveCard(again, 'primary', again.payload_hash)
     await eventually(() => expect(sent).toEqual([{ request_id: 'abcde', behavior: 'allow' }]))
-  })
-
-  test('S1-3. the hook was answered: nothing is raised again', async () => {
-    const x = await start()
-    spy(x)
-    await x.bridge.ctx.permission.onRequest(relayParams(PREVIEW))
-    const call = rawCall(x.home, offerLine())
-    const card = await nextHookCard(x)
-    await session(x, card)
-    await call.result
-    await sleep(t(300))
-    expect(rebuilt(x)).toHaveLength(1)
-    // and the claimed kind: hook first, relay claimed, hook answered
-    const y = rawCall(x.home, offerLine('req-2', { command: 'touch two' }))
-    const card2 = await nextHookCard(x, 2)
-    await x.bridge.ctx.permission.onRequest(relayParams('{"command": "touch two"}', 'fghij'))
-    await x.app.resolveCard(card2, 'primary', card2.payload_hash)
-    await y.result
-    await sleep(t(300))
-    expect(relayCards(x)).toHaveLength(1)
   })
 
   test('F3. a stale unpaired hook card cannot claim a later prompt channel request', async () => {

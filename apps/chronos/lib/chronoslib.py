@@ -188,13 +188,25 @@ def load_config():
     return cfg
 
 
+# Claude Code deletes conversations older than cleanupPeriodDays (30 days unless set) when ANY session starts, a job's included. A hundred years.
+CLAUDE_KEEP_DAYS = 36500
+
+
+def session_settings_json(cfg):
+    """The --settings JSON of an ordinary run and of the probe. Empty only when claude_args bring a --settings of their own and there is no plugin to
+    turn off: Claude Code reads one."""
+    plugins = [str(p) for p in cfg["disable_plugins"] if str(p).strip()]
+    if not plugins and any(str(a).split("=", 1)[0] == "--settings" for a in cfg["claude_args"]):
+        return ""
+    out = {"enabledPlugins": dict((p, False) for p in plugins)} if plugins else {}
+    out["cleanupPeriodDays"] = CLAUDE_KEEP_DAYS
+    return json.dumps(out, separators=(",", ":"))
+
+
 def shell_env(cfg):
     """Shell-safe assignments for bash: eval "$(bin/chronos env)"."""
     q = shlex.quote
-    settings = ""
-    plugins = [str(p) for p in cfg["disable_plugins"] if str(p).strip()]
-    if plugins:
-        settings = json.dumps({"enabledPlugins": dict((p, False) for p in plugins)}, separators=(",", ":"))
+    settings = session_settings_json(cfg)
     lines = [
         "CH_WORKSPACE=%s" % q(cfg["workspace"]),
         "CH_STATE=%s" % q(cfg["state_dir"]),
@@ -609,11 +621,19 @@ def is_due_day(job, d):
     return d.weekday() in vals
 
 
-def before_created(job, d, at):
-    """True for a recurring job's day `d` that is over at `at` and lies before the day the job was created: a job made at 00:30 for 23:30 has
-    no fire last night to catch up on. A one-shot names its own date, and a job without a readable `created` is never held back."""
+def before_created(job, d, at, f):
+    """True for a recurring job's fire `f` (on day `d`) that came before the job was made: a daily 09:00 job made at 10:00 first runs tomorrow, and one
+    made at 00:30 for 23:30 has no fire last night to catch up on. A one-shot names its own date, and a job without a readable `created`, or with
+    one still to come, is never held back."""
+    if job.get("once"):
+        return False
     born = str(job.get("created") or "")[:10]
-    return not job.get("once") and d < at.date() and DATE_RE.match(born) is not None and day_str(d) < born
+    if d < at.date() and DATE_RE.match(born) is not None and day_str(d) < born:
+        return True
+    try:
+        return _utc(localize(f)) < _aware_utc(job.get("created")) <= _utc(localize(at))
+    except (ValueError, TypeError, AttributeError):
+        return False
 
 
 def fire_dt(job, d):
@@ -1521,9 +1541,9 @@ def due_jobs(cfg, at=None):
                 due_slots.append((fire_dt(j, at.date()), 0, date_key(j, at)))
             else:
                 for d in (at.date() - datetime.timedelta(days=1), at.date()):
-                    if before_created(j, d, at):
-                        continue
                     for ds_, f_ in slots(j, d):
+                        if before_created(j, d, at, f_):
+                            continue
                         due_slots.append((f_, session_wait_min(cfg, j), ds_))
             for f, grace, ds in due_slots:
                 if not (reached(f, at, grace) and window_open(f, at, j)):
@@ -1606,8 +1626,7 @@ def job_in_fire_window(job, at):
     if job.get("once"):
         fires = [fire_dt(job, parse_once(job["once"]).date())]
     else:
-        days = [d for d in (at.date() - datetime.timedelta(days=1), at.date()) if not before_created(job, d, at)]
-        fires = [f for d in days for _k, f in slots(job, d)] if is_times(job) else [fire_dt(job, d) for d in days if is_due_day(job, d)]
+        fires = [f for d in (at.date() - datetime.timedelta(days=1), at.date()) for _k, f in slots(job, d) if not before_created(job, d, at, f)]
     return any(reached(f, at) and window_open(f, at, job) for f in fires)
 
 
@@ -2165,7 +2184,7 @@ def run_settings_json(cfg):
     the agent's settings.local.json would otherwise be merged on top of the job's tool list. What the agent folder's
     .claude/settings.json legitimately contributes is passed back in here: its hooks (the safety guards), its
     autoMemoryEnabled, and its permissions.deny (a deny can only narrow). Nothing else from that file, and never an allow."""
-    out = {}
+    out = {"cleanupPeriodDays": CLAUDE_KEEP_DAYS}
     plugins = [str(p) for p in cfg["disable_plugins"] if str(p).strip()]
     if plugins:
         out["enabledPlugins"] = dict((p, False) for p in plugins)
@@ -2190,7 +2209,7 @@ def run_settings_json(cfg):
     # settings only (never from a file inside the agent folder)
     if isinstance(user.get("apiKeyHelper"), str) and user["apiKeyHelper"].strip():
         out["apiKeyHelper"] = user["apiKeyHelper"]
-    return json.dumps(out, separators=(",", ":")) if out else ""
+    return json.dumps(out, separators=(",", ":"))
 
 
 def job_model(cfg, job):
@@ -2243,7 +2262,7 @@ def job_env(cfg, jid):
 # --------------------------------------------------------------------------- the prompt a headless run gets
 PREAMBLE = """CHRONOS RUN: job "{id}" ({name}), {when}.
 You were started headless by Chronos, a scheduler. Nobody is watching this run, so do not ask questions:
-make reasonable decisions and finish.
+make reasonable decisions, say what you chose and finish.
 Chronos already holds this job's claim. Do not create or delete claim files.
 Your working directory is {workspace}. Stay there unless the task says otherwise.
 This is a one-shot print-mode run: when your reply ends, the process exits and anything still running
@@ -2271,7 +2290,7 @@ def preamble(cfg, job, ds, when=None):
 
 RESTRICTED_PREAMBLE = """CHRONOS RUN: job "{id}" ({name}), {when}.
 You were started headless by Chronos, a scheduler. Nobody is watching this run, so do not ask questions:
-make reasonable decisions and finish.
+make reasonable decisions, say what you chose and finish.
 Chronos already holds this job's claim. Do not create or delete claim files.
 Your working directory is {workspace}. Stay there unless the task says otherwise.
 This is a one-shot print-mode run: when your reply ends, the process exits and anything still running
@@ -2841,7 +2860,7 @@ def window_minutes(job):
 def day_state(cfg, job, d, at=None):
     """The state of ONE scheduled day (`d`, a datetime.date) for a job: not_due | pending | held | waiting | running | ran |
     failed | stalled | missed. `missed` appears only at or after fire + catchup_min; before that the day is `waiting`.
-    A time that was over before the job was made is not_due, not missed.
+    A time that came before the job was made is not_due: neither started late nor missed.
     A one-shot's day is the date it was set for."""
     at = at or now()
     jid = job["id"]
@@ -2867,7 +2886,7 @@ def day_state(cfg, job, d, at=None):
     if job.get("once"):
         if parse_once(job["once"]).date() != d:
             return "not_due"
-    elif not is_due_day(job, d) or d > at.date() or before_created(job, d, at):
+    elif not is_due_day(job, d) or d > at.date() or before_created(job, d, at, fire_dt(job, d)):
         return "not_due"
     if is_held(cfg, job):
         return "held"
@@ -2901,7 +2920,7 @@ def slot_state(cfg, job, d, ds, f, at):
         return "stalled"
     if os.path.isdir(claim_path(cfg, jid, ds)) and not claim_abandoned(cfg, claim_path(cfg, jid, ds), at):
         return "running"
-    if job.get("enabled") is not True or not clock_on(job) or d > at.date() or before_created(job, d, at):
+    if job.get("enabled") is not True or not clock_on(job) or d > at.date() or before_created(job, d, at, f):
         return "not_due"
     if not reached(f, at):
         st = "pending"

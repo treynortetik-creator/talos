@@ -41,11 +41,10 @@ struct DevThreadFenceLaunchTests {
     #expect(audit.filter { $0.hasSuffix("worker_thread_fence_off thread=trip") }.count == 1, "\(audit)")
   }
 
-  @Test func anythingElseKeepsTheFenceAndSaysNothing() throws {
-    for dev in [nil, #"{"thread_fence":true}"#, #"{"thread_fence":"false"}"#, #"{"thread_fence":0}"#, #"false"#] {
-      let (deny, audit, home) = try launch(dev: dev)
-      for rule in WorkerFence.denyRules(talosHome: home) { #expect(deny.contains(rule), "\(dev ?? "absent"): \(rule)") }
-      #expect(!audit.contains { $0.contains("worker_thread_fence_off") }, "\(dev ?? "absent"): \(audit)")
-    }
+  /// Which other values keep the fence is `DevThreadFenceTests` in Core; here one start with no `dev` at all.
+  @Test func withoutItTheFenceStaysAndNothingIsSaid() throws {
+    let (deny, audit, home) = try launch(dev: nil)
+    for rule in WorkerFence.denyRules(talosHome: home) { #expect(deny.contains(rule), "\(rule)") }
+    #expect(!audit.contains { $0.contains("worker_thread_fence_off") }, "\(audit)")
   }
 }

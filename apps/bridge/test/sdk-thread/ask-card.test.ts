@@ -79,8 +79,8 @@ describe('permission suggestions', () => {
       { type: 'replaceRules', behavior: 'ask', rules: [{ toolName: 'Read' }] },
       { type: 'removeRules', behavior: 'deny', rules: [{ toolName: 'Write' }] },
       { type: 'setMode', mode: 'bypassPermissions' },
-      { type: 'addDirectories', directories: ['/home/alex/x'] },
-      { type: 'removeDirectories', directories: ['/home/alex/y'] },
+      { type: 'addDirectories', directories: ['/Users/alex/x'] },
+      { type: 'removeDirectories', directories: ['/Users/alex/y'] },
       { type: 'newKind' },
     ]
     const original = structuredClone(suggestions)
@@ -90,8 +90,8 @@ describe('permission suggestions', () => {
       'Replace rules for this session: Ask before Read',
       'Remove rules for this session: Deny Write',
       'Switch to bypassPermissions mode',
-      'Add folder /home/alex/x',
-      'Remove folder /home/alex/y',
+      'Add folder /Users/alex/x',
+      'Remove folder /Users/alex/y',
       'Apply a permission update for this session',
     ])
     expect(result.warning).toBeDefined()
@@ -101,7 +101,7 @@ describe('permission suggestions', () => {
 
   test.each([
     { type: 'addDirectories', directories: ['~/.claude'] },
-    { type: 'removeDirectories', directories: ['/home/alex/.ssh/config'] },
+    { type: 'removeDirectories', directories: ['/Users/alex/.ssh/config'] },
     {
       type: 'addRules',
       behavior: 'allow',
@@ -116,8 +116,8 @@ describe('permission suggestions', () => {
   test('does not warn for ordinary changes, lookalike folders or an empty list', () => {
     expect(
       describeSuggestions([
-        { type: 'addDirectories', directories: ['/home/alex/.ssh-examples'] },
-        { type: 'addRules', behavior: 'allow', rules: [{ toolName: 'Read', ruleContent: '/home/alex/x' }] },
+        { type: 'addDirectories', directories: ['/Users/alex/.ssh-examples'] },
+        { type: 'addRules', behavior: 'allow', rules: [{ toolName: 'Read', ruleContent: '/Users/alex/x' }] },
       ]).warning,
     ).toBeUndefined()
     expect(describeSuggestions(undefined)).toEqual({ lines: [] })

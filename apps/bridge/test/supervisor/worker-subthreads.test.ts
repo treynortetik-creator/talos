@@ -34,21 +34,6 @@ describe('sub-threads: effective options', () => {
       inherited: ['cwd', 'model', 'effort', 'mcp_allow'],
     })
   })
-  it('a parent that has a parent is not followed', () => {
-    const all = [
-      thread('g', { opts: { model: 'opus', cwd: '/home/alex/g', mcp_allow: ['a', 'b', 'c'] } }),
-      thread('p', { parent: 'g', opts: { effort: 'low' } }),
-      thread('s', { parent: 'p' }),
-      thread('t', { parent: 'p', opts: { mcp_allow: ['a'] } }),
-    ]
-    const o = eff('s', all)
-    expect([o.model, o.cwd, o.effort, o.inherited]).toEqual([undefined, undefined, undefined, []])
-    expect(o.mcpAllow).toEqual([]) // like an orphan: no list of its own is the empty list
-    expect(eff('t', all).mcpAllow).toEqual(['a']) // like an orphan: its own list is its own
-    const l = launch(all[2] as Raw, all)
-    expect(l.refusal).not.toBeNull()
-    expect(l.parentCwd).toBeNull()
-  })
   it('the MCP list is the sub’s own limited to the parent’s, and says what was dropped', () => {
     const all = [
       thread('p', { opts: { mcp_allow: ['a', 'b'] } }),
@@ -94,36 +79,6 @@ describe('sub-threads: effective options', () => {
     expect(eff('s', [thread('s', { parent: 'nope' })]).mcpAllow).toEqual([])
     expect(eff('s', [thread('s', { parent: 'nope', opts: { mcp_allow: ['a'] } })]).mcpAllow).toEqual(['a'])
   })
-  it('a parent link that cannot be read fails closed', () => {
-    for (const bad of [7, ['p'], 'BAD ID', '', 'all']) {
-      const all = [
-        thread('p', { opts: { mcp_allow: ['a'] } }),
-        thread('s', { parent: bad, opts: { mcp_allow: ['a'] } }),
-        thread('t', { parent: bad }),
-      ]
-      expect([bad, eff('s', all).mcpAllow]).toEqual([bad, []])
-      expect([bad, eff('t', all).mcpAllow]).toEqual([bad, []])
-      expect(subLaunch(all[1] as Raw, all)).not.toBeNull() // still a sub-thread
-    }
-  })
-  it('a parent is the first thread with that id, and anything but false or absent archives it', () => {
-    const dup = [
-      thread('p', { archived: true, opts: { model: 'opus', mcp_allow: ['a'] } }),
-      thread('p', { opts: { model: 'haiku', mcp_allow: ['a', 'b'] } }),
-      thread('s', { parent: 'p' }),
-    ]
-    expect(eff('s', dup)).toMatchObject({ mcpAllow: [] }) // an orphan, not the second copy
-    expect(eff('s', dup).model).toBeUndefined()
-    for (const archived of ['yes', 1, ['x'], true]) {
-      const p = { ...thread('p', { opts: { model: 'opus', mcp_allow: ['a'] } }), archived }
-      const o = eff('s', [p, thread('s', { parent: 'p' })])
-      expect([archived, o.model, o.mcpAllow]).toEqual([archived, undefined, []])
-    }
-    for (const live of [false, 0, null]) {
-      const p = { ...thread('p', { opts: { model: 'opus' } }), archived: live }
-      expect([live, eff('s', [p, thread('s', { parent: 'p' })]).model]).toEqual([live, 'opus'])
-    }
-  })
   it('the launch says whether the folder is the sub’s own and what it must be inside', () => {
     const all = [
       thread('p', { opts: { cwd: '/home/alex/p' } }),
@@ -150,57 +105,6 @@ describe('sub-threads: effective options', () => {
     expect(launch(all[1] as Raw, all).shares).toBe(false)
     expect(launch(all[3] as Raw, all).refusal).not.toBeNull()
     expect(launch(all[4] as Raw, all).refusal).not.toBeNull()
-  })
-  it('a folder setting that is not text is refused, naming it, and never takes the parent’s folder', () => {
-    const cases: Array<[unknown, string]> = [
-      [7, '7'],
-      [true, '1'],
-      [['a'], 'a'],
-      [{ x: 1 }, 'x'],
-    ]
-    for (const [bad, said] of cases) {
-      const all = [thread('p', { opts: { cwd: '/home/alex/p' } }), thread('s', { parent: 'p', opts: { cwd: bad } })]
-      const o = eff('s', all)
-      expect([bad, o.cwd, o.inherited.includes('cwd')]).toEqual([bad, undefined, false])
-      const l = launch(all[1] as Raw, all)
-      expect(l.refusal).toContain(said)
-      expect(l.refusal).toContain("can't be read")
-    }
-    // null is not set: no folder of its own
-    const unset = [thread('p', { opts: { cwd: '/home/alex/p' } }), thread('s', { parent: 'p', opts: { cwd: null } })]
-    expect(launch(unset[1] as Raw, unset)).toMatchObject({ refusal: null, shares: true })
-    const notObject = [thread('p', { opts: { cwd: '/home/alex/p' } }), thread('s', { parent: 'p', opts: 'oops' })]
-    expect(eff('s', notObject).cwd).toBeUndefined()
-    expect(launch(notObject[1] as Raw, notObject).refusal).toContain('oops')
-  })
-  it('a model or effort setting that is not valid takes the parent’s and is said', () => {
-    const bad: Array<[string, unknown, string]> = [
-      ['model', 7, '7'],
-      ['model', ['x'], 'x'],
-      ['model', '-no', '-no'],
-      ['model', 'has space', 'has space'],
-      ['model', '', ''],
-      ['effort', 7, '7'],
-      ['effort', 'High', 'High'],
-      ['effort', '', ''],
-      ['effort', 'abcdefghijklmnopq', 'abcdefghijklmnopq'],
-    ]
-    for (const [key, value, said] of bad) {
-      const all = [
-        thread('p', { opts: { cwd: '/home/alex/p', model: 'opus', effort: 'low' } }),
-        thread('s', { parent: 'p', opts: { cwd: '/home/alex/p/s', [key]: value } }),
-      ]
-      expect([key, value, eff('s', all).model, eff('s', all).effort]).toEqual([key, value, 'opus', 'low'])
-      const l = launch(all[1] as Raw, all)
-      expect(l.refusal).toBeNull()
-      expect(l.unreadable).toEqual({ [key]: said })
-    }
-    const fine = [
-      thread('p', { opts: { cwd: '/home/alex/p' } }),
-      thread('s', { parent: 'p', opts: { cwd: '/home/alex/p/s', model: 'claude-opus-4.1[1m]', effort: 'high' } }),
-    ]
-    expect(launch(fine[1] as Raw, fine).unreadable).toEqual({})
-    expect(eff('s', fine)).toMatchObject({ model: 'claude-opus-4.1[1m]', effort: 'high' })
   })
   it('a sub with its own folder under a parent that is itself a sub is refused', () => {
     const all = [

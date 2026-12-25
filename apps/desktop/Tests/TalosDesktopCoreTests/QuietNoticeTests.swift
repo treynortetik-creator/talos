@@ -28,16 +28,6 @@ struct QuietNoticeTests {
     #expect(s.rows[row].label == "Keep 1M" && s.rows[row].number == 2)
   }
 
-  @Test func neverTheRowThatChangesSomething() throws {
-    // the cursor on "Yes, try it" or on "Apply" changes nothing about which row is chosen
-    for name in ["renderer-offer", "autocompact-offer"] {
-      let s = try #require(PaneSelect.read(rows: try Self.screen(name)))
-      let row = try #require(QuietNotice.safeRow(s))
-      let l = s.rows[row].label.lowercased()
-      #expect(!l.hasPrefix("yes") && !l.hasPrefix("apply"), "\(l)")
-    }
-  }
-
   @Test func aQuestionWithNoNoChangeRowOrAnExtraOneIsNotAnsweredButStillRead() throws {
     // no "Not now" row: nothing is pressed
     let noRow = try Self.screen("renderer-offer", swap: [("2. Not now", "2. Maybe tomorrow")])

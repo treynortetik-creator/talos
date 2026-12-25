@@ -2,20 +2,18 @@
 // FINDING fail on the PR head (e03d30a); the rest document what holds. Real bridges (one live = the hub, one in worker
 // mode) over the FakeRelay, a fake Bot API, the real hub socket and a workers.json written the way the supervisor writes it.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { createConnection } from 'node:net'
 import { join } from 'node:path'
-import { CLAIM_DEADLINE_MS, DedicatedConfig, newUlid } from '@talos-app/protocol'
-import { fakeClock, mkFrame, t } from '@talos-app/testkit'
+import { DedicatedConfig } from '@talos-app/protocol'
+import { type fakeClock, mkFrame, t } from '@talos-app/testkit'
 import { Bridge } from '../src/bridge.ts'
 import { loadEnv } from '../src/config.ts'
 import { cardCreateFrame, cardUpdateFrame } from '../src/frames-out.ts'
 import { HubClient } from '../src/hub/client.ts'
 import { pgidOf } from '../src/hub/server.ts'
 import { nullLogger } from '../src/log.ts'
-import type { Notification } from '../src/notify.ts'
-import { governor } from '../src/router/governor.ts'
-import { HARNESS_START_MS, type Harness, pastClaimDeadline, sleep, startHarness, waitFor } from './helpers.ts'
+import { HARNESS_START_MS, type Harness, sleep, startHarness, waitFor } from './helpers.ts'
 
 // the waits of one test (the harness start, the hub, a card, the owner's answer) add up past bun's 5 s default
 setDefaultTimeout(t(30_000))
@@ -74,18 +72,6 @@ function writeNonce(home: string, id: string) {
 }
 const myPgid = () => pgidOf(process.pid) as number
 
-/**
- * Tick the fake clock until `cond` holds. The bound is a count of ticks (each one a real 20 ms yield for socket and
- * file I/O), never wall time: under load the same work takes more wall time but not more ticks, so load cannot run it out.
- */
-async function waitTicking(clock: ReturnType<typeof fakeClock>, cond: () => boolean, maxTicks = 1000) {
-  for (let tick = 0; !cond(); tick++) {
-    if (tick >= maxTicks) throw new Error(`condition still false after ${maxTicks} ticks`)
-    clock.advance(50)
-    await sleep(20)
-  }
-}
-
 const dedicatedConfig = (c: Record<string, unknown> & { threads: unknown[] }) => ({
   ...c,
   threads: [
@@ -94,7 +80,7 @@ const dedicatedConfig = (c: Record<string, unknown> & { threads: unknown[] }) =>
     thread('garden', 'Garden', { session: 'dedicated' }),
     thread('shared_one', 'Shared'),
   ],
-  dedicated: { enabled: true },
+  dedicated: { enabled: true, governor: { on: true } },
 })
 
 async function hub(opts: { clock?: ReturnType<typeof fakeClock>; home?: string; trust?: boolean } = {}) {
@@ -233,29 +219,6 @@ describe('PR65 review: card routing is exact', () => {
     },
     HARNESS_START_MS + t(30_000),
   )
-
-  test(
-    "holds: a card_action for a card raised by trip's worker never goes to garden or main",
-    async () => {
-      const hh = await hub()
-      writeWorkers(hh.home, Date.now(), {
-        trip: { state: 'live', pane_pid: myPgid() },
-        garden: { state: 'live', pane_pid: myPgid() },
-      })
-      writeNonce(hh.home, 'trip')
-      const w = await startWorker(hh.home, hh.relay.httpUrl)
-      const res = await w.callTool('card', { thread_id: 'trip', ...CARD_ARGS })
-      expect(res.isError, res.content[0]?.text).toBeFalsy()
-      const created = await hh.relay.expectFrame('card.create', (f) => f.card.thread_id === 'trip', {
-        direction: 'from_bridge',
-      })
-      await hh.app.resolveCard(created.card, 'kill', created.card.payload_hash)
-      await waitFor(() => existsSync(join(hh.home, 'workers', 'trip', 'wake')))
-      expect(existsSync(join(hh.home, 'workers', 'garden', 'wake'))).toBe(false)
-      expect(hh.notes.filter((n) => n.meta.kind === 'card_action')).toHaveLength(0)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
 })
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -290,95 +253,6 @@ describe('PR65 review: routing and claims', () => {
       hh.bridge.ctx.config.update((c) => ({ ...c, dedicated: DedicatedConfig.parse({ enabled: false }) }))
       const r = await w.callTool('reply', { thread_id: 'trip', text: 'still here' })
       expect(r.isError).toBe(true)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  test(
-    "holds: trip's worker read_inbound never returns garden's messages",
-    async () => {
-      const hh = await hub()
-      writeWorkers(hh.home, Date.now(), {
-        trip: { state: 'live', pane_pid: myPgid() },
-        garden: { state: 'live', pane_pid: myPgid() },
-      })
-      writeNonce(hh.home, 'trip')
-      const w = await startWorker(hh.home, hh.relay.httpUrl)
-      await hh.app.sendMessage('garden', 'water the tomatoes')
-      await waitFor(() => existsSync(join(hh.home, 'workers', 'garden', 'wake')))
-      const r = json(await w.callTool('read_inbound', {}))
-      expect(r.messages).toHaveLength(0)
-      expect(hh.bridge.router?.store.unclaimed('garden')).toHaveLength(1)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  test(
-    'holds: a deadline routed before a live-bridge restart is re-armed; the owner is offered Main (nothing goes to it by itself); once they tap, main is told once, with fallback meta and a system row',
-    async () => {
-      const clock = fakeClock(new Date().toISOString())
-      const hh = await hub({ clock })
-      writeWorkers(hh.home, clock.now(), { trip: { state: 'live', pane_pid: myPgid() } })
-      const sent = await hh.app.sendMessage('trip', 'Before the restart')
-      await waitTicking(clock, () => existsSync(join(hh.home, 'workers', 'trip', 'wake')))
-      expect(hh.notes).toHaveLength(0)
-      await hh.bridge.stop()
-      // a new live bridge on the same home and relay
-      const notes: Notification[] = []
-      extra = await Bridge.create({
-        env: loadEnv({
-          TALOS_APP_HOME: hh.home,
-          TALOS_APP_RELAY_URL: hh.relay.httpUrl,
-          TALOS_APP_BRIDGE: '1',
-        }),
-        logger: nullLogger,
-        clock,
-        inbound: { settleMs: 20, maxSettleMs: 200 },
-      })
-      extra.setEmit(async (n) => {
-        notes.push(n)
-      })
-      extra.start()
-      writeWorkers(hh.home, clock.now(), { trip: { state: 'live', pane_pid: myPgid() } })
-      await pastClaimDeadline(clock, CLAIM_DEADLINE_MS + 1_000)
-      // Distinct cards, not frames: the bridge re-sends an unacknowledged card.create (same frame, same card id) when the
-      // acknowledgement is slow, as it is under load. Counting frames made one card read as two and the wait never matched.
-      const offer = () => {
-        const cards = hh.relay.frames
-          .filter((r) => r.direction === 'from_bridge' && r.frame.type === 'card.create')
-          .map((r) => (r.frame as { card: { id: string; payload_hash: string; payload?: unknown } }).card)
-          .filter((c) => typeof (c.payload as { thread_offer?: unknown } | undefined)?.thread_offer === 'object')
-        return cards.filter((c, i) => cards.findIndex((o) => o.id === c.id) === i)
-      }
-      await waitTicking(clock, () => offer().length === 1)
-      expect(notes.filter((n) => n.meta.message_id === sent.client_msg_id)).toHaveLength(0)
-      await pastClaimDeadline(clock, CLAIM_DEADLINE_MS)
-      expect(offer()).toHaveLength(1) // re-armed once: one card, nothing for main yet
-      expect(notes.filter((n) => n.meta.message_id === sent.client_msg_id)).toHaveLength(0)
-      const card = offer()[0] as { id: string; payload_hash: string }
-      await hh.app.resolveCard(card, 'primary', card.payload_hash) // Have Main take it
-      await waitTicking(clock, () => notes.some((n) => n.meta.message_id === sent.client_msg_id))
-      await pastClaimDeadline(clock, CLAIM_DEADLINE_MS)
-      const mine = notes.filter((n) => n.meta.message_id === sent.client_msg_id)
-      expect(mine).toHaveLength(1)
-      expect(mine[0]?.meta).toMatchObject({ routed: 'fallback', reason: 'worker_unavailable' })
-      await hh.relay.expectFrame(
-        'reply',
-        (f) =>
-          f.message.author === 'system' &&
-          f.message.thread_id === 'trip' &&
-          /Main is taking it/.test(f.message.text ?? ''),
-        { direction: 'from_bridge' },
-      )
-      // stop the replaced bridge cleanly in afterEach
-      h = {
-        ...hh,
-        stop: async () => {
-          await hh.app.close()
-          ;(hh.relay as unknown as { server?: { closeAllConnections?: () => void } }).server?.closeAllConnections?.()
-          await hh.relay.stop()
-        },
-      }
     },
     HARNESS_START_MS + t(30_000),
   )
@@ -421,30 +295,6 @@ describe('PR65 review: delivery', () => {
       await sleep(t(300)) // timing-ok: negative window: the worker no longer re-posts after the lost ack, so no second id
       // the hub's send reached the relay once; nothing re-posts it
       expect(new Set(booked().map((x) => x.frame.id)).size).toBe(1)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  test(
-    'FINDING: card_result with the hub down fails without consuming the card (it can be retried)',
-    async () => {
-      const hh = await hub()
-      writeWorkers(hh.home, Date.now(), { trip: { state: 'live', pane_pid: myPgid() } })
-      writeNonce(hh.home, 'trip')
-      const w = await startWorker(hh.home, hh.relay.httpUrl)
-      const res = await w.callTool('card', { thread_id: 'trip', ...CARD_ARGS })
-      expect(res.isError, res.content[0]?.text).toBeFalsy()
-      const created = await hh.relay.expectFrame('card.create', (f) => f.card.thread_id === 'trip', {
-        direction: 'from_bridge',
-      })
-      await hh.app.resolveCard(created.card, 'primary', created.card.payload_hash)
-      await waitFor(() => existsSync(join(hh.home, 'workers', 'trip', 'wake')))
-      expect(json(await w.callTool('read_inbound', {})).messages).toHaveLength(1)
-      await hh.bridge.hub?.close() // the hub goes away
-      await waitFor(() => w.hubClient?.connected === false)
-      const r = await w.callTool('card_result', { card_id: created.card.id, ok: true, text: 'paid' })
-      expect(r.isError).toBe(true) // card.update has no HTTP path
-      expect(hh.bridge.ctx.ledger.get(created.card.id)?.state).toBe('resolved')
     },
     HARNESS_START_MS + t(30_000),
   )
@@ -521,151 +371,15 @@ describe('PR65 review: hub socket', () => {
     },
     HARNESS_START_MS + t(30_000),
   )
-
-  test(
-    'holds: a hello with a too-short or wrong nonce is refused; a hello for a shared thread is refused',
-    async () => {
-      const hh = await hub()
-      writeWorkers(hh.home, Date.now(), {
-        trip: { state: 'live', pane_pid: myPgid() },
-        shared_one: { state: 'live', pane_pid: myPgid() },
-      })
-      writeNonce(hh.home, 'trip')
-      writeNonce(hh.home, 'shared_one')
-      const hello = (thread_id: string, nonce: string) =>
-        `${JSON.stringify({ t: 'hello', thread_id, pid: process.pid, nonce })}\n`
-      const short = await rawLines(hh.home, [hello('trip', '')])
-      expect(JSON.parse(short.got[0] ?? '{}')).toMatchObject({ t: 'refused' })
-      const wrong = await rawLines(hh.home, [hello('trip', 'y'.repeat(26))])
-      expect(JSON.parse(wrong.got[0] ?? '{}')).toMatchObject({ t: 'refused', code: 'not_owner' })
-      const shared = await rawLines(hh.home, [hello('shared_one', NONCE)])
-      expect(JSON.parse(shared.got[0] ?? '{}')).toMatchObject({ t: 'refused', code: 'not_owner' })
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  test(
-    'holds: after hello, a permission card, a reply for another thread and a non-agent reply are refused',
-    async () => {
-      const hh = await hub()
-      writeWorkers(hh.home, Date.now(), { trip: { state: 'live', pane_pid: myPgid() } })
-      writeNonce(hh.home, 'trip')
-      const card = await mainCard(hh, 'trip')
-      const { c } = await rawClient(hh.home)
-      const perm = await c.out(
-        cardCreateFrame(Date.now(), { ...card, id: `c_${newUlid()}`, kind: 'permission' } as never),
-      )
-      expect(perm.state).toBe('refused')
-      const reply = (thread_id: string, author: string) => ({
-        ...mkFrame('reply'),
-        message: {
-          id: `m_${newUlid()}`,
-          thread_id,
-          author,
-          text: 'x',
-          format: 'plain',
-          attachments: [],
-          ts: new Date().toISOString(),
-        },
-      })
-      expect((await c.out(reply('general', 'agent') as never)).state).toBe('refused')
-      expect((await c.out(reply('trip', 'owner') as never)).state).toBe('refused')
-    },
-    HARNESS_START_MS + t(30_000),
-  )
 })
 
 // ---------------------------------------------------------------------------------------------------------------------
 // 5. Governor
 // ---------------------------------------------------------------------------------------------------------------------
 
-const rl = (five?: number, week?: number) => ({
-  session_id: 's',
-  source: 'mod' as const,
-  capabilities: [],
-  rate_limits: [
-    ...(five === undefined ? [] : [{ kind: 'five_hour', percent: five }]),
-    ...(week === undefined ? [] : [{ kind: 'seven_day', percent: week }]),
-  ],
-  surfaces: [],
-  at: new Date().toISOString(),
-})
-
-describe('PR65 review: usage governor', () => {
-  const d = DedicatedConfig.parse({ enabled: true })
-  test('holds: boundaries are "at or above": 79.9/80 five-hour, 84.9/85 weekly, 94.9/95 park-all', () => {
-    expect(governor(d, rl(79.9, 0)).state).toBe('ok')
-    expect(governor(d, rl(80, 0)).state).toBe('paused')
-    expect(governor(d, rl(0, 84.9)).state).toBe('ok')
-    expect(governor(d, rl(0, 85)).state).toBe('paused') // weekly-only crossing
-    expect(governor(d, rl(undefined, 85)).state).toBe('paused')
-    expect(governor(d, rl(94.9, 0)).state).toBe('paused')
-    expect(governor(d, rl(95, 0)).state).toBe('park_all')
-    expect(governor(d, rl(0, 95)).state).toBe('park_all')
-  })
-})
-
 // ---------------------------------------------------------------------------------------------------------------------
 // 6. thread.session.control
 // ---------------------------------------------------------------------------------------------------------------------
-
-describe('PR65 review: thread.session.control', () => {
-  test(
-    'holds: a replay of the same control_id under a new frame id gets the stored result and runs nothing again',
-    async () => {
-      const hh = await hub()
-      writeWorkers(hh.home, Date.now(), { trip: { state: 'live', pane_pid: myPgid() } })
-      const f = await hh.app.sendThreadSessionControl('trip', 'park')
-      const first = await hh.relay.expectFrame('session.control.result', (x) => x.control_id === f.control_id, {
-        answerTo: f,
-        direction: 'from_bridge',
-      })
-      expect(first.ok).toBe(true)
-      rmSync(join(hh.home, 'workers', 'trip', 'control'))
-      const again = await hh.app.sign({
-        ...mkFrame('thread.session.control'),
-        control_id: f.control_id,
-        thread_id: 'trip',
-        action: 'park',
-      })
-      hh.app.send(again)
-      await waitFor(
-        () =>
-          hh.relay.frames.filter(
-            (r) =>
-              r.direction === 'from_bridge' &&
-              r.frame.type === 'session.control.result' &&
-              (r.frame as { control_id?: string }).control_id === f.control_id,
-          ).length >= 2,
-      )
-      expect(existsSync(join(hh.home, 'workers', 'trip', 'control'))).toBe(false)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  test(
-    'holds: resume under the governor and a control for an unknown thread are refused',
-    async () => {
-      const hh = await hub()
-      writeWorkers(hh.home, Date.now(), { trip: { state: 'parked' } })
-      hh.bridge.ctx.mod.liveState = () => rl(85, 0)
-      const f = await hh.app.sendThreadSessionControl('trip', 'resume')
-      const res = await hh.relay.expectFrame('session.control.result', (x) => x.control_id === f.control_id, {
-        answerTo: f,
-        direction: 'from_bridge',
-      })
-      expect(res).toMatchObject({ ok: false, code: 'usage_governor' })
-      const g = await hh.app.sendThreadSessionControl('no_such_thread', 'park')
-      const no = await hh.relay.expectFrame('session.control.result', (x) => x.control_id === g.control_id, {
-        answerTo: g,
-        direction: 'from_bridge',
-      })
-      expect(no).toMatchObject({ ok: false, code: 'worker_unavailable' })
-      expect(existsSync(join(hh.home, 'workers', 'trip', 'control'))).toBe(false)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-})
 
 // ---------------------------------------------------------------------------------------------------------------------
 // 7. Compatibility

@@ -2,7 +2,8 @@
 
 Copied from `assets/brand/` (the source of truth; never edit these by hand, re-copy instead).
 
-- `talos-icon-*.png`, `talos-icon-maskable-512.png`, `apple-touch-icon.png`, `favicon.ico`: app icon set.
+- `talos-icon-*.png`, `talos-icon-maskable-512.png`, `apple-touch-icon.png`, `favicon.ico`: app icon set, written here by
+  `assets/brand/make-icons.sh`.
 - `../mascot-{pleased,beaming,worried}-{512,256}.png` (one level up, `public/brand/`): the approved expressions, resized from
   `assets/brand/talos-*-source.png` with rounded-tile transparent corners. `<Mascot>` reads these.
 - `meander.svg`: the running Greek key, one 16 px tile. Used as a CSS mask (`.meander-rule`), so a token inks it.

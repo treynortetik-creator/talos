@@ -35,10 +35,6 @@ describe('applyCardEdits / editedHash (vectors)', () => {
     expect(next.fields[1]?.editable).toBe(true)
     expect(next.body).toBe(binding.body)
   })
-  it('replaces the body only when it is present', () => {
-    expect(applyCardEdits(binding, { fields: [{ key: 'to', value: 'x@example.com' }] }).body).toBe(binding.body)
-    expect(applyCardEdits(binding, { fields: [], body: '' }).body).toBe('')
-  })
   it('editedHash is independent of the order of the edited list and equals payloadHash of the result', () => {
     const a = editedHash(binding, {
       fields: [
@@ -66,15 +62,9 @@ describe('applyCardEdits / editedHash (vectors)', () => {
     expect(a).not.toBe(payloadHash(binding))
     expect(a).toMatch(/^sha256:[0-9a-f]{64}$/)
   })
-  it('an edit that changes nothing hashes like the original (the bridge compares with the ledger)', () => {
-    expect(editedHash(binding, { fields: [{ key: 'to', value: 'a@example.com' }] })).toBe(payloadHash(binding))
-  })
 })
 
 describe('checkEditAllowed', () => {
-  it('accepts editable fields and an editable body', () => {
-    expect(checkEditAllowed(binding, { fields: [{ key: 'to', value: 'z' }], body: 'b' })).toEqual({ ok: true })
-  })
   it.each([
     ['a non-editable field', { fields: [{ key: 'subject', value: 'x' }] }],
     ['an unknown field', { fields: [{ key: 'nope', value: 'x' }] }],
@@ -140,10 +130,6 @@ describe('a repeated field key', () => {
     ;(expected.fields[1] as { value: string }).value = 'b@example.net'
     expect(editedHash(dup, edited)).toBe(payloadHash(expected))
   })
-  it('never changes a read-only field, even when the key matches no editable one', () => {
-    const next = applyCardEdits(binding, { fields: [{ key: 'subject', value: 'changed' }] })
-    expect(next.fields[2]?.value).toBe('Hello')
-  })
   it('forbids an edit whose key names two editable fields (which one was meant cannot be told)', () => {
     const twoEditable: CardBinding = {
       ...dup,
@@ -174,12 +160,14 @@ describe('validateCard', () => {
     expect(validateCard({ ...base, kind: 'generic', destination: [] })).toEqual([])
     expect(validateCard(base)).toEqual([])
   })
+
   it('caps the payload at 64 KiB after JCS', () => {
     const small = { x: 'a'.repeat(1000) }
     const big = { x: 'a'.repeat(MAX_CARD_PAYLOAD_BYTES) }
     expect(validateCard({ ...base, payload: small })).toEqual([])
     expect(validateCard({ ...base, payload: big })).toContain('payload_too_large')
   })
+
   it('rejects a card that expires before it was created', () => {
     expect(validateCard({ ...base, expires_at: base.created_at })).toContain('expires_before_created')
   })

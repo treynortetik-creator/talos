@@ -10,6 +10,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { explainEnv } from '../permission/explainer.ts'
+import { CLAUDE_KEEP_DAYS } from '../supervisor/worker-quiet-settings.ts'
 
 /** Past this the CLI is killed (its whole group): the answer arrives in about a fifth of a second when it works at all. */
 export const USAGE_TIMEOUT_MS = 20_000
@@ -37,7 +38,7 @@ export function usageArgv(): string[] {
     '--setting-sources',
     'project',
     '--settings',
-    '{"disableAllHooks":true,"disableClaudeAiConnectors":true}',
+    `{"disableAllHooks":true,"disableClaudeAiConnectors":true,"cleanupPeriodDays":${CLAUDE_KEEP_DAYS}}`,
   ]
 }
 

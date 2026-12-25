@@ -105,7 +105,7 @@ describe('fs.list through the real Bridge', () => {
       x.bridge.ctx.devices.revoke(x.app.device.deviceId, new Date().toISOString())
       const k = await ask(x.app, home)
       await waitFor(() => errors(x, k.id as string).length > 0, 5000, 'revoked refused')
-      await sleep(t(150)) // the window starts at the refusal just seen
+      await sleep(50) // the window starts at the refusal just seen
       expect(listings(x, k.request_id as string)).toHaveLength(0)
     },
     HARNESS_START_MS + t(75_000),

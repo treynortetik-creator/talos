@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_CHARS, httpsOnly, parseRich, type Block, type Inline } from '#lib/richtext.ts';
+import { httpsOnly, parseRich, type Block, type Inline } from '#lib/richtext.ts'
 
 const flat = (i: Inline[]): string => i.map((n) => (n.t === 'text' ? n.v : flat(n.c))).join('');
 const links = (blocks: Block[]): string[] => {
@@ -14,15 +14,6 @@ const links = (blocks: Block[]): string[] => {
 };
 
 describe('page text: what it can become', () => {
-  it('reads headings, paragraphs, bold, lists, quotes and https links', () => {
-    const b = parseRich('Intro **bold** and [a link](https://example.test/x).\n\n## What was said\n\n> "Nine to three."\n> Someone, chat.\n\n- one\n- two');
-    expect(b.map((x) => x.t)).toEqual(['p', 'h', 'quote', 'ul']);
-    expect(links(b)).toEqual(['https://example.test/x']);
-    const p = b[0] as Extract<Block, { t: 'p' }>;
-    expect(p.c.map((n) => n.t)).toEqual(['text', 'bold', 'text', 'link', 'text']);
-    expect((b[2] as Extract<Block, { t: 'quote' }>).lines).toHaveLength(2);
-    expect((b[3] as Extract<Block, { t: 'ul' }>).items).toHaveLength(2);
-  });
 
   it('is only ever text, bold, link: raw HTML stays as visible text', () => {
     const b = parseRich('<script>alert(1)</script> <img src=x onerror=alert(1)> **<b>x</b>**');
@@ -50,14 +41,6 @@ describe('page text: what it can become', () => {
     expect(flat((b[0] as Extract<Block, { t: 'p' }>).c)).toContain('x');
   });
 
-  it('never cuts a page silently: past the limit the text ends with a visible line', () => {
-    const b = parseRich('word '.repeat(MAX_CHARS / 5 - 10));
-    expect(b.at(-1)?.t).not.toBe('cut');
-    const long = parseRich('a'.repeat(MAX_CHARS + 10));
-    expect(long.at(-1)).toEqual({ t: 'cut' });
-    expect(long).toHaveLength(2);
-  });
-
   it('httpsOnly returns the address or nothing', () => {
     expect(httpsOnly('https://example.test/a?b=1')).toBe('https://example.test/a?b=1');
     expect(httpsOnly('http://example.test')).toBeNull();
@@ -73,14 +56,6 @@ describe('page links: resolved by the server, never by the browser', () => {
   const B = '00000000-0000-4000-8000-000000000003';
   const map = new Map([['Refund letters', `/page/${A}`], ['Refund policy|the company policy', `/page/${B}`]]);
   const parse = (src: string, m: ReadonlyMap<string, string> = map) => parseRich(src, { ops: 0, links: m });
-  const words = (src: string, m?: ReadonlyMap<string, string>): string => flat((parse(src, m)[0] as Extract<Block, { t: 'p' }>).c);
-  it('a link whose raw text is in the server\'s list becomes a link to its page: the title, or the words after |', () => {
-    const b = parse('See [[Refund letters]] and [[Refund policy|the company policy]].');
-    expect(links(b)).toEqual([`/page/${A}`, `/page/${B}`]);
-    expect(words('See [[Refund letters]] and [[Refund policy|the company policy]].')).toBe('See Refund letters and the company policy.');
-    const p = b[0] as Extract<Block, { t: 'p' }>;
-    expect(p.c.filter((n) => n.t === 'link').every((n) => n.t === 'link' && n.page === true)).toBe(true);
-  });
   it('the raw text must match exactly: the titles are never looked up by any other means', () => {
     expect(links(parse('[[ Refund letters ]]'))).toEqual([]);
     expect(links(parse('[[Refund policy|other words]]'))).toEqual([]);

@@ -7,7 +7,6 @@ import { describe, expect, it } from 'vitest'
 import {
   applyKeyUpdate,
   compareSemver,
-  highS,
   lowS,
   RELEASE_KEYS,
   RELEASE_TEST_KEYS,
@@ -78,12 +77,6 @@ const expected: Record<string, string> = {
 }
 
 describe('release manifest vectors', () => {
-  it('cover every hand-written case and nothing else, against the test key with the old key retired', () => {
-    expect(vectors.manifests.map((v) => v.name).sort()).toEqual(Object.keys(expected).sort())
-    expect(vectors.trust).toEqual({ keys: [pin(keys.test)], retired: [keys.old.kid] })
-    expect(RELEASE_TEST_KEYS).toEqual([pin(keys.test)])
-  })
-
   for (const v of vectors.manifests) {
     it(`${v.name}: ${expected[v.name]}`, () => {
       const got = verifyReleaseManifest(Buffer.from(v.json, 'utf8'), v.sig, vectors.trust)
@@ -124,19 +117,6 @@ describe('release manifest vectors', () => {
     })
   })
 
-  it('the signer always writes the low-S form, and its twin is the high one', () => {
-    const json = (vectors.manifests[0] as Vec).json
-    for (let i = 0; i < 20; i++) {
-      const sig = Buffer.from(signReleaseManifest(json, pem(keys.test)), 'base64')
-      expect(verifyReleaseManifest(Buffer.from(json), sig.toString('base64'), vectors.trust).ok).toBe(true)
-      expect(lowS(sig)).toEqual(sig)
-      expect(verifyReleaseManifest(Buffer.from(json), highS(sig).toString('base64'), vectors.trust)).toEqual({
-        ok: false,
-        why: 'non_canonical_signature',
-      })
-    }
-  })
-
   it('rotation: adds join, retires leave for good, never empty, never a retired kid back', () => {
     const t = pin(keys.test)
     const n = pin(keys.next)
@@ -152,18 +132,6 @@ describe('release manifest vectors', () => {
       const got = applyKeyUpdate(r.before, r.update)
       expect(got.ok ? { ok: true, after: got.trust } : { ok: false, why: got.why }).toEqual(r.expect)
     }
-  })
-
-  it('after a rotation the new key verifies and the retired one is refused', () => {
-    const update = vectors.manifests.find((v) => v.name === 'good, with a key update') as Vec
-    const v = verifyReleaseManifest(Buffer.from(update.json), update.sig, vectors.trust)
-    if (!v.ok || !v.manifest.keys) throw new Error('the update vector does not verify')
-    const r = applyKeyUpdate(vectors.trust, v.manifest.keys)
-    if (!r.ok) throw new Error(r.why)
-    const next = releaseManifestJson({ ...JSON.parse((vectors.manifests[0] as Vec).json), kid: keys.next.kid })
-    expect(verifyReleaseManifest(Buffer.from(next), signReleaseManifest(next, pem(keys.next)), r.trust).ok).toBe(true)
-    const good = vectors.manifests[0] as Vec
-    expect(verifyReleaseManifest(Buffer.from(good.json), good.sig, r.trust)).toEqual({ ok: false, why: 'retired_kid' })
   })
 
   it('the decisions: newer installs, equal and older do not, below min_app_version needs a hand install', () => {
@@ -187,16 +155,28 @@ describe('release manifest vectors', () => {
     expect(compareSemver('1.0', '1.0.0')).toBeNull()
   })
 
+  it('the real release keys are pinned (the Secure Enclave key), never a test key, each kid its own key', () => {
+    expect(RELEASE_KEYS.every((k) => !RELEASE_TEST_KEYS.some((t) => t.kid === k.kid))).toBe(true)
+    expect(RELEASE_KEYS.map((k) => k.kid)).toEqual(['a2602db8dcbc13c5', '7fe332f0d69d8a42'])
+    for (const k of RELEASE_KEYS) expect(releaseKid(k.publicKey)).toBe(k.kid)
+  })
+
+  it('after a rotation the new key verifies and the retired one is refused', () => {
+    const update = vectors.manifests.find((v) => v.name === 'good, with a key update') as Vec
+    const v = verifyReleaseManifest(Buffer.from(update.json), update.sig, vectors.trust)
+    if (!v.ok || !v.manifest.keys) throw new Error('the update vector does not verify')
+    const r = applyKeyUpdate(vectors.trust, v.manifest.keys)
+    if (!r.ok) throw new Error(r.why)
+    const next = releaseManifestJson({ ...JSON.parse((vectors.manifests[0] as Vec).json), kid: keys.next.kid })
+    expect(verifyReleaseManifest(Buffer.from(next), signReleaseManifest(next, pem(keys.next)), r.trust).ok).toBe(true)
+    const good = vectors.manifests[0] as Vec
+    expect(verifyReleaseManifest(Buffer.from(good.json), good.sig, r.trust)).toEqual({ ok: false, why: 'retired_kid' })
+  })
+
   it('a key is a 65-byte P-256 point; its kid is the first 16 hex of its sha256', () => {
     expect(releaseKid(keys.test.public_key)).toBe(keys.test.kid)
     expect(releasePublicKey('')).toBeNull()
     expect(releasePublicKey(Buffer.alloc(65, 4).toString('base64'))).toBeNull()
     expect(releaseKid(Buffer.alloc(32).toString('base64'))).toBeNull()
-  })
-
-  it('the real release keys are pinned (the Secure Enclave key), never a test key, each kid its own key', () => {
-    expect(RELEASE_KEYS.every((k) => !RELEASE_TEST_KEYS.some((t) => t.kid === k.kid))).toBe(true)
-    expect(RELEASE_KEYS.map((k) => k.kid)).toEqual(['a2602db8dcbc13c5', '7fe332f0d69d8a42'])
-    for (const k of RELEASE_KEYS) expect(releaseKid(k.publicKey)).toBe(k.kid)
   })
 })

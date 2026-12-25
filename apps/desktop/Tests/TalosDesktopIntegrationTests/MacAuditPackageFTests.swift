@@ -3,11 +3,6 @@ import Testing
 import TalosDesktopCore
 import TalosSupervisor
 
-@Suite("Mac audit package F: supervisor")
-struct MacAuditPackageFTests {
-
-}
-
 /// D10: the folder and claude path are read at each tick, not captured when Talos opened.
 @Suite("Mac audit package F: workers read the setup at each start", .serialized, .enabled(if: Rig.hasTmux))
 struct MacAuditWorkerSourceTests {

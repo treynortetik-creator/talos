@@ -92,7 +92,7 @@ struct DevChannelsCardTests {
   // MARK: every refusal is one offer
 
   enum Refuse: String, CaseIterable, Sendable {
-    case launchChanged, extraChannel, wrongHighlight, twoTitles, autoAcceptOff, outsideWindow
+    case launchChanged, extraChannel, differentChannel, wrongHighlight, twoTitles, autoAcceptOff, outsideWindow
   }
 
   @Test(arguments: Refuse.allCases)
@@ -102,9 +102,14 @@ struct DevChannelsCardTests {
     var confirmed = true
     var configure: @Sendable (inout DesktopConfig) -> Void = { _ in }
     var wait = false
+    var session: DesktopConfig.Session?
     switch why {
     case .launchChanged: confirmed = false
     case .extraChannel: env = ["FAKE_CHANNELS": "server:talos-app, server:talos-app-evil"]
+    case .differentChannel:
+      // desktop.json lists the channel the screen shows: the argv of THIS launch is what counts, and an agent can edit that file
+      env = ["FAKE_CHANNELS": "server:other"]
+      session = DesktopConfig.Session(id: Rig.sessionId, confirmedAt: "2026-10-30T00:00:00Z", confirmedCliVersion: "2.1.312", approvedDevChannels: ["server:other"])
     case .wrongHighlight: scenario = "dev-dialog-wrong-highlight.sh"
     case .twoTitles: scenario = "dev-dialog-two-titles.sh"
     case .autoAcceptOff: configure = { $0.autoConfirmRestart = false }
@@ -112,7 +117,7 @@ struct DevChannelsCardTests {
       scenario = "dev-dialog-wait.sh"
       wait = true
     }
-    let r = try Rig(.direct, scenario: scenario, env: env, launchConfirmed: confirmed, configure: configure)
+    let r = try Rig(.direct, scenario: scenario, env: env, session: session, launchConfirmed: confirmed, configure: configure)
     defer { r.teardown() }
     r.start()
     if wait {
@@ -125,12 +130,14 @@ struct DevChannelsCardTests {
     #expect(o.options == ["I am using this for local development", "Exit"])
     #expect(o.isValid)
     if why == .extraChannel { #expect(o.subject == "server:talos-app, server:talos-app-evil") }
+    if why == .differentChannel { #expect(o.subject == "server:other") }
     if why == .launchChanged { #expect(o.launch_changed == [], "nothing was confirmed yet: changed, but nothing to compare") }
     // the same sighting keeps its offer however long it stays: one card, never a second
-    for _ in 0..<10 {
+    for _ in 0..<3 {
       usleep(150_000)
       r.sup.tickNow()
     }
+    #expect(r.screenContains(DialogMatcher.Strings.devTitle) && r.autoConfirms == 0, "offered, not pressed: \(r.audit)")
     #expect(r.offer?.id == o.id)
     #expect(r.offeredEvents == [o.id], "\(r.offeredEvents)")
     #expect(r.audit.components(separatedBy: " dev_card_offered ").count - 1 == 1, "one audit line: \(r.audit)")
@@ -152,20 +159,19 @@ struct DevChannelsCardTests {
     let o = try #require(r.poll(30) { r.sup.tickNow(); return r.offer?.launch_changed == nil ? nil : r.offer }, "audit: \(r.audit)")
     #expect(o.launch_changed == ["env"])
     #expect(!String(decoding: try JSONEncoder().encode(o), as: UTF8.self).contains("hunter2"), "never a value")
+    #expect(r.audit.contains("launch_changed=env"), "audit: \(r.audit)")
   }
-
-  // MARK: the guard accepts: no card
 
   // MARK: the tap
 
   /// "I am using this for local development" from the phone: one Enter after a fresh look, and this start goes on. It seals nothing: the
   /// answer file is checked against devices.json, which a program running as the owner can write too, so it is no stronger than an Enter in
   /// the pane. The next start of the same launch asks again; only a click at the Mac remembers it.
-  @Test(arguments: bothHosts)
-  func theTapOnConfirmPressesEnterButSealsNothing(kind: HostKind) throws {
+  @Test(.enabled(if: Rig.hasTmux))
+  func theTapOnConfirmPressesEnterButSealsNothing() throws {
     let keys = KeyLog()
     defer { keys.remove() }
-    let r = try Rig(kind, scenario: "dev-dialog-keys.sh", env: keyedEnv(keys), launchConfirmed: false)
+    let r = try Rig(.tmux, scenario: "dev-dialog-keys.sh", env: keyedEnv(keys), launchConfirmed: false)
     defer { r.teardown() }
     let owner = TestOwner()
     try r.pairPhone(owner)
@@ -173,11 +179,10 @@ struct DevChannelsCardTests {
     let o = try #require(r.waitForOffer(), "audit: \(r.audit)")
     #expect(r.config.confirmedLaunch == nil)
     try r.tap(o, owner: owner, choice: 0, control: "ctl_1")
-    let cap: Double = kind == .tmux ? 30 : 10
-    #expect(r.wait(cap) { r.sup.tickNow(); return r.result?["control_id"] as? String == "ctl_1" }, "no result: \(keys.keys), audit: \(r.audit)")
+    #expect(r.wait(30) { r.sup.tickNow(); return r.result?["control_id"] as? String == "ctl_1" }, "no result: \(keys.keys), audit: \(r.audit)")
     #expect(r.result?["outcome"] as? String == "pressed" && r.result?["choice"] as? Int == 0 && r.result?["source"] as? String == "card", "\(String(describing: r.result))")
     #expect(r.result?["label"] as? String == "I am using this for local development")
-    #expect(r.wait(cap) { r.sup.tickNow(); return isRunning(r.phase()) }, "\(r.phase()), audit: \(r.audit)")
+    #expect(r.wait(30) { r.sup.tickNow(); return isRunning(r.phase()) }, "\(r.phase()), audit: \(r.audit)")
     #expect(keys.presses == ["ENTER"], "\(keys.keys)")
     #expect(r.config.confirmedLaunch == nil && r.config.confirmedLaunchMac == nil, "a file answer seals nothing")
     #expect(!r.trust.hasKey, "the seal key was never made or used")
@@ -194,18 +199,17 @@ struct DevChannelsCardTests {
 
   /// The owner's click on the Mac popup (the view lets only a mouse or trackpad click through) presses Enter and seals the launch: the next
   /// start of the same launch is automatic.
-  @Test(arguments: bothHosts)
-  func aClickOnTheMacPopupPressesEnterAndSealsTheLaunch(kind: HostKind) throws {
+  @Test(.enabled(if: Rig.hasTmux))
+  func aClickOnTheMacPopupPressesEnterAndSealsTheLaunch() throws {
     let keys = KeyLog()
     defer { keys.remove() }
-    let r = try Rig(kind, scenario: "dev-dialog-keys.sh", env: keyedEnv(keys), launchConfirmed: false)
+    let r = try Rig(.tmux, scenario: "dev-dialog-keys.sh", env: keyedEnv(keys), launchConfirmed: false)
     defer { r.teardown() }
     r.start()
     let o = try #require(r.waitForOffer(), "audit: \(r.audit)")
     let got = r.clickPopup(o, choice: 0)
     #expect(got == .pressed(choice: 0, label: o.options[0]), "\(String(describing: got)), audit: \(r.audit)")
-    let cap: Double = kind == .tmux ? 30 : 10
-    #expect(r.wait(cap) { r.sup.tickNow(); return isRunning(r.phase()) }, "\(r.phase()), audit: \(r.audit)")
+    #expect(r.wait(30) { r.sup.tickNow(); return isRunning(r.phase()) }, "\(r.phase()), audit: \(r.audit)")
     #expect(keys.presses == ["ENTER"], "\(keys.keys)")
     #expect(r.config.confirmedLaunch == r.config.launchFingerprint(resolvedClaude: r.config.claudePath) && r.config.confirmedLaunchMac != nil)
     #expect(r.trust.hasKey)
@@ -232,51 +236,29 @@ struct DevChannelsCardTests {
     #expect(keys.presses == ["UP", "ENTER"], "\(keys.keys)")
   }
 
-  /// "Exit" presses Exit and stores nothing.
-  @Test(arguments: bothHosts)
-  func theTapOnExitPressesExitAndStoresNothing(kind: HostKind) throws {
-    let keys = KeyLog()
-    defer { keys.remove() }
-    var t = Supervisor.Timings()
-    t.tick = 0.2
-    t.agentsPoll = 0.5
-    t.dialogStall = 600
-    t.restartCap = 0  // the exit is the owner's: nothing here restarts it into the same dialog
-    let r = try Rig(kind, scenario: "dev-dialog-keys.sh", env: keyedEnv(keys), timings: t, launchConfirmed: false, configure: { $0.autoRestart = false })
-    defer { r.teardown() }
-    let owner = TestOwner()
-    try r.pairPhone(owner)
-    r.start()
-    let o = try #require(r.waitForOffer(), "audit: \(r.audit)")
-    try r.tap(o, owner: owner, choice: 1, control: "ctl_1")
-    let cap: Double = kind == .tmux ? 30 : 10
-    #expect(r.wait(cap) { r.sup.tickNow(); return r.result?["control_id"] as? String == "ctl_1" }, "no result: \(keys.keys)")
-    #expect(r.result?["outcome"] as? String == "pressed" && r.result?["choice"] as? Int == 1 && r.result?["label"] as? String == "Exit", "\(String(describing: r.result))")
-    #expect(keys.presses == ["DOWN", "ENTER"], "\(keys.keys)")
-    #expect(r.config.confirmedLaunch == nil && r.config.confirmedLaunchMac == nil, "Exit confirms nothing")
-    #expect(!r.trust.hasKey, "Exit never uses the seal key")
-    #expect(r.answeredEvents == [1])
-  }
-
-  /// The owner's Exit is an intended stop, like his Stop: the process ends, nothing restarts into the same dialog, no second card, no crash-loop
+  /// "Exit" presses Exit and stores nothing. The owner's Exit is an intended stop, like his Stop: the process ends, nothing restarts into the same dialog, no second card, no crash-loop
   /// post; status says stopped; his later Start works and shows the dialog (and a card) again.
-  @Test(arguments: bothHosts)
-  func theTapOnExitStaysStopped(kind: HostKind) throws {
+  @Test(.enabled(if: Rig.hasTmux))
+  func theTapOnExitStaysStopped() throws {
     let keys = KeyLog()
     defer { keys.remove() }
-    let r = try Rig(kind, scenario: "dev-dialog-keys.sh", env: keyedEnv(keys), launchConfirmed: false)
+    let r = try Rig(.tmux, scenario: "dev-dialog-keys.sh", env: keyedEnv(keys), launchConfirmed: false)
     defer { r.teardown() }
     let owner = TestOwner()
     try r.pairPhone(owner)
     r.start()
     let o = try #require(r.waitForOffer(), "audit: \(r.audit)")
     try r.tap(o, owner: owner, choice: 1, control: "ctl_1")
-    let cap: Double = kind == .tmux ? 30 : 10
-    #expect(r.wait(cap) { r.sup.tickNow(); return r.phase() == .stopped(.user) }, "\(r.phase()), audit: \(r.audit)")
-    for _ in 0..<25 {
-      usleep(200_000)
+    #expect(r.wait(30) { r.sup.tickNow(); return r.result?["control_id"] as? String == "ctl_1" }, "no result: \(keys.keys)")
+    #expect(r.result?["outcome"] as? String == "pressed" && r.result?["choice"] as? Int == 1 && r.result?["label"] as? String == "Exit", "\(String(describing: r.result))")
+    #expect(r.wait(30) { r.sup.tickNow(); return r.phase() == .stopped(.user) }, "\(r.phase()), audit: \(r.audit)")
+    for _ in 0..<10 {
+      usleep(150_000)
       r.sup.tickNow()
     }
+    #expect(keys.presses == ["DOWN", "ENTER"], "\(keys.keys)")
+    #expect(r.config.confirmedLaunchMac == nil && !r.trust.hasKey, "Exit confirms nothing and never uses the seal key")
+    #expect(r.answeredEvents == [1])
     #expect(r.phase() == .stopped(.user))
     #expect(r.starts.count == 1, "no restart: \(r.starts)")
     #expect(r.offeredEvents == [o.id], "no second card")
@@ -285,7 +267,7 @@ struct DevChannelsCardTests {
     #expect(r.config.confirmedLaunch == nil)
     // his own Start later works, and the dialog (still unconfirmed) is offered again
     r.sup.start()
-    let again = try #require(r.poll(cap) { r.sup.tickNow(); return r.offer }, "audit: \(r.audit)")
+    let again = try #require(r.poll(30) { r.sup.tickNow(); return r.offer }, "audit: \(r.audit)")
     #expect(again.id != o.id && r.starts.count == 2)
   }
 
@@ -310,7 +292,7 @@ struct DevChannelsCardTests {
     }
     #expect(r.wait(10) { r.sup.tickNow(); return r.result?["control_id"] as? String == "ctl_1" }, "no result")
     #expect(r.result?["outcome"] as? String == "nothing_pressed", "\(String(describing: r.result))")
-    for _ in 0..<5 {
+    for _ in 0..<3 {
       usleep(150_000)
       r.sup.tickNow()
     }
@@ -332,7 +314,7 @@ struct DevChannelsCardTests {
     try r.tap(o, owner: owner, choice: 0, control: "ctl_1")
     #expect(r.wait(10) { r.sup.tickNow(); return r.result?["control_id"] as? String == "ctl_1" })
     try r.tap(o, owner: owner, choice: 0, control: "ctl_2")
-    for _ in 0..<5 {
+    for _ in 0..<3 {
       usleep(150_000)
       r.sup.tickNow()
     }
@@ -352,7 +334,7 @@ struct DevChannelsCardTests {
     r.humanEnter()
     #expect(r.wait(10) { r.sup.tickNow(); return isRunning(r.phase()) && r.offer == nil }, "\(r.phase())")
     try r.tap(o, owner: owner, choice: 0, control: "ctl_1")
-    for _ in 0..<8 {
+    for _ in 0..<3 {
       usleep(150_000)
       r.sup.tickNow()
     }

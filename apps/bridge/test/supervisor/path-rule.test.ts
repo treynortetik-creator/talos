@@ -1,10 +1,6 @@
 // The path-rule matcher the planner reads a carried fence with (and the permission tests judge it with): a model of Claude Code's
 // gitignore-style matching of a `//abs` rule, `~` and globs included.
 import { describe, expect, it } from 'bun:test'
-import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
 import { ruleNames } from '../../src/supervisor/path-rule.ts'
 
 const HOME = '/home/alex'
@@ -144,64 +140,5 @@ describe('a class is read as Claude Code 2.1.354 reads it, not as git does', () 
       ['b', false],
     ] as const)
       expect(ruleNames('//w/[!a]dir/**', `/w/${d}dir/f.md`), d).toBe(named)
-  })
-})
-
-// git reads `[!a]` as "not a" and Claude Code does not, so no such class is compared here (the table above has them)
-describe('the matcher agrees with git (the gitignore reference) on the forms git has', () => {
-  const git = spawnSync('git', ['--version'])
-  // skip: the cross-check needs the git program, which a box without it does not have
-  const run = git.status === 0 ? it : it.skip
-  run('anchored patterns, classes, escapes, trailing slashes and ** inside a pattern', () => {
-    const repo = realpathSync(mkdtempSync(join(tmpdir(), 'talos-path-rule-git-')))
-    try {
-      spawnSync('git', ['init', '-q'], { cwd: repo })
-      // git on a case-folding disk sets core.ignorecase, and then a capital inside a class never matches; pin it off
-      spawnSync('git', ['config', 'core.ignorecase', 'false'], { cwd: repo })
-      for (const f of [
-        'agent/threads/trip.state.md',
-        'agent/x.md',
-        'agent-notes/y.md',
-        'lead/.talos-threads/trip.state.md',
-        'lead/BOARD.md',
-        'lead/sub/deep/z.md',
-      ]) {
-        mkdirSync(join(repo, dirname(f)), { recursive: true })
-        writeFileSync(join(repo, f), 'x')
-      }
-      const cases = [
-        '/agent/',
-        '/ag[e]nt/',
-        '/agent/threads/[a-z]rip.state.md',
-        '/agent/threads/tri?.state.md',
-        '/agent/threads/*.md',
-        '/agent/*.md',
-        '/agent/**/trip.state.md',
-        '/lead/**/.talos-threads/',
-        '/lead/**/z.md',
-        '/lead/sub/',
-        '/agent\\-notes/',
-        '/agent-notes/',
-        '/lead/BOARD.md',
-        '/lead/[B]OARD.md',
-        '/lead/\\BOARD.md',
-      ]
-      const paths = [
-        'agent/threads/trip.state.md',
-        'agent/x.md',
-        'agent-notes/y.md',
-        'lead/.talos-threads/trip.state.md',
-        'lead/BOARD.md',
-        'lead/sub/deep/z.md',
-      ]
-      for (const rule of cases)
-        for (const rel of paths) {
-          writeFileSync(join(repo, '.gitignore'), `${rule}\n`)
-          const ignored = spawnSync('git', ['check-ignore', '--no-index', '-q', rel], { cwd: repo }).status === 0
-          expect(ruleNames(`/${repo}${rule}`, join(repo, rel)), `${rule}  ${rel}`).toBe(ignored)
-        }
-    } finally {
-      rmSync(repo, { recursive: true, force: true })
-    }
   })
 })

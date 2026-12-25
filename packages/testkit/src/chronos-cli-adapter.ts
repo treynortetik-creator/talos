@@ -1,4 +1,4 @@
-// ChronosCliAdapter: a thin SchedulerAdapter over the REAL vendored Chronos CLI (third_party/chronos), for tests. It is
+// ChronosCliAdapter: a thin SchedulerAdapter over the REAL Chronos CLI (apps/chronos), for tests. It is
 // how defineSchedulerAdapterContract runs against real Chronos (temp HOME, TZ, fixed CHRONOS_NOW), so a case that the
 // fake passes and Chronos fails (or the reverse) is caught in this repo. WP-S1's production adapter has the same
 // mapping plus timeouts, queues and single-flight; it may start from this file.
@@ -30,7 +30,7 @@ import {
 } from '@talos-app/protocol'
 
 const here = dirname(fileURLToPath(import.meta.url))
-export const VENDORED_CHRONOS = join(here, '..', '..', '..', 'third_party', 'chronos')
+export const VENDORED_CHRONOS = join(here, '..', '..', '..', 'apps', 'chronos')
 
 /** python3 >= 3.9 on PATH (Chronos is stdlib-only). */
 export function hasPython3(): boolean {

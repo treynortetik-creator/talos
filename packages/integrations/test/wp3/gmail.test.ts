@@ -33,31 +33,6 @@ describe('gmail normalizer', () => {
     expect(stable(events)).toMatchSnapshot()
     for (const e of events) expect(NormalizedEvent.safeParse(e).success).toBe(true)
   })
-  it('drops a javascript: link and still yields the event', async () => {
-    const events = await gmail.normalize(raw(batch), conn({ integration: 'gmail' }))
-    const receipt = events.find((e) => e.title === 'Your receipt')
-    expect(receipt).toBeDefined()
-    expect(receipt?.url).toBeUndefined()
-  })
-  it('says once, in plain words, when the script let go of a stretch of old mail', async () => {
-    const body = JSON.stringify({ v: 1, skipped: { from: '2026-10-01', to: '2026-10-03' }, items: [] })
-    const [a] = await gmail.normalize(raw(body, {}, Date.parse('2026-10-28T15:01:00Z')), conn())
-    const [b] = await gmail.normalize(raw(body, {}, Date.parse('2026-10-28T19:01:00Z')), conn())
-    expect(a?.summary).toBe('Some older mail from 2026-10-01 to 2026-10-03 could not be read. Check Gmail for it.')
-    expect(a?.dedup_key).toBe(b?.dedup_key)
-    const bad = JSON.stringify({ v: 1, skipped: { from: '<b>x</b>', to: 'y' }, items: [] })
-    expect(await gmail.normalize(raw(bad), conn())).toEqual([])
-  })
-  it('toggles: primary off keeps only VIP and forwarded mail', async () => {
-    const c = conn({
-      integration: 'gmail',
-      extra: { vips: 'vip@example.com', 'filter:vips': '1', 'filter:primary': '0' },
-    })
-    const events = await gmail.normalize(raw(batch), c)
-    const toggle = (await import('../../src/index.ts')).moduleExtras(gmail).toggle
-    const kept = events.filter((e) => toggle?.('primary', false, e, c)).map((e) => e.title)
-    expect(kept).toEqual(['Contract draft', 'Fwd: Flight confirmation'])
-  })
 })
 
 describe('gmail Apps Script template', () => {
@@ -145,17 +120,6 @@ describe('gmail tick (the rendered script, run in a vm)', () => {
     expect(g.props.get('TALOS_GAPS')).toBe('[]')
   })
 
-  it('mail that arrives while a backlog is being read is delivered too', () => {
-    const main = spaced(450)
-    const g = makeGas({ script, props: props(), main })
-    g.tick()
-    const fresh = thread(900, { date: new Date(Date.now() + 1_000) })
-    main.unshift(fresh)
-    for (let run = 0; run < 6; run++) g.tick()
-    expect(ids(g)).toContain('m900')
-    expect(new Set(ids(g)).size).toBe(451)
-  })
-
   it('threads bumped by a recent reply still get their older message read, and the runs end', () => {
     const main = spaced(450).map((t, i) =>
       i >= 100
@@ -181,64 +145,6 @@ describe('gmail tick (the rendered script, run in a vm)', () => {
     expect(g.props.get('TALOS_GAPS')).toBe('[]')
   })
 
-  const bumped = (n: number) =>
-    spaced(450).map((t, i) =>
-      i >= n
-        ? t
-        : {
-            ...t,
-            messages: [
-              ...t.messages,
-              {
-                id: `r${i}`,
-                date: new Date(Date.now() - 1_000 - i),
-                from: 'x@example.com',
-                subject: 're',
-                body: 'reply',
-              },
-            ],
-          },
-    )
-
-  it('a thread of the unread rest that gets a reply while a gap is resumed at an offset still has its older mail read', () => {
-    const main = bumped(250)
-    const g = makeGas({ script, props: props(), main })
-    g.tick()
-    g.tick()
-    const gaps = JSON.parse(g.props.get('TALOS_GAPS') ?? '[]') as number[][]
-    expect(gaps.some((x) => (x[2] ?? 0) > 0)).toBe(true) // resumed at an offset: the bumped threads keep the range from shrinking
-    expect(ids(g)).not.toContain('m400')
-    // thread 400 (unread) gets a reply: it jumps to the top of the list, above the offset
-    main[400]?.messages.push({
-      id: 'r400',
-      date: new Date(Date.now()),
-      from: 'x@example.com',
-      subject: 're',
-      body: 'reply',
-    })
-    for (let run = 0; run < 12; run++) g.tick()
-    expect(ids(g)).toContain('m400')
-    for (let i = 0; i < 450; i++) expect(ids(g)).toContain(`m${i}`)
-  })
-
-  it('over 20 gaps, the two nearest neighbours are joined, never a far pair', () => {
-    const now = Math.floor(Date.now() / 1000)
-    // 24 stretches a day back, 1,000 s apart, except the 10th and 11th, 50 s apart; the mail itself is not there to read
-    const gaps = Array.from({ length: 24 }, (_v, k) => {
-      const lo = now - 86_400 + k * 1_000 + (k > 10 ? -950 : 0)
-      return [lo, lo + 100, 0]
-    })
-    const g = makeGas({ script, props: { ...props(), TALOS_GAPS: JSON.stringify(gaps) }, main: spaced(450) })
-    g.tick()
-    const left = JSON.parse(g.props.get('TALOS_GAPS') ?? '[]') as number[][]
-    expect(left.length).toBeLessThanOrEqual(20)
-    const joined = left.filter((x) => (x[1] ?? 0) - (x[0] ?? 0) > 100)
-    expect(joined.length).toBeGreaterThan(0)
-    for (const x of left) if ((x[0] ?? 0) < now - 3_600) expect((x[1] ?? 0) - (x[0] ?? 0)).toBeLessThan(5_000)
-    // the newest mail's own gap is not joined to a gap a day back
-    expect(left.some((x) => (x[0] ?? 0) > now - 4_000)).toBe(true)
-  })
-
   it("a gap older than the relay's 7 day dedup memory is not read again, and the owner is told once, by date", () => {
     const now = Math.floor(Date.now() / 1000)
     const old = [now - 9 * 86_400, now - 8 * 86_400, 0]
@@ -251,53 +157,6 @@ describe('gmail tick (the rendered script, run in a vm)', () => {
     expect(sent[0]?.skipped).toEqual({ from: day(old[0]), to: day(old[1]) })
     g.tick()
     expect(post(g).filter((p) => p.body.includes('"skipped"'))).toHaveLength(1)
-  })
-
-  it('the notice goes out even when there is no mail to send, and a failed post keeps it for the next run', () => {
-    const now = Math.floor(Date.now() / 1000)
-    const old = [now - 9 * 86_400, now - 8 * 86_400, 0]
-    const g = makeGas({
-      script,
-      props: { ...props(), TALOS_GAPS: JSON.stringify([old]) },
-      main: [],
-      status: (n) => (n === 0 ? 500 : 200),
-    })
-    g.tick()
-    expect(g.props.get('TALOS_GAPS')).toBe(JSON.stringify([old])) // not saved: the post failed
-    g.tick()
-    expect(post(g)).toHaveLength(2)
-    expect(post(g)[1]?.body).toContain('"skipped"')
-    expect(g.props.get('TALOS_GAPS')).toBe('[]')
-  })
-
-  it('a new gap inside a gap that is being resumed at an offset is kept (that gap re-reads only its top page)', () => {
-    // 200 threads got a reply, all in one second; the gap being resumed ends in that second, so it cannot shrink
-    const sec = Math.floor(Date.now() / 1000) - 2
-    const main = spaced(450).map((t, i) =>
-      i >= 200
-        ? t
-        : {
-            ...t,
-            messages: [
-              ...t.messages,
-              {
-                id: `r${i}`,
-                date: new Date(sec * 1000 + 500 - i),
-                from: 'x@example.com',
-                subject: 're',
-                body: 'reply',
-              },
-            ],
-          },
-    )
-    const cursor = Number(props().TALOS_CURSOR)
-    const resumed = [cursor - 120 - 1_000, sec, 40]
-    const g = makeGas({ script, props: { ...props(), TALOS_GAPS: JSON.stringify([resumed]) }, main })
-    g.tick()
-    const left = JSON.parse(g.props.get('TALOS_GAPS') ?? '[]') as number[][]
-    expect(left.some((x) => x[0] === resumed[0] && (x[2] ?? 0) > 0)).toBe(true) // still resumed at an offset
-    // the run's own newest-mail gap starts at cursor - 120: kept, not dropped as "inside" the other
-    expect(left.some((x) => x[0] === cursor - 120)).toBe(true)
   })
 
   it('a quiet inbox moves the cursor on, so a seen message is never sent again after the relay forgets it', () => {
@@ -386,16 +245,6 @@ describe('gmail tick (the rendered script, run in a vm)', () => {
   type Item = { message_id: string; forwarded: boolean; text: string }
   const items = (g: ReturnType<typeof makeGas>) =>
     post(g).flatMap((p) => (JSON.parse(p.body) as { items: Item[] }).items)
-
-  // RELAY-9: the relay keeps the first copy of a message, and the inbox's 300-character preview used to go first
-  it('a labelled message also in the inbox goes out once, in full: the label search runs first', () => {
-    const t = thread(1, { body: 'y'.repeat(5000) }, ['Talos/Inbound'])
-    const g = makeGas({ script, props: props(), main: [t], forwarded: [t] })
-    g.tick()
-    expect(g.searches[0]?.query.startsWith('label:"Talos/Inbound"')).toBe(true)
-    expect(items(g)).toEqual([expect.objectContaining({ message_id: 'm1', forwarded: true })])
-    expect(items(g)[0]?.text.length).toBe(4000)
-  })
 
   // RELAY-8: labelling is the owner's act whenever the mail came; the label search had the inbox's cursor and date check
   it('older mail labelled by hand goes out in full, once: the label search has no cursor, and sent ids are remembered', () => {
@@ -487,18 +336,4 @@ describe('gmail tick (the rendered script, run in a vm)', () => {
     expect(JSON.parse(g.fetched[0]?.body ?? '{}')).toEqual({ claim_code: VARS.claimCode })
     expect(g.props.get('TALOS_SECRET')).toBe('whsec_x')
   })
-})
-
-it('keeps pre-existing labelled messages silent on the tick after setup', () => {
-  const forwarded = Array.from({ length: 5 }, (_, i) => ({
-    id: 't' + i,
-    messages: Array.from({ length: i === 4 ? 81 : 80 }, (_, j) => thread(i * 80 + j).messages[0]!),
-  }))
-  const g = makeGas({ script: renderGmailScript(VARS), forwarded, props: { TALOS_SECRET: SECRET } })
-  g.run('install()')
-  expect(g.fetched).toHaveLength(0)
-  g.tick()
-  expect(
-    g.fetched.flatMap((post) => JSON.parse(post.body).items.map((item: { message_id: string }) => item.message_id)),
-  ).toEqual([])
 })

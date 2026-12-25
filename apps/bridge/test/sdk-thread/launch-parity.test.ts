@@ -2,17 +2,23 @@
 // (inside the agent folder and outside it), and the child's real argv, as the real SDK builds it, holds no secret and no inline MCP
 // JSON. The SDK's `query()` is the real one; only its spawn hook is ours, and it starts nothing (a stub process), so no model and no
 // sign-in is involved.
-import { afterEach, describe, expect, it } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { buildSdkThreadOptions, type LaunchPlan } from '../../src/sdk-thread/options.ts'
-import { foldsCase } from '../../src/supervisor/worker-policy.ts'
+import { fsProbe } from '../../src/supervisor/worker-policy.ts'
 import { buildWorkerSpec, type WorkerInputs } from '../../src/supervisor/worker-spec.ts'
 import { sdkSpawn } from './sdk-spawn.ts'
 
-// skip: the fence refuses a case-folding temp folder (a Mac); Mac thread sessions are the Swift app's job
-const onCaseExactTmp = it.skipIf(foldsCase(realpathSync(tmpdir())))
+// a Mac's temp folder folds case, which a pane's plan refuses: here the probe says it does not
+const realStat = fsProbe.stat
+beforeEach(() => {
+  fsProbe.stat = () => null
+})
+afterEach(() => {
+  fsProbe.stat = realStat
+})
 
 const dirs: string[] = []
 
@@ -46,7 +52,7 @@ function world(over: Partial<WorkerInputs> = {}) {
     permissionHook: { script: join(talosHome, 'workers', '_hook', 'permission-relay.py'), python: '/usr/bin/python3' },
     baseEnv: {
       PATH: '/usr/bin',
-      HOME: '/home/alex',
+      HOME: '/nohome/alex',
       ANTHROPIC_API_KEY: SECRET_KEY,
     },
     talosHome,
@@ -79,58 +85,49 @@ const after = (args: string[], flag: string): string | undefined => {
 }
 
 describe('the SDK child’s launch, next to the CLI plan', () => {
-  onCaseExactTmp(
-    'outside the agent folder: the user’s settings only, as the CLI’s --setting-sources=user says',
-    async () => {
-      const elsewhere = realpathSync(mkdtempSync(join(tmpdir(), 'talos-sdkpar-other-')))
-      dirs.push(elsewhere)
-      const w = world({ cwd: elsewhere, settingSources: 'user', systemPromptFile: true })
-      mkdirSync(join(w.i.talosHome, 'workers', 'trip'), { recursive: true })
-      writeFileSync(join(w.i.talosHome, 'workers', 'trip', 'system-prompt.md'), PREAMBLE)
-      expect(w.spec.args).toContain('--setting-sources=user')
-      const o = buildSdkThreadOptions(w.plan, { audit: () => {}, realFile: (p) => p })
-      expect(o.settingSources).toEqual(['user'])
-      const spawned = await sdkSpawn(o)
-      expect(after(spawned.args, '--setting-sources')).toBe('user')
-    },
-  )
+  it('outside the agent folder: the user’s settings only, as the CLI’s --setting-sources=user says', async () => {
+    const elsewhere = realpathSync(mkdtempSync(join(tmpdir(), 'talos-sdkpar-other-')))
+    dirs.push(elsewhere)
+    const w = world({ cwd: elsewhere, settingSources: 'user', systemPromptFile: true })
+    mkdirSync(join(w.i.talosHome, 'workers', 'trip'), { recursive: true })
+    writeFileSync(join(w.i.talosHome, 'workers', 'trip', 'system-prompt.md'), PREAMBLE)
+    expect(w.spec.args).toContain('--setting-sources=user')
+    const o = buildSdkThreadOptions(w.plan, { audit: () => {}, realFile: (p) => p })
+    expect(o.settingSources).toEqual(['user'])
+    const spawned = await sdkSpawn(o)
+    expect(after(spawned.args, '--setting-sources')).toBe('user')
+  })
 
-  onCaseExactTmp(
-    'the real argv holds no secret and no inline MCP JSON: the MCP list and the settings go by path, the prompt by the init message',
-    async () => {
-      const w = world()
-      const o = buildSdkThreadOptions(w.plan, { audit: () => {}, realFile: (p) => p })
-      const spawned = await sdkSpawn(o)
-      const argv = spawned.args
-      expect(after(argv, '--mcp-config')).toBe(w.mcp)
-      expect(after(argv, '--settings')).toBe(`${w.i.talosHome}/workers/trip/settings.json`)
-      const text = argv.join('\n')
-      for (const secret of [SECRET_KEY, SECRET_MCP]) expect(text).not.toContain(secret)
-      expect(argv.some((a) => a.trimStart().startsWith('{') || a.includes('"mcpServers"'))).toBe(false)
-      expect(text).not.toContain('append-system-prompt')
-      expect(text).not.toContain(PREAMBLE)
-      // the child signs in as the pane does: no token variable, and the key is not there at all
-      expect(spawned.env.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined()
-      expect(spawned.env.ANTHROPIC_API_KEY).toBeUndefined()
-      expect(spawned.env.CLAUDE_CODE_SKIP_PROMPT_HISTORY).toBeUndefined()
-    },
-  )
+  it('the real argv holds no secret and no inline MCP JSON: the MCP list and the settings go by path, the prompt by the init message', async () => {
+    const w = world()
+    const o = buildSdkThreadOptions(w.plan, { audit: () => {}, realFile: (p) => p })
+    const spawned = await sdkSpawn(o)
+    const argv = spawned.args
+    expect(after(argv, '--mcp-config')).toBe(w.mcp)
+    expect(after(argv, '--settings')).toBe(`${w.i.talosHome}/workers/trip/settings.json`)
+    const text = argv.join('\n')
+    for (const secret of [SECRET_KEY, SECRET_MCP]) expect(text).not.toContain(secret)
+    expect(argv.some((a) => a.trimStart().startsWith('{') || a.includes('"mcpServers"'))).toBe(false)
+    expect(text).not.toContain('append-system-prompt')
+    expect(text).not.toContain(PREAMBLE)
+    // the child signs in as the pane does: no token variable, and the key is not there at all
+    expect(spawned.env.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined()
+    expect(spawned.env.ANTHROPIC_API_KEY).toBeUndefined()
+    expect(spawned.env.CLAUDE_CODE_SKIP_PROMPT_HISTORY).toBeUndefined()
+  })
 
-  onCaseExactTmp(
-    'the command the real SDK runs is the installed claude (the plan’s program), never its own bundled binary',
-    async () => {
-      const w = world()
-      const o = buildSdkThreadOptions(w.plan, { audit: () => {}, realFile: (p) => p })
-      expect(o.pathToClaudeCodeExecutable).toBe(w.spec.program)
-      const spawned = await sdkSpawn(o)
-      expect(spawned.command).toBe(w.spec.program)
-      expect(spawned.command).not.toContain('node_modules')
-      expect(spawned.command).not.toContain('claude-agent-sdk')
-      // a plan with no program is refused: the SDK is never left to look for its own binary
-      const empty = { ...w.plan, launch: { ...w.plan.launch, argv: [] } }
-      expect(() => buildSdkThreadOptions(empty, { audit: () => {}, realFile: (p) => p })).toThrow(
-        'the plan has no program',
-      )
-    },
-  )
+  it('the command the real SDK runs is the installed claude (the plan’s program), never its own bundled binary', async () => {
+    const w = world()
+    const o = buildSdkThreadOptions(w.plan, { audit: () => {}, realFile: (p) => p })
+    expect(o.pathToClaudeCodeExecutable).toBe(w.spec.program)
+    const spawned = await sdkSpawn(o)
+    expect(spawned.command).toBe(w.spec.program)
+    expect(spawned.command).not.toContain('node_modules')
+    expect(spawned.command).not.toContain('claude-agent-sdk')
+    // a plan with no program is refused: the SDK is never left to look for its own binary
+    const empty = { ...w.plan, launch: { ...w.plan.launch, argv: [] } }
+    expect(() => buildSdkThreadOptions(empty, { audit: () => {}, realFile: (p) => p })).toThrow(
+      'the plan has no program',
+    )
+  })
 })

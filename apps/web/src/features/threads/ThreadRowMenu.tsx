@@ -20,6 +20,7 @@ import { ThreadEditor } from './manage/ThreadEditor.tsx'
 import { useThreadPatch } from './manage/useThreadPatch.ts'
 import { notifyAfterUnmute, rememberNotify } from './prevNotify.ts'
 import { readPoint } from './readSeq.ts'
+import { SleepItem, TwoLines } from './sleep.tsx'
 import { START_SIDE_CHAT, useCanStartSideChat } from './subThreads.ts'
 
 const PRESS_MS = 500
@@ -32,6 +33,9 @@ const SWIPE_START_PX = 8
 const EDGE_CLEAR_PX = EDGE_PX + 12
 /** The menu keeps this far from the screen's edges: a row reaches the edge itself. */
 const MENU_EDGE_PX = 12
+const ROW = 'flex min-h-11 items-center rounded-button px-3 text-left hover:bg-surface-2 disabled:opacity-50'
+const ARCHIVE = { label: 'Archive', hint: 'Stays away until you bring it back' }
+const RESTORE = { label: 'Restore', hint: null }
 
 /**
  * Why a thread cannot be archived, or null when it can. The same three rules ThreadEditor applies to its Archive button:
@@ -262,7 +266,7 @@ export function ThreadRowMenu({
       </PopoverAnchor>
       <PopoverContent
         aria-label={`Actions for ${thread.name}`}
-        className="flex w-56 flex-col gap-1 p-1"
+        className="flex w-64 flex-col gap-1 p-1"
         align="end"
         collisionPadding={MENU_EDGE_PX}
         data-testid="row-menu"
@@ -284,7 +288,7 @@ export function ThreadRowMenu({
           type="button"
           data-testid="row-mute"
           disabled={!macOnline || busy}
-          className="flex min-h-11 items-center rounded-button px-3 text-left hover:bg-surface-2 disabled:opacity-50"
+          className={ROW}
           onClick={() => void onMute()}
         >
           {muted ? 'Unmute' : 'Mute'}
@@ -303,14 +307,15 @@ export function ThreadRowMenu({
             {START_SIDE_CHAT}
           </button>
         )}
+        <SleepItem thread={thread} className={ROW} onDone={(ok) => (ok ? setOpen(false) : setNote(unreadFailed))} />
         <button
           type="button"
           data-testid="row-archive"
           disabled={!macOnline || busy || blocked !== null}
-          className="flex min-h-11 items-center rounded-button px-3 text-left hover:bg-surface-2 disabled:opacity-50"
+          className={ROW}
           onClick={() => void onArchive()}
         >
-          {thread.archived ? 'Restore' : 'Archive'}
+          <TwoLines {...(thread.archived ? RESTORE : ARCHIVE)} />
         </button>
         {(note ?? err ?? blocked ?? (!macOnline ? mac : null)) && (
           <FailureNote

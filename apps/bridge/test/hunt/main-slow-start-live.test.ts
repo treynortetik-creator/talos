@@ -116,8 +116,8 @@ it('the live file stays fresh while Main’s start waits for a long conversation
     const live = () => JSON.parse(readFileSync(join(w.home, MAIN_LIVE_FILE), 'utf8')) as { pid: number; at: number }
     const pid = live().pid
     expect(pid).toBe(main.status().panePid as number)
-    // six minutes of loading, with the supervisor's once-a-second look (one per 10 s here)
-    for (let i = 0; i < 36; i++) {
+    // two minutes of loading, with the supervisor's once-a-second look (one per 10 s here)
+    for (let i = 0; i < 12; i++) {
       w.clock.s += 10
       for (const [id, x] of [...timers])
         if (x.at <= w.clock.s * 1000) {

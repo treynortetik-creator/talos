@@ -5,6 +5,7 @@ import {
   permissionWords as cardPermissionWords,
   dateOfRunKey,
   runsInSession,
+  runsOnDate,
   safeLine,
   type WorkerStatusItemT,
 } from '@talos-app/protocol'
@@ -822,19 +823,12 @@ const NEARER_RUN_MS = 12 * 3_600_000
 function lastNightDate(s: ScheduleT, nowMs: number, tz: string): string | null {
   const w = s.when
   if (w.type !== 'daily' && w.type !== 'weekdays' && w.type !== 'days' && w.type !== 'monthdays') return null
-  const due = (date: string) => {
-    const d = new Date(`${date}T12:00:00Z`)
-    const weekday = WEEKDAYS[(d.getUTCDay() + 6) % 7] as Weekday
-    if (w.type === 'weekdays') return weekday !== 'sat' && weekday !== 'sun'
-    if (w.type === 'days') return w.days.includes(weekday)
-    return w.type === 'monthdays' ? w.days.includes(d.getUTCDate()) : true
-  }
   const today = dayKey(nowMs, tz)
   const yesterday = new Date(Date.parse(`${today}T12:00:00Z`) - 86_400_000).toISOString().slice(0, 10)
-  if (!due(yesterday)) return null
+  if (!runsOnDate(w, yesterday)) return null
   // today's run is spent already: Run now is about that one
   if (s.today === 'ran' || (s.last_run && dateOfRunKey(s.last_run.ds) === today)) return null
-  const near = due(today)
+  const near = runsOnDate(w, today)
     ? instantIn(today, w.time, tz) - nowMs > NEARER_RUN_MS
     : nowMs - instantIn(yesterday, w.time, tz) < NEARER_RUN_MS
   return near ? yesterday : null
@@ -867,6 +861,11 @@ export function runNowAsk(s: ScheduleT, h: SchedulerHealthT, nowMs: number, devi
   if (s.when.type === 'times') {
     // Run now on a job with several fire times is an extra run: it never takes one of its slots, so there is nothing to "run again"
     lines.push("This is an extra run. It doesn't use up any of its scheduled times.")
+  } else if (s.when.type === 'once' && s.next_run && Date.parse(s.next_run) > nowMs) {
+    // it has one run, on whatever day: this is it
+    replaces = true
+    const at = ahead ? `at ${ahead}` : `on ${dateTimeLabel(s.next_run, tz, deviceTz)}`
+    lines.push(`Runs now instead of ${at}. It won't run again.`)
   } else if (lastNight) {
     // just after midnight it is yesterday's run, so today's still comes; a repeat only when that one was done
     again = ranOn(lastNight)

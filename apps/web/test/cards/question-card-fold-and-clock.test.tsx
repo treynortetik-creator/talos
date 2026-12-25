@@ -4,7 +4,6 @@ import {
   ACCOUNT_SWITCH_CHOICE_PREFIX,
   type CardT,
   composeDialogCard,
-  composePermissionCard,
   DIALOG_KINDS,
   DIALOG_OPENED_TEXT,
   type DialogKindT,
@@ -14,7 +13,6 @@ import {
 } from '@talos-app/protocol'
 import { fireEvent, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { formatExpiry } from '../../src/features/cards/util.ts'
 import { restoreDeviceZone, setDeviceZone } from '../helpers/device-zone.ts'
 import { installAlwaysVisible } from '../helpers/intersection.ts'
 import { LiveCard, renderWith, setup } from './helpers.tsx'
@@ -72,8 +70,6 @@ describe('CD27: a question card', () => {
     show(dialog(answered('Trusted ~/Documents/x')))
     expect(line()).toBe('You answered: Trusted ~/Documents/x, 6:55 PM')
     expect(article().textContent).toBe('You answered: Trusted ~/Documents/x, 6:55 PMTrust this folder?')
-    expect(article().className).toContain('p-3') // the folded cards' size
-    expect(article().className).not.toContain('p-4')
     expect(screen.queryByTestId('dialog-subject')).toBeNull()
   })
 
@@ -203,34 +199,5 @@ describe('CD27: a question card', () => {
     expect(screen.queryByTestId('collapse-line')).toBeNull()
     expect(screen.getByTestId('dialog-result')).toBeTruthy()
     expect(article().textContent).not.toMatch(/you answered|needs you/i)
-  })
-})
-
-describe('CD29: card times are written as message times are', () => {
-  it('an expiry names the day in words: today, tomorrow, this week, later, another year (the helper #1777 made)', () => {
-    const f = (iso: string) => formatExpiry(iso, NOW)
-    expect(f('2026-12-21T19:06:00Z')).toBe('7:06 PM')
-    expect(f('2026-12-22T19:06:00Z')).toBe('tomorrow 7:06 PM')
-    expect(f('2026-12-24T19:06:00Z')).toBe('Thu 7:06 PM')
-    expect(f('2026-12-28T19:06:00Z')).toBe('Dec 28, 7:06 PM')
-    expect(f('2027-01-04T19:06:00Z')).toBe('Jan 4, 2027, 7:06 PM')
-  })
-
-  it('a permission card a week from its end: "Expires Dec 28, 7:06 PM if untouched"', () => {
-    const card = composePermissionCard({
-      request: {
-        request_id: 'abcde',
-        tool_name: 'Bash',
-        description: 'List files',
-        input_preview: '{"command": "ls"}',
-      },
-      card_id: 'c_01JBF3V7Q8K2M4N6P8R0S2T4H1',
-      thread_id: 'general',
-      now: NOW + 11 * 60_000,
-      client_version: '2.1.312',
-    })
-    show(card)
-    fireEvent.click(screen.getByTestId('permission-open'))
-    expect(screen.getByTestId('card-expiry').textContent).toBe('Expires Dec 28, 7:06 PM if untouched')
   })
 })

@@ -141,15 +141,6 @@ describe('threads.<id>.parent through config_propose', () => {
     expect(JSON.stringify(x.bridge.ctx.config.config)).toBe(before)
   })
 
-  test('a dedicated thread with its own folder outside the parent: refused while the Mac app lacks the capability', async () => {
-    const x = await start({ trust: true })
-    await ownerAsks(x, 'put Repo under Boss')
-    const r = await propose(x, [{ path: 'threads.repo.parent', value: 'boss' }])
-    expect(r.isError).toBe(true)
-    expect(text(r)).toContain('its folder must be inside "boss"\'s folder')
-    expect(parentOf(x, 'repo')).toBeUndefined()
-  })
-
   test('with the capability it is made, and the owner sees the one warning line', async () => {
     const x = await start({ trust: true, own: true })
     await ownerAsks(x, 'put Repo under Boss')
@@ -160,15 +151,6 @@ describe('threads.<id>.parent through config_propose', () => {
     expect(text(r)).toContain(
       'thread "repo" keeps its own folder, so it does not get "boss"\'s instructions; the parent\'s privacy rules still apply',
     )
-  })
-
-  test('Main puts it there with an older Mac app: refused by the owner rule, in its words', async () => {
-    const x = await start({ trust: true, own: true })
-    await ownerAsks(x, 'put Repo under Bare')
-    const r = await propose(x, [{ path: 'threads.repo.parent', value: 'bare' }])
-    expect(r.isError).toBe(true)
-    expect(text(r)).toContain('can\'t have a folder of its own while "bare" has none')
-    expect(parentOf(x, 'repo')).toBeUndefined()
   })
 })
 

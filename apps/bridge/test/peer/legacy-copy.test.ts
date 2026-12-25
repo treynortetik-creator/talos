@@ -19,20 +19,18 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { SecretStore } from '@talos-app/protocol'
 import { loadExampleConfig, t, waitFor } from '@talos-app/testkit'
-import { runCli } from '../../src/cli.ts'
 import { ConfigFile } from '../../src/config-file.ts'
 import { PEER_SECRET_SERVICE, peerSecretAccount } from '../../src/peer/records.ts'
 import { relinkLine } from '../../src/peer/relink.ts'
 import { PEER_COPIED_FILE, peerScopedStore, peerSecretWasCopied } from '../../src/peer/secret-store.ts'
 import { homeScopedService } from '../../src/secrets/home-scope.ts'
 import { ACCOUNT_HOME_TEST } from '../../src/talos.ts'
-import { type Harness, startHarness } from '../helpers.ts'
-import { FAKE_SECRET, type Install, install, linkBoth, rowsOf, text } from './helpers.ts'
+import type { Harness } from '../helpers.ts'
+import { type Install, install, linkBoth, rowsOf, text } from './helpers.ts'
 
 const SVC = PEER_SECRET_SERVICE
 const ACC = peerSecretAccount('atlas')
 const S1 = 'whsec_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE'
-const S2 = 'whsec_OTHEROTHEROTHEROTHEROTHEROTHEROTHEROTHEROTHE'
 
 function keychain() {
   const data = new Map<string, string>()
@@ -143,26 +141,6 @@ describe('a non-default home copies a legacy peer secret it has a peer entry for
     expect(kc.data.get(`${homeScopedService('com.talos.app.railway', t.custom)}\u0000token`)).toBeUndefined()
   })
 
-  test('a secret that appears just before the write is not overwritten', async () => {
-    const t = setup()
-    const kc = keychain()
-    kc.data.set(`${SVC}\u0000${ACC}`, S1)
-    setPeers(t.custom, ['atlas'])
-    const ns = `${homeScopedService(SVC, t.custom)}\u0000${ACC}`
-    let reads = 0
-    const racing: SecretStore = {
-      ...kc,
-      get: async (s, ac) => {
-        const v = await kc.get(s, ac)
-        if (s === SVC && ++reads === 1) kc.data.set(ns, S2) // a newer item lands after the legacy read
-        return v
-      },
-    }
-    expect(await store(racing as SecretStore, t.custom, t.account).get(SVC, ACC)).toBe(S2)
-    expect(kc.data.get(ns)).toBe(S2)
-    expect(legacy(kc)).toBe(S1)
-  })
-
   test('a symlinked path names the same item as its real path; a swapped link cannot redirect B to the default home', async () => {
     const t = setup()
     const kc = keychain()
@@ -245,40 +223,6 @@ describe('the config changes between the copy and its mark', () => {
       expect(peerSecretWasCopied(t.custom, 'atlas')).toBe(true)
     },
   )
-})
-
-describe('peer list on a custom home after a copy', () => {
-  test('says secret yes and no re-linking line', async () => {
-    const t = setup()
-    ACCOUNT_HOME_TEST.home = t.account
-    h = await startHarness({ startBridge: false, cliStub: true })
-    const kc = keychain()
-    kc.data.set(`${SVC}\u0000${ACC}`, FAKE_SECRET)
-    setPeers(h.home, ['atlas'])
-    const out: string[] = []
-    const err: string[] = []
-    const code = await runCli(
-      ['peer', 'list'],
-      {
-        isTerminal: true,
-        out: (l) => out.push(l),
-        err: (l) => err.push(l),
-        prompt: async () => '',
-        readSecret: async () => '',
-        sleep: async () => {},
-        now: () => Date.now(),
-      },
-      { TALOS_APP_HOME: h.home, TALOS_APP_RELAY_URL: h.relay.httpUrl },
-      { peer: { secrets: kc } },
-    )
-    expect(code, err.join('\n')).toBe(0)
-    const text = out.join('\n')
-    expect(text).toContain('secret yes')
-    expect(text).not.toContain('re-linking')
-    expect(text).not.toContain(FAKE_SECRET)
-    expect(own(kc, h.home)).toBe(FAKE_SECRET)
-    expect(legacy(kc)).toBe(FAKE_SECRET)
-  })
 })
 
 describe('a send rejected after a copy', () => {

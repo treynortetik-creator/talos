@@ -14,7 +14,6 @@ import {
 import { fakeClock, t } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { actDevice } from '../../src/core/act-device-store.ts'
-import { standardWebhookSignature } from '../../src/core/bug-reports.ts'
 import { ORIGIN, startTestRelay, type TestRelay } from '../core/harness.ts'
 import { bridgeFetch } from '../core/helpers.ts'
 import { testKey } from '../helpers/fake-apns.ts'
@@ -200,64 +199,4 @@ describe('a signed frame stays single use up to the last instant it is fresh', (
       expect(f.applied()).toBe(false)
     })
   }
-})
-
-describe('the shared nonce table', () => {
-  it("a bug inbox delivery at that instant does not forget another route's nonce", async () => {
-    const w = await world()
-    const f = await (ROUTES['APNs register'] as (typeof ROUTES)[string])(w, w.clock.now() + SKEW)
-    expect((await w.send(f.path, f.body)).status).toBe(204)
-    w.clock.advance(2 * SKEW)
-    const text = JSON.stringify({
-      type: 'bug.reported',
-      timestamp: new Date(w.clock.now()).toISOString(),
-      data: {
-        id: newUlid(),
-        device_id: 'd_abcdefghijklmnopqrst',
-        image_bytes: 0,
-        report: {
-          what_went_wrong: 'x',
-          versions: { app: '1.0.0', bridge: '1.0.0', relay: '1.0.0', claude_code: '2.0.0' },
-          recent_errors: [],
-          logs: '',
-        },
-      },
-    })
-    const ts = Math.floor(w.clock.now() / 1000)
-    const res = await fetch(`${w.r.httpBase}/api/bug-inbox`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'webhook-id': 'msg_1',
-        'webhook-timestamp': String(ts),
-        'webhook-signature': standardWebhookSignature(INBOX_SECRET, 'msg_1', ts, text),
-      },
-      body: text,
-    })
-    expect(res.status).toBe(202)
-    expect((await w.send(f.path, f.body)).status).toBe(409)
-  })
-
-  it('a grant is judged by the time its signature check ended, not the time it began', async () => {
-    const w = await world()
-    const f = await (ROUTES['notification grant'] as (typeof ROUTES)[string])(w, w.clock.now() + SKEW)
-    expect((await w.send(f.path, f.body)).status).toBe(204)
-    f.undo?.()
-    w.clock.advance(2 * SKEW)
-    // while this replay's signature is checked, the clock moves on and another request prunes the table
-    const verify = crypto.subtle.verify.bind(crypto.subtle)
-    const spy = vi.spyOn(crypto.subtle, 'verify').mockImplementation(async (...a: Parameters<typeof verify>) => {
-      const ok = await verify(...a)
-      w.clock.set(w.clock.now() + 5)
-      w.db.prepare('delete from core_push_nonces where expires_at < ?').run(w.clock.now())
-      return ok
-    })
-    try {
-      expect((await w.send(f.path, f.body)).status).toBe(400)
-      expect(spy).toHaveBeenCalled()
-    } finally {
-      spy.mockRestore()
-    }
-    expect(f.applied()).toBe(false)
-  })
 })

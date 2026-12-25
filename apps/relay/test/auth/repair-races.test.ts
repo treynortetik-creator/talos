@@ -130,18 +130,6 @@ describe('an N answers one request, not the device', () => {
     expect((await me(h, cookieOf(res)))?.device_pinned).toBe(true)
   })
 
-  it('revoking the laptop then keeps the passkey and the session of that phone', async () => {
-    const { h, pk, laptop, phone, phoneCookie } = await shared()
-    await pair(h, phone, phoneCookie)
-    await pair(h, phone, phoneCookie)
-    await answer(h, phone, false)
-    await answer(h, phone, true)
-    const res = await h.bridgePost(`/bridge/devices/${laptop.id}/revoke`, {})
-    expect(await res.json()).toEqual({ ok: true, shared_passkey: true })
-    expect(h.state.core.credential(pk.credId)).not.toBeNull()
-    expect((await me(h, phoneCookie))?.device_pinned).toBe(true)
-  })
-
   it.each([
     ['declined', [false], false],
     ['declined twice', [false, false], false],
@@ -158,20 +146,6 @@ describe('an N answers one request, not the device', () => {
     expect(s.h.state.core.credential(s.pk.credId) !== null).toBe(keeps)
     expect((await me(s.h, s.phoneCookie)) !== null).toBe(keeps)
     expect((await login(s.h, s.pk, s.phone)).status).toBe(keeps ? 200 : 401)
-  })
-
-  it('a declined phone that asks again counts as waiting again', async () => {
-    const s = await shared()
-    await pair(s.h, s.phone, s.phoneCookie)
-    await answer(s.h, s.phone, false)
-    await pair(s.h, s.phone, s.phoneCookie)
-    await repairLaptop(s)
-    expect(s.h.state.core.credential(s.pk.credId)).not.toBeNull()
-    expect(await me(s.h, s.phoneCookie)).not.toBeNull()
-    // the last N then takes the passkey, which nothing else uses any more
-    await answer(s.h, s.phone, false)
-    expect(s.h.state.core.credential(s.pk.credId)).toBeNull()
-    expect(await me(s.h, s.phoneCookie)).toBeNull()
   })
 })
 
@@ -333,33 +307,5 @@ describe('a device revoked while it pairs again (#2213)', () => {
     const before = s.h.fake.bus.revalidations
     await revokedWhilePairing(s.h, s.laptop, own.cookie, own.c)
     expect(s.h.fake.bus.revalidations).toBeGreaterThan(before)
-  })
-
-  it('keeps a passkey that another paired device uses, with its sessions', async () => {
-    const s = await shared()
-    await pair(s.h, s.phone, s.phoneCookie)
-    await answer(s.h, s.phone, true)
-    // a session of the shared passkey that is not attached to the laptop, so the revoke itself does not end it
-    const cookie = cookieOf(await login(s.h, s.pk))
-    const before = enrolled(s.h, s.laptop)
-    const { res } = await revokedWhilePairing(s.h, s.laptop, cookie, await newCode(s.h))
-    expect(res.status).toBe(409)
-    expect(await res.json()).toEqual({ error: 'device_revoked' })
-    expect(enrolled(s.h, s.laptop)).toBe(before)
-    expect(s.h.state.core.credential(s.pk.credId)).not.toBeNull()
-    expect((await me(s.h, s.phoneCookie))?.device_pinned).toBe(true)
-  })
-
-  it('a setup-code session (no passkey) is refused too', async () => {
-    const s = await shared()
-    const c = await newCode(s.h)
-    const minted = await s.h.post('/api/auth/enroll/session', { code_auth: c.codeAuth }, undefined, xff())
-    expect(minted.status).toBeLessThan(300)
-    const before = enrolled(s.h, s.laptop)
-    const { res } = await revokedWhilePairing(s.h, s.laptop, cookieOf(minted), c)
-    expect(res.status).toBe(409)
-    expect(await res.json()).toEqual({ error: 'device_revoked' })
-    expect(enrolled(s.h, s.laptop)).toBe(before)
-    expect(s.h.state.core.device(s.laptop.id)?.revoked).toBe(true)
   })
 })

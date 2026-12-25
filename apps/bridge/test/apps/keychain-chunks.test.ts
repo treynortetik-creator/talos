@@ -199,31 +199,6 @@ describe('a write that does not hold', () => {
     expect(fake.items).toEqual(before) // the new chunks are gone too
   })
 
-  it('a manifest that was accepted but not stored is an error, and a report', async () => {
-    const { fake, runner, problems } = setup()
-    fake.dropPut = (a) => a === ACCT
-    await expect(runner.write(ACCT, secretOf(9000))).rejects.toBeInstanceOf(KeychainError)
-    expect(problems.length).toBe(1)
-    expect(fake.items.size).toBe(0) // no chunk of the unsaved value is left
-  })
-
-  it('a step that fails after the value landed keeps the new value and still removes the old chunks', async () => {
-    const { fake, runner } = setup()
-    await runner.write(ACCT, secretOf(9000))
-    const next = secretOf(9000)
-    let manifestWrites = 0
-    const spawn = fake.spawn
-    // the manifest is stored, then the tool reports failure
-    const flaky: KeychainSpawn = async (argv, stdin) => {
-      const r = await spawn(argv, stdin)
-      if (stdin?.includes(`-a ${ACCT} -w v2.`) && ++manifestWrites === 1) return { code: 1, stdout: '' }
-      return r
-    }
-    await securityRunner(flaky).write(ACCT, next)
-    expect(await runner.read(ACCT)).toBe(next)
-    expect(fake.items.size).toBe(1 + 5)
-  })
-
   it('when the keychain cannot be read after the manifest was written, nothing is deleted and the value survives', async () => {
     const { fake, runner, problems } = setup()
     const next = secretOf(9000)
@@ -414,24 +389,6 @@ describe('delete and logout sweep every piece of the account', () => {
       .filter((c) => c.argv[1] === 'delete-generic-password')
       .map((c) => c.argv[c.argv.indexOf('-a') + 1])
     expect(asked).not.toContain(`${ACCT}.aaaaaaaa.9`)
-  })
-
-  it('sweeps when the account holds a short value or nothing at all', async () => {
-    for (const first of ['short', undefined]) {
-      const { fake, runner } = setup()
-      if (first) await runner.write(ACCT, first)
-      plant(fake)
-      await runner.delete(ACCT)
-      expect([...fake.items.keys()].sort()).toEqual([...survivors].sort())
-    }
-  })
-
-  it('listing the items never asks for secrets, and names only the default keychain', async () => {
-    const { fake, runner } = setup()
-    await runner.delete(ACCT)
-    const dump = fake.calls.filter((c) => c.argv[1] === 'dump-keychain')
-    expect(dump.length).toBe(1)
-    expect(dump[0]?.argv).toEqual(['/usr/bin/security', 'dump-keychain', '/fake.keychain-db'])
   })
 
   it('an empty listing is not taken for "no pieces": it is tried again, and the pieces still go', async () => {

@@ -25,7 +25,7 @@ extension SettingsView {
         SettingsDivider()
         quitShortcutRow
         SettingsSwitchRow(
-          title: "Keep my Mac awake while it's plugged in",
+          title: KeepAwake.title(battery: SystemPower.hasBattery),
           isOn: Binding(
             get: { cfg.keepAwakeOnAC },
             set: { on in
@@ -33,9 +33,9 @@ extension SettingsView {
               model.setSwitch(.keepAwakeOnAC, on)
               cfg = model.configNow
             }))
-        if let n = KeepAwake.stateNote(awake.status) {
-          SettingsCaption(n, color: SP.orange, size: 12).padding(.horizontal, 18).padding(.bottom, 10)
-        }
+        let awakeNote = KeepAwake.stateNote(awake.status)
+        SettingsCaption(awakeNote ?? KeepAwake.scope(battery: SystemPower.hasBattery), color: awakeNote == nil ? SP.muted : SP.orange, size: 12)
+          .padding(.horizontal, 18).padding(.bottom, 10)
         SettingsDivider()
         SettingsSwitchRow(
           title: MacSettingsText.autoUpdateTitle,

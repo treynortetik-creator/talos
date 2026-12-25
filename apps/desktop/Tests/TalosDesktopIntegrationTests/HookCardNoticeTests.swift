@@ -25,18 +25,17 @@ struct HookCardNoticeTests {
     try JSONSerialization.data(withJSONObject: body).write(to: URL(fileURLWithPath: dir + "/" + HookCard.fileName), options: .atomic)
   }
 
-  @Test(arguments: [("bash-permission", "bash", "Bash command"), ("askuser-select", "question", "question")])
-  func noLineWhileTheCardIsOpenAndOneOnceItEndedWithThePromptStillThere(screen: String, kind: String, name: String) throws {
-    let (r, log) = try rig(screen)
+  @Test func noLineWhileTheCardIsOpenAndOneOnceItEndedWithThePromptStillThere() throws {
+    let (r, log) = try rig("bash-permission")
     defer { r.teardown() }
-    try hold(r, kind, for: 3600)
+    try hold(r, "bash", for: 3600)
     r.mgr.startTicking()
     try r.wake("trip")
-    #expect(r.wait(10) { r.mgr.needsYou()["trip"] == name }, "still flagged: \(r.why("trip"))")
+    #expect(r.wait(10) { r.mgr.needsYou()["trip"] == "Bash command" }, "still flagged: \(r.why("trip"))")
     // timing-ok: a negative window: well past the settle time, the card is open and nothing is said
-    usleep(2_500_000)
+    usleep(2_000_000)
     #expect(log.all.isEmpty, "\(log.all)")
-    try hold(r, kind, for: -1)
+    try hold(r, "bash", for: -1)
     #expect(r.wait(10) { log.all.count == 1 }, "\(r.why("trip"))")
     #expect(log.all.first?.thread == "trip" && log.all.first?.text.contains("could not put it on a card") == true, "\(log.all)")
   }

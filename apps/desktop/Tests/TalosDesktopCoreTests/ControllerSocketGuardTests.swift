@@ -34,18 +34,15 @@ struct ControllerSocketGuardTests {
   }
 
   @Test func everyControllerTheGuiTestsBuildNamesATestSocket() throws {
-    let calls = try Self.constructions()
-    #expect(calls.count >= 10, "the scan found \(calls.count) constructions: it is not reading the sources")
-    for c in calls {
-      #expect(c.call.contains("socket:"), "\(c.file): \(c.call) uses the default socket, which is the owner's `talos`")
-    }
-  }
-
-  @Test func theSocketsTheyNameAreTestSocketsNeverTalos() throws {
     let text = try String(contentsOf: Self.guiTests.appendingPathComponent("Support.swift"), encoding: .utf8)
     #expect(text.contains("let guiTestSocket = \"talos-test-gui-"), "Support.swift names the shared test socket")
-    for c in try Self.constructions() {
-      guard let r = c.call.range(of: "socket:") else { continue }
+    let calls = try Self.constructions()
+    #expect(!calls.isEmpty, "the scan is not reading the sources")
+    for c in calls {
+      guard let r = c.call.range(of: "socket:") else {
+        Issue.record("\(c.file): \(c.call) uses the default socket, which is the owner's `talos`")
+        continue
+      }
       let value = c.call[r.upperBound...].trimmingCharacters(in: .whitespaces).dropLast()  // up to the call's closing parenthesis
       let named = ["guiTestSocket", "sock", "w.sock", "\"talos-test-"].contains { value.hasPrefix($0) }
       #expect(named && !value.contains("defaultSocket"), "\(c.file): socket \(value) is not a test socket")

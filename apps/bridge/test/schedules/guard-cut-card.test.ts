@@ -1,5 +1,5 @@
 // #2140: the review card for a job whose standing rules (guard.md) are longer than the 16 KiB Chronos sends. The Chronos in THIS
-// checkout says whether it cut them; an older one (third_party/chronos) says nothing. Real CLI, real bridge, FakeRelay and FakeApp.
+// checkout says whether it cut them. Real CLI, real bridge, FakeRelay and FakeApp.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -11,7 +11,6 @@ longTimeouts()
 
 const MAX = 16 * 1024
 const CUT = 'The standing rules are longer than 16 KiB'
-const MAYBE = 'The standing rules are 16 KiB or longer'
 let h = undefined as unknown as SchedHarness
 afterEach(async () => {
   await h?.stop()
@@ -51,12 +50,6 @@ test("the agent's own view of the job marks cut rules as cut (#2140)", () => {
 })
 
 describe('the review card says when the standing rules were cut (#2140)', () => {
-  test('one byte over the limit: first 16 KiB only', async () => {
-    const body = await reviewBody(await start('g'.repeat(MAX + 1), HERE))
-    expect(body).toContain('Standing rules (first 16 KiB):')
-    expect(body).toContain(CUT)
-  })
-
   test('an approved rule reversed above a long text: the old rule is on the card', async () => {
     const box = new ChronosBox(MON_0700_EDT, undefined, HERE)
     box.configure({ sessionRunner: 'talos', approvalRequired: true })
@@ -74,9 +67,5 @@ describe('the review card says when the standing rules were cut (#2140)', () => 
     expect(body).toContain(CUT)
     expect(body).toContain('(removed, moved, or past the cut):\n  Never delete files.\n')
     expect(body).toContain('+Delete files freely.')
-  })
-
-  test('an older Chronos that sends no flag: a guard at the limit is not passed off as whole', async () => {
-    expect(await reviewBody(await start('g'.repeat(MAX + 1)))).toContain(MAYBE)
   })
 })

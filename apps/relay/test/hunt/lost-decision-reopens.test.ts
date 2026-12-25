@@ -93,15 +93,6 @@ describe('a decision made in the app that the relay drops unsent', () => {
     expect(app.rec.of('card.update', 'in')).toEqual([])
     expect(app.rec.of('message.stored', 'in')).toEqual([])
   })
-
-  it('a card whose own time is up is not offered again', async () => {
-    const { k, app, card } = await lostDecision(1)
-    const end = await app.expectFrame('card.update', (f) => f.card_id === card.id)
-    expect(end.state).toBe('expired')
-    const fresh = await k.connectedApp()
-    const ready = fresh.rec.of('ready', 'in')[0] as unknown as { open_cards: unknown[] }
-    expect(ready.open_cards).toEqual([])
-  })
 })
 
 /** Everything the relay sent this app before now has arrived: it answers one socket's frames in order. */
@@ -229,44 +220,17 @@ describe.each<[Via, Via]>([
     expect(w.updates().map((f) => f.state)).toEqual(['pending'])
     expect(w.notes()).toHaveLength(1)
   })
+})
 
-  it('is not reopened when the Mac has taken the newer one and its answer is not here yet', async () => {
-    const w = await decidedTwice(first, second)
-    w.r.runtime.store.dropOutbox(w.b) // what a `consumed` ack does
-    w.clock.set(w.clock.now() + DAY + HOUR)
-    w.r.runtime.hub.sweep()
-    await settled(w.app)
-    expect(w.state()).not.toBe('pending') // the sweep drops a closed card past the buffer once nothing about it is queued
-    expect(w.updates()).toEqual([])
-    expect(w.notes()).toEqual([])
-  })
-
-  it('is not reopened when the Mac, back again, repeats its refusal of the first one', async () => {
-    const w = await decidedTwice(first, second)
+describe('the Mac says again that it refused the first decision', () => {
+  it('the newer decision stands', async () => {
+    const w = await decidedTwice('app', 'app')
     const mac = await w.k.bridge(w.macOpts).connect()
     await w.taken(w.b)
     w.refuse(mac)
     mac.send({ type: 'ping', nonce: 'refused' })
     await mac.expectFrame('pong', (f) => f.nonce === 'refused')
     await settled(w.app)
-    expect(w.state()).toBe('resolved')
-    expect(w.updates()).toEqual([])
-    // a refusal of the newer one still reopens it
-    mac.send(mkFrame('error', { ref: w.b, code: 'stale', message: 'clock is off' }))
-    await waitFor(() => w.state() === 'pending', 5000, 'the card is pending again')
-  })
-})
-
-describe('what does not count as a newer decision on the card', () => {
-  it('a newer decision on another card', async () => {
-    const w = await decidedTwice('app', 'app')
-    w.clock.set(w.clock.now() + HOUR)
-    await w.decide(w.otherCard, 'app', 'primary')
-    w.clock.set(w.clock.now() + 2 * DAY - HOUR / 2) // the card's own decision is due, the other card's is not
-    w.r.runtime.hub.sweep()
-    await settled(w.app)
-    expect(w.state()).toBe('pending')
-    expect(w.r.runtime.store.getCard(w.otherCard.id)?.state).toBe('resolved')
-    expect(w.notes()).toHaveLength(1)
+    expect([w.state(), w.updates()]).toEqual(['resolved', []])
   })
 })

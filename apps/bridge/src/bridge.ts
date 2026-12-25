@@ -13,6 +13,7 @@ import { createBrowserService } from './browser/wiring.ts'
 import { bugContextFor } from './bug-context/service.ts'
 import { CardExpiry } from './card-expiry.ts'
 import { CardLedger } from './cards-ledger.ts'
+import { noteChatKeep } from './chat-keep.ts'
 import { BridgeTransport, proofOpts } from './cli-link.ts'
 import { type Clock, realClock } from './clock.ts'
 import { assertSecureRelayUrl, type BridgePaths, paths as pathsOf } from './config.ts'
@@ -34,6 +35,7 @@ import { quietWatchEach, quietWatchFile } from './fs-watch.ts'
 import { ensureDir, mtimeMs } from './fsutil.ts'
 import { bridgeFeatures } from './handshake.ts'
 import { HealthMonitor } from './health/monitor.ts'
+import { historyRelay } from './history-move.ts'
 import { openHistoryOrKeepAside } from './history-recover.ts'
 import { openHistory } from './history-store.ts'
 import { homeNews } from './home-news.ts'
@@ -82,6 +84,8 @@ import { threadTraceService } from './sdk-thread/trace-service.ts'
 import { createSearchService, type SearchServiceHandle } from './search/install.ts'
 import { SessionControls } from './session/controls.ts'
 import { tickOptionC } from './session/option-c-tick.ts'
+import { mainSession } from './session-activity.ts'
+import { loudCreate, loudStart } from './start-failure.ts'
 import { StatusWriter, statusStartFacts } from './status-file.ts'
 import { stepJobsOf } from './step-jobs/service.ts'
 import { PendingResults, within } from './stopping.ts'
@@ -92,7 +96,6 @@ import { workerStoreOf } from './tools/read-inbound.ts'
 import { HttpTransport, LiveTransport } from './transport.ts'
 import { Tripwire } from './tripwire.ts'
 import { noteFenceFlip, noteLockFlip, noteTrustFlip } from './trust.ts'
-import { wireUndo } from './undo/wire.ts'
 import { BRIDGE_CLIENT_NAME, BRIDGE_COMMIT, BRIDGE_VERSION } from './version.ts'
 import { installVoice } from './voice/install.ts'
 import { WorkersReader } from './worker/files.ts'
@@ -149,6 +152,7 @@ export class Bridge {
   private mediaRetention: MediaRetention | undefined
   /** O6: posts to ntfy after 10 awake minutes without the relay; inert without TALOS_APP_ALERT_NTFY_URL. */
   private silence: RelaySilence | undefined
+  private historyRelay: ReturnType<typeof historyRelay> | undefined
   /** D47: status.json for the menu bar. Live bridge only; a worker or headless process never has one. */
   private statusWriter: StatusWriter | undefined
   /** Ends the watch for a frozen event loop (problems/loop-stall.ts). */
@@ -170,7 +174,6 @@ export class Bridge {
   private superseded = false
   /** D39: the unanswered-message report ran for this process (`ready` repeats on every reconnect). */
   private configRecovered = false
-  private undoRecovered = false
   private slackSendRecovered = false
   private unansweredChecked = false
   private relayRestartTold = false
@@ -327,7 +330,7 @@ export class Bridge {
         deliver: () => router.deliverHandoffs(),
       }
       this.ctx.emit = toAgent({ store, clock: this.clock }, config, (n) => router.route(n))
-      wireUndo(this.ctx, opts.undo)
+      this.ctx.mainSession = mainSession(opts)
       this.hub = new HubServer(this.ctx, {
         store: router.store,
         keyInfo: () => (this.keyRef ? { publicKeyB64: this.keyRef.publicKeyB64, keyId: this.keyRef.keyId } : undefined),
@@ -376,7 +379,7 @@ export class Bridge {
     if (live && !worker) this.ctx.browser = createBrowserService(this.ctx, env, opts.browser)
     // WP-V5: the memory browser (only a live bridge answers the app; headless processes would just hold a second index)
     if (live) this.stopMemory = installMemory(this.ctx)
-    if (live && !worker) this.ctx.memoryRoots = memoryRootsFor(this.ctx, opts.undo?.agentDir) // Settings > Memory folders
+    if (live && !worker) this.ctx.memoryRoots = memoryRootsFor(this.ctx, opts.agentDir) // Settings > Memory folders
     if (live && !worker) this.ctx.mcpAdded = mcpAddedFor(this.ctx, opts.mcpAdded) // "Add a tool" (src/mcp-added/)
     // the play button on agent messages: reads a stored message aloud with the owner's own TTS command
     if (live) installVoice(this.ctx, Boolean(worker), opts)
@@ -413,7 +416,7 @@ export class Bridge {
         alert: (text) => postSystemNotice(this.ctx, text, { thread: noticeRef(this.ctx) }),
       })
     }
-    this.enrollment = new Enrollment(this.ctx, () => opts.undo?.agentDir ?? agentDirFromEnv(process.env))
+    this.enrollment = new Enrollment(this.ctx, () => opts.agentDir ?? agentDirFromEnv(process.env), this.tripwire)
     this.expiry = new CardExpiry(this.ctx)
     if (live) {
       this.ctx.expiry = this.expiry
@@ -497,17 +500,19 @@ export class Bridge {
     this.ctx.dialogs?.relayGone()
   }
 
-  static async create(opts: BridgeOptions): Promise<Bridge> {
-    const p = pathsOf(opts.env.home)
-    let key: KeyMaterial | undefined
-    if (!opts.keyless)
-      try {
-        key = await loadBridgeKey(p)
-      } catch (e) {
-        if (!opts.headless && opts.env.live && opts.env.relayUrl) throw e // no relay: local-only, no key needed
-        // headless processes can still list threads and read history without a key
-      }
-    return new Bridge(opts, key)
+  static create(opts: BridgeOptions): Promise<Bridge> {
+    return loudCreate(opts, async () => {
+      const p = pathsOf(opts.env.home)
+      let key: KeyMaterial | undefined
+      if (!opts.keyless)
+        try {
+          key = await loadBridgeKey(p)
+        } catch (e) {
+          if (!opts.headless && opts.env.live && opts.env.relayUrl) throw e // no relay: local-only, no key needed
+          // headless processes can still list threads and read history without a key
+        }
+      return new Bridge(opts, key)
+    })
   }
 
   get live(): boolean {
@@ -600,14 +605,18 @@ export class Bridge {
   // ---- live ------------------------------------------------------------------------------------------------------
 
   start() {
-    if (!this.client) return
+    const { client } = this
+    if (client) loudStart(this.paths.home, this.log, () => this.startLive(client))
+  }
+
+  private startLive(client: RelayClient) {
     this.stopLoopWatch()
     this.stopLoopWatch = watchBridgeLoop(this.ctx, this.after.loopWatch)
     if (!this.ctx.env.relayUrl)
       return startLocalOnly(this.statusWriter, this.hub, this.router, this.log, this.ctx, this.watchers, this.inbound)
     assertSecureRelayUrl(this.ctx.env.relayUrl)
-    this.client.onNyxCallback ??= nyxHook(this.ctx, this.client) // Memory > Nyx: nyx-read/1 is listed once memory.nyx_url is saved
-    this.client.onAttest ??= attestHandler(() => this.keyRef, this.ctx.env.relayUrl, this.paths, this.clock)
+    client.onNyxCallback ??= nyxHook(this.ctx, client) // Memory > Nyx: nyx-read/1 is listed once memory.nyx_url is saved
+    client.onAttest ??= attestHandler(() => this.keyRef, this.ctx.env.relayUrl, this.paths, this.clock)
     this.prune()
     backfillCardRows(this.ctx)
     this.ctx.permission.sweepStale()
@@ -615,7 +624,8 @@ export class Bridge {
     if (this.ctx.mode === 'live') stepJobsOf(this.ctx) // before any session can ask for a card: marks the jobs this restart cut off
     this.ctx.config.markUnsynced() // force the first config.sync after ready
     void replayMainInbound(this.ctx, this.emitFn)
-    this.client.start()
+    this.historyRelay = historyRelay(this.ctx.store, this.ctx.env.relayUrl, () => this.ctx.http.descriptor(), this.log)
+    client.start()
     this.statusWriter?.start()
     this.health?.start()
     this.silence?.start()
@@ -683,6 +693,7 @@ export class Bridge {
     // a `ready` that lands after supersede/stop (headless transport, closed store) has nothing to flush
     if (ctx.mode !== 'live' || this.stopped || this.closed) return
     if (this.superseded) this.rejoin()
+    void this.historyRelay?.onReady(ready.server_seq) // first: before this connection's numbers reach the history
     ctx.store.kvSet('last_connect_at', new Date(this.clock.now()).toISOString())
     this.statusWriter?.poke()
     ctx.config.reloadIfChanged()
@@ -720,19 +731,11 @@ export class Bridge {
     ctx.slackBots?.onReady(ready?.features ?? [])
     ctx.dialogs?.setRelayFeatures(ready?.features ?? [])
     ctx.screenConsent?.setRelayFeatures(ready?.features ?? [])
-    ctx.undoCards?.setRelayFeatures(ready?.features ?? [])
-    ctx.undoMarks?.setRelayFeatures(ready?.features ?? [])
     if (!this.slackSendRecovered && ctx.slackReply) {
-      this.slackSendRecovered = true // once per process, like the undo cards below
+      this.slackSendRecovered = true // once per process, like the settings cards below
       void ctx.slackReply
         .recover()
         .catch((e) => this.log.warn('slack reply card recovery failed', { error: (e as Error).message }))
-    }
-    if (!this.undoRecovered && ctx.undoCards) {
-      this.undoRecovered = true // once per process, like the settings cards below
-      void ctx.undoCards
-        .recover()
-        .catch((e) => this.log.warn('undo card recovery failed', { error: (e as Error).message }))
     }
     if (!this.configRecovered && ctx.configProposals) {
       this.configRecovered = true // once per process, like the unanswered report
@@ -792,7 +795,7 @@ export class Bridge {
     }, this.pollMs)
   }
 
-  /** Retention: old history rows, the log, and TTS audio and upload copies older than the history window (bridge-upkeep.ts). */
+  /** Retention: old history rows, the log, and TTS audio and upload copies past their time (bridge-upkeep.ts). */
   private prune() {
     this.lastPrune = this.clock.now()
     pruneAll(this.ctx, this.paths, this.router?.store, this.lastPrune, this.log)
@@ -823,6 +826,7 @@ export class Bridge {
       this.noteTrust()
       // its own try: a store error here must never skip the rest of the poll
       try {
+        if (this.mediaRetention) noteChatKeep(this.ctx)
         this.mediaRetention?.tick()
       } catch (e) {
         this.log.warn('media retention tick failed', { error: (e as Error).message })
@@ -953,9 +957,8 @@ export class Bridge {
   async stop(): Promise<void> {
     if (this.closed) return
     this.closed = true
-    // Before anything is awaited: nothing more goes to the agent, no frame is taken up or acked, and undo holds end without a row.
+    // Before anything is awaited: nothing more goes to the agent, and no frame is taken up or acked.
     this.ctx.closing = true
-    this.ctx.undo?.abandon()
     this.ctx.folderDrop?.stop()
     this.stopLoopWatch()
     this.statusWriter?.stop()

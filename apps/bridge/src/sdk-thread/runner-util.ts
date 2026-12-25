@@ -1,9 +1,10 @@
 // Small pure helpers of the SDK thread runner (runner.ts), kept apart so that file stays within its size.
 import type { WorkerEntryT } from '@talos-app/protocol'
 import { type Handoff, ranIn, type WorkerAsked, type WorkerEvent } from '../worker-lifecycle/index.ts'
-import { holdsBackground } from './background-tasks.ts'
+import { holdsBackground, runningWork } from './background-tasks.ts'
 import type { Clock, SdkThreadPort, StoredSdk } from './port.ts'
 import type { Rec } from './rec.ts'
+import { publishedEntry } from './warm.ts'
 
 /** The switch hold's length, from the lifecycle's switch rules (through its index.ts, the module boundary). */
 export { SDK_HOLD_S } from '../worker-lifecycle/index.ts'
@@ -47,7 +48,8 @@ export const isUuid = (s: string): boolean => UUID.test(s)
 /** The entry with a new session id; the one it replaced is kept (the last five) so it is not lost. */
 export function withSessionId(entry: WorkerEntryT, id: string | null): WorkerEntryT {
   const old = entry.session_id
-  return { ...entry, session_id: id, previous_ids: old ? [...entry.previous_ids, old].slice(-5) : entry.previous_ids }
+  const previous_ids = old ? [...entry.previous_ids, old].slice(-5) : entry.previous_ids
+  return { ...entry, session_id: id, previous_ids, limit_reset: null } // nothing to go on with in another conversation
 }
 
 /** The entry with a failure stamped on it. */
@@ -83,18 +85,26 @@ export function takeHandoffFor(
 export function setAside(rec: Rec, port: SdkThreadPort['handoff'], save: () => boolean): boolean {
   if (takeHandoffFor(rec, port, save) === 'unwritable') return false
   const entry = rec.entry
+  const lost = rec.lostWork
   rec.entry = withSessionId(entry, null)
+  rec.lostWork = [] // the old conversation's
   if (save()) return true
   rec.entry = entry
+  rec.lostWork = lost
   return false
 }
 
 /** What the store keeps of a session record. */
 export function storedOf(rec: Rec): StoredSdk {
+  const background = rec.lostWork.length > 0 ? rec.lostWork : runningWork(rec)
   return {
-    entry: rec.entry,
+    entry: publishedEntry(rec),
+    ...(rec.warm ? { warm: true as const } : {}),
+    ...(rec.mcpSkip ? { mcpSkip: rec.mcpSkip } : {}),
     ...(rec.rewindResult ? { rewindResult: rec.rewindResult } : {}),
     ...(rec.child && rec.reportedMode ? { reportedMode: rec.reportedMode } : {}),
+    ...(background.length > 0 ? { background } : {}),
+    ...(rec.workWokeAt !== null ? { workWokeAt: rec.workWokeAt } : {}),
     owed: rec.owed,
     start: rec.child?.start ?? null,
     switchingUntil: rec.switchingUntil,

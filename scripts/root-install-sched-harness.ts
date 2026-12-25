@@ -15,7 +15,8 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from 'vitest'
-import { REPO, run, type Sandbox, sandbox, snapshot, which } from './root-install-harness.ts'
+import { REPO, run, runAside, type Sandbox, sandbox, snapshot, which } from './root-install-harness.ts'
+import { spawnAsync } from './run-async.ts'
 
 export type SB = Sandbox
 export const BUNDLED = join(REPO, 'apps', 'chronos')
@@ -121,26 +122,50 @@ export function cpOk(sb: SB) {
 
 export const TEST_ENV = { CHRONOS_TEST_MODE: '1', CHRONOS_PRINT_TRIES: '1', TALOS_INSTALL_MEMSEARCH_DEFAULT: 'on' }
 export const BASE = ['--no-app', '--yes']
-export const install = (sb: SB, extra: string[] = [], env: Record<string, string> = {}, script?: string) =>
-  run(sb, ['--agent-dir', sb.agent, ...BASE, ...extra], { ...TEST_ENV, ...env }, { chronos: true, script })
+type Env = Record<string, string>
+const installArgs = (sb: SB, extra: string[], env: Env, script?: string): Parameters<typeof run> => [
+  sb,
+  ['--agent-dir', sb.agent, ...BASE, ...extra],
+  { ...TEST_ENV, ...env },
+  { chronos: true, script },
+]
+export const install = (sb: SB, extra: string[] = [], env: Env = {}, script?: string) =>
+  run(...installArgs(sb, extra, env, script))
+/** The same beside the file's other tests (runAside). */
+export const installAside = (sb: SB, extra: string[] = [], env: Env = {}, script?: string) =>
+  runAside(...installArgs(sb, extra, env, script))
 
 /** The kit installer called directly (what an explicit ask or a script would do). */
-export function kitRun(sb: SB, args: string[], env: Record<string, string> = {}) {
-  const r = spawnSync('bash', [join(KIT, 'install.sh'), ...args], {
-    encoding: 'utf8',
-    cwd: REPO,
-    env: {
-      PATH: sb.bin,
-      HOME: sb.home,
-      GIT_CONFIG_GLOBAL: '/dev/null',
-      PYTHONDONTWRITEBYTECODE: '1',
-      TALOS_INSTALL_OS: 'Darwin',
-      TALOS_FORCE_ARCH: 'arm64',
-      ...TEST_ENV,
-      ...env,
+const kitArgs = (sb: SB, args: string[], env: Env) =>
+  [
+    'bash',
+    [join(KIT, 'install.sh'), ...args],
+    {
+      encoding: 'utf8',
+      cwd: REPO,
+      env: {
+        PATH: sb.bin,
+        HOME: sb.home,
+        GIT_CONFIG_GLOBAL: '/dev/null',
+        PYTHONDONTWRITEBYTECODE: '1',
+        TALOS_INSTALL_OS: 'Darwin',
+        TALOS_FORCE_ARCH: 'arm64',
+        ...TEST_ENV,
+        ...env,
+      },
     },
-  })
-  return { code: r.status, out: `${r.stdout}${r.stderr}` }
+  ] as const
+const kitResult = (r: { status: number | null; stdout: string; stderr: string }) => ({
+  code: r.status,
+  out: `${r.stdout}${r.stderr}`,
+})
+export const kitRun = (sb: SB, args: string[], env: Env = {}) => {
+  const [cmd, argv, options] = kitArgs(sb, args, env)
+  return kitResult(spawnSync(cmd, [...argv], options))
+}
+export const kitRunAside = async (sb: SB, args: string[], env: Env = {}) => {
+  const [cmd, argv, options] = kitArgs(sb, args, env)
+  return kitResult(await spawnAsync(cmd, [...argv], options))
 }
 
 export const jobsOf = (sb: SB) =>

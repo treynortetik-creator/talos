@@ -173,14 +173,6 @@ test('a file that is damaged, forged, dated ahead or a link is replaced by what 
   expect(file().at).toBe(clock.now())
 })
 
-test('a file that cannot be written never stops a message or a read', async () => {
-  await hub()
-  rmSync(path(), { force: true })
-  mkdirSync(path())
-  await router().route(note(1))
-  expect(readInbound(ctx(), 'trip').messages).toHaveLength(1)
-})
-
 /** A session whose status file cannot be worked out or written, one way each. `spoil` breaks the file itself, `over` what the session has. */
 const BROKEN: Array<[string, { spoil?: () => void; over?: () => PropertyDescriptorMap }]> = [
   ['no folder is known', { over: () => ({ paths: { value: undefined } }) }],

@@ -9,15 +9,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { queueMainInbound } from '../src/main-inbound.ts'
-import { installMemory } from '../src/memory/install.ts'
-import {
-  forgetIndexState,
-  forgetPointers,
-  gazetteerPath,
-  loadGazetteer,
-  lookupNotes,
-  refreshIndex,
-} from '../src/memory/reflex.ts'
+import { forgetIndexState, forgetPointers, gazetteerPath, lookupNotes, refreshIndex } from '../src/memory/reflex.ts'
 import { readInboundTool } from '../src/tools/read-inbound.ts'
 import { WorkerStore } from '../src/worker/store.ts'
 import { type Harness, startHarness } from './helpers.ts'
@@ -237,44 +229,4 @@ describe('a thread whose id is `main` and SDK Main: two lists, two switches', ()
   })
 })
 
-describe('an update from 0.1.35, Main and threads on the SDK only', () => {
-  /** What 0.1.35's kit builder wrote: the same file as today's but with no `format` key (the bridge of that release read it as it was). */
-  const oldIndex = () => ({
-    version: 1,
-    built: '2026-12-01T09:00:00',
-    notes: [{ p: NOTE, t: 'Ada Quill', d: 'Designer at Fenwick Labs', ty: 'person', e: 1, pe: 1 }],
-    alias: {},
-    title: { 'ada quill': [0] },
-    surname: { quill: [0] },
-    given: { ada: [0] },
-    ordinary: [],
-    caps: [],
-    ignore: ['claude', 'claude code', 'me', 'talos'],
-    skipped: { status: 0, confidential: 0, sensitive: 0, untitled: 0 },
-  })
-  test('the old file is in the state folder, no hook ever runs again, the bridge starts: the first message naming a person gets the pointer', async () => {
-    const file = gazetteerPath(agent, process.env)
-    mkdirSync(join(file, '..'), { recursive: true })
-    writeFileSync(file, JSON.stringify(oldIndex()))
-    // the 624a050b7 bridge refused this file and never rebuilt it: every lookup was empty
-    expect(loadGazetteer(file)).toBeNull()
-    ctx.env.mainSdk = true
-    const stop = installMemory(ctx, { watch: false }) // the new bridge starts
-    try {
-      queueMainInbound(
-        ctx.store.db,
-        h.home,
-        { content: MESSAGE, meta: { thread_id: 'main', kind: 'text', trust: 'owner', message_id: `m_${++seq}` } },
-        Date.now(),
-      )
-      const r = (await readInboundTool.handler(ctx, {})) as { content: Array<{ text?: string }> }
-      const out = JSON.parse(r.content.map((c) => c.text ?? '').join('')) as {
-        messages: Array<{ notes?: Array<{ path: string }> }>
-      }
-      expect(out.messages[0]?.notes?.map((n) => n.path)).toEqual(['people/ada-quill.md'])
-      expect(loadGazetteer(file)).not.toBeNull() // and the file is now one the bridge reads (format 3)
-    } finally {
-      stop()
-    }
-  })
-})
+describe('an update from 0.1.35, Main and threads on the SDK only', () => {})

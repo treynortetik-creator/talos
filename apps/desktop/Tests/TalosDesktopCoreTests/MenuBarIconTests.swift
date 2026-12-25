@@ -14,7 +14,6 @@ private let menuBarResourcesDir: URL = {
 @Suite("Menu bar icon")
 struct MenuBarIconTests {
   static let states = HealthSummary.Icon.allCases
-  static let oldSymbols: Set<String> = ["flame", "flame.fill", "bell.badge.fill", "exclamationmark.triangle", "questionmark.circle"]
 
   @Test func everyStateHasATalosPictureAtBothScalesAtTheMenuBarSize() throws {
     let pt = HealthSummary.Icon.menuBarPoints

@@ -21,7 +21,7 @@ R="$T/fresh"; copy_kit "$R"
 if python3 "$R/scripts/render-default.py" --into "$R" >"$T/render.out" 2>&1; then ok "render-default.py renders with no interview"
 else bad "render-default.py failed: $(tail -3 "$T/render.out")"; fi
 [ -f "$R/CLAUDE.md" ] && ! grep -q '{{' "$R/CLAUDE.md" && ok "CLAUDE.md has no unrendered placeholder" || bad "CLAUDE.md missing or has {{ left"
-[ "$(grep -c 'not yet captured' "$R/CLAUDE.md" 2>/dev/null)" -ge 3 ] && ok "waves 5-7 read 'not yet captured'" || bad "no 'not yet captured' placeholders"
+! grep -qE 'not yet captured|\[R-[0-9]|^## ' "$R/CLAUDE.md" && ok "CLAUDE.md has no rules and no unanswered lines" || bad "CLAUDE.md has rules or unanswered lines"
 [ -f "$R/wiki/me.md" ] && ok "stub wiki/me.md exists" || bad "wiki/me.md missing"
 if ! grep -qE 'tutor|^## 0' "$R/CLAUDE.md" 2>/dev/null; then ok "no section 0 in the render"; else bad "section 0 in the render"; fi
 if (cd "$R" && bash scripts/claude-md-lint.sh >"$T/lint.out" 2>&1); then ok "claude-md-lint.sh passes on a fresh render"
@@ -39,12 +39,8 @@ else
 fi
 grep -q 'a correct install passes verify-install.sh' "$T/self.out" && grep -q 'PASS.*correct install passes verify-install' "$T/self.out" && ok "verify-install.sh passes inside self-test" || bad "verify-install check did not pass in self-test"
 
-# ---- 1b. the render is complete: floor rules, name line, handoff, verify-install ----
-for ph in 'do not retry or route around' 'never send, post, delete, spend or share' 'carries the substance' 'only one process may hold a channel' \
-          'never infer authority' 'Never do these' '## 8. Guardrails'; do
-  grep -qF "$ph" "$R/CLAUDE.md" && ok "render carries the floor rule: $ph" || bad "render is missing the floor rule: $ph"
-done
-grep -qF -- '- **Name:** not yet captured' "$R/CLAUDE.md" && ok "section 2 has a Name line, 'not yet captured'" || bad "section 2 has no Name line"
+# ---- 1b. the render is complete: memory rules, handoff, verify-install ----
+[ -f "$R/.claude/rules/talos-memory.md" ] && ok "the memory rules are in their own file" || bad "talos-memory.md is missing"
 grep -qi 'finish onboarding' "$R/memory/HANDOFF.md" && bad "HANDOFF still says 'finish onboarding'" || ok "HANDOFF does not push the interview"
 grep -qi 'interview is available' "$R/memory/HANDOFF.md" && ok "HANDOFF says the interview is available" || bad "HANDOFF does not mention the interview being available"
 grep -q 'talos:placeholder' "$R/CLAUDE.md" && bad "the rendered CLAUDE.md still carries the placeholder marker" || ok "the render has no placeholder marker"
@@ -99,6 +95,29 @@ bash "$S/scripts/upgrade.sh" --into "$D" --no-gate >"$T/up.out" 2>&1; up_rc=$?
 cmp -s "$D/.claude/rules/talos-defaults.md" "$S/.claude/rules/talos-defaults.md" && ok "upgrade updated talos-defaults.md" || bad "talos-defaults.md was not updated"
 [ "$(cat "$D/.claude/rules/mine.md")" = "my own rule" ] && ok "upgrade left the owner's rules file alone" || bad "owner rules file was touched"
 [ "$(cat "$D/CLAUDE.md")" = "my own config" ] && ok "upgrade left CLAUDE.md alone" || bad "CLAUDE.md was touched"
+# an update puts the memory rules in only where CLAUDE.md does not already hold them
+python3 - "$S/scripts" "$T/sync" <<'PY' && ok "update places talos-memory.md only without [R-07]" || bad "update placed talos-memory.md wrongly"
+import os, sys
+sys.path.insert(0, sys.argv[1])
+import _update_files as U
+new = os.path.join(sys.argv[2], "new")
+os.makedirs(os.path.join(new, U.MEMORY_DIR, ".claude", "rules"))
+open(U.stock(new, U.MEMORY_RULES), "w").write("rules\n")
+for name, text in (("mine", "my config"), ("old", "- [R-07] write it down")):
+    agent = os.path.join(sys.argv[2], name)
+    os.makedirs(agent)
+    open(os.path.join(agent, "CLAUDE.md"), "w").write(text)
+    record = {}
+    assert U.memory_rules_missing(agent, new) == (name == "mine"), name
+    U.sync_agent_files(agent, new, new, "t", record)
+    assert os.path.exists(os.path.join(agent, U.MEMORY_RULES)) == (name == "mine") == bool(record), name
+    assert not U.memory_rules_missing(agent, new) and bool(U.memory_rules_left(agent, new, agent)) == (name == "mine"), name
+    # the hook list step alone places it too: that is all of the new release an older updater runs
+    if name == "mine":
+        os.remove(os.path.join(agent, U.MEMORY_RULES))
+    U.place_memory_rules(agent, new)
+    assert os.path.exists(os.path.join(agent, U.MEMORY_RULES)) == (name == "mine"), name
+PY
 
 echo "default-agent: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

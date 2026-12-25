@@ -256,18 +256,6 @@ export class FakeApp {
     return f
   }
 
-  /** Signs and sends an `undo.request` ("Undo to here") for one owner message. */
-  async sendUndoRequest(thread_id: string, message_id: string, extra: { control_id?: string } = {}) {
-    const f = await this.sign({
-      ...mkFrame('undo.request'),
-      control_id: extra.control_id ?? newUlid(),
-      thread_id,
-      message_id,
-    })
-    this.send(f)
-    return f
-  }
-
   /** Signs and sends a `plugin.add.request` ("Add plugin to agent"). */
   async sendPluginAddRequest(
     plugin: string,

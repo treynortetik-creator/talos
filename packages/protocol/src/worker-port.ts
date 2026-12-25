@@ -58,7 +58,7 @@ export interface WorkerHost extends WorkerPointerPane {
 }
 
 /** A session option that is there but cannot be read. */
-export type WorkerUnreadOpt = 'session_opts' | 'cwd' | 'model' | 'effort'
+export type WorkerUnreadOpt = 'session_opts' | 'cwd' | 'model' | 'effort' | 'compact_window'
 
 /** A dedicated thread as config.json has it. */
 export type WorkerThread = {

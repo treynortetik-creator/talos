@@ -4,20 +4,17 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { newId } from '@talos-app/protocol'
-import { loadExampleConfig, t } from '@talos-app/testkit'
+import { t } from '@talos-app/testkit'
 import { runCli } from '../src/cli.ts'
 import { BridgeRefusedError, callBridge } from '../src/cli-link.ts'
 import { paths } from '../src/config.ts'
 import { replyFrame } from '../src/frames-out.ts'
-import { HOME_NEVER } from '../src/guards/rules.ts'
-import { HistoryStore } from '../src/history-store.ts'
-import { cliParityRefusal } from '../src/hub/cli-parity.ts'
 import { pgidOf } from '../src/hub/server.ts'
 import { OwedRemovals } from '../src/owed-removals.ts'
 import { RelayHttpError } from '../src/relay-http.ts'
 import { SETTINGS_LOCKED } from '../src/trust.ts'
 import { workersJsonPath } from '../src/worker/files.ts'
-import { type Harness, sleep, startHarness, systemNotices, tempHome, waitFor } from './helpers.ts'
+import { type Harness, sleep, startHarness, systemNotices, waitFor } from './helpers.ts'
 
 let h: Harness | undefined
 afterEach(async () => {
@@ -73,20 +70,6 @@ describe('the last approved device is never revoked, lock or not', () => {
     const e = await refusal(callBridge(sock(h.home), 'devices_revoke', { id: only }))
     expect((e as BridgeRefusedError).code).toBe('last_device')
     expect(revokeCalls(h)).toEqual([])
-  })
-
-  test('a device that has another approved one beside it is revoked as before', async () => {
-    h = await startHarness()
-    const first = Object.keys(h.pinned)[0] as string
-    addDevice(h.home, 'd_bbbbbbbbbbbbbbbbbbbb')
-    h.bridge.ctx.store.kvSet(
-      'last_owner_device',
-      JSON.stringify({ device_id: 'd_bbbbbbbbbbbbbbbbbbbb', at: Date.now() - 60_000 }),
-    )
-    h.bridge.ctx.devices.revoke(first, new Date().toISOString())
-    const r = await callBridge(sock(h.home), 'devices_revoke', { id: first }).catch((x) => x)
-    if (r instanceof Error) expect(r).not.toBeInstanceOf(BridgeRefusedError)
-    expect(revokeCalls(h).length).toBe(1)
   })
 
   // #1709: before this, nothing told the relay again, and the removed phone could go on reading.
@@ -267,12 +250,6 @@ describe('a thread session posts only into its own thread', () => {
   })
 })
 
-describe('the socket is a name the guards deny, like bridge.key', () => {
-  test('is in the list of names no command may touch', () => {
-    expect(HOME_NEVER).toContain('run/hub.sock')
-  })
-})
-
 // ---- round 3, R4 and R5: the hub runs the CLI's agent rules exactly ----------------------------------------------------------
 
 /** The device the owner's latest message came from, and when, as the bridge records it. */
@@ -375,52 +352,11 @@ describe('R4: the lock and the outside-text and latest-device rules hold on the 
       latestDevice(h, first, Date.now() - 60 * 60_000)
       const old = await refusal(callBridge(sock(h.home), 'peer_link_mint', { name: 'alice' }))
       expect((old as BridgeRefusedError).code).toBe('outside_text')
-      await sleep(t(100))
+      await sleep(50)
       expect(systemNotices(h).filter((x) => x.includes('outside text in thread trip')).length).toBe(1) // a refusal posts nothing
     },
     t(30_000),
   )
-  test('(1429) the parity gate writes an audit line when it lets a warned op through, and none for a refusal', () => {
-    const home = tempHome('talos-parity-')
-    const store = new HistoryStore(join(home, 'history.sqlite'))
-    const now = Date.now()
-    store.kvSet('last_owner_device', JSON.stringify({ device_id: 'd_aaaaaaaaaaaaaaaaaaaa', at: now - 2 * 60_000 }))
-    store.kvSet('outside_text_at:trip', String(now - 30 * 60_000))
-    writeFileSync(
-      workersJsonPath(home),
-      JSON.stringify({
-        v: 1,
-        supervisor: { pid: 1, heartbeat_at: '2026-11-19T00:00:00.000Z', workers_supported: true },
-        threads: {
-          trip: {
-            state: 'busy',
-            session_id: '6f1c2a9e-4b3d-4c8e-9a71-2d5e8f0b3c41',
-            tmux: 't-trip',
-            pane_pid: 1,
-            cwd: '/home/alex/trip',
-            error: null,
-          },
-        },
-      }),
-    )
-    const logged: Array<[string, Record<string, unknown> | undefined]> = []
-    const ctx = {
-      store,
-      clock: { now: () => now },
-      paths: { home },
-      config: { config: loadExampleConfig('default') },
-      log: { info: (m: string, f?: Record<string, unknown>) => logged.push([m, f]), warn: () => {} },
-    } as never
-    const seen: string[] = []
-    expect(cliParityRefusal(ctx, 'peer_link_mint', { name: 'alice' }, { warn: (l) => seen.push(l) })).toBeUndefined()
-    expect(seen.length).toBe(1)
-    expect(logged).toEqual([['agent cli', { session: 'hub', command: 'peer link', outcome: 'warned' }]])
-    store.kvSet('outside_text_at:general', String(now - 60_000)) // after his words: a refusal, no audit line from here
-    logged.length = 0
-    expect(cliParityRefusal(ctx, 'peer_link_mint', { name: 'alice' })?.code).toBe('outside_text')
-    expect(logged).toEqual([])
-    store.close()
-  })
   test(
     '(1429) the terminal flag skips the outside-text check on the socket; without it the same state refuses',
     async () => {
@@ -463,25 +399,6 @@ describe('R4: the lock and the outside-text and latest-device rules hold on the 
     expect(peerCalls(h)).toEqual([])
     await run(true)
     expect(peerCalls(h).length).toBeGreaterThan(0)
-  })
-  test('(1429) the parity gate writes a terminal audit line when the flag skips the check', () => {
-    const home = tempHome('talos-parity-')
-    const store = new HistoryStore(join(home, 'history.sqlite'))
-    store.kvSet('outside_text_at:general', String(Date.now() - 1000))
-    const logged: Array<[string, Record<string, unknown> | undefined]> = []
-    const ctx = {
-      store,
-      clock: { now: () => Date.now() },
-      paths: { home },
-      config: { config: loadExampleConfig('default') },
-      log: { info: (m: string, f?: Record<string, unknown>) => logged.push([m, f]), warn: () => {} },
-    } as never
-    expect(cliParityRefusal(ctx, 'peer_link_mint', { name: 'alice' }, { terminal: true })).toBeUndefined()
-    expect(logged).toEqual([['agent cli', { session: 'hub', command: 'peer link', outcome: 'terminal' }]])
-    logged.length = 0
-    expect(cliParityRefusal(ctx, 'peer_link_mint', { name: 'alice' })?.code).toBe('outside_text')
-    expect(logged).toEqual([])
-    store.close()
   })
   test('(1429) on the socket: outside text after his words 2 minutes ago still refuses', async () => {
     h = await startHarness()

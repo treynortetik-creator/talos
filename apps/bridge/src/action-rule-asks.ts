@@ -43,7 +43,7 @@ import { agentDirFromEnv } from './last-good.ts'
 import { sdkMainState } from './main-wake.ts'
 import { gazetteerPath } from './memory/reflex.ts'
 import { foldWhitespace } from './permission/hook-render.ts'
-import { ASKED_AGAIN, stepCutOff } from './step-jobs/service.ts'
+import { stepCutOff } from './step-jobs/service.ts'
 import { assertFrameFits, type DurableResult } from './transport.ts'
 
 /** An approval is good for one use, this long after the tap (the kit's old default). */
@@ -527,7 +527,7 @@ export class ActionRuleAsks {
   constructor(private readonly ctx: BridgeContext) {}
 
   /** A send of an always allowed kind in a step a restart cut off. Main's call does not say its thread; its running turn does. */
-  private cutOff(c: RuleCall): boolean {
+  private cutOff(c: RuleCall): string | undefined {
     const { ctx } = this
     return stepCutOff(ctx, c.thread ?? sdkMainState(ctx.paths.home, ctx.clock.now())?.state.turn_thread_id)
   }
@@ -576,7 +576,7 @@ export class ActionRuleAsks {
     const kind = ruleKindOf(c)
     const thread = c.thread ?? defaultThreadRef(ctx).id
     const always = kind !== null && alwaysAllowedNow(ctx, kind)
-    const unsure = always && this.cutOff(c)
+    const unsure = always ? this.cutOff(c) : undefined
     if (kind && always && !unsure) {
       this.approvals.set(key, now + RULE_APPROVAL_MS)
       await this.allowAlways(c, kind, shape.shown)
@@ -678,14 +678,14 @@ export class ActionRuleAsks {
     thread: string,
     shown: string,
     now: number,
-    unsure: boolean,
+    unsure: string | undefined,
   ): CardT | string {
     const candidate = {
       id: newId('c'),
       thread_id: thread,
       kind: kind ?? ('generic' as const),
       title: clipUnits(visibleText(RULE_TEXT.title(c.rule)), 120),
-      summary: clipUnits(`${unsure ? `${ASKED_AGAIN} ` : ''}${visibleText(RULE_TEXT.summary(c.why ?? ''))}`, 280),
+      summary: clipUnits(`${unsure ? `${unsure} ` : ''}${visibleText(RULE_TEXT.summary(c.why ?? ''))}`, 280),
       destination: [
         { label: 'Tool', value: permissionVisibleText(c.tool_name) },
         ...(c.cwd ? [{ label: 'Folder', value: permissionVisibleText(c.cwd) }] : []),

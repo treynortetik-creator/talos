@@ -47,11 +47,6 @@ struct Rig {
     }
     return o
   }
-  @discardableResult mutating func click() -> CompanionOutput {
-    let o = model.click(mono: mono, wall: wall)
-    record(o)
-    return o
-  }
   var anims: [String] { log.compactMap { $0.animation?.clip } }
   var bubbles: [String] { log.compactMap { $0.bubble?.bubble.text } }
 }

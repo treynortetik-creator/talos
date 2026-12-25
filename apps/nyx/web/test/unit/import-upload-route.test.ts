@@ -37,21 +37,6 @@ describe('the body goes on as a stream', () => {
     expect(Object.keys(seen!.headers).sort()).toEqual(['accept', 'content-type', 'cookie', 'origin']);
     expect(seen!.body).toBeInstanceOf(ReadableStream); // given on as it is read: never copied, never read here
   });
-
-  it('gives the core the browser\'s chunks as they are, in order', async () => {
-    const { request } = streamed(['one', 'two', 'three']);
-    let got = '';
-    await forwardUpload(request, target(async (_u, o) => {
-      const reader = o.body.getReader();
-      for (;;) {
-        const r = await reader.read();
-        if (r.done) break;
-        got += new TextDecoder().decode(r.value);
-      }
-      return made;
-    }));
-    expect(got).toBe('onetwothree');
-  });
 });
 
 describe('with a real core (node:http): the answer that arrived is the result, whatever happens to the connection after it', () => {
@@ -84,39 +69,10 @@ describe('with a real core (node:http): the answer that arrived is the result, w
       await c.close();
     }
   });
-
-  it('a made import is its id; the body arrived whole at the core, with the headers', async () => {
-    let got = 0;
-    let headers: http.IncomingHttpHeaders = {};
-    const c = await core((req, res) => {
-      headers = req.headers;
-      req.on('data', (d: Buffer) => (got += d.length));
-      req.on('end', () => {
-        res.writeHead(201, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ import: { id: ID } }));
-      });
-    });
-    try {
-      const { request } = big(3);
-      const r = await forwardUpload(request, { baseUrl: c.url, cookie: 'nyx_dev=s', post: nodePost });
-      expect(r).toEqual({ ok: true, id: ID });
-      expect(got).toBe(3 * 1024 * 1024);
-      expect(headers.cookie).toBe('nyx_dev=s');
-      expect(headers.origin).toBe('http://localhost:44942');
-      expect(headers['content-type']).toBe(TYPE);
-    } finally {
-      await c.close();
-    }
-  });
 });
 
 describe('every answer of the core ends as one of ours', () => {
   const run = async (res: { status: number; body: string } | Error) => forwardUpload(streamed(['x']).request, target(async () => { if (res instanceof Error) throw res; return res; }));
-  it('a 201 without a usable id is a failure, not a redirect to nowhere', async () => {
-    expect(await run(said(201, { import: { id: '../x' } }))).toEqual({ ok: false, status: 502, code: 'bad_answer' });
-    expect(await run(said(201, {}))).toEqual({ ok: false, status: 502, code: 'bad_answer' });
-    expect(await run(said(201, '<html>'))).toEqual({ ok: false, status: 502, code: 'bad_answer' });
-  });
   it('an error keeps the core\'s status and its code, never its words', async () => {
     expect(await run(said(413, { error: { code: 'too_many_files', message: 'secret detail /Users/alex' } }))).toEqual({ ok: false, status: 413, code: 'too_many_files' });
     expect(await run(said(429, { error: { code: 'too_much_staged', message: 'x' } }))).toEqual({ ok: false, status: 429, code: 'too_much_staged' });

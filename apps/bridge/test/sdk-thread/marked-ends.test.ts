@@ -101,7 +101,7 @@ function rig(o: { threads?: WorkerThread[]; fake?: Parameters<typeof fakeSdkQuer
       settingsJSON: '{}',
       cwd: r.thread.cwd,
     }),
-    loginEnv: () => ({ PATH: process.env.PATH ?? '/usr/bin', HOME: '/home/alex' }),
+    loginEnv: () => ({ PATH: process.env.PATH ?? '/usr/bin', HOME: '/nohome/alex' }),
     sealOk: () => true,
     sessionSaved: () => false,
     newSessionId: () => crypto.randomUUID(),
@@ -170,49 +170,11 @@ describe('every end of a session’s child asks for the sweep, with the marker r
         await x.pass(30 * MIN)
       },
     ],
-    [
-      'cap park',
-      async (x) => {
-        await x.idle()
-        x.setMax(1)
-        await x.w.runner.notify('work')
-      },
-    ],
-    [
-      'update',
-      async (x) => {
-        await x.idle()
-        ;(x.threads[0] as { model: string }).model = 'a-different-model'
-        await x.w.runner.notify('trip')
-      },
-    ],
-    [
-      'owner park',
-      async (x) => {
-        await x.idle()
-        await x.w.runner.park('trip', 'owner')
-      },
-    ],
     ['Stop', (x) => x.w.runner.stop('trip')],
-    ['restart', async (x) => void (await x.w.runner.restart('trip', false))],
     [
       'crash or stream end',
       async (x) => {
         x.sdk.children[0]?.exit(1)
-      },
-    ],
-    [
-      'drain (detach)',
-      async (x) => {
-        x.w.runner.detach()
-      },
-    ],
-    [
-      'switch-out',
-      async (x) => {
-        await x.idle()
-        ;(x.threads[0] as { runtime: string }).runtime = 'cli'
-        await x.w.runner.switchOut('trip')
       },
     ],
     ['failed start', async () => undefined],

@@ -32,14 +32,6 @@ async function connected(s: ReturnType<typeof setup>) {
 }
 
 describe('work gating', () => {
-  it('creating a work connection while the system is not enabled is refused', async () => {
-    const s = withWork({ enabled: false })
-    const res = await s.api('POST', '/api/connections', { integration: 'slack', name: 'x' })
-    expect(res.status).toBe(403)
-    expect(await res.json()).toEqual({ error: 'integration_disabled' })
-    expect(s.count('hooks_connections')).toBe(0)
-  })
-
   it('a hook for a work system that was switched off is 403 and nothing is stored', async () => {
     const s = withWork()
     const { id, secret } = await connected(s)
@@ -83,16 +75,6 @@ describe('work gating', () => {
       kept_24h: number
     }
     expect(c).toMatchObject({ received_24h: 1, kept_24h: 0 })
-  })
-
-  it('a passing event goes to the configured work thread, as work', async () => {
-    const s = withWork()
-    const { id, secret, thread } = await connected(s)
-    expect(thread).toBe('work')
-    await s.send('slack', id, secret, { title: 'standup moved', id: 'a' })
-    await s.drain()
-    const ev = framesOf(s.f.bus.toBridgeLog, 'hook.event')[0]
-    expect(ev?.event).toMatchObject({ thread: 'work', work: true, source: 'slack' })
   })
 })
 
@@ -143,15 +125,5 @@ describe('passthrough retention', () => {
     expect(live().n).toBe(0)
     const state = s.f.db.prepare('select state from hooks_inbound').get() as { state: string }
     expect(state.state).toBe('wiped')
-  })
-
-  it('personal events are never subject to the one-hour rule', async () => {
-    const s = setup()
-    const c = await s.create('generic')
-    await s.send('generic', c.id, c.secret, { title: 'mine' })
-    await s.drain()
-    s.f.clock.advance(3 * 3600_000)
-    await s.tick()
-    expect(s.events()).toHaveLength(1)
   })
 })

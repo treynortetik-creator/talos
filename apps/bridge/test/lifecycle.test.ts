@@ -7,7 +7,7 @@ import { Bridge, type Bridge as BridgeT } from '../src/bridge.ts'
 import { runCli } from '../src/cli.ts'
 import { paths } from '../src/config.ts'
 import { BRIDGE_ENTRY, isOurBridge, type PidRecord, takeOver } from '../src/lifecycle.ts'
-import { createLogger, nullLogger } from '../src/log.ts'
+import { nullLogger } from '../src/log.ts'
 import { advanceSteps, type Harness, sleep, startHarness, tempHome, waitFor } from './helpers.ts'
 
 // Its waits (waitFor, advanceSteps) are longer than bun's 5 s on a loaded machine.
@@ -73,7 +73,7 @@ describe('reconnect', () => {
       h = await startHarness({
         startBridge: false,
         bridge: {
-          random: () => 0,
+          random: () => -1.9, // redials after 40 ms, not a second
           fetchFn: async (url, init) =>
             url.includes('/revoke') && !taking ? new Response('{}', { status: 503 }) : fetch(url, init),
         },
@@ -85,7 +85,7 @@ describe('reconnect', () => {
       h.bridge.start()
       await h.bridge.callTool('reply', { thread_id: 'general', text: 'private' })
       expect(ctx.store.outboxCount()).toBeGreaterThan(0)
-      await sleep(t(1500)) // past the first redial
+      await sleep(t(300)) // past the first redials
       expect([seen(), h.relay.http.filter((r) => r.path === '/bridge/post').length]).toEqual([0, 0])
       taking = true
       await waitFor(() => h.bridge.client?.connected === true && ctx.store.outboxCount() === 0, t(15_000))

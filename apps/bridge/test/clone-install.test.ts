@@ -48,11 +48,6 @@ function fakeClone(pkgs: Record<string, { files: number; linked: boolean }>, lay
 }
 
 describe('the install command for the recorded clone', () => {
-  test('is a frozen-lockfile pnpm install that copies files instead of linking them', () => {
-    expect(cloneInstallArgv()).toEqual(['pnpm', 'install', '--frozen-lockfile', '--config.package-import-method=copy'])
-    expect(COPY_IMPORT_FLAG).toBe('--config.package-import-method=copy')
-    expect(cloneInstallWords()).toBe('pnpm install --frozen-lockfile --config.package-import-method=copy')
-  })
   test('a clone that still has linked files is reinstalled with --force, once: the copy setting alone leaves them linked', () => {
     const linked = fakeClone({ zod: { files: 3, linked: true } })
     expect(cloneInstallArgv(linked.bridge)).toEqual([

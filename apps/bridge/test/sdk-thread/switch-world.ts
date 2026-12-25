@@ -59,7 +59,7 @@ export function world(useDefault = false, liveSessionId?: () => Promise<string |
       }
     },
     ...hostPart(),
-    loginEnv: () => ({ PATH: '/usr/bin', HOME: '/home/alex' }),
+    loginEnv: () => ({ PATH: '/usr/bin', HOME: '/nohome/alex' }),
     sessionSaved: () => true,
     newSessionId: () => 'aaaaaaaa-0000-4000-8000-000000000001',
     nonce: () => 'ab'.repeat(16),

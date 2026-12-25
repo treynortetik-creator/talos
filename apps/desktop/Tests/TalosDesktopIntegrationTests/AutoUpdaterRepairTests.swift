@@ -8,7 +8,7 @@ import TalosTestSupport
 /// A failed update is forgotten only after the app and the code are seen to be back together; otherwise the record stays, the owner gets
 /// one line, a restart keeps it, nothing retries by itself, and Try again looks once more. The same real rig and real git as
 /// AutoUpdaterTests; the way back is made to fail with a "previous branch" that does not exist (the script refuses it).
-@Suite("A failed update that could not be put back keeps its record", .serialized)
+@Suite("A failed update that could not be put back keeps its record")
 struct AutoUpdaterRepairTests {
   typealias Rig = AutoUpdaterTests.Rig
   typealias Box = AutoUpdaterTests.Box

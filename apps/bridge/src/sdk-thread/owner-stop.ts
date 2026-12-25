@@ -20,6 +20,9 @@ export const OWNER_STOP_LINE = 'You stopped your agent'
 /** The line for a stop that came after its turn ended. */
 export const LATE_STOP_LINE = 'That stop came after the turn ended, so nothing was stopped.'
 
+/** A Stop that only ends the wait for the plan's limit to reset. */
+export const NOT_GOING_ON_LINE = "Stopped. Talos won't go on by itself."
+
 export type OwnerStopResult = 'late' | 'repeat' | 'interrupted' | 'ended'
 
 /** `words`: the one line the thread gets, in place of the owner's. `keepSteer`: a steer the stop cancels stays owed (Talos ended the turn, not the owner). */
@@ -50,7 +53,13 @@ export async function ownerStop(
   if (rec && turn !== '' && rec.stoppedTurn === turn) return 'repeat'
   const q = rec?.q
   if (!rec || !q || rec.state !== 'running' || turn === '' || turn !== rec.entry.turn_started_at) {
-    io.say(LATE_STOP_LINE)
+    // the turn may have ended at the plan's limit just before the Stop got here: then it still means "don't go on"
+    const waiting = !how.words && !!rec?.entry.limit_reset
+    if (rec && waiting) {
+      rec.entry = { ...rec.entry, limit_reset: null }
+      io.save(rec)
+    }
+    io.say(waiting ? NOT_GOING_ON_LINE : LATE_STOP_LINE)
     return 'late'
   }
   // this turn's result is the owner's doing: it is never judged as a turn that lost its message (runner.onMessage)

@@ -22,7 +22,7 @@ const setup = () => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'talos-trace-redact-')))
   dirs.push(home)
   fileSdkStore(home).save('general', {
-    entry: WorkerEntry.parse({ state: 'live', tmux: 't-general', cwd: '/home/alex/general', runtime: 'sdk' }),
+    entry: WorkerEntry.parse({ state: 'live', tmux: 't-general', cwd: '/nohome/alex/general', runtime: 'sdk' }),
     owed: false,
     start: null,
   })

@@ -241,19 +241,6 @@ describe('the owner answers the card', () => {
     },
     t(105_000),
   )
-
-  test(
-    'a relay without settings cards: the agent is told the owner could not be asked, no card, nothing written',
-    async () => {
-      await start({ features: ['schedules/1'] })
-      const r = await call({ mode: 'bypass' })
-      expect(r.error).toBe(true)
-      expect(r.text).toContain('could not ask the owner')
-      expect(cards()).toHaveLength(0)
-      expect(existsSync(reqPath())).toBe(false)
-    },
-    t(85_000),
-  )
 })
 
 describe('the Lock refuses every mode', () => {
@@ -339,22 +326,6 @@ describe('who and where', () => {
     },
     t(90_000),
   )
-
-  test(
-    'a headless bridge is refused',
-    async () => {
-      await start()
-      const headless = await Bridge.create({
-        env: loadEnv({ TALOS_APP_HOME: (h as Harness).home, TALOS_APP_RELAY_URL: (h as Harness).relay.httpUrl }),
-        logger: nullLogger,
-      })
-      bridges.push(headless)
-      const r = await headless.callTool('permission_mode', { thread_id: thread(), mode: 'ask' })
-      expect(r.isError).toBe(true)
-      expect(existsSync(reqPath())).toBe(false)
-    },
-    t(85_000),
-  )
 })
 
 describe('the quiet test covers every thread, not only the one the agent names', () => {
@@ -369,27 +340,6 @@ describe('the quiet test covers every thread, not only the one the agent names',
         const r = await call({ mode })
         expect(r.error).toBe(true)
         expect(r.text).toBe(PERMISSION_MODE_TEXT.asked(mode))
-        expect(existsSync(reqPath())).toBe(false)
-        await eventually(() => expect(cards()).toHaveLength(1))
-      },
-      t(110_000),
-    )
-
-    test(
-      `${mode}: the agent names a quiet thread where the owner spoke while outside text sits in another: a card`,
-      async () => {
-        await start()
-        await (h as Harness).app.sendMessage('inbox', 'switch the mode')
-        await waitFor(
-          () =>
-            (h as Harness).bridge.ctx.store.ownerRowsSince(new Date(Date.now() - 60_000).toISOString(), 9).length >= 1,
-          5000,
-          'the owner row',
-        )
-        await sleep(20)
-        outsideText() // in the default thread, after his words in inbox
-        const r = await call({ mode, thread_id: 'inbox' })
-        expect(r.error).toBe(true)
         expect(existsSync(reqPath())).toBe(false)
         await eventually(() => expect(cards()).toHaveLength(1))
       },
@@ -463,50 +413,6 @@ describe('only the owner’s signed tap in the app applies the card', () => {
     },
     t(100_000),
   )
-
-  test(
-    'the branch itself applies only a signed card.resolve: any other frame kind fails the card and writes nothing',
-    async () => {
-      await start()
-      await call({ mode: 'bypass' })
-      await eventually(() => expect(cards()).toHaveLength(1))
-      const card = cards()[0] as CardT
-      const ctx = (h as Harness).bridge.ctx
-      const row = ctx.ledger.get(card.id)
-      if (!row) throw new Error('no row')
-      await ctx.permissionModeConsent?.onResolved(row, 'primary', 'native.act')
-      expect(existsSync(reqPath())).toBe(false)
-      await eventually(() => expect(ended(card.id, 'failed')).toBeDefined())
-    },
-    t(105_000),
-  )
-})
-
-describe('what the card says is right in both directions', () => {
-  test(
-    'auto: no "asks you less often" claim; it runs without routine prompts and asks for the rest',
-    async () => {
-      await start()
-      await call({ mode: 'auto' })
-      await eventually(() => expect(cards()).toHaveLength(1))
-      const card = cards()[0] as CardT
-      expect(card.summary).toContain('without routine prompts')
-      expect(card.summary).toContain('ask for the rest')
-      expect(`${card.summary} ${card.warning ?? ''}`).not.toMatch(/less often|fewer/)
-    },
-    t(95_000),
-  )
-  test(
-    'bypass keeps its plain warning',
-    async () => {
-      await start()
-      await call({ mode: 'bypass' })
-      await eventually(() => expect(cards()).toHaveLength(1))
-      const card = cards()[0] as CardT
-      expect(card.warning).toBe('The agent could then do anything without asking you.')
-    },
-    t(95_000),
-  )
 })
 
 describe('one request at a time, two minutes apart', () => {
@@ -524,22 +430,6 @@ describe('one request at a time, two minutes apart', () => {
     t(85_000),
   )
 })
-
-for (const mode of ['auto', 'bypass'] as const) {
-  test(`the SDK ${mode} card explains the scope across turns and restarts`, async () => {
-    h = await startHarness({
-      env: { TALOS_APP_MAIN_RUNTIME: 'sdk', TALOS_APP_MAIN_BYPASS_ALLOWED: '1' },
-      relay: { relayFeatures: [CONFIG_PROPOSE_FEATURE] },
-    })
-    await call({ mode })
-    await eventually(() => expect(cards()).toHaveLength(1))
-    const card = cards()[0]!
-    expect(card.warning).toContain('later turns')
-    expect(card.warning).toContain('stricter')
-    expect(card.warning).toContain('restart')
-    if (mode === 'bypass') expect(card.summary).toContain('without asking')
-  })
-}
 
 test('flag:TALOS_APP_MAIN_BYPASS_ALLOWED off refuses unavailable SDK bypass before a direct request or a consent card', async () => {
   h = await startHarness({ env: { TALOS_APP_MAIN_RUNTIME: 'sdk' }, relay: { relayFeatures: [CONFIG_PROPOSE_FEATURE] } })

@@ -271,8 +271,6 @@ struct OldRelayLeftoversTests {
     #expect(s.aside() == .moved(folder: s.old(2)))
   }
 
-  // MARK: the link to the flow
-
   // MARK: no move at launch, no sign-out without a click (source scans, as MacWordsGuardTests reads the screens)
 
   private static var sources: URL {

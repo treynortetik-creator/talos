@@ -104,11 +104,12 @@ rules:
     command: '(?:^|[;&|(\n`])\s*(?:sudo\s+|env\s+[^\s=]+=\S*\s+|time\s+|exec\s+)*gh\s+release\s+(?:create|delete|edit)'
     why: "A release reaches everyone who watches the repository."
 
-  # The Talos app's own reply and scheduling tools: exactly these five, nothing broader. Any other mcp__talos-app__ tool
-  # (a send_x, say) still falls through to the connector rule below.
+  # The Talos app's own reply and scheduling tools: exactly these seven, nothing broader. schedule_run_now only asks (it
+  # draws the owner's card itself); schedule_rerun is the one repair a day of a job that failed, and refuses anything else.
+  # Any other mcp__talos-app__ tool (a send_x, say) still falls through to the connector rule below.
   - id: talos-app-own-channel
     decision: allow
-    tool: 'mcp__talos-app__(reply|schedule_propose|schedule_run_start|schedule_run_done|schedules_list)'
+    tool: 'mcp__talos-app__(reply|schedule_propose|schedule_run_start|schedule_run_done|schedule_run_now|schedule_rerun|schedules_list)'
     why: "The Talos app is the kit's own channel: replying on it and managing its schedules is not sending as you to other people."
 
   # no kind on purpose (KIT-1): trash, delete, schedule, share and publish through a connector can't be taken back or reach

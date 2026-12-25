@@ -38,6 +38,8 @@ personal-data and time-zone changes were also checked in the original repository
   range holds the placeholder paths (`/Users/alex`, `/Users/you`) that the tree itself carries. It now scans the range
   `CHRONOS_PR_BASE..HEAD` and skips, printing why, when `CHRONOS_PR_BASE` is not set; a base git does not know fails the test.
   Three tests pin that (575 tests in 21 files now). CI's `check` job does not set it.
+- **One copy (2026-12-24).** The older trimmed 0.5.0 copy the bridge's schedules tests ran against is deleted; they run
+  against this folder.
 
 ## Not changed yet (each a later step)
 
@@ -45,9 +47,6 @@ personal-data and time-zone changes were also checked in the original repository
   sets it up. The README gets a Talos section when the kit installs from this folder.
 - The kit (`kit/install.sh`) still clones the frozen repository. It switches to this folder in the next step, and that clone
   path goes away (`--chronos-path` stays, for development).
-- `third_party/chronos` is an older trimmed copy (0.5.0, with its own DIVERGENCE.md) that the bridge's schedules tests run
-  against. Until those tests move to this folder, a change here is not seen by them. Moving them is a later step, so that
-  this is the one copy.
 - Chronos's own suite (`tests/run.sh`) runs in CI's `check` job (scripts/ci-local/jobs-check.sh `step_chronos`), not in the
   push gate, so run it by hand before a change here (`bash apps/chronos/tests/run.sh`). The test that scans a PR's commits for
   home paths and addresses (`Hygiene.test_pr_diff_and_messages_have_no_home_paths_or_emails`) scans only the range in

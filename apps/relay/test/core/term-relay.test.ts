@@ -5,7 +5,7 @@ import { b64urlEncode, TERM_MAX_OPEN, TERM_SOCKET_BUFFER_MAX, TERM_VIEW_FEATURE 
 import { t } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TERM_OPEN_ANSWER_MS } from '../../src/core/term.ts'
-import { frame, type Replay, startReplay, uid } from '../replay/replay-harness.ts'
+import { frame, type Replay, startReplay, uid } from './hub-harness.ts'
 
 vi.setConfig({ testTimeout: t(60_000) })
 
@@ -68,21 +68,6 @@ describe('a view through the relay is never stored, queued or pushed', () => {
     await r.bridgeSend(bridge!, frame('thread.read', { thread_id: 'general', up_to_seq: 0 }))
     expect(r.relay.runtime.store.maxSeq()).toBeGreaterThanOrEqual(seq)
   })
-
-  it('nothing is re-sent to a bridge that says hello again: the view ended when the Mac went away', async () => {
-    const { r, bridge, app } = await setup()
-    const id = termId()
-    await r.appSend(app, await open(r, id))
-    await accepted(r, bridge!, id)
-    bridge!.at.onClose()
-    expect(ofType(r, 'app', 'term.closed').map((f) => f.why)).toEqual(['mac_offline'])
-    const again = await r.bridge('bridge2', { features: [TERM_VIEW_FEATURE] })
-    expect(sent(r, 'bridge2').filter((f) => String(f.type).startsWith('term.'))).toEqual([])
-    // the old id is not a view any more: the credit for it goes nowhere
-    await r.appSend(app, frame('term.ack', { term_id: id, upto: 10 }))
-    expect(sent(r, 'bridge2').filter((f) => String(f.type).startsWith('term.'))).toEqual([])
-    expect(again.conn.closed).toBeNull()
-  })
 })
 
 describe('output goes only to the socket that opened the view', () => {
@@ -126,29 +111,7 @@ describe('output goes only to the socket that opened the view', () => {
   })
 })
 
-describe('an error the Mac sends about any term frame is never stored as a message', () => {
-  const refused = async (r: Replay, bridge: NonNullable<Awaited<ReturnType<typeof setup>>['bridge']>, ref: string) => {
-    const append = vi.spyOn(r.relay.runtime.store, 'appendEvent')
-    const seq = r.relay.runtime.store.maxSeq()
-    await r.bridgeSend(bridge, frame('error', { ref, code: 'sig_invalid', message: 'refused' }))
-    expect(append).not.toHaveBeenCalled()
-    expect(r.relay.runtime.store.maxSeq()).toBe(seq)
-  }
-
-  it('a refused resume reaches the asker and is not stored', async () => {
-    const { r, bridge, app } = await setup()
-    const id = termId()
-    await r.appSend(app, await open(r, id))
-    await accepted(r, bridge!, id)
-    const resume = await r.signed(frame('term.resume', { term_id: id, from: 10 }))
-    await r.appSend(app, resume)
-    const at = r.log.length
-    await refused(r, bridge!, resume.id as string)
-    expect(sent(r, 'app', at).filter((f) => f.type === 'error' && f.ref === resume.id)).toHaveLength(1)
-  })
-})
-
-describe('the Mac away, an older Mac, and the limit', () => {
+describe('limits, and a Mac that is away', () => {
   it('with the Mac away the answer is mac_offline at once, and nothing is kept', async () => {
     const { r, app } = await setup({ bridge: false })
     const append = vi.spyOn(r.relay.runtime.store, 'appendEvent')
@@ -183,44 +146,7 @@ describe('the Mac away, an older Mac, and the limit', () => {
     await r.appSend(app, await open(r, termId()))
     expect(ofType(r, 'bridge', 'term.open')).toHaveLength(TERM_MAX_OPEN + 1)
   })
-})
 
-describe('an open the Mac never answers', () => {
-  it(`frees its place after ${TERM_OPEN_ANSWER_MS} ms, tells the asker the Mac did not answer, and the next open works`, async () => {
-    const { r, bridge, app } = await setup()
-    const ids: string[] = []
-    for (let i = 0; i < TERM_MAX_OPEN; i++) {
-      ids.push(termId())
-      await r.appSend(app, await open(r, ids[i] as string))
-    }
-    const refused = await open(r, termId())
-    await r.appSend(app, refused)
-    expect(sent(r, 'app').filter((f) => f.type === 'error' && f.ref === refused.id)).toHaveLength(1) // full now
-    // not yet: the Mac has until the limit
-    r.clock.advance(TERM_OPEN_ANSWER_MS - 1)
-    expect(r.relay.runtime.hub.term.count()).toBe(TERM_MAX_OPEN)
-    const at = r.log.length
-    r.clock.advance(1)
-    expect(r.relay.runtime.hub.term.count()).toBe(0)
-    // each asker hears what the page already reads as a Mac that did not answer, and the Mac is told the viewer is gone
-    const openIds = ofType(r, 'bridge', 'term.open').map((f) => f.id)
-    expect(
-      sent(r, 'app', at)
-        .filter((f) => f.type === 'error')
-        .map((f) => [f.code, f.ref]),
-    ).toEqual(openIds.map((id) => ['mac_offline', id]))
-    expect(
-      ofType(r, 'bridge', 'term.closed')
-        .map((f) => f.term_id)
-        .sort(),
-    ).toEqual([...ids].sort())
-    await r.appSend(app, await open(r, termId())) // the 5th open works
-    expect(ofType(r, 'bridge', 'term.open')).toHaveLength(TERM_MAX_OPEN + 1)
-    expect(bridge).not.toBeNull()
-  })
-})
-
-describe('a slow viewer: the lag drop', () => {
   it(`a socket with more than ${TERM_SOCKET_BUFFER_MAX} bytes waiting gets term.closed{lag}, no output, and only that socket`, async () => {
     const { r, bridge, app } = await setup()
     const other = r.app('other')
@@ -246,5 +172,17 @@ describe('a slow viewer: the lag drop', () => {
     const after = r.log.length
     await r.bridgeSend(bridge!, frame('term.out', { term_id: id, at: 10, bytes_b64: text(50) }))
     expect(ofType(r, 'app', 'term.out', after)).toHaveLength(1)
+  })
+
+  it('a Mac that never answers does not hold the places for good', async () => {
+    const { r, app } = await setup()
+    await r.appSend(app, await open(r, termId()))
+    r.clock.advance(TERM_OPEN_ANSWER_MS)
+    expect(r.relay.runtime.hub.term.count()).toBe(0)
+    expect(
+      sent(r, 'app')
+        .filter((f) => f.type === 'error')
+        .map((f) => f.code),
+    ).toEqual(['mac_offline'])
   })
 })

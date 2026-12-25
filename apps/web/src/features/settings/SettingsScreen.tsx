@@ -186,8 +186,8 @@ const panelLabels: Record<string, string> = {
   developer: 'Developer safeguards',
   'bug-reports': 'Report destination',
   health: 'Connection details',
-  storage: 'Message attachments',
-  limits: 'Thread agent limits',
+  storage: 'Chats and attachments',
+  limits: 'Thread agent limit',
   'work-wording': 'Work system wording and retention',
 }
 

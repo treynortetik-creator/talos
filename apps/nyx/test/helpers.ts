@@ -1,4 +1,5 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
 import pg from 'pg';
 import { migrate } from '../src/migrate.ts';
 import { withUser } from '../src/db.ts';
@@ -19,12 +20,34 @@ export interface TestDb {
   drop(): Promise<void>;
 }
 
+const MIGRATIONS = new URL('../migrations/', import.meta.url);
+
+/** The migrated database every test database is a copy of: made once per set of migrations on this server, by the first test that needs it. */
+async function template(boot: pg.Client): Promise<string> {
+  const hash = createHash('sha256');
+  for (const f of readdirSync(MIGRATIONS).sort()) hash.update(f).update(readFileSync(new URL(f, MIGRATIONS)));
+  const name = `nyx_t_7e3b1a7e${hash.digest('hex').slice(0, 12)}`; // hex only: scripts/e2e-seed.ts takes nothing else for a test database
+  const fresh = `${name}00`;
+  await boot.query('select pg_advisory_lock(7002)');
+  try {
+    if ((await boot.query('select 1 from pg_database where datname = $1', [name])).rows.length) return name;
+    await boot.query(`drop database if exists ${fresh} with (force)`); // left by a run that was stopped here
+    await boot.query(`create database ${fresh}`);
+    const pool = new pg.Pool({ connectionString: `${ADMIN_BASE}/${fresh}`, max: 1 });
+    await migrate(pool, APP_PASSWORD).finally(() => pool.end());
+    await boot.query(`alter database ${fresh} rename to ${name}`);
+    return name;
+  } finally {
+    await boot.query('select pg_advisory_unlock(7002)');
+  }
+}
+
 /** fakeNow: swap in the clock a test server can move (nyx.now() reads the setting nyx.now). Production's nyx.now() is plain now(). */
 export async function createTestDb(o: { fakeNow?: boolean } = {}): Promise<TestDb> {
   const name = `nyx_t_${randomBytes(6).toString('hex')}`;
   const boot = new pg.Client({ connectionString: `${ADMIN_BASE}/postgres` });
   await boot.connect();
-  await boot.query(`create database ${name}`);
+  await boot.query(`create database ${name} template ${await template(boot)}`);
   await boot.end();
   const adminUrl = `${ADMIN_BASE}/${name}`;
   // A pool with no 'error' listener turns one idle connection ended by the server into an uncaught exception, which fails the whole run
@@ -32,7 +55,8 @@ export async function createTestDb(o: { fakeNow?: boolean } = {}): Promise<TestD
   const onIdleError = (which: string) => (e: Error) => console.error(`test db ${name}: ${which} pool lost an idle connection:`, e.message);
   const admin = new pg.Pool({ connectionString: adminUrl, max: 4 });
   admin.on('error', onIdleError('admin'));
-  await migrate(admin, APP_PASSWORD);
+  await migrate(admin, APP_PASSWORD); // nothing left to apply: the role password and the checks
+  await admin.query(readFileSync(new URL('002_admin_temp.sql', MIGRATIONS), 'utf8')); // a copy does not take the rights on the database itself
   if (o.fakeNow ?? true) {
     await admin.query(`create or replace function nyx.now() returns timestamptz language sql stable set search_path = pg_catalog as $$
       select coalesce(nullif(pg_catalog.current_setting('nyx.now', true), '')::timestamptz, pg_catalog.now()) $$`);

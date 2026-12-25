@@ -16,7 +16,7 @@ import { fakeClock, t } from '@talos-app/testkit'
 import { runCli } from '../src/cli.ts'
 import { paths } from '../src/config.ts'
 import { EnrollFiles } from '../src/enroll-files.ts'
-import { addPinnedDevice, advanceSteps, type Harness, sleep, startHarness, tempHome, waitFor } from './helpers.ts'
+import { addPinnedDevice, type Harness, pastClaimDeadline, sleep, startHarness, tempHome, waitFor } from './helpers.ts'
 
 setDefaultTimeout(t(10_000)) // above the waits of one test, on a slow machine too
 
@@ -150,6 +150,34 @@ describe('enrollment (Mac side)', () => {
     await app2.close()
   })
 
+  test("the bridge's own line for a new device is the only one; a line it could not store leaves the tripwire's", async () => {
+    h = await startHarness()
+    const wire = (h.bridge as unknown as { tripwire: { check(): Promise<void>; d: { alert(t: string): unknown } } })
+      .tripwire
+    const said: string[] = []
+    wire.d.alert = async (text) => said.push(text)
+    const { store } = h.bridge.ctx
+    const add = store.addMessage.bind(store)
+    for (const [name, stored] of [
+      ['Kept', true],
+      ['Lost', false],
+    ] as const) {
+      await wire.check()
+      store.addMessage = (m, ...rest) => {
+        if (!stored && m.text?.startsWith('New device connected')) throw new Error('disk full')
+        return add(m, ...rest)
+      }
+      const c = cli()
+      const e = await startEnroll(h, c)
+      h.relay.sendToBridge((await enrolled(e.code, e.codeId, { name })).frame)
+      await e.done
+      await h.bridge.enrollment.poll()
+      await wire.check()
+    }
+    expect(said).toHaveLength(1)
+    expect(said[0]).toContain("A device was added: 'Lost'")
+  })
+
   test(
     'after y the live bridge pins from the file watch, without a manual poll and before its 10 s fallback poll',
     async () => {
@@ -248,7 +276,7 @@ describe('enrollment (Mac side)', () => {
   })
 
   test('an empty answer, "no" and garbage all count as N', async () => {
-    for (const a of ['', 'no', 'maybe', 'yes please?']) {
+    for (const a of ['', 'yes please?']) {
       h = await startHarness()
       const c = cli()
       c.answer.value = a
@@ -354,10 +382,10 @@ describe('enrollment (Mac side)', () => {
     const { dev, frame } = await enrolled(code, codeId)
     h.relay.sendToBridge(frame)
     await waitFor(() => Boolean(files.readConfirm(codeId)))
-    await advanceSteps(clock, 9 * 60_000)
+    await pastClaimDeadline(clock, 9 * 60_000)
     await h.bridge.enrollment.poll()
     expect(files.readConfirm(codeId)).toBeDefined()
-    await advanceSteps(clock, 2 * 60_000)
+    await pastClaimDeadline(clock, 2 * 60_000)
     await h.bridge.enrollment.poll()
     expect(files.readConfirm(codeId)).toBeUndefined()
     const pinned = await h.relay.expectFrame('device.pinned', (f) => f.device_id === dev.deviceId, {

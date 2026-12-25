@@ -34,8 +34,8 @@ const HEADER = `# Talos app: v2 features addendum (rev 2)
 >   \`HEALTH_TOKEN\` or \`HEALTH_CHECK_STALE_H\`, no \`health_check_stale\` push, no \`external_check\` field and no
 >   \`examples/health.yml\`. What stays: the relay watchdog (bridge and mod quiet, quiet window respected), optional ntfy,
 >   and \`GET /api/status\` behind Settings -> Health.
-> - **Owner defaults (V10):** search keeps 90 days by default and \`TALOS_APP_HISTORY_DAYS=0\` keeps text forever (the
->   setting ships in V0); shared items are read, summarised and drafted with no tap, and only side effects get a card.
+> - **Owner defaults (V10):** messages, and so search, are kept for good unless the owner sets a time
+>   (\`chat_keep_days\`); shared items are read, summarised and drafted with no tap, and only side effects get a card.
 `
 
 /** The calls above, applied to the sentences they change. Each must match exactly once. */

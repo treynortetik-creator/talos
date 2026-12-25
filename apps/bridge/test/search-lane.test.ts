@@ -6,6 +6,7 @@ import { mkFrame } from '@talos-app/testkit'
 import { openHistory } from '../src/history-store.ts'
 import { createSearchService } from '../src/search/install.ts'
 import { laneSearch } from '../src/search/lane.ts'
+import { searchMessages } from '../src/tools/search-messages.ts'
 import { tempHome } from './helpers.ts'
 
 const msg = (thread: string, text: string): MessageT => ({
@@ -45,6 +46,15 @@ describe('laneSearch', () => {
       expect(r.hits.map((h) => h.message_id)).toEqual([trip.id])
       expect(r.hits.every((h) => h.thread_id === 'trip')).toBe(true)
     }
+    // the agent's tool in a thread's session: another thread's messages stay out, whatever it asks for
+    const config = { dedicated: { enabled: true }, threads: [{ id: 'trip', session: 'dedicated' }] }
+    const ctx = { worker: { thread: 'trip' }, config: { config }, search: svc, store } as never
+    const out = (await searchMessages.handler(ctx, { query: 'ferry', thread_id: 'trip' })).content[0]?.text
+    expect(out).toContain('island')
+    expect(out).not.toContain('allotment')
+    // a sub-thread or linked one it may read is not searched: an error, never "nothing found"
+    const other = await searchMessages.handler(ctx, { query: 'ferry', thread_id: 'garden' })
+    expect(other.content[0]?.text).toBe('Search covers only your own thread. Use read_thread.')
     // the unwrapped service still sees both, so the filter is what narrows it
     expect((await svc.query(q('ferry'))).hits).toHaveLength(2)
     store.close()

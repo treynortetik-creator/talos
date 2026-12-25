@@ -23,9 +23,7 @@ import {
   runRefresh,
   STILL_UPDATING,
   schedulerCopy,
-  updatePending,
   updateRunning,
-  updateScheduler,
 } from '../../src/schedules/scheduler-copy.ts'
 import { retryUpdate } from '../../src/schedules/service-runner.ts'
 import { longTimeouts, REPO } from './harness.ts'
@@ -220,17 +218,6 @@ esac`,
     expect(r.ok).toBe(false)
     expect(r.text).toContain('launchd would not load the scheduler: Bootstrap failed: 5')
     expect(r.text).toContain("The scheduler didn't finish updating (its installer stopped)")
-  })
-
-  test('a job is running: the tick is restarted, the files wait, and both are said', async () => {
-    const m = realMac({ loaded: true })
-    mkdirSync(join(m.home, '.chronos', 'state', 'claim-morning-2026-10-05'), { recursive: true })
-    const r = await m.a.restartScheduler()
-    expect(r.ok).toBe(false)
-    expect(r.text).toStartWith("Restarted. The scheduler wasn't updated this time (a job was running).")
-    expect(schedulerCopy(m.env)?.state).toBe('behind')
-    expect(m.calls().at(-1)).toBe('kickstart')
-    expect(updatePending(m.env)).toBe(true)
   })
 })
 

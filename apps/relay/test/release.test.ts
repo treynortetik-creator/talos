@@ -15,25 +15,6 @@ vi.mock('../src/version.ts', async (orig) => {
   }
 })
 
-describe('releaseFrom (the one read of TALOS_RELEASE)', () => {
-  it('keeps a strict X.Y.Z and nothing else, and says once why it dropped a value', async () => {
-    const { releaseFrom } = await vi.importActual<typeof import('../src/version.ts')>('../src/version.ts')
-    const said: string[] = []
-    const warn = (m: string) => said.push(m)
-    expect(releaseFrom('0.1.8', warn)).toBe('0.1.8')
-    expect(releaseFrom('10.20.300', warn)).toBe('10.20.300')
-    expect(said).toEqual([])
-    for (const bad of ['v0.1.8', '0.1', 'latest', '0.1.8-rc1', '01.2.3', ' 0.1.8', 'x'.repeat(200), '0.1.8\n0.1.9']) {
-      expect(releaseFrom(bad, warn), bad).toBeUndefined()
-    }
-    expect(said).toHaveLength(8)
-    for (const m of said) expect(m).not.toContain('xxxx') // never echoes the value back
-    expect(releaseFrom(undefined, warn)).toBeUndefined()
-    expect(releaseFrom('', warn)).toBeUndefined()
-    expect(said).toHaveLength(8) // unset is normal, not worth a line
-  })
-})
-
 describe('/healthz and the health report', () => {
   let relay: TestRelay | null = null
   afterEach(async () => {

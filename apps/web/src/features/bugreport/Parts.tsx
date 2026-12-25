@@ -1,6 +1,7 @@
 // Pieces of the bug reporter that the desktop and phone layouts share.
 import { BUG_REPORT_LIMITS } from '@talos-app/protocol'
 import { useRef, useState } from 'react'
+import { getPlatform } from '../../lib/platform.ts'
 import { cn } from '../../ui/cn.ts'
 import { Button, Textarea } from '../../ui/index.ts'
 import { Annotator } from './Annotator.tsx'
@@ -55,11 +56,22 @@ export function PreviewBox({ r }: { r: Reporter }) {
 
 /** Sent or failed, said once and where the buttons are. */
 export function SendStatus({ r }: { r: Reporter }) {
+  const url = r.issueUrl
   if (r.phase.kind === 'sent')
     return (
-      <p role="status" className="text-sm text-ok">
-        {BUG_TEXT.sent}
-      </p>
+      <>
+        <p role="status" className="text-sm text-ok">
+          {BUG_TEXT.sent}
+        </p>
+        {url ? (
+          <div className="flex flex-col gap-1.5">
+            <p className="text-xs leading-normal text-text-2">{BUG_TEXT.github.note}</p>
+            <Button variant="outline" className="min-h-11" onClick={() => getPlatform().openExternal(url)}>
+              {BUG_TEXT.github.button}
+            </Button>
+          </div>
+        ) : null}
+      </>
     )
   if (r.phase.kind === 'failed')
     return (

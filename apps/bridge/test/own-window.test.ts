@@ -11,7 +11,7 @@ import { loadEnv, paths } from '../src/config.ts'
 import { DeviceStore } from '../src/devices.ts'
 import { type ConfirmFile, EnrollFiles } from '../src/enroll-files.ts'
 import { diskSync } from '../src/fsutil.ts'
-import { cmdOwnWindow, Lines, MAX_LINE_BYTES, type OwnWindowCli, parseAppLine } from '../src/own-window.ts'
+import { cmdOwnWindow, MAX_LINE_BYTES, type OwnWindowCli } from '../src/own-window.ts'
 import { type Harness, startHarness, tempHome, waitFor } from './helpers.ts'
 
 setDefaultTimeout(t(30_000))
@@ -429,21 +429,3 @@ for (const [name, between, count] of replays) {
     expect(told.map((f) => f.ok)).toEqual([true, true])
   })
 }
-
-test('stdin is cut at newlines, characters kept whole; the app can say three things, spelled exactly', async () => {
-  const input = new PassThrough()
-  const lines = new Lines(input)
-  const bytes = Buffer.from('{"a":"\u00e9"}\r\n{"t":"stop"}\r\n')
-  const mid = bytes.indexOf(0xc3) + 1 // inside the two bytes of the one character
-  for (const part of [bytes.subarray(0, mid), bytes.subarray(mid, mid + 6), bytes.subarray(mid + 6)]) input.write(part)
-  await new Promise((r) => setImmediate(r))
-  expect(lines.queue).toEqual(['{"a":"\u00e9"}\r', '{"t":"stop"}\r'])
-  const k = (await createDeviceKey()).publicJwk
-  expect(parseAppLine(lines.queue[1] as string)).toEqual({ t: 'stop' })
-  expect(parseAppLine('{"t":"registered","ok":false}')).toEqual({ t: 'registered', ok: false })
-  expect(parseAppLine(JSON.stringify({ t: 'key', jwk: k }))).toEqual({ t: 'key', jwk: k })
-  const jwks = [{ d: 'x' }, { crv: 'P-384' }, { x: `${k.x}=` }].map((o) => ({ ...k, ...o }))
-  const wrong = ['[]', 'null', '{"t":"stop","why":"x"}', '{"t":"registered","ok":"true"}']
-  for (const line of [...wrong, ...jwks.map((jwk) => JSON.stringify({ t: 'key', jwk }))])
-    expect(parseAppLine(line), line).toBeUndefined()
-})

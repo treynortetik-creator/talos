@@ -1,11 +1,11 @@
 // config.json keeps its last 20 versions under $TALOS_APP_HOME/config-history/, newest first, and a failing history write
 // never stops a config save.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ConfigFile } from '../src/config-file.ts'
-import { CONFIG_HISTORY_KEEP } from '../src/config-history.ts'
+import { CONFIG_HISTORY_KEEP, saveConfigVersion } from '../src/config-history.ts'
 
 const defaults = JSON.parse(readFileSync(join(import.meta.dir, '../../../examples/config.default.json'), 'utf8'))
 
@@ -59,4 +59,19 @@ describe('config version history', () => {
     expect(JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8')).agent.name).toBe('Atlas')
     expect(warned.some((m) => /config-history/.test(m))).toBe(true)
   })
+})
+
+test('after the clock is set back a new version is still kept, and a loose folder is closed to other users', () => {
+  const hist = join(dir, 'config-history')
+  mkdirSync(hist, { mode: 0o755 })
+  const save = (n: number) => {
+    writeFileSync(join(dir, 'config.json'), `{"n":${n}}`)
+    saveConfigVersion({ configPath: join(dir, 'config.json'), dir: hist })
+  }
+  for (let i = 0; i < CONFIG_HISTORY_KEEP; i++) save(i)
+  const ahead = new Date(Date.now() + 86_400_000)
+  for (const n of readdirSync(hist)) utimesSync(join(hist, n), ahead, ahead)
+  save(99)
+  expect(readdirSync(hist).map((n) => readFileSync(join(hist, n), 'utf8'))).toContain('{"n":99}')
+  expect(statSync(hist).mode & 0o777).toBe(0o700)
 })

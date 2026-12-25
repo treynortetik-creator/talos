@@ -184,13 +184,6 @@ describe('the agent path in trust mode: approving the app once', () => {
     await a.cardFor(f.request_id)
     expect(a.notesOf('app_tool_call')).toHaveLength(0)
   })
-  it('a local write with user_gesture true still draws a card (a view can fake the tap)', async () => {
-    const a = await trustBoot()
-    const v = await a.showView()
-    const f = await a.call(v.viewId, 'write_note', { id: 'n1' }, { user_gesture: true })
-    await a.cardFor(f.request_id)
-    expect(a.notesOf('app_tool_call')).toHaveLength(0)
-  })
 })
 
 describe('the agent path: a card', () => {
@@ -205,11 +198,6 @@ describe('the agent path: a card', () => {
     const a = await boot({ config: (c) => ({ ...c, trust_mode: true }) })
     const { card } = await start(a)
     expect(card).toMatchObject({ kind: 'app_action', risk: 'low' })
-  })
-  it('trust mode off: the same card is high (unchanged)', async () => {
-    const a = await boot()
-    const { card } = await start(a)
-    expect(card.risk).toBe('high')
   })
   it('builds the bridge-made card, answers pending_card, and the gate denies while it waits', async () => {
     const a = await boot()

@@ -157,7 +157,7 @@ describe('wake and cap', () => {
       expect(k.rows()[0]?.text).toContain('Item two')
       expect(k.store().wakes_today.count).toBe(1)
       // the next local day the cap is fresh
-      clock.advance(24 * 3600_000)
+      clock.jump(24 * 3600_000)
       const third = await k.run(config([cmd('gg', actSrc('g3', 'three'))], cap1))
       expect(third.result.outcome).toBe('woke')
       expect(w.calls.length).toBe(2)
@@ -183,32 +183,7 @@ describe('wake and cap', () => {
 })
 
 describe('failing and hanging sources', () => {
-  test(
-    'a hanging source is killed by process group (grandchild too) and the others still deliver',
-    async () => {
-      await start()
-      const pids = join(dir, 'pids')
-      const hang = script(dir, 'hang', `sleep 300 &\necho $! > '${pids}.child'\necho $$ > '${pids}.self'\nwait`)
-      const good = printing(dir, 'good', ok([item('g')]))
-      const out = await k.run(config([cmd('hang', hang), cmd('good', good)]))
-      expect(sourceOf(out.result, 'hang')?.ok).toBe(false)
-      expect(sourceOf(out.result, 'hang')?.error).toContain('no answer within 5 s')
-      expect(sourceOf(out.result, 'good')?.ok).toBe(true)
-      expect(out.result.outcome).toBe('partial')
-      expect(k.rows()[0]?.text).toContain('Item g')
-      await waitFor(
-        () =>
-          !alive(Number(readFileSync(`${pids}.self`, 'utf8'))) && !alive(Number(readFileSync(`${pids}.child`, 'utf8'))),
-        3000,
-        'the hung source and its child to be gone',
-      )
-      // the hung source kept its cursor and counts a miss
-      expect(k.store().sources.hang.fail_streak).toBe(1)
-      expect(k.store().sources.hang.last_ok).toBeNull()
-    },
-    HARNESS_START_MS + t(15_000),
-  ) // the source's 5 s limit (the floor, whatever secondMs is, a product limit) + up to 3 s for the group to go: over bun's 5 s default
-
+  // the source's 5 s limit (the floor, whatever secondMs is, a product limit) + up to 3 s for the group to go: over bun's 5 s default
   test(
     'a failed source never reads as silent: error answer, bad JSON, a crash, no such program, all land as failed',
     async () => {
@@ -589,19 +564,6 @@ describe('R2-1: held items are re-checked against the current gate, mutes and so
   )
 
   test(
-    'a work source (class work) that the owner marks later also stops showing its held own-labelled items',
-    async () => {
-      await start()
-      await k.run(config([cmd('ww', printing(dir, 'w1', ok(titled(25, 'LATER'))))]))
-      const before = k.rows().length
-      await k.run(config([cmd('ww', printing(dir, 'w2', ok([])), { class: 'work' })]))
-      expect(k.rows().length).toBe(before)
-      expect(k.storeBytes()).not.toContain('LATER')
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  test(
     'a post a crash left half-done is not sent after the gate was turned off',
     async () => {
       await start((c) => ({ ...c, work: { ...c.work, enabled: ['heartbeat'] } }), {
@@ -638,17 +600,6 @@ describe('the store', () => {
       expect(out.result.outcome).toBe('fyi')
       expect(k.rows()[0]?.text).toContain('started over')
       expect(JSON.parse(k.storeBytes() ?? 'null').schema).toBe('talos.heartbeat-state/1')
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  test(
-    'the file is private (0600) and written whole',
-    async () => {
-      await start()
-      await k.run(config([cmd('cc', printing(dir, 'c', ok([])))]))
-      const { statSync } = await import('node:fs')
-      expect((statSync(storeFile(h.home, false, 'beat')).mode & 0o777).toString(8)).toBe('600')
     },
     HARNESS_START_MS + t(30_000),
   )

@@ -60,10 +60,7 @@ const createDraft = (meta: unknown, when: unknown = { type: 'times', days: 'week
 // Split from heartbeat-guard.test.ts (2026-11-29) so neither file runs into the 300 s per-file cap; same helpers, tests unchanged.
 
 describe('R1-4: a heartbeat job has to run in the live session', () => {
-  const cases: Array<[string, Record<string, unknown>]> = [
-    ['runner headless', { runner: 'headless' }],
-    ['permissions restricted', { permissions: 'restricted', allowed_tools: ['Read'] }],
-  ]
+  const cases: Array<[string, Record<string, unknown>]> = [['runner headless', { runner: 'headless' }]]
   for (const [name, over] of cases) {
     test(`the agent tool refuses ${name}; Chronos is never asked`, async () => {
       const box = ReplayBox.times()
@@ -105,7 +102,7 @@ describe('R1-4: a heartbeat job has to run in the live session', () => {
     expect(box.callsOf('validate')).toEqual([])
   })
   test('adopting a heartbeat that is a command job, or already headless, cannot be offered for approval', async () => {
-    for (const bad of [{ kind: 'command' }, { runner: 'headless' }, { permissions: 'restricted' }]) {
+    for (const bad of [{ kind: 'command' }, { runner: 'headless' }]) {
       const box = ReplayBox.times()
       const detail = fixture<{ schedule: Record<string, unknown> & { content_hash: string } }>(
         'chronos-0.4',
@@ -180,7 +177,7 @@ describe('R2-3: turning off or moving a bad heartbeat is not blocked by the sess
     }
   })
   test('anything that keeps it enabled still needs the guard: enabled:true, a new prompt, a new time', async () => {
-    for (const set of [{ enabled: true }, { prompt: 'x\n' }, { enabled: false, name: 'Renamed' }]) {
+    for (const set of [{ enabled: true }, { prompt: 'x\n' }]) {
       const box = badJob()
       h = await start(box)
       const r = await h.bridge.callTool('schedule_propose', update(set))

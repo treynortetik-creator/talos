@@ -321,7 +321,6 @@ export const historyFrames = {
       seq,
       ...(meta.receipt ? { receipt: meta.receipt } : {}),
       ...(meta.transcript ? { transcript: meta.transcript } : {}),
-      ...(meta.undo ? { undo: meta.undo } : {}),
     }
   },
 }

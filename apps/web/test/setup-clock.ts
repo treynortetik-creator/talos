@@ -19,11 +19,12 @@ globalThis.Date = ShiftedDate as DateConstructor
 // signing, a freshly reset App mounting), which stretches on a loaded CI box; a wait only costs its full budget when
 // the condition never comes true. `findBy*` and `waitFor` (Testing Library) read `asyncUtilTimeout`; `vi.waitFor` takes
 // its own `timeout`, so it is wrapped to default to the same budget (an explicit timeout still wins).
-import { configure } from '@testing-library/react'
 import { vi } from 'vitest'
 
 const WAIT_BUDGET_MS = 5000
-configure({ asyncUtilTimeout: WAIT_BUDGET_MS })
+// a file without a page (environment node) does not pay for loading React
+if (typeof document !== 'undefined')
+  (await import('@testing-library/react')).configure({ asyncUtilTimeout: WAIT_BUDGET_MS })
 const rawWaitFor = vi.waitFor.bind(vi) as (cb: () => unknown, opts?: number | { timeout?: number }) => unknown
 vi.waitFor = ((cb: () => unknown, opts?: number | { timeout?: number; interval?: number }) =>
   rawWaitFor(cb, typeof opts === 'number' ? opts : { timeout: WAIT_BUDGET_MS, ...opts })) as typeof vi.waitFor

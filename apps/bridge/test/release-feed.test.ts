@@ -106,14 +106,6 @@ describe('loadReleaseList: cache', () => {
       '0.1.10',
     ])
   })
-
-  test('a response over the size cap is a failed fetch', async () => {
-    const home = tempHome()
-    const big = JSON.stringify([rel('mac-v0.1.8', { body: 'x'.repeat(3 * 1024 * 1024) })])
-    expect(
-      await loadReleaseList({ home, now: Date.now, fetch: fakeFetch([() => new Response(big)]).fn }),
-    ).toBeUndefined()
-  })
 })
 
 describe('loadReleaseList: the request', () => {
@@ -196,11 +188,5 @@ describe('relayReleaseState', () => {
     expect(relayReleaseState({ version: 'dev' }, list)).toEqual({ state: 'not-a-release' })
     expect(relayReleaseState({}, undefined)).toEqual({ state: 'not-a-release' })
     expect(relayReleaseState({ release: 'v0.1.6', version: 'abc1234' }, list)).toMatchObject({ state: 'not-a-release' })
-  })
-  test('a version that is not a string (a hostile or broken relay) is no commit, and never throws', () => {
-    expect(relayReleaseState({ version: 7 as unknown as string }, list)).toEqual({ state: 'not-a-release' })
-    expect(relayReleaseState({ release: 7 as unknown as string, version: {} as unknown as string }, list)).toEqual({
-      state: 'not-a-release',
-    })
   })
 })

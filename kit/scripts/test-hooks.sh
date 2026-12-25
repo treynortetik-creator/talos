@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# test-hooks.sh -- the enforcement hooks: claim gate, append-only guard, sub-agent log, statusline, channel debt.
+# test-hooks.sh -- the enforcement hooks: append-only guard, sub-agent log, statusline, channel debt.
 #
 # Each hook is fed the JSON the harness would send, inside a throwaway agent folder and a throwaway HOME, XDG state
 # and config folders. Nothing here touches your real ~/.claude, ~/.local/state, ~/.config, ~/.chronos or an agent.
@@ -29,41 +29,6 @@ js() { python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$1"; }
 
 # ---------------------------------------------------------------- state folder
 case "$SD" in "$XDG_STATE_HOME"/talos/agent-*) ok "hook state lives under XDG_STATE_HOME/talos/<name>-<hash>, outside the agent folder" ;; *) no "unexpected state dir: $SD" ;; esac
-
-# ================================================================ D1 claim-gate
-S1='{"last_assistant_message":"There is no such file in the project.","session_id":"s1"}'
-printf '%s' "$S1" | H claim-gate.py
-[ -s "$SD/claim-gate-pending.json" ] && ok "claim gate: an absolute claim with no evidence queues a notice" || no "claim gate: nothing queued"
-out="$(printf '{"prompt":"next","session_id":"s2"}' | H claim-gate.py inject)"
-{ [ -z "$out" ] && [ -s "$SD/claim-gate-pending.json" ]; } && ok "claim gate: another session does not collect (or consume) the notice" || no "claim gate: wrong session got the notice" "$out"
-out="$(printf '{"prompt":"next","session_id":"s1"}' | H claim-gate.py inject)"
-printf '%s' "$out" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert "CLAIM GATE" in d["hookSpecificOutput"]["additionalContext"] and "Do NOT re-send" in d["hookSpecificOutput"]["additionalContext"]' 2>/dev/null \
-  && ok "claim gate: the owning session gets the notice as context on its next prompt" || no "claim gate: inject output wrong" "$out"
-out="$(printf '{"prompt":"again","session_id":"s1"}' | H claim-gate.py inject)"
-[ -z "$out" ] && ok "claim gate: the notice is delivered once, then nothing" || no "claim gate: delivered twice" "$out"
-printf '%s' "$S1" | H claim-gate.py
-[ ! -s "$SD/claim-gate-pending.json" ] && ok "claim gate: the same message is never flagged twice" || no "claim gate: re-flagged the same message"
-
-clean_state() { rm -rf "$SD"; }
-for msg in 'There is no such file (checked: `ls memory`).' 'The export endpoint does not exist as of 2026-10-01.' \
-           'It is broken, see https://example.com/status for the outage.' 'The deploy ships once the tests are verified.' \
-           '| this row says there is no such thing | x |' 'It returned an empty list, so there is no match.'; do
-  clean_state; printf '{"last_assistant_message":%s,"session_id":"s9"}' "$(js "$msg")" | H claim-gate.py
-  [ ! -s "$SD/claim-gate-pending.json" ] || { no "claim gate: flagged a sentence that names evidence or is a plan: $msg"; }
-done
-ok "claim gate: backticks, a date, a URL, a plan, a table row and a stated result are not flagged"
-clean_state; printf '{"last_assistant_message":"That tool is broken and the API is not available.","session_id":"s3"}' | H claim-gate.py
-[ -s "$SD/claim-gate-pending.json" ] && ok "claim gate: 'is broken' / 'not available' with no evidence is flagged" || no "claim gate missed 'is broken'"
-clean_state; mkdir -p "$SD"; touch "$SD/claim-gate.off"
-printf '%s' "$S1" | H claim-gate.py
-[ ! -e "$SD/claim-gate-pending.json" ] && ok "claim gate: the kill-switch file in the state folder turns it off" || no "claim gate ignored claim-gate.off"
-rm -f "$SD/claim-gate.off"; printf '%s' "$S1" | TALOS_CLAIM_GATE_OFF=1 H claim-gate.py
-[ ! -e "$SD/claim-gate-pending.json" ] && ok "claim gate: TALOS_CLAIM_GATE_OFF=1 turns it off" || no "claim gate ignored the env kill switch"
-mkdir -p "$HOME/.chronos/switches"; touch "$HOME/.chronos/switches/claim-gate.off"
-printf '%s' "$S1" | H claim-gate.py
-[ ! -e "$SD/claim-gate-pending.json" ] && ok "claim gate: a switch in Chronos's kill-switch folder (the Control Room) turns it off too" || no "claim gate ignored the Chronos switch"
-rm -f "$HOME/.chronos/switches/claim-gate.off"
-grep -q '"claim-gate.off"' "$A/hooks/claim-gate.py" && ok "claim gate: the kill-switch file name is a string literal (so the Chronos Control Room offers the toggle)" || no "kill switch not a literal"
 
 # ================================================================ D2 append-only guard
 python3 -c "open('$A/memory/2026-10-01.md','w').write('x' * 1000)"
@@ -515,12 +480,12 @@ for name, cmd in guards.items():
 PY
 # the reminder hooks stay fail-OPEN even unattended: they cannot cause harm by failing
 bad=""
-for spec in "claim-gate.py" "claim-gate.py inject" "agent-log.py" "statusline.py" "channel-debt.py arm" "channel-debt.py check" "channel-debt.py clear" "hands-free.py check" "hands-free.py note"; do
+for spec in "agent-log.py" "statusline.py" "channel-debt.py arm" "channel-debt.py check" "channel-debt.py clear" "hands-free.py check" "hands-free.py note"; do
   # shellcheck disable=SC2086
   out="$(printf '\xff\xfe not json {' | ( cd "$A" && CHRONOS_RUN=1 python3 hooks/$spec 2>&1 ))"; rc=$?
   { [ "$rc" = 0 ] && ! <<<"$out" grep -qi 'traceback\|"deny"\|"block"'; } || bad="$bad [$spec rc=$rc]"
 done
-[ -z "$bad" ] && ok "reminder hooks (claim gate, channel debt, agent log, status line, hands-free) stay fail-open when unattended" || no "a reminder hook blocked or crashed unattended:$bad"
+[ -z "$bad" ] && ok "reminder hooks (channel debt, agent log, status line, hands-free) stay fail-open when unattended" || no "a reminder hook blocked or crashed unattended:$bad"
 # a HUNG guard: Claude Code treats a hook that outlives its timeout as a non-blocking error, so the action would run unchecked.
 # Each guard arms an alarm well inside that: a live session is allowed through, an unattended run is blocked. (stdin is held
 # open for a few seconds so the guard sits in its read; the alarm is shortened to 1s for the test.)
@@ -647,7 +612,7 @@ rm -f "$V/_guard-terms.txt"
 
 # ================================================================ every hook fails open on garbage
 bad=""
-for spec in "hands-free.py check" "hands-free.py note" "check-vault.py" "claim-gate.py" "claim-gate.py inject" "append-only-guard.py" "timeline-guard.py" "agent-log.py" "statusline.py" "channel-debt.py arm" "channel-debt.py check" "channel-debt.py clear" "channel-debt.py reset"; do
+for spec in "hands-free.py check" "hands-free.py note" "check-vault.py" "append-only-guard.py" "timeline-guard.py" "agent-log.py" "statusline.py" "channel-debt.py arm" "channel-debt.py check" "channel-debt.py clear" "channel-debt.py reset"; do
   # shellcheck disable=SC2086
   out="$(printf '\xff\xfe not json {' | ( cd "$A" && python3 hooks/$spec 2>&1 ))"; rc=$?
   { [ "$rc" = 0 ] && ! <<<"$out" grep -qi traceback; } || bad="$bad [$spec rc=$rc]"

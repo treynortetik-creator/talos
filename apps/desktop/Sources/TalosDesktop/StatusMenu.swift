@@ -28,7 +28,7 @@ struct StatusMenuContent: View {
       Button(StatusMenuModel.title(fix)) { perform(fix) }
     }
     Divider()
-    Button(MacWords.openTalos) { web.show() }
+    Button(MacWords.openTalos) { if !SetupForward.takes(model: model, via: { openWindow(id: $0) }) { web.show() } }
       .onAppear { web.refreshDevicePinned(useCachedId: true) }
       .keyboardShortcut("t")
     Button(MacWords.sendQuickMessage) { QuickCompose.shared.show(anchor: QuickCompose.shared.anchorProvider?()) }

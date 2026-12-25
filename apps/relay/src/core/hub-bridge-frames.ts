@@ -316,7 +316,7 @@ export const bridgeFrames = {
   /**
    * `delivered` / `seen` from the Mac. A receipt that moves a message this relay holds forward is stored for apps, in
    * the same transaction as the message's meta, so a device that was away (the phone that sent it, now in the
-   * background) gets it in its catch-up (and with it, the message's undo point); before, it was only sent to the sockets open at that moment and the row stayed
+   * background) gets it in its catch-up; before, it was only sent to the sockets open at that moment and the row stayed
    * on "Sent". Anything else is passed on live as it always was and not stored: a repeat, a `delivered` after `seen`,
    * or a message id this relay never took.
    */
@@ -339,43 +339,18 @@ export const bridgeFrames = {
       return
     }
     const forward = before !== frame.state && !(before === 'seen' && frame.state === 'delivered')
-    // A message's undo point (undo.ts), only for a message this relay took and in a state it knows: anything else is
-    // never kept or passed on. It is kept whenever it is new, even on a receipt that moves nothing forward (the bridge
-    // sends a second `delivered` for a point recorded after the hand-over), and stored for apps with the receipt state
-    // the message already has, so a `delivered` after `seen` never takes the row back.
-    const undo = known ? frame.undo : undefined
-    const { undo: _dropped, ...plain } = raw
-    if (undo && meta.undo?.state !== undo.state) {
-      const shown = forward ? frame.state : (before ?? frame.state)
-      const stamped = store.db.transaction(() => {
-        if (forward) store.setReceipt(frame.message_id, frame.state)
-        store.setUndo(frame.message_id, undo.state)
-        return this.stampForApps(mkFrame(this.d.clock, 'receipt', { message_id: frame.message_id, state: shown, undo }))
-      })()
-      if (frame.state === 'seen') this.clearQueuedTimer(frame.message_id)
-      this.fanOut(stamped)
-      return
-    }
     if (!known || !forward) {
       // a repeat, or a `delivered` after `seen`, never takes a message this relay holds back
       if (!known) store.setReceipt(frame.message_id, frame.state)
       if (frame.state === 'seen') this.clearQueuedTimer(frame.message_id)
       // a `delivered` after `seen` is not passed on either: an app that already shows Seen would step back to Delivered
       if (known && before === 'seen' && frame.state === 'delivered') return
-      this.fanOut(undo ? raw : plain)
+      this.fanOut(raw)
       return
     }
-    // a step forward carries the point the message already has, so the newest stored receipt never reads as "none"
-    const mark = undo ?? meta.undo
     const stamped = store.db.transaction(() => {
       store.setReceipt(frame.message_id, frame.state)
-      return this.stampForApps(
-        mkFrame(this.d.clock, 'receipt', {
-          message_id: frame.message_id,
-          state: frame.state,
-          ...(mark ? { undo: mark } : {}),
-        }),
-      )
+      return this.stampForApps(mkFrame(this.d.clock, 'receipt', { message_id: frame.message_id, state: frame.state }))
     })()
     if (frame.state === 'seen') this.clearQueuedTimer(frame.message_id)
     this.fanOut(stamped)

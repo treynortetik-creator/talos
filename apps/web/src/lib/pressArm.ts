@@ -21,6 +21,8 @@ export const armClock = {
   },
 }
 const LAG_MAX_MS = 5000
+/** How often the places are looked at without being told of a change. */
+const LOOK_MS = 200
 /** A button that moved by no more than this has not moved. */
 const MOVE_PX = 8
 
@@ -231,7 +233,17 @@ function watch(): () => void {
   document.addEventListener('visibilitychange', shown)
   window.addEventListener('resize', now)
   window.visualViewport?.addEventListener('resize', now)
+  // Not every move is announced: the root element and the style sheets lie outside what is watched, and a page may stop drawing
+  // frames while its timers still run. A move is dated when it is seen, so one first seen at a press would refuse that press.
+  let asked = 0
+  const clock = setInterval(() => {
+    // the frame asked for a tick ago has still not come: look without it
+    if (frame && frame === asked) sweepPlaces()
+    else later()
+    asked = frame
+  }, LOOK_MS)
   return () => {
+    clearInterval(clock)
     changes.disconnect()
     for (const type of settled) document.removeEventListener(type, later, true)
     document.removeEventListener('scroll', now, true)

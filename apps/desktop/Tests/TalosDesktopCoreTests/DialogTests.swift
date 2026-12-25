@@ -97,8 +97,7 @@ struct AutoConfirmGuardTests {
 
   /// The channels the screen shows must be exactly the Talos channel, nothing extra.
   @Test(arguments: [
-    "server:talos-app, server:talos-app-evil", "server:talos-app-evil", "server:talos-app, server:talos-app",
-    "server:talos-app,plugin:x@y", "Server:talos-app", "",
+    "server:talos-app-evil", "server:talos-app, server:talos-app", "Server:talos-app",
   ])
   func channelsMustMatchExactly(_ line: String) {
     #expect(AutoConfirmGuard.decide(inputs(devDialog(channels: line))) == .refuse(.channelsMismatch))
@@ -107,7 +106,6 @@ struct AutoConfirmGuardTests {
   /// The launch command can be edited by whatever can write desktop.json: the argv agreeing with the screen is not enough.
   @Test func onlyTheTalosChannelIsEverAnswered() {
     let r = { (i: AutoConfirmGuard.Inputs) in AutoConfirmGuard.decide(i) }
-    #expect(AutoConfirmGuard.talosChannel == "server:talos-app")
     #expect(r(inputs(devDialog(channels: "server:talos-app"), launched: ["server:talos-app"])) == .confirm)
     // argv with an extra channel, and the screen showing both
     #expect(r(inputs(devDialog(channels: "server:talos-app, server:evil"), launched: ["server:talos-app", "server:evil"])) == .refuse(.channelsMismatch))

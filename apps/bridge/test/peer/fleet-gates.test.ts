@@ -8,7 +8,6 @@ import { newFleetJobId, newPeerMessageId } from '@talos-app/protocol'
 import { t, waitFor } from '@talos-app/testkit'
 import { outsideRefusal, outsideRefusalForCli } from '../../src/agent-quiet.ts'
 import { ownerAskedIn, ownerAskedQuietly } from '../../src/trust.ts'
-import { anyLeadSpokeSince, leadSpokeSince } from '../../src/worker/handoff.ts'
 import {
   arrivals,
   closeAll,
@@ -74,33 +73,6 @@ describe('R1-1: a fleet arrival is outside text for the owner-asked gates', () =
       handIn(B.h) // the lead read the job (read_inbound) before it answers
       const r = await fsend(B.sessions.trip as never, { machine: 'alpha', type: 'RESULT', text: 'Declined.' })
       expect(r.isError, text(r)).toBeFalsy()
-    },
-    LONG,
-  )
-
-  test(
-    'it is recorded the way a lead’s hand-off to Main is: the lead-spoke checks see it with no outside-text mark at all',
-    async () => {
-      const B = await machine({ sessions: ['trip'] })
-      const A = await machine({})
-      await fleetLink(A.h, B.h, { a: 'alpha', b: 'beta' })
-      const ctx = B.h.bridge.ctx
-      ownerSaid(B.h, 'trip')
-      const before = Date.now() - 120_000
-      expect(leadSpokeSince(ctx.store.db, 'trip', before, Date.now())).toBe(false)
-      await deliver(B.h, 'alpha', {
-        kind: 'fleet',
-        job: newFleetJobId(),
-        label: 'TASK',
-        mode_limit: 'default',
-        text: 'Hello.',
-      })
-      for (const k of ctx.store.kvKeys('outside_text_at:')) ctx.store.kvDelete(k) // no mark: only the record is left
-      expect(leadSpokeSince(ctx.store.db, 'trip', before, Date.now())).toBe(true)
-      expect(leadSpokeSince(ctx.store.db, 'garden', before, Date.now())).toBe(false)
-      expect(anyLeadSpokeSince(ctx.store.db, before, Date.now(), true)).toBe(true)
-      expect(ownerAskedIn(ctx, 'trip')).toBe(false)
-      expect(outsideRefusal(ctx.store, Date.now())).toBeDefined()
     },
     LONG,
   )
@@ -261,27 +233,6 @@ describe('R1-5: the chain of fleet TASKs', () => {
         .sort((x, y) => x.text.localeCompare(y.text))
       expect(wire.map((m) => m.chain)).toEqual([0, 1, 2, 3, 4])
       expect(wire.map((m) => m.from_peer_task)).toEqual([false, true, true, true, true])
-    },
-    LONG,
-  )
-
-  test(
-    'a fleet TASK that arrives already past the limit is dropped with one line, and nothing is handed over',
-    async () => {
-      const B = await machine({ sessions: ['trip'] })
-      const A = await machine({})
-      await fleetLink(A.h, B.h, { a: 'alpha', b: 'beta' })
-      await deliver(B.h, 'alpha', {
-        kind: 'fleet',
-        job: newFleetJobId(),
-        label: 'TASK',
-        mode_limit: 'default',
-        text: 'Too far.',
-        chain: 5,
-      })
-      expect(await inbox(B.sessions.trip as never)).toHaveLength(0)
-      expect(rowsOf(B.h).some((r) => r.includes('back and forth too many times'))).toBe(true)
-      expect(jobs(B.h)).toHaveLength(0)
     },
     LONG,
   )

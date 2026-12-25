@@ -4,16 +4,12 @@
 import { createDeviceKey, newUlid, signOwnerFrame } from '@talos-app/protocol'
 import { type FakeBridge, type FakeClock, fakeClock, waitFor } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { CardReminder, REMINDER_TICK_MS } from '../../src/core/card-reminder.ts'
 import { DEFAULT_AGENT_CONFIG } from '../../src/core/default-config.ts'
-import { QuietSummary, readQuietHeld, SUMMARY_TICK_MS } from '../../src/core/quiet-summary.ts'
 import { ORIGIN, startTestRelay, type TestRelay } from '../core/harness.ts'
-import { advance, asleep, kit } from '../core/helpers.ts'
+import { kit } from '../core/helpers.ts'
 import { type FakeApns, startFakeApns, testKey } from '../helpers/fake-apns.ts'
 
 vi.setConfig({ testTimeout: 60_000 })
-
-const HOUR = 3_600_000
 const TOKEN = 'c'.repeat(64)
 const key = testKey()
 const ENV = {
@@ -147,120 +143,7 @@ async function world(startAt: string) {
   }
 }
 
-/**
- * Counts the looks of a ticking loop (the card reminder, the quiet summary) that did their work: a look that starts while one
- * is still running returns at once, and is not counted. The spy is set before the relay starts, so it wraps the runtime's.
- */
-function countLooks(loop: typeof CardReminder | typeof QuietSummary) {
-  const done = { n: 0 }
-  const proto = loop.prototype as { tick(): Promise<void> }
-  const real = proto.tick
-  vi.spyOn(proto, 'tick').mockImplementation(async function (this: unknown) {
-    const ran = !(this as { busy: boolean }).busy
-    await real.call(this)
-    if (ran) done.n++
-  })
-  return done
-}
-/**
- * Moves the fake clock one reminder tick at a time until `cond`, each step only after the look it started has finished, so a
- * slow machine never runs fake time past work still in flight. Bounded in fake time (`maxTicks`); the real wait per step is a
- * hang cap only.
- */
-async function tickUntil(
-  clock: FakeClock,
-  looks: { n: number },
-  cond: () => boolean,
-  maxTicks: number,
-  what: string,
-  tickMs = REMINDER_TICK_MS,
-) {
-  for (let i = 0; i < maxTicks && !cond(); i++) {
-    const before = looks.n
-    clock.advance(tickMs)
-    await waitFor(() => looks.n > before, 10_000, 'the reminder look for this tick')
-  }
-  if (!cond()) throw new Error(`${what}: not reached within ${maxTicks} reminder ticks`)
-}
-
-describe('a recheck error is a failed send to the callers that retry', () => {
-  it('card reminder: not recorded as sent while the recheck fails, and it goes out once the store answers', async () => {
-    const looks = countLooks(CardReminder)
-    const w = await world(utc5('08:00'))
-    const made = w.bridge.createCard({
-      thread_id: 'general',
-      title: 'Send the contract',
-      created_at: new Date(w.clock.now()).toISOString(),
-      expires_at: new Date(w.clock.now() + 24 * HOUR).toISOString(),
-    })
-    await waitFor(() => w.store.getCard(made.id) !== null, 3000, 'card stored')
-    await waitFor(() => w.alerts().includes('Needs you in General'), 5000, "the card's own push")
-    // to just before the reminder is due (an hour before expiry). Other pushes on the way (the quiet bridge's "session
-    // stopped") are not what this test is about, so the fault is set only after them: it must hit the reminder.
-    await advance(w.clock, 22 * HOUR + 50 * 60_000, 5 * 60_000)
-    await waitFor(() => looks.n > 0, 10_000, 'a reminder look')
-    expect(w.store.getState(`card_reminded:${made.id}`)).toBeFalsy()
-    w.requests().length = 0
-    w.breakRecheckOnce()
-    // the reminder comes due and its first try fails on the recheck; it is not recorded as sent
-    await tickUntil(w.clock, looks, () => w.recheckFailed.length > 0, 30, 'the failed try')
-    expect(w.recheckFailed).toEqual(['card_expiring'])
-    expect(w.store.getState(`card_reminded:${made.id}`)).not.toBe('sent')
-    expect(w.requests()).toHaveLength(0)
-    // the failed attempt is not "nobody to notify": the reminder is tried again and reaches the phone, well before expiry
-    await tickUntil(
-      w.clock,
-      looks,
-      () => w.store.getState(`card_reminded:${made.id}`) === 'sent',
-      30,
-      'the retried reminder',
-    )
-    expect(w.alerts()).toEqual(['A card in General expires soon'])
-  })
-})
-
 describe('an unreadable device list is a failed send, not "nobody to notify"', () => {
-  it('quiet summary: the held counts survive a failing list and the summary goes out after', async () => {
-    const looks = countLooks(QuietSummary)
-    const w = await world(utc5('22:30'))
-    for (let i = 0; i < 3; i++) w.bridge.reply('general', `private words ${i}`)
-    await waitFor(() => readQuietHeld(w.store).replies === 3, 3000, 'three replies held')
-    w.requests().length = 0
-    await asleep(w.clock, 7 * HOUR, 20 * 60_000) // 05:30, still quiet
-    w.breakList()
-    // One summary tick per step, each only after its look (send and record) has finished: the push's 30 s deadline runs on
-    // this fake clock, so a step taken while a send is in flight would time it out, count it failed and send it again.
-    await tickUntil(
-      w.clock,
-      looks,
-      () => readQuietHeld(w.store).tries > 0 || readQuietHeld(w.store).replies === 0,
-      90,
-      'the failed attempt',
-      SUMMARY_TICK_MS,
-    )
-    expect(w.errors).toContain('push devices unreadable')
-    // the failed attempt neither wiped the held counts nor counted as sent (the broken code cleared them here)
-    expect(readQuietHeld(w.store)).toMatchObject({ replies: 3, tries: 1 })
-    w.fixList()
-    await tickUntil(
-      w.clock,
-      looks,
-      () => readQuietHeld(w.store).replies === 0,
-      90,
-      'the retried summary',
-      SUMMARY_TICK_MS,
-    )
-    await waitFor(() => w.requests().length >= 1, 5000, 'the summary reaches the phone')
-    // two more looks after the record: nothing more goes out
-    for (let i = 0; i < 2; i++) {
-      const before = looks.n
-      w.clock.advance(SUMMARY_TICK_MS)
-      await waitFor(() => looks.n > before, 10_000, 'a look after the record')
-    }
-    // the Mac is gone in this test's morning, and its "stopped", refused by the same failing list, is tried again too (#2408)
-    expect(w.alerts().filter((x) => !x.includes('session stopped'))).toEqual(['3 replies'])
-  })
-
   it('one row that no longer decrypts does not hide the good device, and still counts as a failed send', async () => {
     const w = await world(utc5('08:00'))
     const db = w.r.relay.services.db

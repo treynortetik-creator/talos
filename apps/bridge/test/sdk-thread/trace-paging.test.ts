@@ -76,7 +76,7 @@ describe('the live tail', () => {
 describe('the service', () => {
   const sdk = (home: string, id = 'main') =>
     fileSdkStore(home).save(id, {
-      entry: WorkerEntry.parse({ state: 'live', tmux: `t-${id}`, cwd: '/home/alex/main', runtime: 'sdk' }),
+      entry: WorkerEntry.parse({ state: 'live', tmux: `t-${id}`, cwd: '/nohome/alex/main', runtime: 'sdk' }),
       owed: false,
       start: null,
     })

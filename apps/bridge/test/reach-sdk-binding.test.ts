@@ -55,6 +55,12 @@ describe('reachThread for a schedule on a thread with a live session', () => {
     ;(f.threads.talos as { stopped_why?: string }).stopped_why = 'owner'
     expect(reach(f, true)).toMatchObject({ to: 'fallback', why: 'stopping_owner' })
   })
+
+  test.each(['idle', 'cap'])('a message while an sdk thread goes to sleep (%s) starts it again', (stopped_why) => {
+    const f = file({ runtime: 'sdk', state: 'stopping' })
+    Object.assign(f.threads.talos as object, { stopped_why })
+    expect(reach(f, true)).toEqual({ to: 'worker', thread: 'talos', cold: true })
+  })
 })
 
 // #2422: a start refused only because the thread's folder was not there is tried again by the next message once a folder is there
@@ -87,7 +93,7 @@ describe('reachThread for an sdk thread whose folder was missing at its start', 
         ...ctx.config,
         config: { threads: [{ id: 'talos', ...(opts.cwd ? { session_opts: { cwd: opts.cwd } } : {}) }] },
       },
-      ...(opts.main ? { undo: { mainFolder: () => opts.main } } : {}),
+      ...(opts.main ? { mainSession: { folder: () => opts.main } } : {}),
     } as unknown as BridgeContext
     return reachThread(
       {

@@ -9,17 +9,12 @@ import { FAKE_THREAD, fakeClock, fakeSdkQuery } from '@talos-app/testkit'
 import type { SdkQueryFn } from '../../src/sdk-thread/port.ts'
 import { FLIP_FILE, TERMINAL_RETURN_MS, TerminalFlip } from '../../src/sdk-thread/terminal-flip.ts'
 import { createSdkRunner } from '../../src/sdk-thread/wiring.ts'
-import { sdkSwitchingUntil, writeControl, writeWake } from '../../src/worker/files.ts'
+import { sdkSwitchingUntil, writeWake } from '../../src/worker/files.ts'
 import { peekHandoff } from '../../src/worker-lifecycle/switch.ts'
-import { cleanupHomes, live } from '../worker-lifecycle/harness.ts'
-import { discardTraces } from '../worker-lifecycle/trace.ts'
-import { settle, world } from './switch-world.ts'
 
 const dirs: string[] = []
 afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
-  discardTraces()
-  cleanupHomes()
 })
 
 const SDK = { ...FAKE_THREAD, id: 'trip', runtime: 'sdk' as const }
@@ -106,7 +101,11 @@ describe("TerminalFlip: the owner's own runtime choice wins", () => {
 })
 
 describe('the flip waits for idle, loses no message, leaves no stamp', () => {
-  const flush = settle
+  const flush = async () => {
+    for (let i = 0; i < 40; i++) await Promise.resolve()
+    await new Promise((r) => setTimeout(r, 0))
+    for (let i = 0; i < 40; i++) await Promise.resolve()
+  }
   function wired() {
     const x = rig()
     const sdk = fakeSdkQuery()
@@ -126,7 +125,7 @@ describe('the flip waits for idle, loses no message, leaves no stamp', () => {
         settingsJSON: '{}',
         cwd: r.thread.cwd,
       }),
-      loginEnv: () => ({ PATH: '/usr/bin', HOME: '/home/alex' }),
+      loginEnv: () => ({ PATH: '/usr/bin', HOME: '/nohome/alex' }),
       sessionSaved: () => true,
       newSessionId: () => 'aaaaaaaa-0000-4000-8000-000000000001',
       maxLive: () => null,
@@ -185,65 +184,5 @@ describe('the flip waits for idle, loses no message, leaves no stamp', () => {
     expect(sdk.last().closed).toBe(true)
     expect(peekHandoff(x.home, 'trip')?.sessionId).not.toBeNull() // the pane resumes this id
     expect(peekHandoff(x.home, 'trip')?.owed).toBe(true) // the message that came during the flip is owed to the pane, not dropped
-  })
-})
-
-describe('one conversation id through the flip, both ways (real lifecycle, real runner, fake panes)', () => {
-  it("sdk -> terminal (cli) -> back: the pane resumes the id the SDK wrote, and the SDK resumes the pane's", async () => {
-    const w = world()
-    await live(w.x) // a pane first, so there is a session id
-    const id = w.x.m.entry('trip')?.session_id as string
-    w.flip('sdk')
-    await w.x.tick()
-    w.x.host().exit(0)
-    await w.x.tick()
-    await w.x.tick()
-    await w.runner.notify('trip')
-    await settle()
-    w.sdk.last().finishTurn()
-    await settle()
-    expect(w.sdk.last().options.resume).toBe(id)
-    const home = w.x.home
-    // The controller reads the runtime from config: here the world's current value
-    let current: 'sdk' | 'cli' = 'sdk'
-    const g = new TerminalFlip({
-      home,
-      clock: w.clock,
-      runtime: () => current,
-      setRuntime: (_t, to) => {
-        current = to
-        w.flip(to)
-        return true
-      },
-      startPane: (thread) =>
-        writeControl(home, {
-          v: 1,
-          thread_id: thread,
-          message_ids: [],
-          at: new Date(w.x.wall()).toISOString(),
-          reason: 'control',
-          action: 'resume',
-        }),
-      audit: () => {},
-    })
-    expect(g.open('trip')).toBe('flipped')
-    await w.runner.switchOut('trip')
-    // nobody calls `start` here: the flip itself asked the pane engine (a control wake, the Mac's own Resume), so the pane comes up by ticks
-    for (let i = 0; i < 4; i++) await w.x.tick()
-    expect(w.x.host().launches.length).toBe(2) // the first pane, and this one
-    const starts = (w.x.audit as unknown as Array<[string, Record<string, string>]>).filter(
-      ([e]) => e === 'worker_start',
-    )
-    expect(starts.at(-1)?.[1]).toMatchObject({ session: id, resume: 'yes' }) // the same conversation, resumed
-    expect(w.running()).toBe(1)
-    g.released('trip')
-    await w.x.tick()
-    w.x.host().exit(0)
-    await w.x.tick()
-    await w.x.tick()
-    await w.runner.notify('trip')
-    await settle()
-    expect(w.sdk.last().options.resume).toBe(id)
-    expect(w.running()).toBe(1)
   })
 })

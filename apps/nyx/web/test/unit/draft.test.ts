@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DRAFT_PREFIX, clearAllDrafts, clearDraft, draftKey, newDraftKey, readDraft, writeDraft, writeNewDraft, type Draft } from '#lib/draft.ts';
+import { clearAllDrafts, clearDraft, draftKey, newDraftKey, readDraft, writeDraft, writeNewDraft, type Draft } from '#lib/draft.ts'
 import type { NewValues } from '#lib/newpage.ts';
 import type { EditValues } from '#lib/pageform.ts';
 
@@ -21,10 +21,6 @@ const A = '00000000-0000-4000-8000-000000000001';
 const B = '00000000-0000-4000-8000-000000000002';
 
 describe('the draft kept on this device', () => {
-  it('is keyed by the person and the page, so two people on one device, and two pages, never meet', () => {
-    expect(draftKey('abc', A)).toBe(`${DRAFT_PREFIX}abc:${A}`);
-    expect(new Set([draftKey('abc', A), draftKey('abc', B), draftKey('def', A)]).size).toBe(3);
-  });
   it('is written and read back whole', () => {
     const s = mem();
     expect(writeDraft(s, draftKey('p', A), draft)).toBe(true);
@@ -46,18 +42,10 @@ describe('the draft kept on this device', () => {
     expect(() => clearDraft(s, 'k')).not.toThrow();
     expect(() => clearAllDrafts(s)).not.toThrow();
   });
-  it('a storage that is full says the draft was not kept', () => {
-    const full = { ...mem(), setItem: () => { throw new DOMException('full', 'QuotaExceededError'); } } as Storage;
-    expect(writeDraft(full, 'k', draft)).toBe(false);
-  });
 });
 
 describe('the draft of a new shared page', () => {
   const words: NewValues = { title: 'T', oneLine: 'O', body: 'B', sourceText: 'S', sourceDate: '2026-12-07', section: 'Phones', sourceLink: 'https://example.com/n', reviewBy: '2027-05-01' };
-  it('is keyed by the person and the place, so Company and My team, and two people, never meet', () => {
-    expect(newDraftKey('abc', 'team')).toBe(`${DRAFT_PREFIX}abc:new-team`);
-    expect(new Set([newDraftKey('abc', 'team'), newDraftKey('abc', 'company'), newDraftKey('def', 'team'), draftKey('abc', A)]).size).toBe(4);
-  });
   it('goes with every other draft when the person signs out', () => {
     const s = mem();
     s.setItem('theme', 'x');

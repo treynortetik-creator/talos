@@ -13,7 +13,7 @@ const proc = (pid: number, over: Partial<Proc> = {}): Proc => ({
   pid,
   pgid: pid,
   argv: ['claude'],
-  cwd: `/home/alex/p${pid}`,
+  cwd: `/nohome/alex/p${pid}`,
   startEpochS: 1000,
   ...over,
 })
@@ -31,7 +31,7 @@ describe('claude agents --json', () => {
     const text = JSON.stringify([
       {
         pid: 11385,
-        cwd: '/home/alex',
+        cwd: '/nohome/alex',
         kind: 'interactive',
         startedAt: 1,
         sessionId: 's1',
@@ -43,7 +43,7 @@ describe('claude agents --json', () => {
     ])
     const list = parseAgents(text)
     expect(list).toEqual([
-      { kind: 'interactive', pid: 11385, sessionId: 's1', status: 'busy', cwd: '/home/alex' },
+      { kind: 'interactive', pid: 11385, sessionId: 's1', status: 'busy', cwd: '/nohome/alex' },
       { kind: 'background', pid: null, sessionId: null, status: null, cwd: null },
     ])
     expect(interactiveEntry(list ?? [], 11385)?.sessionId).toBe('s1')
@@ -71,7 +71,7 @@ describe('the takeover check', () => {
       cwd: null,
     }))
     const b = checkTakeover(base({ agents, proc: (p) => procs[p] ?? null }))
-    expect(b).toEqual([{ resource: 'channels', holderPid: 200, sessionPid: 200, folder: '/home/alex/p200' }])
+    expect(b).toEqual([{ resource: 'channels', holderPid: 200, sessionPid: 200, folder: '/nohome/alex/p200' }])
     expect(checkTakeover(base({ agents: null, proc: (p) => procs[p] ?? null }))).toEqual([]) // unreadable: skipped
   })
   it('a live bridge of another session blocks; one in our group, or a stale record, does not', () => {
@@ -81,7 +81,7 @@ describe('the takeover check', () => {
     expect(checkTakeover(base({ bridgePid: { record, ours: true, holder }, proc: g }))[0]).toMatchObject({
       resource: 'bridge',
       sessionPid: 401,
-      folder: '/home/alex/p401',
+      folder: '/nohome/alex/p401',
     })
     expect(checkTakeover(base({ bridgePid: { record, ours: false, holder }, proc: g }))).toEqual([])
     expect(

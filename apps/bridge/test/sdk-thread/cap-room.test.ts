@@ -30,7 +30,7 @@ async function rig(o: { maxLive: number; names?: Record<string, string>; elsewhe
   const threads = ['a', 'b', 'c', 'd'].map((id) => ({
     ...FAKE_THREAD,
     id,
-    cwd: `/home/alex/${id}`,
+    cwd: `/nohome/alex/${id}`,
     runtime: 'sdk' as const,
     idleParkMin: 30,
     ...(o.names?.[id] ? { name: o.names[id] } : {}),
@@ -49,7 +49,7 @@ async function rig(o: { maxLive: number; names?: Record<string, string>; elsewhe
       settingsJSON: '{}',
       cwd: r.thread.cwd,
     }),
-    loginEnv: () => ({ PATH: '/usr/bin', HOME: '/home/alex' }),
+    loginEnv: () => ({ PATH: '/usr/bin', HOME: '/nohome/alex' }),
     sealOk: () => true,
     sessionSaved: () => true,
     newSessionId: () => `aaaaaaaa-0000-4000-8000-${String(++ids).padStart(12, '0')}`,
@@ -66,7 +66,7 @@ async function rig(o: { maxLive: number; names?: Record<string, string>; elsewhe
   })
   await w.runner.restore()
   const child = (id: string) => {
-    const c = sdk.children.filter((x) => x.options.cwd === `/home/alex/${id}`).at(-1)
+    const c = sdk.children.filter((x) => x.options.cwd === `/nohome/alex/${id}`).at(-1)
     if (!c) throw new Error(`no child for ${id}`)
     return c
   }

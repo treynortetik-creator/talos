@@ -16,6 +16,7 @@ import { join } from 'node:path'
 import { DISK_LOW_BYTES, type Frame, type HealthBeatT, type MainStateT, mainBeatOf, newUlid } from '@talos-app/protocol'
 import { readInstallStatus } from '../claude-install-status.ts'
 import type { BridgeContext } from '../context.ts'
+import { macUpdateBeat } from '../mac-update.ts'
 import { mediaByAge } from '../media-retention.ts'
 import { type AccountProblemCode, accountSentence } from '../sdk-thread/checks.ts'
 import { readSupervisorConfig } from '../supervisor/main-config.ts'
@@ -180,6 +181,7 @@ export class HealthMonitor implements HealthService {
     const ttsEngine = this.ctx.speak?.engine?.() ?? (this.ctx.env.ttsCmd?.length ? 'command' : null)
     const free = this.freeBytes()
     const byAge = mediaByAge(this.ctx)
+    const mac = macUpdateBeat(this.ctx.paths.home, now)
     return {
       bridge: { version: BRIDGE_VERSION.slice(0, 40), started_at: iso(this.startedAt) },
       mod: {
@@ -194,6 +196,7 @@ export class HealthMonitor implements HealthService {
       sqlite: { fts5: this.fts5 },
       ...(free !== null ? { disk_free_bytes: free } : {}),
       ...(byAge ? { media_by_age: byAge } : {}),
+      ...(mac ? { mac_update: mac } : {}),
       ...this.relayDeclaredField(),
       ...this.mainField(),
       ...this.accountField(),

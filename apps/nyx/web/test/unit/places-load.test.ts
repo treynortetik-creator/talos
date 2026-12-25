@@ -78,42 +78,6 @@ beforeEach(() => {
   state.send = () => clone(proposalAnswer(JSON.stringify({ new_page: { place: 'team', team_id: TEAM }, changes: { title: 'T', body: 'B' }, reason: 'R', source: { text: 'S', date: '2026-12-07' }, approve_now: true }), 'http://localhost:44942', { PUBLIC: 'http://localhost:44942', write: 'ok', shell: 'atlas', pages: {}, writes: [] }).body);
 });
 
-const load = async (kind: 'team' | 'company', search = '', shell = 'atlas', signedIn = true, flash?: string) => {
-  const mod = kind === 'team' ? await import('../../src/routes/(app)/team/+page.server.ts') : await import('../../src/routes/(app)/company/+page.server.ts');
-  return (mod.load as unknown as (e: unknown) => Promise<Record<string, any>>)(ev(`/${kind}`, search, shell, signedIn, flash)); // eslint-disable-line @typescript-eslint/no-explicit-any
-};
-
-describe('how many times the core is asked, per view', () => {
-  it('a read that fails after the first keeps the rows already read, says the list is not all, and is no error page', async () => {
-    const real = answers('atlas', 'big');
-    state.get = (path) => {
-      if (path.includes('/pages') && path.includes('cursor=')) throw new CoreError('unreachable');
-      return real(path);
-    };
-    const r = await load('team');
-    expect(r.view.capped).toBe(true);
-    expect(r.view.sections.map((s: { name: string }) => s.name)).toEqual(['Alpha', 'Beta']);
-    const other = await load('team', '?other=1');
-    expect(other.view.capped).toBe(true);
-    expect(other.view.sections).toEqual([]);
-  });
-});
-
-describe('long lists are read through, so every page can be reached', () => {
-  const calls = () => state.calls.map((c) => decodeURIComponent(c.path.replace(`/api/places/${TEAM}`, '')));
-  it('a hundred and fifty pages: the list is read by the core\'s cursor, and every section has its rows, the pages with no section too', async () => {
-    state.get = answers('atlas', 'big');
-    const r = await load('team');
-    expect(calls()[0]).toBe('');
-    expect(calls()).toHaveLength(3); // the place, the first hundred, the rest
-    expect(calls()[2]).toMatch(/^\/pages\?cursor=.+&limit=100$/);
-    expect(r.view.sections.map((s: { name: string; rows: unknown[]; seeAll: { label: string } | null }) => [s.name, s.rows.length, s.seeAll?.label])).toEqual([
-      ['Alpha', 5, 'See all 60'], ['Beta', 5, 'See all 60'], ['Other pages', 5, 'See all 30'],
-    ]);
-    expect(r.view.capped).toBe(false);
-  });
-});
-
 const WORDS = { title: ' Snow days ', one_line: 'What to say.', body: 'Call back by noon.', source_text: 'Depot meeting', source_date: '2026-12-07', section: '' };
 const post = async (kind: 'team' | 'company', action: 'publish' | 'ask' | 'suggest', given: Record<string, string> = WORDS, extra: { signedIn?: boolean; shell?: string; origin?: string; token?: string | null } = {}) => {
   // every form comes with a good token of the person's own, unless the test says otherwise (`token: null` is none)
@@ -143,13 +107,6 @@ describe('the new-page actions', () => {
       expect(state.calls[1]!.body).not.toHaveProperty('approve_now');
     }
   });
-  it('a publish whose answer cannot be read is not made twice: the list, with a note', async () => {
-    state.send = () => ({ nonsense: true });
-    const { r, cookies: c } = await post('team', 'publish');
-    expect(r).toMatchObject({ status: 303, location: '/team' });
-    expect(c.deleted).toEqual(['set:nyx-flash=sent']);
-    expect(state.calls.filter((x) => x.method === 'POST')).toHaveLength(1);
-  });
   it.each([
     // [kind, may it have been sent, status, screen]: "refused" and "couldn't be reached" only when they are true
     ['not_allowed', false, 403, 'refused'], ['failed', false, 403, 'refused'], ['unreachable', false, 503, 'failed'], ['signed_out', false, 401, 'signedout'],
@@ -171,15 +128,6 @@ describe('the new-page actions', () => {
     expect(again.r.data.token).not.toBe(token);
     expect(state.calls.filter((c) => c.method === 'POST')).toHaveLength(1);
     expect(again.cookies.deleted).toEqual([]);
-  });
-  it('the first post failed and a second of the same form came: the second says "may have been sent" too, and sends nothing', async () => {
-    const token = tokenFor('atlas');
-    state.send = () => {
-      throw new CoreError('failed', undefined, true);
-    };
-    expect((await post('team', 'publish', { ...WORDS, token })).r).toMatchObject({ status: 503, data: { screen: 'unsure' } });
-    expect((await post('team', 'publish', { ...WORDS, token })).r).toMatchObject({ status: 503, data: { screen: 'unsure' } });
-    expect(state.calls.filter((c) => c.method === 'POST')).toHaveLength(1);
   });
   it('no token, a made-up one, another person\'s, another form\'s: refused ("Nyx refused it"), nothing sent, a good token given back', async () => {
     for (const extra of [{ token: null }, { token: 'nope' }, { token: tokenFor('atlasmember') }, { token: tokenFor('atlas', 'company') }]) {

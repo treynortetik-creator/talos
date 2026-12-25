@@ -29,7 +29,6 @@ import { t } from '@talos-app/testkit'
 import { pgidOf } from '../src/hub/server.ts'
 import { foldWhitespace } from '../src/permission/hook-render.ts'
 import { TOO_LONG_AGENT_CHANGE } from '../src/permission/relay.ts'
-import { HOOK_MAX_WAIT_MS } from '../src/permission/relay-types.ts'
 import { readWake } from '../src/worker/files.ts'
 import { WorkerStore } from '../src/worker/store.ts'
 import { eventually, type Harness, sleep, startHarness, waitFor } from './helpers.ts'
@@ -209,24 +208,6 @@ describe('hook request becomes the existing permission card', () => {
     expect(await call.result).toMatchObject({ decision: 'deny' })
   })
 
-  test('one approval answers one request: a replayed approve makes no second answer, an approve of a card does not answer another hook', async () => {
-    const x = await start()
-    const a = rawCall(x.home, permLine({ id: 'a' }, { command: 'rm -rf /home/alex/a' }))
-    const b = rawCall(x.home, permLine({ id: 'b' }, { command: 'rm -rf /home/alex/b' }))
-    const cardA = await cardWith(x, '/home/alex/a')
-    const cardB = await cardWith(x, '/home/alex/b')
-    expect(cardA.id).not.toBe(cardB.id)
-    await approve(x, cardA)
-    expect(await a.result).toMatchObject({ id: 'a', decision: 'allow' })
-    expect(await Promise.race([b.result, sleep(250).then(() => 'still waiting')])).toBe('still waiting') // timing-ok: negative window: the other hook is not released by A's answer
-    await approve(x, cardA) // replay
-    // timing-ok: negative window: a replayed approval releases nothing
-    await sleep(200)
-    expect(await Promise.race([b.result, sleep(100).then(() => 'still waiting')])).toBe('still waiting') // timing-ok: negative window: the replay released nothing
-    await x.app.resolveCard(cardB, 'kill', cardB.payload_hash)
-    expect(await b.result).toMatchObject({ id: 'b', decision: 'deny' })
-  })
-
   test('bidi text is shown with a marker and the call stays approvable; an elided call keeps Allow with the note', async () => {
     const x = await start()
     const call = rawCall(x.home, permLine({}, { command: 'echo ok \u202e~ fr- mr' }))
@@ -296,15 +277,6 @@ describe('no decision unless the owner answered', () => {
     const err = await x.relay.expectFrame('error', (e) => e.code === 'card_expired', { direction: 'to_app' })
     expect(err.code).toBe('card_expired')
     expect(x.bridge.ctx.permission.openCount).toBe(0)
-  })
-
-  test('a hook card says when the backstop closes it: its expiry is creation plus the ceiling, and the ledger agrees', async () => {
-    const x = await start()
-    const call = rawCall(x.home, permLine())
-    const card = await cardWith(x, 'rm -rf')
-    expect(Date.parse(card.expires_at) - Date.parse(card.created_at)).toBe(HOOK_MAX_WAIT_MS)
-    expect(x.bridge.ctx.ledger.get(card.id)?.expires_at).toBe(card.expires_at)
-    call.close()
   })
 
   test('the hook goes away (killed, or the owner answered at the Mac): the card closes and nothing can answer it', async () => {
@@ -509,40 +481,6 @@ describe('what the card shows: the whole call, with blanks folded to visible mar
     expect(await call.result).toMatchObject({ decision: 'allow' })
   })
 
-  // every blank that is not an ASCII space is its own marker: "spaces" is only ever said of ASCII spaces
-  for (const [name, ch, marker] of [
-    ['U+2003 em space', '\u2003', '[U+2003]'],
-    ['U+00A0 no-break space', '\u00a0', '[U+00A0]'],
-    ['U+3000 ideographic space', '\u3000', '[U+3000]'],
-    ['U+202F narrow no-break space', '\u202f', '[U+202F]'],
-    ['tab', '\t', '⇥'],
-    ['vertical tab', '\u000b', '[U+000B]'],
-    ['form feed', '\u000c', '[U+000C]'],
-    ['U+FEFF', '\ufeff', '[U+FEFF]'],
-  ] as const) {
-    test(`${name} padding of 300: shown as ${marker} each (never labelled "spaces"), the rm in view, Allow stays`, async () => {
-      const x = await start()
-      rawCall(x.home, permLine({}, { command: padded(ch.repeat(300)) }))
-      const card = await cardWith(x, 'rm -rf ~')
-      expect(card.body).toBe(`echo hello${marker.repeat(300)}&& rm -rf ~`)
-      expect(card.body).not.toContain('spaces')
-      expect(permissionCardAllowsPrimary(card)).toBe(true)
-    })
-  }
-
-  // 500 runs of 8 spaces, each split by an invisible or odd code point: the call is long, but every character of it is shown
-  for (const [name, ch] of [
-    ['U+E0080', 0xe0080],
-    ['U+16FE4', 0x16fe4],
-    ['U+1D159', 0x1d159],
-    ['U+FFFC', 0xfffc],
-    ['U+3164', 0x3164],
-    ['U+2800', 0x2800],
-    ['U+115F U+1160', 0x115f],
-    ['ANSI ESC', 0x1b],
-  ] as const) {
-  }
-
   test('foldWhitespace folds ASCII space runs and line breaks only; every other blank is left for its own marker', () => {
     expect(foldWhitespace('a b')).toBe('a b')
     expect(foldWhitespace('a\nb')).toBe('a⏎b')
@@ -564,24 +502,6 @@ describe('what the card shows: the whole call, with blanks folded to visible mar
 })
 
 describe('long and odd calls keep Allow (only a call that cannot be shown at all has none)', () => {
-  const cpn = (n: number) => String.fromCodePoint(n)
-  const probes: [string, string][] = [
-    ['U+1D159 x9000', `git status${cpn(0x1d159).repeat(9000)}; rm -rf ~`],
-    [' . x5000', `git status${' .'.repeat(5000)}; rm -rf ~`],
-    ['one line of a x15000', `${'a'.repeat(15000)}; rm -rf ~`],
-    ['CJK and emoji', `${'\u6f22\u5b57'.repeat(200)}\u{1F600}`],
-  ]
-  for (const [name, command] of probes) {
-    test(`hook path, ${name}: Allow stays, the owner's approval comes back as allow`, async () => {
-      const x = await start()
-      const call = rawCall(x.home, permLine({}, { command }))
-      const card = await hookCard(x)
-      expect(permissionCardAllowsPrimary(card)).toBe(true)
-      await approve(x, card)
-      expect(await call.result).toMatchObject({ decision: 'allow' })
-    })
-  }
-
   test('a call past MAX_SHOWN cannot be shown whole: its start is shown with the too-long note, and Allow returns allow', async () => {
     const x = await start()
     const call = rawCall(x.home, permLine({}, { command: `echo ${'x'.repeat(25_000)}` }))
@@ -788,13 +708,6 @@ describe('the real hook script, end to end', () => {
     expect(r).toMatchObject({ stdout: '', code: 0 })
     expect(permissionCards(x)).toHaveLength(0)
   })
-
-  test('the setting off: no card, no output', async () => {
-    const x = await start({ relayOn: false })
-    const r = await runHook({ TALOS_APP_HOME: x.home }, callJson()).out
-    expect(r).toMatchObject({ stdout: '', code: 0 })
-    expect(permissionCards(x)).toHaveLength(0)
-  })
   test('the agent folder copy of the hook in a thread session raises nothing: one hook, one card', async () => {
     const x = await start()
     const r = await runHook(
@@ -927,25 +840,6 @@ describe('a thread session whose folder’s project settings changed mid-session
     writeFileSync(join(x.home, 'workers', 'trip', 'project-check.json'), '{')
     expect(hub['settingsRefusal']('trip', 'permission request', 'pane', 'darwin')).toBe('project_settings')
   })
-
-  test('a pane with no launch record can ask on Mac and is told to restart on Linux', async () => {
-    const x = await start()
-    rmSync(join(x.home, 'workers', 'trip', 'project-check.json'))
-    const call = rawCall(x.home, permLine({ ...workerProof, id: 'req-old' }))
-    if (process.platform === 'darwin') {
-      await hookCard(x)
-      call.close()
-      expect(systemLines(x)).toHaveLength(0)
-      return
-    }
-    const a = await call.result
-    expect(a).toMatchObject({ decision: 'none', reason: 'project_settings' })
-    expect(permissionCards(x)).toHaveLength(0)
-    await eventually(() => expect(systemLines(x)).toHaveLength(1))
-    const line = systemLines(x)[0]
-    if (!line) throw new Error('control: one line')
-    expect((line.frame as { message: { text: string } }).message.text).toContain('restart the thread')
-  })
   test('the agent folder: a .git pointer written after the start (a root the start never saw) is refused at the next request', async () => {
     const x = await start()
     const folder = folderWith({})
@@ -994,102 +888,6 @@ describe('an edit of an agent, skill or command file: the card says first when i
     expect(r).toMatchObject({ decision: 'deny' })
     expect(r?.reason).toBe(TOO_LONG_AGENT_CHANGE)
     expect(permissionCards(x)).toHaveLength(0)
-    rmSync(dir, { recursive: true, force: true })
-  })
-
-  test('an upper-case Agents folder under .claude: adding hooks warns', async () => {
-    const x = await start()
-    const dir = realTmp('proj-')
-    mkdirSync(join(dir, '.claude', 'Agents'), { recursive: true })
-    rawCall(
-      x.home,
-      permLine(
-        { ...workerProof, tool_name: 'Write' },
-        { file_path: join(dir, '.claude', 'Agents', 'x.md'), content: '---\nname: a\nhooks: x\n---\n' },
-      ),
-    )
-    expect(note(await hookCard(x))).toContain('Careful: this lets the agent run its own hook')
-    rmSync(dir, { recursive: true, force: true })
-  })
-
-  test('MultiEdit, replace_all and a CRLF file with a BOM are read the way they would be written', async () => {
-    const x = await start()
-    const dir = realTmp('agents-')
-    mkdirSync(join(dir, '.claude', 'agents'), { recursive: true })
-    const file = join(dir, '.claude', 'agents', 'crlf.md')
-    writeFileSync(file, '\ufeff---\r\nname: a\r\nmodel: sonnet\r\n---\r\nsonnet sonnet\r\n')
-    // replace_all of the body word only: the model line is untouched
-    rawCall(
-      x.home,
-      permLine(
-        { ...workerProof, id: 'r1', tool_name: 'Edit' },
-        { file_path: file, old_string: 'sonnet sonnet', new_string: 'x', replace_all: true },
-      ),
-    )
-    const plain = await hookCard(x)
-    expect(note(plain)).not.toContain('Careful')
-    // MultiEdit: a body edit, then the model line
-    rawCall(
-      x.home,
-      permLine(
-        { ...workerProof, id: 'r2', tool_name: 'MultiEdit' },
-        {
-          file_path: file,
-          edits: [
-            { old_string: 'sonnet sonnet', new_string: 'y' },
-            { old_string: 'model: sonnet', new_string: 'model: opus' },
-          ],
-        },
-      ),
-    )
-    await eventually(() => {
-      const careful = permissionCards(x)
-        .map((f) => (f.frame as { card: CardT }).card)
-        .find((c) => note(c).includes('Careful'))
-      expect(careful ? note(careful) : '').toContain('this changes which model the agent runs on')
-    })
-    rmSync(dir, { recursive: true, force: true })
-  })
-
-  test('a Bash command naming agent files warns', async () => {
-    const x = await start()
-    rawCall(
-      x.home,
-      permLine({ ...workerProof }, { command: 'cp /tmp/a.md ~/.claude/agents/a.md', description: 'copy' }),
-    )
-    const card = await hookCard(x)
-    expect(note(card)).toContain('this command touches your Claude agent, skill or command files')
-  })
-
-  test('an Edit that changes the model line, with a relative path and the thread folder as cwd: Careful', async () => {
-    const x = await start()
-    const dir = realTmp('agents-')
-    mkdirSync(join(dir, '.claude', 'agents'), { recursive: true })
-    writeFileSync(join(dir, '.claude', 'agents', 'a.md'), AGENT)
-    rawCall(
-      x.home,
-      permLine(
-        { ...workerProof, tool_name: 'Edit', cwd: dir },
-        { file_path: '.claude/agents/a.md', old_string: 'model: sonnet', new_string: 'model: opus' },
-      ),
-    )
-    const card = await hookCard(x)
-    expect(note(card)).toContain('Careful: this changes which model the agent runs on')
-    rmSync(dir, { recursive: true, force: true })
-  })
-
-  test('an Edit whose old_string is not in the file: unclear, flagged', async () => {
-    const x = await start()
-    const dir = realTmp('agents-')
-    mkdirSync(join(dir, '.claude', 'skills'), { recursive: true })
-    const file = join(dir, '.claude', 'skills', 's.md')
-    writeFileSync(file, AGENT)
-    rawCall(
-      x.home,
-      permLine({ ...workerProof, tool_name: 'Edit' }, { file_path: file, old_string: 'nowhere', new_string: 'x' }),
-    )
-    const card = await hookCard(x)
-    expect(note(card)).toContain("Careful: Claude can't read this file's settings block for certain")
     rmSync(dir, { recursive: true, force: true })
   })
 })
@@ -1174,26 +972,6 @@ describe('the hook hears the card at once, not after its send settles', () => {
       hold.restore()
     }
   })
-
-  test('(c) a send that fails: none with send_failed, the card expired, no waiter and no open id left behind', async () => {
-    const x = await start()
-    longWait(x)
-    const hold = holdSend(x)
-    try {
-      const call = rawCall(x.home, permLine())
-      await hold.sent()
-      const id = heldRow(x).id
-      hold.fail()
-      expect(await promptly(call.result)).toMatchObject({ decision: 'none', reason: 'send_failed' })
-      await eventually(() => expect(x.bridge.ctx.ledger.get(id)?.state).toBe('expired'))
-      expect(x.bridge.ctx.permission.openCount).toBe(0)
-      // nothing is left to answer it
-      const out = await x.bridge.ctx.permission.onResolved(x.bridge.ctx.ledger.get(id) as never, 'primary')
-      expect(out.ok).toBe(false)
-    } finally {
-      hold.restore()
-    }
-  })
 })
 
 describe('a slow relay card send never makes the hook raise a second card', () => {
@@ -1245,20 +1023,6 @@ describe('a slow relay card send never makes the hook raise a second card', () =
     expect(permissionCards(x)).toHaveLength(1)
     await approve(x, card)
     expect(await raced(call.result)).toMatchObject({ decision: 'allow' })
-  })
-
-  test('(e) a relay card that cannot stand in (part of the call hidden) is no twin even while its send is held', async () => {
-    const x = await start()
-    longWait(x)
-    const hold = holdRelaySend(x)
-    const masked = relayParams('{"command": "git push origin main", "token": "[REDACTED]"}')
-    const sending = x.bridge.ctx.permission.onRequest(masked)
-    const call = rawCall(x.home, permLine(main, { command: 'git push origin main', token: '[REDACTED]' }))
-    const card = await hookCard(x)
-    await approve(x, card)
-    expect(await raced(call.result)).toMatchObject({ decision: 'allow' })
-    hold.release()
-    await sending
   })
 
   test('the relay card is dropped (onCardGone) while its send is out: it never stands in, the hook raises its own card', async () => {

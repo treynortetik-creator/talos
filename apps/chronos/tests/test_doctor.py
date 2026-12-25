@@ -36,8 +36,7 @@ class Doctor(unittest.TestCase):
     def doctor(self, loaded=True, **extra):
         self.stand_in(loaded)
         env = self.e.env(CHRONOS_NOW=NOW, TZ="America/New_York", CHRONOS_LAUNCHCTL=self.stub, **extra)
-        r = subprocess.run([sys.executable, CLI, "doctor"], env=env, capture_output=True, text=True, timeout=60)
-        return r
+        return cli(["doctor"], env)
 
     def test_healthy_exits_0(self):
         self.beat("2026-10-05T08:58:00-04:00")

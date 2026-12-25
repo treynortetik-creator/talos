@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import type { ScheduleSnapshotT } from '@talos-app/protocol'
 import { armDue, newDueState } from '../../src/schedules/due-timer.ts'
 import { failKeys, quietMissKey } from '../../src/schedules/service-shared.ts'
-import { earlierMiss, markAll, noticesFor, oldMissesText, sendStatus } from '../../src/schedules/service-snapshot.ts'
+import { markAll, noticesFor, oldMissesText, sendStatus } from '../../src/schedules/service-snapshot.ts'
 import { Sidecar } from '../../src/schedules/sidecar.ts'
 
 const NOW = Date.parse('2026-10-05T15:00:00Z')

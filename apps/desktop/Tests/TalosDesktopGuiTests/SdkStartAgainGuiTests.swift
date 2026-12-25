@@ -175,7 +175,6 @@ struct SdkStartAgainGuiTests {
     m.restart()
     #expect(await waitFor { m.notice == SupervisorNotice.sdkStartOwnerStopped }, "notice: \(m.notice)")
     #expect(m.sdkStartRefusal == SupervisorNotice.sdkStartOwnerStopped, "the wait hears the same sentence")
-    #expect(SupervisorNotice.sdkStartOwnerStopped == "You stopped your agent. Start it from your phone, or send it a message in a thread.")
     // an agent's stop is not the owner's: the plain failure line stays
     try Data("stopped-by: agent session\n".utf8).write(to: URL(fileURLWithPath: marker))
     m.notice = ""

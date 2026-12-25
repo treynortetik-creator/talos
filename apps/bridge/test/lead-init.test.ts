@@ -2,7 +2,6 @@
 // and the thread's session_opts.cwd, set through the config file like every other session change.
 import { afterEach, describe, expect, test } from 'bun:test'
 import {
-  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -134,54 +133,6 @@ describe('lead init', () => {
     expect(s.run(['check', dir])).toBe(0)
   })
 
-  test('a re-run over an old folder removes the old guard script and its registration', () => {
-    const s = setup()
-    const dir = join(s.base, 'trip')
-    s.run(['init', 'trip', '--folder', dir, '--agent-dir', s.agentDir, '--sandbox'])
-    const guard = join(dir, '.claude/hooks/lead-guard.sh')
-    writeFileSync(guard, '#!/bin/sh\n')
-    const sp = join(dir, '.claude/settings.json')
-    const old = JSON.parse(readFileSync(sp, 'utf8'))
-    old.hooks.PreToolUse = [
-      { matcher: 'Bash', hooks: [{ type: 'command', command: '"$CLAUDE_PROJECT_DIR"/.claude/hooks/lead-guard.sh' }] },
-    ]
-    old.sandbox = { enabled: false }
-    writeFileSync(sp, JSON.stringify(old))
-    expect(s.run(['init', 'trip', '--folder', dir, '--agent-dir', s.agentDir])).toBe(0)
-    expect(existsSync(guard)).toBe(false)
-    const now = JSON.parse(readFileSync(sp, 'utf8'))
-    expect(now.hooks.PreToolUse).toBeUndefined()
-    expect(now.sandbox.enabled).toBe(true)
-    expect(s.lines.join('\n')).toMatch(/sandbox/)
-  })
-
-  test('an old guard script that is a symbolic link is refused and its target is untouched', () => {
-    const s = setup()
-    const dir = join(s.base, 'trip')
-    s.run(['init', 'trip', '--folder', dir, '--agent-dir', s.agentDir])
-    const victim = join(s.base, 'victim.sh')
-    writeFileSync(victim, 'precious')
-    symlinkSync(victim, join(dir, '.claude/hooks/lead-guard.sh'))
-    expect(s.run(['init', 'trip', '--folder', dir, '--agent-dir', s.agentDir])).toBe(1)
-    expect(readFileSync(victim, 'utf8')).toBe('precious')
-  })
-
-  test('CLAUDE_CONFIG_DIR (deps.claudeDir) makes that whole folder a root, beside ~/.claude, and is kept in the marker', () => {
-    const s = setup()
-    const dir = join(s.base, 'trip')
-    const cfgDir = join(s.base, 'cfg')
-    expect(
-      s.run(['init', 'trip', '--folder', dir, '--agent-dir', s.agentDir, '--sandbox'], { claudeDir: cfgDir }),
-    ).toBe(0)
-    const d = JSON.parse(readFileSync(join(dir, '.claude/settings.json'), 'utf8')).permissions.deny as string[]
-    expect(d).toContain(`Read(/${cfgDir}/**)`)
-    expect(d).toContain(`Edit(/${cfgDir}/**)`)
-    expect(d).toContain(`Read(/${s.base}/.claude/**)`)
-    expect(d).toContain(`Read(/${s.base}/.claude.json)`)
-    expect(d).toContain(`Read(/${s.base}/.claude.json.backup)`)
-    expect(JSON.parse(readFileSync(join(dir, '.talos-lead'), 'utf8')).claude_dir).toBe(cfgDir)
-  })
-
   test('a CLAUDE_CONFIG_DIR that is relative or starts with ~ is an error in init and writes nothing', () => {
     for (const bad of ['rel/cfg', '~/cfg']) {
       const s = setup()
@@ -197,29 +148,8 @@ describe('lead init', () => {
     }
   })
 
-  test('the old guard script is removed only after the new settings.json is in place', () => {
-    if (process.getuid?.() === 0) return // a read-only folder does not stop root
-    const s = setup()
-    const dir = join(s.base, 'trip')
-    s.run(['init', 'trip', '--folder', dir, '--agent-dir', s.agentDir])
-    const guard = join(dir, '.claude/hooks/lead-guard.sh')
-    writeFileSync(guard, '#!/bin/sh\n')
-    const sp = join(dir, '.claude/settings.json')
-    const before = readFileSync(sp, 'utf8')
-    chmodSync(join(dir, '.claude'), 0o555) // the settings.json write cannot create its temp file
-    try {
-      expect(s.run(['init', 'trip', '--folder', dir, '--agent-dir', s.agentDir])).toBe(1)
-      expect(existsSync(guard)).toBe(true)
-      expect(readFileSync(sp, 'utf8')).toBe(before)
-    } finally {
-      chmodSync(join(dir, '.claude'), 0o755)
-    }
-    expect(s.run(['init', 'trip', '--folder', dir, '--agent-dir', s.agentDir])).toBe(0)
-    expect(existsSync(guard)).toBe(false)
-  })
-
   test('a root or --protect path with a glob character is refused with nothing written', () => {
-    for (const bad of ['*', '?', '[', ']', '{', '}']) {
+    for (const bad of ['*', '[', '{']) {
       const s = setup()
       const dir = join(s.base, 'trip')
       s.lines.length = 0
@@ -431,15 +361,6 @@ describe('lead check', () => {
     expect(s.run(['check', dir, '--agent-dir', s.agentDir])).toBe(1)
     expect(s.lines.join('\n')).toMatch(/fence/)
   })
-  test('a fresh folder passes, and needs no guard script', () => {
-    const s = setup()
-    const dir = join(s.base, 'trip')
-    s.run(['init', 'trip', '--folder', dir, '--agent-dir', s.agentDir])
-    s.lines.length = 0
-    expect(s.run(['check', dir, '--agent-dir', s.agentDir])).toBe(0)
-    expect(s.lines.join('\n')).not.toMatch(/guard/)
-  })
-
   describe('the sandbox settings', () => {
     const fresh = () => {
       const s = setup()

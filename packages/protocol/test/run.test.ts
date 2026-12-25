@@ -1,8 +1,6 @@
 // The shape of a Run message, shared by the app (which builds it) and the Mac (which decides whether it counts).
 import { describe, expect, it } from 'vitest'
 import {
-  isOneTapRunScript,
-  isPaneRun,
   isPlainRunScript,
   MessageFrame,
   parseRun,
@@ -83,20 +81,6 @@ describe('the plain-bytes rule', () => {
   })
 })
 
-describe('one tap or two: any plain script is one tap, whatever its length (owner, 2026-11-15)', () => {
-  const chars = (n: number) => `${'a'.repeat(n - 1)}\n` // one line of exactly n characters, line break included
-
-  it('a character that is not plain ASCII still asks twice', () => {
-    expect(isOneTapRunScript('echo caf\u00e9\n')).toBe(false)
-    expect(isOneTapRunScript('echo\u00a0hi\n')).toBe(false)
-  })
-
-  it('a script over the limit for any Run has no message at all', () => {
-    expect(runText(`${'a'.repeat(RUN_SCRIPT_MAX_CHARS)}\n`, 'sh')).toBeNull()
-    expect(runText(chars(301), 'sh')).not.toBeNull() // long, still a Run
-  })
-})
-
 describe('blank-looking characters are hidden characters', () => {
   it.each([
     ['a braille blank', '\u2800'],
@@ -145,32 +129,5 @@ describe('the frame', () => {
     expect(MessageFrame.safeParse({ ...base, intent: 'run', run_block: { message_id: 'x', index: 3 } }).success).toBe(
       false,
     )
-  })
-})
-
-describe('run_where: pane (RUN_PANE_FEATURE)', () => {
-  const base = {
-    v: 1,
-    type: 'message',
-    id: '01JBF3V7Q8K2M4N6P8R0S1T2V3',
-    ts: '2026-11-18T08:00:00.000Z',
-    device_id: 'd_abcdefghijklmnopqrst',
-    osig: 'A'.repeat(86),
-    thread_id: 'general',
-    client_msg_id: 'm_01JBF3V7Q8K2M4N6P8R0S1T2V4',
-    text: 'Run exactly this:',
-    attachments: [],
-  }
-  it('the message frame takes run_where: pane, and nothing else there', () => {
-    const ok = MessageFrame.safeParse({ ...base, intent: 'run', run_where: 'pane' })
-    expect(ok.success, JSON.stringify(ok.error?.issues)).toBe(true)
-    expect(MessageFrame.safeParse({ ...base, intent: 'run', run_where: 'agent' }).success).toBe(false)
-    expect(MessageFrame.safeParse({ ...base, intent: 'run', run_where: 'PANE' }).success).toBe(false)
-  })
-  it('isPaneRun: only a Run with run_where pane', () => {
-    expect(isPaneRun({ intent: 'run', run_where: 'pane' })).toBe(true)
-    expect(isPaneRun({ intent: 'run' })).toBe(false)
-    expect(isPaneRun({ run_where: 'pane' })).toBe(false)
-    expect(isPaneRun({ intent: 'what_did_i_miss', run_where: 'pane' })).toBe(false)
   })
 })

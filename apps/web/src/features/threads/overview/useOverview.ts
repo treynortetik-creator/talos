@@ -4,6 +4,7 @@ import { leadThreadFor, ownValue } from '@talos-app/protocol'
 import { useMemo } from 'react'
 import { useStore } from 'zustand'
 import { useTalos } from '../../../lib/client.ts'
+import { useShownThread } from '../../../lib/threadWindow.ts'
 import { useSchedTime } from '../../schedules/shared.tsx'
 import { useSessionController } from '../../session/store.ts'
 import { ago, approvalWords, schedulesCount, threadJobs } from './data.ts'
@@ -11,6 +12,7 @@ import { ago, approvalWords, schedulesCount, threadJobs } from './data.ts'
 const NO_MESSAGES: readonly MessageT[] = []
 
 export function useThreadMessages(id: string): readonly MessageT[] {
+  useShownThread(id)
   return useTalos((s) => ownValue(s.messages, id)) ?? NO_MESSAGES
 }
 

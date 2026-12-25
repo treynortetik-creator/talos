@@ -16,6 +16,8 @@ export function waitingFixtures({ env, ulid, owner }: FixtureHelpers): {
 } {
   const unsigned: Record<string, Frame> = {}
   const signed: Record<string, Frame> = {}
+  // the owner began to type into a sleeping thread
+  signed['thread.warm'] = { ...env('thread.warm', 900), thread_id: 'general', ...owner }
   // a waiting message's new words, and what still waits afterwards
   signed['waiting.request'] = {
     ...env('waiting.request', 236),

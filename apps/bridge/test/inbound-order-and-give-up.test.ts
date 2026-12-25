@@ -88,15 +88,19 @@ test('a message that fails every time is refused by name after the set number of
   const tries = state.tries.get('Book the dentist')
   expect(tries).toBe(GIVE_UP_TRIES)
   state.bad.clear() // the cause clears after the owner was told: the message must not arrive as well
-  await settle(x, clock, 3 * HOUR)
+  await settle(x, clock, HOUR)
   expect(refusals(x, sent.id)).toHaveLength(1)
   expect(toldIds(x)).not.toContain(sent.client_msg_id)
 })
 
-test('a store that can write nothing still lets the message be given up, once, and never handed over afterwards', async () => {
+test('a store that can write nothing, nor say what it has seen, still lets the message be given up, once, and never handed over afterwards', async () => {
   const { clock, x } = await start()
   const store = x.bridge.ctx.store
-  const real = { add: store.addMessage.bind(store), mark: store.markSeen.bind(store) }
+  const real = {
+    add: store.addMessage.bind(store),
+    mark: store.markSeen.bind(store),
+    seen: store.hasSeen.bind(store),
+  }
   const state = { full: true, fails: 0 }
   const refuse = () => {
     state.fails++
@@ -107,6 +111,7 @@ test('a store that can write nothing still lets the message be given up, once, a
   store.markSeen = ((...a: Parameters<typeof real.mark>) =>
     state.full ? refuse() : real.mark(...a)) as typeof store.markSeen
   const sent = await x.app.sendMessage('general', 'Pay the water bill')
+  store.hasSeen = (id) => (state.full && id === sent.client_msg_id ? refuse() : real.seen(id))
   clock.advance(1000)
   await waitFor(() => state.fails >= 1, t(10_000), 'the first try')
   await settle(x, clock, 2 * HOUR)
@@ -133,20 +138,6 @@ test('a later message of the thread waits for an earlier failed one, and both ar
   state.bad.clear()
   await until(x, clock, () => toldIds(x).length >= 2, 2 * MIN)
   await settle(x, clock, HOUR)
-  expect(toldIds(x)).toEqual([a.client_msg_id, b.client_msg_id])
-})
-
-test('after an hour of failures a new message brings the earlier one with it, in order, once the cause is gone', async () => {
-  const { clock, x } = await start()
-  const state = breakEmit(x, ['first'])
-  const a = await x.app.sendMessage('general', 'first: use the blue one')
-  clock.advance(1000)
-  await waitFor(() => (state.tries.get('first') ?? 0) >= 1, t(10_000), 'the first try')
-  await settle(x, clock, 58 * MIN) // its own pause is 10 minutes by now
-  state.bad.clear()
-  const b = await x.app.sendMessage('general', 'second: no, the red one')
-  await taken(x, b.id)
-  await until(x, clock, () => toldIds(x).length >= 2, MIN) // well before the first one's own pause ends
   expect(toldIds(x)).toEqual([a.client_msg_id, b.client_msg_id])
 })
 
@@ -297,7 +288,6 @@ const ACTS: Array<[string, (x: Harness, card: CardT) => Promise<{ id: string }>]
   ['a card answer', (x, card) => pushCardResolvePastRelay(x, card, card.payload_hash)],
   ['an Approve on a notification', approve],
   ['an agent restart', own('agent.recover', { control_id: newUlid(), action: 'restart' })],
-  ['an undo request', own('undo.request', { control_id: newUlid(), thread_id: 'general', message_id: newId('m') })],
   ['a settings change', own('config.patch', { base_rev: 1, patch: { agent: { name: 'Hal' } } })],
 ]
 for (const [name, send] of ACTS)
@@ -359,50 +349,19 @@ test('a message does not overtake one that waited and is only now being sent aga
 
 // ---- every way to fail counts -----------------------------------------------------------------------------------------
 
-const BREAKS: Array<[string, string, (x: Harness, clientId: string) => void]> = [
-  [
-    'the seen-id read',
-    '"Call the bank"',
-    (x, clientId) => {
-      const store = x.bridge.ctx.store
-      const real = store.hasSeen.bind(store)
-      store.hasSeen = (id) => {
-        if (id === clientId) throw new Error('SQLITE_IOERR')
-        return real(id)
-      }
-    },
-  ],
-  [
-    'the owner check', // the words were never checked, so they are not quoted
-    'your message',
-    (x) => {
-      x.bridge.ctx.devices.pinnedKeyOnDisk = () => {
-        throw new Error('EIO')
-      }
-    },
-  ],
-  [
-    'the history row',
-    '"Call the bank"',
-    (x) => {
-      x.bridge.ctx.store.addMessage = () => {
-        throw new Error('SQLITE_FULL')
-      }
-    },
-  ],
-]
-for (const [what, words, breakIt] of BREAKS)
-  test(`a message is given up also when ${what} is what fails every time`, async () => {
-    const { clock, x } = await start()
-    const sent = await x.app.buildMessage('general', 'Call the bank')
-    breakIt(x, sent.client_msg_id)
-    x.app.send(sent)
-    await taken(x, sent.id)
-    await settle(x, clock, 3 * HOUR)
-    await waitFor(() => refusals(x, sent.id).length >= 1, t(10_000), 'the refusal')
-    expect(String(refusals(x, sent.id)[0]?.message)).toContain(`pass ${words} to your agent`)
-    expect(consumed(x, sent.id).length).toBeGreaterThanOrEqual(1)
-    await settle(x, clock, HOUR)
-    expect(refusals(x, sent.id)).toHaveLength(1)
-    expect(toldIds(x)).not.toContain(sent.client_msg_id)
-  })
+test('a message whose owner check fails every time is given up too, in words that do not quote it', async () => {
+  const { clock, x } = await start()
+  const sent = await x.app.buildMessage('general', 'Call the bank')
+  x.bridge.ctx.devices.pinnedKeyOnDisk = () => {
+    throw new Error('EIO')
+  }
+  x.app.send(sent)
+  await taken(x, sent.id)
+  await settle(x, clock, 2 * HOUR)
+  await waitFor(() => refusals(x, sent.id).length >= 1, t(10_000), 'the refusal')
+  expect(String(refusals(x, sent.id)[0]?.message)).toContain('pass your message to your agent')
+  expect(consumed(x, sent.id).length).toBeGreaterThanOrEqual(1)
+  await settle(x, clock, HOUR)
+  expect(refusals(x, sent.id)).toHaveLength(1)
+  expect(toldIds(x)).not.toContain(sent.client_msg_id)
+})

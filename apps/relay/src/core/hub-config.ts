@@ -8,6 +8,7 @@ import {
   checkConfigPatch,
   type FrameOf,
   HELPER_RESTART_BUSY_TEXT,
+  MacUpdateAction,
   RECOVER_NEEDS_MAC_TEXT,
 } from '@talos-app/protocol'
 import { sessionActive, sessionPinned } from '../auth/contract.ts'
@@ -84,7 +85,8 @@ export const configFrames = {
     const store = this.d.store
     const seenKey = `ar:${frame.id}`
     if (store.seen(seenKey) !== undefined) return this.sendApp(a, mkFrame(this.d.clock, 'ack', { ref: frame.id }))
-    if (!AgentRecoverAction.safeParse(frame.action).success)
+    // Update Mac (mac-update.ts) goes the same way and is never held for the helper: only the Mac app installs, and the bridge hands it over
+    if (!AgentRecoverAction.safeParse(frame.action).success && !MacUpdateAction.safeParse(frame.action).success)
       return this.appError(a, 'bad_frame', RECOVER_NEEDS_MAC_TEXT, frame.id)
     const { stepup_token: _drop, ...clean } = raw
     if (!this.bridgeOnline()) {
@@ -119,41 +121,9 @@ export const configFrames = {
   },
 
   /**
-   * The `undo.request` frame ("Undo to here"): queued once for the Mac, which checks the owner's signature and answers
-   * with an undo card or why not (`undo.request.result`, session/index.ts). Nothing is restored before the owner
-   * approves that card. Like agent.recover: only the owner's own device, never a repeat, never queued for a Mac that is away.
-   */
-  async onUndoRequest(
-    this: ConfigCtx,
-    a: AppConn,
-    frame: FrameOf<'undo.request'>,
-    raw: Record<string, unknown>,
-  ): Promise<void> {
-    if (!this.ownerDeviceOk(a, frame.device_id, frame.id)) return
-    const store = this.d.store
-    const seenKey = `ur:${frame.id}`
-    if (store.seen(seenKey) !== undefined) return this.sendApp(a, mkFrame(this.d.clock, 'ack', { ref: frame.id }))
-    if (!this.bridgeOnline()) return this.appError(a, 'mac_offline', 'your Mac is offline', frame.id)
-    class Refused extends Error {}
-    try {
-      await this.toBridge(raw, {
-        durable: true,
-        ttl_s: 300,
-        alsoWrite: () => {
-          if (store.seen(seenKey) !== undefined) throw new Refused('duplicate')
-          store.rememberSeen(seenKey)
-        },
-      })
-    } catch (e) {
-      if (e instanceof Refused) return this.sendApp(a, mkFrame(this.d.clock, 'ack', { ref: frame.id }))
-      return this.appError(a, 'internal', 'The relay could not save that. Nothing was sent; try again.', frame.id)
-    }
-    this.sendApp(a, mkFrame(this.d.clock, 'ack', { ref: frame.id }))
-  },
-  /**
    * The `plugin.add.request` frame ("Add plugin to agent"): queued once for the Mac, which checks the owner's signature and answers
    * with a card or why not (`plugin.add.result`, session/index.ts). Nothing is installed before the owner approves that card. Like
-   * undo.request: only the owner's own device, never a repeat, never queued for a Mac that is away.
+   * agent.recover: only the owner's own device, never a repeat, never queued for a Mac that is away.
    */
   async onPluginAddRequest(
     this: ConfigCtx,

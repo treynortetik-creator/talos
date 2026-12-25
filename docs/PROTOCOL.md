@@ -101,6 +101,14 @@ signed, like `thread.read`) is the one frame that lowers the mark.
   newest seq from the last `ready` (`serverSeq`) when the device has not caught up (`lastSeq` 0), because the read mark only
   rises and a mark at 0 would leave the unread in place.
 
+### Let it sleep (`thread.sleep`)
+
+- `thread.sleep{thread_ids, asleep}` (app to relay, not signed, like `thread.read`) puts threads under the moon or takes them out.
+  The relay answers every device whose hello lists `thread-sleep/1`, the sender included, with the same frame plus `seq` (its newest event number, when put to sleep)
+  or `at` (when woken). A message, reply or card with a higher number wakes the thread; the relay then forgets the mark.
+- `ready.thread_use{since, used, asleep}`: when each thread was last used, and the sleeping ones with their `seq`. A thread `used`
+  does not name was last used before `since`. An older relay sends no `thread_use`, and the app does not offer the choice.
+
 ### Done with a "Needs you" (`thread.done`)
 
 A `needs_you` the agent sets with `set_status` lists the thread in the bell, as waiting for you. The relay sets it to `idle` and sends
@@ -127,6 +135,15 @@ that `status` to every device when the owner answers:
 A wait of the session itself (a sign-in, a usage limit, a start held at a prompt) is in `workers.status`, not in `status`. None
 of these touches it: it ends when its cause ends.
 
+### Warm a sleeping thread (`thread.warm`)
+
+`thread.warm{thread_id}` (app to relay to Mac, signed by the device) says the owner began to type into a thread whose SDK
+session sleeps. The Mac resumes that session with nothing to deliver, so no request goes to Claude. It does so only into a
+free slot under the running-session limit, never with the plan brake on or while the thread's start is held, at most once in
+10 minutes for a thread and for two threads at a time; a session that gets no message is parked after 5 minutes, and nothing
+of it shows in the app or the thread. The relay passes it to a connected Mac and stores nothing; nothing is acked or answered.
+An app sends it only when `ready.features` has `thread-warm/1` and `workers.status` has `warm`.
+
 ### Not delivered (`receipt.state = 'not_delivered'`, D38)
 
 A message, card decision or settings change waits in the relay's outbox until the Mac takes it, and is dropped
@@ -152,7 +169,7 @@ with its stored frame when it is 7 days old. Just before that sweep the relay re
   that quote the message and say how to send it again), so it can never arrive beside the copy the owner sends again. Until
   then the bridge asks for it with `replay.request`, together with the thread's other failed messages, and a later message
   of the same thread waits behind it for up to 2 minutes (`apps/bridge/src/inbound-reask.ts`). An owner's act on that session
-  (a control, a card answer, an undo, a Run, a settings change) ends the wait: the waiting messages are handed over first, then
+  (a control, a card answer, a Run, a settings change) ends the wait: the waiting messages are handed over first, then
   it runs.
 - Card decision or settings change: a plain `author:'system'` row (`message.stored`) in the card's thread, or the default
   thread when it names none or its thread was deleted. There is no row of the owner's to put a receipt on. The card itself goes back
@@ -296,7 +313,7 @@ Code: `packages/protocol/src/act-device.ts` and `push-rich.ts`; vectors `package
 - **App badge.** `badgeCount()` (`push.ts`) is the one number: open cards, plus threads that wait on the owner without a card,
   plus unread. Unread leaves out archived threads and threads set to off; an open card is always counted. A waiting thread is
   one the bell lists (`threadsWaitingWithoutCard()`, `waiting-threads.ts`): the agent marked it `needs_you`, or its
-  session waits in `workers.status` while the Mac is connected and its supervisor reports (a drop under `MAC_AWAY_GRACE_MS`, 30 s,
+  session waits (a stuck one is not counted: it leaves the bell once opened) in `workers.status` while the Mac is connected and its supervisor reports (a drop under `MAC_AWAY_GRACE_MS`, 30 s,
   changes nothing; the bridge sends the status first at each `ready`, before its held frames). It counts 1, whatever its notify
   setting, its unread is not added while it waits, and a thread with an open card is counted by the card. Archived and system
   threads are left out. So the icon is the number of waiting cards and threads plus the unread outside those waiting threads. Snoozes of threads

@@ -7,7 +7,7 @@ import TalosTestSupport
 
 /// #1458: an app put in place by hand (a zip) is newer than the agent's checkout. At launch the updater's own prepare moves the checkout to the
 /// app's commit and Main restarts onto it; only forward, once per (app commit, checkout head) pair.
-@Suite("Auto update: catching the checkout up at launch", .serialized)
+@Suite("Auto update: catching the checkout up at launch")
 struct AutoUpdaterCatchupTests {
   typealias Rig = AutoUpdaterTests.Rig
 
@@ -340,7 +340,8 @@ struct AutoUpdaterCatchupTests {
     let r = try Rig()
     for _ in 0..<3 { _ = Self.busyLaunch(r, version: "1.4.0", commit: r.b) }
     try r.publish()  // 1.5.0, newer than the app
-    let u = Self.launch(r, version: "1.4.0", commit: r.b)  // Main is still never quiet
+    // Main is still never quiet. The swap is only noted, never run: it would wait for a new app's report that no test app gives.
+    let u = Self.launch(r, version: "1.4.0", commit: r.b, hooks: { h in h.spawn = { argv, _, _ in r.spawns.edit { $0.append(argv) }; return 999_999 } })
     Self.drive(r, u, max: 24)
     #expect(u.status.pendingVersion == "1.5.0" || !r.spawns.get().isEmpty, "the release was taken (and, with Main busy, installed after the grace window): \(u.status) \(r.audit())")
     r.busy.set([])

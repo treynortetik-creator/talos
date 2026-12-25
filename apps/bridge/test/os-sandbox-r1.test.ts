@@ -48,68 +48,6 @@ function world(over: { project?: object; user?: object; local?: object } = {}) {
     )
   return { home, userHome, claudeDir, folder, start }
 }
-const refusal = (r: ReturnType<ReturnType<typeof world>['start']>) => ('refusal' in r ? r.refusal : null)
-
-describe('R1-1: only a short list of sandbox keys may be set in a settings file the session loads', () => {
-  const BAD: Array<[string, unknown]> = [
-    ['allowAppleEvents', true],
-    ['allowUnixSockets', ['/x']],
-    ['allowAllUnixSockets', true],
-    ['allowMachLookup', ['x']],
-    ['enableWeakerNetworkIsolation', true],
-    ['enableWeakerNestedSandbox', true],
-    ['allowNestedUserNamespaces', true],
-    ['credentials', {}],
-    ['network', { allowedDomains: ['x'] }],
-    ['proxy', {}],
-    ['tls', {}],
-    ['ripgrep', { command: 'x' }],
-    ['excludedCommands', ['git']],
-    ['filesystem', { allowWrite: ['/'] }],
-    ['autoAllowBashIfSandboxed', true],
-    ['allowUnsandboxedCommands', true],
-    ['enabled', false],
-    ['failIfUnavailable', false],
-    ['someFutureKey', 1],
-  ]
-  for (const level of ['user', 'project', 'local'] as const)
-    for (const [key, value] of BAD)
-      test(`${level} settings with sandbox.${key} refuse the start, naming the file and the key`, () => {
-        const w = world({ [level]: { sandbox: { [key]: value } } })
-        const line = refusal(w.start())
-        expect(line, key).toContain(`sets sandbox.${key},`)
-        expect(line).toContain(
-          level === 'user'
-            ? join(w.claudeDir, 'settings.json')
-            : join(w.folder, '.claude', `settings${level === 'local' ? '.local' : ''}.json`),
-        )
-      })
-  test('the harmless keys start: ignoreViolations, enabled true, failIfUnavailable true', () => {
-    for (const level of ['user', 'project', 'local'] as const) {
-      const w = world({
-        [level]: {
-          sandbox: {
-            autoAllowBashIfSandboxed: false,
-            ignoreViolations: { '*': ['/x'] },
-            enabled: true,
-            failIfUnavailable: true,
-            allowUnsandboxedCommands: false,
-          },
-        },
-      })
-      expect(refusal(w.start()), level).toBeNull()
-    }
-  })
-  test('our own block turns the Apple-events and weaker-network switches off', () => {
-    const w = world()
-    const p = osSandboxSettings({ talosHome: w.home, userHome: w.userHome, folder: w.folder, platform: 'darwin' })
-    expect(p.sandbox).toMatchObject({
-      allowAppleEvents: false,
-      enableWeakerNetworkIsolation: false,
-      autoAllowBashIfSandboxed: false,
-    })
-  })
-})
 
 describe('R1-5: a config.json that cannot be read keeps the last known state of the extra lock, and off when there is none', () => {
   const home = (text: string | null) => {

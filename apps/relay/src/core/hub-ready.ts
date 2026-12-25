@@ -29,6 +29,7 @@ import {
 import { DEFAULT_AGENT_CONFIG } from './default-config.ts'
 import { relayFeatureList } from './features.ts'
 import { type HubDeps, LEGACY_PING_MS } from './hub-types.ts'
+import { threadUse } from './thread-use.ts'
 import { mkFrame } from './util.ts'
 
 /** What `ready` uses of Hub, and nothing else. Hub builds it in its constructor. */
@@ -104,6 +105,7 @@ export const readyFrames = {
       not_delivered: this.d.store.notDelivered(),
       ...(waiting.length ? { waiting } : {}),
       statuses: this.d.store.allStatuses(),
+      thread_use: threadUse(this.d.store.db),
       ...Object.assign({}, ...this.readyExtras.map((f) => f())),
     }
   },

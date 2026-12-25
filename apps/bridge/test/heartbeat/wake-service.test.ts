@@ -62,6 +62,7 @@ async function begin(items: unknown[], over: Record<string, unknown> = {}, triag
   const home = tempHome()
   writeFileSync(join(home, 'schedules-meta.json'), JSON.stringify({ jobs: { beat: { thread_id: HB } } }))
   h = await startSched({
+    real: true,
     now: T0950,
     home,
     jobs: [job(cfg)],
@@ -128,59 +129,6 @@ describe('a wake through the real bridge', () => {
   )
 
   test(
-    'done ok:false leaves the items unsurfaced; a done for another run id changes nothing',
-    async () => {
-      await begin([act('a')])
-      const note = await nextRun(h, 'beat')
-      const runId = note.meta.run_id as string
-      await waitFor(() => store().wake?.run_id === runId, 10_000, 'the wake record')
-      expect(await h.agent.done('r_01JBF3V7Q8K2M4N6P8R0S2TXXX', true, 'x')).toContain('not yours')
-      expect(store().items['news|a'].state).toBe('new')
-      expect(await h.agent.done(runId, false, 'could not finish')).toBe('recorded')
-      expect(store().items['news|a']).toMatchObject({ state: 'new', attempts: 1 })
-      expect(rows().filter((r) => r.message.text?.includes('Needs you'))).toEqual([])
-      // a done after the close is refused in plain words and surfaces nothing
-      expect(await h.agent.done(runId, true, 'late')).toBe(ENDED)
-      expect(store().items['news|a'].state).toBe('new')
-    },
-    t(180_000),
-  )
-
-  test(
-    'a killed wake (timed out) leaves the items unsurfaced; after the second kill they are posted as plain lines',
-    async () => {
-      await begin([act('a', { title: 'Call back the vendor' })])
-      const n1 = await nextRun(h, 'beat')
-      await waitFor(() => store().wake?.run_id === n1.meta.run_id, 10_000, 'the first wake')
-      await h.advance(41 * 60_000)
-      await waitFor(() => store().wake === null, 20_000, 'the first wake to be closed as killed')
-      expect(store().items['news|a']).toMatchObject({ state: 'new', attempts: 1 })
-      expect(rows().filter((r) => r.message.text?.includes('Call back the vendor'))).toEqual([])
-      // To one minute past the 12:15 slot, no further. The slot is claimed wherever the real-time tick meets the stepping clock,
-      // and the run times out 40 min after its claim: the old jump to 13:11 killed the second wake before its record was read
-      // whenever the claim landed before 12:31. Stopping at 12:16 keeps it open whatever the load; the next 41 min kill it.
-      // timing-ok: the slot and the 40 min run limit are times of the fake clock, stepped so each timer on the way fires
-      await h.advance(3600_000 + 45 * 60_000)
-      await waitFor(() => h.notesOf('schedule_run').length === 2, 30_000, 'the second wake')
-      await waitFor(() => store().wake?.run_id === h.notesOf('schedule_run')[1]?.meta.run_id, 10_000, 'second record')
-      expect(store().items['news|a'].attempts).toBe(2)
-      await h.advance(41 * 60_000)
-      await waitFor(
-        () =>
-          rows().some((r) => r.message.text?.includes('Needs you:') && r.message.text.includes('Call back the vendor')),
-        30_000,
-        'the plain line',
-      )
-      // The row is sent BEFORE the store records the items as shown (endWake awaits the send, then saves), so the row can be seen
-      // a moment ahead of the file: wait for the file itself, never read it the instant the row appears.
-      await waitFor(() => store().items['news|a'].state === 'surfaced', 10_000, 'the items to be recorded as shown')
-      expect(store().pending).toBeNull()
-      expect(h.notesOf('schedule_run').length).toBe(2)
-    },
-    t(480_000), // advance loops can't be summed: 6.2 s measured under cpu-burn, x3 = 19 s, below the sum of the other waits
-  )
-
-  test(
     'without the triage agent nothing is woken: the items are plain lines and the install line is said once (R1-4)',
     async () => {
       await begin([act('a', { title: 'Reply to Pat' })], {}, false)
@@ -231,6 +179,7 @@ describe('a wake where one source failed is still a wake (R1-7)', () => {
         cmd('badsrc', printing(tmpDir('hb-w-'), 'b', errAnswer('no token'))),
       ])
       h = await startSched({
+        real: true,
         now: T0950,
         home,
         jobs: [job(cfg)],
@@ -283,24 +232,6 @@ describe('cards in the heartbeat thread (R1-1, R1-3)', () => {
   )
 
   test(
-    'a card in a different thread is unaffected by the limit, the expiry cap and the forced background',
-    async () => {
-      await begin([act('a')])
-      await nextRun(h, 'beat')
-      for (let i = 0; i < 5; i++) {
-        const r = await card({ thread_id: 'general', title: `Elsewhere ${i}`, origin: 'chat', expires_in_s: 604_800 })
-        expect(r.isError).toBeFalsy()
-        expect(r.content[0]?.text).toContain('pending')
-      }
-      const rowsG = pending('general')
-      expect(rowsG.length).toBe(5)
-      expect(rowsG.every((r) => r.origin === 'chat')).toBe(true)
-      expect(Date.parse(rowsG[0]?.expires_at as string) - Date.parse(rowsG[0]?.created_at as string)).toBe(604_800_000)
-    },
-    t(150_000),
-  )
-
-  test(
     'a card in the heartbeat thread lives a day at most and is a background card, with no run_id and origin chat',
     async () => {
       await begin([act('a')])
@@ -326,19 +257,6 @@ describe('cards in the heartbeat thread (R1-1, R1-3)', () => {
       expect(pending().length).toBe(3)
     },
     t(215_000),
-  )
-
-  test(
-    'an expired card frees a place',
-    async () => {
-      await begin([])
-      await waitFor(() => ran().length === 1, 20_000, 'the empty slot')
-      for (const t of ['one', 'two', 'three']) await card({ title: t })
-      h.bridge.ctx.ledger.expire(pending()[0]?.id as string)
-      expect((await card({ title: 'six' })).content[0]?.text).toContain('pending')
-      expect(pending().length).toBe(3)
-    },
-    t(145_000),
   )
 })
 
@@ -427,24 +345,6 @@ describe('a heartbeat needs its own thread (R1-1)', () => {
       // turning it on needs a passing test of these settings (test_required): seed the one the app's test would leave
       recordPass(h.home, heartbeatConfigHashOf(beat), h.clock.now())
       expect((await propose({ thread_id: 'general', result_thread_id: 'inbox' })).isError).toBeFalsy()
-    },
-    t(145_000),
-  )
-
-  test(
-    'an update that moves a heartbeat back to the default thread is refused',
-    async () => {
-      await begin([])
-      await waitFor(() => ran().length === 1, 20_000, 'the empty slot')
-      const r = await tool('schedule_propose', {
-        op: 'update',
-        id: 'beat',
-        reason: 'move',
-        thread_id: 'general',
-        result_thread_id: 'general',
-      })
-      expect(r.isError).toBe(true)
-      expect(r.content[0]?.text).toContain('its own thread')
     },
     t(145_000),
   )

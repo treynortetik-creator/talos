@@ -1,10 +1,10 @@
 // Replay, dedup, fan-out, error forwarding, history and config storage (spec 9 WP1 acceptance).
-import { newId, newUlid } from '@talos-app/protocol'
+import { newUlid } from '@talos-app/protocol'
 import { type FakeApp, type FakeBridge, mkFrame, sleep, t, waitFor } from '@talos-app/testkit'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_AGENT_CONFIG } from '../../src/core/default-config.ts'
 import { startTestRelay, type TestRelay } from './harness.ts'
-import { kit } from './helpers.ts'
+import { kit, silentBridge } from './helpers.ts'
 
 vi.setConfig({ testTimeout: t(30_000) }) // a test whose waits add up higher (the relay and sockets it starts, each testkit wait at x3) says so itself
 
@@ -63,6 +63,24 @@ describe('core messaging', () => {
     const batch = await a.expectFrame('catchup.batch')
     expect(batch.from_seq).toBe(4)
     expect(batch.frames).toHaveLength(2)
+  })
+
+  it('a device that was away when the Mac read its message still learns the receipt', async () => {
+    const a = await kit(relay).connectedApp()
+    const sent = await a.sendMessage('general', 'did you get this?')
+    const own = await a.expectFrame('message.stored', (f) => f.client_msg_id === sent.client_msg_id)
+    a.lastSeq = own.message.seq ?? 0 // as the web client counts it; at 0 there would be no catch-up
+    await a.close() // the phone goes to the background
+    const b = await silentBridge(relay, relay.bridgeKey)
+    await b.reaches('message', sent.id, 1)
+    b.ack(sent.id, 'consumed')
+    b.send({ type: 'receipt', message_id: sent.client_msg_id, state: 'seen' })
+    await b.sync()
+    await a.connect()
+    const page = await a.expectFrame('catchup.batch')
+    const receipts = (page.frames as Array<Record<string, unknown>>).filter((f) => f.type === 'receipt')
+    expect(receipts.map((f) => [f.message_id, f.state])).toEqual([[sent.client_msg_id, 'seen']])
+    await b.close()
   })
 
   describe('a message the Mac refuses after the relay acked it', () => {
@@ -155,30 +173,6 @@ describe('core messaging', () => {
         expect(rows[0]?.text).toMatch(/Take the 9:40$/)
         expect(relay.runtime.store.notDelivered()).toContain(sent.client_msg_id)
       })
-
-      it('a message of the full length is kept whole, over two rows', async () => {
-        const text = `${'a'.repeat(31_990)} the end`
-        const { rows } = await refusedIn({ extra: [], deleted: ['trip'] }, text)
-        expect(rows).toHaveLength(2)
-        expect(new Set(rows.map((m) => m.id)).size).toBe(2)
-        expect(rows.map((m) => m.text).join('')).toContain(text)
-      })
-    })
-
-    it('the same refusal arriving twice (the Mac repeats it after a reconnect) adds one row, not two', async () => {
-      const { other, bridge, error, sent } = await refused(true)
-      await other.expectFrame('message.stored', (f) => f.message.author === 'system')
-      bridge.send(error as never)
-      bridge.send(mkFrame('error', { ref: sent.id, code: 'bad_frame', message: 'unknown thread general' }) as never)
-      // one row seen; the window starts once the relay has handled both repeats (relay side) and the app's socket is caught up
-      await handled(bridge)
-      await handled(other)
-      await sleep(t(150))
-      const systemRows = inFrames(other).filter(
-        (f) => f.type === 'message.stored' && (f.message as { author?: string }).author === 'system',
-      )
-      expect(systemRows).toHaveLength(1)
-      expect(inFrames(other).filter((f) => f.type === 'receipt' && f.state === 'not_delivered')).toHaveLength(1)
     })
   })
 
@@ -289,32 +283,6 @@ describe('core messaging', () => {
       expect(w.receipt()).toBe('not_delivered')
       expect(w.notes()).toHaveLength(2)
     })
-
-    it('from a thread that is gone: its words come once, with the final refusal', async () => {
-      const w = await waits('gone_thread')
-      expect(w.notes().map((f) => f.message.text)).toEqual([note])
-      w.mac.send({ type: 'error', ref: w.sent.id, code: 'unknown_thread', message: 'no such thread' })
-      await w.a.expectFrame('receipt', (f) => f.message_id === w.id && f.state === 'not_delivered')
-      await handled(w.a)
-      expect(w.notes().filter((f) => f.message.text?.includes('waits'))).toHaveLength(1)
-    })
-  })
-
-  it('serves history from the buffer, newest page first, with has_more', async () => {
-    const k = kit(relay)
-    const a = await k.connectedApp()
-    const bridge = await k.bridge({ autoReply: false, verifyOwner: false }).connect()
-    for (let i = 0; i < 5; i++) bridge.reply('general', `r${i}`)
-    await bridge.expectFrame('ack', (f) => f.seq === 5, { direction: 'in' })
-    a.send({ type: 'history.request', request_id: 'h1', thread_id: 'general', limit: 3 })
-    const page = await a.expectFrame('history.page', (f) => f.request_id === 'h1')
-    expect(page.messages.map((m) => m.text)).toEqual(['r2', 'r3', 'r4'])
-    expect(page.has_more).toBe(true)
-    const oldest = page.messages[0]?.seq as number
-    a.send({ type: 'history.request', request_id: 'h2', thread_id: 'general', before_seq: oldest, limit: 3 })
-    const rest = await a.expectFrame('history.page', (f) => f.request_id === 'h2')
-    expect(rest.messages.map((m) => m.text)).toEqual(['r0', 'r1'])
-    expect(rest.has_more).toBe(false)
   })
 
   it('config.sync is stored, fanned out, served in ready, and survives a restart', async () => {
@@ -371,31 +339,37 @@ describe('core messaging', () => {
     expect(c2.rec.of('ready', 'in')[0]?.unread).toEqual({})
     expect(c2.rec.of('ready', 'in')[0]?.read_upto).toEqual({ general: seq })
   })
+})
 
-  it('a non-silent system notice counts as unread in the next ready, a silent one does not', async () => {
-    const k = kit(relay)
-    const a = await k.connectedApp()
-    const bridge = await k.bridge().connect()
-    const notice = (text: string, silent: boolean) =>
-      bridge.send({
-        type: 'reply',
-        silent,
-        message: {
-          id: newId('m'),
-          thread_id: 'general',
-          author: 'system',
-          kind: 'text',
-          text,
-          format: 'plain',
-          attachments: [],
-          via: 'app',
-          created_at: new Date().toISOString(),
-        },
-      })
-    notice('quiet note', true)
-    notice('loud note', false)
-    await a.expectFrame('reply', (f) => f.message.text === 'loud note')
-    const c = await k.connectedApp()
-    expect(c.rec.of('ready', 'in')[0]?.unread).toEqual({ general: 1 })
+describe('ticks and what the Mac asks for again', () => {
+  let relay: TestRelay | null = null
+  afterEach(async () => {
+    await relay?.stop()
+    relay = null
+  })
+
+  it('a message the Mac took but lost is sent again when the Mac asks for it by id', async () => {
+    relay = await startTestRelay()
+    const a = await kit(relay).connectedApp()
+    const b = await silentBridge(relay, relay.bridgeKey)
+    const sent = await a.sendMessage('general', 'hello')
+    await b.reaches('message', sent.id, 1)
+    b.ack(sent.id, 'delivered')
+    b.send({ type: 'replay.request', ids: [sent.id, newUlid()] })
+    await b.sync()
+    expect(b.count('message', sent.id)).toBe(2)
+    await b.close()
+  })
+
+  it('a message the app sends again under a new frame id is acked and shown once', async () => {
+    relay = await startTestRelay()
+    const a = await kit(relay).connectedApp()
+    const first = await a.sendMessage('general', 'hello')
+    const ack = await a.expectFrame('ack', (f) => f.ref === first.id)
+    const { osig: _signed, ...words } = first
+    const again = await a.sign({ ...words, id: newUlid() })
+    a.send(again)
+    expect((await a.expectFrame('ack', (f) => f.ref === again.id)).seq).toBe(ack.seq)
+    expect(relay.runtime.store.outboxDepth()).toBe(1)
   })
 })

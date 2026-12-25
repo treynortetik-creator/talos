@@ -2,7 +2,7 @@
 # The total of test lines may only go down (specs: the owner, 2026-12-23). scripts/test-lines.txt holds the most there may be; whoever
 # lands lowers it to today's count. Counted: *.test.ts, *.test.tsx and Swift files under a Tests/ folder, tracked or new.
 #   scripts/test-lines.sh             the count
-#   scripts/test-lines.sh --check [<base>]   exit 1 when the count is over the number, or the number is over the base's
+#   scripts/test-lines.sh --check [<base>]   exit 3 when the count is over the number, 1 when the number is over the base's or unreadable
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)" || exit 2
 F=scripts/test-lines.txt
@@ -22,6 +22,6 @@ if num "$base" && [ "$max" -gt "$base" ]; then
 fi
 if [ "$n" -gt "$max" ]; then
   echo "test lines: this change makes $n lines of tests, $((n - max)) more than the $max allowed ($F). Delete a weaker test to make room, or leave the new one out." >&2
-  exit 1
+  exit 3
 fi
 [ "$n" -eq "$max" ] || echo "test lines: $n, $((max - n)) under the limit; lower $F to $n when this lands"

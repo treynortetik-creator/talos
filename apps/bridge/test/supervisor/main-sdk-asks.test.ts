@@ -250,7 +250,7 @@ describe("Main's asks through canUseTool", () => {
 })
 
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 20)) // timing-ok: lets the pump read the message just sent
-const RM = { command: 'rm -rf /home/alex/project/build' }
+const RM = { command: 'rm -rf /nohome/alex/project/build' }
 const askRm = (can: Can) => {
   const ac = new AbortController()
   return can('Bash', RM, {
@@ -274,7 +274,7 @@ describe("Main's permission mode reaches its asks", () => {
     const w = await world()
     const p = askRm(w.opts.canUseTool)
     await eventually(() => expect(permCards(w.x)).toHaveLength(1))
-    w.host.halt()
+    w.child.finishTurn() // takes the card down
     await p
   })
 
@@ -287,7 +287,7 @@ describe("Main's permission mode reaches its asks", () => {
     await flush()
     const p = askRm(w.opts.canUseTool)
     await eventually(() => expect(permCards(w.x)).toHaveLength(1))
-    w.host.halt()
+    w.child.finishTurn() // takes the card down
     await p
   })
 })
@@ -316,7 +316,7 @@ describe('the live record decides, not the config', () => {
     expectAllow(await p.answer)
     const q = ask(w.opts.canUseTool, 'Bash', { command: 'ls' }, 'toolu_2')
     await eventually(() => expect(permCards(w.x)).toHaveLength(2))
-    w.host.halt()
+    w.child.finishTurn()
     await q.answer
   })
 

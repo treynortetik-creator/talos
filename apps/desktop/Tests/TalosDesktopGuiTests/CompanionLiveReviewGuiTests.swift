@@ -47,18 +47,15 @@ struct CompanionLiveReviewGuiTests {
     #expect(t.paths == ["/t/a2"], "the click lands on the row it began on")
   }
 
-  @Test func openInTalosOnTheCardOpensTheRepliesThreadFromEveryCardState() {
+  @Test func openInTalosOnTheCardOpensTheRepliesThreadFromACardWithNoText() {
     let t = LiveFixture()
     defer { t.done() }
     t.feed(feedFrame())
-    for outcome in [LastReplyTracker.Outcome.text("Hello", truncated: false), .empty, .timedOut, .unavailable] {
-      t.paths = []
-      t.c.openReplyCard(thread: "a1")
-      t.replyDone.last?(outcome)
-      t.c.cardViewForTest?.onOpenTalos?()
-      #expect(t.paths == ["/t/a1"])
-      #expect(t.fx.opened == 0, "never the page it was last on")
-    }
+    t.c.openReplyCard(thread: "a1")
+    t.replyDone.last?(.timedOut)
+    t.c.cardViewForTest?.onOpenTalos?()
+    #expect(t.paths == ["/t/a1"])
+    #expect(t.fx.opened == 0, "never the page it was last on")
   }
 
 }

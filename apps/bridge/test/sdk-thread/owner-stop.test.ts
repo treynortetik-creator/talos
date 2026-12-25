@@ -41,7 +41,7 @@ async function rig(o: Parameters<typeof fakeSdkQuery>[0] = {}) {
       settingsJSON: '{}',
       cwd: r.thread.cwd,
     }),
-    loginEnv: () => ({ PATH: '/usr/bin', HOME: '/home/alex' }),
+    loginEnv: () => ({ PATH: '/usr/bin', HOME: '/nohome/alex' }),
     sealOk: () => true,
     sessionSaved: () => true,
     newSessionId: () => 'aaaaaaaa-0000-4000-8000-000000000001',
@@ -171,4 +171,21 @@ describe('the owner’s stop wake on the runner’s tick', () => {
     expect(x.w.runner.stateOf('trip')).toBe('running')
     expect(x.posts).toEqual([['trip', LATE_STOP_LINE]])
   })
+
+  it.each(['stop', 'owner', 'cap'] as const)(
+    'after the turn hit the limit, a %s: only the owner’s Stop or park drops the reset',
+    async (by) => {
+      const x = await rig()
+      if (by === 'stop') x.stop()
+      const resetsAt = Math.floor(x.clock.now() / 1000) + 3600
+      x.sdk.last().say({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt } })
+      x.sdk.last().say({ type: 'result', subtype: 'success', is_error: true, api_error_status: 429 })
+      await flush()
+      expect(x.w.runner.entryOf('trip')?.limit_reset).toBeTruthy()
+      await (by === 'stop' ? x.w.tick() : x.w.runner.park('trip', by))
+      await flush()
+      expect(!!x.w.runner.entryOf('trip')?.limit_reset).toBe(by === 'cap')
+      if (by === 'stop') expect(x.posts.at(-1)).toEqual(['trip', "Stopped. Talos won't go on by itself."])
+    },
+  )
 })

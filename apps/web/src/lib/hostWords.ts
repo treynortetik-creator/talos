@@ -151,7 +151,7 @@ const MAC_STEPS: HostSteps = {
   keyDetail: `${OWNER_ADVANCED_STEP} on your Mac, ${SEND_KEY_LINE}`,
   superseded: `Talos on the older computer reconnects on its own within a minute or two. If it does not, this Mac’s key is probably in use elsewhere, so it needs a new one. ${ADVANCED_STEP} on this Mac, run talos-app rotate.`,
   asleep: (days) =>
-    `Wake the Mac and open Talos on it: if your agent has stopped, choose Start my agent in the Talos menu bar. Your messages wait on the server for up to ${days}.`,
+    `Wake the Mac and open Talos on it: if your agent has stopped, choose Start Talos in the Talos menu bar. Your messages wait on the server for up to ${days}.`,
   modQuiet:
     "If it doesn't answer you: on your Mac, click the Talos icon at the top of the screen and choose Restart my agent. That stops what it is doing and starts it again.",
   loginProof: "This device couldn't prove its key. Open Talos on your Mac and connect this device again.",
@@ -220,11 +220,11 @@ export function hostSteps(host: Host | null): HostSteps {
 
 /**
  * The one step for a computer the server has never heard from: start Talos there. The menu items are the ones each app's
- * menu shows (a Mac's Start my agent).
+ * menu shows (a Mac's Start Talos).
  */
 export function startStep(host: Host | null): string {
   if (host === 'mac')
-    return 'Open the Talos menu on your Mac and choose Start my agent, or Restart my agent if Start is not there.'
+    return 'Open the Talos menu on your Mac and choose Start Talos, or Restart my agent if Start is not there.'
   return 'On your computer, open Talos and start it.'
 }
 

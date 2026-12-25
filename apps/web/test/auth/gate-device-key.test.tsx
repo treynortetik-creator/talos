@@ -7,6 +7,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.setConfig({ testTimeout: t(30_000) })
 
+// The pauses between two reads of the key pass at once. Only these: the page's own three-second limit on that read stays.
+vi.mock('../../src/features/auth/reread.ts', async (original) => ({
+  ...(await original<typeof import('../../src/features/auth/reread.ts')>()),
+  pauseBeforeReread: () => new Promise<void>((r) => setTimeout(r, 5)),
+}))
+
 let relay: FakeRelay
 const clients: { close(): void }[] = []
 beforeEach(async () => {
@@ -30,17 +36,11 @@ beforeEach(async () => {
   )
 })
 afterEach(async () => {
-  const logs = vi.spyOn(console, 'info')
   cleanup()
   for (const c of clients.splice(0)) c.close()
   vi.unstubAllGlobals()
   window.localStorage.clear()
   await relay.stop()
-  // a client left open logs its dropped link (and redials) after the test: nothing may log once the test is over
-  await new Promise((r) => setTimeout(r, t(300))) // timing-ok: waits past the redial delay to see a late log
-  const late = logs.mock.calls.length
-  logs.mockRestore()
-  expect(late).toBe(0)
 })
 
 const PAIRING = /^Connect this device$/

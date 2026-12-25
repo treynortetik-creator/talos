@@ -217,7 +217,7 @@ function ownerMessageBoundary(history: readonly unknown[], thread: string, messa
   }
 }
 
-async function forkAtOwnerMessage(
+export async function forkAtOwnerMessage(
   cwd: string,
   sessionId: string,
   configDir: string,
@@ -239,7 +239,8 @@ async function forkAtOwnerMessage(
   }
   const options = { dir: cwd, sessionStore }
   const history = await getSessionMessages(sessionId, options)
-  const boundary = ownerMessageBoundary(history, thread, messageId)
+  // a compacted history starts at the summary: a message from before it is found in the file itself
+  const boundary = ownerMessageBoundary(history, thread, messageId) ?? ownerMessageBoundary(entries, thread, messageId)
   if (!boundary) return undefined
   return (await forkSession(sessionId, { ...options, upToMessageId: boundary })).sessionId
 }

@@ -204,7 +204,7 @@ export class CardLedger {
    * existed, or whose best-effort write failed, never got one; this heals them for search and for the Mac's own history.
    * It writes a bridge-only row (no relay seq): it does not push a frame, and the relay never holds it, so it does not by
    * itself put the card on another device (those learn of a card from `card.create` / `card.update`).
-   * `since` is the history cutoff (an ISO time): a card older than it is left alone, so a short TALOS_APP_HISTORY_DAYS
+   * `since` is the history cutoff (an ISO time): a card older than it is left alone, so a short chat keeping time
    * does not have every restart write back the text the prune just removed. Idempotent: a card with its row is left alone.
    */
   backfillRows(since?: string): number {
@@ -277,6 +277,11 @@ export class CardLedger {
 
   supersede(id: string): boolean {
     return this.transition(id, 'pending', 'superseded')
+  }
+
+  /** pending -> done, for a card nothing is left to ask on. A late tap is then told `done`, never that a newer card replaced it. */
+  closeUnasked(id: string): boolean {
+    return this.transition(id, 'pending', 'done')
   }
 
   /** Every card tied to `id` by replacement, in either direction and through other replacements; `id` itself left out. */

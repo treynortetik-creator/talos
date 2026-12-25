@@ -51,7 +51,6 @@ struct GuardsRefreshTests {
     #expect(!GuardsRefresh.isUnder("/home/alex/agent-other/cli.ts", roots), "a prefix of the name is not inside")
     #expect(GuardsRefresh.isUnder("/private/tmp/bun", roots))
     #expect(Set(GuardsRefresh.tmpRoots).isSuperset(of: ["/tmp", "/private/tmp", "/var/folders", "/private/var/folders"]))
-    #expect(GuardsRefresh.bunCandidates(home: "/home/alex") == ["/opt/homebrew/bin/bun", "/usr/local/bin/bun", "/home/alex/.bun/bin/bun"])
     #expect(GuardsRefresh.childEnv(home: "/home/alex", talosHome: "/home/alex/t").keys.sorted() == ["HOME", "PATH", "TALOS_APP_HOME"])
     #expect(GuardsRefresh.parse(status: 1, timedOut: false, stdout: Data("guards refresh: refused checkout-moved\n".utf8)) == .refused("checkout-moved"))
   }

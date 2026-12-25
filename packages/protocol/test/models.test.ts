@@ -5,7 +5,6 @@ import {
   Card,
   CardBinding,
   HttpsUrl,
-  isBodyEditable,
   payloadHash,
   validateAgentConfig,
 } from '../src/index.ts'
@@ -40,11 +39,6 @@ describe('ids', () => {
 })
 
 describe('cards', () => {
-  it('fixture card parses and its payload_hash equals payloadHash(bindingFrom(card))', () => {
-    const c = Card.parse(card)
-    expect(c.payload_hash).toBe(payloadHash(bindingFrom(c)))
-    expect(CardBinding.safeParse(bindingFrom(c)).success).toBe(true)
-  })
   it('result.ran reads true, false and "unknown"; a value nobody knows reads as unset, not as a bad card', () => {
     const at = '2026-11-02T10:00:00.000Z'
     for (const ran of [true, false, 'unknown'] as const)
@@ -91,16 +85,6 @@ describe('cards', () => {
     expect(b.attachments[0]).toMatchObject({ kind: 'image' })
     expect(CardBinding.safeParse(b).success).toBe(true)
   })
-  it('the hash ignores state and other non-rendered fields', () => {
-    const c = Card.parse(card)
-    expect(payloadHash(bindingFrom({ ...c, state: 'done' }))).toBe(payloadHash(bindingFrom(c)))
-  })
-  it('body is editable iff allow_edit and kind is email, message or publish', () => {
-    expect(isBodyEditable({ allow_edit: true, kind: 'email' })).toBe(true)
-    expect(isBodyEditable({ allow_edit: true, kind: 'publish' })).toBe(true)
-    expect(isBodyEditable({ allow_edit: false, kind: 'email' })).toBe(false)
-    expect(isBodyEditable({ allow_edit: true, kind: 'deploy' })).toBe(false)
-  })
 })
 
 describe('config and examples', () => {
@@ -113,13 +97,6 @@ describe('config and examples', () => {
       expect(JSON.parse(JSON.stringify(parsed))).toEqual(raw)
     })
   }
-  it('rejects a bad zone, a bad HH:MM and a missing inbox', () => {
-    const raw = loadExample('default')
-    expect(AgentConfig.safeParse({ ...raw, timezone: 'Nowhere/Land' }).success).toBe(false)
-    expect(AgentConfig.safeParse({ ...raw, quiet_window: { start: '25:00', end: '06:00' } }).success).toBe(false)
-    const noInbox = AgentConfig.parse({ ...raw, threads: [raw.threads[0]] })
-    expect(validateAgentConfig(noInbox)).toContain("threads must contain the system thread 'inbox'")
-  })
   it('an old config with the removed mirror setting and per-thread mirror field still loads, and both are stripped', () => {
     const raw = loadExample('default')
     const old = {

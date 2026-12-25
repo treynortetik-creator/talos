@@ -1,5 +1,6 @@
 // The live part of the About section: which build is running here, and an Ask button. Everything else on the page is static text.
 import { PROTOCOL_VERSION } from '@talos-app/protocol'
+import { useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useTalos } from '../../lib/client.ts'
 import { detectShell } from '../../lib/native/detect.ts'
@@ -10,6 +11,7 @@ import { prefillComposer } from '../composer/composerStore.ts'
 import { iosAppVersion, macAppVersion } from '../health/diagnostics.ts'
 import { useHealthStatus } from '../health/useHealthStatus.ts'
 import { ASK_DRAFT } from './content.ts'
+import { MacUpdate } from './MacUpdate.tsx'
 
 export type Running = 'Mac app' | 'iPhone app' | 'Browser'
 
@@ -45,7 +47,8 @@ export function buildRows(input: {
 export function AboutBuild() {
   // Help is readable signed out. A signed-out reader gets plain text here and no requests: the server would only answer 401.
   const signedOut = useSession((s) => s.status) === 'anon'
-  const { state, refresh } = useHealthStatus(undefined, !signedOut)
+  const [busy, setBusy] = useState(false)
+  const { state, refresh } = useHealthStatus(busy ? 5_000 : undefined, !signedOut)
   const running = whereRunning()
   const relay = signedOut ? null : (state.status?.relay.version ?? null)
   const bridge = signedOut ? null : (state.status?.bridge?.version ?? null)
@@ -60,8 +63,19 @@ export function AboutBuild() {
     relay,
     bridge,
   })
+  // the Mac's own window has its own update window
+  const mac = signedOut || running === 'Mac app' ? undefined : state.status?.beat?.mac_update
   return (
     <div className="flex flex-col gap-2" data-testid="help-build">
+      {mac && (
+        <MacUpdate
+          mac={mac}
+          online={state.status?.bridge.online ?? false}
+          downSince={Date.parse(state.status?.bridge.down_since ?? '') || null}
+          refresh={refresh}
+          onBusy={setBusy}
+        />
+      )}
       <h3 className="m-0 text-base font-medium">This copy of Talos</h3>
       <dl className="incised m-0 flex flex-col divide-y divide-line rounded-card bg-surface px-4 py-1 text-sm">
         <div className="flex items-center justify-between gap-3 py-2">

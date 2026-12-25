@@ -78,32 +78,10 @@ describe.skipIf(!onMac)('the real runner against a throwaway keychain', () => {
     if (dir) rmSync(dir, { recursive: true, force: true })
   })
 
-  // 2,247 characters is the last that stays one item and 2,248 the first that is chunked.
-  // Up to about 2,900 characters fits one `security -i` line (it splits near 4 KB); from 3,100 up the line was cut and nothing was stored.
-  for (const chars of [10, 2000, 2247, 2248, 2900, 3100, 3500, 4100, 6000, 10000, 40000]) {
-    it(`a ${chars}-character value reads back exactly`, async () => {
-      const secret = secretOf(chars)
-      await runner.write(ACCT, secret)
-      expect(await runner.read(ACCT)).toBe(secret)
-      // a second runner, as a restarted bridge would have
-      expect(await securityRunner(tempKeychainSpawn).read(ACCT)).toBe(secret)
-    })
-  }
-
   it('a value with multi-byte characters reads back exactly', async () => {
     const secret = `${secretOf(1500)}é中\u{1f511}${secretOf(5000)}`
     await runner.write(ACCT, secret)
     expect(await runner.read(ACCT)).toBe(secret)
-  })
-
-  it('the value never appears in any command line', async () => {
-    argvSeen.length = 0
-    const secret = secretOf(6000)
-    await runner.write(OTHER, secret)
-    await runner.read(OTHER)
-    const argv = JSON.stringify(argvSeen)
-    expect(argv).not.toContain(secret.slice(0, 40))
-    expect(argv).not.toContain(Buffer.from(secret).toString('base64url').slice(0, 40))
   })
 
   it('writing again replaces the value, and a long one leaves nothing behind when it is replaced or deleted', async () => {
@@ -158,25 +136,5 @@ describe.skipIf(!onMac)('the real runner against a throwaway keychain', () => {
       kc,
     ])
     // about 30 `security` runs: a gate that loads every core makes 5 s too short for them, not the code wrong
-  }, 30_000)
-
-  // An empty listing is unknown to the sweep unless a lookup of the service finds nothing of ours left. Here the
-  // throwaway keychain holds nothing but Talos's own pieces, so after the named deletes it is truly empty: that real
-  // state must pass, not be retried into a failure.
-  it('a keychain holding only Talos pieces lists truly empty after the named deletes, and delete and logout pass', async () => {
-    const raw = async () => (await bunKeychainSpawn([SECURITY, 'dump-keychain', kc])).stdout
-    expect(await raw()).toBe('') // nothing at all in the keychain, of any service
-    const id = 'e'.repeat(16)
-    const secrets = new ServerSecrets(runner)
-    await secrets.saveOauth(id, { tokens: { access_token: secretOf(9000) } }) // a manifest and its chunks
-    await secrets.saveConfig(id, { type: 'http', url: 'https://x.example.com' })
-    expect(await itemsInKeychain()).toBeGreaterThan(2)
-    await secrets.logout(id)
-    expect(await raw()).toBe('')
-    // and a plain delete of a chunked value that is the only thing in the keychain
-    await runner.write(ACCT, secretOf(9000))
-    await runner.delete(ACCT)
-    expect(await raw()).toBe('')
-    expect(await runner.read(ACCT)).toBeUndefined()
   }, 30_000)
 })

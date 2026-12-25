@@ -22,7 +22,7 @@ old = {"autoMemoryEnabled": False, "permissions": {"allow": ["Bash(git status:*)
        "enabledPlugins": {"imessage@claude-plugins-official": True},
        "hooks": {"SessionStart": [t["hooks"]["SessionStart"][0],
                                   {"matcher": "startup", "hooks": [{"type": "command", "command": "python3 /abs/chronos/hooks/chronos-session-start.py"}]}],
-                 "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "echo mine"}]}] + [e for e in t["hooks"]["UserPromptSubmit"] if "claim-gate" in e["hooks"][0]["command"]]}}
+                 "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "echo mine"}]}] + [e for e in t["hooks"]["UserPromptSubmit"] if "channel-debt" in e["hooks"][0]["command"]]}}
 json.dump(old, open(A + "/.claude/settings.json", "w"), indent=2)
 PY
 cp "$A/.claude/settings.json" "$SB/before.json"

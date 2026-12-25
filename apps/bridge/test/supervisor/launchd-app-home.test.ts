@@ -136,10 +136,4 @@ describe('R2-1: a supervise the app installed, on a home that is no longer the a
     expect(existsSync(join(w.home, SUPERVISOR_FILES.status))).toBe(false)
     expect(existsSync(join(w.home, SUPERVISOR_FILES.launchDir))).toBe(false)
   })
-  it('the mark is not the app’s home: on the app’s own home it still runs as before', async () => {
-    const w = world('cli')
-    process.env.TALOS_SUPERVISE_APP = '1'
-    const r = await superviseUntil(w, (s) => s.paneRunBy === 'app')
-    expect(r.status).toMatchObject({ phase: 'idle', paneRunBy: 'app' })
-  })
 })

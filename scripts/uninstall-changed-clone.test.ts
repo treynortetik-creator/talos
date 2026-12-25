@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process'
 import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { REPO, refusingPath, type Sandbox, sandbox } from './root-install-harness.ts'
+import { cachedSandbox, REPO, refusingPath, type Sandbox } from './root-install-harness.ts'
 
 const KIT = join(REPO, 'kit')
 const ORIGIN = 'https://github.com/treynortetik-creator/chronos'
@@ -27,8 +27,11 @@ const upstream = (m: Machine, ...args: string[]) => gitIn(m.up, m.path, m.sb.hom
 const fetch = (m: Machine) => git(m, '-c', `url.${m.up}.insteadOf=${ORIGIN}`, 'fetch', '-q', '--tags', 'origin')
 
 /** A home that still has the clone an older kit made (a real `git clone`, with upstream's tag and side branch), at a commit that counts as pinned. */
-function machine(): Machine {
-  const sb = sandbox()
+const machine = (): Machine => {
+  const { sb, value } = cachedSandbox('machine', makeMachine)
+  return { ...value, sb }
+}
+function makeMachine(sb: Sandbox): Machine {
   const clone = join(sb.home, '.local', 'share', 'talos', 'chronos')
   const up = join(sb.root, 'upstream')
   const m = { sb, clone, up, pin: '', path: refusingPath() }

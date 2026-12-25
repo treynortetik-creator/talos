@@ -1,5 +1,6 @@
 // After a long absence the relay replaces a thread's rows with its newest ones, in one frame (lib/socket-catchup-snapshot.ts). Whoever
 // scrolled up to read stays on what they are reading when that is among the new rows too.
+// The same keeps a reader's place when older rows come in above them (Timeline.tsx).
 
 /** The messages and cards in view, topmost first, and how far below the view's top each one starts. */
 export type Places = Array<{ at: string; top: number }>

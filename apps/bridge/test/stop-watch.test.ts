@@ -286,17 +286,6 @@ describe('the worker engine port: onWorkerStopped', () => {
     }
     const ignored = 'worker event transcript path ignored'
 
-    test('inside: read, no warn', () => {
-      const x = run((s) => {
-        const p = join(s.claude, 'projects', OTHER, `${SESSION}.jsonl`)
-        s.put(fixture('trailing-question'), s.clock.now() - QUESTION_QUIET_MS - 1_000, p)
-        return p
-      })
-      expect(x.s.posts[0]?.line).toMatchObject({ kind: 'question', how: 'text' })
-      expect(x.reason).toMatchObject({ kind: 'question' })
-      expect(x.warns).toEqual([])
-    })
-
     test('outside: ignored with a warn, the session own transcript is read instead', () => {
       const x = run((s) => {
         const p = join(tmp(), `${SESSION}.jsonl`)
@@ -358,18 +347,6 @@ describe('review fixes: only a pane that is working can be waiting on a reply', 
     message: { role: 'user', content: 'And the other file?' },
   })
   const unanswered = () => [...fixture('normal-end'), prompt]
-  const exited = (): WorkerEvent => ({
-    kind: 'exited',
-    at: '2031-03-10T12:00:00.000Z',
-    thread: 'trip',
-    sessionId: SESSION,
-    pid: 4242,
-    code: 1,
-    signal: null,
-    hostLost: false,
-    asked: null,
-    transcriptPath: null,
-  })
 
   test('the same tail while the pane is busy (a hung request keeps the spinner going) is told, once', () => {
     const s = setup({ entry: { state: 'busy' } })
@@ -377,20 +354,5 @@ describe('review fixes: only a pane that is working can be waiting on a reply', 
     s.run(60_000)
     expect(s.posts).toHaveLength(1)
     expect(s.posts[0]?.line).toMatchObject({ kind: 'stuck', how: 'no_reply_prompt' })
-  })
-})
-
-/** The question line waits for a still transcript (2 minutes), and stays silent when another agent's turn already asked the owner. */
-describe('the question line: a 2 minute wait', () => {
-  const TWO_MIN = 120_000
-
-  test('a question is not told after 3 s or 119 s, and is told at 2 minutes', () => {
-    const s = setup()
-    s.put(fixture('trailing-question'))
-    s.run(TWO_MIN - 2_000)
-    expect(s.posts).toHaveLength(0)
-    s.run(30_000)
-    expect(s.posts).toHaveLength(1)
-    expect((s.posts[0]?.at ?? 0) - (s.clock.now() - 30_000 - TWO_MIN + 2_000)).toBeLessThanOrEqual(TWO_MIN + POLL)
   })
 })

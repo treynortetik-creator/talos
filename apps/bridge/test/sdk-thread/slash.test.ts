@@ -54,7 +54,7 @@ function rig(o: FakeSdkOptions = {}) {
     ...hostPart(home),
     // a real folder: the runner's note for the bridge (run/mcp-signin-thread-needs) is written under it
     homePaths: { home, threadsDir: join(home, 'threads'), workersFile: join(home, 'sdk-workers.json') },
-    loginEnv: () => ({ PATH: '/usr/bin', HOME: '/home/alex' }),
+    loginEnv: () => ({ PATH: '/usr/bin', HOME: '/nohome/alex' }),
     sessionSaved: () => false,
     newSessionId: () => `aaaaaaaa-0000-4000-8000-${String(++ids).padStart(12, '0')}`,
     nonce: () => 'ab'.repeat(16),
@@ -115,28 +115,18 @@ describe('/compact', () => {
 })
 
 describe('commands that are not run', () => {
-  it('a sign-out is the owner’s own: refused whether the SDK lists it or not, and never typed', async () => {
-    for (const commands of [COMMANDS, [{ name: 'logout' }]]) {
+  // R1-1: the sign-out and sign-in guard holds for every spelling, with or without arguments, whether the SDK lists the command or not
+  it('a sign-out or sign-in is the owner’s own: refused in any spelling, and never typed', async () => {
+    for (const commands of [COMMANDS, [{ name: 'logout' }, { name: 'login' }]]) {
       const r = mk({ commands })
       const child = await idle(r)
       expect(await r.runner.slash('trip', '/logout')).toEqual({ ok: false, text: SLASH_WORDS.terminal('logout') })
+      for (const line of ['/logout now', '/LOGOUT', '/logout\tx', '/Login now', '  /logout  '])
+        expect([line, (await r.runner.slash('trip', line)).ok]).toEqual([line, false])
       expect(typed(child)).toHaveLength(1) // only the pointer
       expect(r.runner.stateOf('trip')).toBe('idle')
     }
   })
-
-  // R1-1: the sign-out and sign-in guard holds for every spelling, with or without arguments
-  const SIGN = ['/logout now', '/Logout', '/LOGOUT', '/logout\tx', '/login', '/Login now', '/logout', '  /logout  ']
-  for (const line of SIGN)
-    it(`${JSON.stringify(line)} is refused and never typed`, async () => {
-      for (const commands of [COMMANDS, [{ name: 'logout' }, { name: 'login' }]]) {
-        const r = mk({ commands })
-        const child = await idle(r)
-        expect((await r.runner.slash('trip', line)).ok).toBe(false)
-        expect(typed(child)).toHaveLength(1) // only the pointer
-        expect(r.runner.stateOf('trip')).toBe('idle')
-      }
-    })
 
   it('while a turn runs a command waits: the owner is told, and nothing is typed over the turn', async () => {
     const r = mk()

@@ -15,6 +15,7 @@ import { isPeerAddressCard } from '../peer/address-ask.ts'
 import { isPermissionModeCard } from '../permission-mode.ts'
 import { isSessionErrorCard } from '../router/session-error-cards.ts'
 import { isUpdateResendCard } from '../router/update-resend.ts'
+import { isRunNowCard } from '../schedules/run-card.ts'
 import { isScreenAllowCard } from '../screen-consent.ts'
 
 const MAX_VALUE = 120
@@ -65,6 +66,7 @@ export function settingsReadText(ctx: BridgeContext, scope?: string): string {
         r.binding.kind === 'config' &&
         !isScreenAllowCard(r.binding) &&
         !isPermissionModeCard(r.binding) &&
+        !isRunNowCard(r.binding) &&
         !isUpdateResendCard(r.binding) &&
         !isSessionErrorCard(r.binding) &&
         !isPeerAddressCard(r.binding),

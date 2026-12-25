@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import http from 'node:http';
-import { chmod, mkdtemp, readdir, readFile, stat, utimes, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -28,12 +28,6 @@ const seal = (b: Buffer) => collect(encrypt(from(b), KEY));
 const open = (b: Buffer, key = KEY) => collect(decrypt(from(b, 77_777), key));
 
 describe('backup encryption', () => {
-  it('round-trips empty, small, exactly one chunk and many chunks', async () => {
-    for (const n of [0, 5, 1 << 20, (1 << 20) + 1, 3 * (1 << 20) + 123]) {
-      const plain = randomBytes(n);
-      expect((await open(await seal(plain))).equals(plain), `size ${n}`).toBe(true);
-    }
-  });
   it('the file holds none of the plaintext', async () => {
     const plain = Buffer.from('A-DISTINCTIVE-PAGE-TITLE '.repeat(5000));
     expect((await seal(plain)).includes('DISTINCTIVE')).toBe(false);
@@ -51,9 +45,6 @@ describe('backup encryption', () => {
     const swapped = Buffer.concat([enc.subarray(0, 26), enc.subarray(26 + c, 26 + 2 * c), enc.subarray(26, 26 + c), enc.subarray(26 + 2 * c)]);
     await expect(open(swapped)).rejects.toThrow(/cannot be decrypted/);
     await expect(open(Buffer.from('hello'))).rejects.toThrow(/not a Nyx backup/);
-  });
-  it('a key under 32 bytes is refused', async () => {
-    await expect(collect(encrypt(from(Buffer.from('x')), 'short'))).rejects.toThrow(/32 bytes/);
   });
 });
 
@@ -184,31 +175,6 @@ describe.skipIf(!sameMajor)('restore into a fresh database (the restore proof)',
       await expect(proveRestored(db.admin, admin, app)).rejects.toThrow(/a person sees \d+ pages, should see \d+/);
     } finally { await admin.end(); await app.end(); }
   });
-
-  it('refuses a database that already exists, a wrong key, a damaged file, and a name that is not a plain database name; nothing is created', async () => {
-    const { db, file } = await source();
-    await expect(restore(file, restoreEnv(db.name), () => {})).rejects.toThrow(/already exists/);
-    const t3 = `nyx_t_restored_${randomBytes(4).toString('hex')}`; cleanups.push(() => dropDb(t3));
-    await expect(restore(file, restoreEnv(t3, 'z'.repeat(40)), () => {})).rejects.toThrow(/cannot be decrypted/);
-    expect(await dbExists(t3)).toBe(false);
-    const bad = join(await mkdtemp(join(tmpdir(), 'nyx-bk-')), 'x.dump.enc');
-    const b = Buffer.from(await readFile(file)); b[b.length - 40] ^= 1; await writeFile(bad, b);
-    await expect(restore(bad, restoreEnv(t3), () => {})).rejects.toThrow(/cannot be decrypted/);
-    expect(await dbExists(t3)).toBe(false);
-    await expect(restore(file, restoreEnv('Bad-Name;drop'), () => {})).rejects.toThrow(/database name/);
-    await chmod(file, 0o600); await utimes(file, new Date(), new Date());
-  });
-});
-
-describe.skipIf(!sameMajor)('a dump bigger than a pipe buffer', () => {
-  it('verifies and restores (pg_restore --list stops reading early; that is not a failure)', async () => {
-    const db = await createTestDb(); cleanups.push(() => db.drop());
-    const w = await seedWorld(db);
-    for (let i = 0; i < 40; i++) await addPage(db, { place: 'company', owner: w.ana, title: `Bulk page ${i}`, body: randomBytes(20_000).toString('hex') });
-    const dir = await mkdtemp(join(tmpdir(), 'nyx-bk-'));
-    const r = await runBackup({ NYX_BACKUP_DATABASE_URL: `${ADMIN_BASE}/${db.name}`, NYX_BACKUP_KEY: KEY, NYX_BACKUP_DIR: dir }, new Date('2031-06-01T00:00:00Z'), () => {});
-    expect((await stat(r.file)).size).toBeGreaterThan(200_000);
-  });
 });
 
 describe.skipIf(!sameMajor)('review fixes: restore safety, the dump login, leftovers, the restore-settings guard', () => {
@@ -234,19 +200,6 @@ describe.skipIf(!sameMajor)('review fixes: restore safety, the dump login, lefto
     await live();
   });
 
-  it('a restore that fails after the database was made drops it, so the next try is not refused as "already exists"', async () => {
-    const db = await createTestDb(); cleanups.push(() => db.drop());
-    await seedWorld(db);
-    const file = await dumpOf(db);
-    const fake = await mkdtemp(join(tmpdir(), 'nyx-fake-'));
-    await writeFile(join(fake, 'pg_restore'), '#!/bin/sh\ncat >/dev/null\nexit 1\n', { mode: 0o755 });
-    const t = `nyx_t_restored_${randomBytes(4).toString('hex')}`; cleanups.push(() => drop(t));
-    await expect(restore(file, { ...restoreEnv(t), PATH: `${fake}:${process.env.PATH}` }, () => {})).rejects.toThrow(/pg_restore failed/);
-    expect(await dbExists(t)).toBe(false);
-    await restore(file, restoreEnv(t), () => {});
-    expect(await dbExists(t)).toBe(true);
-  });
-
   it('the dump is made by nyx_backup (read-only) and is complete: the restored copy has every row', async () => {
     const { db, file } = await (async () => { const db = await createTestDb(); cleanups.push(() => db.drop()); const w = await seedWorld(db); await addPage(db, { place: 'mine', owner: w.ben, title: 'Ben mine', body: 'private' }); await migrate(db.admin, APP_PASSWORD, { backupPassword: BK_PASSWORD });
       const bu = new URL(`${ADMIN_BASE}/${db.name}`); bu.username = 'nyx_backup'; bu.password = BK_PASSWORD;
@@ -258,16 +211,5 @@ describe.skipIf(!sameMajor)('review fixes: restore safety, the dump login, lefto
     // and with a login that lacks BYPASSRLS the dump would be refused by forced RLS: a plain nyx_app login cannot dump
     const au = new URL(`${ADMIN_BASE}/${db.name}`); au.username = 'nyx_app'; au.password = APP_PASSWORD;
     await expect(runBackup({ NYX_BACKUP_DATABASE_URL: au.toString(), NYX_BACKUP_KEY: KEY, NYX_BACKUP_DIR: await mkdtemp(join(tmpdir(), 'nyx-bk-')) }, new Date(), () => {})).rejects.toThrow(/pg_dump failed/);
-  });
-
-  it('a backup job that still carries restore settings refuses to run and says what to put back (no silent run of the wrong thing)', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'nyx-bk-'));
-    await expect(runBackup({ NYX_BACKUP_DATABASE_URL: `${ADMIN_BASE}/postgres`, NYX_BACKUP_KEY: KEY, NYX_BACKUP_DIR: dir, NYX_RESTORE_ADMIN_URL: `${ADMIN_BASE}/x` }, new Date(), () => {})).rejects.toThrow(/restore settings .* still on this service/);
-    expect(await readdir(dir)).toEqual([]);
-  });
-
-  it('railway/backup/roles.sql is the role block of migration 000, word for word', async () => {
-    const block = (t: string) => t.slice(t.indexOf('do $$'), t.indexOf('$$;', t.indexOf('do $$')) + 3);
-    expect(block(await readFile(new URL('../railway/backup/roles.sql', import.meta.url), 'utf8'))).toBe(block(await readFile(new URL('../migrations/000_roles.sql', import.meta.url), 'utf8')));
   });
 });

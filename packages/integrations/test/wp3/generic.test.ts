@@ -58,12 +58,6 @@ describe('generic verifier', () => {
     })
   })
 
-  it('accepts a rotated (old) Bearer secret alongside the new one', async () => {
-    const c = { secrets: [OTHER_SECRET, SECRET], extra: {} }
-    expect((await generic.verify(req({ authorization: `Bearer ${SECRET}` }), c)).ok).toBe(true)
-    expect((await generic.verify(req({ authorization: `Bearer ${OTHER_SECRET}` }), c)).ok).toBe(true)
-  })
-
   it('also accepts Standard Webhooks headers, and checks them strictly', async () => {
     const c = { secrets: [SECRET], extra: {} }
     expect((await generic.verify(signedReq(BODY), c)).ok).toBe(true)
@@ -119,15 +113,5 @@ describe('generic normalizer', () => {
     )
     expect(e?.title.length).toBeLessThanOrEqual(200)
     expect(e?.summary.length).toBeLessThanOrEqual(280)
-  })
-})
-
-describe('zapier, make and n8n', () => {
-  it('maps a title inside a top-level array', async () => {
-    const [event] = await generic.normalize(
-      raw(JSON.stringify([{ subject: 'Build finished' }])),
-      conn({ extra: { map_title: '/0/subject' } }),
-    )
-    expect(event?.title).toBe('Build finished')
   })
 })

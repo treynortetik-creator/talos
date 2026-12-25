@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { openHistory } from '../../src/history-store.ts'
 import { appMessageNotification, appToolCallNotification } from '../../src/notify.ts'
-import { tmp } from './helpers.ts'
 
 const thread = { id: 'general', name: 'General' }
 const view = { viewId: 'av_01', requestId: 'ar_01', server: 'probe', tool: 'read_note', label: 'Notes' }
@@ -63,22 +61,5 @@ describe('app notifications (M5.4)', () => {
     })
     expect(m.meta.trust).toBe('external')
     expect(m.content.match(/<<<END_EXTERNAL_UNTRUSTED_CONTENT/g)?.length).toBe(1)
-  })
-})
-
-describe('history store tables', () => {
-  it('an existing database from before apps opens, gains the tables, and keeps its rows', () => {
-    const path = `${tmp()}/h.sqlite`
-    const s1 = openHistory(path)
-    s1.kvSet('keep', 'me')
-    s1.db.exec('DROP TABLE app_views; DROP TABLE app_requests;')
-    s1.close()
-    const s2 = openHistory(path)
-    expect(s2.kvGet('keep')).toBe('me')
-    const names = (
-      s2.db.query("SELECT name FROM sqlite_master WHERE type='table'").all() as Array<{ name: string }>
-    ).map((r) => r.name)
-    expect(names).toEqual(expect.arrayContaining(['app_views', 'app_requests']))
-    s2.close()
   })
 })

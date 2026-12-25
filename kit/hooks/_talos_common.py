@@ -7,7 +7,7 @@ What every hook here promises (read this before adding one):
      BUT the four SAFETY GUARDS (pre-tool-guard, append-only-guard, timeline-guard, check-vault) are different
      when nobody is watching: in a headless scheduled run (unattended(), below) a guard that errors, cannot load
      its helpers, or is missing BLOCKS the action and says why, because there is no person to notice that a guard
-     silently stopped guarding. Reminder-style hooks (claim-gate, channel-debt, agent-log, hands-free, the
+     silently stopped guarding. Reminder-style hooks (channel-debt, agent-log, hands-free, the
      session-start digest, the status line) stay fail-open in both modes: they cannot cause harm by failing.
   2. STATE LIVES OUTSIDE THE AGENT FOLDER, in ${XDG_STATE_HOME:-~/.local/state}/talos/<slug>/, where
      slug = folder name + "-" + the first 8 hex of sha1(realpath of the folder). Two agents never share state,
@@ -461,7 +461,7 @@ def chronos_switch_dir():
 
 
 def killed(off_name):
-    """off_name like 'claim-gate.off'. True when any kill switch for that hook is set."""
+    """off_name like 'channel-debt.off'. True when any kill switch for that hook is set."""
     try:
         env = "TALOS_" + off_name[:-4].upper().replace("-", "_") + "_OFF"
         if os.environ.get(env) == "1":

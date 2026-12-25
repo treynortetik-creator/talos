@@ -111,7 +111,6 @@ struct FolderAgentsTests {
     #expect(BlockedText.lines(b) == ["Another Talos agent is already running in this folder."])
     #expect(BlockedText.offersStopIt(b))
     #expect(!BlockedText.offersStartAnyway(b), "a second agent in the folder is the very thing to avoid")
-    #expect(BlockedText.stopItButton == "Stop it and continue" && BlockedText.cancelButton == "Cancel")
   }
 
   /// The menu shows one answer to a blocked start: Stop it wins over Start anyway, and with neither the not-running card's own Try

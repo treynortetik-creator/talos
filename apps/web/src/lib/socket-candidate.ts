@@ -8,6 +8,7 @@ import {
   REPLY_PARTIAL_FEATURE,
   SECRET_CARD_FEATURE,
   SESSION_THREAD_COMMANDS_FEATURE,
+  THREAD_SLEEP_FEATURE,
   WIDE_FEATURES_FEATURE,
 } from '@talos-app/protocol'
 import { HttpsSocket } from './https-socket.ts'
@@ -92,6 +93,7 @@ export function sendHello(c: SocketCtx, sock: WebSocket) {
         features: [
           WIDE_FEATURES_FEATURE,
           QUIET_LINES_FEATURE,
+          THREAD_SLEEP_FEATURE,
           CARD_CODE_FEATURE,
           SESSION_THREAD_COMMANDS_FEATURE,
           REPLY_PARTIAL_FEATURE, // may be sent `reply.partial` (the reply as it is written) while this page is on screen

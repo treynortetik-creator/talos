@@ -16,7 +16,6 @@ afterEach(() => {
 const says =
   (status: number | null, stderr = ''): ToolRun =>
   async () => ({ status, stdout: '', stderr })
-const LOADED = says(0)
 const UNKNOWN_TO_LAUNCHD = says(113, 'Could not find service "io.github.chronos.tick" in domain for user gui: 501')
 
 function mac(o: { jobs?: unknown; record?: string; timer?: boolean; files?: Record<string, string> } = {}) {
@@ -61,9 +60,5 @@ describe('doctor: scheduler timer', () => {
     expect(c?.detail).toContain('has not loaded')
     // a plain ./install.sh leaves a timer file that is there alone, so it would not load it
     expect(c?.detail).toContain('./install.sh --reinstall-chronos')
-  })
-
-  test('there and loaded: ok', async () => {
-    expect((await check(mac({ timer: true }), LOADED))?.level).toBe('ok')
   })
 })

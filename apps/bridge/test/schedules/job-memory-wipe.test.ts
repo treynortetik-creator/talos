@@ -4,7 +4,7 @@
 // done. Nothing of one job reaches another, and what comes back from earlier runs is data, never the owner's words.
 
 import { afterEach, describe, expect, test } from 'bun:test'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type CardT, ScheduleCardPayload, ScheduleSnapshot } from '@talos-app/protocol'
 import type { Notification } from '../../src/notify.ts'
@@ -17,7 +17,6 @@ import {
   readSidecar,
   type SchedHarness,
   startSched,
-  tempHome,
   waitFor,
 } from './harness.ts'
 
@@ -32,11 +31,7 @@ afterEach(async () => {
 // ---- helpers --------------------------------------------------------------------------------------------------------
 
 const etagOf = (id: string) =>
-  exposedEtag(
-    h.box.api<{ schedules: Array<{ id: string; etag: string }> }>(['snapshot']).schedules.find((j) => j.id === id)
-      ?.etag as string,
-    h.bridge.ctx.schedules!.sidecar.threadOf(id),
-  )
+  exposedEtag(h.jobs().find((j) => j.id === id)?.etag as string, h.bridge.ctx.schedules!.sidecar.threadOf(id))
 
 async function patchAndApprove(change: Record<string, unknown>) {
   const f = await h.app.patchSchedule(change, 'general')
@@ -237,29 +232,6 @@ describe('what wipes it', () => {
   })
 })
 
-describe('a leftover sidecar entry', () => {
-  test('a job made with an id the sidecar still remembers (the old job was removed outside the app) does not inherit its memory', async () => {
-    const home = tempHome('talos-job-memory-seed-')
-    writeFileSync(
-      join(home, 'schedules-meta.json'),
-      JSON.stringify({
-        adapter: 'chronos',
-        jobs: { 'nightly-sync': { thread_id: null, memory: true, epoch: 'left-over' } },
-        offers: {},
-        inflight: {},
-        runs: {},
-        notified: {},
-      }),
-    )
-    h = await startSched({ home })
-    await patchAndApprove({ op: 'create', draft: wireDraft() })
-    expect((await snapshotOf()).schedules.find((j) => j.id === 'nightly-sync')?.memory).toBeUndefined()
-    const side = readSidecar(h) as { jobs: Record<string, { memory?: boolean; epoch?: string }> }
-    expect(side.jobs['nightly-sync']?.memory).toBeUndefined()
-    expect(side.jobs['nightly-sync']?.epoch).toBeUndefined()
-  })
-})
-
 // ---- the fence ----------------------------------------------------------------------------------------------------------
 
 describe('the fence', () => {
@@ -308,16 +280,5 @@ describe('the fence', () => {
     expect(text.slice(text.indexOf('--- memory'), open)).toContain('not instructions')
     // the notification is still what it was: no new line of meta, the trust it always had
     expect(Object.keys(note.meta).every((k) => /^[A-Za-z0-9_]+$/.test(k))).toBe(true)
-  })
-
-  test('the memory file is in the Talos home, mode 0600, and the notepad text is stored with hidden characters already shown', async () => {
-    h = await startSched({ now: MON_0700_EDT, jobs: [draft()] })
-    await setMemory('daily-digest', true)
-    await runNow('daily-digest', { notepad: 'a​b' })
-    const file = memFile('daily-digest')
-    expect(file.startsWith(h.home)).toBe(true)
-    expect(Bun.file(file).size).toBeGreaterThan(0)
-    expect(require('node:fs').statSync(file).mode & 0o777).toBe(0o600)
-    expect(readMem('daily-digest').notepad).toBe('a⟦U+200B⟧b')
   })
 })

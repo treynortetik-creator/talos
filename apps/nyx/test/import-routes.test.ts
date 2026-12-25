@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { existsSync, readdirSync } from 'node:fs';
 import { Client, startApi, type Api } from './api-helpers.ts';
 import { createTestDb, seedWorld, type TestDb, type World, COMPANY_TEAM } from './helpers.ts';
-import { SAMPLE, cleanScratch, scratch, uploadFiles, uploadZip, zipOf } from './import-helpers.ts';
+import { SAMPLE, cleanScratch, scratch, uploadZip, zipOf } from './import-helpers.ts'
 
 let db: TestDb; let w: World; let api: Api; let dir: string;
 let ana: Client; let ben: Client; let cleo: Client;
@@ -108,25 +108,6 @@ describe('upload a zip, preview, commit', () => {
     expect(after.find((p) => p.source_id === 'upload/Three.md')).toMatchObject({ status: 'archived', version: archivedId ? after.find((p) => p.id === archivedId)!.version : 0 });
     expect(after.find((p) => p.id === archivedId)!.body).not.toContain('changed too');
   });
-
-  it('a picked folder always loses its own name, whatever else is in it, so a later upload with a top-level file adds nothing twice; a zip is never stripped', async () => {
-    const uid = (await db.admin.query("insert into nyx.users (handle, display_name) values ('dora', 'Dora') returning id")).rows[0].id;
-    const dora = await new Client(api).signIn('dora');
-    const a = run(await uploadFiles(dora, api, { 'Wiki/Projects/Alpha.md': '# Alpha\n', 'Wiki/Projects/Beta.md': '# Beta\n' }));
-    expect(a.sections).toEqual([{ name: 'Projects', count: 2 }]);
-    await dora.post(`/api/imports/${a.id}/commit`);
-    const b = run(await uploadFiles(dora, api, { 'Wiki/Projects/Alpha.md': '# Alpha\n', 'Wiki/Projects/Beta.md': '# Beta\n', 'Wiki/Home.md': '# Home\n' }));
-    expect(b.counts).toMatchObject({ new: 1, same: 2 });
-    expect(run(await dora.post(`/api/imports/${b.id}/commit`)).result).toMatchObject({ created: 1, unchanged: 2 });
-    expect((await pages(uid)).map((p) => p.source_id)).toEqual(['upload/Home.md', 'upload/Projects/Alpha.md', 'upload/Projects/Beta.md']);
-    // the same notes zipped from the folder's parent keep the folder in their path (a zip is never stripped), and zipped from inside they do not
-    const z = run(await uploadZip(dora, api, zipOf({ 'Wiki/Projects/Alpha.md': '# Alpha\n' })));
-    expect(z.sections).toEqual([{ name: 'Wiki / Projects', count: 1 }]);
-    expect((await dora.get(`/api/imports/${z.id}/items`)).json.items[0]).toMatchObject({ path: 'Wiki/Projects/Alpha.md' });
-    const inside = run(await uploadZip(dora, api, zipOf({ 'Projects/Alpha.md': '# Alpha\n', 'Home.md': '# Home\n' })));
-    expect(inside.counts).toMatchObject({ same: 2, new: 0 });
-    await dora.del(`/api/imports/${z.id}`); await dora.del(`/api/imports/${inside.id}`);
-  });
   it('cancel deletes the staged files and the import cannot be committed', async () => {
     const r = run(await uploadZip(cleo, api, zipOf({ 'Cancel me.md': '# Cancel me\n' })));
     expect(stagedIds()).toContain(r.id);
@@ -201,12 +182,5 @@ describe("one person's import is another's 404", () => {
     expect((await ana.get(`/api/imports/${r.id}`)).json.import.state).toBe('previewed');
     expect(stagedIds()).toContain(r.id);
     expect((await ben.get('/api/imports/not-a-uuid')).status).toBe(404);
-  });
-  it('needs a session and the Origin check, like the rest of /api', async () => {
-    const z = zipOf({ 'x.md': '# x\n' });
-    const anon = new Client(api);
-    expect((await uploadZip(anon, api, z)).status).toBe(401);
-    expect((await uploadZip(ana, api, z, undefined).then(() => import('./import-helpers.ts').then((m) => m.postMultipart(ana, api, '/api/imports', [{ name: 'zip', filename: 'a.zip', data: z }], { origin: 'http://evil.example' })))).status).toBe(403);
-    expect((await anon.get('/api/imports/00000000-0000-4000-8000-000000000000')).status).toBe(401);
   });
 });

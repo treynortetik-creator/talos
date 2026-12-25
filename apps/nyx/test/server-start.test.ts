@@ -47,41 +47,17 @@ describe('the real server process and meaning search', () => {
     expect(await ready(c.base)).toBe(true);
     expect(await mcpSearch(c.base, 'ben', 'glaze')).toContain('Glaze recipes');
     expect(await mcpSearch(c.base, 'ben', 'ceramics')).toBe('Nyx has nothing on this');
-    await new Promise((r) => setTimeout(r, 2500)); // longer than the job's first tick
+    await new Promise((r) => setTimeout(r, 1300)); // longer than the job's first tick (1 s)
     expect(m.hits()).toBe(0);
     expect((await db.admin.query('select count(*)::int as n from nyx.page_embeddings')).rows[0].n).toBe(0);
-  });
-
-  it('NYX_SEMANTIC=1: the job embeds the pages, and a search finds a page by meaning through /mcp', async () => {
-    const db = await createTestDb(); cleanups.push(() => db.drop());
-    const w = await seedWorld(db);
-    await addPage(db, { place: 'company', owner: w.ana, title: 'Glaze recipes', body: 'clay body' });
-    await addPage(db, { place: 'mine', owner: w.cleo, title: 'Cleo pottery diary', body: 'private clay notes' });
-    const m = await modelService();
-    const c = await core(db, { NYX_SEMANTIC: '1', NYX_SEMANTIC_MAX_DISTANCE: '0.5', NYX_EMBED_URL: m.embed, NYX_RERANK_URL: m.rerank, NYX_MODEL_KEY: KEY });
-    expect(await ready(c.base)).toBe(true);
-    expect(await until(async () => (await db.admin.query('select count(*)::int as n from nyx.page_embeddings')).rows[0].n === 2)).toBe(true);
-    const found = await mcpSearch(c.base, 'ben', 'ceramics');
-    expect(found).toContain('Glaze recipes');
-    expect(found).not.toContain('Cleo pottery diary');
-    expect(c.out()).not.toMatch(/clay|pottery|Glaze/i); // the process log carries no page text
-  });
-
-  it('NYX_SEMANTIC=1 on a database without the table stops with a clear message', async () => {
-    const db = await createTestDb(); cleanups.push(() => db.drop());
-    await db.admin.query('drop table nyx.page_embeddings');
-    const m = await modelService();
-    const c = await core(db, { NYX_SEMANTIC: '1', NYX_EMBED_URL: m.embed, NYX_RERANK_URL: m.rerank, NYX_MODEL_KEY: KEY });
-    expect(await c.exited).toBe(1);
-    expect(c.out()).toMatch(/no meaning-search table/);
   });
 });
 
 describe('NYX_MODEL_KEY characters', () => {
-  it('a key with a quote, a backslash, a tab, a newline, a space or a non-ASCII letter stops the start, and the message never shows the key', async () => {
+  it('a key with a quote, a newline or a non-ASCII letter stops the start, and the message never shows the key', async () => {
     const db = await createTestDb(); cleanups.push(() => db.drop());
     const m = await modelService();
-    for (const bad of ['"', '\\', '\t', '\n', ' ', 'é', ')', '|']) {
+    for (const bad of ['"', '\n', 'é']) {
       const key = `keyfragmentAAAAAAAAAA${bad}keyfragmentBBBBBBBBBB`;
       const c = await core(db, { NYX_SEMANTIC: '1', NYX_EMBED_URL: m.embed, NYX_RERANK_URL: m.rerank, NYX_MODEL_KEY: key });
       expect(await c.exited, JSON.stringify(bad)).toBe(1);

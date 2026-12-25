@@ -12,7 +12,6 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -73,7 +72,7 @@ function world() {
     mkdirSync(join(root, 'someone-else'), { recursive: true }) // another user's real home: it exists and is not HOME
     return join(root, 'someone-else')
   }
-  return { root, home, other, sh, bootstraps, bootouts, anyCall, plists }
+  return { home, other, sh, bootstraps, bootouts, anyCall, plists }
 }
 
 const install = ['--workspace', 'ws']
@@ -130,36 +129,13 @@ describe('the system launchctl and a pretend HOME', () => {
 })
 
 describe('the real user is not affected', () => {
-  const cases: Array<[string, (w: ReturnType<typeof world>) => { HOME?: string; real: string }]> = [
-    ['the very same folder', (w) => ({ real: w.home })],
-    ['a trailing slash', (w) => ({ real: `${w.home}/` })],
-    [
-      'a database home that is a link to HOME',
-      (w) => {
-        symlinkSync(w.home, join(w.root, 'link'))
-        return { real: join(w.root, 'link') }
-      },
-    ],
-    [
-      'a HOME that is a link to the database home',
-      (w) => {
-        mkdirSync(join(w.root, 'real'))
-        symlinkSync(join(w.root, 'real'), join(w.root, 'homelink'))
-        return { HOME: join(w.root, 'homelink'), real: join(w.root, 'real') }
-      },
-    ],
-    ['a database home that cannot be read', () => ({ real: '' })],
-    ['a database home folder that does not exist', (w) => ({ real: join(w.root, 'gone') })],
-  ]
-  for (const [name, setup] of cases) {
-    it(`installs and loads both agents: ${name}`, () => {
-      const w = world()
-      const { real, HOME } = setup(w)
-      const r = w.sh('install.sh', install, { CHRONOS_REAL_HOME: real, ...(HOME ? { HOME } : {}) })
-      expect(r.code, r.out).toBe(0)
-      expect(w.bootstraps()).toBe(2)
-    })
-  }
+  // (every other spelling of the real home: chronos-launchd-guard-samefile.test.ts)
+  it('installs and loads both agents', () => {
+    const w = world()
+    const r = w.sh('install.sh', install, { CHRONOS_REAL_HOME: w.home })
+    expect(r.code, r.out).toBe(0)
+    expect(w.bootstraps()).toBe(2)
+  })
 
   it('the uninstaller unloads when HOME is the real home', () => {
     const w = world()

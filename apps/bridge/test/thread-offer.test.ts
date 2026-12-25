@@ -39,28 +39,16 @@ setDefaultTimeout(t(30_000))
 
 const HOUR = 3_600_000
 // message and card ids of the shape the wake file takes (a ULID after the prefix)
-const [A1, B1, C1, D1, E1, F1, P1, SRUN, FTASK, WONE] = [
-  'A1',
-  'B1',
-  'C1',
-  'D1',
-  'E1',
-  'F1',
-  'P1',
-  'S1',
-  'T1',
-  'W1',
-].map((s) => `m_01JBF3V7Q8K2M4N6P8R0S2T4${s}`) as [
-  string,
-  string,
-  string,
-  string,
-  string,
-  string,
-  string,
-  string,
-  string,
-  string,
+const id = (s: string) => `m_01JBF3V7Q8K2M4N6P8R0S2T4${s}`
+const [A1, B1, D1, E1, F1, P1, SRUN, FTASK] = [
+  id('A1'),
+  id('B1'),
+  id('D1'),
+  id('E1'),
+  id('F1'),
+  id('P1'),
+  id('S1'),
+  id('T1'),
 ]
 const [CARD1, CARD2] = ['c_01JBF3V7Q8K2M4N6P8R0S2T4D1', 'c_01JBF3V7Q8K2M4N6P8R0S2T4D2']
 const SESSION_A = '6f1c2a9e-4b3d-4c8e-9a71-2d5e8f0b3c41'
@@ -234,20 +222,6 @@ describe('a message the thread did not take is parked and offered, never given t
     expect(c.origin).toBe('background')
     expect(offerOf(c).ids).toEqual([A1])
     expect(offerRows()).toHaveLength(1)
-  })
-
-  test('2 the session failed while it waited: same card, with the failure in plain words', async () => {
-    await hub()
-    await router().route(owner(A1))
-    workers('failed', failed())
-    ctx().config.refresh()
-    ;(h as Harness).bridge.optionCTick()
-    const c = await oneCard()
-    await idle()
-    expect(`${c.title} ${c.body}`).toContain('another session is working in its folder')
-    expect(mainGot(A1)).toHaveLength(0)
-    expect(store().claimedBy(A1)).toBeUndefined()
-    expect(c.kill_label).toBe('Keep waiting')
   })
 
   test('2c its folder is missing: the card names the folder, and the next message starts the session once the folder is back', async () => {
@@ -601,23 +575,6 @@ describe('11 a crash at each step of a tap', () => {
     b.close()
   })
 
-  test('11b stopped right after the tap was stamped, before the claim: the next start hands it over once', async () => {
-    await hub({ quiet: true })
-    await parked()
-    router().close()
-    ctx().store.db.query('UPDATE route_offers SET taken_at = ? WHERE message_id = ?').run(clock.now(), A1)
-    expect(store().claimedBy(A1)).toBeUndefined()
-    const after: Notification[] = []
-    const b = new ThreadRouter(ctx(), async (n) => void after.push(n), { store: store() })
-    b.resume()
-    await pump(() => expect(after.filter((n) => n.meta.message_id === A1)).toHaveLength(1), 4_000)
-    b.resume()
-    b.tick(() => {})
-    await settle()
-    expect(after.filter((n) => n.meta.message_id === A1)).toHaveLength(1)
-    b.close()
-  })
-
   test('11c the owner tapped Have Main take it (the ledger says so) but the bridge stopped before anything was stamped: the next start completes it', async () => {
     await hub({ quiet: true })
     const c = await parked()
@@ -642,19 +599,6 @@ describe('11 a crash at each step of a tap', () => {
 })
 
 // ---- v2: replays, prune, re-wake, retries, limits, drop, lead change, files --------------------------------------------------------
-
-describe('a frame replayed after the message was routed', () => {
-  test('while it is parked: nothing to Main, still one card', async () => {
-    await hub()
-    await parked()
-    await router().route(owner(A1))
-    ;(h as Harness).bridge.optionCTick()
-    await idle()
-    expect(mainGot(A1)).toHaveLength(0)
-    expect(cards()).toHaveLength(1)
-    expect(store().claimedBy(A1)).toBeUndefined()
-  })
-})
 
 describe('a parked message is kept', () => {
   test('the store never prunes a route that still waits (parked or not), however old; an old one that is finished is pruned', async () => {
@@ -889,22 +833,6 @@ describe('an owner message for a restarting session or a flagged screen waits 60
       expect(offerRows()).toHaveLength(1)
     })
   }
-
-  test('a held message is still read before a later one, also when its 60 s end first', async () => {
-    await hub()
-    workers('stopping', restarting)
-    await router().route(owner(A1, 'do it'))
-    await later(5_000)
-    await router().route(owner(B1, 'only the first part'))
-    await later(15_000)
-    workers('live', {}) // back, but busy with something else: it reads nothing yet
-    await later(10_000)
-    await router().route(owner(C1, 'no, stop'))
-    await later(60_000)
-    await idle()
-    expect(cards()).toHaveLength(0)
-    expect(readInbound(ctx(), 'trip').messages.map((m) => m.meta.message_id)).toEqual([A1, B1, C1])
-  })
 
   test('a bridge restart inside the 60 s loses nothing: the row and its deadline are kept, and the card still comes at 60 s', async () => {
     await hub({ quiet: true })

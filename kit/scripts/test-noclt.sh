@@ -96,9 +96,9 @@ for s in pre-tool-guard.py action-rules.py; do
   clean
 done
 # with TALOS_PYTHON the script runs
-rm -f "$SB/hook-ran"; cmd="$("$REALPY" -c 'import json,sys; d=json.load(open(sys.argv[1])); print([h["command"] for g in d["hooks"]["Stop"] for h in g["hooks"] if "claim-gate" in h["command"]][0])' "$KIT/templates/dot-claude/settings.json")"
+rm -f "$SB/hook-ran"; cmd="$("$REALPY" -c 'import json,sys; d=json.load(open(sys.argv[1])); print([h["command"] for g in d["hooks"]["Stop"] for h in g["hooks"] if "hands-free" in h["command"]][0])' "$KIT/templates/dot-claude/settings.json")"
 CLAUDE_PROJECT_DIR="$A" TALOS_PYTHON="$FAKE/app-python3" sh -c "$cmd" </dev/null >/dev/null 2>&1
-{ grep -q 'claim-gate.py ran' "$SB/hook-ran" 2>/dev/null && [ -e "$USED" ] && ! stub_ran; } && ok "hooks: with TALOS_PYTHON the script runs, through it" || no "hook with TALOS_PYTHON did not run through it"
+{ grep -q 'hands-free.py ran' "$SB/hook-ran" 2>/dev/null && [ -e "$USED" ] && ! stub_ran; } && ok "hooks: with TALOS_PYTHON the script runs, through it" || no "hook with TALOS_PYTHON did not run through it"
 clean
 # the session-start fallback tells the owner to open the app
 cmd="$("$REALPY" -c 'import json,sys; d=json.load(open(sys.argv[1])); print([h["command"] for g in d["hooks"]["SessionStart"] for h in g["hooks"] if "session-start" in h["command"]][0])' "$KIT/templates/dot-claude/settings.json")"
@@ -136,7 +136,7 @@ for gs in live["hooks"].values():
 live["statusLine"]["command"] = olds["statusLine"][0]
 # the owner's own: an interpreter of his choice with flags, and a shipped string with one thing added
 stop = live["hooks"]["Stop"][0]["hooks"][0]
-stop["command"] = 'f="$CLAUDE_PROJECT_DIR/hooks/claim-gate.py"; [ -f "$f" ] || exit 0; timeout 5 /opt/homebrew/bin/python3 -X dev "$f"'
+stop["command"] = 'f="$CLAUDE_PROJECT_DIR/hooks/channel-debt.py"; [ -f "$f" ] || exit 0; timeout 5 /opt/homebrew/bin/python3 -X dev "$f"'
 ar = [h for g in live["hooks"]["PreToolUse"] for h in g["hooks"] if "action-rules.py" in h["command"]][0]
 ar["command"] += " # mine"
 json.dump(live, open(out, "w"), indent=2)
@@ -152,7 +152,7 @@ tc = {(ev, i, j): h["command"] for ev, gs in t["hooks"].items() for i, g in enum
 bad = []
 for (ev, i, j), want in tc.items():
     got = l["hooks"][ev][i]["hooks"][j]["command"]
-    if "claim-gate" in want and ev == "Stop":
+    if "channel-debt" in want and ev == "Stop":
         assert "timeout 5 /opt/homebrew/bin/python3 -X dev" in got, got
     elif "action-rules.py" in want:
         assert got.endswith(" # mine") and "command -v python3" in got, got
@@ -171,7 +171,7 @@ mkdir -p "$SB/linkbin"; ln -s "$FAKE/python3" "$SB/linkbin/python3"; cp "$FAKE/u
 ( . "$KIT/scripts/_talos_py.sh"; talos_is_shim "$FAKE//python3" ) && ok "helper: /usr/bin//python3-style spellings of the stub are the stub" || no "helper missed a doubled slash"
 NOXS="$SB/noxs"; mkdir -p "$NOXS"; cp "$FAKE/uname" "$NOXS/"; ln -s "$FAKE/python3" "$NOXS/python3"; ln -s "$FAKE/git" "$NOXS/git"   # a fake Mac with no xcode-select at all
 ( . "$KIT/scripts/_talos_py.sh"; PATH="$NOXS"; ! talos_py >/dev/null && ! talos_git "$KIT/.." >/dev/null ) && ok "helper: Darwin with no xcode-select on PATH counts as no tools" || no "helper took the stub with no xcode-select"
-cmd="$("$REALPY" -c 'import json,sys; d=json.load(open(sys.argv[1])); print([h["command"] for g in d["hooks"]["Stop"] for h in g["hooks"] if "claim-gate" in h["command"]][0])' "$KIT/templates/dot-claude/settings.json")"
+cmd="$("$REALPY" -c 'import json,sys; d=json.load(open(sys.argv[1])); print([h["command"] for g in d["hooks"]["Stop"] for h in g["hooks"] if "hands-free" in h["command"]][0])' "$KIT/templates/dot-claude/settings.json")"
 for P in "$SB/linkbin:$ORIGPATH" "$NOXS"; do   # the no-xcode-select case has a PATH of its own: a Mac has the real one in /usr/bin
   CLAUDE_PROJECT_DIR="$A" PATH="$P" /bin/sh -c "$cmd" </dev/null >/dev/null 2>&1; rc=$?
   { [ "$rc" = 0 ] && ! stub_ran; } && ok "hooks: with the stub reachable only as ${P%%:*}, the hook runs no stub and fails open" || no "hook on PATH ${P%%:*}: rc=$rc"
@@ -264,7 +264,7 @@ nice -n 5 python3 -m venv .venv
 time -p ls
 LIST
 # R1-7: with no real git the agent is not told to commit weekly, and a git that is the stub is refused with one plain line
-for t in CLAUDE.md.tmpl rules-ledger.md.tmpl; do
+for t in rules-ledger.md.tmpl; do
   tr '\n' ' ' < "$KIT/templates/$t" | grep -qi 'R-31.*only where git is really installed' && ok "$t: the weekly R-31 commit is conditional on a real git" || no "$t: R-31 does not say the commit needs a real git"
 done
 mkdir -p "$SB/gitstubbin"; printf '#!/bin/sh\necho "$0 $*" >> "%s"\nexit 1\n' "$MARK" > "$SB/gitstubbin/git"; chmod +x "$SB/gitstubbin/git"

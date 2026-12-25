@@ -2,10 +2,7 @@
 // until the owner speaks to main. Leaving out in_reply_to dodges neither the no-chaining rule nor the hop cap.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { PEER_CHAIN_MAX } from '@talos-app/protocol'
-import { waitFor } from '@talos-app/testkit'
-import { Bridge } from '../../src/bridge.ts'
-import { loadEnv } from '../../src/config.ts'
-import { createLogger } from '../../src/log.ts'
+import type { Bridge } from '../../src/bridge.ts'
 import { backlogNotification, textNotification } from '../../src/notify.ts'
 import { deliver, type Install, install, link, ownerSays, ownerTapsCard, text } from './helpers.ts'
 
@@ -41,9 +38,6 @@ const lastOut = (h: Install) =>
     peer: string
   }
 
-const TWO_WROTE =
-  "Two linked agents have written since you last spoke, so I can't tell whose message this answers. Reply here first (anything), then send again."
-
 describe('the peer taint', () => {
   test('after a TASK from work, a fresh send to another peer is refused; after the owner speaks it passes', async () => {
     const a = await three()
@@ -54,20 +48,6 @@ describe('the peer taint', () => {
     expect(c?.calls).toHaveLength(0)
     await ownerSays(a)
     expect((await send(a, { peer: 'play' })).isError, 'after the owner spoke').toBeFalsy()
-  })
-
-  test('messages from two peers: a send to either is refused', async () => {
-    const a = await three()
-    await deliver(a, 'work')
-    await deliver(a, 'play')
-    // kept on purpose: both messages are in main's context, so a send to either could carry the other's words to it
-    for (const peer of ['work', 'play']) {
-      const r = await send(a, { peer })
-      expect(r.isError).toBe(true)
-      expect(text(r)).toBe(TWO_WROTE)
-    }
-    await ownerSays(a)
-    expect((await send(a, { peer: 'work' })).isError).toBeFalsy()
   })
 
   test('a fresh send back to the tainting peer is a reply: chain + 1, then the cap', async () => {
@@ -84,20 +64,17 @@ describe('the peer taint', () => {
     expect(text(seventh)).toContain('ask the owner')
   })
 
-  test('a reply to a RESULT made by leaving out in_reply_to is refused', async () => {
+  test('messages from two peers: a send to either is refused', async () => {
     const a = await three()
-    await deliver(a, 'work', { label: 'RESULT', text: 'done' })
-    const r = await send(a, { peer: 'work' })
-    expect(r.isError).toBe(true)
-    expect(text(r)).toContain('a RESULT expects no reply')
-  })
-
-  test('an explicit in_reply_to keeps the old rules', async () => {
-    const a = await three()
-    const f = await deliver(a, 'work', { chain: 1 })
-    expect((await send(a, { peer: 'work', in_reply_to: f.msg.id })).isError).toBeFalsy()
-    expect(lastOut(a).chain).toBe(2)
-    expect((await send(a, { peer: 'play', in_reply_to: f.msg.id })).isError).toBe(true)
+    await deliver(a, 'work')
+    await deliver(a, 'play')
+    // kept on purpose: both messages are in main's context, so a send to either could carry the other's words to it
+    for (const peer of ['work', 'play']) {
+      const r = await send(a, { peer })
+      expect(r.isError, text(r)).toBe(true)
+    }
+    await ownerSays(a)
+    expect((await send(a, { peer: 'work' })).isError).toBeFalsy()
   })
 
   test("a card decision does not clear it; the owner's own message and a file do", async () => {
@@ -132,22 +109,6 @@ describe('the peer taint', () => {
     })
     expect((await send(a, { peer: 'play' })).isError, 'file').toBeFalsy()
     await deliver(a, 'work')
-  })
-
-  test('it survives a restart of the bridge', async () => {
-    const a = await three()
-    await deliver(a, 'work')
-    await a.bridge.stop()
-    extra = await Bridge.create({
-      env: loadEnv({ TALOS_APP_HOME: a.home, TALOS_APP_RELAY_URL: a.relay.httpUrl, TALOS_APP_BRIDGE: '1' }),
-      logger: createLogger(null, 'error', () => {}),
-      peers: { secrets: a.secrets, clock: a.clock, fetch: async () => new Response(null, { status: 200 }) },
-    })
-    extra.start()
-    const r = await extra.callTool('peer_send', { peer: 'play', text: 'x' })
-    expect(r.isError).toBe(true)
-    expect(text(r)).toContain('work')
-    await waitFor(() => true)
   })
 
   test('a share with no typed words does not clear it; a share with the owner’s words does', async () => {

@@ -1,7 +1,7 @@
 You are running the Talos weekday morning brief for the person who owns this agent.
 
 The agent folder is {{TALOS_HOME}}, and it is your working directory. Read {{TALOS_HOME}}/CLAUDE.md before
-anything else: it holds the owner's name, rules and guardrails. You have no memory of earlier runs, so
+anything else: it holds what the owner told you about themselves. You have no memory of earlier runs, so
 everything you need comes from files on disk.
 
 This job is RESTRICTED: Chronos starts it with a short tool list (read and search tools, Edit/Write limited to

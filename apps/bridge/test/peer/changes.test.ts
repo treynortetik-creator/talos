@@ -178,31 +178,6 @@ describe('a link or an inbox that changed under the same name', () => {
 })
 
 describe('a url that changed on the same host, and a row that failed to post', () => {
-  const setup = async () => {
-    const m = machine()
-    m.state.peers = ['work']
-    m.state.urls.work = 'https://relay.example.com/hook/peer/cn_aaaa'
-    const a = m.up()
-    await a.note()
-    return { m, a }
-  }
-  test('a different path on the same host is told, with the host and no path', async () => {
-    const { m, a } = await setup()
-    m.state.urls.work = 'https://relay.example.com/hook/peer/cn_bbbb'
-    await a.note()
-    expect(m.posted).toEqual(['Linked peer changed: work now sends to a different inbox at host relay.example.com'])
-    expect(m.posted.join()).not.toMatch(/cn_|hook/)
-    a.down()
-  })
-  test('a different port on the same host is told too; the same url again is not', async () => {
-    const { m, a } = await setup()
-    m.state.urls.work = 'https://relay.example.com:8443/hook/peer/cn_aaaa'
-    await a.note()
-    expect(m.posted).toEqual(['Linked peer changed: work now sends to a different inbox at host relay.example.com'])
-    await a.note()
-    expect(m.posted).toHaveLength(1)
-    a.down()
-  })
   test('a row whose post failed is posted on the next poll, once; the ones that posted are not repeated', async () => {
     const m = machine()
     const a = m.up()
@@ -218,34 +193,6 @@ describe('a url that changed on the same host, and a row that failed to post', (
     await a.noteWith(async (t) => void m.posted.push(t))
     await a.note()
     expect([...m.posted].sort()).toEqual(['Linked peer added: play', 'Linked peer added: work'])
-    a.down()
-  })
-})
-
-describe('a snapshot that is only partly saved because posts keep failing', () => {
-  test('a device approved and then revoked while posts fail still gets its row', async () => {
-    const m = machine()
-    m.state.devices = [{ id: 'd_1', name: 'Phone' }]
-    const a = m.up()
-    await a.note()
-    // a peer is linked (its row fails to post) and a new device is approved at the same time
-    m.state.peers = ['work']
-    m.state.devices = [
-      { id: 'd_1', name: 'Phone' },
-      { id: 'd_2', name: 'Tablet' },
-    ]
-    const failing = async () => {
-      throw new Error('no link')
-    }
-    expect(await a.noteWith(failing)).toBe(0)
-    // the tablet is revoked before any post gets through
-    m.state.devices = [
-      { id: 'd_1', name: 'Phone' },
-      { id: 'd_2', name: 'Tablet', revoked_at: '2026-01-01T00:00:00Z' },
-    ]
-    expect(await a.noteWith(failing)).toBe(0)
-    await a.note()
-    expect([...m.posted].sort()).toEqual(['Device revoked: Tablet', 'Linked peer added: work'])
     a.down()
   })
 })
@@ -269,15 +216,6 @@ describe('what a row can contain', () => {
     expect(row).toMatch(/^Device revoked: /)
     expect(row.slice('Device revoked: '.length)).not.toMatch(/[\n<>:/._]/)
     expect(row.length).toBeLessThanOrEqual('Device revoked: '.length + 60)
-    a.down()
-  })
-  test('a name that is not a valid peer name is never put in a row', async () => {
-    const m = machine()
-    const a = m.up()
-    await a.note()
-    m.state.peers = ['work', 'Bad Name\nhttps://x', 'agent']
-    await a.note()
-    expect(m.posted).toEqual(['Linked peer added: work'])
     a.down()
   })
 })

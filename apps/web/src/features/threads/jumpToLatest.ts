@@ -86,18 +86,11 @@ export function newArrivals(seen: Seen | null, rows: readonly R[]): number {
 export const jumpLabel = (count: number): string =>
   count > 0 ? `Jump to latest, ${count} new ${count === 1 ? 'message' : 'messages'}` : 'Jump to latest message'
 
-/** Within this many px of the top, the next page of history loads by itself. */
-export const NEAR_TOP_PX = 120
+/** A reader within this many views of the top: the next page of history loads by itself, in time for a quick scroll. */
+export const NEAR_TOP_VIEWS = 4
 
 /** A thread with fewer stored rows than this opens by fetching history: a full page means the cache is warm. */
 export const SHORT_THREAD_ROWS = 50
-
-/**
- * Where to put scrollTop after older rows were prepended, so the owner stays on the message they were reading.
- * `before` is the scroll geometry from just before the load; `height` is the scroller's scrollHeight now.
- */
-export const keepPlace = (before: { height: number; top: number }, height: number): number =>
-  before.top + Math.max(0, height - before.height)
 
 /**
  * The row the "New messages" line goes above: the oldest of the `unread` newest rows that did not come from the owner (a share counts).

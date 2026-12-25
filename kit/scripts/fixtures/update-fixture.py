@@ -74,7 +74,10 @@ def make_kit(a):
     t = json.load(open(tp))
     for spec in a.hook or []:
         event, matcher, script = spec.split("|")
-        entry = {"hooks": [{"type": "command", "command": 'python3 "$CLAUDE_PROJECT_DIR/hooks/%s"' % script}]}
+        command = 'python3 "$CLAUDE_PROJECT_DIR/hooks/%s"' % script
+        if script == "claim-gate.py":       # a hook an earlier kit shipped, in the words it shipped
+            command = 'f="$CLAUDE_PROJECT_DIR/hooks/claim-gate.py"; [ -f "$f" ] || exit 0; command -v python3 >/dev/null 2>&1 || exit 0; python3 "$f"'
+        entry = {"hooks": [{"type": "command", "command": command}]}
         if matcher:
             entry["matcher"] = matcher
         t["hooks"].setdefault(event, []).append(entry)

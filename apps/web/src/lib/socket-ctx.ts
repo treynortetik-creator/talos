@@ -141,6 +141,8 @@ export type SocketCtx = {
   ws: WebSocket | null
   ready: boolean
   closed: boolean
+  /** Who is signed in is still being asked: no connection yet. */
+  asking: boolean
   epoch: number
   started: boolean
   attempt: number
@@ -360,6 +362,7 @@ export type SocketCtx = {
   dropPendingMediaFetches: () => void
   fetchMediaSigned: (mediaId: string) => Promise<void>
   sendAndWait: (frame: Record<string, unknown>, timeoutMs?: number) => Promise<number | undefined>
+  tellMac: (frame: Record<string, unknown>) => Promise<void>
   askRead: (
     frame: Record<string, unknown>,
     answer:
@@ -467,6 +470,7 @@ export function createSocketCtx(opts: SocketClientOptions): SocketCtx {
     ws: null,
     ready: false,
     closed: false,
+    asking: false,
     epoch: 0,
     started: false,
     attempt: 0,

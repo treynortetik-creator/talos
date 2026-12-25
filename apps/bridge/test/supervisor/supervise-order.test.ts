@@ -1,37 +1,7 @@
 // The order the supervisor starts and quits in (supervise-order.ts): the worker lifecycle exists only after Main is attached, and is
 // stopped before Main's queue is waited for, so no worker pass runs while the supervisor starts or quits.
 import { describe, expect, it } from 'bun:test'
-import { quitInOrder, startInOrder } from '../../src/supervisor/supervise-order.ts'
-
-const deferred = () => {
-  let resolve: () => void = () => {}
-  const promise = new Promise<void>((r) => {
-    resolve = r
-  })
-  return { promise, resolve }
-}
-
-describe('start', () => {
-  it('builds the lifecycle after the lock re-check and after Main is attached, never before', async () => {
-    const log: string[] = []
-    const attached = deferred()
-    const started = startInOrder({
-      holdsLock: () => (log.push('lock'), true),
-      lockLost: () => log.push('lost'),
-      attachMain: async () => {
-        log.push('attach begins')
-        await attached.promise
-        log.push('attach ends')
-      },
-      makeLifecycle: () => (log.push('lifecycle'), 'lc'),
-    })
-    await new Promise((r) => setTimeout(r, 0))
-    expect(log).toEqual(['lock', 'attach begins']) // Main still starting: no lifecycle, so no worker pass
-    attached.resolve()
-    expect(await started).toEqual({ lifecycle: 'lc' })
-    expect(log).toEqual(['lock', 'attach begins', 'attach ends', 'lifecycle'])
-  })
-})
+import { quitInOrder } from '../../src/supervisor/supervise-order.ts'
 
 describe('quit with an SDK side', () => {
   it('detaches the panes first and in parallel with the SDK drain, and waits for the SDK side for its own, longer time', async () => {

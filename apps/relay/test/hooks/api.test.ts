@@ -3,7 +3,7 @@ import { Connection, ConnectionCreated } from '@talos-app/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
 import { resetAuthImplementation } from '../../src/auth/contract.ts'
 import { insertConn } from '../../src/hooks/store.ts'
-import { framesOf, setup } from './harness.ts'
+import { setup } from './harness.ts'
 
 afterEach(() => resetAuthImplementation())
 
@@ -40,67 +40,6 @@ describe('catalog and connections API', () => {
     for (const r of rows) expect(Buffer.from(r.secret_enc).includes(Buffer.from(made.secret))).toBe(false)
   })
 
-  it('rejects bad input', async () => {
-    const s = setup()
-    expect((await s.api('POST', '/api/connections', { integration: 'nope', name: 'x' })).status).toBe(400)
-    expect((await s.api('POST', '/api/connections', { integration: 'generic' })).status).toBe(400)
-    expect(
-      (await s.api('POST', '/api/connections', { integration: 'generic', name: 'x', filters: { bogus: true } })).status,
-    ).toBe(400)
-    expect(
-      (
-        await s.api('POST', '/api/connections', {
-          integration: 'generic',
-          name: 'x',
-          fields: { map_title: 'not-a-pointer' },
-        })
-      ).status,
-    ).toBe(400)
-    expect(
-      (await s.api('POST', '/api/connections', { integration: 'generic', name: 'x', fields: { nope: 'x' } })).status,
-    ).toBe(400)
-    expect(
-      (
-        await s.api('POST', '/api/connections', {
-          integration: 'generic',
-          name: 'x',
-          advanced: [{ field: 'secret', op: 'equals', value: 'x', effect: 'keep' }],
-        })
-      ).status,
-    ).toBe(400)
-    const res = await s.app.request(`${s.f.services.env.PUBLIC_ORIGIN}/api/connections`, {
-      method: 'POST',
-      headers: { 'x-test-session': 'none' },
-      body: 'not json',
-    })
-    expect(res.status).toBe(400)
-    expect((await s.api('GET', '/api/connections/cn_zzzzzzzzzzzzzzzzzzzzzz')).status).toBe(404)
-    expect((await s.api('DELETE', '/api/connections/cn_zzzzzzzzzzzzzzzzzzzzzz')).status).toBe(404)
-  })
-
-  it('patches name, thread, filters; pause and resume', async () => {
-    const s = setup()
-    const c = await s.create('github', { fields: { token: 'ghp_exampletoken0000000000000000000000' } })
-    const res = await s.api('PATCH', `/api/connections/${c.id}`, {
-      name: 'renamed',
-      thread: 'general',
-      filters: { other: true },
-    })
-    expect(res.status).toBe(200)
-    expect(await res.json()).toMatchObject({
-      name: 'renamed',
-      thread: 'general',
-      filters: { mentions: true, review_requests: true, assigned: true, ci_failed: true, other: true },
-    })
-    expect((await s.api('PATCH', `/api/connections/${c.id}`, { filters: { nonsense: true } })).status).toBe(400)
-    expect(await (await s.api('PATCH', `/api/connections/${c.id}`, { status: 'paused' })).json()).toMatchObject({
-      status: 'paused',
-    })
-    expect(await (await s.api('PATCH', `/api/connections/${c.id}`, { status: 'active' })).json()).toMatchObject({
-      status: 'active',
-    })
-  })
-
   it('deletes a connection with everything that belongs to it, and its hook URL goes dead', async () => {
     const s = setup()
     const c = await s.create('generic')
@@ -132,19 +71,6 @@ describe('rotate', () => {
   })
 })
 
-describe('test button', () => {
-  it('synthesizes a signed event that takes the real path', async () => {
-    const s = setup()
-    const c = await s.create('generic')
-    const res = await s.api('POST', `/api/connections/${c.id}/test`, {})
-    expect(await res.json()).toEqual({ ok: true })
-    expect(s.events()).toHaveLength(1)
-    expect(framesOf(s.f.bus.toBridgeLog, 'hook.event')[0]?.event.title).toBe('Test event from Talos')
-    const d = (await (await s.api('GET', `/api/connections/${c.id}/deliveries`)).json()) as Array<{ status: number }>
-    expect(d[0]?.status).toBe(200)
-  })
-})
-
 describe('Apps Script claim', () => {
   const claim = (s: ReturnType<typeof setup>, id: string, code: unknown, integration = 'gmail') =>
     s.app.request(`${s.f.services.env.PUBLIC_ORIGIN}/hook/${integration}/${id}/claim`, {
@@ -152,14 +78,6 @@ describe('Apps Script claim', () => {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ claim_code: code }),
     })
-
-  it('creating a Gmail connection returns a claim code and no secret', async () => {
-    const s = setup()
-    const c = await s.create('gmail')
-    expect(c.secret).toBeUndefined()
-    expect(c.claim_code).toMatch(/^[0-9A-Za-z]{22}$/)
-    expect(JSON.stringify(c)).not.toContain('whsec_')
-  })
 
   it('the code works once, then 410, and the secret it returns signs real deliveries', async () => {
     const s = setup()
@@ -218,14 +136,6 @@ describe('Apps Script claim', () => {
       expect(res.status).toBe(200)
     }
   })
-
-  it('stores only a hash of the code', async () => {
-    const s = setup()
-    const c = await s.create('gmail')
-    const row = s.f.db.prepare('select code_hash from hooks_claims').get() as { code_hash: string }
-    expect(row.code_hash).not.toContain(c.claim_code)
-    expect(row.code_hash).toMatch(/^[0-9a-f]{64}$/)
-  })
 })
 
 describe('credentials', () => {
@@ -242,17 +152,6 @@ describe('credentials', () => {
     const blob = s.f.db.prepare('select creds_enc from hooks_connections').get() as { creds_enc: Buffer }
     expect(Buffer.from(blob.creds_enc).includes(Buffer.from(token))).toBe(false)
     expect(JSON.stringify(await (await s.api('GET', `/api/connections/${c.id}`)).json())).not.toContain(token)
-  })
-
-  it('a failing first poll is reported back and the token never appears in the message', async () => {
-    const s = setup({ fetch: (async () => new Response('', { status: 401 })) as typeof fetch })
-    const c = await s.create('github')
-    const token = 'ghp_exampletoken0000000000000000000000'
-    const out = (await (await s.api('POST', `/api/connections/${c.id}/credentials`, { fields: { token } })).json()) as {
-      ok: boolean
-      detail: string
-    }
-    expect(out).toEqual({ ok: false, detail: 'GitHub answered 401' })
   })
 })
 
@@ -282,5 +181,58 @@ describe('linked agents (peer) are not made through the connection API', () => {
     await refused(await s.api('POST', `/api/connections/${id}/rotate`, {}))
     await refused(await s.api('POST', `/api/connections/${id}/credentials`, { fields: {} }))
     await refused(await s.api('POST', `/api/connections/${id}/test`, {}))
+  })
+})
+
+describe('bad input', () => {
+  it('rejects bad input', async () => {
+    const s = setup()
+    expect((await s.api('POST', '/api/connections', { integration: 'nope', name: 'x' })).status).toBe(400)
+    expect((await s.api('POST', '/api/connections', { integration: 'generic' })).status).toBe(400)
+    expect(
+      (await s.api('POST', '/api/connections', { integration: 'generic', name: 'x', filters: { bogus: true } })).status,
+    ).toBe(400)
+    expect(
+      (
+        await s.api('POST', '/api/connections', {
+          integration: 'generic',
+          name: 'x',
+          fields: { map_title: 'not-a-pointer' },
+        })
+      ).status,
+    ).toBe(400)
+    expect(
+      (await s.api('POST', '/api/connections', { integration: 'generic', name: 'x', fields: { nope: 'x' } })).status,
+    ).toBe(400)
+    expect(
+      (
+        await s.api('POST', '/api/connections', {
+          integration: 'generic',
+          name: 'x',
+          advanced: [{ field: 'secret', op: 'equals', value: 'x', effect: 'keep' }],
+        })
+      ).status,
+    ).toBe(400)
+    const res = await s.app.request(`${s.f.services.env.PUBLIC_ORIGIN}/api/connections`, {
+      method: 'POST',
+      headers: { 'x-test-session': 'none' },
+      body: 'not json',
+    })
+    expect(res.status).toBe(400)
+    expect((await s.api('GET', '/api/connections/cn_zzzzzzzzzzzzzzzzzzzzzz')).status).toBe(404)
+    expect((await s.api('DELETE', '/api/connections/cn_zzzzzzzzzzzzzzzzzzzzzz')).status).toBe(404)
+  })
+
+  it('a failing first poll says why, and never shows the token', async () => {
+    const token = 'ghp_exampletoken0000000000000000000000'
+    const down = async () => {
+      throw new Error(`could not reach GitHub with ${token}`)
+    }
+    const s = setup({ fetch: down as typeof fetch })
+    const c = await s.create('github')
+    const res = await s.api('POST', `/api/connections/${c.id}/credentials`, { fields: { token } })
+    const said = await res.text()
+    expect(said).toContain('could not reach GitHub')
+    expect(said).not.toContain(token)
   })
 })

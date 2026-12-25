@@ -3,7 +3,6 @@
 import json
 import os
 import shutil
-import subprocess
 import sys
 import tempfile
 import time
@@ -11,8 +10,9 @@ import unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CLI = os.path.join(os.path.dirname(HERE), "bin", "chronos")
+sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "lib"))
+from test_chronos import cli  # noqa: E402
 import chronos_triggers as TR  # noqa: E402
 
 
@@ -29,12 +29,13 @@ class Home:
             os.makedirs(os.path.join(self.cfg["jobs_dir"], j["id"]))
             open(os.path.join(self.cfg["jobs_dir"], j["id"], "prompt.md"), "w").write("do it\n")
         self.env = dict(os.environ, CHRONOS_CONFIG=r + "/config.json")
+        self.env.pop("CHRONOS_GMAIL_COMMAND", None)       # the owner's real command must never run from a test
 
     def write_cfg(self):
         json.dump(self.cfg, open(self.root + "/config.json", "w"))
 
     def run(self, *args):
-        return subprocess.run([sys.executable, CLI] + list(args), env=self.env, capture_output=True, text=True, timeout=60)
+        return cli(args, self.env)
 
     def passes(self):
         out = self.run("triggers").stdout

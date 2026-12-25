@@ -1,7 +1,7 @@
 // D4: an attachment must outlive the file the agent named. `upload` keeps its own copy in the media folder, `media.fetch`
 // re-uploads from it after the agent's temp file is gone, and retention follows the history window, not 7 days.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { paths } from '../src/config.ts'
 import { MediaStore } from '../src/media.ts'
@@ -98,16 +98,8 @@ describe('retention follows the history window', () => {
     age(join(dir, 'tts-100.m4a'), 100)
     age(join(dir, 'up-100.zip'), 100)
     age(join(dir, 'md_download.png'), 100)
+    expect(pruneTtsFiles(dir, Date.now(), Number.POSITIVE_INFINITY)).toBe(0) // kept for good
     expect(pruneTtsFiles(dir, Date.now(), 90 * DAY)).toBe(2)
     expect(readdirSync(dir).sort()).toEqual(['md_download.png', 'tts-8.m4a', 'up-8.zip'])
-  })
-
-  test('history kept forever (keep = Infinity) deletes nothing', () => {
-    const dir = tempHome()
-    dirs.push(dir)
-    writeFileSync(join(dir, 'up-old.zip'), 'x')
-    age(join(dir, 'up-old.zip'), 4000)
-    expect(pruneTtsFiles(dir, Date.now(), Number.POSITIVE_INFINITY)).toBe(0)
-    expect(existsSync(join(dir, 'up-old.zip'))).toBe(true)
   })
 })

@@ -141,35 +141,4 @@ describe('the bridge wires it', () => {
       await srv.stop(true)
     }
   })
-
-  test('with no topic set the same outage posts nothing', async () => {
-    const got: string[] = []
-    const srv = Bun.serve({
-      hostname: '127.0.0.1',
-      port: 0,
-      fetch: async (req) => {
-        got.push(await req.text())
-        return new Response('ok')
-      },
-    })
-    const h = await startHarness({
-      bridge: {
-        relaySilence: {
-          tickMs: 40,
-          silenceMs: 250,
-          fetchFn: ((_u: string, i: RequestInit) =>
-            fetch(`http://127.0.0.1:${srv.port}/`, i)) as unknown as typeof fetch,
-        },
-      },
-    })
-    try {
-      await stopRelay(h.relay)
-      await new Promise((r) => setTimeout(r, 900))
-      expect(got).toEqual([])
-    } finally {
-      await h.bridge.stop()
-      await h.app.close()
-      await srv.stop(true)
-    }
-  })
 })

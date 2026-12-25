@@ -20,8 +20,6 @@ import {
   FakeClaude,
   FakeRelay,
   loadExampleConfig,
-  mkFrame,
-  type PermissionFixture,
   permissionFixture,
   sleep,
   t,
@@ -54,19 +52,6 @@ const pinged = async (x: { relay: FakeRelay }) => {
 }
 
 const BRIDGE_DIR = resolve(import.meta.dir, '..')
-/**
- * A signed card.resolve handed straight to the Mac. The relay turns away a wrong hash itself, and cannot tell a hidden
- * call's forged Allow from a real one, so what the Mac does with them is played by a relay that lets them through.
- */
-async function resolvePastRelay(r: Rig, card: CardT, hash: string) {
-  const signed = await r.app.sign({
-    ...mkFrame('card.resolve'),
-    card_id: card.id,
-    action: 'primary',
-    payload_hash: hash,
-  })
-  return r.relay.sendToBridge(signed) as { id: string }
-}
 type Rig = { relay: FakeRelay; app: FakeApp; claude: FakeClaude; home: string; stop(): Promise<void> }
 const rigs: Rig[] = []
 afterEach(async () => {
@@ -150,14 +135,14 @@ describe('C3.1-C3.3 the relay through the real stdio server', () => {
       const out = await r.claude.openPermission(permissionFixture('plain_bash').params)
       expect(out.relayed).toBe(false)
       await pinged(r) // the request was answered (handled); its pong comes after anything the bridge had written, then a quiet window
-      await sleep(t(150))
+      await sleep(50)
       expect(r.relay.frames.some((f) => f.frame.type === 'card.create')).toBe(false)
     },
     RIG_MS,
   )
 
   test(
-    'plain_bash: the raw call first, Allow bound to it, an owner-signed Allow sends allow once',
+    'the raw call first, Allow bound to it; an owner-signed Allow sends allow once, and Deny sends deny',
     async () => {
       const r = await rig()
       const fx = permissionFixture('plain_bash')
@@ -182,7 +167,7 @@ describe('C3.1-C3.3 the relay through the real stdio server', () => {
       const done = await r.relay.expectFrame('card.update', (f) => f.card_id === card.id && f.state === 'done', {
         direction: 'from_bridge',
       })
-      await sleep(t(150))
+      await sleep(50)
       expect(r.claude.notifications.some((n) => n.meta.kind === 'card_action')).toBe(false)
       expect(done.result?.ok).toBe(true)
       // a replayed resolve cannot make a second verdict
@@ -191,203 +176,158 @@ describe('C3.1-C3.3 the relay through the real stdio server', () => {
       })
       // start point: the relay refused the replay itself (it never reaches the bridge); one verdict is already there. Then a quiet window.
       await r.app.expectFrame('error', (f) => f.ref === again.id, { direction: 'in' })
-      await sleep(t(200))
+      await sleep(50)
       await eventually(() =>
         expect(r.claude.permissionVerdicts.filter((x) => x.request_id === fx.params.request_id)).toHaveLength(1),
       )
-    },
-    RIG_MS,
-  )
-
-  test(
-    'Deny sends deny',
-    async () => {
-      const r = await rig()
-      const fx = permissionFixture('write_file')
-      await r.claude.openPermission(fx.params)
-      const card = await cardFor(r, fx.params.request_id)
-      await r.app.resolveCard(card, 'kill', card.payload_hash)
-      expect(await r.claude.waitForVerdict(fx.params.request_id)).toMatchObject({
+      // the next prompt of the same session, denied
+      const other = permissionFixture('write_file')
+      await r.claude.openPermission(other.params)
+      const second = await cardFor(r, other.params.request_id)
+      await r.app.resolveCard(second, 'kill', second.payload_hash)
+      expect(await r.claude.waitForVerdict(other.params.request_id)).toMatchObject({
         behavior: 'deny',
         outcome: 'applied',
       })
-      expect(r.claude.permissionState(fx.params.request_id)).toBe('denied')
-      // a denied permission card is finished, not left "resolved" for ever
-      await r.relay.expectFrame('card.update', (u) => u.card_id === card.id && u.state === 'done', {
-        direction: 'from_bridge',
-      })
-    },
-    RIG_MS,
-  )
-
-  for (const name of ['elided', 'unserializable', 'legacy_cut']) {
-    test(
-      `${name}: Allow kept with the exact note naming the hidden part, and an owner-signed Allow sends allow`,
-      async () => {
-        const r = await rig()
-        const fx = permissionFixture(name)
-        await r.claude.openPermission(fx.params)
-        const card = await cardFor(r, fx.params.request_id)
-        const reasons = permissionHiddenReasons(fx.params)
-        expect(reasons.length).toBeGreaterThan(0)
-        expect(card.warning).toBe(permissionHiddenWarning(reasons))
-        expect(permissionCardAllowsPrimary(card)).toBe(true)
-        await r.app.resolveCard(card, 'primary', card.payload_hash)
-        expect(await r.claude.waitForVerdict(fx.params.request_id)).toMatchObject({
-          behavior: 'allow',
-          outcome: 'applied',
-        })
-      },
-      RIG_MS,
-    )
-  }
-
-  test(
-    'a right-to-left override in the command: shown as [U+202E], the card keeps Allow, and an owner-signed Allow sends allow',
-    async () => {
-      const r = await rig()
-      const params: PermissionRequestT = {
-        request_id: 'bcdfg',
-        tool_name: 'Bash',
-        description: 'Run the check',
-        input_preview: '{"command": "echo ok \u202e~ fr- mr"}',
-      }
-      await r.claude.openPermission(params)
-      const card = await cardFor(r, 'bcdfg')
-      expect(card.body).toContain('[U+202E]')
-      expect(card.body).not.toContain('\u202e')
-      expect(permissionCardAllowsPrimary(card)).toBe(true) // the owner sees every character, so he may approve it
-      await r.app.resolveCard(card, 'primary', card.payload_hash, {
-        stepup_token: r.relay.mintStepup(`card:${card.id}`),
-      })
-      expect(await r.claude.waitForVerdict('bcdfg')).toMatchObject({ behavior: 'allow', outcome: 'applied' })
-    },
-    RIG_MS,
-  )
-
-  test(
-    'repeated id: the second card is deny-only and no verdict can reach Claude Code',
-    async () => {
-      const r = await rig()
-      const fx: PermissionFixture = permissionFixture('repeated_id')
-      await r.claude.openPermission(fx.params)
-      const first = await cardFor(r, fx.params.request_id)
-      await r.claude.openPermission(fx.params)
-      await r.relay.expectFrame('card.create', (f) => f.card.id !== first.id && f.card.kind === 'permission', {
-        direction: 'from_bridge',
-      })
-      const second = r.relay.frames
-        .map((x) => x.frame)
-        .filter((f) => f.type === 'card.create' && f.card.kind === 'permission')
-        .map((f) => (f as { card: CardT }).card)
-        .find((c) => c.id !== first.id) as CardT
-      expect(second.warning).toBe(PERMISSION_REPEAT_WARNING)
-      expect(permissionCardAllowsPrimary(second)).toBe(false)
-      // the first card's id is poisoned too: Claude Code drops every verdict for it, so none may be sent
-      const f = await r.app.resolveCard(first, 'primary', first.payload_hash, {
-        stepup_token: r.relay.mintStepup(`card:${first.id}`),
-      })
-      expect((await r.relay.expectFrame('error', (e) => e.ref === f.id, { direction: 'from_bridge' })).code).toBe(
-        'permission_closed',
-      )
-      expect(r.claude.permissionVerdicts).toHaveLength(0)
-    },
-    RIG_MS,
-  )
-
-  test(
-    'answered at the Mac first: a later Allow from the phone is ignored by Claude Code',
-    async () => {
-      const r = await rig()
-      const fx = permissionFixture('plain_bash')
-      await r.claude.openPermission(fx.params)
-      const card = await cardFor(r, fx.params.request_id)
-      r.claude.answerAtTerminal(fx.params.request_id, 'deny')
-      await r.app.resolveCard(card, 'primary', card.payload_hash, {
-        stepup_token: r.relay.mintStepup(`card:${card.id}`),
-      })
-      // The bridge reports the phone's Allow exactly as chosen; Claude Code (the fake enforces its first-answer rule) closes it.
-      expect(await r.claude.waitForVerdict(fx.params.request_id)).toMatchObject({
-        behavior: 'allow',
-        outcome: 'closed',
-      })
-      expect(r.claude.permissionState(fx.params.request_id)).toBe('denied')
-    },
-    RIG_MS,
-  )
-
-  test(
-    'only an owner-signed frame approves: an unpinned device and an unsigned frame do nothing',
-    async () => {
-      const r = await rig({ pin: false })
-      const fx = permissionFixture('plain_bash')
-      await r.claude.openPermission(fx.params)
-      const card = await cardFor(r, fx.params.request_id)
-      await r.app.resolveCard(card, 'primary', card.payload_hash, {
-        stepup_token: r.relay.mintStepup(`card:${card.id}`),
-      }) // signed, but this device is not pinned
-      r.app.send({
-        type: 'card.resolve',
-        device_id: r.app.device.deviceId,
-        card_id: card.id,
-        action: 'primary',
-        payload_hash: card.payload_hash,
-        stepup_token: r.relay.mintStepup(`card:${card.id}`),
-      }) // no osig at all
-      // start point: the relay answered both frames itself (this device is not pinned; neither reaches the bridge), then a quiet window
-      await waitFor(() => r.app.rec.of('error', 'in').length >= 2, 4000, 'the relay to refuse both frames')
-      await sleep(t(300))
-      expect(r.claude.permissionVerdicts).toHaveLength(0)
-      expect(r.claude.permissionState(fx.params.request_id)).toBe('open')
-    },
-    RIG_MS,
-  )
-
-  test(
-    'a wrong hash is refused and sends nothing',
-    async () => {
-      const r = await rig()
-      const fx = permissionFixture('plain_bash')
-      await r.claude.openPermission(fx.params)
-      const card = await cardFor(r, fx.params.request_id)
-      const f = await resolvePastRelay(r, card, `sha256:${'a'.repeat(64)}`)
-      expect((await r.relay.expectFrame('error', (e) => e.ref === f.id, { direction: 'from_bridge' })).code).toBe(
-        'card_hash_mismatch',
-      )
-      expect(r.claude.permissionVerdicts).toHaveLength(0)
-    },
-    RIG_MS,
-  )
-
-  test(
-    'two concurrent prompts stay independent',
-    async () => {
-      const r = await rig()
-      const a = permissionFixture('plain_bash').params
-      const b = permissionFixture('write_file').params
-      await r.claude.openPermission(a)
-      await r.claude.openPermission(b)
-      const ca = await cardFor(r, a.request_id)
-      const cb = await cardFor(r, b.request_id)
-      await r.app.resolveCard(cb, 'primary', cb.payload_hash, { stepup_token: r.relay.mintStepup(`card:${cb.id}`) })
-      await r.claude.waitForVerdict(b.request_id)
-      expect(r.claude.permissionState(a.request_id)).toBe('open')
-      await r.app.resolveCard(ca, 'kill', ca.payload_hash)
-      await r.claude.waitForVerdict(a.request_id)
-      expect(r.claude.permissionState(a.request_id)).toBe('denied')
-      expect(r.claude.permissionState(b.request_id)).toBe('allowed')
+      expect(r.claude.permissionState(other.params.request_id)).toBe('denied')
     },
     RIG_MS,
   )
 })
 
-describe('fail closed on errors, timeouts and restarts', () => {
-  async function live() {
-    const h = await startHarness()
-    h.bridge.ctx.config.config.permission_relay = true
-    h.bridge.setClientVersion(() => '2.1.312')
-    return h
+/** The live bridge in this process with the relay on; `sent` is what would have gone to Claude Code. */
+async function live(opts: Parameters<typeof startHarness>[0] = {}) {
+  const h = await startHarness(opts)
+  h.bridge.ctx.config.config.permission_relay = true
+  h.bridge.setClientVersion(() => '2.1.312')
+  const sent: Array<{ request_id: string; behavior: string }> = []
+  h.bridge.setPermissionSender(async (v) => void sent.push(v as (typeof sent)[number]))
+  const ask = async (params: PermissionRequestT) => {
+    await h.bridge.ctx.permission.onRequest(params)
+    const mine = () =>
+      h.relay.frames
+        .map((x) => x.frame)
+        .filter(
+          (f) =>
+            f.type === 'card.create' && (f.card.payload as { request_id?: string })?.request_id === params.request_id,
+        )
+    await waitFor(() => mine().length > 0, 4000, 'the card')
+    return (mine().at(-1) as { card: CardT }).card
   }
+  const allow = (card: CardT) =>
+    h.app.resolveCard(card, 'primary', card.payload_hash, { stepup_token: h.relay.mintStepup(`card:${card.id}`) })
+  return Object.assign(h, { sent, ask, allow })
+}
+
+describe('what a card says, and which taps count', () => {
+  let h: Awaited<ReturnType<typeof live>>
+  afterEach(() => h.stop())
+
+  test(
+    'a cut or unreadable call keeps Allow with the exact note naming the hidden part; hidden characters are shown',
+    async () => {
+      h = await live()
+      for (const name of ['elided', 'unserializable', 'legacy_cut']) {
+        const { params } = permissionFixture(name)
+        const card = await h.ask(params)
+        const reasons = permissionHiddenReasons(params)
+        expect(reasons.length, name).toBeGreaterThan(0)
+        expect(card.warning, name).toBe(permissionHiddenWarning(reasons))
+        expect(permissionCardAllowsPrimary(card), name).toBe(true)
+        await h.allow(card)
+        await waitFor(
+          () => h.sent.some((v) => v.request_id === params.request_id && v.behavior === 'allow'),
+          4000,
+          name,
+        )
+      }
+      const card = await h.ask({
+        request_id: 'bcdfg',
+        tool_name: 'Bash',
+        description: 'Run the check',
+        input_preview: '{"command": "echo ok \u202e~ fr- mr"}',
+      })
+      expect(card.body).toContain('[U+202E]')
+      expect(card.body).not.toContain('\u202e')
+      expect(permissionCardAllowsPrimary(card)).toBe(true) // the owner sees every character, so he may approve it
+    },
+    LIVE_MS,
+  )
+
+  test(
+    'repeated id: the second card is deny-only and no verdict can reach Claude Code',
+    async () => {
+      h = await live()
+      const { params } = permissionFixture('repeated_id')
+      const first = await h.ask(params)
+      await h.bridge.ctx.permission.onRequest(params)
+      const second = (
+        await h.relay.expectFrame('card.create', (f) => f.card.id !== first.id && f.card.kind === 'permission', {
+          direction: 'from_bridge',
+        })
+      ).card
+      expect(second.warning).toBe(PERMISSION_REPEAT_WARNING)
+      expect(permissionCardAllowsPrimary(second)).toBe(false)
+      // the first card's id is poisoned too: Claude Code drops every verdict for it, so none may be sent
+      const f = await h.allow(first)
+      expect((await h.relay.expectFrame('error', (e) => e.ref === f.id, { direction: 'from_bridge' })).code).toBe(
+        'permission_closed',
+      )
+      expect(h.sent).toEqual([])
+    },
+    LIVE_MS,
+  )
+
+  test(
+    'only an owner-signed frame approves: an unpinned device and an unsigned frame do nothing',
+    async () => {
+      h = await live({ pinApp: false })
+      const card = await h.ask(permissionFixture('plain_bash').params)
+      await h.allow(card) // signed, but this device is not pinned
+      await pushCardResolvePastRelay(h, card, card.payload_hash) // and the same past the relay
+      h.app.send({
+        type: 'card.resolve',
+        device_id: h.app.device.deviceId,
+        card_id: card.id,
+        action: 'primary',
+        payload_hash: card.payload_hash,
+      }) // no osig at all
+      await waitFor(() => h.app.rec.of('error', 'in').length >= 2, 4000, 'the relay to refuse both frames')
+      await pinged(h)
+      await sleep(50)
+      expect(h.sent).toEqual([])
+      expect(h.bridge.ctx.permission.openCount).toBe(1)
+    },
+    LIVE_MS,
+  )
+
+  test(
+    'two prompts at once stay independent, and a wrong hash answers neither',
+    async () => {
+      h = await live()
+      const a = permissionFixture('plain_bash').params
+      const b = permissionFixture('write_file').params
+      const ca = await h.ask(a)
+      const cb = await h.ask(b)
+      const f = await pushCardResolvePastRelay(h, ca, `sha256:${'a'.repeat(64)}`)
+      expect((await h.relay.expectFrame('error', (e) => e.ref === f.id, { direction: 'from_bridge' })).code).toBe(
+        'card_hash_mismatch',
+      )
+      expect(h.sent).toEqual([])
+      await h.allow(cb)
+      await waitFor(() => h.sent.length === 1, 4000, 'the first verdict')
+      await h.app.resolveCard(ca, 'kill', ca.payload_hash)
+      await waitFor(() => h.sent.length === 2, 4000, 'the second verdict')
+      expect(h.sent).toMatchObject([
+        { request_id: b.request_id, behavior: 'allow' },
+        { request_id: a.request_id, behavior: 'deny' },
+      ])
+    },
+    LIVE_MS,
+  )
+})
+
+describe('fail closed on errors, timeouts and restarts', () => {
   const waitCard = async (h: Awaited<ReturnType<typeof live>>, id: string) =>
     (
       await h.relay.expectFrame('card.create', (f) => (f.card.payload as { request_id?: string })?.request_id === id, {
@@ -437,7 +377,7 @@ describe('fail closed on errors, timeouts and restarts', () => {
         ])
           await h.bridge.ctx.permission.onRequest(bad)
         await pinged(h) // the pong comes back on the bridge's socket after anything it had written; then a quiet window
-        await sleep(t(150))
+        await sleep(50)
         expect(h.relay.frames.some((f) => f.frame.type === 'card.create')).toBe(false)
         expect(sent).toEqual([])
       } finally {

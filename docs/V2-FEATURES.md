@@ -17,8 +17,8 @@
 >   `HEALTH_TOKEN` or `HEALTH_CHECK_STALE_H`, no `health_check_stale` push, no `external_check` field and no
 >   `examples/health.yml`. What stays: the relay watchdog (bridge and mod quiet, quiet window respected), optional ntfy,
 >   and `GET /api/status` behind Settings -> Health.
-> - **Owner defaults (V10):** search keeps 90 days by default and `TALOS_APP_HISTORY_DAYS=0` keeps text forever (the
->   setting ships in V0); shared items are read, summarised and drafted with no tap, and only side effects get a card.
+> - **Owner defaults (V10):** messages, and so search, are kept for good unless the owner sets a time
+>   (`chat_keep_days`); shared items are read, summarised and drafted with no tap, and only side effects get a card.
 
 ## V0. Answer in one screen
 
@@ -562,8 +562,7 @@ CREATE TABLE IF NOT EXISTS fts_files_v2 (media_id TEXT NOT NULL, ord INTEGER NOT
   order text, share, transcript, names, files, card. The first column holding a sentinel wins, and its `snippet()` becomes the
   snippet. Sentinels already in the source are stripped first. `marks` are the offsets after stripping.
 - **Cursor:** base64url of `{offset|ord, sort, qhash}`. A cursor for a different query → `bad_query`.
-- **Retention:** history keeps 90 days (`MESSAGE_RETENTION_MS`). WP-V2 adds `TALOS_APP_HISTORY_DAYS` (default 90,
-  `0` = text forever, media still pruned), V10 Q1.
+- **Retention:** history is kept for good unless the owner sets a time (`chat_keep_days`; it was 90 days until December 2026), V10 Q1.
 
 ### V3.2 Relay and app
 
@@ -1131,8 +1130,8 @@ in the PR. The real seams are:
 
 ## V10. Owner questions (unanswered; the recommendations below are the defaults builders implement)
 
-1. **Search depth.** The Mac keeps 90 days of history, so search covers 90 days. **Default:** 90 days public, and
-   `TALOS_APP_HISTORY_DAYS=0` (text forever, media still pruned) for your Mac.
+1. **Search depth.** Decided in December 2026: the Mac keeps the whole history for everyone, so search covers all of it, unless the
+   owner sets a time (`chat_keep_days`).
 2. **Where the hourly check runs.** **Default:** a small private repo holding `examples/health.yml`. It avoids the
    60-day disable and public run history, at about 744 of the free 2,000 minutes a month.
 3. **Shortcut shares as instructions.** They arrive as untrusted Inbox data. The bridge files them with no tap; the agent

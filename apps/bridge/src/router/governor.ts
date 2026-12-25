@@ -1,4 +1,4 @@
-// The usage governor (docs/OPTION-C.md, OPTION-C spec 6.3). Every session draws on one account pool, and each session only
+// The usage governor (docs/OPTION-C.md, OPTION-C spec 6.3), off unless the owner switched it on. Every session draws on one account pool, and each session only
 // learns the pool's figures from its own API responses, so the governor reads the NEWEST reading per limit kind across main and
 // every thread session (usage-pool.ts). No reading = "unknown", which never blocks (minimal friction). A reading whose window has
 // reset is no reading, and neither is one older than GOVERNOR_READING_MAX_AGE_MS: that is what a missing reading already does, so a
@@ -37,7 +37,7 @@ export function governor(
   nowMs: number = Date.now(),
   opts: { trust?: boolean } = {},
 ): GovernorReading {
-  if (settings.governor.off) return { state: 'off' }
+  if (!settings.governor.on) return { state: 'off' }
   const limits = newestReadings([state?.rate_limits ?? []], nowMs, { maxAgeMs: GOVERNOR_READING_MAX_AGE_MS })
   const five = limits.filter((l) => FIVE_HOUR.has(l.kind) && l.percent !== undefined)
   const week = limits.filter((l) => WEEKLY.has(l.kind) && l.percent !== undefined)

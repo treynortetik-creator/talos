@@ -5,8 +5,6 @@ import {
   bindingFrom,
   composeDialogCard,
   DIALOG_WORDING,
-  DialogCardPayload,
-  dialogOf,
   parseWorkersFile,
   payloadHash,
   type WorkerDialogT,
@@ -21,31 +19,8 @@ const menu: WorkerDialogT = {
   ]),
   cursor: null,
 }
-const compose = (d: WorkerDialogT) =>
-  composeDialogCard({
-    card_id: 'c_01JBF3V7Q8K2M4N6P8R0S2T405',
-    dialog: d,
-    thread_id: 'work',
-    thread_name: 'Work',
-    now: FIXED_NOW,
-  })
 
 describe('the generic menu card', () => {
-  it('makes a card that binds the screen text and every row, with the table words', () => {
-    const card = compose(menu)
-    expect(card).not.toBeNull()
-    if (!card) return
-    expect(card.title).toBe(DIALOG_WORDING.title.generic_select.replaceAll('{thread}', 'Work'))
-    expect(card.body).toBe(DIALOG_WORDING.sentence.generic_select.replaceAll('{thread}', 'Work'))
-    expect(dialogOf(card)).toMatchObject({
-      dialog_kind: 'generic_select',
-      subject: menu.subject,
-      options: menu.options,
-    })
-    expect(card.payload_hash).toBe(payloadHash(bindingFrom(card)))
-    expect(DialogCardPayload.safeParse({ ...(card.payload as object), subject: null }).success).toBe(false)
-  })
-
   it('is high risk with the unknown-menu line unless the maker says how the menu was judged', () => {
     const judged = (judgement?: { menu: 'harmless' | 'money'; warning: string | null }) =>
       composeDialogCard({

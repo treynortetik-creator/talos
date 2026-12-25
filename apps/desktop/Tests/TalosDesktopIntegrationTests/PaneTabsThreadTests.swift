@@ -6,7 +6,7 @@ import TalosTestSupport
 
 /// Several questions at once on a thread session's pane, end to end on a real private tmux server: `pane-tabs.sh` draws the REAL 2.1.332 captures and
 /// moves between them only on the keys measured there. One offer carries every tab; one signed tap fills them and submits.
-@Suite("Several questions on a thread", .serialized, .enabled(if: Rig.hasTmux))
+@Suite("Several questions on a thread", .enabled(if: Rig.hasTmux))
 struct PaneTabsThreadTests {
   /// The bridge's word that it would make a card for this thread (`tabs-wanted.json`), as of `age` seconds ago.
   static func bridgeWantsTabs(talosHome: String, thread: String, at: Date = Date()) throws {
@@ -63,15 +63,17 @@ struct PaneTabsThreadTests {
     // a client that has typed nothing for a while, and time to attach before the tabs have held still
     r.mgr.tune {
       $0.clientQuiet = 0
-      $0.dialogSettle = 4
+      $0.dialogSettle = 60  // nothing is read before the client is on the pane
     }
     r.mgr.startTicking()
     try r.wake("trip")
     let client = try PaneClient(r, thread: "trip")
     defer { client.stop() }
     #expect(r.wait(20) { client.listed() }, "control: the client attached \(r.why("trip"))")
-    // timing-ok: a negative window: attached, two settle times pass and nothing is pressed
-    usleep(9_000_000)
+    r.mgr.tune { $0.dialogSettle = 1 }
+    #expect(r.wait(20) { !log.all.isEmpty }, "the refusal was never said: \(r.why("trip"))")
+    // timing-ok: a negative window: attached, two more settle times pass and nothing is pressed
+    usleep(2_500_000)
     #expect(keys.keys.isEmpty && r.offer == nil, "\(keys.keys)")
     // refused is not silent: the thread is told where to answer
     #expect(log.all.contains { "\($0)".contains("asking several questions at once") && "\($0)".contains("Answer them at the Mac") }, "\(log.all)")
@@ -152,7 +154,7 @@ struct PaneTabsThreadTests {
     #expect(r.result?["outcome"] as? String == "partial" && r.result?["reason"] as? String == "tabs", "\(String(describing: r.result))")
     #expect(keys.answers == Self.walk + ["DIGIT:2"], "\(keys.keys)")
     // timing-ok: a negative window: no second card and no more keys
-    usleep(2_000_000)
+    usleep(1_200_000)
     #expect((r.offer == nil || r.offer?.id == o.id) && keys.answers == Self.walk + ["DIGIT:2"], "\(String(describing: r.offer)) \(keys.keys)")
   }
 }

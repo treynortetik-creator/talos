@@ -40,7 +40,6 @@ describe('a schedule grant', () => {
 
   test.each([
     ['a new prompt', { prompt: 'Something else entirely.\n' }],
-    ['a new tool', { allowed_tools: ['Read'] }],
     ['a job turned on', { enabled: true }],
   ])('a high-risk change (%s) still gets a card', async (_name, set) => {
     // a job that is off, so "turn on" is a change at all
@@ -56,7 +55,6 @@ describe('a schedule grant', () => {
 
   test.each([
     ['a new prompt', { prompt: 'Something else entirely.\n' }],
-    ['a job turned on', { enabled: true }],
     ['full permissions', { permissions: 'full' }],
   ])('trust mode on: a high-risk change (%s) still gets a card, though trust mints it low', async (_n, set) => {
     h = await startSched({

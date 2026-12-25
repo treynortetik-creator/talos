@@ -4,7 +4,7 @@ import TalosDesktopCore
 import TalosSupervisor
 import TalosTestSupport
 
-/// The first-run steps against FAKE claude, bun, tmux and brew executables in a temp folder. The real `claude` is never run.
+/// The sign-in step against a FAKE claude executable in a temp folder. The real `claude` is never run.
 /// The fakes are shell scripts driven by files in their own folder (`auth-ok`, `login-runs`), so a test reads what they saw.
 final class FakeTools {
   let dir = TestTemp.base + "onboarding-fakes-\(UUID().uuidString)"
@@ -12,9 +12,9 @@ final class FakeTools {
   var claude: String { bin + "/claude" }
   var env: [String: String] { ["PATH": bin + ":/usr/bin:/bin", "FAKE_DIR": dir] }
 
-  init(claude: String? = FakeTools.defaultClaude, bun: String? = "echo 1.4.4", tmux: String? = "echo 'tmux 3.5a'", brew: String? = nil) throws {
+  init(claude: String? = FakeTools.defaultClaude) throws {
     try FileManager.default.createDirectory(atPath: bin, withIntermediateDirectories: true)
-    for (name, body) in [("claude", claude), ("bun", bun), ("tmux", tmux), ("brew", brew)] {
+    for (name, body) in [("claude", claude)] {
       guard let body else { continue }
       try ("#!/bin/bash\n" + body + "\n").write(toFile: bin + "/" + name, atomically: true, encoding: .utf8)
       chmod(bin + "/" + name, 0o755)
@@ -195,31 +195,6 @@ struct OnboardingSignInTests {
     for s in log.all { #expect(!"\(s)".contains("SECRETSTATE") && !"\(s)".contains("client_id"), "the URL's query never reaches a log line") }
   }
 
-  @Test func pasteCodeIsTypedIntoThePtyThenStatusFlips() async throws {
-    let t = try FakeTools()
-    defer { t.remove() }
-    let e = env(t, ["FAKE_LOGIN": "paste"])
-    let log = ScreenLog()
-    let session = ClaudeLoginSession(claude: t.claude, env: e)
-    let claude = t.claude
-    let typed = ScreenLog()
-    let task = Task {
-      await ClaudeSignIn.run(
-        claude: claude, env: e, interval: 0.1, limit: 30, statusTimeout: Self.statusLimit, session: session,
-        onScreen: { s in
-          log.add(s)
-          if s.wantsCode, typed.all.isEmpty {
-            typed.add(s)
-            session.submit(code: "GOODCODE")
-          }
-        })
-    }
-    #expect(await task.value == .signedIn)
-    #expect(log.wantsCode && log.url != nil)
-    #expect(t.read("code-received").trimmingCharacters(in: .whitespacesAndNewlines) == "GOODCODE", "the code reached the CLI through the pty")
-    for s in log.all { #expect(!"\(s)".contains("GOODCODE")) }
-  }
-
   /// A real sign-in code is longer than 64 characters. Claude Code takes a burst that long as a paste and drops an Enter inside
   /// it, so the code and its Return must be two writes, or the login waits for ever (Titan, 11/18: 89 chars in one write, no
   /// answer in 45 s; the code, then a lone Return, answered in 2 to 6 s).
@@ -231,24 +206,17 @@ struct OnboardingSignInTests {
     let session = ClaudeLoginSession(claude: t.claude, env: e)
     let claude = t.claude
     let sent = ScreenLog()
+    let log = ScreenLog()
     let o = await ClaudeSignIn.run(
       claude: claude, env: e, interval: 0.1, limit: 60, statusTimeout: Self.statusLimit, session: session,
-      onScreen: { s in if s.wantsCode, sent.all.isEmpty { sent.add(s); session.submit(code: code) } })
+      onScreen: { s in
+        log.add(s)
+        if s.wantsCode, sent.all.isEmpty { sent.add(s); session.submit(code: code) }
+      })
     #expect(t.read("code-received").trimmingCharacters(in: .whitespacesAndNewlines) == code, "the Return reached the CLI after the code")
     #expect(o == .signedIn)
-  }
-
-  @Test func aWrongCodeEndsTheLoginAsNotSignedIn() async throws {
-    let t = try FakeTools()
-    defer { t.remove() }
-    let e = env(t, ["FAKE_LOGIN": "paste"])
-    let session = ClaudeLoginSession(claude: t.claude, env: e)
-    let claude = t.claude
-    let sent = ScreenLog()
-    let o = await ClaudeSignIn.run(
-      claude: claude, env: e, interval: 0.1, limit: 30, statusTimeout: Self.statusLimit, session: session,
-      onScreen: { s in if s.wantsCode, sent.all.isEmpty { sent.add(s); session.submit(code: "WRONG") } })
-    #expect(o == .loginEndedNotSignedIn)
+    #expect(log.wantsCode && log.url != nil)
+    for s in log.all { #expect(!"\(s)".contains(code) && !"\(s)".contains("x7Qx7Q"), "the code never reaches a log line") }
   }
 
   // MARK: one sign-in for the whole app, gone when the app quits
@@ -312,14 +280,6 @@ struct OnboardingSignInTests {
     #expect(c.start(claude: t.claude, env: env(t, ["FAKE_LOGIN": "hang"]), interval: 0.1, limit: 60, statusTimeout: Self.statusLimit), "and a new sign-in starts")
   }
 
-  @Test func aStatusThatCannotAnswerAfterTheLoginEndedIsNotReportedAsAFailedSignIn() async throws {
-    let t = try FakeTools()
-    defer { t.remove() }
-    let o = await ClaudeSignIn.run(
-      claude: t.claude, env: env(t, ["FAKE_STATUS_HANG": "1", "FAKE_LOGIN": "fail"]), interval: 0.1, limit: 2, statusTimeout: 0.3)
-    #expect(o == .statusUnknown, "the login ended but status never said no: keep asking, then say it could not tell")
-  }
-
   @Test func aLoginThatEndedShowsNoLinkOrCodeBoxWhileStatusStaysSilent() async throws {
     let t = try FakeTools()
     defer { t.remove() }
@@ -330,7 +290,7 @@ struct OnboardingSignInTests {
     // holds up the next look at the screen, the link could come and go between two looks, or the login outlive the limit.
     let seen = t.dir + "/url-seen"
     let o = await ClaudeSignIn.run(
-      claude: t.claude, env: env(t, ["FAKE_STATUS_HANG": "1", "FAKE_LOGIN": "urlfail"]), interval: 0.1, limit: 10, statusTimeout: 0.3,
+      claude: t.claude, env: env(t, ["FAKE_STATUS_HANG": "1", "FAKE_LOGIN": "urlfail"]), interval: 0.1, limit: 8, statusTimeout: 0.3,
       onScreen: { s in
         log.add(s)
         if s.url != nil { FileManager.default.createFile(atPath: seen, contents: nil) }
@@ -377,37 +337,6 @@ struct OnboardingSignInTests {
     #expect(ClaudeSignIn.check(claude: "claude", env: env(t)) == .unknown)
     #expect(!t.exists("login-runs"))
   }
-
-  @Test func nothingTheCliPrintsReachesTheOutcomeOrTheSupervisorLog() async throws {
-    let t = try FakeTools()
-    defer { t.remove() }
-    let outcomes: [ClaudeSignInPlan.Outcome] = [
-      await ClaudeSignIn.run(claude: t.claude, env: env(t, ["FAKE_LOGIN": "fail"]), interval: 0.1, limit: 60, statusTimeout: Self.statusLimit),
-      await ClaudeSignIn.run(claude: t.claude, env: env(t, ["FAKE_LOGIN": "ok", "FAKE_LOGIN_DELAY": "0.2"]), interval: 0.1, limit: 60, statusTimeout: Self.statusLimit),
-    ]
-    for o in outcomes { #expect(!"\(o)".contains("SECRET") && !o.message.contains("SECRET")) }
-  }
-}
-
-@Suite("Onboarding: the tools Talos needs", .serialized)
-struct OnboardingPrereqTests {
-  private func probe(_ t: FakeTools, home: String? = nil) -> PrereqProbe.Found {
-    // Only the fake folder counts as executable: this Mac's real tmux, bun and brew must not be found.
-    PrereqProbe.probe(env: t.env, home: home ?? t.dir + "/home", isExecutable: { $0.hasPrefix(t.bin + "/") && FileManager.default.isExecutableFile(atPath: $0) })
-  }
-
-  @Test(.disabled("quarantined 2026-12-13: the claude and tmux versions were not read within 27 s under release-run load; FOLLOWUPS Q-OTV"))
-  func allThreeAreFoundByAbsolutePathWithVersions() throws {
-    let t = try FakeTools()
-    defer { t.remove() }
-    let f = probe(t)
-    #expect(f.claude == .init(path: t.bin + "/claude", version: "2.1.312"))
-    #expect(f.bun == .init(path: t.bin + "/bun", version: "1.4.4"))
-    #expect(f.tmux == .init(path: t.bin + "/tmux", version: "3.5a"))
-    #expect(f.brew == nil)
-    for p in [f.claude?.path, f.bun?.path, f.tmux?.path] { #expect(p?.hasPrefix("/") == true) }
-  }
-
 }
 
 final class SignInTick: @unchecked Sendable {

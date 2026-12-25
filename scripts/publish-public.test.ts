@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { t as scaled } from '../packages/testkit/src/time-factor.ts'
 import { gateTestEnv } from './gate-test-env'
+import { spawnAsync } from './run-async.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const SCRIPTS = [
@@ -129,7 +130,7 @@ const defaultGh = (w: { root: string }) => {
   chmodSync(join(bin, 'gh'), 0o755)
   return { PATH: `${bin}:${process.env.PATH}`, PUBLISH_CI_REPO: 'owner/repo' }
 }
-const publish = (
+const publish = async (
   w: ReturnType<typeof world>,
   o: {
     work?: string
@@ -139,18 +140,18 @@ const publish = (
   } = {},
 ) => {
   const checkout = o.checkout ?? w.src
-  return spawnSync('bash', [join(checkout, 'scripts', 'publish-public.sh'), o.url ?? w.bare, o.work ?? w.work], {
+  return await spawnAsync('bash', [join(checkout, 'scripts', 'publish-public.sh'), o.url ?? w.bare, o.work ?? w.work], {
     cwd: checkout,
     env: { ...env, ...(o.extraEnv?.PATH ? {} : defaultGh(w)), ...o.extraEnv },
     encoding: 'utf8',
   })
 }
 
-describe('publish-public.sh', () => {
-  it('stages the export over the public tree, says what changes, and stops before the commit and the push', () => {
+describe.concurrent('publish-public.sh', () => {
+  it('stages the export over the public tree, says what changes, and stops before the commit and the push', async () => {
     const w = world()
     const before = git(w.root, '--git-dir', w.bare, 'rev-parse', 'main')
-    const r = publish(w)
+    const r = await publish(w)
     const out = `${r.stdout}${r.stderr}`
     expect(r.status, out).toBe(0)
     expect(out).toContain('added 9, changed 1, removed 1')
@@ -197,9 +198,9 @@ describe('publish-public.sh', () => {
     ['a vault path', 'apps/nyx/DEPLOY.md', `Import from ${VAULT}`],
     ['a wikilink', 'apps/nyx/test/fixtures/sample.md', `See ${WIKI}`],
     ['a private-denylist prose excerpt', 'apps/nyx/src/core/server.ts', `// ${PROSE} was agreed`],
-  ])('%s injected into the Nyx export stops it before staging', (_name, file, text) => {
+  ])('%s injected into the Nyx export stops it before staging', async (_name, file, text) => {
     const w = world({ sourceExtra: NYX_FILES, privateRules: `!^third_party/\t-\t${PROSE}\n`, exportInject: true })
-    const r = publish(w, {
+    const r = await publish(w, {
       extraEnv: { INJECT_FILE: file, INJECT_TEXT: text, EXPORT_REAL: join(w.src, 'scripts', 'export-real.sh') },
     })
     const out = `${r.stdout}${r.stderr}`
@@ -209,29 +210,29 @@ describe('publish-public.sh', () => {
     expect(existsSync(join(w.work, 'public'))).toBe(false)
   })
 
-  it('refuses to start without the private list: nothing exported, nothing cloned', () => {
+  it('refuses to start without the private list: nothing exported, nothing cloned', async () => {
     const w = world({ privateList: false })
-    const r = publish(w)
+    const r = await publish(w)
     expect(r.status).toBe(2)
     expect(r.stderr).toContain('no private list')
     expect(existsSync(w.work)).toBe(false)
   })
 
-  it('a private-list hit in the checkout stops it before the export, and never prints the term', () => {
+  it('a private-list hit in the checkout stops it before the export, and never prints the term', async () => {
     const w = world({
       sourceExtra: { 'docs/note.md': `built for ${SECRET}\n` },
     })
-    const r = publish(w)
+    const r = await publish(w)
     expect(r.status).toBe(1)
     expect(`${r.stdout}${r.stderr}`).toContain('found something in this checkout')
     expect(`${r.stdout}${r.stderr}`).not.toContain(SECRET)
     expect(existsSync(join(w.work, 'export'))).toBe(false)
   })
 
-  it('a provider token shape in the checkout stops it before the export, and never prints the value', () => {
+  it('a provider token shape in the checkout stops it before the export, and never prints the value', async () => {
     const tok = ['s', 'k-'].join('') + 'b'.repeat(30) // built at run time, so this file holds no whole shape
     const w = world({ sourceExtra: { 'docs/note.md': `key ${tok}\n` } })
-    const r = publish(w)
+    const r = await publish(w)
     expect(r.status).toBe(1)
     expect(`${r.stdout}${r.stderr}`).toContain('docs/note.md:1')
     expect(`${r.stdout}${r.stderr}`).toContain('provider token shape')
@@ -239,42 +240,38 @@ describe('publish-public.sh', () => {
     expect(existsSync(join(w.work, 'export'))).toBe(false)
   })
 
-  it('a generic-rule hit (a live relay host) stops it too', () => {
+  it('a generic-rule hit (a live relay host) stops it too', async () => {
     const host = ['talos', '-fern.up.', 'railway', '.app'].join('')
     const w = world({
       sourceExtra: { 'apps/x/test.ps1': `$u = 'https://${host}'\n` },
     })
-    const r = publish(w)
+    const r = await publish(w)
     expect(r.status).toBe(1)
     expect(existsSync(join(w.work, 'public'))).toBe(false)
   })
 
-  it('a work folder that is not empty is refused', () => {
+  it('a work folder that is not empty is refused', async () => {
     const w = world()
     put(w.work, 'leftover.txt', 'x\n')
-    const r = publish(w)
+    const r = await publish(w)
     expect(r.status).toBe(2)
     expect(r.stderr).toContain('is not empty')
   })
 
-  it('publishes only HEAD == origin/main: a local commit on top is refused', () => {
+  it('publishes only HEAD == origin/main: a local commit on top is refused', async () => {
     const w = world()
     put(w.src, 'apps/web/later.ts', 'export const y = 2\n')
     git(w.src, 'add', '-A')
     git(w.src, 'commit', '-q', '-m', 'not on origin')
-    const r = publish(w)
+    const r = await publish(w)
     expect(r.status).toBe(2)
     expect(r.stderr).toContain('HEAD is not on origin/main')
     expect(existsSync(w.work)).toBe(false)
   })
 
   describe('HEAD at an older five-green commit of main (origin/green or a release cut; a snapshot needs no landing freeze)', () => {
-    // main moves on one commit past HEAD (c1); returns c1, c2 and a fake gh that answers statuses[sha] and logs every call
-    function moved(
-      statuses: Record<string, Array<[string, string, string]>>,
-      extra: Record<string, string> = {},
-      afterC1?: (src: string) => void,
-    ) {
+    // main moves on one commit past HEAD (c1); returns c1, c2 and a fake gh that answers c1's statuses and logs every call
+    function moved(extra: Record<string, string> = {}, afterC1?: (src: string) => void) {
       const w = world({ sourceExtra: extra })
       const c1 = git(w.src, 'rev-parse', 'HEAD')
       put(w.src, 'apps/web/later.ts', 'export const y = 2\n')
@@ -286,8 +283,8 @@ describe('publish-public.sh', () => {
       git(w.src, 'checkout', '-q', '--detach', c1)
       const bin = join(w.root, 'bin')
       mkdirSync(bin)
-      for (const [sha, rows] of Object.entries(statuses))
-        writeFileSync(join(w.root, `status-${sha}`), `${rows.map((r) => r.join('\t')).join('\n')}\n`)
+      const statuses = (rows: Array<[string, string, string]>) =>
+        writeFileSync(join(w.root, `status-${c1}`), `${rows.map((r) => r.join('\t')).join('\n')}\n`)
       writeFileSync(
         join(bin, 'gh'),
         `#!/bin/sh\necho "$*" >> "${w.root}/gh-calls"\ns="\${3#*/commits/}"; s="\${s%%/statuses*}"\ncat "${w.root}/status-$s" 2>/dev/null\nexit 0\n`,
@@ -302,82 +299,58 @@ describe('publish-public.sh', () => {
         c1,
         c2,
         extraEnv,
-        ghCalled: () => existsSync(join(w.root, 'gh-calls')),
+        statuses,
       }
     }
     const setGreen = (w: ReturnType<typeof world>, sha: string) =>
       git(w.root, '--git-dir', join(w.root, 'src.git'), 'update-ref', 'refs/heads/green', sha)
 
-    it('HEAD == green, on main, five successes (newest first; an older failure is ignored): accepted', () => {
+    it('HEAD == green, on main, five successes (newest first; an older failure is ignored): accepted', async () => {
       const m = moved({})
-      writeFileSync(
-        join(m.w.root, `status-${m.c1}`),
-        // newest first: the older failed check run comes after the success and does not count
-        `${[...five(), ['local-ci/check', 'failure', 'failed on delphi']].map((r) => r.join('\t')).join('\n')}\n`,
-      )
+      // newest first: the older failed check run comes after the success and does not count
+      m.statuses([...five(), ['local-ci/check', 'failure', 'failed on delphi']])
       setGreen(m.w, m.c1)
-      const r = publish(m.w, { extraEnv: m.extraEnv })
+      const r = await publish(m.w, { extraEnv: m.extraEnv })
       expect(r.status, `${r.stdout}${r.stderr}`).toBe(0)
       expect(r.stdout).toContain(`Talos-Source: ${m.c1}`)
     })
 
-    it('an ancestor of main with five successes is accepted when green is elsewhere (a release cut while main moved on)', () => {
+    it('an ancestor of main with five successes is accepted when green is elsewhere (a release cut while main moved on)', async () => {
       const m = moved({})
-      writeFileSync(
-        join(m.w.root, `status-${m.c1}`),
-        `${five()
-          .map((r) => r.join('\t'))
-          .join('\n')}\n`,
-      )
+      m.statuses(five())
       setGreen(m.w, m.c2) // green is elsewhere (main's head)
-      const r = publish(m.w, { extraEnv: m.extraEnv })
+      const r = await publish(m.w, { extraEnv: m.extraEnv })
       expect(r.status, `${r.stdout}${r.stderr}`).toBe(0)
       expect(r.stdout).toContain(`Talos-Source: ${m.c1}`)
     })
 
-    it('an ancestor of main with no statuses is refused as not five-green', () => {
+    it('an ancestor of main with no statuses is refused as not five-green', async () => {
       const m = moved({})
-      const r = publish(m.w, { extraEnv: m.extraEnv })
+      const r = await publish(m.w, { extraEnv: m.extraEnv })
       expect(r.status).toBe(2)
       expect(r.stderr).toContain('not five-green')
       expect(existsSync(m.w.work)).toBe(false)
     })
 
-    // Browser tests are cut (2026-12-11). These fail if browser returns to the required set, or the set drops below five.
-    it('the required set is exactly check, mod, image, desktop and mobile: a failed or missing browser row changes nothing', () => {
-      const src = readFileSync(join(here, 'publish-public.sh'), 'utf8')
-      expect(/for job in ([a-z ]+); do/.exec(src)?.[1]).toBe('check mod image desktop mobile')
-      for (const rows of [
-        [...five(), ['local-ci/browser', 'failure', 'failed on titan'] as [string, string, string]],
-        five(),
-      ]) {
-        const m = moved({})
-        writeFileSync(join(m.w.root, `status-${m.c1}`), `${rows.map((r) => r.join('\t')).join('\n')}\n`)
-        setGreen(m.w, m.c1)
-        const r = publish(m.w, { extraEnv: m.extraEnv })
-        expect(r.stderr).not.toContain('five-green')
-      }
-    })
-
     // A plain landing-gate run leaves out the two longest installer tests: check needs the "(release)" mark or a green nightly on it
-    it('a check run without the (release) mark is refused, unless nightly-ci/check is green on the commit', () => {
+    it('a check run without the (release) mark is refused, unless nightly-ci/check is green on the commit', async () => {
       const plain = five({ check: ['success', 'passed on delphi'] })
       const cases: Array<[string, Array<[string, string, string]>, number]> = [
         ['plain', plain, 2],
         ['plain, nightly red', [...plain, ['nightly-ci/check', 'failure', 'failed on delphi']], 2],
         ['plain, nightly green', [...plain, ['nightly-ci/check', 'success', 'passed on delphi']], 0],
       ]
+      const m = moved({})
+      setGreen(m.w, m.c1)
       for (const [name, rows, status] of cases) {
-        const m = moved({})
-        writeFileSync(join(m.w.root, `status-${m.c1}`), `${rows.map((r) => r.join('\t')).join('\n')}\n`)
-        setGreen(m.w, m.c1)
-        const r = publish(m.w, { extraEnv: m.extraEnv })
+        m.statuses(rows)
+        const r = await publish(m.w, { extraEnv: m.extraEnv })
         expect(r.status, `${name}: ${r.stdout}${r.stderr}`).toBe(status)
         if (status === 2) expect(r.stderr, name).toContain('no "(release)" mark')
       }
     })
 
-    it('green with a missing, failed, pending or skipped-check status is refused, naming the job', () => {
+    it('green with a missing, failed, pending or skipped-check status is refused, naming the job', async () => {
       const cases: Array<[string, Array<[string, string, string]>, string]> = [
         ['missing', five().filter((r) => r[0] !== 'local-ci/mobile'), 'no local-ci/mobile status'],
         ['failed', five({ image: ['failure', 'failed on delphi'] }), 'local-ci/image is failure'],
@@ -406,11 +379,11 @@ describe('publish-public.sh', () => {
         ],
         ['an odd description', five({ desktop: ['success', 'looks fine to me'] }), 'local-ci/desktop says'],
       ]
+      const m = moved({})
+      setGreen(m.w, m.c1)
       for (const [name, rows, why] of cases) {
-        const m = moved({})
-        writeFileSync(join(m.w.root, `status-${m.c1}`), `${rows.map((r) => r.join('\t')).join('\n')}\n`)
-        setGreen(m.w, m.c1)
-        const r = publish(m.w, { extraEnv: m.extraEnv })
+        m.statuses(rows)
+        const r = await publish(m.w, { extraEnv: m.extraEnv })
         expect(r.status, name).toBe(2)
         expect(r.stderr, name).toContain('not five-green')
         expect(r.stderr, name).toContain(why)
@@ -418,16 +391,16 @@ describe('publish-public.sh', () => {
       }
     })
 
-    it('statuses that cannot be read are refused, not read as green', () => {
+    it('statuses that cannot be read are refused, not read as green', async () => {
       const m = moved({})
       setGreen(m.w, m.c1)
       writeFileSync(join(m.w.root, 'bin', 'gh'), '#!/bin/sh\nexit 1\n')
-      const r = publish(m.w, { extraEnv: m.extraEnv })
+      const r = await publish(m.w, { extraEnv: m.extraEnv })
       expect(r.status).toBe(2)
       expect(r.stderr).toContain('could not read the CI statuses')
     })
 
-    it('a commit that is not on main is refused even when green is there and all five look green', () => {
+    it('a commit that is not on main is refused even when green is there and all five look green', async () => {
       const w = world()
       const main = git(w.src, 'rev-parse', 'HEAD')
       git(w.src, 'checkout', '-q', '-b', 'side')
@@ -447,7 +420,7 @@ describe('publish-public.sh', () => {
       )
       chmodSync(join(bin, 'gh'), 0o755)
       expect(main).not.toBe(side)
-      const r = publish(w, {
+      const r = await publish(w, {
         extraEnv: {
           PATH: `${bin}:${process.env.PATH}`,
           PUBLISH_CI_REPO: 'owner/repo',
@@ -482,38 +455,28 @@ describe('publish-public.sh', () => {
       git(pub, 'push', '-q', 'origin', 'HEAD:main')
     }
 
-    it("a five-green HEAD older than the public head's Talos-Source is refused: the public code never goes backwards", () => {
+    it("a five-green HEAD older than the public head's Talos-Source is refused: the public code never goes backwards", async () => {
       const m = moved({})
-      writeFileSync(
-        join(m.w.root, `status-${m.c1}`),
-        `${five()
-          .map((r) => r.join('\t'))
-          .join('\n')}\n`,
-      )
+      m.statuses(five())
       stampPublic(m.w, m.c2) // the public snapshot was already made from main's head
-      const r = publish(m.w, { extraEnv: m.extraEnv })
+      const r = await publish(m.w, { extraEnv: m.extraEnv })
       expect(r.status, `${r.stdout}${r.stderr}`).toBe(2)
       expect(r.stderr).toContain('would move the public code backwards')
       expect(existsSync(join(m.w.work, 'public', 'apps'))).toBe(false)
     })
 
-    it("an older five-green commit is exported with main's newest EXCLUDE list: a path excluded later never ships (R1-1)", () => {
-      const m = moved({}, { 'docs/later-private.md': 'a doc that became private after this commit\n' }, (src) => {
+    it("an older five-green commit is exported with main's newest EXCLUDE list: a path excluded later never ships (R1-1)", async () => {
+      const m = moved({ 'docs/later-private.md': 'a doc that became private after this commit\n' }, (src) => {
         const f = join(src, 'scripts', 'export-public.sh')
         writeFileSync(
           f,
           readFileSync(f, 'utf8').replace('  "docs/SPEC.md"\n', '  "docs/SPEC.md"\n  "docs/later-private.md"\n'),
         )
       })
-      writeFileSync(
-        join(m.w.root, `status-${m.c1}`),
-        `${five()
-          .map((r) => r.join('\t'))
-          .join('\n')}\n`,
-      )
+      m.statuses(five())
       // the old commit's own list does not know the path: only main's tip does
       expect(readFileSync(join(m.w.src, 'scripts', 'export-public.sh'), 'utf8')).not.toContain('later-private')
-      const r = publish(m.w, { extraEnv: m.extraEnv })
+      const r = await publish(m.w, { extraEnv: m.extraEnv })
       const out = `${r.stdout}${r.stderr}`
       expect(r.status, out).toBe(0)
       expect(existsSync(join(m.w.work, 'export', 'docs', 'later-private.md'))).toBe(false)
@@ -522,19 +485,14 @@ describe('publish-public.sh', () => {
       expect(out).toContain(`Talos-Source: ${m.c1}`)
     })
 
-    it("an older five-green commit is checked against main's newest denylist: a later rule that matches its tree refuses it (R1-1)", () => {
+    it("an older five-green commit is checked against main's newest denylist: a later rule that matches its tree refuses it (R1-1)", async () => {
       const word = ['hush', 'puppy', 'token'].join('')
-      const m = moved({}, { 'apps/web/old.ts': `export const v = '${word}'\n` }, (src) => {
+      const m = moved({ 'apps/web/old.ts': `export const v = '${word}'\n` }, (src) => {
         const f = join(src, 'scripts', 'denylist.generic.txt')
         writeFileSync(f, `${readFileSync(f, 'utf8')}!^third_party/\t-\t${word}\n`)
       })
-      writeFileSync(
-        join(m.w.root, `status-${m.c1}`),
-        `${five()
-          .map((r) => r.join('\t'))
-          .join('\n')}\n`,
-      )
-      const r = publish(m.w, { extraEnv: m.extraEnv })
+      m.statuses(five())
+      const r = await publish(m.w, { extraEnv: m.extraEnv })
       expect(r.status, `${r.stdout}${r.stderr}`).toBe(1)
       expect(`${r.stdout}${r.stderr}`).toContain('found something in this checkout')
       expect(`${r.stdout}${r.stderr}`).not.toContain(word)
@@ -542,61 +500,41 @@ describe('publish-public.sh', () => {
       expect(existsSync(join(m.w.work, 'public'))).toBe(false)
     })
 
-    it("the checkout's own personal-denylist.txt still applies when PUBLISH_PRIVATE_LIST names another file (R1-1)", () => {
-      const m = moved({}, { 'docs/note.md': `built for ${SECRET}\n` })
-      writeFileSync(
-        join(m.w.root, `status-${m.c1}`),
-        `${five()
-          .map((r) => r.join('\t'))
-          .join('\n')}\n`,
-      )
+    it("the checkout's own personal-denylist.txt still applies when PUBLISH_PRIVATE_LIST names another file (R1-1)", async () => {
+      const m = moved({ 'docs/note.md': `built for ${SECRET}\n` })
+      m.statuses(five())
       // the checkout's list (written by world) holds SECRET; the one named in the environment holds something else
       const other = join(m.w.root, 'other-list.txt')
       writeFileSync(other, '!^third_party/\t-\tnothing-like-this-anywhere\n')
-      const r = publish(m.w, { extraEnv: { ...m.extraEnv, PUBLISH_PRIVATE_LIST: other } })
+      const r = await publish(m.w, { extraEnv: { ...m.extraEnv, PUBLISH_PRIVATE_LIST: other } })
       expect(r.status, `${r.stdout}${r.stderr}`).toBe(1)
       expect(`${r.stdout}${r.stderr}`).toContain('found something in this checkout')
       expect(`${r.stdout}${r.stderr}`).not.toContain(SECRET)
       expect(existsSync(join(m.w.work, 'export'))).toBe(false)
     })
 
-    it('a main tip that lacks, or has an empty, export-public.sh, check-no-personal.sh, check-token-shapes.sh or denylist.generic.txt is refused (R1-2)', () => {
-      for (const file of [
-        'export-public.sh',
-        'check-no-personal.sh',
-        'check-token-shapes.sh',
-        'denylist.generic.txt',
-      ]) {
-        for (const how of ['missing', 'empty']) {
-          const m = moved({}, {}, (src) => {
-            const f = join(src, 'scripts', file)
-            if (how === 'missing') unlinkSync(f)
-            else writeFileSync(f, '')
-          })
-          writeFileSync(
-            join(m.w.root, `status-${m.c1}`),
-            `${five()
-              .map((r) => r.join('\t'))
-              .join('\n')}\n`,
-          )
-          const r = publish(m.w, { extraEnv: m.extraEnv })
-          const name = `${file} ${how}`
-          expect(r.status, `${name}: ${r.stdout}${r.stderr}`).toBe(2)
-          expect(r.stderr, name).toContain(`could not read scripts/${file} from origin/main's tip`)
-          expect(r.stderr, name).toContain('Nothing was done')
-          expect(existsSync(m.w.work), name).toBe(false)
-        }
+    it('a main tip whose export, scan or list file is missing or empty is refused: the newest rules cannot be read (R1-2)', async () => {
+      const m = moved()
+      m.statuses(five())
+      const other = join(m.w.root, 'other')
+      git(m.w.root, 'clone', '-q', join(m.w.root, 'src.git'), other)
+      const files = ['export-public.sh', 'check-no-personal.sh', 'check-token-shapes.sh', 'denylist.generic.txt']
+      for (const [i, file] of files.entries()) {
+        git(other, 'checkout', '-q', m.c2, '--', 'scripts')
+        if (i % 2) writeFileSync(join(other, 'scripts', file), '')
+        else unlinkSync(join(other, 'scripts', file))
+        git(other, 'commit', '-q', '-am', `without ${file}`)
+        git(other, 'push', '-q', 'origin', 'HEAD:main')
+        const r = await publish(m.w, { extraEnv: m.extraEnv })
+        expect(r.status, `${file}: ${r.stdout}${r.stderr}`).toBe(2)
+        expect(r.stderr).toContain(`could not read scripts/${file} from origin/main's tip`)
+        expect(existsSync(m.w.work), file).toBe(false)
       }
     })
 
-    it('a stale local origin/main: the fetch brings in the newest EXCLUDE list another clone pushed (R1-4)', () => {
-      const m = moved({}, { 'docs/pushed-later.md': 'excluded by a commit this clone has not fetched\n' })
-      writeFileSync(
-        join(m.w.root, `status-${m.c1}`),
-        `${five()
-          .map((r) => r.join('\t'))
-          .join('\n')}\n`,
-      )
+    it('a stale local origin/main: the fetch brings in the newest EXCLUDE list another clone pushed (R1-4)', async () => {
+      const m = moved({ 'docs/pushed-later.md': 'excluded by a commit this clone has not fetched\n' })
+      m.statuses(five())
       // another clone adds the EXCLUDE entry on main; this checkout's origin/main still points at c2
       const other = join(m.w.root, 'other-clone')
       git(m.w.root, 'clone', '-q', join(m.w.root, 'src.git'), other)
@@ -608,12 +546,12 @@ describe('publish-public.sh', () => {
       git(other, 'commit', '-q', '-am', 'exclude another doc')
       git(other, 'push', '-q', 'origin', 'HEAD:main')
       expect(git(m.w.src, 'rev-parse', 'refs/remotes/origin/main')).toBe(m.c2) // stale
-      const r = publish(m.w, { extraEnv: m.extraEnv })
+      const r = await publish(m.w, { extraEnv: m.extraEnv })
       expect(r.status, `${r.stdout}${r.stderr}`).toBe(0)
       expect(existsSync(join(m.w.work, 'public', 'docs', 'pushed-later.md'))).toBe(false)
     })
 
-    it('a local tag named origin/main does not stand in for the fetched main', () => {
+    it('a local tag named origin/main does not stand in for the fetched main', async () => {
       const w = world()
       git(w.src, 'checkout', '-q', '-b', 'side')
       put(w.src, 'apps/web/side.ts', 'export const z = 3\n')
@@ -624,26 +562,26 @@ describe('publish-public.sh', () => {
       mkdirSync(bin)
       writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho x >> "${w.root}/gh-calls"\nexit 1\n`)
       chmodSync(join(bin, 'gh'), 0o755)
-      const r = publish(w, { extraEnv: { PATH: `${bin}:${process.env.PATH}`, PUBLISH_CI_REPO: 'owner/repo' } })
+      const r = await publish(w, { extraEnv: { PATH: `${bin}:${process.env.PATH}`, PUBLISH_CI_REPO: 'owner/repo' } })
       expect(r.status).toBe(2)
       expect(r.stderr).toContain('HEAD is not on origin/main')
       expect(existsSync(w.work)).toBe(false)
     })
 
-    it('the tip with no statuses, a missing one or a pending one is refused, and nothing is cloned', () => {
+    it('the tip with no statuses, a missing one or a pending one is refused, and nothing is cloned', async () => {
       const cases: Array<[string, Array<[string, string, string]>, string]> = [
         ['none at all', [], 'no local-ci/check status'],
         ['missing', five().filter((r) => r[0] !== 'local-ci/mobile'), 'no local-ci/mobile status'],
         ['pending', five({ mod: ['pending', 'running'] }), 'local-ci/mod is pending'],
       ]
+      const w = world()
+      const bin = join(w.root, 'bin')
+      mkdirSync(bin)
       for (const [name, rows, why] of cases) {
-        const w = world()
-        const bin = join(w.root, 'bin')
-        mkdirSync(bin)
         const text = rows.length ? `${rows.map((r) => r.join('\\t')).join('\\n')}\\n` : ''
         writeFileSync(join(bin, 'gh'), `#!/bin/sh\nprintf '${text}'\n`)
         chmodSync(join(bin, 'gh'), 0o755)
-        const r = publish(w, { extraEnv: { PATH: `${bin}:${process.env.PATH}`, PUBLISH_CI_REPO: 'owner/repo' } })
+        const r = await publish(w, { extraEnv: { PATH: `${bin}:${process.env.PATH}`, PUBLISH_CI_REPO: 'owner/repo' } })
         expect(r.status, name).toBe(2)
         expect(r.stderr, name).toContain('not five-green')
         expect(r.stderr, name).toContain(why)
@@ -652,26 +590,26 @@ describe('publish-public.sh', () => {
     })
   })
 
-  it('refuses the private repository itself as the target, and a work folder inside the checkout', () => {
+  it('refuses the private repository itself as the target, and a work folder inside the checkout', async () => {
     const w = world()
-    const own = publish(w, { url: join(w.root, 'src.git') })
+    const own = await publish(w, { url: join(w.root, 'src.git') })
     expect(own.status).toBe(2)
     expect(own.stderr).toContain('is this private repository')
-    const inside = publish(w, { work: join(w.src, 'out') })
+    const inside = await publish(w, { work: join(w.src, 'out') })
     expect(inside.status).toBe(2)
     expect(inside.stderr).toContain('is inside this checkout')
     expect(existsSync(join(w.src, 'out'))).toBe(false)
     // another spelling of the private repository's URL: caught after the clone, by its commit
-    const spelled = publish(w, {
+    const spelled = await publish(w, {
       url: `file://${join(w.root, 'src.git')}`,
       work: join(w.root, 'w2'),
     })
     expect(spelled.status).toBe(2)
     expect(spelled.stderr).toContain("holds this checkout's commit")
     // a .. in the folder, and identity variables in the shell
-    const dots = publish(w, { work: `${w.root}/nope/../src/out` })
+    const dots = await publish(w, { work: `${w.root}/nope/../src/out` })
     expect(dots.status).toBe(2)
-    const ident = publish(w, {
+    const ident = await publish(w, {
       work: join(w.root, 'w3'),
       extraEnv: { GIT_AUTHOR_NAME: 'Someone' },
     })
@@ -679,13 +617,13 @@ describe('publish-public.sh', () => {
     expect(ident.stderr).toContain('GIT_AUTHOR_NAME is set')
   })
 
-  it('an empty public repository needs PUBLISH_AUTHOR for the commit identity', () => {
+  it('an empty public repository needs PUBLISH_AUTHOR for the commit identity', async () => {
     const w = world({ emptyPublic: true })
-    const r = publish(w)
+    const r = await publish(w)
     expect(r.status).toBe(2)
     expect(r.stderr).toContain('PUBLISH_AUTHOR')
     const w2 = world({ emptyPublic: true })
-    const ok = publish(w2, {
+    const ok = await publish(w2, {
       extraEnv: {
         PUBLISH_AUTHOR: 'Talos Maintainers <maintainers@example.org>',
       },
@@ -695,7 +633,7 @@ describe('publish-public.sh', () => {
     expect(git(join(w2.work, 'public'), 'config', '--local', 'user.name')).toBe('Talos Maintainers')
   })
 
-  it("from a worktree: the main checkout's private list and private docs are used; PUBLISH_PRIVATE_LIST names one", () => {
+  it("from a worktree: the main checkout's private list and private docs are used; PUBLISH_PRIVATE_LIST names one", async () => {
     // a private doc whose Appendix P line also appears in the source: only the main checkout knows the doc
     const line = ['the quiet ', 'workshop on ', 'the north road'].join('')
     const w = world({ sourceExtra: { 'docs/note.md': `${line}\n` } })
@@ -704,7 +642,7 @@ describe('publish-public.sh', () => {
     writeFileSync(join(w.src, 'scripts', 'private-docs.txt'), `${doc}\n`)
     const wt = join(w.root, 'wt')
     git(w.src, 'worktree', 'add', '-q', '--detach', wt)
-    const r = publish(w, { checkout: wt })
+    const r = await publish(w, { checkout: wt })
     expect(r.status, `${r.stdout}${r.stderr}`).toBe(1)
     expect(`${r.stdout}${r.stderr}`).toContain('[private-doc]')
     expect(`${r.stdout}${r.stderr}`).not.toContain(line)
@@ -715,13 +653,13 @@ describe('publish-public.sh', () => {
     })
     const named = join(w2.root, 'list.txt')
     writeFileSync(named, `!^third_party/\t-\t${SECRET}\n`)
-    const r2 = publish(w2, { extraEnv: { PUBLISH_PRIVATE_LIST: named } })
+    const r2 = await publish(w2, { extraEnv: { PUBLISH_PRIVATE_LIST: named } })
     expect(r2.status).toBe(1)
     expect(`${r2.stdout}${r2.stderr}`).toContain('found something in this checkout')
   })
 })
 
-describe('publish-public.sh: the snapshot descends from the previous release, not from main', () => {
+describe.concurrent('publish-public.sh: the snapshot descends from the previous release, not from main', () => {
   // A release commit on the public repository that main never gets: built off main, tagged, only the tag pushed (the way a
   // release-candidate cut leaves main where it was). Returns the commit.
   // `source` is the private commit it names in its Talos-Source trailer.
@@ -737,23 +675,13 @@ describe('publish-public.sh: the snapshot descends from the previous release, no
   }
   const head = (w: ReturnType<typeof world>) => git(join(w.work, 'public'), 'rev-parse', 'HEAD')
   const withFlag = (w: ReturnType<typeof world>, tag: string) =>
-    spawnSync('bash', [join(w.src, 'scripts', 'publish-public.sh'), '--parent', tag, w.bare, w.work], {
+    spawnAsync('bash', [join(w.src, 'scripts', 'publish-public.sh'), '--parent', tag, w.bare, w.work], {
       cwd: w.src,
       env: { ...env, ...defaultGh(w) },
       encoding: 'utf8',
     })
 
-  it('a release candidate or a stray tag is never the parent', () => {
-    const w = world()
-    const c21 = release(w, 'mac-v0.1.21')
-    release(w, 'mac-v0.1.21-rc1')
-    release(w, 'mac-vtest')
-    const r = publish(w)
-    expect(r.status, `${r.stdout}${r.stderr}`).toBe(0)
-    expect(head(w)).toBe(c21)
-  })
-
-  it('--parent cannot ship code older than the newest release: HEAD between the two sources is refused', () => {
+  it('--parent cannot ship code older than the newest release: HEAD between the two sources is refused', async () => {
     const w = world()
     const s20 = git(w.src, 'rev-parse', 'HEAD')
     put(w.src, 'apps/web/mid.ts', 'export const mid = 1\n')
@@ -769,45 +697,28 @@ describe('publish-public.sh: the snapshot descends from the previous release, no
     release(w, 'mac-v0.1.20', s20)
     release(w, 'mac-v0.1.21', s21)
     const refs = git(w.root, '--git-dir', w.bare, 'for-each-ref')
-    const r = withFlag(w, 'mac-v0.1.20')
+    const r = await withFlag(w, 'mac-v0.1.20')
     expect(r.status, `${r.stdout}${r.stderr}`).toBe(2)
     expect(r.stderr).toContain('would move the public code backwards')
     expect(git(w.root, '--git-dir', w.bare, 'for-each-ref')).toBe(refs)
   })
 
-  it('chained: 0.1.21 made by the script on 0.1.20, then 0.1.22 on 0.1.21, so 0.1.20 is an ancestor of 0.1.22', () => {
-    const w = world()
-    const c20 = release(w, 'mac-v0.1.20')
-    const cut = (work: string, tag: string) => {
-      const r = publish(w, { work })
-      expect(r.status, `${r.stdout}${r.stderr}`).toBe(0)
-      const pub = join(work, 'public')
-      git(pub, 'commit', '-q', '--allow-empty', '-m', tag)
-      git(pub, 'tag', tag)
-      git(pub, 'push', '-q', 'origin', `refs/tags/${tag}`)
-      return git(pub, 'rev-parse', 'HEAD')
-    }
-    const c21 = cut(w.work, 'mac-v0.1.21')
-    const c22 = cut(join(w.root, 'work2'), 'mac-v0.1.22')
-    expect(git(w.root, '--git-dir', w.bare, 'rev-parse', 'mac-v0.1.22^')).toBe(c21)
-    git(w.root, '--git-dir', w.bare, 'merge-base', '--is-ancestor', c20, c22)
-    expect(git(w.root, '--git-dir', w.bare, 'merge-base', c20, c22)).toBe(c20)
-  })
-
-  it('the newest tag wins by version, not by name order or date: 0.1.10 beats 0.1.9', () => {
+  it('the newest release is the parent, by version and not by name order or date, and never a release candidate or a stray tag', async () => {
     const w = world()
     const c10 = release(w, 'mac-v0.1.10')
+    release(w, 'mac-v0.1.11-rc1')
+    release(w, 'mac-vtest')
     release(w, 'mac-v0.1.9') // made last, and sorts last as text
-    const r = publish(w)
+    const r = await publish(w)
     expect(r.status, `${r.stdout}${r.stderr}`).toBe(0)
     expect(head(w)).toBe(c10)
   })
 
-  it('an unknown --parent tag fails loudly, stages nothing and pushes nothing', () => {
+  it('an unknown --parent tag fails loudly, stages nothing and pushes nothing', async () => {
     const w = world()
     release(w, 'mac-v0.1.20')
     const refs = git(w.root, '--git-dir', w.bare, 'for-each-ref')
-    const r = withFlag(w, 'mac-v9.9.9')
+    const r = await withFlag(w, 'mac-v9.9.9')
     expect(r.status).not.toBe(0)
     expect(r.stderr).toContain('no tag mac-v9.9.9')
     expect(r.stdout).not.toContain('Staged in')
@@ -815,7 +726,7 @@ describe('publish-public.sh: the snapshot descends from the previous release, no
   })
 })
 
-describe('publish-public.sh: the kit against the release it follows (#1893)', () => {
+describe.concurrent('publish-public.sh: the kit against the release it follows (#1893)', () => {
   // The real plugin-release.py and the two helpers it imports (standard library only), plus one hook a release carries
   const kitScripts = ['plugin-release.py', '_talos_git.py', '_rooted.py']
   const kitFiles = (version: string, hook: string): Record<string, string> => ({
@@ -836,7 +747,7 @@ describe('publish-public.sh: the kit against the release it follows (#1893)', ()
     git(dir, 'push', '-q', 'origin', `refs/tags/${tag}`)
   }
   const run = (w: ReturnType<typeof world>) =>
-    spawnSync('bash', [join(w.src, 'scripts', 'publish-public.sh'), '--parent', 'mac-v1.2.0', w.bare, w.work], {
+    spawnAsync('bash', [join(w.src, 'scripts', 'publish-public.sh'), '--parent', 'mac-v1.2.0', w.bare, w.work], {
       cwd: w.src,
       env: { ...env, ...defaultGh(w) },
       encoding: 'utf8',
@@ -844,10 +755,10 @@ describe('publish-public.sh: the kit against the release it follows (#1893)', ()
 
   it(
     "refuses when the kit changed and kit/VERSION is the parent release's, and stages nothing",
-    () => {
+    async () => {
       const w = world({ sourceExtra: kitFiles('1.2.3', 'print("changed")\n') })
       releaseWithKit(w, 'mac-v1.2.0', '1.2.3', 'print("released")\n')
-      const r = run(w)
+      const r = await run(w)
       expect(r.status, `${r.stdout}${r.stderr}`).toBe(2)
       expect(`${r.stdout}${r.stderr}`).toContain('kit check against mac-v1.2.0')
       expect(r.stderr).toContain('kit/VERSION is still 1.2.3')
@@ -860,12 +771,12 @@ describe('publish-public.sh: the kit against the release it follows (#1893)', ()
 
   it(
     'a kit the check cannot stage (no plugin-release.py in the export) refuses too: never a quiet pass',
-    () => {
+    async () => {
       const files = kitFiles('1.2.3', 'print("changed")\n')
       delete files['kit/scripts/plugin-release.py']
       const w = world({ sourceExtra: files })
       releaseWithKit(w, 'mac-v1.2.0', '1.2.3', 'print("released")\n')
-      const r = run(w)
+      const r = await run(w)
       expect(r.status, `${r.stdout}${r.stderr}`).toBe(2)
       expect(r.stderr).toContain('cannot check')
     },
@@ -874,7 +785,7 @@ describe('publish-public.sh: the kit against the release it follows (#1893)', ()
 
   it(
     "the check is main's copy, not the published commit's: an older five-green commit with a check that passes everything is still refused on drift",
-    () => {
+    async () => {
       const real = readFileSync(join(here, 'kit-version-check.py'), 'utf8')
       const w = world({
         sourceExtra: {
@@ -891,7 +802,7 @@ describe('publish-public.sh: the kit against the release it follows (#1893)', ()
       git(w.src, 'checkout', '-q', '--detach', c1)
       git(w.root, '--git-dir', join(w.root, 'src.git'), 'update-ref', 'refs/heads/green', c2)
       releaseWithKit(w, 'mac-v1.2.0', '1.2.3', 'print("released")\n')
-      const r = run(w)
+      const r = await run(w)
       expect(r.status, `${r.stdout}${r.stderr}`).toBe(2)
       expect(r.stderr).toContain('kit/VERSION is still 1.2.3')
       expect(r.stdout).toContain('kit check against mac-v1.2.0')

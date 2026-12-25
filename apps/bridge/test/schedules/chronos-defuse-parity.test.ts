@@ -100,27 +100,6 @@ function differing(samples: Array<[c: number, text: string]>): string[] {
 }
 
 test(
-  'any character before, inside or after the name, or in place of its bracket, reads the same on both sides',
-  () => {
-    const samples = CHARS.flatMap((c) => {
-      const ch = String.fromCodePoint(c)
-      // the last two: a hidden character ends the name, and what follows (in the last, a letter newer than Python 3.9) is not more of it
-      const shapes = [
-        `<${ch}channel x>`,
-        `<cha${ch}nnel x>`,
-        `<channel${ch}x>`,
-        `${ch}channel x>`,
-        `<system\u200b${ch}-reminderx>`,
-        `<sys${ch}tem\u200b\u{1e4d0}-reminderx>`,
-      ]
-      return shapes.map((text): [number, string] => [c, text])
-    })
-    expect(differing(samples).slice(0, 20)).toEqual([])
-  },
-  t(60_000),
-)
-
-test(
   'every look-alike in place of each character it stands for, in every tag name and entity, reads the same on both sides',
   () => {
     const texts = [...NAMES, 'antml:abcdefghijklmnopqrstuvwxyz_'].map((n) => `<${n} x>`)

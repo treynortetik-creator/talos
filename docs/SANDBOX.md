@@ -90,6 +90,12 @@ Three things differ from a real install, on purpose:
   row is the local-development one. Any other dialog is left alone: look with `drive <id> screen` and answer with
   `drive <id> keys`.
 
+## Did new agent text change what the agent does?
+
+`node --experimental-transform-types scripts/agent-text-check.ts --old <sha> --new <sha>` sends ten test messages to a real
+Claude in sandboxes, with each commit's text, and prints how often each was handled right; it sends nothing until you add
+`--go`. Run it by hand when the agent text has changed (it costs real usage, and is not part of the tests, the gate or CI).
+
 ## Drive it
 
 ```bash

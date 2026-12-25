@@ -226,7 +226,7 @@ Everything here is a click in the Talos app on the Mac. (On Linux, or with `--no
    **The words match** only if they are the same.
 
 Talos now keeps the agent running and restarts it if it crashes. On a Mac that is already set up, steps 2 to 4 are one item in the
-Talos menu: **Start my agent**. On a first install you can skip the Settings change `./install.sh` printed: **Choose** makes it. If the
+Talos menu: **Start Talos**. On a first install you can skip the Settings change `./install.sh` printed: **Choose** makes it. If the
 app was already set up and `./install.sh` printed one, make it in Mac Permissions & Startup, Advanced. The details are in [`docs/desktop.md`](docs/desktop.md).
 
 The agent's screen is an optional extra: a new install starts and works without it, and asks nothing there. An agent from

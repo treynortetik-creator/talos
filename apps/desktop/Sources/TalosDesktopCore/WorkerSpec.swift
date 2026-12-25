@@ -275,6 +275,8 @@ public struct WorkerSpec: Equatable, Sendable {
   ///   fullscreen renderer?" is offered only to a session that has no saved `tui` setting. `QuietNotice` answers `Not now` if it shows anyway.
   /// - NOT `autoCompactWindow`: a key in the `--settings` file outranks the owner's own `~/.claude/settings.json`, so it would silently replace a
   ///   window the owner set. The one-time "compact near 400k" question is answered `Keep` by the supervisor instead (`QuietNotice`).
+  /// `cleanupPeriodDays` is no notice but rides along: how long Claude Code keeps its record of a conversation (its default is 30 days, 0 is
+  /// refused). Every session sweeps the records of all of them at its start.
   /// Left alone on purpose, because setting them would answer a consent prompt for the owner: `skipDangerousModePermissionPrompt`
   /// (the bypass confirmation), `skipAutoPermissionPrompt` (auto mode is off for workers anyway), `enableAllProjectMcpServers`,
   /// and the folder-trust and onboarding state in `~/.claude.json` (trust is the supervisor's `FolderTrust`, a card otherwise).
@@ -284,7 +286,11 @@ public struct WorkerSpec: Equatable, Sendable {
     "spinnerTipsEnabled": false,
     "awaySummaryEnabled": false,
     "tui": "default",
+    "cleanupPeriodDays": claudeKeepDays,
   ] }
+
+  /// `cleanupPeriodDays` for every `claude` the Mac app starts. The twin of CLAUDE_KEEP_DAYS (worker-quiet-settings.ts).
+  static let claudeKeepDays = 36_500
 
   public static func build(_ i: Inputs) throws -> WorkerSpec {
     guard isThreadId(i.threadId) else { throw BuildError.badThread(i.threadId) }

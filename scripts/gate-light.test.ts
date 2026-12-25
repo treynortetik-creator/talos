@@ -29,7 +29,7 @@ const env = gateTestEnv({
   GIT_COMMITTER_EMAIL: 't@example.com',
 })
 
-const CHECKS = ['typecheck', 'lint', 'notices', 'personal', 'size', 'retries', 'timing']
+const CHECKS = ['typecheck', 'lint', 'notices', 'personal', 'retries', 'timing']
 // the repo sweeps gate.sh adds when bridge source changes (LIGHT_SWEEP_TESTS), as the plan prints them: sorted
 const SWEEP = [
   'apps/bridge/test/owner-words.test.ts',

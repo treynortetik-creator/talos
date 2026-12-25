@@ -20,7 +20,7 @@ struct WorkerIdleDraftTests {
     #expect(r.wait(5) { r.screen().contains("half a thought") }, "the draft never showed: \(r.screen())")
     r.ticksPass(1)  // the manager has seen the draft (the screen change is the owner's last activity)
     r.startIdleLimit(2)
-    #expect(r.staysUp(for: 7, "parked with the owner's unsent draft in the box"), "more than three times the idle limit")
+    #expect(r.staysUp(for: 4.5, "parked with the owner's unsent draft in the box"), "more than twice the idle limit")
     r.ownerBackspaces("half a thought".count)
     #expect(r.wait(5) { !r.screen().contains("half a thought") }, "the draft never cleared: \(r.screen())")
     #expect(r.wait(15) { r.state("trip") == "parked" }, "control: with the box empty it parks: \(r.why("trip"))")

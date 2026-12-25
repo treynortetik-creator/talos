@@ -7,7 +7,7 @@ import TalosTestSupport
 
 /// Update now: what the window says while it waits, the draft it keeps, and the automatic path that still waits on a draft. The same
 /// real rig as AutoUpdaterCheckNowTests (a signed file feed, a real clone, the real apply script).
-@Suite("Update now: why it waits and the draft", .serialized)
+@Suite("Update now: why it waits and the draft")
 struct ForcedUpdateWaitTests {
   typealias Rig = AutoUpdaterTests.Rig
   typealias Box = AutoUpdaterTests.Box
@@ -44,7 +44,7 @@ struct ForcedUpdateWaitTests {
   @Test func updateNowWithADraftDoesNotWaitOnItSavesItAndGoes() throws {
     let r = try Rig()
     let d = Drafts()
-    r.busy.set([AutoUpdate.mainDraftReason])  // unsent text in Main's box, nothing else
+    r.busy.set([AutoUpdate.mainDraftReason, "main running"])  // unsent text in Main's box, and a turn running (#1827: it holds nothing)
     let u = try Self.ready(r, d)
     u.updateNow()
     u.queue.sync {}
@@ -53,18 +53,6 @@ struct ForcedUpdateWaitTests {
     #expect(d.kept.get() == 1, "the draft was saved once, right before the swap")
     #expect(d.keptFor.get() == ["1.5.0"], "bound to the version it is saved for")
     #expect(r.audit().contains("auto_update draft result=keep"))
-  }
-
-  /// #1827: a running turn no longer holds an Update now: the copy of the draft is saved and the update goes.
-  @Test func updateNowGoesPastARunningTurnAndSavesTheDraftCopy() throws {
-    let r = try Rig()
-    let d = Drafts()
-    r.busy.set([AutoUpdate.mainDraftReason, "main running"])
-    let u = try Self.ready(r, d)
-    u.updateNow()
-    u.queue.sync {}
-    for _ in 0..<6 { Self.step(r, u) }
-    #expect(r.spawns.get().count == 1 && d.kept.get() == 1, "\(u.status)\n\(r.audit())")
   }
 
   @Test func aDraftThatCannotBeKeptIsSaidBeforehandAndTheUpdateStillGoesAndTheOwnerIsToldAfterToo() throws {

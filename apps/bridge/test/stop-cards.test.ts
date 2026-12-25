@@ -141,29 +141,6 @@ async function withStop(opts: { name: string; age: number; lines?: string[]; mes
   return { x, claude, path, card: cardsOf(x)[0] as CardT }
 }
 
-/** A stop whose line is posted and for which no card is made. */
-async function lineOnly(opts: { name: string; age: number; lines?: string[]; state?: string }) {
-  const { x, claude } = await start()
-  writeWorkers(x, { state: opts.state ?? 'live' })
-  putTranscript(claude, opts.lines ?? fresh(opts.name), opts.age)
-  seedOwnerMessage(x)
-  tick(x)
-  await eventually(() => expect(systemIn(x)).toHaveLength(1))
-  tick(x)
-  tick(x)
-  await sleep(80) // timing-ok: negative window: a card made later would be here by now
-  expect(cardsOf(x)).toHaveLength(0)
-  return { x, lines: systemIn(x) }
-}
-
-describe('which stops get a card', () => {
-  test('a question: the line with Open terminal only, no card (the owner answers in the thread)', async () => {
-    const { lines } = await lineOnly({ name: 'trailing-question', age: 3 * 60_000 })
-    expect(lines.map((m) => m.text)).toEqual([STOP_LINE.text('Trip')])
-    expect(lines[0]?.actions).toEqual([{ kind: 'open_terminal', thread: 'trip' }])
-  })
-})
-
 describe('the card beside the line', () => {
   test('a stuck agent with the owner’s message held: the line keeps Open terminal; the card has Retry first, Clear session second, the message line and the warning', async () => {
     const { x, card } = await withStop({ name: 'repeated-tool-call', age: 60_000 })

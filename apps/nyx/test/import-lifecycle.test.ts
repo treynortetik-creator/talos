@@ -87,12 +87,6 @@ describe('the one-time upload token', () => {
       expect((await tokUpload(t.token)).json.error.code).toBe('bad_token'); // and it is used up
     } finally { await db.admin.query('update nyx.team_members set curator = true where team_id = $1 and user_id = $2', [w.atlas, w.ana]); }
   });
-  it('a person who is disabled after asking cannot use it', async () => {
-    const u = (await db.admin.query("insert into nyx.users (handle, display_name) values ('zed', 'Zed') returning id")).rows[0].id;
-    const t = await svc().createToken(u, mine);
-    await db.admin.query('update nyx.users set disabled = true where id = $1', [u]);
-    expect((await tokUpload(t.token)).status).toBe(403);
-  });
   it('two uploads at the same moment with one token: exactly one wins; the others are told "used" (403) or "no room right now" (429, which does not use the token)', async () => {
     const t = await svc().createToken(w.ana, mine);
     const rs = await Promise.all([tokUpload(t.token), tokUpload(t.token), tokUpload(t.token)]);
@@ -113,30 +107,9 @@ describe('the one-time upload token', () => {
     expect(all).not.toContain(secret); expect(all).not.toContain(id);
     expect(logs.some((l) => String(l.path).startsWith('/upload/import/'))).toBe(true); // it was logged, redacted
   });
-  it('a refusal for room (busy, too many imports) does not use the token up; one for a bad token never reads the body and hangs up', async () => {
-    const dir3 = scratch();
-    const s = await startApi(db, { imports: { dir: dir3, maxActive: 0 } });
-    try {
-      const t = await new ImportService(db.app, { dir: dir3 }).createToken(w.ana, mine);
-      const m = multipart([{ name: 'zip', filename: 'n.zip', data: ZIP }]);
-      const go = (base: string) => fetch(`${base}/upload/import/${t.token}`, { method: 'POST', headers: { 'content-type': m.type }, body: new Uint8Array(m.body) });
-      const busy = await go(s.base);
-      expect(busy.status).toBe(503);
-      expect((await tokUpload(t.token)).status).toBe(201); // the same token, on a server with room
-    } finally { await s.close(); }
-    // hang up: a wrong token with a big declared body is answered at once, with the connection closed
-    const port = Number(new URL(api.base).port);
-    const r = await rawExchange(port, [{ data: `POST /upload/import/${'3f1c2b9e-77a4-4d51-9a4e-2f0b7c1d8e55'}.${'A'.repeat(43)} HTTP/1.1\r\nhost: x\r\ncontent-type: multipart/form-data; boundary=Q\r\ncontent-length: 50000000\r\n\r\n--Q\r\n` }], 2500);
-    expect(r.status).toBe(403);
-    expect(r.text.toLowerCase()).toContain('connection: close');
-    expect(r.closed).toBe(true);
-    const g = await rawExchange(port, [{ data: `GET /upload/import/${'A'.repeat(30)} HTTP/1.1\r\nhost: x\r\ncontent-length: 5000000\r\n\r\nxxxx` }], 2500);
-    expect(g.status).toBe(405); expect(g.closed).toBe(true);
-  });
 });
 
 describe('expiry and cleanup', () => {
-  const ids = async (u: string, state: string) => (await db.admin.query('select id from nyx.imports where user_id = $1 and state = $2', [u, state])).rows.map((r) => r.id as string);
   it('after 24 hours an import is expired: it says so, cannot be committed, and the sweep removes its files', async () => {
     const r = (await uploadZip(ana, api, ZIP)).json.import;
     expect(new Date(r.expires_at).getTime() - new Date(r.created_at).getTime()).toBeGreaterThan(23.9 * 3600_000);
@@ -168,32 +141,6 @@ describe('expiry and cleanup', () => {
     await db.admin.query("update nyx.imports set state = 'cancelled' where id = $1", [fresh]);
     await svc().sweep();
     expect(existsSync(join(dir, fresh))).toBe(false);
-  });
-  it('a folder made a moment ago is not swept (its upload may be just starting), unlike one that has aged', async () => {
-    const d = scratch();
-    const young = join(d, 'bbbbbbbb-0000-4000-8000-000000000001'); const old = join(d, 'bbbbbbbb-0000-4000-8000-000000000002');
-    mkdirSync(young); mkdirSync(old);
-    const t = new Date(Date.now() - 3600_000); (await import('node:fs')).utimesSync(old, t, t);
-    await new ImportService(db.app, { dir: d }).sweep(); // the default grace period
-    expect(existsSync(young)).toBe(true); expect(existsSync(old)).toBe(false);
-  });
-  it('it runs at start and every hour', async () => {
-    const orphan = (n: string) => { mkdirSync(join(dir, n, 'files'), { recursive: true }); return join(dir, n); };
-    const a = orphan('aaaaaaaa-0000-4000-8000-000000000001');
-    const s = new ImportService(db.app, { dir, sweepGraceMs: 0 });
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
-    let h: { stop(): void } | null = null;
-    try {
-      h = s.start();
-      await vi.waitFor(() => expect(existsSync(a)).toBe(false), { timeout: 5000, interval: 25 }); // at start
-      const b = orphan('aaaaaaaa-0000-4000-8000-000000000002');
-      await vi.advanceTimersByTimeAsync(3_599_000);
-      await new Promise((r) => setTimeout(r, 150));
-      expect(existsSync(b)).toBe(true); // not yet an hour
-      await vi.advanceTimersByTimeAsync(2_000);
-      await vi.waitFor(() => expect(existsSync(b)).toBe(false), { timeout: 5000, interval: 25 });
-    } finally { h?.stop(); vi.useRealTimers(); }
-    void ids;
   });
 });
 

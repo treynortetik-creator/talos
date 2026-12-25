@@ -201,6 +201,14 @@ public enum HelloDelivery {
 /// When the setup screens open at launch, and the marker's life: a Mac that finished (or never started) setup is decided by whether
 /// it is set up; the in-progress marker only matters for a setup the new screens themselves left half done.
 public enum OnboardingLaunch {
+  /// Open Talos, the chat window's Start Talos and Talos Help while setup is unfinished: the setup window is opened and true comes back,
+  /// so the caller does nothing else. Once setup is finished nothing happens here.
+  public static func takesDoor(configured: Bool, pending: Bool, open: (String) -> Void) -> Bool {
+    guard OnboardingMarker.isNeeded(configured: configured, pending: pending) else { return false }
+    open("onboarding")
+    return true
+  }
+
   /// Open the setup screens at launch? `shownThisRun`: they already opened since the app started.
   public static func shouldOpen(configured: Bool, pending: Bool, shownThisRun: Bool, dismissed: Bool = false) -> Bool {
     // the owner closed the screens on purpose: not again by itself (the menu's Set up Talos… still opens them)

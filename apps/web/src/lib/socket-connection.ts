@@ -101,7 +101,7 @@ export function createSocketConnection(c: SocketCtx) {
 
   /** `candidate`: dial beside the live socket (the resume race), which stays current until this one's `ready` beats its probe. */
   function connect(candidate = false) {
-    if (c.closed || !WS || !c.key) return
+    if (c.closed || c.asking || !WS || !c.key) return
     if (candidate ? c.cand || !c.ws || !c.ready : c.ws) return
     if (!isOnline()) {
       if (candidate) return

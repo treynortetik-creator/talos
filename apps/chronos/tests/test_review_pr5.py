@@ -19,10 +19,10 @@ NOW = "2026-10-05T09:00"
 DS = "2026-10-05"
 
 
-def cli(e, args, **extra):
+def ask(e, args, **extra):
     env = e.env(CHRONOS_NOW=NOW, **extra)
     env["TZ"] = NY
-    return subprocess.run([sys.executable, CLI] + list(args), env=env, input="", capture_output=True, text=True, timeout=60)
+    return cli(args, env)
 
 
 def rid(n):
@@ -92,7 +92,7 @@ class DetailRuns(unittest.TestCase):
         run_once(self.e, "morning", rid(1), DS)
         append_row(self.e, {"job": "morning", "run_id": rid(2), "ds": "2026-10-04", "start_ts": "yesterday", "status": "ok"})
         env = self.e.env(CHRONOS_NOW=NOW)
-        p = subprocess.run([sys.executable, CLI, "api", "detail", "morning"], env=env, input="", capture_output=True, text=True)
+        p = cli(["api", "detail", "morning"], env)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertIn(rid(1), [x["run_id"] for x in json.loads(p.stdout)["runs"]])
 
@@ -101,7 +101,7 @@ class DetailRuns(unittest.TestCase):
         append_row(self.e, {"job": "morning", "run_id": rid(2), "ds": "2026-10-04", "start_ts": 1.0, "duration_s": "n/a",
                             "status": "ok"})
         env = self.e.env(CHRONOS_NOW=NOW)
-        p = subprocess.run([sys.executable, CLI, "api", "detail", "morning"], env=env, input="", capture_output=True, text=True)
+        p = cli(["api", "detail", "morning"], env)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
     def test_no_runs_file_and_no_state_dir_is_an_empty_list(self):
@@ -122,7 +122,7 @@ class Health(unittest.TestCase):
 
     def _health(self):
         env = self.e.env(CHRONOS_NOW=NOW)
-        return subprocess.run([sys.executable, CLI, "api", "health"], env=env, input="", capture_output=True, text=True)
+        return cli(["api", "health"], env)
 
     def test_no_jobs_file(self):
         os.remove(self.e.cfg["jobs_file"])
@@ -171,18 +171,18 @@ class Compat(unittest.TestCase):
         self.e.cleanup()
 
     def test_list_output_format_is_unchanged_with_jobs(self):
-        p = cli(self.e, ["list"])
+        p = ask(self.e, ["list"])
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertRegex(p.stdout, r"^morning\s+.+\s+(on|disabled)\s+next: \S+\n$")
 
     def test_field_output_is_unchanged_with_jobs(self):
-        p = cli(self.e, ["field", "morning", "id"])
+        p = ask(self.e, ["field", "morning", "id"])
         self.assertEqual((p.returncode, p.stdout), (0, "morning\n"))
 
     def test_list_with_a_non_object_entry_has_no_traceback(self):
         """PR claims list reports a bad registry with a message instead of a traceback; a non-object entry still crashes."""
         open(self.e.cfg["jobs_file"], "w").write("[1]")
-        p = cli(self.e, ["list"])
+        p = ask(self.e, ["list"])
         self.assertNotIn("Traceback", p.stderr)
 
     def test_a_jobs_file_in_a_missing_directory_is_still_reported(self):
@@ -192,7 +192,7 @@ class Compat(unittest.TestCase):
         c = json.load(open(self.e.cfg_path))
         c["jobs_file"] = os.path.join(self.e.tmp, "nowhere", "jobs.json")
         json.dump(c, open(self.e.cfg_path, "w"))
-        p = cli(self.e, ["due"])
+        p = ask(self.e, ["due"])
         self.assertNotEqual(p.returncode, 0, "due exited 0 with jobs_file in a missing directory: " + p.stdout + p.stderr)
 
     def test_tick_message_does_not_mention_a_case_that_can_no_longer_happen(self):

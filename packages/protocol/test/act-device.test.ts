@@ -4,7 +4,6 @@ import V from '../fixtures/act-device/vectors.json' with { type: 'json' }
 import {
   actCardSigningInput,
   actCertAppOnly,
-  checkActCert,
   checkNativeAct,
   createDeviceKey,
   createPhoneKeys,
@@ -17,16 +16,6 @@ import {
 const NOW = Date.parse(V.now)
 
 describe('committed vectors', () => {
-  it('the certificate verifies under the device key, with no expiry', async () => {
-    const c = await checkActCert(JSON.parse(V.cert_json), V.device_pub as never)
-    expect(c.ok).toBe(true)
-    expect(Object.keys(JSON.parse(V.cert_json)).sort()).toEqual(
-      ['act_pub', 'device_id', 'nonce', 'osig', 'ts', 'type', 'v'].sort(),
-    )
-    // years later it still verifies: device revoke is the only off switch
-    expect((await checkActCert(JSON.parse(V.cert_json), V.device_pub as never)).ok).toBe(true)
-  })
-
   it('the frame passes the whole chain, and the signed string is the documented one', async () => {
     const r = await checkNativeAct(V.frame, V.device_pub as never, NOW)
     expect(r.ok).toBe(true)

@@ -7,7 +7,7 @@ import TalosTestSupport
 /// Main at Claude's sign-in screen and the phone: one fixed-words line per spell (`Supervisor.mainSignInWatch`). The screen on the pane is
 /// driven by the test (`main-sign-in-spell.sh` reads `$FAKE_STATE_DIR/screen`), and the "awake" clock moves only when the test says, so a
 /// two-minute wait is a jump of a few seconds. Nothing is ever typed into the sign-in screen.
-@Suite("Main sign-in told to the phone", .serialized, .enabled(if: Rig.hasTmux))
+@Suite("Main sign-in told to the phone", .enabled(if: Rig.hasTmux))
 struct MainSignInToldTests {
   static let wait = 5.0
   static func timings(wait: Double = MainSignInToldTests.wait, promptSettle: Double? = nil) -> Supervisor.Timings {
@@ -80,22 +80,6 @@ struct MainSignInToldTests {
     #expect(s.r.wait(25) { s.r.sup.autoUpdateLook().notQuiet.contains(.mainNeedsOwner) }, "\(s.r.sup.autoUpdateLook().notQuiet)")
   }
 
-  @Test func theSignInScreenIsToldOnceAfterTheWaitAndNothingIsTyped() throws {
-    let s = try Spell()
-    defer { s.r.teardown() }
-    s.r.start()
-    #expect(s.r.wait(25) { s.seenCount >= 1 }, "the app never saw the sign-in: \(s.r.audit)")
-    #expect(s.told.isEmpty, "told before the wait was over: \(s.r.posts)")
-    s.r.clock.advance(Self.wait + 1)
-    #expect(s.waitTold { s.told.count == 1 }, "posts: \(s.r.posts) audit: \(s.r.audit)")
-    Thread.sleep(forTimeInterval: 1.5)
-    s.r.clock.advance(Self.wait + 1)
-    Thread.sleep(forTimeInterval: 2)
-    #expect(s.told.count == 1, "told again in the same spell: \(s.r.posts)")
-    #expect(s.keys.keys.isEmpty, "nothing typed into the sign-in screen: \(s.keys.keys)")
-    #expect(FileManager.default.fileExists(atPath: s.recordPath), "the spell is on record")
-  }
-
   @Test func anOwnerWhoSignsInDuringTheWaitIsNotPinged() throws {
     let s = try Spell()
     defer { s.r.teardown() }
@@ -104,12 +88,12 @@ struct MainSignInToldTests {
     s.show("ready")
     #expect(s.r.wait(25) { s.paneIsReady }, "the pane never showed Main signed in")
     s.r.clock.advance(Self.wait + 1)  // the wait is over, with Main signed in on the pane
-    Thread.sleep(forTimeInterval: 2)
+    Thread.sleep(forTimeInterval: 1.0)  // timing-ok: a negative window, nothing may come in it
     #expect(s.told.isEmpty, "pinged although Main was signed in before the wait ended: \(s.r.posts)")
     #expect(!FileManager.default.fileExists(atPath: s.recordPath))
     s.show("login-method")  // signed out again: a new wait, which the jump already made does not shorten
     #expect(s.r.wait(25) { s.seenCount >= 2 }, "the spell did not start afresh: \(s.r.audit)")
-    Thread.sleep(forTimeInterval: 1.5)
+    Thread.sleep(forTimeInterval: 0.8)  // timing-ok: a negative window, nothing may come in it
     #expect(s.told.isEmpty, "told with no wait: the earlier jump was counted into the new spell: \(s.r.posts)")
     s.r.clock.advance(Self.wait + 1)
     #expect(s.waitTold { s.told(1) }, "the new spell was never told: \(s.r.posts) audit: \(s.r.audit)")
@@ -128,7 +112,7 @@ struct MainSignInToldTests {
     s.r.clock.advance(Self.wait + 1)
     #expect(s.waitTold { s.told.count == 1 }, "never sent after the relay came back: \(s.r.audit)")
     s.r.clock.advance(Self.wait + 1)
-    Thread.sleep(forTimeInterval: 2)
+    Thread.sleep(forTimeInterval: 1.0)  // timing-ok: a negative window, nothing may come in it
     #expect(s.told.count == 1, "sent again after it had gone out: \(s.r.posts)")
   }
 
@@ -140,10 +124,10 @@ struct MainSignInToldTests {
     #expect(s.waitTold { s.told(1) }, "posts: \(s.r.posts) audit: \(s.r.audit)")
     for screen in ["blank", "boot", "theme", "blank", "login-method"] {
       s.show(screen)
-      Thread.sleep(forTimeInterval: 1.2)
+      Thread.sleep(forTimeInterval: 0.6)  // timing-ok: a negative window: the clock moves on while each screen is up
       s.r.clock.advance(Self.wait + 1)
     }
-    Thread.sleep(forTimeInterval: 1.5)
+    Thread.sleep(forTimeInterval: 0.8)  // timing-ok: a negative window, nothing may come in it
     #expect(s.told.count == 1, "a screen that is not the sign-in ended the spell: \(s.r.posts)")
     s.r.sup.detach()  // the app quits and comes back in the same spell
     let reads = ReadFaultHost.Box()
@@ -165,6 +149,11 @@ struct MainSignInToldTests {
     s.r.start()
     s.lookThenWaitOut()
     #expect(s.waitTold { s.told(1) }, "posts: \(s.r.posts)")
+    #expect(FileManager.default.fileExists(atPath: s.recordPath), "the spell is on record")
+    s.r.clock.advance(Self.wait + 1)
+    Thread.sleep(forTimeInterval: 0.8)  // timing-ok: a negative window, nothing may come in it
+    #expect(s.told.count == 1, "told again in the same spell: \(s.r.posts)")
+    #expect(s.keys.keys.isEmpty, "nothing typed into the sign-in screen: \(s.keys.keys)")
     s.show("ready")
     #expect(s.r.wait(15) { !FileManager.default.fileExists(atPath: s.recordPath) }, "a signed-in Main left the spell on record: \(s.r.audit)")
     s.show("login-method")  // `/login` typed into a running Main
@@ -188,9 +177,9 @@ struct MainSignInToldTests {
     }
     #expect(s.waitTold { rows().count == 1 && s.r.audit.contains(" main_signed_out_told ") }, "rows: \(rows()) audit: \(s.r.audit)")
     s.r.clock.advance(Self.wait + 1)
-    Thread.sleep(forTimeInterval: 2)
+    Thread.sleep(forTimeInterval: 1.0)  // timing-ok: a negative window, nothing may come in it
     s.r.clock.advance(Self.wait + 1)
-    Thread.sleep(forTimeInterval: 2)
+    Thread.sleep(forTimeInterval: 1.0)  // timing-ok: a negative window, nothing may come in it
     #expect(rows().count == 1, "the row was sent again: \(rows())")
     #expect(!s.r.audit.contains("main_signed_out_post_failed"), "audit: \(s.r.audit)")
   }

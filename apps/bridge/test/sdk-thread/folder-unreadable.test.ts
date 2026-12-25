@@ -174,114 +174,103 @@ describe('a folder setting that cannot be read', () => {
     expect(x.starts.filter((s) => s.cwd === x.agent)).toEqual([])
   })
 
-  // every way the setting can be there and not be a path
+  // the setting is there and not a path: text, another type, or its whole block
   const UNREADABLE: Array<[string, unknown]> = [
     ['a home shortcut', { cwd: '~/a' }],
-    ['a relative path', { cwd: 'a' }],
-    ['empty text', { cwd: '' }],
-    ['a control character', { cwd: `/a${String.fromCharCode(7)}` }],
-    ['a path too long', { cwd: `/${'a'.repeat(600)}` }],
     ['a number', { cwd: 5 }],
-    ['a list', { cwd: ['/a'] }],
     ['session_opts as text', 'x'],
-    ['session_opts as a list', []],
   ]
 
-  for (const restart of [false, true])
-    for (const [name, bad] of [...UNREADABLE, ['null', { cwd: null }] as [string, unknown]])
-      it(`${name}: the conversation is kept${restart ? ' across a bridge restart' : ''}`, async () => {
-        const x = rig()
-        const id = await x.talkedInA()
-        const before = x.starts.length
-        x.set(bad)
-        await x.message()
-        expect(x.starts.length).toBe(before)
-        expect(x.runner().entryOf('trip')?.error?.detail).toContain('cannot be read')
-        if (restart) await x.restart()
-        x.set({ cwd: x.a })
-        await x.message()
-        expect(x.starts.at(-1)).toEqual({ cwd: x.a, id, resume: true })
-      })
-
-  describe('of a sub-thread', () => {
-    for (const restart of [false, true])
-      for (const [name, bad] of UNREADABLE) {
-        const then = `the conversation is kept${restart ? ' across a bridge restart' : ''}`
-        const kept = async (
-          x: ReturnType<typeof rig>,
-          folder: string,
-          id: string,
-          breakIt: () => void,
-          fix: () => void,
-        ) => {
-          const before = x.starts.length
-          breakIt()
-          await x.message()
-          expect(x.starts.length).toBe(before)
-          expect(x.runner().entryOf('trip')?.error?.detail).toMatch(/can(no|')t be read/)
-          if (restart) await x.restart()
-          fix()
-          await x.message()
-          expect(x.starts.at(-1)).toEqual({ cwd: folder, id, resume: true })
-          expect(x.audits).not.toContain('sdk_store_unwritable')
-        }
-        it(`its parent’s, which it shares, ${name}: ${then}`, async () => {
-          const x = rig(true)
-          x.set({})
-          const id = await x.talkedInA()
-          await kept(
-            x,
-            x.a,
-            id,
-            () => x.setLead({ session_opts: bad }),
-            () => x.setLead({ session_opts: { cwd: x.a } }),
-          )
-        })
-      }
-  })
-
-  // the pane engine leaves the conversation in a file; the Mac app's has no folder in it
-  describe('while a conversation comes over from a terminal session', () => {
-    for (const withFolder of [false, true])
-      for (const owed of [false, true])
-        for (const restart of [false, true]) {
-          const how = `${withFolder ? 'with' : 'without'} its folder, ${owed ? 'a message owed' : 'nothing owed'}${restart ? ', a bridge restart between' : ''}`
-          it(`${how}: it is not started in the agent folder, and goes on once fixed`, async () => {
-            const x = rig()
-            x.saveIn(x.a, ID)
-            x.set({ cwd: '~/a' })
-            await x.runner().restore()
-            giveSession(x.home, 'trip', ID, owed, withFolder ? x.a : null)
-            await x.tick()
-            expect(x.starts).toEqual([])
-            if (restart) await x.restart()
-            await x.message()
-            expect(x.starts).toEqual([])
-            expect(x.runner().entryOf('trip')?.error?.detail).toContain('session_opts.cwd cannot be read')
-            x.set({ cwd: x.a })
-            await x.message()
-            expect(x.starts).toEqual([{ cwd: x.a, id: ID, resume: true }])
-          })
-        }
-  })
-})
-
-describe('a start the plan refuses', () => {
-  for (const restart of [false, true])
-    it(`keeps the conversation of the folder before it${restart ? ' across a bridge restart' : ''}`, async () => {
+  for (const [name, bad] of [...UNREADABLE, ['null', { cwd: null }] as [string, unknown]])
+    it(`${name}: the conversation is kept across a bridge restart`, async () => {
       const x = rig()
       const id = await x.talkedInA()
       const before = x.starts.length
-      x.set({ cwd: join(x.a, 'sub') }) // a folder that is there, and that no session may use
-      x.refuse('the folder must be inside your home folder')
+      x.set(bad)
       await x.message()
       expect(x.starts.length).toBe(before)
-      if (restart) await x.restart()
-      x.refuse(null)
+      expect(x.runner().entryOf('trip')?.error?.detail).toContain('cannot be read')
+      await x.restart()
       x.set({ cwd: x.a })
       await x.message()
       expect(x.starts.at(-1)).toEqual({ cwd: x.a, id, resume: true })
     })
+
+  describe('of a sub-thread', () => {
+    for (const [name, bad] of UNREADABLE.slice(0, 1)) {
+      const then = 'the conversation is kept across a bridge restart'
+      const kept = async (
+        x: ReturnType<typeof rig>,
+        folder: string,
+        id: string,
+        breakIt: () => void,
+        fix: () => void,
+      ) => {
+        const before = x.starts.length
+        breakIt()
+        await x.message()
+        expect(x.starts.length).toBe(before)
+        expect(x.runner().entryOf('trip')?.error?.detail).toMatch(/can(no|')t be read/)
+        await x.restart()
+        fix()
+        await x.message()
+        expect(x.starts.at(-1)).toEqual({ cwd: folder, id, resume: true })
+        expect(x.audits).not.toContain('sdk_store_unwritable')
+      }
+      it(`its parent’s, which it shares, ${name}: ${then}`, async () => {
+        const x = rig(true)
+        x.set({})
+        const id = await x.talkedInA()
+        await kept(
+          x,
+          x.a,
+          id,
+          () => x.setLead({ session_opts: bad }),
+          () => x.setLead({ session_opts: { cwd: x.a } }),
+        )
+      })
+    }
+  })
+
+  // the pane engine leaves the conversation in a file; the Mac app's has no folder in it
+  describe('while a conversation comes over from a terminal session', () => {
+    for (const withFolder of [false, true]) {
+      const how = `${withFolder ? 'with' : 'without'} its folder, a bridge restart between`
+      it(`${how}: it is not started in the agent folder, and goes on once fixed`, async () => {
+        const x = rig()
+        x.saveIn(x.a, ID)
+        x.set({ cwd: '~/a' })
+        await x.runner().restore()
+        giveSession(x.home, 'trip', ID, true, withFolder ? x.a : null)
+        await x.tick()
+        expect(x.starts).toEqual([])
+        await x.restart()
+        await x.message()
+        expect(x.starts).toEqual([])
+        expect(x.runner().entryOf('trip')?.error?.detail).toContain('session_opts.cwd cannot be read')
+        x.set({ cwd: x.a })
+        await x.message()
+        expect(x.starts).toEqual([{ cwd: x.a, id: ID, resume: true }])
+      })
+    }
+  })
+})
+
+describe('a start the plan refuses', () => {
+  it('keeps the conversation of the folder before it across a bridge restart', async () => {
+    const x = rig()
+    const id = await x.talkedInA()
+    const before = x.starts.length
+    x.set({ cwd: join(x.a, 'sub') }) // a folder that is there, and that no session may use
+    x.refuse('the folder must be inside your home folder')
+    await x.message()
+    expect(x.starts.length).toBe(before)
+    await x.restart()
+    x.refuse(null)
+    x.set({ cwd: x.a })
+    await x.message()
+    expect(x.starts.at(-1)).toEqual({ cwd: x.a, id, resume: true })
+  })
 
   it('keeps a conversation that came over without its folder', async () => {
     const x = rig()

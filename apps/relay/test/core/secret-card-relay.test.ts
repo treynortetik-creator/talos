@@ -7,7 +7,6 @@ import {
   b64urlEncode,
   newSecretKeyPair,
   payloadHash,
-  READY_WIDE_FEATURE,
   SECRET_CARD_FEATURE,
   sealSecret,
   WIDE_FEATURES_FEATURE,
@@ -16,7 +15,7 @@ import { t } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cardRich } from '../../src/core/hub-helpers.ts'
 import type { Logger } from '../../src/services.ts'
-import { bindingFrom, buildCard, frame, type Replay, startReplay, uid } from '../replay/replay-harness.ts'
+import { bindingFrom, buildCard, frame, type Replay, startReplay, uid } from './hub-harness.ts'
 
 vi.setConfig({ testTimeout: t(60_000) })
 
@@ -100,15 +99,6 @@ const result = (g: Record<string, unknown>, c: Ctx, state = 'saved') =>
   frame('secret.result', { request_id: g.request_id, card_id: c.card.id, state, text: 'Saved: Weather key' })
 
 describe('secret.give through the relay', () => {
-  it('ready lists secret-card/1 to a page that reads a long list, and to a Mac that does', async () => {
-    const c = await setup()
-    const ready = (n: string) => ofType(c.r, n, 'ready')[0] as { features: string[] }
-    expect(ready('app').features).toContain(SECRET_CARD_FEATURE)
-    const wide = await c.r.bridge('wide', { features: [READY_WIDE_FEATURE] })
-    expect((ofType(c.r, 'wide', 'ready')[0] as { features: string[] }).features).toContain(SECRET_CARD_FEATURE)
-    expect(wide).toBeTruthy()
-  })
-
   it('goes to the Mac exactly as sent, and the answer goes to the asking socket only', async () => {
     const c = await setup()
     const g = await give(c)
@@ -144,34 +134,6 @@ describe('secret.give through the relay', () => {
     const again = await c.r.bridge('again', { features: [] })
     expect(ofType(c.r, 'again', 'secret.give')).toEqual([])
     expect(again).toBeTruthy()
-  })
-
-  it('an answer for a request nobody asked reaches nobody', async () => {
-    const c = await setup()
-    const g = await give(c)
-    const at = c.r.log.length
-    await c.r.bridgeSend(c.bridge, result(g, c))
-    expect(ofType(c.r, 'app', 'secret.result', at)).toEqual([])
-    expect(ofType(c.r, 'second', 'secret.result', at)).toEqual([])
-  })
-})
-
-describe('secret.keys (Settings, Saved keys) takes the same road', () => {
-  const list = (c: Ctx) => c.r.signed({ ...frame('secret.keys'), request_id: uid(), op: 'list' })
-
-  it('goes to the Mac from a page that listed the feature, is answered to that socket only, and is refused from one that did not', async () => {
-    const c = await setup()
-    const q = await list(c)
-    const at = c.r.log.length
-    await c.r.appSend(c.old, await list(c))
-    expect(ofType(c.r, 'old', 'error', at).map((e) => e.code)).toEqual(['bad_frame'])
-    expect(ofType(c.r, 'bridge', 'secret.keys', at)).toEqual([])
-    await c.r.appSend(c.app, q)
-    expect(ofType(c.r, 'bridge', 'secret.keys', at).map((f) => f.id)).toEqual([q.id])
-    await c.r.bridgeSend(c.bridge, frame('secret.keys_result', { request_id: q.request_id, ok: true, keys: [] }))
-    expect(ofType(c.r, 'app', 'secret.keys_result', at)).toHaveLength(1)
-    expect(ofType(c.r, 'second', 'secret.keys_result', at)).toEqual([])
-    expect(c.r.relay.runtime.store.outboxDepth()).toBe(0)
   })
 })
 

@@ -58,8 +58,8 @@ public final class AutoUpdater: @unchecked Sendable {
     public var prepareTimeout: Double = 1200
     /// The health gate: how long the swap waits for the new app's own healthy report before it puts the previous app back.
     public var healthWait: Double = 300
-    /// #1872: seconds between the launch look's re-looks (AutoUpdaterSetup.swift).
-    public var launchLookEvery: Double = 5
+    /// #1872: seconds between the launch look's re-looks (AutoUpdaterSetup.swift); the others: the quick looks (AutoUpdaterLooks.swift).
+    public var launchLookEvery: Double = 5, finalLookEvery: Double = 2, settleLookEvery: Double = 2, healthySteadyFor: Double = 20
     /// The apply script to copy and run; nil: the checkout's own.
     public var applyScript: String?
     /// The public commit this app was built from (`TalosSourceCommit`); nil (a dev build) never catches the checkout up (`AutoUpdaterCatchup.swift`).
@@ -248,6 +248,7 @@ public final class AutoUpdater: @unchecked Sendable {
   /// Updates on, the catch-up's waits never ended three times: quiet retries go on (`catchupRetryDue`), Finish update is a shortcut.
   var catchupBackoff: CatchupRun?
   var catchupRetryAt = 0.0
+  let phone = PhoneUpdateBox(), settleNap = ProcessActivityNapGuard(reason: "Talos finishes its update")  // AutoUpdaterPhone.swift, AutoUpdaterLooks.swift
   let checkLock = NSLock()
   var checkState = CheckState.free, ownerAsks = 0  // behind `checkLock` (AutoUpdaterChecking.swift)
   var forcedWait = QuietWait()
@@ -259,7 +260,7 @@ public final class AutoUpdater: @unchecked Sendable {
   /// Looks for an Update now when the updater's own timer is not running (Talos not set up, or its timer never started): without it the
   /// press would wait for a look nobody makes.
   var forcedTimer: DispatchSourceTimer?
-  var launchLookTimer: DispatchSourceTimer?  // AutoUpdaterSetup.swift
+  var launchLookTimer: DispatchSourceTimer?, finalTimer: DispatchSourceTimer?, settleTimer: DispatchSourceTimer?, healthyRun: (since: Double, last: Double)?  // AutoUpdaterSetup.swift, AutoUpdaterLooks.swift
   var retryAt: Double?  // when (awake) the one quiet retry of a failed automatic check is due (AutoUpdaterRetry.swift)
   /// A check the owner asked for is queued or running: another ask while it runs is the same ask.
   private let manualBusy = NSLock()
@@ -285,17 +286,19 @@ public final class AutoUpdater: @unchecked Sendable {
   func healthPath(_ version: String) -> String { dir + "/" + AutoUpdate.healthFileName(version) }
 
   public func start() {
-    queue.async { self.cancelLaunchLook() }  // setup finished in this run: the timer takes over from the launch look
+    queue.async { self.cancelLaunchLook(); self.startSettleLooks() }  // setup finished in this run: the timer takes over from the launch look
     let t = DispatchSource.makeTimerSource(queue: queue)
-    t.schedule(deadline: .now() + 5, repeating: options.quietPoll)
+    t.schedule(deadline: .now() + Self.firstLookAfter, repeating: options.quietPoll)
     t.setEventHandler { [weak self] in self?.tickLocked() }
     timer = t
     t.resume()
+    startPhoneLooks()
   }
 
   public func stop() {
     queue.sync {
-      cancelLaunchLook()
+      cancelLaunchLook(); cancelFinalLooks(); cancelSettleLooks()
+      stopPhoneLooks()
       forcedTimer?.cancel()
       forcedTimer = nil
       timer?.cancel()
@@ -338,7 +341,7 @@ public final class AutoUpdater: @unchecked Sendable {
     case .upToDate, .failed, .couldntCheck, .done: once = false
     default: break
     }
-    if changed { hooks.onStatus(s) }
+    if changed { hooks.onStatus(s); publishPhone() }
   }
 
   /// Bytes of `version` have arrived. Only a download still on screen moves: a late report never replaces a failure or a later step.
@@ -601,7 +604,7 @@ public final class AutoUpdater: @unchecked Sendable {
 
   // MARK: the check
 
-  /// `manual`: the owner asked (the menu, or `talos-app update`): a release that failed in the last day is tried again.
+  /// `manual`: the owner pressed (Try again, Check for Updates): a release that failed in the last day, or is paused after a rollback, is tried.
   /// `automatic`: the timer's own check: its first network failure is kept quiet and tried once more (AutoUpdaterRetry.swift).
   private func check(feed: String?, manual: Bool = false, automatic: Bool = false) {
     guard beginCheck() else { return }
@@ -668,7 +671,7 @@ public final class AutoUpdater: @unchecked Sendable {
     case .tooOld: return refuse(m, .tooOld)
     case .upToDate, .downgrade, .unknownRunning: return setStatus(.upToDate(version: running))
     }
-    if AutoUpdate.skipped(skippedVersions(), version: m.version, now: hooks.wall()) {
+    if !manual, AutoUpdate.skipped(skippedVersions(), version: m.version, now: hooks.wall()) {  // the owner's own press tries it once
       audit("skipped_version", ["version": m.version])
       return fail(AutoUpdate.pausedLine(m.version, old: running))
     }
@@ -847,8 +850,8 @@ public final class AutoUpdater: @unchecked Sendable {
       timeout: options.prepareTimeout)
     let res = readResult(preparePath)
     guard out.ok, res?.ok == true else {
-      // the script puts the checkout back itself; when it could not say so (or never got that far), the app does if it moved
-      let back = checkedBack(p, restore: res?.restored != true)
+      // the script puts the checkout back itself; when it could not say so, the app does. 20: refused, nothing moved, so no file is touched
+      let back = checkedBack(p, restore: res?.restored != true && out.status != 20)
       if back { removePending() }
       phase = .idle(next: nextCheck(r.checkedAt))
       let why = res?.why.flatMap(AutoUpdate.Failure.init(rawValue:)) ?? (out.timedOut ? .deps : .checkout)
@@ -859,7 +862,7 @@ public final class AutoUpdater: @unchecked Sendable {
       }
       return
     }
-    audit("prepared", ["version": m.version, "commit": String(m.gitSha.prefix(12))])
+    audit("prepared", ["version": m.version, "commit": String(m.gitSha.prefix(12))]); startFinalLooks()
   }
 
   /// The swap, in a session of its own (it quits this app).
@@ -942,7 +945,7 @@ public final class AutoUpdater: @unchecked Sendable {
     case .updated:
       audit("updated", ["version": p.version, "from": p.old_version])
       noteKitWarning(result, version: p.version)  // before the line: the warning row first (AutoUpdaterRecords.swift)
-      (hooks.postKept ?? hooks.post)(AutoUpdate.updatedLine(p.version, restarted: p.restartedMain))
+      (hooks.postKept ?? hooks.post)(AutoUpdate.updatedLine(p.version, restarted: p.restartedMain, stoppedWork: stoppedWork(p)))
       sayKitWarning(result, version: p.version)
       settleRestartedThreads(version: p.version, from: p.old_version)
       hooks.draftSettled(p.version, .updated)
@@ -955,7 +958,7 @@ public final class AutoUpdater: @unchecked Sendable {
       failedVersion = p.version
       clearRestartedList()  // rolled back or never completed: nothing was restarted by this attempt
       back = checkedBack(p, restore: restore)
-      audit("failed", ["version": p.version, "why": why.rawValue, "result": result == nil ? "none" : "read"])
+      audit("failed", ["version": p.version, "why": failureCause(p, why), "result": result == nil ? "none" : "read"])
       noteFailed(p.version)
       let old = p.old_version.isEmpty ? (options.appVersion ?? "the previous version") : p.old_version
       switch why {
@@ -976,7 +979,7 @@ public final class AutoUpdater: @unchecked Sendable {
         goingBackSince = nil
         // the health gate put the previous app back: this version is skipped for a week
         skip(p.version)
-        if back { fail(line); sayOnce(p.version + "|" + why.rawValue, line) }  // not back: the repair line is the only one
+        if back { failUnhealthy(line, p); sayOnce(p.version + "|" + why.rawValue, line) }  // not back: the repair line is the only one
       case .rollbackFailed:
         skip(p.version)
         let line = AutoUpdate.rollbackFailedLine(p.version, old: old)

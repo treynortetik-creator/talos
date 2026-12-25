@@ -18,24 +18,12 @@ extension CompanionFixture {
     let f = CGRect(x: x ?? v.maxX + 100, y: v.minY, width: 900, height: 600)
     return CompanionScreen(uuid: "TEST-B", frame: f, visibleFrame: f, isPrimary: false, backingScale: scale)
   }
-  /// Sleep until he has been idle for more than 30 minutes.
-  func makeAsleep() {
-    advance(1900)
-    advance(1)
-  }
-  func untilWalkEnds(max: TimeInterval = 60) {  // a cap on a hang, not a claim about speed
-    let start = Date()
-    while controller.isWalking && Date().timeIntervalSince(start) < max { spin(0.05) }
-  }
+
 }
 
 @MainActor
 @Suite("Companion review fixes (panel)", .serialized, .guiExclusive, .enabled(if: guiTestsEnabled))
 struct CompanionReviewGuiTests {
-  // MARK: Rounds
-
-  // MARK: quiet dot, ember
-
   // MARK: displays
 
   @Test func unpluggingDuringAWalkLeavesHimOnAScreenThatExists() throws {
@@ -88,11 +76,5 @@ struct CompanionReviewGuiTests {
       #expect(!fx.controller.bubbleIsShowing, "\(clamp) closes what is up")
     }
   }
-
-  // MARK: sleep, snooze, rebuild
-
-  // MARK: mic
-
-  // MARK: colour, quiet at wake, settings link
 
 }

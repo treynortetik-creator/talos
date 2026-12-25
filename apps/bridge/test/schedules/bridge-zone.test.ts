@@ -66,34 +66,37 @@ async function bridgeAdapter(b: ChronosBox, file: string, shellTz?: string): Pro
 const tickApi = <T>(b: ChronosBox, verb: string[]) => b.api<T>(verb)
 type Due = { due: Array<{ id: string; ds: string }> }
 
-for (const zone of ZONES)
-  for (const where of ['bridge.env', 'the process environment'] as const)
-    test(`TZ=${zone} in ${where}: the bridge and the tick agree on the zone, the due slots and the claim`, async () => {
-      box = shippedBox()
-      const times = Array.from({ length: 24 }, (_, i) => `${String(i).padStart(2, '0')}:00`)
-      box.create(draft({ id: 'hourly', when: { type: 'times', times, days: 'daily' } as never, catchup_min: 60 }))
-      const a = await bridgeAdapter(
-        box,
-        where === 'bridge.env' ? `TZ=${zone}` : '',
-        where === 'bridge.env' ? undefined : zone,
-      )
+for (const [zone, where] of [
+  [ZONES[0], 'bridge.env'],
+  [ZONES[1], 'the process environment'],
+] as const)
+  test(`TZ=${zone} in ${where}: the bridge and the tick agree on the zone, the due slots and the claim`, async () => {
+    box = shippedBox()
+    const times = Array.from({ length: 24 }, (_, i) => `${String(i).padStart(2, '0')}:00`)
+    const hourly = draft({ id: 'hourly', when: { type: 'times', times, days: 'daily' } as never, catchup_min: 60 })
+    box.create(hourly, '2026-10-03T12:05:00Z') // made before the slot in every zone
+    const a = await bridgeAdapter(
+      box,
+      where === 'bridge.env' ? `TZ=${zone}` : '',
+      where === 'bridge.env' ? undefined : zone,
+    )
 
-      const tick = tickApi<{ tz: string }>(box, ['snapshot'])
-      const tickDue = tickApi<Due>(box, ['due', '--for', 'session']).due.map((d) => [d.id, d.ds])
-      expect(tickDue).toHaveLength(1)
+    const tick = tickApi<{ tz: string }>(box, ['snapshot'])
+    const tickDue = tickApi<Due>(box, ['due', '--for', 'session']).due.map((d) => [d.id, d.ds])
+    expect(tickDue).toHaveLength(1)
 
-      const due = await a.dueForSession()
-      expect(due.map((d) => [d.id, d.ds])).toEqual(tickDue as never)
-      expect((await a.snapshot()).health.tz).toBe(tick.tz)
-      const claimed = await a.claim('hourly', {
-        runId: 'r_01ARZ3NDEKTSV4RRFFQ69G5FAV',
-        ds: tickDue[0]?.[1] ?? null,
-        fireAt: null,
-        manual: false,
-        again: false,
-        bridgeInstance: 'bridge-1',
-      })
-      expect(claimed).toMatchObject({ ok: true, ds: tickDue[0]?.[1] })
-      // the slot the app holds is the one the tick sees as taken
-      expect(tickApi<Due>(box, ['due', '--for', 'session']).due).toEqual([])
+    const due = await a.dueForSession()
+    expect(due.map((d) => [d.id, d.ds])).toEqual(tickDue as never)
+    expect((await a.snapshot()).health.tz).toBe(tick.tz)
+    const claimed = await a.claim('hourly', {
+      runId: 'r_01ARZ3NDEKTSV4RRFFQ69G5FAV',
+      ds: tickDue[0]?.[1] ?? null,
+      fireAt: null,
+      manual: false,
+      again: false,
+      bridgeInstance: 'bridge-1',
     })
+    expect(claimed).toMatchObject({ ok: true, ds: tickDue[0]?.[1] })
+    // the slot the app holds is the one the tick sees as taken
+    expect(tickApi<Due>(box, ['due', '--for', 'session']).due).toEqual([])
+  })

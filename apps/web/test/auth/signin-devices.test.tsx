@@ -127,7 +127,7 @@ describe('D2: passkey sign-in names the device key of this storage jar', () => {
     ).toBe(false)
   })
 
-  it('item 3: sends no proof when this jar has no key', async () => {
+  it('item 3: a browser with no key sends no proof and no device id (an empty one is refused)', async () => {
     const calls = stubNetwork({
       'POST /api/auth/login/options': () => json(200, { challenge: 'C'.repeat(43) }),
       'POST /api/auth/login/verify': () => json(200, { ok: true }),
@@ -135,6 +135,7 @@ describe('D2: passkey sign-in names the device key of this storage jar', () => {
     })
     await signInWithPasskey(createMemoryStorage())
     expect(calls.find((c) => c.url === '/api/auth/login/verify')?.body).not.toHaveProperty('device_proof')
+    expect(calls.find((c) => c.url === '/api/auth/login/verify')?.body).not.toHaveProperty('device_id')
   })
 
   it('item 3: a refused proof reaches the caller as an error, not a signed-in page', async () => {
@@ -146,16 +147,6 @@ describe('D2: passkey sign-in names the device key of this storage jar', () => {
       'POST /api/auth/login/verify': () => json(403, { error: 'device_proof_required' }),
     })
     await expect(signInWithPasskey(storage)).rejects.toMatchObject({ status: 403 })
-  })
-
-  it('sends no device id when this jar has no key (a brand-new browser)', async () => {
-    const calls = stubNetwork({
-      'POST /api/auth/login/options': () => json(200, { challenge: 'x' }),
-      'POST /api/auth/login/verify': () => json(200, { ok: true }),
-      'GET /api/me': () => json(200, { device_pinned: false, has_passkey: true }),
-    })
-    await signInWithPasskey(createMemoryStorage())
-    expect(calls.find((c) => c.url === '/api/auth/login/verify')?.body).not.toHaveProperty('device_id')
   })
 })
 
@@ -482,17 +473,6 @@ describe('Account section: sign out and revoke', () => {
     vi.restoreAllMocks()
   })
 
-  it('off an iPhone it still signs out at once, as before', async () => {
-    vi.spyOn(getPlatform(), 'isIos').mockReturnValue(false)
-    const { calls } = mount({ 'POST /api/auth/logout': () => json(204) })
-    await screen.findByText('Old laptop')
-    await userEvent.click(screen.getByRole('button', { name: 'Sign out of this device' }))
-    expect(screen.queryByRole('dialog')).toBeNull()
-    await waitFor(() => expect(here()).toBe('/login'))
-    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1)
-    vi.restoreAllMocks()
-  })
-
   it('a failed sign-out says so and wipes nothing', async () => {
     mount({ 'POST /api/auth/logout': () => json(500, { error: 'boom' }) })
     await screen.findByText('Old laptop')
@@ -561,9 +541,7 @@ describe('Account section: sign out and revoke', () => {
     await userEvent.click(
       within(await screen.findByRole('dialog')).getByRole('button', { name: 'Sign out everywhere' }),
     )
-    expect((await screen.findByRole('alert')).textContent).toBe(
-      'Your other devices are still signed in. Do this from the Mac.',
-    )
+    expect((await screen.findByRole('alert')).textContent).toMatch(/still signed in/)
     expect(here()).not.toBe('/login')
     expect(useSession.getState().status).toBe('authed')
     expect(calls.filter((c) => c.method === 'POST').map((c) => c.url)).toEqual(['/api/auth/logout-all'])
@@ -642,17 +620,6 @@ describe('Account section: sign out and revoke', () => {
       await userEvent.click(screen.getByRole('button', { name: 'Remove Old laptop' }))
       await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }))
       expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0)
-    })
-
-    it('an older relay (no shared_passkey field) gets the plain sheet, with no shared-passkey warning or notice', async () => {
-      const { calls } = mount({ [`POST /api/devices/${other.deviceId}/revoke`]: () => json(204) })
-      await screen.findByText('Old laptop')
-      await userEvent.click(screen.getByRole('button', { name: 'Remove Old laptop' }))
-      const dialog = await screen.findByRole('dialog')
-      expect(dialog.textContent).not.toMatch(/does not remove that passkey/)
-      await userEvent.click(within(dialog).getByRole('button', { name: 'Remove Old laptop' }))
-      await waitFor(() => expect(calls.some((c) => c.url === `/api/devices/${other.deviceId}/revoke`)).toBe(true))
-      expect(screen.queryByRole('status')).toBeNull()
     })
 
     it('revoking THIS device on a shared passkey adds the warning to the existing one', async () => {

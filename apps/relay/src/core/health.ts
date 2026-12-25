@@ -410,6 +410,7 @@ export class HealthWatch {
                 : {}),
               ...(beat.account ? { account: beat.account } : {}),
               ...(beat.claude_install ? { claude_install: beat.claude_install } : {}),
+              ...(beat.mac_update ? { mac_update: beat.mac_update } : {}),
               ...(beat.search ? { search: beat.search } : {}),
               ...(beat.memory ? { memory: beat.memory } : {}),
             },

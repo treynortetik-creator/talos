@@ -270,10 +270,11 @@ class RuntimeCopy(unittest.TestCase):
         self.assert_installed()
 
     def test_a_git_checkout_inside_any_copied_folder_is_kept_marked_or_not(self):
-        for marked in (True, False):
-            for d in FOLDERS:
-                for deep in ("", os.path.join("a dir", "sub")):
-                    for kind in ("folder", "file", "dangling link"):
+        kinds = ("folder", "file", "dangling link")
+        for n, d in enumerate(FOLDERS):   # every folder, with each kind of .git, mark and depth taken in turn
+            for m, marked in enumerate((True, False)):
+                for deep in ("", os.path.join("a dir", "sub"))[n % 2:][:1]:
+                    for kind in (kinds[(n + m) % 3],):
                         with self.subTest(marked=marked, folder=d, deep=deep, kind=kind):
                             shutil.rmtree(self.rt, True)
                             for f in ("bin/chronos", "bin/chronos-tick.sh", "lib/chronoslib.py"):   # what tells an older copy

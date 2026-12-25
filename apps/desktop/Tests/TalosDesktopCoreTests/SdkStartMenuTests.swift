@@ -2,7 +2,7 @@ import Testing
 
 @testable import TalosDesktopCore
 
-/// #1655: the SDK menu offers Start whenever the helper's Main is stopped, whatever "Start my agent when Talos opens" says.
+/// #1655: the SDK menu offers Start whenever the helper's Main is stopped, whatever "Start Talos when the app opens" says.
 @Suite("SDK menu Start")
 struct SdkStartMenuTests {
   @Test func startIsOfferedWhileSdkMainIsStopped() {

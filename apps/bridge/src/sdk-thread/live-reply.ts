@@ -1,11 +1,13 @@
-// The agent's reply as it is being written (#1720), supervisor side. The owner reads what goes through the `reply` tool, so the live text is
+// The agent's reply as it is being written (#1720), supervisor side: Main's session, and each thread that has its own SDK session. The owner reads what goes through the `reply` tool, so the live text is
 // that tool call's `text` input, which the SDK streams as pieces of JSON (`input_json_delta`) before the tool runs.
 //   - `readReplyInput` reads those pieces so far: the thread, the text up to the last whole character, and whether the reply is quiet.
-//   - `LiveReply` takes the root stream events of one session and keeps `<home>/threads/main.reply-live.json` (0600, written whole) at most
-//     every LIVE_REPLY_EVERY_MS. The bridge watches the file (session/live-reply-feed.ts). The file is removed when the turn ends, when the
-//     reply is ended, and at start, so no old text is ever read as new.
-import { existsSync, mkdirSync } from 'node:fs'
+//   - `LiveReply` takes the root stream events of one session and keeps its file (0600, written whole) at most every
+//     LIVE_REPLY_EVERY_MS: `<home>/threads/main.reply-live.json`, or `<thread id>.thread-reply-live.json`. The bridge watches the folder
+//     (session/live-reply-feed.ts). The file is removed when the turn ends, when the reply is ended, and at start, so no old text is ever
+//     read as new. `ThreadLiveReplies` keeps one `LiveReply` per thread.
+import { existsSync, mkdirSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { ThreadId } from '@talos-app/protocol'
 import { removeFile, writeJsonAtomic } from '../fsutil.ts'
 import { readSmallFile } from '../small-file.ts'
 import type { SdkMessage } from './port.ts'
@@ -18,19 +20,49 @@ const TEXT_MAX = 40_000
 /** What the bridge reads of the file (40,000 characters at up to 4 bytes each, and the rest of the line). */
 const FILE_MAX_BYTES = 256 * 1024
 
-export type LiveReplyFile = { key: string; thread: string; text: string; started_at: number; done: boolean }
+/** `pid`: the supervisor that wrote it. Once that process is gone nothing will remove the file, so the bridge stops showing it. */
+export type LiveReplyFile = {
+  key: string
+  thread: string
+  text: string
+  started_at: number
+  done: boolean
+  pid?: number
+}
 
-export const liveReplyPath = (home: string): string => join(home, 'threads', 'main.reply-live.json')
+const MAIN_FILE = 'main.reply-live.json'
+const THREAD_FILE = '.thread-reply-live.json'
+
+/** `owner`: the thread whose session writes the file, or '' for Main. A thread is checked to be a thread id before it gets here. */
+export const liveReplyPath = (home: string, owner = ''): string =>
+  join(home, 'threads', owner ? `${owner}${THREAD_FILE}` : MAIN_FILE)
+
+/** Whose live file `name` is ('' Main's, else a thread id), or null: not a live file. */
+export function liveReplyOwner(name: string): string | null {
+  if (name === MAIN_FILE) return ''
+  const id = name.endsWith(THREAD_FILE) ? name.slice(0, -THREAD_FILE.length) : ''
+  return ThreadId.safeParse(id).success ? id : null
+}
+
+/** The threads that have a live file now. */
+export function threadLiveReplyOwners(home: string): string[] {
+  try {
+    return readdirSync(join(home, 'threads')).flatMap((n) => liveReplyOwner(n) || [])
+  } catch {
+    return []
+  }
+}
 
 /** Bridge side: the file as the supervisor left it, or nothing (absent, a link, too big, not the shape). */
-export function readLiveReply(home: string): LiveReplyFile | undefined {
-  const file = readSmallFile(liveReplyPath(home), FILE_MAX_BYTES)
+export function readLiveReply(home: string, owner = ''): LiveReplyFile | undefined {
+  const file = readSmallFile(liveReplyPath(home, owner), FILE_MAX_BYTES)
   if (file.kind !== 'data') return undefined
   try {
     const v = JSON.parse(file.text) as Partial<LiveReplyFile>
     if (typeof v.key !== 'string' || typeof v.thread !== 'string' || typeof v.text !== 'string') return undefined
     if (typeof v.started_at !== 'number' || typeof v.done !== 'boolean') return undefined
-    return { key: v.key, thread: v.thread, text: v.text, started_at: v.started_at, done: v.done }
+    const pid = Number.isInteger(v.pid) && (v.pid as number) > 0 ? { pid: v.pid } : {}
+    return { key: v.key, thread: v.thread, text: v.text, started_at: v.started_at, done: v.done, ...pid }
   } catch {
     return undefined
   }
@@ -167,6 +199,8 @@ export function readReplyInput(partial: string): ReplyInput {
 type Block = { id: string; buf: string; startedAt: number; done: boolean }
 type Deps = {
   home: string
+  /** The thread whose session this is; absent for Main. */
+  owner?: string
   now?: () => number
   /** Runs `fn` after `ms`; returns what stops it. The default is a timer that does not keep the process alive. */
   later?: (fn: () => void, ms: number) => () => void
@@ -190,8 +224,11 @@ export class LiveReply {
   private complained = false
   private faulted = false
 
+  private readonly path: string
+
   constructor(private readonly d: Deps) {
-    removeFile(liveReplyPath(d.home)) // a file left by a child that died is never read as new
+    this.path = liveReplyPath(d.home, d.owner)
+    removeFile(this.path) // a file left by a child that died is never read as new
   }
 
   private now = () => (this.d.now ?? Date.now)()
@@ -251,7 +288,7 @@ export class LiveReply {
     this.cancel = undefined
     this.blocks.clear()
     this.current = undefined
-    if (this.written) removeFile(liveReplyPath(this.d.home))
+    if (this.written) removeFile(this.path)
     this.written = false
   }
 
@@ -277,7 +314,7 @@ export class LiveReply {
     // a second reply that has no thread or text yet leaves the finished first one standing until its own real message comes
     if (got.hidden !== true && (!got.thread || got.text === undefined)) return
     if (!got.thread || got.text === undefined || got.hidden === true) {
-      if (this.written) removeFile(liveReplyPath(this.d.home))
+      if (this.written) removeFile(this.path)
       this.written = false
       return
     }
@@ -288,15 +325,46 @@ export class LiveReply {
       text: got.text.slice(0, TEXT_MAX),
       started_at: b.startedAt,
       done: b.done,
+      pid: process.pid,
     }
     try {
       if (!existsSync(join(this.d.home, 'threads')))
         mkdirSync(join(this.d.home, 'threads'), { recursive: true, mode: 0o700 })
-      writeJsonAtomic(liveReplyPath(this.d.home), file)
+      writeJsonAtomic(this.path, file)
       this.written = true
     } catch (e) {
       if (!this.complained) this.d.audit?.('live_reply_write_failed', { error: (e as Error).message })
       this.complained = true
     }
+  }
+}
+
+/** The SDK threads' live replies: one writer and one file per thread, each on its own beat, so threads that write at once never mix. */
+export class ThreadLiveReplies {
+  private readonly of = new Map<string, LiveReply>()
+
+  /** A supervisor that starts clears what one that died left, for threads whose session may not start again for a long time. */
+  constructor(private readonly d: Omit<Deps, 'owner'>) {
+    for (const t of threadLiveReplyOwners(d.home)) removeFile(liveReplyPath(d.home, t))
+  }
+
+  onMessage(thread: string, msg: SdkMessage): void {
+    let live = this.of.get(thread)
+    if (!live) {
+      if (!ThreadId.safeParse(thread).success) return // never a file name made of anything else
+      live = new LiveReply({ ...this.d, owner: thread })
+      this.of.set(thread, live)
+    }
+    live.onMessage(msg)
+  }
+
+  /** The thread's session is gone (Stop, crash, park, archive, restart): so is its file. */
+  end(thread: string): void {
+    this.of.get(thread)?.end()
+    this.of.delete(thread)
+  }
+
+  stop(): void {
+    for (const t of [...this.of.keys()]) this.end(t)
   }
 }

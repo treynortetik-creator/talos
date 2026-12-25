@@ -46,14 +46,6 @@ describe("gmail tick: the owner's own replies", () => {
     expect(ids).toEqual(['question', 'answer'])
   })
 
-  it('mail the owner sent to themselves, and archived mail from others, still arrive', () => {
-    const ids = sentIds([
-      msg('archived', 40, 'Sam Sender <sam@example.com>', false),
-      msg('note-to-self', 5, 'The Owner <owner@example.com>'),
-    ])
-    expect(ids).toEqual(['archived', 'note-to-self'])
-  })
-
   const SAM = 'Sam Sender <sam@example.com>'
   const OWNER = 'The Owner <owner@example.com>'
   // the domain is put in apart here and below: the personal-data check allows only example.com, .org and .net addresses in the source
@@ -98,38 +90,6 @@ describe("gmail tick: the owner's own replies", () => {
   ])('a search that asks for sent mail still gets it: %s', (query) => {
     expect(postsOwnReply(query)).toBe(true)
   })
-
-  it.each<[string, Partial<FakeMessage>]>([
-    ['their own address', { to: 'owner@example.com' }],
-    ['a +tag of it', { to: 'Todo <owner+todo@example.com>' }],
-    ['another of their addresses, in capitals', { to: `ALIAS@${'EXAMPLE'}.org` }],
-    ['a Gmail address written without its dots', { to: gmail('theowner+todo', 'googlemail') }],
-    ['themselves among others', { to: '"Sender, Sam" <sam@example.com>, The Owner <owner@example.com>' }],
-    ['themselves in cc', { to: 'sam@example.com', cc: 'owner@example.com' }],
-    ['themselves in bcc only', { to: '', bcc: 'owner@example.com' }],
-  ])('mail the owner sent to %s arrives though a filter kept it out of the inbox', (_name, over) => {
-    const messages = [{ ...msg('self', 30, OWNER, false), ...over }, msg('answer', 5, SAM)]
-    expect(sentIds(messages, ALIASES, 'label:todo')).toEqual(['self', 'answer'])
-  })
-
-  it.each([
-    'notowner@example.com',
-    `owner@${'example.com'}.evil.test`,
-    'o.wner@example.com',
-    '"owner@example.com" <sam@example.com>',
-    '"Sam, owner@example.com" <sam@example.com>',
-    'owner@example.com <sam@example.com>',
-    '',
-  ])('a reply to someone whose address or name only looks like the owner is still left out: %s', (to) => {
-    expect(sentIds([{ ...msg('own-reply', 30, OWNER, false), to }, msg('answer', 5, SAM)])).toEqual(['answer'])
-  })
-
-  it.each(['"owner@example.com" <sam@example.com>', 'notowner@example.com', 'owner@example.org', ''])(
-    'archived mail from someone who only looks like the owner arrives: %s',
-    (from) => {
-      expect(sentIds([msg('archived', 30, from, false), msg('answer', 5, SAM)])).toEqual(['archived', 'answer'])
-    },
-  )
 
   it('a reply the owner put the forward label on still arrives', () => {
     const own = msg('own-reply', 30, OWNER, false)

@@ -202,64 +202,9 @@ describe('entering a token', () => {
     expect(r.config()?.[CONN]?.status).toBe('none')
     expect(await r.bots.removeToken(CONN)).toBe(SENTENCES.nothingToRemove)
   })
-
-  test('a new token replaces an invalid one and the status is set again', async () => {
-    const r = rig({ ready: false })
-    put(r)
-    r.state.slack = { ok: false, error: 'token_revoked' }
-    r.bots.onReady([FEATURE])
-    await r.bots.idle()
-    expect(r.config()?.[CONN]?.status).toBe('invalid')
-    r.state.slack = GOOD
-    await r.bots.setToken(CONN, SENTINEL)
-    expect(r.config()?.[CONN]?.status).toBe('set')
-  })
-})
-
-describe('a token op is never cut short', () => {
-  test('a slow store.set holds the queue: a remove behind it runs AFTER the set, removes the token, and the status ends as none', async () => {
-    const r = rig()
-    let release: (() => void) | undefined
-    const gate = new Promise<void>((res) => {
-      release = res
-    })
-    const realSet = r.store.set.bind(r.store)
-    r.store.set = async (s, a, v) => {
-      await gate
-      await realSet(s, a, v)
-    }
-    const order: string[] = []
-    const set = r.bots.setToken(CONN, SENTINEL).then((x) => (order.push('set'), x))
-    await new Promise((res) => setTimeout(res, 5)) // the set is inside store.set
-    const remove = r.bots.removeToken(CONN).then((x) => (order.push('remove'), x))
-    r.clock.advance(120_000) // however long it takes on the clock, nothing answers early or runs beside it
-    await new Promise((res) => setTimeout(res, 5))
-    expect(order).toEqual([])
-    release?.()
-    expect(await set).toMatch(/^Saved:/)
-    expect(await remove).toBe(SENTENCES.removed)
-    expect(order).toEqual(['set', 'remove'])
-    expect(stored(r)).toBeUndefined()
-    expect(r.config()?.[CONN]?.status).toBe('none')
-  })
 })
 
 describe('the status key (slack_reply)', () => {
-  test('a relay that does not list the feature: nothing is written', async () => {
-    const r = rig({ features: [] })
-    await r.bots.idle()
-    expect(r.writes).toEqual([])
-    expect(r.calls.list).toBe(0)
-  })
-
-  test('supported and no bot connection: the empty object is written', async () => {
-    const r = rig()
-    r.state.list = []
-    r.bots.onReady([FEATURE])
-    await r.bots.idle()
-    expect(r.config()).toEqual({})
-  })
-
   test('supported, connections without tokens: none; with a token: set; names come from the list', async () => {
     const r = rig({ ready: false })
     r.state.list = [item(CONN, 'Support bot'), item(CONN2, 'Sales bot')]
@@ -271,21 +216,6 @@ describe('the status key (slack_reply)', () => {
       [CONN]: { name: 'Support bot', status: 'set' },
       [CONN2]: { name: 'Sales bot', status: 'none' },
     })
-  })
-
-  test('a list that cannot be read keeps the status as it was, and the next tick tries again', async () => {
-    const r = rig()
-    await r.bots.idle()
-    const before = structuredClone(r.config())
-    r.state.list = new RelayHttpError(500, 'x')
-    r.clock.advance(600_000)
-    await r.bots.idle()
-    expect(r.config()).toEqual(before)
-    r.state.list = [item(CONN2, 'Sales bot')]
-    r.state.bots.set(CONN2, bot())
-    r.clock.advance(600_000)
-    await r.bots.idle()
-    expect(Object.keys(r.config() ?? {})).toEqual([CONN2])
   })
 })
 

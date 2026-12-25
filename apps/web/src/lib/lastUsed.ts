@@ -1,7 +1,7 @@
 // When each thread was last used, for the quiet group (features/threads/quietThreads.ts), kept past the rows that say so: after
 // a long time away the relay's reset takes this device's old rows, and without this a quiet thread would look like one this
 // device never loaded.
-import { type CardT, type MessageT, ownValue } from '@talos-app/protocol'
+import { type CardT, type FrameOf, type MessageT, ownValue, type ThreadUseT } from '@talos-app/protocol'
 import type { ClientState } from './client.ts'
 
 export const isoMs = (iso: string | undefined): number => (iso ? Date.parse(iso) || 0 : 0)
@@ -30,4 +30,16 @@ export function firstFrameMs(frames: readonly unknown[], now: number): number {
   const relay = (frames[0] as { relay?: { received_at?: unknown } } | null)?.relay
   const at = typeof relay?.received_at === 'string' ? Date.parse(relay.received_at) : Number.NaN
   return Number.isFinite(at) ? at : now
+}
+
+/** The relay's word after a `thread.sleep`. fromEntries again: a thread id is never a key that reaches the prototype. */
+export function withSleep(use: ThreadUseT, f: Pick<FrameOf<'thread.sleep'>, 'thread_ids' | 'asleep' | 'seq' | 'at'>) {
+  const others = Object.entries(use.asleep).filter(([id]) => !f.thread_ids.includes(id))
+  const { at, seq } = f
+  const now = <T>(v: T) => f.thread_ids.map((id) => [id, v] as const)
+  return {
+    ...use,
+    asleep: Object.fromEntries([...others, ...(f.asleep && seq !== undefined ? now(seq) : [])]),
+    used: !f.asleep && at ? Object.fromEntries([...Object.entries(use.used), ...now(at)]) : use.used,
+  }
 }
