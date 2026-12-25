@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { SessionInventory, type SessionInventoryT } from '@talos-app/protocol'
 import type { BridgeContext } from '../context.ts'
 import * as frames from '../frames-out.ts'
-import { writeJsonAtomic } from '../fsutil.ts'
+import { fileStamp, writeJsonAtomic } from '../fsutil.ts'
 import { sdkMainState } from '../main-wake.ts'
 import { readSmallFile } from '../small-file.ts'
 
@@ -60,6 +60,8 @@ export class MainInventoryFeed {
   private sentAt = Number.NEGATIVE_INFINITY
 
   private features: readonly string[] = []
+  /** The last list read, and the file and run it came from: not read again while both are the same. A failed read is never kept. */
+  private kept: { from: string; list: SessionInventoryT } | undefined
 
   constructor(private readonly ctx: BridgeContext) {}
 
@@ -73,8 +75,11 @@ export class MainInventoryFeed {
     if (ctx.mode !== 'live' || !ctx.env?.mainSdk) return
     try {
       const now = ctx.clock.now()
-      const read = readMainInventory(ctx.paths.home, sdkMainState(ctx.paths.home, now)?.epoch)
+      const epoch = sdkMainState(ctx.paths.home, now)?.epoch
+      const from = `${epoch} ${fileStamp(join(ctx.paths.home, MAIN_INVENTORY_FILE))}`
+      const read = this.kept?.from === from ? this.kept.list : readMainInventory(ctx.paths.home, epoch)
       if (!read) return
+      this.kept = { from, list: read }
       const inv = frames.wireInventory(read, this.features)
       const key = JSON.stringify([inv.commands, inv.supported_models])
       if (key === this.sent && now - this.sentAt < MAIN_INVENTORY_BEAT_MS) return

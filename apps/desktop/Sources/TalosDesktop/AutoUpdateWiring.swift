@@ -119,6 +119,8 @@ extension SupervisorController {
       }
       let main = sup.autoUpdateLook()
       why += main.notQuiet
+      // the agent on the SDK is idle to the look above: its own turn files tell whether Main or an SDK thread is working
+      if HelperRecord.sdkBusy(home: home), !why.contains(.mainBusy) { why.append(.mainBusy) }
       // background work is told apart by whose pane it runs under: an Update now waits for both (Main's and a thread's, up to the same 2 hours), and only Update now anyway skips a thread's
       why += ProcTable.waitReasons(mainPane: main.pane, threadPanes: threadPanes)
       // a person in the middle of setup: no swap under them (every look before the swap comes through here)
@@ -148,6 +150,7 @@ extension SupervisorController {
       look: looks.look,
       post: { text in sup.postAutoUpdateLine(text) },
       env: { box.manager?.loginEnvironment() ?? env })
+    hooks.postKept = { text in sup.postAutoUpdateLine(text, keep: true) }
     hooks.catchupLook = looks.catchup
     hooks.threadName = { id in box.manager?.displayName(ofThread: id) ?? id }
     hooks.postToThread = { id, text in sup.postToThread(id, text: text) != .failed }

@@ -30,8 +30,8 @@ function body(kind: RecoveryKind, wipeMode: 'all' | 'keep' | null, where: Where)
   }
   if (kind === 'key') {
     return {
-      title: "Talos can't read this device's key",
-      text: `The key is saved, but this device would not give it back. Nothing was deleted. Try again, or ${first}. If it never reads, pair this device again with a new setup link.`,
+      title: "Talos can't read this device's sign-in",
+      text: `Your sign-in is saved, but this device would not give it back. Nothing was deleted. Try again, or ${first}. If it never reads, connect this device again with a new setup link.`,
     }
   }
   return {
@@ -48,7 +48,7 @@ export function whereAmI(scope: unknown = globalThis): Where {
 }
 
 const DELETES =
-  "This deletes unsent messages, chats saved on this device and this device's key. You will sign in and pair this device again."
+  "This deletes unsent messages, chats saved on this device and this device's sign-in. You will sign in and connect this device again."
 
 function clearSteps(where: Where): string[] {
   if (where === 'iphone') return ['Delete the Talos app from your iPhone, then install it again.', DELETES]
@@ -101,7 +101,7 @@ export function StorageRecovery({
         </Button>
         {kind === 'key' && onPairAgain && (
           <Button variant="ghost" onClick={onPairAgain}>
-            Pair this device again
+            Connect this device again
           </Button>
         )}
         <section className="flex flex-col gap-2 text-sm text-text-2" aria-labelledby="clear-device">

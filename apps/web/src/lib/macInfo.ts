@@ -23,6 +23,12 @@ export function macPlugin(scope: unknown = globalThis): RelayPlugin | undefined 
   return typeof p?.macInfo === 'function' ? p : undefined
 }
 
+/** The app's answer to a second tap while its sheet is still open: the first tap worked, so there is nothing to say. */
+export function alreadyOpen(e: unknown): boolean {
+  const o = e as { code?: unknown; message?: unknown } | null | undefined
+  return o?.code === 'already_open' || o?.message === 'Already open.'
+}
+
 function readInfo(raw: unknown): MacInfo | null {
   const o = raw as { name?: unknown; several?: unknown } | null | undefined
   return typeof o?.name === 'string' && o.name !== '' && typeof o.several === 'boolean'

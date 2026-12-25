@@ -47,6 +47,10 @@ Status: draft, 2026-11-10. Source: ROADMAP.md, "App Store release + bring-your-o
 4. The app pins `fp` (trust on first use) and saves the profile.
    Phase 4 changes this order: `fp` is checked against a fresh bridge signature before the code is sent. See section 10 (2026-11-17).
 
+On the iPhone the owner presses one button after the scan: Connect, under the host. It saves and switches at once, and the
+enroll page starts pairing for that code without Continue (only then; a link opened any other way still asks). The four words
+and the yes at the Mac are unchanged (#1707).
+
 - Universal links are not used: `applinks` would hit the same compiled-in-domain wall as passkeys.
 
 ### 3.3 Auth per relay type

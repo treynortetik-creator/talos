@@ -102,8 +102,12 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
   private var lastConfig: DesktopConfig?
 
   var isRunning: Bool { terminal?.process.running ?? false }
+  /// Anything of a pairing is under way, one that is only just being made included.
+  var isBusy: Bool { starting || isRunning || renewing || restartPending }
 
   func start(config: DesktopConfig, web: WebController, purpose: PairingPurpose = .thisMac, ownWindow: Bool = false) {
+    // Connect this Mac is running: no other pairing starts beside it.
+    guard !OwnWindowGate.active else { return }
     // A sign-in is already open: bring its window forward, never a second enroll.
     guard !starting, !isRunning, !renewing else { frontPanel(); return }
     phoneWindow = purpose == .phone && ownWindow

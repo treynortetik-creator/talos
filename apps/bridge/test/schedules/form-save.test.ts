@@ -6,7 +6,6 @@ import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { createDeviceKey, ownerSignedString, type ScheduleChangeT, signOwnerFrame } from '@talos-app/protocol'
 import { mkFrame, t } from '@talos-app/testkit'
 import { MAX_RESOLVE_AGE_MS } from '../../src/cards-ledger.ts'
-import { eventually } from '../helpers.ts'
 import { draft, relayRoundTrip, type SchedHarness, settleSchedules, startSched } from './harness.ts'
 
 // real Chronos processes: what longTimeouts() sets (60 s), written out so timing-lint can see it
@@ -222,7 +221,7 @@ describe("nothing but the owner's signed frame can produce it", () => {
     expect(cardsSeen(h)).toHaveLength(0)
   })
 
-  test("the agent's schedule_propose never applies: it is a card to approve, whatever it passes", async () => {
+  test("the agent's schedule_propose cannot save as the owner's form does: the input is refused", async () => {
     h = await startSched()
     const res = await h.bridge.callTool('schedule_propose', {
       op: 'create',
@@ -231,11 +230,10 @@ describe("nothing but the owner's signed frame can produce it", () => {
       name: 'Nightly Sync',
       when: { type: 'weekdays', time: '22:00' },
       prompt: 'Sync the notes folder.\n',
-      form_save: true, // an argument the tool does not have; it must change nothing
+      form_save: true, // an argument the tool does not have
     })
-    expect(res.content[0]?.text).toMatch(/pending/)
-    await eventually(() => expect(pendingCards(h)).toHaveLength(1))
-    await settleSchedules(h, 300)
+    expect(res.content[0]?.text).toContain('Unknown input "form_save"')
+    expect(pendingCards(h)).toHaveLength(0)
     expect(jobs(h)).toEqual([])
   })
 

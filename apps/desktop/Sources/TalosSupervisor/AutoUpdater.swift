@@ -99,6 +99,8 @@ public final class AutoUpdater: @unchecked Sendable {
     public var threadName: @Sendable (_ id: String) -> String = { $0 }
     /// One line into the default thread.
     public var post: @Sendable (String) -> Void
+    /// The same for a line about how an update ended, sent again until it is out. nil: `post`.
+    public var postKept: (@Sendable (String) -> Void)?
     /// The environment the scripts run with (the login shell's PATH).
     public var env: @Sendable () -> [String: String]
     /// Changes whenever the owner sends a message (the bridge's status.json `last_owner_at`); nil when it cannot be read.
@@ -811,7 +813,7 @@ public final class AutoUpdater: @unchecked Sendable {
     if let d = try? JSONSerialization.data(withJSONObject: said, options: [.sortedKeys]) {
       try? AtomicFile.write(d, to: saidPath, mode: 0o600)
     }
-    hooks.post(line)
+    (hooks.postKept ?? hooks.post)(line)
   }
 
   /// git by full path, looked for once (`Options.gitPath` names one for a test).
@@ -863,12 +865,7 @@ public final class AutoUpdater: @unchecked Sendable {
   /// The swap, in a session of its own (it quits this app).
   private func swap(_ r: Ready, ref: String) {
     let m = r.manifest
-    let argv = [
-      "/bin/bash", scriptPath, "--swap", "--checkout", r.checkout, "--commit", m.gitSha, "--to", ref, "--zip", r.zip, "--sha256",
-      m.zipSha256, "--team", m.teamId, "--dest", r.dest, "--result", resultPath,
-      "--health-file", healthPath(m.version), "--health-wait", String(Int(options.healthWait)), "--version", m.version,
-      "--repo-url", options.repoURL, "--release-version", m.version, "--git", resolvedGit ?? "",  // no resolved git: the preflight below refuses first (an empty --git would be exit 64)
-    ]
+    let argv = swapArgv(r, ref: ref)
     // the checkout must be on the release's commit right now (an agent could have moved it since the prepare): else nothing starts
     var headWhy: AutoUpdate.Failure? = preflight(r.checkout)
     if headWhy == nil, git(r.checkout, ["rev-parse", "HEAD"])?.lowercased() != m.gitSha.lowercased() { headWhy = .checkout }
@@ -882,6 +879,7 @@ public final class AutoUpdater: @unchecked Sendable {
     }
     if forced && hooks.sdkMainUp() { hooks.post(AutoUpdate.sdkRestartLine) }  // the preflight passed: only the spawn can still refuse
     writeRestartedList(m.version)  // the background-helper threads in a turn right now; cleared if the spawn refuses
+    if let guardEnv = applyEnv(deps: true) { armGuard(argv, env: guardEnv) }  // AutoUpdaterGuard.swift
     guard var p = readPending(), let swapEnv = applyEnv(deps: true), let pid = hooks.spawn(argv, swapEnv, dir + "/apply.log") else {
       clearRestartedList()
       restore(r, ref: ref)
@@ -933,7 +931,7 @@ public final class AutoUpdater: @unchecked Sendable {
     }
     if p.repair == true { return retryRepair ? repairAgain(p) : holdForRepair(p) }  // AutoUpdaterRepair.swift
     let result = readResult(resultPath)
-    let alive = swapAlive(p, result: result)  // AutoUpdaterClock.swift
+    let alive = swapAlive(p, result: result) || guardAlive  // AutoUpdaterClock.swift, AutoUpdaterGuard.swift
     let healthy = FileManager.default.fileExists(atPath: healthPath(p.version))
     var failedVersion: String?
     var back = true  // the app and the code are together again (checked, not assumed)
@@ -944,7 +942,7 @@ public final class AutoUpdater: @unchecked Sendable {
     case .updated:
       audit("updated", ["version": p.version, "from": p.old_version])
       noteKitWarning(result, version: p.version)  // before the line: the warning row first (AutoUpdaterRecords.swift)
-      hooks.post(AutoUpdate.updatedLine(p.version, restarted: p.restartedMain))
+      (hooks.postKept ?? hooks.post)(AutoUpdate.updatedLine(p.version, restarted: p.restartedMain))
       sayKitWarning(result, version: p.version)
       settleRestartedThreads(version: p.version, from: p.old_version)
       hooks.draftSettled(p.version, .updated)

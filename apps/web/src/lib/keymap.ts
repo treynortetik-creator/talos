@@ -69,7 +69,7 @@ const thread = (n: number): KeyEntry =>
 
 export const DEFAULT_KEYMAP: readonly KeyEntry[] = [
   e('palette', 'Command palette', 'Go to', { code: 'KeyK' }, { kind: 'ui', name: 'palette' }),
-  e('needsYou', 'Waiting for you', 'Go to', { code: 'KeyJ' }, { kind: 'ui', name: 'needs' }),
+  e('needsYou', 'Notifications', 'Go to', { code: 'KeyJ' }, { kind: 'ui', name: 'needs' }),
   e('topCard', 'Open top waiting card', 'Go to', null, { kind: 'ui', name: 'topCard' }),
   e('searchMessages', 'Search messages', 'Go to', null, { kind: 'nav', to: '/search' }),
   e('schedules', 'Schedules', 'Go to', null, { kind: 'nav', to: '/schedules' }),
@@ -207,14 +207,6 @@ export function resolveKeymapChecked(
 }
 
 /** The chord that opens thread number `n` (1 to 9), written for a person; '' past nine. */
-/**
- * The threads Ctrl/Cmd+1..9 number, in order: the list as drawn, without the Inbox (an item of the sidebar menu, not a row of the list). The one list the
- * sidebar, the keyboard and the palette all count in, so the chord a row announces is the chord that opens it.
- */
-export function numberedThreads<T extends { id: string }>(threads: readonly T[]): T[] {
-  return threads.filter((t) => t.id !== 'inbox')
-}
-
 export function threadChordLabel(n: number, mac: boolean): string {
   return chordLabel(DEFAULT_KEYMAP.find((x) => x.id === `thread${n}`)?.chord ?? null, mac)
 }

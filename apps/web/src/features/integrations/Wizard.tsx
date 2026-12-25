@@ -123,7 +123,7 @@ export function PickScreen({ specs, onPick }: { specs: Spec[]; onPick: (id: stri
   const work = offered.filter((s) => s.category === 'work')
   return (
     <div className="space-y-4">
-      <p className="text-text-2">{agent} gets a note in your Inbox when something happens there.</p>
+      <p className="text-text-2">{agent} hears it when something happens there, and tells you what matters.</p>
       <TileGroup title="Personal" specs={personal} onPick={onPick} gate={gate} onLocked={setUnlocking} />
       {work.length > 0 ? (
         <TileGroup

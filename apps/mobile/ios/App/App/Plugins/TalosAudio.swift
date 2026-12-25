@@ -123,6 +123,7 @@ public class TalosAudioPlugin: CAPPlugin, CAPBridgedPlugin {
     }()
     private var observer: NSObjectProtocol?
     private var resetObserver: NSObjectProtocol?
+    private var routeObserver: NSObjectProtocol?
 
     /// The page went away (reload, navigation, web content process death): give the audio route back.
     static func resetSession() {
@@ -143,6 +144,9 @@ public class TalosAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         observer = TalosAudioPlugin.observeInterruptions()
         resetObserver = TalosAudioPlugin.observeMediaServicesReset()
+        routeObserver = TalosAudioPlugin.observeRouteLoss { [weak self] in
+            self?.notifyListeners(AudioInterruption.eventName, data: ["phase": "routeLost"])
+        }
     }
 
     /// iOS's interruption notice as the policy's type. Nil for anything it cannot read: never guessed as a resume.
@@ -179,6 +183,17 @@ public class TalosAudioPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    /// Headphones pulled out, or a Bluetooth speaker gone: the page stops, so nothing goes on through the phone's own speaker.
+    /// Told at any time, also while no session is active. A page that does not know this phase drops it.
+    static func observeRouteLoss(
+        center: NotificationCenter = .default, tell: @escaping @Sendable () -> Void
+    ) -> NSObjectProtocol {
+        center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: nil) { note in
+            let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+            if raw == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue { tell() }
+        }
+    }
+
     /// Watches for interruptions and hands each to the policy on its queue: the route step, then the page is told. On `ended`
     /// the route is taken back only when the system says to; otherwise his music resumes on its own.
     static func observeInterruptions(
@@ -196,6 +211,7 @@ public class TalosAudioPlugin: CAPPlugin, CAPBridgedPlugin {
     deinit {
         if let observer { NotificationCenter.default.removeObserver(observer) }
         if let resetObserver { NotificationCenter.default.removeObserver(resetObserver) }
+        if let routeObserver { NotificationCenter.default.removeObserver(routeObserver) }
     }
 
     @objc func setMode(_ call: CAPPluginCall) {

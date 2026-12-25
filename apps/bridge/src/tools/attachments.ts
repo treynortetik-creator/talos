@@ -8,11 +8,11 @@ export const retryAttachmentTool: ToolRecord = {
   group: 'attachment',
   headless: false,
   ...NOT_FOR_WORKERS,
-  instructions: `If a note says an attachment could not be downloaded, call \`retry_attachment\` with the media_id it names; if that still fails, tell the owner.`,
-  told: ['main'],
+  instructions: null,
+  told: [],
   liveOnly: true,
   description:
-    'Try again to download an attachment the owner sent that could not be downloaded (the note in the message names its media_id). Answers with the file path on success, or why it still failed.',
+    'Try again to download an attachment the owner sent that could not be downloaded (the note in the message names its media_id). Answers with the file path, or why it still failed: then tell the owner.',
   inputSchema: {
     type: 'object',
     properties: { media_id: { type: 'string', description: 'The media_id named in the message note.' } },

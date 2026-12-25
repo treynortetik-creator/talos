@@ -56,7 +56,7 @@ extension SettingsView {
       // With no server joined there is nothing to pair a phone through: the card above says so and offers to join one (#2347).
       if web.hasRelay, let phone = StatusMenuModel.connectPhoneTitle(setupDone: model.configured) {
         SettingsDivider()
-        SettingsRow(title: "Add a phone") {
+        SettingsRow(title: "Your phone") {
           Button(phone) { SignInAction.startPhone(model: model) }
             .buttonStyle(SettingsPillStyle())
             .accessibilityIdentifier("connect-phone")

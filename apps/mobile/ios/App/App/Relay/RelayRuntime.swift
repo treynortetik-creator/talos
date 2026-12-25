@@ -223,3 +223,23 @@ final class RelayContext {
         }
     }
 }
+
+/// Tells the pairing page that the owner pressed Connect on its code, so it starts without asking again (EnrollPage.tsx). The script
+/// is run once in the page that just loaded, not installed as a user script: WebKit can only remove all of those, Capacitor's too.
+enum ConnectFlag {
+    /// For `page`, `<origin>/enroll#<code>`; nil for anything else. It does nothing unless the document it runs in is still that page.
+    static func script(for page: URL) -> String? {
+        guard page.scheme == "https", let host = page.host, page.path == "/enroll", let code = page.fragment,
+              code.range(of: "^[0-7][0-9A-HJKMNP-TV-Z]{25}$", options: .regularExpression) != nil else { return nil }
+        let port = page.port.flatMap { $0 == 443 ? nil : ":\($0)" } ?? ""
+        guard let data = try? JSONEncoder().encode(["https://\(host)\(port)", code]),
+              let values = String(data: data, encoding: .utf8) else { return nil }
+        return """
+            (function (v) {
+              if (location.origin !== v[0] || location.pathname !== '/enroll' || location.hash !== '#' + v[1]) return
+              window.talosConnect = v[1]
+              window.dispatchEvent(new CustomEvent('talos:connect', { detail: v[1] }))
+            })(\(values))
+            """
+    }
+}

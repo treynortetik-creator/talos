@@ -83,6 +83,12 @@ describe('/share page', () => {
     /** Sends fail as a lost answer does; returns what each try carried. */
     async function losing() {
       const { client } = page('/share?text=hello')
+      client.store.setState((s) => ({
+        threads: [
+          ...s.threads,
+          { ...(s.threads[0] as (typeof s.threads)[number]), id: 'garden', name: 'Garden', order: 9 },
+        ],
+      }))
       const tries: Array<{ id: string; thread: string; text: string }> = []
       client.sendOwnerFrame = vi.fn(async (f: Record<string, unknown>) => {
         tries.push({ id: String(f.client_msg_id), thread: String(f.thread_id), text: String(f.text) })

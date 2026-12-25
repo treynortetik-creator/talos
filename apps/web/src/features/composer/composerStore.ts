@@ -53,6 +53,19 @@ export type Chip = {
 export type PhonePick = { key: string; what: 'photo' | 'file' }
 /** A lost file can not be retried and never goes out: it must not keep the owner from attaching it again. */
 export const takesSlot = (c: Chip): boolean => !c.lost
+/** A folder dropped on the thread, on its way through FolderCard.tsx. */
+export type FolderDrop = {
+  /** The Mac app's id for this drop. */
+  drop: string
+  name: string
+  /** Where the folder is that the Mac counted; empty in the home folder. */
+  place?: string
+  phase: 'new' | 'counting' | 'ask' | 'copying'
+  files?: number
+  leftOut?: number
+  /** The folder was no longer what the card said, so it asks again. */
+  changed?: boolean
+}
 export type SendFailure = { texts: string[]; message: string }
 /**
  * `mention` adds a file's `@path` after the draft on the same line (see files/mention.ts). `instead`: a box that holds exactly one of
@@ -97,6 +110,9 @@ type State = {
   notices: Record<string, string | undefined>
   setNotice(threadId: string, text: string): void
   takeNotice(threadId: string): string | undefined
+  /** The folder a thread's box is asking about, one at a time. */
+  folders: Record<string, FolderDrop | undefined>
+  setFolder(threadId: string, folder: FolderDrop | undefined): void
   replyTo: Record<string, ReplyTarget | undefined>
   setReplyTo(threadId: string, target: ReplyTarget | undefined, opts?: { focus?: boolean }): void
   /** Terminal output the owner chose to quote, waiting in a thread's draft. In memory only; goes out inside the message on Send. */
@@ -187,7 +203,12 @@ export const useComposerStore = create<State>((set, get) => ({
   takeSendFailure(threadId) {
     const v = ownValue(get().sendFailure, threadId)
     if (v !== undefined) set((s) => ({ sendFailure: { ...s.sendFailure, [threadId]: undefined } }))
+    if (firsts.get(threadId)?.failed) firsts.delete(threadId) // its words are in the box from here on
     return v
+  },
+  folders: {},
+  setFolder(threadId, folder) {
+    set((s) => ({ folders: { ...s.folders, [threadId]: folder } }))
   },
   notices: {},
   setNotice(threadId, text) {
@@ -262,6 +283,7 @@ export const resetComposer = () => {
   sendEmptied.clear()
   writes.clear()
   loads.clear()
+  firsts.clear()
   cleanVer.clear()
   useComposerStore.setState(useComposerStore.getInitialState(), true)
   useWaitingEditStore.setState(useWaitingEditStore.getInitialState(), true)
@@ -293,7 +315,61 @@ export async function loadDraft(storage: Storage, threadId: string): Promise<str
   seenDraft.set(threadId, stored)
   otherTabDraft.delete(threadId)
   bump(loads, threadId, 1)
-  return stored
+  const f = firsts.get(threadId)
+  if (!f) return stored
+  if (stored !== wholeDraft(f)) f.rest = stored // another tab's newer draft: the box shows it, and the words stay in front of it
+  return f.rest
+}
+
+/**
+ * The first message of a thread that is not made yet, from Send until it is on its way into its thread. `words` stay in the
+ * stored draft of its box, in front of `rest` (what the box holds now), so a reload or a switch to another Mac finds them
+ * there. A box that opens meanwhile shows only the rest. `files`: sent with it, and still in the stored list (useChipRefs.ts).
+ */
+export type FirstMessage = { words: string; rest: string; files: Chip[]; failed?: true }
+const firsts = new Map<string, FirstMessage>()
+const wholeDraft = (f: FirstMessage): string =>
+  f.words && f.rest.trim() ? `${f.words}\n\n${f.rest}` : f.words || f.rest
+export const firstFiles = (threadId: string): Chip[] => firsts.get(threadId)?.files ?? []
+
+/** Send in the box of a thread that is not made yet, just before the box is emptied. */
+export function keepFirst(storage: Storage, threadId: string, words: string, files: Chip[]): FirstMessage {
+  const f: FirstMessage = { words, rest: '', files }
+  const saved = !draftUnsaved(threadId) && (seenDraft.get(threadId) ?? '') === words
+  firsts.set(threadId, f)
+  sendEmptied.add(threadId)
+  if (!saved) void saveDraft(storage, threadId, '', true).catch(() => {}) // not stored: the words are still in this page
+  return f
+}
+
+/** The thread was not made. The words are the box's again: at once in the box they were sent from, else in the next one that takes them. */
+export function giveBackFirst(threadId: string, f: FirstMessage, here: boolean): void {
+  if (firsts.get(threadId) !== f) return
+  sendEmptied.delete(threadId) // the box may never have shown itself empty: its next empty text is the owner's own deletion
+  f.files = []
+  if (here) firsts.delete(threadId)
+  else f.failed = true
+}
+
+/** The message is in its thread: only what came into the box after it stays in the stored draft. */
+export async function endFirst(storage: Storage, threadId: string, f: FirstMessage): Promise<void> {
+  if (firsts.get(threadId) !== f) return // a sign-out
+  firsts.delete(threadId)
+  if (f.files.length > 0) useComposerStore.getState().setChips(threadId, (cur) => [...cur]) // the stored list is written anew
+  const wrote = writes.get(threadId) ?? 0
+  const ours = seenDraft.get(threadId) ?? ''
+  const reset = resets
+  const twice = <T>(job: () => Promise<T>) => job().catch(job)
+  try {
+    const stored = (await twice(() => storage.get<string>('drafts', threadId))) ?? ''
+    // a box that opened meanwhile has saved its own text, or another tab its draft: neither holds the sent words
+    if (resets !== reset || (writes.get(threadId) ?? 0) !== wrote || stored !== ours) return
+    seenDraft.set(threadId, f.rest)
+    bump(writes, threadId, 1)
+    await twice(() => (f.rest ? storage.put('drafts', threadId, f.rest) : storage.del('drafts', threadId)))
+  } catch {
+    if (resets === reset) noteDraftEdit(threadId) // the next save of the box writes over it
+  }
 }
 /**
  * After a send: empties the stored draft, unless another tab saved a different one since this page last read or wrote it
@@ -304,6 +380,7 @@ export async function loadDraft(storage: Storage, threadId: string): Promise<str
  * read is tried once more, or the part of the sent text that was already saved would come back in the box after a reload.
  */
 export async function clearDraftAfterSend(storage: Storage, threadId: string): Promise<void> {
+  if (firsts.has(threadId)) return saveDraft(storage, threadId, '') // the first message under way stays
   const settles = editVer.get(threadId) ?? 0
   const wrote = writes.get(threadId) ?? 0
   const loadedAt = loads.get(threadId) ?? 0
@@ -383,7 +460,10 @@ export const draftUnsaved = (threadId: string): boolean =>
  * unloads, so this goes through `putSync`, which also leaves a copy the next page's first read picks up (storage.ts). A
  * delete has no synchronous form, so an empty draft is written as an empty string, which reads as no draft.
  */
-export async function saveDraft(storage: Storage, threadId: string, text: string, sync = false): Promise<void> {
+export async function saveDraft(storage: Storage, threadId: string, boxText: string, sync = false): Promise<void> {
+  const f = firsts.get(threadId)
+  if (f) f.rest = boxText
+  const text = f ? wholeDraft(f) : boxText
   const settles = editVer.get(threadId) ?? 0
   if (!text) heldEmpty.set(threadId, settles) // only read by a clear, and only while no write or newer edit follows
   // The post-send clear settles these edits itself, once its delete has succeeded. Not when this page has saved words or
@@ -433,7 +513,7 @@ const startChip = (key: string, file: File, fromText?: string, photo = false): C
   key,
   name: file.name,
   ...(file.size > MAX_UPLOAD_BYTES
-    ? { state: 'error', note: tooBigNote() }
+    ? { state: 'error', note: tooBigNote(file.size) }
     : { state: 'uploading', progress: 0, file, ...(photo ? { preparing: true } : {}) }),
   ...(fromText ? { fromText } : {}),
 })

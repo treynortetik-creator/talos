@@ -67,6 +67,7 @@ describe('which tools are locked to a worker thread', () => {
       'create_thread',
       'read_thread',
       'schedule_propose',
+      'job_steps',
       'config_propose',
       'publish_page',
       'handoff',

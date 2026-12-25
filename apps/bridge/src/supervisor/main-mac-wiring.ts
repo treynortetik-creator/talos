@@ -107,6 +107,10 @@ export function macMainWiring(
     /** The app's login environment (empty when it has written none: the start holds before it is used). */
     login: () => macSdk.loginEnv() ?? {},
     otherBridge: (ours: (pid: number) => boolean) => appPaneSignals(userHome, bridgeHome, { ours }).bridgeAlive(),
+    paneUp: () => {
+      const pane = appPaneSignals(userHome, bridgeHome, { audit }).pane()
+      return pane.kind === 'ok' && pane.panePid > 0
+    },
     paneGone: (ours?: (pid: number) => boolean) =>
       appPaneGone(appPaneSignals(userHome, bridgeHome, { audit, mainClaudeUp, ours })),
   }

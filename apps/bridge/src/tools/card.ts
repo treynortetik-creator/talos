@@ -16,16 +16,17 @@ import {
 import { allowWithoutCard, alwaysAllowedNow } from '../always-allow.ts'
 import { cliFields, isHighRiskCommand, isReservedField, parseCliArg } from '../card-cli.ts'
 import { closeReplaced, refuseCardLater, sendCard } from '../card-replace.ts'
-import { touchThread } from '../context.ts'
+import { type BridgeContext, touchThread } from '../context.ts'
 import { cardCreateFrame, cardUpdateFrame } from '../frames-out.ts'
 import { CARD_EXPIRY_S, MAX_PENDING_CARDS } from '../heartbeat/cards.ts'
 import { WAKE_ENDED_TEXT } from '../heartbeat/prompt.ts'
+import { ASKED_AGAIN, stepCutOff } from '../step-jobs/service.ts'
 import { assertFrameFits, type DurableResult, OutboxEnqueueError, RelayRejectedError } from '../transport.ts'
 import { mintRisk } from '../trust.ts'
 import { killLabelProblem } from './card-kill-label.ts'
 import { ALWAYS_LOAD, fail, needStr, ok, postThreadArg, str, ToolError, threadProps } from './common.ts'
 import { OWN_THREAD, type ToolRecord, WORKER_NO_THREAD } from './define.ts'
-import { snapshotUnanswered, uploadAll } from './send.ts'
+import { confirmAnswered, confirmedNote, snapshotUnanswered, uploadAll } from './send.ts'
 
 // Owner call O2: a background card used to die unseen after 30 minutes. It now lives a day, like a chat card; the relay
 // sends one reminder about an hour before it expires. (An app card's 10 minutes is a different thing: `APP_CARD_EXPIRY_MS`.)
@@ -35,16 +36,24 @@ const MAX_EXPIRY_S = 604_800
 /** Cards a call is replacing right now: a second call cannot replace the same card while the first is in flight. */
 const superseding = new Set<string>()
 
+/** Tells the app that a card the ledger has just retired is closed. */
+function withdraw(ctx: BridgeContext, id: string) {
+  ctx.expiry?.cancel(id)
+  ctx.transport
+    .sendDurable(cardUpdateFrame(ctx.clock.now(), { card_id: id, state: 'superseded', reason: 'superseded' }))
+    .catch((e) => ctx.log.warn('card.update not sent', { error: (e as Error).message }))
+}
+
 export const card: ToolRecord = {
   name: 'card',
   _meta: ALWAYS_LOAD,
   group: 'core',
   headless: true,
   ...OWN_THREAD,
-  instructions: `Anything that sends, posts, pays or deletes on the owner's behalf goes through \`card\` first; act only on a \`card_action\` with action PRIMARY, exactly as approved, then call \`card_result\`. When the owner always allows that kind (email, message, deploy, publish, purchase), \`card\` answers "approved without a card" at once: go ahead, the owner was told. A card is not for choosing between options: offer them as \`reply\` \`choices\` (or AskUserQuestion where you have it), and never put an option on the kill button.`,
-  told: ['main', 'worker'],
+  instructions: null,
+  told: [],
   description:
-    "Ask the owner to approve something before you do it. Anything that sends, posts, pays or deletes on the owner's behalf goes through a card first; act only on a card_action with action PRIMARY, exactly as approved, then call card_result. If the owner always allows that kind (email, message, deploy, publish, purchase), it returns 'approved without a card' at once instead of a pending card: do it now; the owner sees a line in the thread. A card has two buttons, approve and kill: it is not for choosing between options. To let the owner pick one of two or more options, put them in reply choices (or use AskUserQuestion where you have it); never put an option on the kill button.",
+    'Ask the owner to approve something. On a card_action with action PRIMARY, do exactly what was approved, then call card_result. "approved without a card" means the owner always allows that kind: do it now. A card has two buttons, approve and kill. For a choice between options, use `choices` in reply.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -107,7 +116,7 @@ export const card: ToolRecord = {
         type: 'array',
         items: { type: 'array', items: { type: 'string' } },
         description:
-          'Optional. talos-app commands for Talos itself to run when the owner approves this card in the app, each as a list of words, e.g. [["peer","remove","work"],["peer","list"]]. Only peer accept|link|list|remove|secret-forget and devices list|revoke: a command that makes a secret (peer create, rotate) or needs a secret file (add) cannot run from a card, and is refused. peer link (a one-time pairing code) must be the only command on its card: the owner is shown the code once in the app, you never see it, and the thread only says "Pairing code created". The card shows the owner what will happen in plain words, with the exact commands under Details. Talos runs them in order, once, and posts a short summary to the thread (never a pairing code); you do not run them and are not told to.',
+          'talos-app commands Talos runs once the owner approves, each a list of words, e.g. [["peer","remove","work"]]. Allowed: peer accept, link, list, remove, secret-forget; devices list, revoke. `peer link` must be alone.',
       },
       related_event_id: { type: 'string' },
       supersedes: { type: 'string', description: 'Card id this one replaces (after a revise).' },
@@ -250,13 +259,18 @@ export const card: ToolRecord = {
         throw new ToolError(
           `invalid card: ${issues.join(', ')}${issues.includes('duplicate_field_key') ? ' (each field key may be used once)' : ''}`,
         )
+      // a card of unknown outcome after a restart (`card_result` can still come) that this one may ask for again: they are tied in the ledger.
+      // That card is closed in the app already, so it is not one to replace there.
+      const maker = ctx.worker?.thread ?? ''
+      const again = ctx.ledger.mayRepeat(c, maker, nowMs)
+      if (c.supersedes && ctx.ledger.lateReportOpen(c.supersedes, maker, nowMs)) delete c.supersedes
+      // "Always allow" (always-allow.ts): a send kind the owner always allows is approved now, with no card; read from config at
+      // this moment, so a kind he removed a second ago is a card again
+      const always = alwaysAllowedNow(ctx, c.kind) && cardOffersAlways(c, ctx.config.config)
+      // except where a restart left it unknown whether this went out already (a card's outcome, or a job's step): the owner is asked
+      const unsure = always && (again.ask || stepCutOff(ctx, threadId))
+      if (unsure) c.summary = ASKED_AGAIN
       c.payload_hash = payloadHash(bindingFrom(c))
-      const withdraw = (id: string) => {
-        ctx.expiry?.cancel(id)
-        ctx.transport
-          .sendDurable(cardUpdateFrame(nowMs, { card_id: id, state: 'superseded', reason: 'superseded' }))
-          .catch((e) => ctx.log.warn('card.update not sent', { error: (e as Error).message }))
-      }
       // From here to `ledger.create` (or to the close of the old card, for a pass without a card) there is no await: the supersede
       // check, the count of pending cards and the card itself are one step, so two cards made at the same moment cannot both pass
       // a check the other has not yet changed.
@@ -280,9 +294,7 @@ export const card: ToolRecord = {
           claimed = c.supersedes
         }
       }
-      // "Always allow" (always-allow.ts): a send kind the owner always allows is approved now, with no card; read from config at
-      // this moment, so a kind he removed a second ago is a card again
-      if (alwaysAllowedNow(ctx, c.kind) && cardOffersAlways(c, ctx.config.config)) {
+      if (always && !unsure) {
         // A replacement of that card may be pending, or still being sent, or already approved: letting this one pass too would put
         // two versions out
         if (c.supersedes) {
@@ -298,7 +310,7 @@ export const card: ToolRecord = {
             )
         }
         // no card is made, so the one it replaces is closed here, before the notice is awaited
-        if (c.supersedes && ctx.ledger.supersede(c.supersedes)) withdraw(c.supersedes)
+        if (c.supersedes && ctx.ledger.supersede(c.supersedes)) withdraw(ctx, c.supersedes)
         return ok(await allowWithoutCard(ctx, c))
       }
       const createFrame = cardCreateFrame(nowMs, c)
@@ -314,7 +326,7 @@ export const card: ToolRecord = {
           )
         }
       }
-      ctx.ledger.create(c, 'agent', ctx.worker?.thread ?? '')
+      ctx.ledger.create(c, 'agent', maker, again.ties)
       let r: DurableResult
       try {
         r = await sendCard(ctx, createFrame, replacesPending ? c.supersedes : undefined)
@@ -336,11 +348,15 @@ export const card: ToolRecord = {
       ctx.expiry?.sync()
       try {
         ctx.seen.answered(threadId, answeredIds)
+        confirmAnswered(ctx, answeredIds)
       } catch (e) {
         ctx.log.warn('card answer receipt not saved', { error: (e as Error).message })
       }
       const tail = r.state === 'acked' ? '' : ' (relay unreachable; queued)'
-      return ok(`card ${c.id} pending, expires ${c.expires_at}, ${c.payload_hash}${tail}`)
+      const next = args.cli
+        ? 'If approved, Talos runs the commands and posts the result in the thread; you get no message.'
+        : 'The answer comes as a message.'
+      return ok([`card ${c.id} pending. ${next}${tail}`, ...confirmedNote(ctx, answeredIds)].join('\n'))
     } catch (e) {
       return fail((e as Error).message)
     } finally {
@@ -390,25 +406,31 @@ export const cardResult: ToolRecord = {
         state,
         result: { ok: args.ok, text, at: new Date(ctx.clock.now()).toISOString() },
       })
-      // A worker's frame can fail outright (hub down, and card.update has no HTTP path): send first, so a failure
-      // leaves the card open and the result can be retried. The live bridge's outbox never loses it.
-      if (ctx.worker) await ctx.transport.sendDurable(update)
-      const taken = late ? ctx.ledger.finishLate(id, by, args.ok, ctx.clock.now()) : ctx.ledger.finish(id, args.ok)
+      // A worker can die at any await: told first, recorded after, or the app would show "in progress" for good. A late report is taken
+      // first, since that decides whether it still counts.
+      const toldFirst = ctx.worker !== undefined && !late
+      if (toldFirst) await ctx.transport.sendDurable(update)
+      const taken = late
+        ? ctx.ledger.finishLate(id, by, args.ok, ctx.clock.now())
+        : ctx.ledger.finish(id, args.ok) && { closed: [] }
       if (!taken) throw new ToolError(`card ${id} is not awaiting a result`)
       touchThread(ctx, row.thread_id)
-      if (!ctx.worker) {
-        try {
-          await ctx.transport.sendDurable(update)
-        } catch (e) {
-          // Nothing was queued, so nothing will ever tell the app: put the card back so the result can be reported again.
-          if (e instanceof OutboxEnqueueError) {
-            if (late) ctx.ledger.reopenLate(id, by, args.ok, ctx.clock.now())
-            else ctx.ledger.reopen(id, args.ok)
-          }
-          throw e
+      try {
+        if (!toldFirst) await ctx.transport.sendDurable(update)
+      } catch (e) {
+        // Nothing will ever tell the app: put the card back so the result can be reported again. A worker's frame can fail outright (hub
+        // down, and card.update has no HTTP path); the live bridge's only when it could not be queued.
+        if (ctx.worker || e instanceof OutboxEnqueueError) {
+          if (late) ctx.ledger.reopenLate(id, by, args.ok, ctx.clock.now(), taken.closed)
+          else ctx.ledger.reopen(id, args.ok)
         }
+        throw e
       }
-      return ok(`card ${id} ${state}`)
+      for (const c of taken.closed) withdraw(ctx, c)
+      const closed = taken.closed.length
+        ? `. Closed as asking for the same again: ${taken.closed.join(', ')} (if it was for something else, make that card again)`
+        : ''
+      return ok(`card ${id} ${state}${closed}`)
     } catch (e) {
       return fail((e as Error).message)
     }

@@ -5,7 +5,7 @@
 // list is whole again. The rows are fixed text and a count: nothing from the message or the file is in them.
 import { createHash } from 'node:crypto'
 import { type BridgeContext, postSystemNotice } from '../context.ts'
-import { inboxRef } from '../main-wake/wiring.ts'
+import { noticeRef } from '../main-wake/wiring.ts'
 import { damageIn, PEERS_INBOUND_FILE, readInboundList } from './records.ts'
 
 const KEY = 'peer_list_trouble_told'
@@ -47,7 +47,7 @@ async function tell(ctx: BridgeContext): Promise<void> {
   const trouble = troubleNow(ctx.env.home)
   if (!trouble || ctx.store.kvGet(KEY) === trouble.mark) return
   try {
-    await postSystemNotice(ctx, trouble.text, { thread: inboxRef(ctx), throwIfUnsent: true })
+    await postSystemNotice(ctx, trouble.text, { thread: noticeRef(ctx), throwIfUnsent: true })
     ctx.store.kvSet(KEY, trouble.mark)
   } catch (e) {
     ctx.log.warn('linked agent list notice not posted', { error: (e as Error).message })

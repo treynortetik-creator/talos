@@ -949,12 +949,6 @@ export function readSettingValue(config: AgentConfigT, path: AgentSettingPath): 
   return v ?? AGENT_RULES[path].whenAbsent ?? null
 }
 
-/** The settings the agent may change, as a sentence part: "agent name, the owner's name and the app theme". */
-export const AGENT_SETTINGS_PHRASE: string = (() => {
-  const p = AGENT_SETTING_PATHS.map((x) => AGENT_RULES[x].phrase)
-  return p.length < 2 ? p.join('') : `${p.slice(0, -1).join(', ')} and ${p[p.length - 1]}`
-})()
-
 /** The paths a proposal may name, with the value each takes: the agent rows, and for threads the per-thread forms. */
 const PATH_FORMS: Array<{ form: string; hint: string }> = AGENT_SETTING_PATHS.flatMap((p) =>
   p === 'threads'

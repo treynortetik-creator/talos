@@ -73,6 +73,9 @@ export const RESUME_RACE_AFTER_MS = 10_000
  * deadline.
  */
 export const RESUME_RACE_GRACE_MS = 1500
+/** Away for this long or more, the grace is RESUME_RACE_FAST_MS: a phone that slept a minute has often lost its link. */
+export const RESUME_RACE_FAST_AFTER_MS = 60_000
+export const RESUME_RACE_FAST_MS = 300
 /** How long a config.patch waits for the Mac to apply it after the relay stored it. */
 export const CONFIG_APPLY_MS = 20_000
 

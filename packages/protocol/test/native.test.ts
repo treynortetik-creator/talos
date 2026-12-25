@@ -41,6 +41,7 @@ const ok = {
   terminal_resume: { type: 'terminal_resume', thread_id: 'trip' },
   terminal_leave: { type: 'terminal_leave' },
   pick_folder: { type: 'pick_folder', req: 'r12', start: '/Users/alex/Projects' },
+  dropped_folder: { type: 'dropped_folder', req: 'r12' },
   shell_pane: { type: 'shell_pane', thread_id: 'trip', rect: { x: 760, y: 420, width: 520, height: 360 } },
   shell_pane_close: { type: 'shell_pane_close', thread_id: 'trip' },
   run_witness: {
@@ -219,6 +220,12 @@ describe('native -> web bridge messages', () => {
     terminal_select: { type: 'terminal_select', session: 'trip' },
     run_result: { type: 'run_result', client_msg_id: 'm_01JBF3V7Q8K2M4N6P8R0S1T2V3', ok: false, reason: 'expired' },
     folder_picked: { type: 'folder_picked', req: 'r12', path: '/Users/alex/Projects' },
+    folder_dropped: {
+      type: 'folder_dropped',
+      req: 'r12',
+      name: 'Family recipes',
+      drop: '5F0C2E7A9B1D4C3E8A6F7B2D1E9C0A54',
+    },
     capture_drop: {
       type: 'capture_drop',
       req: 'r12',

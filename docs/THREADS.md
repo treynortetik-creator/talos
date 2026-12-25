@@ -23,16 +23,41 @@ you.
 
 The phone list and the sidebar show the same order. Agent-made threads carry a small "by Talos" tag.
 
-**Quiet threads.** A thread nobody has used for a week is listed in a folded "Quiet for a week" group at the end of the sidebar, the
+**Quiet threads.** A thread nobody has used for a week sleeps in a folded group, a moon and a number, at the end of the sidebar, the
 phone menu and the Threads tab (`quietThreads.ts`, `QuietGroup.tsx`). Each app works this out from the messages, cards and
 statuses it holds; nothing is saved to the config, and a new message brings the thread back. Never quiet: the default thread,
-the Inbox, and a thread with an unread reply, a waiting card or session, work under way, or a message that did not go
+and a thread with an unread reply, a waiting card or session, work under way, or a message that did not go
 through, however old and whatever was said after it. A parent and its sub-threads go together. A thread this device never
 loaded stays in the list, because the app cannot tell when it was last used. After a long time away the relay's
 `catchup.reset` takes a device's old rows; the app keeps when each thread was last used (`lastUsed.ts`), so quiet threads
 stay quiet. What the device missed for good is older than the oldest frame the relay still has, so until that frame is a week
 old no thread is quiet on this device (minutes to hours with the default `BUFFER_DAYS` and daily use, longer with a shorter
 buffer). Search, the palette and Manage threads still show every thread; the number shortcuts count quiet ones last.
+
+## A new thread
+
+**+** opens `/new`: an empty thread called "New thread" with the cursor in the message box, and no form. Nothing is saved until the
+first message goes, so one left empty is simply not there. Words typed and not sent wait in its box for the next **+**.
+
+- Send makes the thread with one `config.patch` and then sends the message into it. If the Mac does not take the thread, the
+  words go back in the box and nothing was sent.
+- Until the message is stored to go out into its thread, its words and files stay in the stored draft of the box (`keepFirst` in
+  `composerStore.ts`), so a reload or a switch to another Mac loses nothing. Then they leave the draft.
+- While the Mac is offline or this device is not connected, Send does nothing: no request, the words stay in the box, and the page
+  says why.
+- If the Mac goes away after Send, before it answered, the words go back in the box after 20 seconds. The next Send uses that
+  thread if it was made after all, or asks for the same one (same id and `created_at`), so one message never makes two. The bridge
+  refuses a request for such a thread that is over 2 minutes old, so an empty thread does not turn up later.
+- The app names it by the message's first words (`shortThreadName`, at most 40 characters, a number added when the name is
+  taken) and marks it `auto_name: true` in the patch. The usual kinds of keys and passwords are left out first
+  (`withoutKeys`), here and before the call below; with nothing left the name is "New thread" and no call is made. The mark is not stored in the config.
+- For a marked thread the bridge makes one small Claude call with that first message only (`thread-namer.ts`, run like the plain
+  explanation of a permission card: no tools, files or connectors) and saves the better name. If the call fails or takes over
+  20 seconds, the first words stay. The agent sees the new name in `list_threads`. A rename in the meantime wins, and later messages never change the name.
+- The thread's id says nothing of the message (`new_thread`, `new_thread_2`, ...).
+
+Heartbeat's setup still makes its thread in the sheet, because it has no first message. Side chats, imports and the agent's own
+threads get their names as before.
 
 ## Saving
 
@@ -231,9 +256,9 @@ The Mac app's setup screen has an optional row, Past chats, once Claude is ready
 
 At most 40 threads may exist (the inbox counts) and, for now, archived threads count too: an archived thread is deleted to make room
 (#1825 lifts that once web bundles from before #1816 are gone; they read at most 40 threads, so the Mac does not write more yet,
-though the schema already reads up to 500). `BRIDGE_TOTAL_CAP_ENFORCED` is the one switch. When the limit is hit the New thread sheet
-says so right beside the disabled Create button ("You have 40 threads, including archived ones. Delete an archived thread to make
-room."), and the + button's tooltip says it too.
+though the schema already reads up to 500). `BRIDGE_TOTAL_CAP_ENFORCED` is the one switch. When the limit is hit the empty new
+thread says so ("You have 40 threads, including archived ones. Delete an archived thread to make room.") and Send keeps the words in
+the box; the + button's tooltip and the sheet say it too.
 
 A `config.json` edited or restored past the limit while Talos runs is not taken, and it is not written over either: every settings save
 is refused, saying so, until the file is back within the limit. A config that was already over it when Talos started still works, saves,

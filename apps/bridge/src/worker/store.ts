@@ -2,6 +2,7 @@
 // the file, so the exactly-once rules live in SQL: a message is claimed by whoever inserts its `inbound_claims` row
 // first, the worker (`read_inbound`) or main (the hub's deadline). Nothing here is ever copied to the relay.
 import type { Database } from 'bun:sqlite'
+import { VOICE_FOLLOW_UP_FAILED_TEXT } from '@talos-app/protocol'
 import type { Notification } from '../notify.ts'
 import { addColumnIfMissing } from '../sqlite-add-column.ts'
 import { leadAnsweredSince } from './handoff.ts'
@@ -580,16 +581,24 @@ export class WorkerStore {
     })
   }
 
-  /** A lead can post in several threads. Only replies and cards in the message's thread count. */
+  /**
+   * A lead can post in several threads. Only replies and cards in the message's thread count, and not the late audio of an earlier
+   * reply or the line that there is none (protocol `isSpokenFollowUp`; `IS` because a missing field must read as no, not as NULL).
+   */
   answeredIn(lead: string, thread: string, at: number): boolean {
     const message = this.db
       // a card's history row is written before the send: it counts only once the hub took the card (a worker's card still unconfirmed does not)
       .query(
         `SELECT 1 FROM messages WHERE thread_id = ? AND author = 'agent' AND created_at >= ?
          AND NOT EXISTS (SELECT 1 FROM card_raisers r WHERE r.card_id = json_extract(messages.json, '$.card_id') AND r.confirmed_at IS NULL)
+         AND NOT (json_extract(json, '$.reply_to') IS NOT NULL AND (
+           (json_extract(json, '$.kind') IS 'text' AND json_extract(json, '$.text') IS ?)
+           OR (json_extract(json, '$.kind') IS 'file' AND json_extract(json, '$.attachments[0]') IS NOT NULL
+             AND NOT EXISTS (SELECT 1 FROM json_each(messages.json, '$.attachments') a
+               WHERE json_extract(a.value, '$.role') IS NOT 'voice_reply'))))
          LIMIT 1`,
       )
-      .get(thread, new Date(at).toISOString())
+      .get(thread, new Date(at).toISOString(), VOICE_FOLLOW_UP_FAILED_TEXT)
     if (message) return true
     const card = this.db
       .query(

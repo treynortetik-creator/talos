@@ -19,10 +19,11 @@ import { detachedCall } from '../call-note.ts'
 import type { BridgeContext } from '../context.ts'
 import { replyFrame } from '../frames-out.ts'
 import { inlineCommandNote } from '../inline-commands.ts'
+import { confirmHanded, handedIn, mainInboxEmpty } from '../main-inbound.ts'
 import { kindFor } from '../media.ts'
 import { say } from '../owner-words.ts'
 import { sendRecorded } from '../recorded-send.ts'
-import { VOICE_ATTACH_WAIT_MS } from '../speak/service.ts'
+import { VOICE_ONE_SHOT_WAIT_MS, VOICE_REFUSAL_WAIT_MS } from '../speak/service.ts'
 import { assertFrameFits } from '../transport.ts'
 import { synthesize, type TtsResult } from '../tts.ts'
 import { hubVoice } from '../worker/hub-files.ts'
@@ -74,13 +75,32 @@ declare const snapshotBrand: unique symbol
 /** The owner messages waiting in a thread when a tool call started. Only `snapshotUnanswered` makes one. */
 export type UnansweredSnapshot = ReadonlySet<string> & { readonly [snapshotBrand]: true }
 
+/** Main's inbox rows that go with a snapshot (main-inbound.ts `handedIn`). */
+const handed = new WeakMap<UnansweredSnapshot, number[]>()
+
 /**
  * Call this at the top of a tool handler, before its first await (an upload, a POST, audio, a hub call). A post settles only
  * the messages in the snapshot, so one the owner sends while the tool waits stays waiting for its answer. A tool cannot skip
  * it: `deliverAgentMessage` takes `settles`, a snapshot from here or `false`, and the type allows nothing else.
  */
-export const snapshotUnanswered = (ctx: BridgeContext, threadId: string): UnansweredSnapshot =>
-  ctx.seen.unansweredIds(threadId) as unknown as UnansweredSnapshot
+export function snapshotUnanswered(ctx: BridgeContext, threadId: string): UnansweredSnapshot {
+  const settles = ctx.seen.unansweredIds(threadId) as unknown as UnansweredSnapshot
+  const rows = handedIn(ctx, threadId)
+  if (rows.length) handed.set(settles, rows)
+  return settles
+}
+
+/** After `seen.answered`: the answer also confirms what SDK Main was handed for it, so Main needs no call with `ack_batch`. */
+export function confirmAnswered(ctx: BridgeContext, settles: UnansweredSnapshot): void {
+  const rows = handed.get(settles)
+  if (rows) confirmHanded(ctx, rows)
+}
+
+/** For the tool result, when this answer confirmed messages and nothing else waits. */
+export const confirmedNote = (ctx: BridgeContext, settles: UnansweredSnapshot): string[] =>
+  handed.has(settles) && mainInboxEmpty(ctx)
+    ? ['Message confirmed, nothing else is waiting: no more read_inbound until Talos tells you of a new message.']
+    : []
 
 /**
  * Settle the saved pending ids once a card or change has been accepted. The saved list is a raw store write that can throw
@@ -90,6 +110,7 @@ export const snapshotUnanswered = (ctx: BridgeContext, threadId: string): Unansw
 export function settleAnswered(ctx: BridgeContext, threadId: string, settles: UnansweredSnapshot): void {
   try {
     ctx.seen.answered(threadId, settles)
+    confirmAnswered(ctx, settles)
   } catch (e) {
     ctx.log.warn('answer receipt not saved', { error: (e as Error).message })
   }
@@ -115,12 +136,16 @@ export async function deliverAgentFrame(
 ): Promise<string> {
   const { message } = frame
   assertFrameFits(frame) // before the local history takes a message that could never be delivered
-  ctx.session?.noteReplySent(message.thread_id) // nothing of the live text follows the real message (#1720)
+  // nothing of the live text follows the real message (#1720); a voice follow-up may arrive while the next reply is being written
+  if (settles) ctx.session?.noteReplySent(message.thread_id)
   const r = await sendRecorded(ctx, frame)
   if (r.state === 'acked' && r.seq !== undefined) ctx.store.setSeq(message.id, r.seq)
   // D39: only a post in the thread settles what the owner sent; a read or a status line does not. A voice follow-up settles nothing: its
   // text went out first and settled what came before it; whatever the owner sent since is still waiting for an answer.
-  if (settles) ctx.seen.answered(message.thread_id, settles)
+  if (settles) {
+    ctx.seen.answered(message.thread_id, settles)
+    confirmAnswered(ctx, settles)
+  }
   return r.state === 'acked'
     ? `sent (id: ${message.id})`
     : `queued (id: ${message.id}); the relay is unreachable, will retry`
@@ -156,15 +181,20 @@ export const reply: ToolRecord = {
   group: 'core',
   headless: true,
   ...OWN_THREAD,
-  instructions: `Messages from the Talos app arrive as <channel source="talos-app" thread_id=… message_id=… kind=… trust=…>. The owner reads the app, not this terminal. Answer with \`reply\`, passing \`thread_id\` back unchanged; never answer in a different thread. Threads are topics. Reply in the thread a message came from.`,
-  told: ['main'],
+  instructions:
+    'A file (a PDF, an image, a CSV) goes in `files` (absolute paths, up to 10, 50 MB each); a report, dashboard or other HTML in `publish_page`.',
+  told: ['main', 'worker'],
   description:
     'Send a message to the owner in a thread. Pass thread_id back unchanged from the notification. Optional: files (absolute paths; an .html file shows as a page card), voice_text (the spoken version, made into audio), silent (no push).',
   inputSchema: {
     type: 'object',
     properties: {
       ...threadProps,
-      text: { type: 'string' },
+      text: {
+        type: 'string',
+        description:
+          "Markdown; tables and ```mermaid diagrams are drawn. Link Talos's own pages: [Settings](/settings), [Taxes](/t/taxes), /schedules, /files, /memory.",
+      },
       reply_to: { type: 'string', description: 'message_id being answered' },
       files: {
         type: 'array',
@@ -175,11 +205,11 @@ export const reply: ToolRecord = {
       format: { type: 'string', enum: ['markdown', 'plain'], description: 'Default markdown.' },
       voice_text: {
         type: 'string',
-        description: `${say({
-          mac: 'Spoken version, up to 1500 characters, made into audio (attached, or sent just after when it takes longer or in Driving mode). Needs a TTS command on the Mac; the spoken-replies setting does not matter.',
+        description: say({
+          mac: 'Spoken version, up to 1500 characters, made into audio and sent just after the text. Needs a TTS command on the Mac; the spoken-replies setting does not matter.',
           linux:
-            'Spoken version, up to 1500 characters, made into audio (attached, or sent just after when it takes longer or in Driving mode). Needs a TTS command on this computer; the spoken-replies setting does not matter.',
-        })} When the reply already has ${MAX_FILES} files, the audio is sent as a separate message.`,
+            'Spoken version, up to 1500 characters, made into audio and sent just after the text. Needs a TTS command on this computer; the spoken-replies setting does not matter.',
+        }),
       },
       silent: { type: 'boolean' },
       choices: {
@@ -204,42 +234,15 @@ export const reply: ToolRecord = {
       if (voiceText && voiceText.length > 1500) throw new ToolError('voice_text is over 1500 characters')
       const cfg = ctx.config.config
       const now = ctx.clock.now()
-      // docs/V2-FEATURES.md V4.1: driving mode speaks every reply, but the TEXT goes out first and the voice follows
+      // docs/V2-FEATURES.md V4.1: driving mode speaks every reply. In it and outside it the TEXT goes out first, the voice follows.
       const driving = drivingActive(cfg, now)
       // `voice_text` always makes audio when a TTS command is set up; the owner's setting (or driving mode) only adds voice to a
       // reply that carries none. When no audio can be made, say so in the result, so the agent can send an audio file instead of
       // thinking it spoke.
       const wantVoice = Boolean(voiceText) || wantVoiceReply(cfg, now)
       const spoken = wantVoice ? (spokenText(text, voiceText) ?? DETAILS_IN_THREAD) : ''
-      // Outside driving mode the audio is made while the files are read, and waited for a limited time: a hanging TTS command
-      // must not hold the text. Past the wait the text goes out alone and the audio follows as its own message.
-      // the files are checked first: a reply that is refused for them must not leave audio made and uploaded
-      const files = filesFrom(args.files)
-      checkAll(ctx, files)
-      const voiceP = wantVoice && !driving ? voiceAttachment(ctx, spoken) : null
-      const cutoff = voiceP ? replyCutoff(ctx) : null
-      let attachments: AttachmentRefT[]
-      try {
-        attachments = await uploadAll(ctx, files)
-      } catch (e) {
-        cutoff?.cancel()
-        throw e
-      }
-      let noVoice = ''
-      let lateVoice: Promise<VoiceResult> | null = null
-      if (voiceP && cutoff) {
-        const got = await Promise.race([voiceP, cutoff.promise])
-        cutoff.cancel()
-        if (got === LATE) lateVoice = voiceP
-        // the files may already fill the message's attachment cap: the audio then follows as its own message
-        else if (got.ok && attachments.length >= MAX_FILES) lateVoice = Promise.resolve(got)
-        else if (got.ok) attachments.push(got.ref)
-        else {
-          ctx.log.info('voice reply skipped', { reason: got.reason })
-          if (voiceText) noVoice = got.reason
-        }
-      }
-      // the thread may have been archived while the files uploaded or the audio was made (issue 1988)
+      const attachments = await uploadAll(ctx, filesFrom(args.files))
+      // the thread may have been archived while the files uploaded (issue 1988)
       postThreadArg(ctx, args)
       const replyTo = str(args.reply_to)
       const message: MessageT = {
@@ -259,14 +262,18 @@ export const reply: ToolRecord = {
         settles,
         ...(args.silent === true ? { silent: true } : {}),
       })
-      // never awaited: a slow TTS holds neither the reply nor this tool call (driving mode, or audio that missed the wait)
+      // the text is out: a slow TTS holds neither it nor, but for a moment, this tool call
+      let noVoice = ''
       if (wantVoice && driving) void sendVoiceFollowUp(ctx, message, spoken)
-      else if (lateVoice) void detachedCall(() => deliverVoiceFollowUp(ctx, message, lateVoice))
+      else if (wantVoice) noVoice = await speakAfterText(ctx, message, spoken)
       // after the send, so a failed one never carries it; the message itself is not touched
       const inline = inlineCommandNote(text)
       const notes = [
-        ...(noVoice ? [`voice_text made no audio: ${noVoice}. Send an audio file in files if he needs one.`] : []),
+        ...(noVoice && voiceText
+          ? [`voice_text made no audio: ${noVoice}. Send an audio file in files if he needs one.`]
+          : []),
         ...(inline ? [inline] : []),
+        ...confirmedNote(ctx, settles),
       ]
       return ok(notes.length ? `${status}\n${notes.join('\n')}` : status)
     } catch (e) {
@@ -279,13 +286,28 @@ export const reply: ToolRecord = {
 export type VoiceResult = { ok: true; ref: AttachmentRefT } | { ok: false; reason: string }
 const LATE = Symbol('voice audio not ready in time')
 
-/** A timer for how long the reply waits for its audio, on the bridge's clock; `cancel` frees it. */
-function replyCutoff(ctx: BridgeContext): { promise: Promise<typeof LATE>; cancel: () => void } {
+/**
+ * Starts the audio for a text that has gone out, and answers why there is none when that is known at once (no voice set up), so the
+ * agent hears it. Else '' and the audio follows as its own silent message, which the app draws in the text's own row.
+ * A one-shot command (`talos-app post`) ends with its call, so it stays for the audio, for a limited time. Never rejects: the text
+ * is out, and a failed tool call would have the agent send it again.
+ */
+async function speakAfterText(ctx: BridgeContext, message: MessageT, spoken: string): Promise<string> {
+  const oneShot = ctx.mode !== 'live' && !ctx.worker
+  const voiceP = detachedCall(() => voiceAttachment(ctx, spoken))
   let handle: unknown
-  const promise = new Promise<typeof LATE>((resolve) => {
-    handle = ctx.clock.setTimeout(() => resolve(LATE), ctx.speak?.replyWaitMs ?? VOICE_ATTACH_WAIT_MS)
+  const cutoff = new Promise<typeof LATE>((resolve) => {
+    handle = ctx.clock.setTimeout(() => resolve(LATE), oneShot ? VOICE_ONE_SHOT_WAIT_MS : VOICE_REFUSAL_WAIT_MS)
   })
-  return { promise, cancel: () => ctx.clock.clearTimeout(handle) }
+  const got = await Promise.race([voiceP, cutoff])
+  ctx.clock.clearTimeout(handle)
+  if (got !== LATE && !got.ok) {
+    ctx.log.info('voice reply skipped', { reason: got.reason })
+    return got.reason
+  }
+  const sent = detachedCall(() => deliverVoiceFollowUp(ctx, message, voiceP))
+  if (got !== LATE && oneShot) await sent
+  return ''
 }
 
 /** The audio for `spoken`, made and uploaded. Never rejects: every failure is a reason. */
@@ -316,17 +338,36 @@ export async function voiceAttachment(ctx: BridgeContext, spoken: string): Promi
 }
 
 /**
- * Driving mode's spoken follow-up (V4.1.2): its own message, `reply_to` the text it reads, with a `voice_reply`
- * attachment. The audio or its failure notice is silent so a driving reply only pushes once.
+ * The spoken follow-up (V4.1.2), driving mode's and every other reply's: its own message, `reply_to` the text it reads, with a `voice_reply`
+ * attachment. The audio or its failure notice is silent so a spoken reply only pushes once.
  */
 export const sendVoiceFollowUp = (ctx: BridgeContext, replyTo: MessageT, spoken: string): Promise<void> =>
-  detachedCall(() => deliverVoiceFollowUp(ctx, replyTo, voiceAttachment(ctx, spoken)))
+  detachedCall(() => deliverVoiceFollowUp(ctx, replyTo, voiceAttachment(ctx, spoken), true))
 
-/** The audio that comes after its text, or a notice that the spoken version could not be delivered. */
+/** Set while the last spoken version failed and the owner was told; shared by every session, kept over a restart. */
+const VOICE_FAILED_TOLD = 'voice_failed_told'
+
+/** Notes whether the owner knows that the voice is broken; true when he did before. Unreadable or unwritable: he is told (again). */
+function noteVoiceFailed(ctx: BridgeContext, failed: boolean): boolean {
+  try {
+    const told = ctx.store.kvGet(VOICE_FAILED_TOLD) === '1'
+    if (told !== failed) ctx.store.kvSet(VOICE_FAILED_TOLD, failed ? '1' : '0')
+    return told
+  } catch (e) {
+    ctx.log.warn('voice failure note not saved', { error: (e as Error).message })
+    return false
+  }
+}
+
+/**
+ * The audio that comes after its text, or a notice that the spoken version could not be delivered. The notice comes once, and again
+ * only after audio has worked in between. `everyTime`: driving mode, where the app reads the reply itself on each notice.
+ */
 export async function deliverVoiceFollowUp(
   ctx: BridgeContext,
   replyTo: MessageT,
   voiceP: Promise<VoiceResult>,
+  everyTime = false,
 ): Promise<void> {
   const post = (content: Pick<MessageT, 'kind' | 'text' | 'attachments'>) =>
     deliverAgentMessage(
@@ -347,12 +388,14 @@ export async function deliverVoiceFollowUp(
     const voice = await voiceP
     if (voice.ok) {
       await post({ kind: 'file', attachments: [voice.ref] })
+      noteVoiceFailed(ctx, false)
       return
     }
     ctx.log.info('voice follow-up skipped', { reason: voice.reason })
   } catch (e) {
     ctx.log.warn('voice follow-up failed', { error: (e as Error).message })
   }
+  if (noteVoiceFailed(ctx, true) && !everyTime) return
   try {
     await post({
       kind: 'text',
@@ -360,6 +403,7 @@ export async function deliverVoiceFollowUp(
       attachments: [],
     })
   } catch (e) {
+    noteVoiceFailed(ctx, false) // he was not told
     ctx.log.warn('voice follow-up notice failed', { error: (e as Error).message })
   }
 }

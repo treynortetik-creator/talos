@@ -230,6 +230,8 @@ export function paths(home: string, inboxRoot: string = join(homedir(), '.talos-
     media: join(home, 'media'),
     approved: join(home, 'approved'),
     enrollPending: join(home, 'enroll-pending'),
+    /** Made once, by the one own-window enrolment this home ever gets (own-window.ts). Never inside enrollPending. */
+    ownWindowUsed: join(home, 'own-window-used'),
     /** The Mac app's one-shot setup request (onboarding-hello.ts): a small file the app writes here, in a folder only this user may write. */
     onboardingDir: join(home, 'onboarding'),
     pid: join(home, 'bridge.pid'),

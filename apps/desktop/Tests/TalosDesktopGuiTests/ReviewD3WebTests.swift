@@ -229,33 +229,28 @@ struct ReviewD3WebTests {
     #expect(await pumpUntil(12) { relay.saw("/") }, "the page never came back after the relay did")
   }
 
-  /// A failed navigation never clears `pageReady = false`, so a later `sendWhenReady` waits for a `ready` that can't come
-  /// while the old page still works.
-  @Test func aFailedNavigationDoesNotStrandTheNextMessage() async throws {
+  /// WebKit shows an empty answer (204) as a new page that never says `ready`. As the first answer it is a failed load: the owner sees that
+  /// Talos can't be reached, and it asks again. Later it leaves the page that works, so the next message is not stranded.
+  @Test func anEmptyAnswerIsRetriedAtTheStartAndLaterLeavesThePage() async throws {
+    nonisolated(unsafe) var asked = 0
     let relay = try FakeRelay { r in
-      switch r.path {
-      case "/":
-        return .init(body: """
-          <script>window.talosNative={receive:function(j){window.__got=j}};\(talosPost)({type:'ready',shell_api:1,features:[],signed_in:false})</script>
-          """)
-      case "/hang": return .init(status: 204)
-      default: return nil
-      }
+      asked += r.path == "/" ? 1 : 0
+      if r.path == "/hang" || asked == 1 || asked == 4 { return .init(status: 204) }
+      if asked == 3 { return .init(status: 502) }
+      return .init(body: "<script>\(talosPost)({type:'ready',shell_api:1,features:[],signed_in:false})</script>")
     }
     defer { relay.stop() }
-    let (c, b) = make(relay)
+    let (c, _) = make(relay)
+    #expect(await pumpUntil(3) { c.loadFailed }, "an empty window says nothing")
+    #expect(await pumpUntil(12) { c.pageReady && !c.loadFailed }, "it never asked again")
     let wv = try #require(c.webView)
-    #expect(await pumpUntil(3) { c.pageReady })
-    _ = b
     wv.load(URLRequest(url: URL(string: relay.origin + "/hang")!))
     await pump(1)
-    #expect(relay.saw("/hang"))
-    // Known: WebKit commits a 204 as an empty page, and the window takes it for a new page. No page address of the relay answers 204; only
-    // something in front of it could (docs/FOLLOWUPS.md, "An empty answer blanks the window").
-    withKnownIssue("WebKit commits an empty answer (204) as a new page") {
-      #expect(wv.url?.path == "/", "204 leaves the old document in place")
-      #expect(c.pageReady, "the old page is still up and ready, but the shell now thinks it is not")
-    }
+    #expect(relay.saw("/hang") && wv.url?.path == "/", "204 leaves the old document in place")
+    #expect(c.pageReady && !c.loadFailed, "the old page is still up and ready")
+    wv.load(URLRequest(url: relay.relay.url))  // a 502, and its retry gets the 204
+    #expect(await pumpUntil(3) { c.loadFailed })
+    #expect(await pumpUntil(15) { asked == 5 && !c.loadFailed }, "\"retrying\" stayed on the screen and nothing retried")
   }
 
   // MARK: Forget this Mac

@@ -18,9 +18,6 @@ export async function resolvePushRef(ref: string): Promise<string | null> {
   }
 }
 
-/** History state of a navigation the app starts by itself: it is not the owner going somewhere. */
-export const BY_APP = { byApp: true } as const
-
 interface Tap {
   path: string
   /** The owner went somewhere else since: the tap is over. */
@@ -30,7 +27,7 @@ interface Tap {
 let waiting: Tap | null = null
 
 const address = () => location.pathname + location.search
-const entry = () => history.state as { idx?: number | null; usr?: { byApp?: boolean } | null } | null
+const entry = () => history.state as { idx?: number | null } | null
 /** null on an entry a notification or the Mac app opened: those are not numbered, and a replace keeps that. */
 const number = () => entry()?.idx ?? null
 
@@ -51,7 +48,7 @@ function watchOwner(): { left(): boolean; stop(): void } {
   return {
     left: () => {
       if (address() === at) return false
-      return popped || (number() !== idx && entry()?.usr?.byApp !== true)
+      return popped || number() !== idx
     },
     stop: () => removeEventListener('popstate', onPop),
   }

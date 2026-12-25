@@ -76,7 +76,6 @@ async function makeCard(extra: Record<string, unknown> = {}): Promise<CardT> {
     thread_id: 'general',
     kind: 'generic',
     title: 'Archive old drafts',
-    summary: 'Moves 12 drafts',
     primary_label: 'Archive',
     kill_label: 'Kill archive',
     risk: 'low',

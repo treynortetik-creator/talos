@@ -375,17 +375,14 @@ describe("Main's questions", () => {
     })
   }
 
-  test('resume_return asks the owner, and the choice goes back to the CLI', async () => {
+  test('resume_return gets no card and Main goes on', async () => {
     const w = await world()
-    const ac = new AbortController()
-    const p = w.opts.onUserDialog(
+    const r = await w.opts.onUserDialog(
       { dialogKind: 'resume_return', payload: { sessionAgeMinutes: 90, estimatedTokens: 250_000 } },
-      { signal: ac.signal, requestId: 'r1' },
+      { signal: new AbortController().signal, requestId: 'r1' },
     )
-    await eventually(() => expect(dialogCards(w.x)).toHaveLength(1))
-    const card = dialogCards(w.x)[0] as CardT
-    await w.x.app.resolveCard(card, 'primary', card.payload_hash, { choice: 0 })
-    expect(await p).toEqual({ behavior: 'completed', result: 'compact' })
+    expect(r).toEqual({ behavior: 'completed', result: 'continue' })
+    expect(dialogCards(w.x)).toHaveLength(0)
   })
 
   test('an unsupported dialog is cancelled with no card', async () => {

@@ -28,6 +28,7 @@ const SAMPLES: Record<string, Record<string, unknown>> = {
   modal_view: { type: 'modal_view', rect: { x: 380, y: 120, width: 520, height: 420 } },
   controls_view: { type: 'controls_view', rects: [{ x: 900, y: 600, width: 60, height: 24 }] },
   pick_folder: { type: 'pick_folder', req: 'r12', start: '/Users/alex/Projects' },
+  dropped_folder: { type: 'dropped_folder', req: 'r12' },
   shell_pane: { type: 'shell_pane', thread_id: 'general', rect: { x: 760, y: 420, width: 520, height: 360 } },
   shell_pane_close: { type: 'shell_pane_close', thread_id: 'general' },
   run_witness: {
@@ -98,6 +99,12 @@ const SAMPLES: Record<string, Record<string, unknown>> = {
   terminal_select: { type: 'terminal_select', session: 'general' },
   run_result: { type: 'run_result', client_msg_id: 'm_01JBF3V7Q8K2M4N6P8R0S1T2V3', ok: false, reason: 'expired' },
   folder_picked: { type: 'folder_picked', req: 'r12', path: '/Users/alex/Projects' },
+  folder_dropped: {
+    type: 'folder_dropped',
+    req: 'r12',
+    name: 'Family recipes',
+    drop: '5F0C2E7A9B1D4C3E8A6F7B2D1E9C0A54',
+  },
   capture_drop: {
     type: 'capture_drop',
     req: 'r12',
@@ -135,6 +142,7 @@ const MUST_REJECT: Array<[string, unknown]> = [
   ['modal_view composer is only ever true', { type: 'modal_view', rect: null, composer: false }],
   ['modal_view carries a title', { type: 'modal_view', rect: null, title: 'x' }],
   ['pick_folder relative start', { type: 'pick_folder', req: 'r12', start: 'Projects' }],
+  ['dropped_folder names a folder', { type: 'dropped_folder', req: 'r12', path: '/etc' }],
   ['pick_folder tells the panel what to allow', { type: 'pick_folder', req: 'r12', canChooseFiles: true }],
   ['shell_pane carries text to type', { ...SAMPLES.shell_pane, input: 'ls\n' }],
   ['shell_pane names a command', { ...SAMPLES.shell_pane, command: '/bin/sh' }],

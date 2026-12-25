@@ -70,14 +70,15 @@ struct PointerHoldTests {
     #expect(r.hold()?.reason == "draft" && r.hold()?.since == first, "\(String(describing: r.hold())) was \(first)")
   }
 
-  /// A key the typing guard refuses for the pane's own sake: `refused` from the FIRST refusal, long before the deaf-thread alarm's line
-  /// (60 s) or its Needs you (10 minutes); same time on every later tick.
+  /// A key the typing guard refuses for the pane's own sake: `refused` from the FIRST refusal once the session is not at work, long before the deaf-thread alarm
+  /// lists it (60 s) or restarts it (5 minutes); same time on every later tick.
   @Test func aRefusedPointerIsHeldFromTheFirstRefusal() throws {
     let r = try WorkerRig(scenario: "worker-real.sh", extraEnv: ["FAKE_REAL_START": "screen:unknown-menu-under-box"])
     defer { r.teardown() }
     let log = NoticeLog()
     r.trackNotices(log)
-    r.mgr.startTicking()  // deafAfter stays at 60 s / 10 minutes
+    r.mgr.tune { $0.deafAtWork = (0, 0) }  // the session has only just started; deafAfter stays at 60 s / 5 minutes
+    r.mgr.startTicking()
     try r.wake("trip")
     #expect(r.wait(15) { r.hold()?.reason == "refused" }, "\(String(describing: r.fileOnDisk?.threads["trip"])) \(r.why("trip"))")
     let first = try #require(r.hold()?.since)

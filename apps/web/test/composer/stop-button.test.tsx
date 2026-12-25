@@ -139,10 +139,13 @@ describe('Stop in the message box (#1544)', () => {
     expect(stops(c)[0]).toMatchObject({ action: 'stop', turn_id: 'main-turn' })
   })
 
-  it('an idle session shows Send, and Esc sends nothing', async () => {
-    const c = boot('general')
+  it.each([
+    ['an idle session', 'general', () => sdkMain({ busy: false, turn_id: undefined, capabilities: ['compact'] })],
+    ['a thread Main is not working on', 'side', () => sdkMain()],
+  ])('%s shows Send, and Esc sends nothing', async (_, at, main) => {
+    const c = boot(at)
     await ask(c, 'general')
-    await emit(c, sdkMain({ busy: false, turn_id: undefined, capabilities: ['compact'] }))
+    await emit(c, main())
     expect(stopBtn()).toBeNull()
     expect(sendBtn()).not.toBeNull()
     screen.getByRole('textbox', { name: 'Message' }).focus()
@@ -197,17 +200,6 @@ describe('Stop in the message box (#1544)', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Stop' }))
     await waitFor(() => expect(stops(c)).toHaveLength(1))
     expect(stops(c)[0]).toMatchObject({ action: 'stop', turn_id: 'worker-turn', thread_id: 'trip' })
-  })
-
-  it('a thread Main is not working on shows Send, and Esc sends nothing (Main is busy on another thread)', async () => {
-    const c = boot('side')
-    await ask(c, 'general')
-    await emit(c, sdkMain())
-    expect(stopBtn()).toBeNull()
-    expect(sendBtn()).not.toBeNull()
-    screen.getByRole('textbox', { name: 'Message' }).focus()
-    await userEvent.keyboard('{Escape}')
-    expect(stops(c)).toHaveLength(0)
   })
 
   it('a double tap sends the message and nothing more: the button is not Stop under the finger', async () => {

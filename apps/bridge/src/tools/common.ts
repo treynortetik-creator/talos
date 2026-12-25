@@ -1,5 +1,6 @@
 import type { BridgeContext } from '../context.ts'
 import { touchThread } from '../context.ts'
+import type { Audience, ToolRecord } from './define.ts'
 
 export type TextContent = { type: 'text'; text: string }
 /** An image for the model (MCP `image` content): base64 data and its type. Only the screen tools send one. */
@@ -30,11 +31,24 @@ export class ToolError extends Error {}
 /** Claude Code loads a tool carrying this up front, with no ToolSearch first (checked on claude 2.1.332). */
 export const ALWAYS_LOAD = { 'anthropic/alwaysLoad': true } as const
 
-/** The tools/list answer: name, description and schema of each tool, plus `_meta` where a tool has one (no `_meta` key where it has none). */
-export const listedTools = (tools: readonly Tool[]) =>
+type Told = Tool & Partial<Pick<ToolRecord, 'instructions' | 'workerInstructions' | 'sdkMainInstructions' | 'told'>>
+
+/** What this session is told about a tool beyond its description, or null. A tool told to nobody by name (the apps one) is told to whoever gets it. */
+const ownWords = (t: Told, who: Audience): string | null => {
+  if (who === 'worker' && t.workerInstructions) return t.workerInstructions
+  if (who === 'main' && t.sdkMainInstructions) return t.sdkMainInstructions
+  return !t.told?.length || t.told.includes(who) ? (t.instructions ?? null) : null
+}
+
+/**
+ * The tools/list answer: name, description and schema of each tool, plus `_meta` where a tool has one (no `_meta` key where it has none).
+ * The tool's own words follow its description: Claude Code reads 16,384 characters of a tool it finds by search, but only 4,096 of the
+ * start text (instructions.ts) and of a tool that is always loaded.
+ */
+export const listedTools = (tools: readonly Told[], who: Audience) =>
   tools.map((t) => ({
     name: t.name,
-    description: t.description,
+    description: [t.description, ownWords(t, who)].filter(Boolean).join('\n\n'),
     inputSchema: t.inputSchema,
     ...(t._meta ? { _meta: t._meta } : {}),
   }))

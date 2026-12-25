@@ -78,7 +78,10 @@ export async function startLocalChat(ctx: BridgeContext, inbound: Inbound) {
       if (request.method === 'GET' && pathname === '/') return new Response(page)
       if (request.method === 'GET' && pathname === '/history') {
         const { messages } = ctx.store.page({ thread_id: thread, limit: 60 })
-        return Response.json({ thread, messages: messages.map(({ id, author, text }) => ({ id, author, text })) })
+        return Response.json({
+          thread,
+          messages: messages.map(({ id, author, text, choices }) => ({ id, author, text, choices })),
+        })
       }
       if (request.method !== 'POST' || pathname !== '/message') return new Response(null, { status: 404 })
       const raw = await request.json().catch(() => null)

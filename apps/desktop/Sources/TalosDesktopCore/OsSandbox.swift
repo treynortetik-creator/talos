@@ -23,10 +23,10 @@ public enum OsSandbox {
   /// Names under the Talos home that are unwritable in the sandbox (HOME_WRITE_DENIED, HOME_READ_ONLY, the excludes folder, `workers`,
   /// `workers.json`, `sdk-workers.json`, `threads` (the traces) in guards/os-sandbox.ts): the order is the TypeScript list's, since the settings text is compared byte for byte.
   public static let denyWriteNames = [
-    "bridge.env", "keys", "mod.key", "apps/catalog.json", "auto-update", "enroll-pending", "bridge.key", "bridge.key.next", "bridge.key.prev",
+    "bridge.env", "keys", "mod.key", "apps/catalog.json", "auto-update", "enroll-pending", "own-window-used", "bridge.key", "bridge.key.next", "bridge.key.prev",
     "bridge.key.replaced", "bridge.key.undone", "join-keys", "guards", "tripwire.json", "tripwire.writing", "devices.json", "screen", "config.json", "owner-folders.json", "agent-request.json", "mcp-added.json",
     "permission-mode-request.json", "main-restart-check.json", "nyx-agents.json", "nyx-agents-seen.json", "last-good", "config-history", "relay-connect.json", "relay-auto.json",
-    "relay-connect-refs", "relay-redeploy-request.json", "relay-redeploy-result.json", "join.swap", "join.lock", "run/shell.sock", "run/shell-seen.json", "run/chat.sock", "run/chat-token", "run/chat-device.json", "secret-backend", "secrets", "python", "undo",
+    "relay-connect-refs", "relay-redeploy-request.json", "relay-redeploy-result.json", "join.swap", "join.lock", "run/shell.sock", "run/shell-seen.json", "run/chat.sock", "run/chat-token", "run/chat-device.json", "secret-backend", "secrets", "python", "undo", "folder-drop-request.json", "folder-drops",
     "worker-events.jsonl", "worker-events.jsonl.1", "supervisor.lock", "sdk-host", "sdk-host-requests", "terminal-flips.json",
     "desktop-settings-handoff.json", "desktop-settings-handoff.json.taken", // the Mac app's settings hand-off (the bridge writes it, the app applies it) and its take-aside name
     "desktop-session-handoff.json", "desktop-session-handoff.json.taken", // the session-id hand-off (the SDK host writes it) and its take-aside name: a leftover is applied
@@ -36,11 +36,12 @@ public enum OsSandbox {
   ]
   /// Names under the Talos home no command may read (HOME_NEVER): the signing keys, the secret store, the supervisor's control files.
   public static let denyReadNames = [
-    "mod.key", "bridge.key", "bridge.key.next", "bridge.key.prev", "bridge.key.replaced", "bridge.key.undone", "join-keys", "run/hub.sock", "run/shell.sock", "run/shell-seen.json", "run/chat.sock", "run/chat-token", "run/chat-device.json", "enroll-pending",
+    "mod.key", "bridge.key", "bridge.key.next", "bridge.key.prev", "bridge.key.replaced", "bridge.key.undone", "join-keys", "run/hub.sock", "run/shell.sock", "run/shell-seen.json", "run/chat.sock", "run/chat-token", "run/chat-device.json", "enroll-pending", "own-window-used",
     "guards", "guards.json", "tripwire.json", "tripwire.writing",
     "agent-request.json", "mcp-added.json", "permission-mode-request.json", "main-restart-check.json", "relay-redeploy-request.json", "relay-redeploy-result.json",
     "secrets",
     "undo", // the undo copy store: folder copies only the bridge reads and writes
+    "folder-drop-request.json", "folder-drops", // what the bridge asks this app about a dropped folder, the answer, and the copy under way
     "signin.json", "signin-answer.json", "signin-app.json", "signin-answer.json.taken",
     "supervisor-control", "supervisor-stopped", "restart-proofs-used.json", "restart-proof-mark.json", "restart-actor.json", "run/main-sdk-wake", "run/main-sdk-turn", "run/main-sdk-switch", "run/main-sdk-switch-first", "run/main-sdk-switch-told", "run/main-app-pane", "run/main-sdk-live", "run/talos-helper-record.json", "run/talos-main-agents.json", "run/talos-main-sdk-fellback", "run/main-command", "run/main-command-answer", "run/mcp-signin-needs", "run/mcp-signin-thread-needs", "run/mcp-signin-raised",
     "sdk-host/login-env.json", "workers",
@@ -62,7 +63,7 @@ public enum OsSandbox {
   static var preflightNames: [String] {
     // the shell socket is a socket whenever the app is open, and the app alone makes it; the app's own python copy is a folder the app
     // makes on first run, so it is not walked either (guards/os-sandbox.ts PREFLIGHT_NAMES)
-    denyWriteNames.filter { $0 != dirName && $0 != "workers" && $0 != "run/shell.sock" && $0 != "run/chat.sock" && $0 != "python" && $0 != "undo" } + ["workers/_hook"]
+    denyWriteNames.filter { $0 != dirName && $0 != "workers" && $0 != "run/shell.sock" && $0 != "run/chat.sock" && $0 != "python" && $0 != "undo" && $0 != "folder-drops" } + ["workers/_hook"]
   }
 
   /// The launch is refused: a path cannot be resolved, so nothing is emitted for it.

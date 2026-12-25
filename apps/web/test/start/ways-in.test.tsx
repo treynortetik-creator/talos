@@ -3,7 +3,6 @@ import { t } from '@talos-app/testkit'
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../../src/App.tsx'
-import { resetFirstRun, useFirstRun } from '../../src/features/agent-config/firstRun.ts'
 import { useBellStore } from '../../src/features/bell/store.ts'
 import { useArrival } from '../../src/features/start/arrival.ts'
 import type { FakeClient } from '../../src/lib/fakeClient.ts'
@@ -27,7 +26,6 @@ const phone = (on: boolean) =>
 beforeEach(() => {
   localStorage.clear()
   sessionStorage.clear()
-  resetFirstRun()
   useBellStore.setState({ open: null, ghosts: [], opened: new Set() })
   useArrival.setState({ bell: false })
   phone(false)
@@ -53,8 +51,8 @@ function start(path: string, client = world()) {
 
 const onMain = () => waitFor(() => expect(location.pathname).toBe('/t/general'))
 const popup = async () =>
-  expect((await screen.findAllByRole('heading', { name: 'Waiting for you' })).length).toBeGreaterThan(0)
-const noPopup = () => expect(screen.queryByRole('heading', { name: 'Waiting for you' })).toBeNull()
+  expect((await screen.findAllByRole('heading', { name: 'Notifications' })).length).toBeGreaterThan(0)
+const noPopup = () => expect(screen.queryByRole('heading', { name: 'Notifications' })).toBeNull()
 
 describe('a start of the app', () => {
   it('"/" lands on the main thread, bell shut, and replaces the address', async () => {
@@ -82,20 +80,6 @@ describe('a start of the app', () => {
       })),
     )
     await waitFor(() => expect(location.pathname).toBe('/threads'))
-  })
-
-  it('a first start still goes to Welcome, not to the main thread', async () => {
-    useFirstRun.setState({ stage: 'pending' })
-    const client = world()
-    client.store.setState((s) => ({
-      ...s,
-      devicePinned: true,
-      threads: s.threads.filter((t) => t.id !== 'setup'),
-      relayFeatures: [...s.relayFeatures, 'readiness/1'],
-      presence: { ...s.presence, bridge_online: true, features: ['readiness/1'] },
-    }))
-    start('/', client)
-    await waitFor(() => expect(location.pathname).toBe('/welcome'))
   })
 })
 

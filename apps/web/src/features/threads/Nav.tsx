@@ -2,12 +2,12 @@
 
 import { ownValue, type ThreadT } from '@talos-app/protocol'
 import { Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { useLocation, useNavigate } from 'react-router'
+import { useLocation } from 'react-router'
 import { useTalos } from '../../lib/client.ts'
 import { useDeviceKeymap } from '../../lib/deviceKeymap.ts'
-import { chordLabel, isMacPlatform, numberedThreads } from '../../lib/keymap.ts'
+import { chordLabel, isMacPlatform } from '../../lib/keymap.ts'
 import { opensHere } from '../../lib/threadOpens.ts'
-import { freshStatus, freshStatuses } from '../../lib/threadStatus.ts'
+import { freshStatuses } from '../../lib/threadStatus.ts'
 import { cn } from '../../ui/cn.ts'
 import { GreekIcon } from '../../ui/GreekIcon.tsx'
 import { IconSidebar, IconThreads } from '../../ui/icons.tsx'
@@ -17,10 +17,9 @@ import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
 import { TileGlyph } from '../../ui/TileGlyph.tsx'
 import { Wordmark } from '../../ui/Wordmark.tsx'
 import { BellButton } from '../bell/BellButton.tsx'
-import { BellMark } from '../bell/BellMark.tsx'
-import { failedByApproval, marksOf } from '../bell/lines.ts'
+import { failedByApproval } from '../bell/lines.ts'
 import { markOpened } from '../bell/store.ts'
-import { useAnnounceBell, useBell } from '../bell/useBell.ts'
+import { useAnnounceBell, useBell, useInboxRows } from '../bell/useBell.ts'
 import { BUG_LABEL, bugPlacement } from '../bugreport/BugButton.tsx'
 import { openBugReport } from '../bugreport/store.ts'
 import { touchOnly, useNoStrayFileDrop } from '../composer/fileDrag.ts'
@@ -29,7 +28,6 @@ import { useNeedsYouCount as useHomeNeedsYouCount } from '../home/useHomeModel.t
 import { useSchedulesDot, useSchedulesSync } from '../schedules/sync.ts'
 import { useListSearchReturn } from '../search/listSearch.ts'
 import { PHONE_QUERY, useMediaQuery } from '../settings/useMedia.ts'
-import { MarkAllRead, useMarkAllReadShown } from './MarkAllRead.tsx'
 import { ThreadManageList } from './manage/ThreadManageList.tsx'
 import { QuietGroup } from './QuietGroup.tsx'
 import { splitQuiet, useQuietThreadIds } from './quietThreads.ts'
@@ -40,7 +38,8 @@ import { ThreadFileDrop } from './ThreadFileDrop.tsx'
 import { ThreadRowWithSettings } from './ThreadMoreButton.tsx'
 import { ThreadSearchResults, ThreadTools, useThreadSearch } from './ThreadSearch.tsx'
 import { UtilityMenu } from './UtilityMenu.tsx'
-import { useAgentName, useVisibleThreads } from './useThreads.ts'
+import { hasRow, useAgentName, useVisibleThreads } from './useThreads.ts'
+import { atWork, useWorkingThreads, WorkingIcon } from './workingThreads.tsx'
 
 /** The sidebar's bottom icons: 15 % over the 20 px they were (the owner asked for them bigger); still inside the 28 px slot, so they line up with their labels as before. */
 export const NAV_ICON_PX = 23
@@ -49,8 +48,6 @@ export const NAV_ICON_PX = 23
 // have its place; on touch it always shows, so the place stays its own (the same conditions as ThreadMoreButton's).
 const ROW_PAD = 'pr-2.5 group-focus-within:pr-14 group-hover:pr-14 pointer-coarse:pr-14 [@media(hover:none)]:pr-14'
 const SUB_ROW_PAD = 'pr-2.5 group-focus-within:pr-11 group-hover:pr-11 pointer-coarse:pr-11 [@media(hover:none)]:pr-11'
-/** Inbox has no "..." here; on touch it leaves the same place free, so its number stands under the others. */
-const INBOX_PAD = 'pointer-coarse:pr-14 [@media(hover:none)]:pr-14'
 
 /** How many things wait on the owner (cards and waiting threads, local snoozes left out): the number in the tab's title. */
 export const useNeedsYouCount = useHomeNeedsYouCount
@@ -71,7 +68,7 @@ function SchedulesDot() {
 /** Unread replies across every thread you can see: the badge on the Threads tab. An archived or deleted thread is not on any list, so it adds nothing. */
 export function useUnreadTotal(): number {
   return useTalos((s) => {
-    const listed = new Set(s.threads.filter((t) => !t.archived).map((t) => t.id))
+    const listed = new Set(s.threads.filter((t) => hasRow(t, s.config?.default_thread)).map((t) => t.id))
     return Object.entries(s.unread).reduce((a, [id, n]) => a + (n > 0 && listed.has(id) ? n : 0), 0)
   })
 }
@@ -157,8 +154,8 @@ export function Sidebar() {
   const agent = useAgentName()
   const threads = useVisibleThreads()
   const bell = useBell()
-  const marks = marksOf(bell.lines)
   useAnnounceBell(bell.lines.length)
+  useInboxRows()
   const cardRoute = useLocation().pathname
   const shownId = /^\/card\/([^/]+)/.exec(cardRoute)?.[1]
   // seen only once the card on screen says it failed: one opened while it was still pending must be listed if it fails later
@@ -167,14 +164,9 @@ export function Sidebar() {
     if (shownId && shownFailed) markOpened(shownId)
   }, [shownId, shownFailed])
   const unread = useTalos((s) => s.unread)
-  const statuses = useTalos((s) => s.statuses)
+  const workingIds = useWorkingThreads()
   const working = useTalos((s) => freshStatuses(s.statuses, Date.now()).some((x) => x.state === 'working'))
   const mood = useMacMascotState(working)
-  const inbox = useTalos((s) => s.threads.find((t) => t.id === 'inbox'))
-  const inboxUnread = ownValue(unread, 'inbox') ?? 0
-  const inboxMark = marks.get('inbox') ?? 0
-  const markAllShown = useMarkAllReadShown()
-  const [markFailed, setMarkFailed] = useState(false)
 
   const collapsed = useSidebarCollapsed()
   const search = useThreadSearch()
@@ -184,7 +176,6 @@ export function Sidebar() {
   const [editingRaw, setEditing] = useState(false)
   // Managing threads needs the full panel; folding it away ends the mode.
   const editing = editingRaw && !collapsed
-  const nav = useNavigate()
   const openSubs = useOpenSubThreads()
   const quietIds = useQuietThreadIds()
   const pathname = useLocation().pathname
@@ -199,13 +190,12 @@ export function Sidebar() {
       isActive ? 'bg-chrome-active font-semibold text-on-chrome' : 'text-on-chrome-2 hover:bg-chrome-hover',
     )
   // Expanded: a pill at the row's end. Folded: the same pill pinned to the icon's corner, so unread counts stay in sight.
-  // `beside`: a bell mark sits before the circle and already holds them both to the right
-  const count = (n: number, label: string, beside = false) => (
+  const count = (n: number, label: string) => (
     <span
       data-testid="sidebar-count"
       className={cn(
         'min-w-5 rounded-pill bg-accent px-1.5 text-center font-mono text-xs leading-5 text-on-accent',
-        collapsed ? 'absolute top-0.5 right-1 shadow-[0_0_0_2px_var(--chrome)]' : !beside && 'ml-auto',
+        collapsed ? 'absolute top-0.5 right-1 shadow-[0_0_0_2px_var(--chrome)]' : 'ml-auto',
       )}
       role="img"
       aria-label={label}
@@ -213,8 +203,6 @@ export function Sidebar() {
       {n > 99 ? '99+' : n}
     </span>
   )
-  /** The row's words: shown beside the icon, read aloud but not drawn on the rail. */
-  const text = (label: string) => (collapsed ? <span className="sr-only">{label}</span> : label)
   const tip = (label: string) => (collapsed ? { title: label } : {})
   // Folding by any route (button, chord, another tab) ends manage mode, so unfolding does not bring it back.
   const closeSearch = search.close
@@ -283,7 +271,7 @@ export function Sidebar() {
           {collapsed ? (
             // the folded rail keeps the bell, and the magnifier, which unfolds the sidebar and opens the search box in it
             <div className="flex flex-col items-center">
-              <BellButton count={bell.lines.length} />
+              <BellButton count={bell.lines.length} fresh={bell.fresh} />
               <button
                 type="button"
                 aria-label="Search threads"
@@ -300,11 +288,10 @@ export function Sidebar() {
             </div>
           ) : (
             <ThreadTools
-              bell={<BellButton count={bell.lines.length} />}
+              bell={<BellButton count={bell.lines.length} fresh={bell.fresh} />}
               search={search}
               editing={editing}
               onEditing={setEditing}
-              onCreated={(id) => nav(`/t/${id}`)}
             />
           )}
         </div>
@@ -315,20 +302,14 @@ export function Sidebar() {
         {!editing &&
           !search.searching &&
           (() => {
-            const list = numberedThreads(threads) // the keyboard and the palette count in the same list
+            const list = threads // the keyboard and the palette count in the same list
             const at = new Map(list.map((t, i) => [t.id, i]))
             const groups = groupSubThreads(list)
             // the folded rail shows no sub-threads; a parent's chevron sits at the right of its own row, so no other row moves
             const nested = !collapsed && groups.some((g) => g.subs.length > 0)
-            const subsOf = (id: string) => groups.find((g) => g.thread.id === id)?.subs.map((x) => x.id) ?? []
-            let openParent: string | undefined
-            const threadRow = (t: ThreadT, shown: number, sub: boolean, toggle?: ReactNode) => {
+            const threadRow = (t: ThreadT, shown: number, busy: boolean, sub: boolean, toggle?: ReactNode) => {
               const i = at.get(t.id) ?? 0
               const shortcut = chordLabel(keymap.find((e) => e.id === `thread${i + 1}`)?.chord ?? null, mac)
-              // a closed parent carries its sub-threads' marks, as it does their unread
-              const mark =
-                (marks.get(t.id) ?? 0) +
-                (sub || openParent === t.id ? 0 : subsOf(t.id).reduce((n, x) => n + (marks.get(x) ?? 0), 0))
               const row = (
                 <NavLink
                   to={`/t/${t.id}`}
@@ -340,24 +321,16 @@ export function Sidebar() {
                       sub && 'ml-8',
                     )
                   }
-                  {...tip(t.name)}
+                  {...tip(busy ? `${t.name}, working` : t.name)}
                 >
-                  <ThreadIcon id={t.id} icon={t.icon} color={t.color} size={sub ? 20 : 28} framed />
+                  <WorkingIcon working={busy}>
+                    <ThreadIcon id={t.id} icon={t.icon} color={t.color} size={sub ? 20 : 28} framed />
+                  </WorkingIcon>
                   {/* a long name is cut with an ellipsis; the full name shows on hover (the folded rail's link already has it) */}
                   <span className={collapsed ? 'sr-only' : 'min-w-0 truncate'} title={collapsed ? undefined : t.name}>
                     {t.name}
                   </span>
-                  {freshStatus(ownValue(statuses, t.id), Date.now())?.state === 'working' && (
-                    <span className="sr-only">working</span>
-                  )}
-                  <BellMark
-                    count={mark}
-                    className={cn(
-                      'text-accent',
-                      collapsed ? 'absolute bottom-0 right-1' : shown > 0 ? 'ml-auto -mr-1.5' : 'ml-auto',
-                    )}
-                  />
-                  {shown > 0 && count(shown, `${shown} unread`, mark > 0)}
+                  {shown > 0 && count(shown, `${shown} unread`)}
                   {shortcut && <span className="sr-only">{shortcut}</span>}
                 </NavLink>
               )
@@ -380,19 +353,20 @@ export function Sidebar() {
               const isOpen =
                 hasSubs && !collapsed && (openSubs.has(g.thread.id) || g.subs.some((x) => x.id === current))
               const shown = rolledUpUnread(g, unread, isOpen)
-              openParent = isOpen ? g.thread.id : undefined
-              if (!nested) return <Fragment key={g.thread.id}>{threadRow(g.thread, shown, false)}</Fragment>
+              const busy = atWork(workingIds, g, isOpen)
+              if (!nested) return <Fragment key={g.thread.id}>{threadRow(g.thread, shown, busy, false)}</Fragment>
               return (
                 <div key={g.thread.id}>
                   {threadRow(
                     g.thread,
                     shown,
+                    busy,
                     false,
                     hasSubs ? <SubThreadToggle parent={g.thread} subs={g.subs} open={isOpen} /> : undefined,
                   )}
                   {isOpen && (
                     <div id={`subthreads-${g.thread.id}`}>
-                      {g.subs.map((x) => threadRow(x, ownValue(unread, x.id) ?? 0, true))}
+                      {g.subs.map((x) => threadRow(x, ownValue(unread, x.id) ?? 0, workingIds.has(x.id), true))}
                     </div>
                   )}
                 </div>
@@ -408,34 +382,6 @@ export function Sidebar() {
               </>
             )
           })()}
-        {!search.searching && (
-          <NavLink
-            to="/t/inbox"
-            onClick={opensHere('/t/inbox')}
-            className={(st) => cn(link(st), !collapsed && INBOX_PAD)}
-            {...tip('Inbox')}
-          >
-            <ThreadIcon id="inbox" icon={inbox?.icon} color={inbox?.color} size={28} framed />
-            {text('Inbox')}
-            <BellMark
-              count={inboxMark}
-              className={cn(
-                'text-accent',
-                collapsed ? 'absolute bottom-0 right-1' : inboxUnread > 0 ? 'ml-auto -mr-1.5' : 'ml-auto',
-              )}
-            />
-            {inboxUnread > 0 && count(inboxUnread, `${inboxUnread} unread`, inboxMark > 0)}
-          </NavLink>
-        )}
-        {/* the folded rail has icons only, so the words wait until it is unfolded */}
-        {!search.searching && !collapsed && markAllShown && (
-          <MarkAllRead onChrome onResult={(ok) => setMarkFailed(!ok)} />
-        )}
-        {!search.searching && !collapsed && markAllShown && markFailed && (
-          <p role="status" className="m-0 px-3 text-sm">
-            Not connected, so nothing was marked read.
-          </p>
-        )}
       </nav>
       <div className={cn('border-t border-chrome-line p-2', collapsed ? 'pr-2.5 pl-1' : 'pr-3')}>
         <UtilityMenu collapsed={collapsed} iconPx={NAV_ICON_PX} />

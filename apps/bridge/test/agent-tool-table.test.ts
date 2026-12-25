@@ -92,6 +92,7 @@ describe('a worker is held to its own thread, tool by tool (callTool -> workerRe
     'handoff',
     'slack_reply',
     'schedule_propose',
+    'job_steps',
     'config_propose',
     'create_thread',
     'publish_page',

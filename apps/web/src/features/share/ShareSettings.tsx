@@ -208,9 +208,9 @@ export function ShareTokensPanel({
       </h2>
       <p className="m-0 text-sm text-text-2">
         {shell ? 'In the Talos iPhone app, turn on the share sheet switch below. ' : ''}In Safari or the Home Screen
-        app, an iPhone can't add Talos to the share sheet, so use a Shortcut instead. What you share arrives in Inbox as
-        something to look at, not as an instruction. On Android and desktop Chrome, install Talos and pick it in the
-        share sheet.
+        app, an iPhone can't add Talos to the share sheet, so use a Shortcut instead. Your agent gets what you share as
+        something to look at, not as an instruction, and answers in your main thread. On Android and desktop Chrome,
+        install Talos and pick it in the share sheet.
       </p>
       {error && (
         <p role="alert" className="m-0 text-danger">
@@ -348,7 +348,7 @@ export function ShareTokensPanel({
             <CopyButton text={`Bearer ${created.secret}`} label="header value" />
           </div>
           <p className="m-0 text-text-2">
-            The secret is the key. Anyone who has it can put items in your Inbox until you revoke it.
+            The secret is the key. Anyone who has it can send things to your agent until you revoke it.
           </p>
         </div>
       )}

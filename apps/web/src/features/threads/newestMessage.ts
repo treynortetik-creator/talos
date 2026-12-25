@@ -1,6 +1,7 @@
 // The newest message of a thread by the order its own view draws, so a list row and the bottom of the thread agree (#1749).
 import type { MessageT } from '@talos-app/protocol'
 import { placeSeqOf } from '../../lib/historyPlace.ts'
+import { joinSpoken } from './spokenFollowUp.ts'
 import { orderTimelineRows } from './timelineRows.ts'
 
 export { newestSeq } from './readSeq.ts'
@@ -12,7 +13,7 @@ export { newestSeq } from './readSeq.ts'
  */
 export function newestMessage(list: readonly MessageT[] | undefined): MessageT | undefined {
   if (!list || list.length === 0) return undefined
-  if (list.every((m) => placeSeqOf(m) !== undefined && m.kind !== 'card')) return list.at(-1)
+  if (list.every((m) => placeSeqOf(m) !== undefined && m.kind !== 'card')) return joinSpoken(list).at(-1)
   const rows = orderTimelineRows([...list], [])
   for (let i = rows.length - 1; i >= 0; i--) {
     const m = rows[i]?.message

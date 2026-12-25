@@ -279,10 +279,10 @@ export function AccountSection(_props: SectionProps) {
         </ul>
       </div>
       <div>
-        <h3 className="m-0 mb-1 text-base font-medium">Add a device</h3>
+        <h3 className="m-0 mb-1 text-base font-medium">Connect a phone</h3>
         <p className="m-0 text-text-2">
-          {capital(PHONE_LINK_STEP)}, then open the link it shows on the new device. {agent} asks you to confirm the
-          device on your Mac before it can send anything.
+          {capital(PHONE_LINK_STEP)}, then open the setup link it shows on the new device. {agent} asks you to confirm
+          the device on your Mac before it can send anything.
         </p>
       </div>
       <div className="flex flex-wrap gap-2">

@@ -94,7 +94,7 @@ export const SUMMARY = (n: number, cardTap: boolean): string =>
 /** What a card adds when the thread's screen is the cause (`deadline_refused`: Talos cannot type into it): why, and that Restart fixes it. */
 const screenWords = (name: string, reason: string): string =>
   reason === 'deadline_refused'
-    ? ` Something on its screen is one Talos doesn't recognise, so Talos can't send it messages. Restarting it usually fixes this and keeps the conversation. Restart is in ${name}'s settings, under "Its own agent".`
+    ? ` ${name} is stuck. Restarting it usually helps and keeps the conversation: open ${name} and tap Restart.`
     : ''
 
 export const BODY = {

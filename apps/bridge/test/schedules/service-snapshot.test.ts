@@ -5,6 +5,7 @@ import { existsSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ScheduleSnapshotT } from '@talos-app/protocol'
+import { armDue, newDueState } from '../../src/schedules/due-timer.ts'
 import { failKeys, quietMissKey } from '../../src/schedules/service-shared.ts'
 import { earlierMiss, markAll, noticesFor, oldMissesText, sendStatus } from '../../src/schedules/service-snapshot.ts'
 import { Sidecar } from '../../src/schedules/sidecar.ts'
@@ -32,6 +33,25 @@ const fakeOf = (sidecar: Sidecar, extra: Record<string, unknown> = {}): Fake => 
   }
   return f
 }
+
+test('armDue: a timer just past the next job, one look for all that wait, again only later, and none off a Mac', () => {
+  const asks: string[] = []
+  const f: Fake = {
+    ctx: { mode: 'live', clock: { setTimeout: (_: unknown, ms: number) => asks.push(`in ${ms}`), clearTimeout() {} } },
+    now: () => NOW,
+    due: newDueState(),
+    timers: {},
+    chronos: () => ({ onMac: () => f.mac, startLook: async () => asks.push('look') }),
+    mac: true,
+  }
+  const job = (id: string, today: string) =>
+    ({ id, today, enabled: true, paused: false, runner: 'headless', next_run: '2026-10-05T15:01:00Z' }) as const
+  armDue.call(f, snapOf(job('a', 'pending')))
+  for (let i = 0; i < 2; i++) armDue.call(f, snapOf(job('a', 'waiting'), job('b', 'waiting')))
+  f.mac = false
+  armDue.call(f, snapOf(job('a', 'waiting')))
+  expect(asks).toEqual(['in 60250', 'look', 'in 5000', 'in 5000'])
+})
 
 describe('noticesFor: failures', () => {
   test('a later failed run on the same day is told even though the first one marked the day key', async () => {

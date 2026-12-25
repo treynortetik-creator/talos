@@ -13,6 +13,15 @@ import { processStartTime, sameStart } from '../proc-identity.ts'
 import { REPO_DIR, resolveVersion } from '../version.ts'
 import { lockNotLost } from './lock.ts'
 
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false // our own child: there is no "not allowed" here
+  }
+}
+
 type Params = ConstructorParameters<typeof StdioClientTransport>[0]
 type Live = {
   client: Client
@@ -60,6 +69,8 @@ const identityNow = async (home: string) => JSON.stringify(await bridgeIdentity(
 export class MainBridge {
   private live?: Live
   private session?: AbortController
+  /** Names the Main session that reads the inbox: one per start of Main; a relaunched bridge keeps it. */
+  mainSession = ''
   private restartTimer?: ReturnType<typeof setTimeout>
   /**
    * What a relaunch needs without a Main turn: the last launch parameters and the home whose lock proves we are the supervisor.
@@ -102,6 +113,15 @@ export class MainBridge {
   owns(pid: number) {
     const live = this.live
     return !!live?.start && live.transport.pid === pid && sameStart(live.start, this.startOf(pid))
+  }
+
+  /**
+   * `owns` for the look every second, without starting `ps`: the pid is of a child this process started and verified, the transport
+   * drops it when the child ends, and a signal test sees a dead one before that.
+   */
+  runs(pid: number) {
+    const live = this.live
+    return !!live?.start && !live.dead && live.transport.pid === pid && alive(pid)
   }
 
   /** A bridge runs now. */
@@ -343,8 +363,7 @@ export class MainBridge {
     this.endSession()
     const session = new AbortController()
     this.session = session
-    // One per attach, so per start of Main (a resumed conversation too). A relaunched bridge is told the same one.
-    const mainSession = randomUUID()
+    this.mainSession = randomUUID()
     const instructions = client.getInstructions()
     const instance = new McpServer(client.getServerVersion() ?? { name: 'talos-app', version: '1' }, {
       capabilities: { tools: {} },
@@ -356,7 +375,7 @@ export class MainBridge {
     instance.server.setRequestHandler(CallToolRequestSchema, (req, extra) => {
       session.signal.throwIfAborted()
       const token = req.params._meta?.progressToken
-      const params = { ...req.params, _meta: { ...req.params._meta, [MAIN_SESSION_META]: mainSession } }
+      const params = { ...req.params, _meta: { ...req.params._meta, [MAIN_SESSION_META]: this.mainSession } }
       return (this.live?.client ?? client).callTool(params, undefined, {
         signal: AbortSignal.any([session.signal, extra.signal]),
         timeout: 2_147_483_647, // caller cancellation and the query lifetime bound the call

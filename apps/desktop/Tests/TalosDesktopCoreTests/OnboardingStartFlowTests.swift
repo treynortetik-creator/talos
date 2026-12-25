@@ -29,8 +29,8 @@ struct OnboardingStartFlowTests {
 
   @Test func withAServerAndAnUnconnectedChatWindowThisMacIsConnectedFirst() {
     var f = at(toStart)
-    #expect(f.apply(.agentUp(hasServer: true, thisMacPinned: false)) == [.startMacPairing])
-    #expect(f.step == .thisMac && f.mac == .working)
+    #expect(f.apply(.agentUp(hasServer: true, thisMacPinned: false)) == [.offerMacConnect])
+    #expect(f.step == .thisMac && f.mac == .offer)
     #expect(f.phoneLinkAvailable)
     // the phone is still not offered
     #expect(f.apply(.choosePhone).isEmpty)
@@ -53,6 +53,9 @@ struct OnboardingStartFlowTests {
   @Test func aFailedThisMacStaysAndTryAgainStartsANewOne() {
     var f = at(toStart + [.agentUp(hasServer: true, thisMacPinned: false), .macFailed("no")])
     #expect(f.step == .thisMac && f.mac == .failed("no"))
+    #expect(f.apply(.macTryAgain) == [.offerMacConnect], "never pressed: the button comes back")
+    f.apply(.connectMacPressed)
+    f.apply(.macFailed("no"))
     #expect(f.apply(.macTryAgain) == [.startMacPairing])
     #expect(f.mac == .working)
     #expect(f.apply(.macTryAgain).isEmpty, "Try again is only for a failed try")

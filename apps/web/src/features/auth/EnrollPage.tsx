@@ -8,12 +8,12 @@ import { failure } from '../../lib/failure.ts'
 import { hostWords, MAC_APP_CONNECT, MAC_PHONE_LINK, PAIR_WAYS, useHost } from '../../lib/hostWords.ts'
 import { createHttp } from '../../lib/http.ts'
 import { getShell, inShell } from '../../lib/native/shell.ts'
+import { isNativeShell } from '../../lib/native.ts'
 import { getPlatform } from '../../lib/platform.ts'
 import type { SocketClient } from '../../lib/socketClient.ts'
 import { FailureNote } from '../../ui/FailureNote.tsx'
 import { Button, Input } from '../../ui/index.ts'
-import { markFirstRun } from '../agent-config/firstRun.ts'
-import { Card, EnrollConfirm, EnrollDeadEnd } from './EnrollCards.tsx'
+import { Card, EnrollConfirm, EnrollDeadEnd, pairNames, ScanButton } from './EnrollCards.tsx'
 import { IphoneConnect, IphoneInstall } from './IphoneSteps.tsx'
 import { EnrollError, parseSetupLink, runEnrollment, SETUP_FAILED } from './passkeys.ts'
 import { CONFIRM_WAIT_MS, dropOlderLink, pendingId, readPending, usePendingConfirm } from './pendingConfirm.ts'
@@ -39,11 +39,10 @@ const toTimeout = (s: Step): Step =>
 
 export { CONFIRM_WAIT_MS }
 
-/** This device is pinned: open the queue, refresh /api/me, and note the agent's first device (even when the pinned frame never came). */
+/** This device is pinned: open the queue, and refresh /api/me. */
 async function markPaired(client: SocketClient) {
   client.setPinned?.(true)
   await useSession.getState().refresh()
-  if (useSession.getState().me?.first_run) markFirstRun()
 }
 
 type FollowRefs = {
@@ -76,6 +75,24 @@ function useFollowSetupLink({ ios, installed, run, codeNow, stepNow, homeTimer, 
   }, [ios, installed, run, codeNow, stepNow, homeTimer, show])
 }
 
+// The iPhone app says so (`talosConnect`, then `talos:connect` when it comes late) after the owner pressed Connect on
+// this code, and only then does pairing start without Continue. The word is used up even when the page is past 'ready',
+// so a later 'ready' asks again.
+function useConnectWord(code: string | null, ready: boolean, start: (code: string) => Promise<void>) {
+  useEffect(() => {
+    if (!isNativeShell()) return
+    const go = () => {
+      const w = window as { talosConnect?: unknown }
+      if (!code || w.talosConnect !== code) return
+      delete w.talosConnect
+      if (ready) void start(code)
+    }
+    go()
+    addEventListener('talos:connect', go)
+    return () => removeEventListener('talos:connect', go)
+  })
+}
+
 export function EnrollPage() {
   const nav = useNavigate()
   const client = useTalosClient() as Partial<SocketClient> & ReturnType<typeof useTalosClient>
@@ -86,6 +103,7 @@ export function EnrollPage() {
   const installed = platform.installState() === 'installed'
   const shell = inShell()
   const macApp = getShell() !== null
+  const { computer, device } = pairNames()
   const [code, setCode] = useState<string | null>(() => parseSetupLink(location.hash))
   const [pasted, setPasted] = useState('')
   const [copied, setCopied] = useState(false)
@@ -120,7 +138,7 @@ export function EnrollPage() {
     step.kind === 'paste' && !code,
     client.deviceKey,
     () => nav('/', { replace: true }),
-    () => markPaired(client as SocketClient), // #2209: the pairing that finished may be this agent's first
+    () => markPaired(client as SocketClient),
   )
 
   const start = async (c: string) => {
@@ -155,6 +173,8 @@ export function EnrollPage() {
       setStep({ kind: 'error', message: text, why })
     }
   }
+
+  useConnectWord(code, step.kind === 'ready', start)
 
   // After the device key is registered, wait for the Mac's y/N (device.pinned) with /api/me as a fallback. After
   // CONFIRM_WAIT_MS the screen turns into the timeout state, which says nothing was connected. The listening goes on only because the Mac
@@ -243,7 +263,7 @@ export function EnrollPage() {
             ? MAC_APP_CONNECT
             : host === 'mac'
               ? MAC_PHONE_LINK
-              : `Start pairing on your computer: ${PAIR_WAYS}. Copy the link it gives you, then paste it here.`}
+              : `Start on your computer: ${PAIR_WAYS}. Copy the link, then paste it here.`}
         </p>
       )
       const typeIt = (
@@ -288,7 +308,8 @@ export function EnrollPage() {
           </IphoneConnect>
         )
       return (
-        <Card mascot="pleased" title={`Set up ${agent} on this device`}>
+        <Card mascot="pleased" title={`Connect this ${device}`}>
+          <ScanButton label="Scan the code on your Mac" />
           {whereFrom}
           <Button className="w-full" onClick={() => void pasteClipboard()}>
             Paste setup link
@@ -300,10 +321,10 @@ export function EnrollPage() {
     }
     case 'ready':
       return (
-        <Card mascot="pleased" title={`Set up ${agent} on this device`}>
+        <Card mascot="pleased" title={`Connect this ${device}`}>
           <p className="m-0 text-text-2">
             {shell
-              ? 'This setup link signs you in, then your computer asks you to confirm this device.'
+              ? `This setup link signs you in, then your ${computer} asks you to confirm this ${device}.`
               : `This device will offer to save a passkey: it lets you sign in the way you unlock this device, with no new password. Then ${hostWords(host).computer} asks you to confirm this device.`}
           </p>
           <Button className="w-full" onClick={() => code && void start(code)}>
@@ -333,7 +354,7 @@ export function EnrollPage() {
       )
     case 'done':
       return (
-        <Card mascot="beaming" title="This device is ready">
+        <Card mascot="beaming" title={`This ${device} is ready`}>
           <p role="status" className="m-0 text-text-2">
             Taking you to {agent}…
           </p>

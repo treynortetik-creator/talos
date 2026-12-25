@@ -150,6 +150,7 @@ remove_jobs_here() {
     [ -f "$AGENTS/$label.plist" ] || continue
     if rm -f "$AGENTS/$label.plist"; then echo "  removed $AGENTS/$label.plist"; else ok=1; fi
   done
+  if grep -q 'written by the Chronos installer' "$AGENTS/Talos" 2>/dev/null; then rm -f "$AGENTS/Talos" || ok=1; fi
   return $ok
 }
 

@@ -34,7 +34,7 @@ import { AddedMcpSync } from './main-added-mcp.ts'
 import { MainAgentsHost } from './main-agents-host.ts'
 import { AppSpeaksWatch } from './main-app-speaks.ts'
 import { MainBridge } from './main-bridge.ts'
-import { CONTINUE_PROMPT, cutMarkerFresh, MainContinuation } from './main-continuation.ts'
+import { continuePrompt, cutMarkerFresh, MainContinuation } from './main-continuation.ts'
 import type { MainDeps } from './main-deps.ts'
 import { MainLiveStamp } from './main-live-stamp.ts'
 import { MAIN_HOLD_RETRY_S } from './main-mac-host.ts'
@@ -200,7 +200,8 @@ export class MainSdkHost {
   ) {
     this.bridge = new MainBridge(undefined, undefined, d.audit)
     this.processFile = join(home, 'launch/main-sdk-child.json')
-    this.marker = new MainTurnMarker(d, () => ({ session: this.state.sessionId, times: this.chain.snapshot() }))
+    const now = () => ({ session: this.state.sessionId, times: this.chain.snapshot(), reader: this.bridge.mainSession })
+    this.marker = new MainTurnMarker(d, now)
     this.asked = new MainAsks(cards, () => this.busy && !!this.child && this.state.phase === 'running', d.audit)
   }
   status() {
@@ -398,6 +399,7 @@ export class MainSdkHost {
         active: () => !this.halted && this.input === input,
         audit: this.d.audit,
         report: (text) => this.d.tell?.({ kind: 'sdk_line', text }),
+        working: () => this.busy || this.state.phase !== 'running' || !!this.agents?.backgroundState().live,
         processFile: this.processFile,
         spawned: (child) => {
           this.diag = child
@@ -417,6 +419,7 @@ export class MainSdkHost {
       const marker = this.marker.open(bridgeHome)
       const cut = marker?.session === id && cutMarkerFresh(marker.at, this.d.wallMs())
       if (cut) this.chain.restore(marker.times)
+      const turnBegan = typeof marker?.began === 'number' ? marker.began : undefined
       this.assistantUuid = undefined
       this.inUse.start(cfg.args)
       this.trace = mainTraceStore({ home: bridgeHome, now: this.d.wallMs, audit: this.d.audit })
@@ -468,13 +471,15 @@ export class MainSdkHost {
       void this.pump(child, cfg.agentDir, bridgeHome)
       // `cut` was judged when this launch began: the wait for the CLI to load the conversation is not time Main spent away
       if (cut) {
-        const decision = this.chain.decide(this.d.wallMs() / 1000, ownerRequestPending(bridgeHome))
+        const decision = this.chain.decide(this.d.wallMs() / 1000, ownerRequestPending(bridgeHome, turnBegan))
         if (decision.refusal) {
           this.marker.clear()
           this.d.audit('main_continuation_refused', { why: decision.refusal })
         } else {
           this.d.audit('main_continuation', { count: String(decision.count) })
-          this.send(CONTINUE_PROMPT)
+          if (marker?.reader) this.bridge.mainSession = marker.reader // what the cut turn had read stays its own
+          this.owed = this.queueAge?.hasUnseen() ?? false
+          this.send(continuePrompt(this.owed))
         }
       }
     } catch (error) {
@@ -663,7 +668,7 @@ export class MainSdkHost {
           if (this.state.sessionId) this.d.markConversationSeen?.(this.state.sessionId)
         }
         if (msg.type === 'result') {
-          turnUsage('main', msg, null) // the result carries its duration
+          void turnUsage('main', msg, null) // the result carries its duration
           if (!background) this.asked.withdrawAll() // a card of the turn that ended is not the owner's to answer any more
           if (!background) this.agents?.turnEnded() // and a foreground subagent cannot outlive it
           const home = this.env?.TALOS_APP_HOME ?? this.home
@@ -869,7 +874,7 @@ export class MainSdkHost {
       status.relay?.connected === true &&
       stamp >= this.startedWallMs &&
       this.d.wallMs() - stamp < MAIN_RESTART.bridge_status_max_age_s * 1000 &&
-      (this.bridge.owns(status.pid) || this.d.identity.processGroup(status.pid) === this.process.pid)
+      (this.bridge.runs(status.pid) || this.d.identity.processGroup(status.pid) === this.process.pid)
     if (live !== this.state.bridgeLive) {
       this.state.bridgeLive = live
       this.publish()

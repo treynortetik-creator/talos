@@ -3,9 +3,9 @@ import { Popover, PopoverContent, PopoverTrigger } from '../../ui/index.ts'
 import { BellList } from './BellList.tsx'
 import { BellWithCount } from './BellWithCount.tsx'
 import { setBellOpen, useBellStore } from './store.ts'
-import { waitingWords } from './useBell.ts'
+import { bellWords } from './useBell.ts'
 
-export function BellButton({ count }: { count: number }) {
+export function BellButton({ count, fresh }: { count: number; fresh: boolean }) {
   const open = useBellStore((s) => s.open === 'side')
   return (
     <Popover open={open} onOpenChange={(o) => setBellOpen(o ? 'side' : null)}>
@@ -13,16 +13,16 @@ export function BellButton({ count }: { count: number }) {
         <button
           type="button"
           data-testid="bell-button"
-          aria-label={waitingWords(count)}
-          title="Waiting for you"
+          aria-label={bellWords(count, fresh)}
+          title="Notifications"
           className="relative grid min-h-11 min-w-[min(2.75rem,44px)] place-items-center rounded-button text-on-chrome-2 hover:bg-chrome-hover hover:text-on-chrome"
         >
-          <BellWithCount count={count} />
+          <BellWithCount count={count} fresh={fresh} />
         </button>
       </PopoverTrigger>
       <PopoverContent
         align="start"
-        aria-label="Waiting for you"
+        aria-label="Notifications"
         className="max-h-[min(75dvh,var(--radix-popover-content-available-height))] w-[min(22rem,calc(100vw-1rem))] overflow-hidden p-0"
       >
         <BellList />

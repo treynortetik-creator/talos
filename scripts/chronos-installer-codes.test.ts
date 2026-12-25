@@ -3,7 +3,7 @@
 // way it can fail (documented in its header), and a failed load leaves nothing loaded and nothing launchd would load at the next
 // login. Any other system is refused (exit 1).
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { t as scaled } from '../packages/testkit/src/time-factor.ts'
@@ -88,6 +88,28 @@ describe('apps/chronos/install.sh: exit codes and a failed load leaves nothing b
       expect(chronos(sb).code).toBe(0)
       expect(readFileSync(join(sb.home, '.config', 'chronos', 'config.json'), 'utf8')).toBe(cfg)
       expect(loaded(sb)).toEqual(['io.github.chronos.tick', 'io.github.chronos.ui'])
+    },
+    scaled(120_000),
+  )
+
+  it(
+    'launchd refuses the load once (it still lets go of the old entry): tried again, and both are loaded',
+    () => {
+      const sb = macSandbox()
+      const real = join(sb.root, 'launchctl-real')
+      copyFileSync(join(sb.bin, 'launchctl'), real)
+      chmodSync(real, 0o755)
+      put(
+        sb,
+        'launchctl',
+        `if [ "$1" = bootstrap ] && [ ! -e "${sb.root}/refused" ]; then : > "${sb.root}/refused"; echo 'Bootstrap failed: 5' >&2; exit 5; fi
+exec "${real}" "$@"`,
+      )
+      const r = chronos(sb, [], { CHRONOS_PRINT_TRIES: '3' })
+      expect(r.code, r.out).toBe(0)
+      expect(r.out).not.toContain('Bootstrap failed')
+      expect(loaded(sb)).toEqual(['io.github.chronos.tick', 'io.github.chronos.ui'])
+      expect(existsSync(`${plist(sb, 'tick')}.new`)).toBe(false)
     },
     scaled(120_000),
   )

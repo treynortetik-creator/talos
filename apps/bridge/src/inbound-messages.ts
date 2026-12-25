@@ -11,6 +11,7 @@ import type { Inbound } from './inbound.ts'
 import { BACKLOG_PART_BYTES, backlogRowBytes, type Item, type Of, oneLine } from './inbound-shared.ts'
 import { type BacklogItem, backlogNotification, shownName, textNotification, wrapShared } from './notify.ts'
 import { threadLinks } from './thread-links.ts'
+import { improveThreadName } from './thread-namer.ts'
 
 /**
  * The owner's last message time ("what did I miss" counts from it). Sessions deliver side by side (inbound-lanes.ts), so
@@ -129,6 +130,7 @@ export const messagesFrames = {
     const prev = ctx.store.kvGet('last_owner_ts')
     const replyTo = this.replyContext(f)
     this.record(this.messageRow(it, f))
+    improveThreadName(ctx, f.thread_id, f.text)
     // An earlier message of this thread failed and is still to come: wait behind it for a limited time (inbound-reask.ts). Not seen and
     // not consumed, so the relay still holds it. A Run never waits: it is judged on its own age (onRun), and what waited before it
     // goes first (Inbound.releaseHeld).
@@ -223,6 +225,7 @@ export const messagesFrames = {
       const { files: fs, notes, refMeta } = await this.messageExtras(f)
       const replyTo = this.replyContext(f)
       this.record(this.messageRow(it, f))
+      improveThreadName(ctx, f.thread_id, f.text)
       if (refMeta.memory_path)
         notes.push(
           `(attached note: ${oneLine(refMeta.memory_path)}${refMeta.memory_changed ? ', changed since you opened it' : ''})`,

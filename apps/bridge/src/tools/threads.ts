@@ -33,8 +33,8 @@ export const listThreads: ToolRecord = {
   group: 'core',
   headless: true,
   ...WORKER_NO_THREAD,
-  instructions: `Messages you start yourself (briefs, reminders, results of background work) go to the thread whose name or topic (\`list_threads\` shows each thread's "what goes here" line) matches; never dump everything in General or the default thread.`,
-  told: ['main'],
+  instructions: null,
+  told: [],
   description:
     'List the threads (id, name, topic, kind, notify, unread). When the owner linked a destination, handoff_to is its thread id. `topic` is the owner\'s "what goes here" line: route by it. `unread` counts owner messages in that thread you have been told about and have not answered or touched yet. Also gives default_thread, where proactive messages go when no thread matches.',
   inputSchema: { type: 'object', properties: {} },
@@ -85,10 +85,10 @@ export const createThread: ToolRecord = {
   group: 'core',
   headless: false,
   ...OWN_THREAD,
-  instructions: `If a project or recurring topic has no thread and will produce more than one message this week, \`create_thread\` with a short noun name, then post there once the owner has approved the card; don't create a thread for a one-off answer. To set a thread agent up, say so in the same call (\`session\`, \`folder\`, \`model\`, \`mcp\`, \`instructions\`, and \`parent_id\` for a sub-thread); you may do that, and change it later, without asking him when nothing from outside has reached you since he last spoke.`,
+  instructions: 'For a topic the owner will come back to for weeks, not for one task. Use a short noun name.',
+  workerInstructions: '`parent_id` set to your own thread opens a sub-thread (a sub-thread cannot).',
   told: ['main'],
-  description:
-    'Create a thread for a topic. A thread id is a lowercase letter, then up to 31 lowercase letters, digits or underscores (^[a-z][a-z0-9_]{0,31}$): no hyphens, no capitals, not "all". Leave id out and it is made from the name. Set it up in the same call: its own session, folder, model, MCP list, instructions, and a parent (a sub-thread). Past 20 agent threads it still goes ahead, with a warning to check with the owner. A thin wrapper over `config_propose` (threads.<new_id>): one proposal creates and configures it, and the result says whether it was made (the owner is told what changed and how to undo it) or is a card he approves first. A thread\'s name and topic follow the usual rule (he asked in the last two hours, else a card); its own session, folder, model and MCP list are made at once unless "Lock Talos settings" is on or something from outside reached you since he last spoke (then a card). In a thread\'s own session: `parent_id` must be your own thread (a sub-thread can\'t make threads), and the folder must be inside yours. The card shows in the default thread (yours, in a thread session).',
+  description: `Create a thread for a topic. A thread id is a lowercase letter, then up to 31 lowercase letters, digits or underscores (^[a-z][a-z0-9_]{0,31}$): no hyphens, no capitals, not "all". Leave id out and it is made from the name. Set it up in the same call: its own session, folder, model, MCP list, instructions, and a parent (a sub-thread). The result says whether it was made (the owner is told what changed and how to undo it) or waits on a card. Name and topic go through at once when the owner asked in the last two hours; its own session, folder, model and MCP list unless "Lock Talos settings" is on or something from outside reached you since they last spoke. Past 20 agent threads it adds a warning. In a thread's own session: \`parent_id\` must be your own thread, and the folder must be inside yours. The card shows in the default thread (yours, in a thread session).`,
   liveOnly: true,
   inputSchema: {
     type: 'object',
@@ -122,10 +122,10 @@ export const archiveThread: ToolRecord = {
   group: 'core',
   headless: false,
   ...NOT_FOR_WORKERS,
-  instructions: `When a topic is finished, post a one-line wrap-up and \`archive_thread\` (agent-made threads only); when the owner spoke to you in the last two hours (in the thread he last spoke in, with nothing shared there since) and the settings lock is off, it is archived at once and he is told; otherwise he approves a card, shown in that thread. Its saved file copies are kept.`,
-  told: ['main'],
+  instructions: null,
+  told: [],
   description:
-    "Archive an agent-created thread. Fixed and system threads, and the default thread, cannot be archived. A thin wrapper over `config_propose` (threads.<id>.archived): when the owner spoke to you in the last two hours (in the thread he last spoke in, with nothing shared there since) and the settings lock is off, it is archived at once and he is told; otherwise he approves a card, shown in that thread. Either way the saved file copies are kept. In a thread's own session: only a sub-thread of yours.",
+    "Archive an agent-created thread when its topic is finished, after a one-line wrap-up. Fixed and system threads, and the default thread, cannot be archived. At once when the owner spoke to you in the last two hours (nothing shared there since) and the settings lock is off; otherwise they get a card in that thread. The saved file copies are kept. In a thread's own session: only a sub-thread of yours.",
   liveOnly: true,
   inputSchema: {
     type: 'object',

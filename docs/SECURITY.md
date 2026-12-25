@@ -13,6 +13,10 @@ everyone. The second half is for an IT person. This page describes a new install
 ## What Talos can do on your Mac
 
 - **Files and commands.** Your agent can read and change files and run commands with your own user account.
+- **A folder you drop on a thread.** The Mac app counts it first and copies it only after you press "Give it to Talos". Your agent
+  can read the copy like any other file; your own folder stays as it is, and copying sends no file to your Talos server. Hidden files, key
+  files and instruction files are left out. Talos does not notice a password inside an ordinary file. The copy is in that thread's
+  folder: to take it back, delete it there in the Finder. Your agent may already have read it.
 - **The screen.** Once macOS allows it, your agent can see, click and type in almost any app. "Let my agent use any app" is on
   from the start. The common web browsers, System Settings, Passwords, Keychain Access and iPhone Mirroring stay closed until you add them.
 - **Your approvals.** When your agent uses the mouse and keyboard, it can't press Approve for you or type into Talos's own terminal.
@@ -99,7 +103,7 @@ If your server is put back to an older backup, a device you removed since then c
 
 **Your agent, tricked or misbehaving.** It can do what your account can do: read, change, send and delete, as far as you gave
 it access. Any program running as you, your agent included, could also change Talos's own files, such as the list of devices
-it trusts. Talos looks for such changes every 30 seconds and tells you in your Inbox. A determined program can get around that.
+it trusts. Talos looks for such changes every 30 seconds and tells you in your main thread. A determined program can get around that.
 
 **A link meant for pairing.** It works once, for at most 10 minutes. Your Mac then shows four words and asks you. Say yes only
 if you started it and the words match.
@@ -157,6 +161,8 @@ second bridge with the same key replaces the first.
 - A new passkey needs a live setup code. Five wrong codes from one address lock that address out for 10 minutes. Behind your own proxy this
   works only if the proxy sets `X-Real-IP` to the visitor's address itself and overwrites whatever the visitor sent.
 - A device gets data only after a yes at the Mac. Until then data routes answer `403 device_not_pinned`.
+- You compare four words before that yes, with one exception: in first setup, while no device was ever paired, your click on
+  **Connect this Mac** pairs the Mac app's own window without them. The Mac checks that window's whole key instead.
 - Sessions are 32 random bytes; the relay stores only the hash. The cookie is `__Host-`, `Secure`, `HttpOnly` and
   `SameSite=Strict`. Changes made with the cookie also need a matching `Origin` and a CSRF header.
 - Any signed-in, paired device can remove another. No passkey is asked again for that, or for approving a card.

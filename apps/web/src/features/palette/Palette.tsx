@@ -20,7 +20,6 @@ import { openBugReport } from '../bugreport/store.ts'
 import { useAwaitingOwner } from '../cards/useAwaitingOwner.ts'
 import { isSdkMain, sdkMainControls } from '../session/logic.ts'
 import { useSessionController } from '../session/store.ts'
-import { ThreadEditor } from '../threads/manage/ThreadEditor.tsx'
 import { useVisibleThreads } from '../threads/useThreads.ts'
 import { type ActionCtx, runAction } from './actions.ts'
 import { paletteAllowed } from './allowed.ts'
@@ -202,9 +201,6 @@ export function Palette({
       })()
       return
     }
-    // A palette item that opens another box (New thread) swaps the mode and keeps where focus goes back to.
-    if (r.type === 'act' && r.act.kind === 'ui' && r.act.name === 'newThread')
-      return void usePalette.getState().open('new')
     // Something ran: focus is not sent back to the old button (the key that ran it must not land there), and a held Enter stops here.
     if (viaKey) swallowEnterUntilKeyUp()
     usePalette.setState({ returnTo: null })
@@ -259,17 +255,6 @@ export function Palette({
 
   // a direct usePalette.open() cannot bypass the pointer rule
   if (!paletteAllowed()) return null
-  if (mode === 'new')
-    return (
-      <ThreadEditor
-        open
-        onOpenChange={(o) => !o && close()}
-        onCreated={(id) => {
-          close()
-          nav(`/t/${id}`)
-        }}
-      />
-    )
   return (
     <Dialog open={mode === 'palette'} onOpenChange={(o) => !o && close()}>
       <DialogContent

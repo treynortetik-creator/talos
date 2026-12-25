@@ -147,9 +147,7 @@ describe('asking', () => {
       lines = []
       h = await startHarness({ relay: { relayFeatures: ['schedules/1'] }, appFeatures: [WIDE_FEATURES_FEATURE] })
       const r = await h.bridge.callTool('request_secret', ARGS)
-      expect(r.content[0]?.text).toBe(
-        'not available: update the app or relay. Do not ask the owner to paste the value into the chat instead.',
-      )
+      expect(r.content[0]?.text).toBe('not available: update the app or relay.')
       expect(h.relay.frames.some((f) => (f.raw as { card?: { kind?: string } }).card?.kind === 'secret')).toBe(false)
     },
     TEST_MS,

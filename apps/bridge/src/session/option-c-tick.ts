@@ -6,6 +6,7 @@ import { sdkMainState, withSdkMainTurn } from '../main-wake.ts'
 import { raiseMcpSignInCards } from '../mcp-signin-cards.ts'
 import { removalsOf } from '../owed-removals.ts'
 import type { ThreadRouter } from '../router/router.ts'
+import { stepJobsOf } from '../step-jobs/service.ts'
 import { mcpServersTick } from './main-mcp-servers-tick.ts'
 
 /** What one tick reads of the bridge: `usageSentKey` is the last usage reading sent, and `rememberUsageKey` stores a new one. */
@@ -25,6 +26,9 @@ export function tickOptionC(p: OptionCTickParts): void {
   if (!r || ctx.mode !== 'live') return
   removalsOf(ctx).tick()
   ctx.dialogs?.tick()
+  void stepJobsOf(ctx)
+    .tick()
+    .catch((e) => ctx.log.warn('jobs not looked at', { error: (e as Error).message }))
   ctx.session.pollMain()
   // a server of Main's session that needs a sign-in gets its card (mcp-signin-cards.ts): never rejects
   if (ctx.env.mainSdk) void raiseMcpSignInCards(ctx)

@@ -27,6 +27,7 @@ const HOW = {
   card: 'locked',
   set_status: 'locked',
   schedule_propose: 'locked',
+  job_steps: 'locked',
   config_propose: 'locked',
   create_thread: 'locked',
   handoff: 'locked',
@@ -296,13 +297,9 @@ describe('every tool a worker is given is held to its own thread', () => {
     for (const name of named('via-main')) {
       test(`${name} is forwarded to the main bridge over the socket, with no thread in it (the scoping is the next describe)`, async () => {
         const { ctx, rpcs, touched } = fakeCtx()
-        const r = await callTool(ctx, name, {
-          run_id: 'r1',
-          ok: true,
-          summary: 's',
-          id: 'job',
-          connection: 'cn_0123456789abcdefghijAB',
-        })
+        const all = { run_id: 'r1', ok: true, summary: 's', id: 'job', connection: 'cn_0123456789abcdefghijAB' }
+        const known = TOOL_RECORDS.find((t) => t.name === name)?.inputSchema.properties ?? {}
+        const r = await callTool(ctx, name, Object.fromEntries(Object.entries(all).filter(([k]) => k in known)))
         expect(r.isError).toBeFalsy()
         expect(rpcs).toHaveLength(1)
         expect(rpcs[0]?.tool).toBe(name)

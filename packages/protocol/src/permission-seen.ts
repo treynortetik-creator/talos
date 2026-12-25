@@ -6,6 +6,8 @@ import { z } from 'zod'
 export const CardSeen = z.object({
   /** The home folder of the person whose Mac this is: only a folder under it is called "yours". */
   home: z.string().min(1).max(300).optional().catch(undefined),
+  /** The Mac read the project's own git settings and hooks, and none of them makes a look more than a look. Absent from an older Mac. */
+  git_looks: z.literal(true).optional().catch(undefined),
   /** Clauses that follow "this": "deletes files". An app that does not know one still shows it. */
   finds: z.array(z.string().min(1).max(200)).max(60),
 })
@@ -99,6 +101,8 @@ export function deletesData(value: unknown): boolean {
 /** A finding as a line of its own: a whole sentence as it is, a clause with a capital and a stop. */
 /** The one sentence for all that Talos can't see, also for the words an older Mac has for it (they speak of code the card no longer shows). */
 export const BLIND_FIND = "Talos can't see everything this does."
+/** A step of the project, or a hook of its own that a commit, a push or a pull starts. */
+export const PROJECT_CODE_FIND = "This runs the project's own code, which Talos can't check."
 const OLD_BLIND = /not (?:all be )?shown|inside (?:other commands|a program)/
 export const findSentence = (find: string): string =>
   find === 'downloads from the internet'

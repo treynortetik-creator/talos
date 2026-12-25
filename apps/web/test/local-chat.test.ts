@@ -16,7 +16,7 @@ async function open(postMessage: (request: Record<string, string>) => Promise<st
   await vi.advanceTimersByTimeAsync(0)
   return {
     draft: document.querySelector('textarea')!,
-    send: document.querySelector('button')!,
+    send: document.querySelector<HTMLButtonElement>('form button')!,
     notice: document.querySelector('[role=status]')!,
   }
 }
@@ -27,7 +27,7 @@ afterEach(() => {
   document.body.replaceChildren()
 })
 
-it('starts with Main offline, recovers, and renders reply text literally', async () => {
+it('starts offline, recovers, and renders reply text literally', async () => {
   const api = vi.fn().mockRejectedValueOnce(new Error('starting')).mockResolvedValue(JSON.stringify(history))
   const { send, notice } = await open(api)
   expect(send.disabled).toBe(true)
@@ -99,4 +99,30 @@ it('sends on Return, keeps Shift+Return as a new line, and leaves Return alone w
   expect(press({})).toBe(true)
   await vi.advanceTimersByTimeAsync(0)
   expect(frames).toEqual(['signed line one'])
+})
+
+it('a tapped answer is sent once as signed, keeps what is typed, and the buttons go once it is there', async () => {
+  const asked = { id: 'q', author: 'agent', text: 'What would help?', choices: ['Plan my day', 'Make a checklist'] }
+  const messages: object[] = [asked]
+  const frames: string[] = []
+  const { draft, notice } = await open(async (request) => {
+    if (request.op === 'history') return JSON.stringify({ thread: 'general', messages })
+    if (request.op === 'sign') return `signed ${request.text} ${frames.length}`
+    frames.push(request.frame!)
+    if (frames.length === 1) throw new Error('answer lost')
+    messages.push({ id: 'a', author: 'owner', text: 'Plan my day' })
+    return ''
+  })
+  const buttons = () => [...document.querySelectorAll<HTMLButtonElement>('.choices button')]
+  expect(buttons().map((b) => b.textContent)).toEqual(asked.choices)
+  draft.value = 'half a thought'
+  buttons()[0]!.click()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(notice.textContent).toContain('Could not confirm')
+  buttons()[0]!.click()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(frames).toEqual(['signed Plan my day 0', 'signed Plan my day 0'])
+  expect(buttons()).toEqual([])
+  expect(draft.value).toBe('half a thought')
+  expect(notice.textContent).toBe('')
 })

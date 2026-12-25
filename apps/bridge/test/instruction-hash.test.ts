@@ -7,13 +7,9 @@ describe('what the agent is told', () => {
     expect(text.startsWith(agentInstructions({ worker: true, trust: false }))).toBe(true)
     const memory = text.slice(agentInstructions({ worker: true, trust: false }).length)
     expect(memory).toContain('/home/alex/agent')
-    expect(memory).toContain('wiki/, memory/ and .learnings/ are the one memory shared')
     expect(memory).toContain('/home/alex/agent/scripts/recall.py')
-    expect(memory).toContain('Edit only (no shell writes)')
     expect(memory).toContain('/home/alex/agent/CLAUDE.md')
-    expect(memory).toContain('/home/alex/agent/.claude/rules/')
-    expect(memory).toContain('memory/STATE.md')
-    expect(memory).toContain('memory/personal/')
+    expect(memory).toContain('memory/STATE.md and memory/personal/ belong to the main agent')
     // Main never gets it
     expect(
       agentInstructions({ worker: false, trust: false, env: { TALOS_AGENT_DIR: '/home/alex/agent' } }),
@@ -25,9 +21,7 @@ describe('what the agent is told', () => {
       const opts = { worker, trust: false }
       expect(agentInstructions(opts)).not.toContain('nyx_remember')
       const words = agentInstructions({ ...opts, nyxUrl: 'https://example.com/nyx/' })
-      expect(words).toContain('https://example.com/nyx/page/<returned id>')
-      expect(words).toContain('nyx_remember (action: create')
-      expect(words).toContain('action: update, the same id, the opened version')
+      expect(words).toContain('https://example.com/nyx/page/<id>')
     })
   }
 })

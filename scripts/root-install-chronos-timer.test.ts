@@ -237,7 +237,7 @@ describe('./install.sh on a Mac whose scheduler timer is missing', () => {
   )
 
   it.each([
-    ['the first timer file was just written', 'plutil', '*tick.plist*'],
+    ['the first timer file is in place and the second is being written', 'plutil', '*ui.plist*'],
     ['launchd is asked to load the tick', 'launchctl', '*" bootstrap "*tick.plist*'],
     ['the tick is loaded and the UI is not', 'launchctl', '*" bootstrap "*ui.plist*'],
     ['both are loaded and not checked yet', 'launchctl', '*" print "*'],

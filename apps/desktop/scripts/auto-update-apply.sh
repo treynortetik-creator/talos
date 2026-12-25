@@ -1,99 +1,16 @@
 #!/usr/bin/env bash
 # The last steps of the Mac app's own update, run by the app's `AutoUpdater` from a copy of this file (the checkout it moves may hold
 # the original). Three moving modes (and a fourth that moves nothing, --preflight), so the app can look at the sessions again between moving the checkout and quitting itself:
-#   auto-update-apply.sh --prepare --checkout DIR --commit SHA --result FILE
-#       refuses a checkout with changes of its own (tracked or not), then moves it to SHA (the release's PUBLIC commit, which the
-#       app fetched while waiting) and installs its packages. Any failure puts the checkout back. The app waits for this one.
-#   auto-update-apply.sh --swap --checkout DIR --commit SHA --to REF --zip PATH --sha256 HEX --team TEAM --dest DIR --result FILE
-#                        [--health-file FILE --health-wait SECONDS --version X.Y.Z]
-#       runs the release commit's own install.sh --from-release --no-relay-wait (it checks the zip again, quits Talos, swaps with
-#       the old copy kept and opens the new one). Refused unless the checkout is still on SHA and clean. If install.sh fails, the
-#       checkout goes back to REF and the kept Talos is opened again. The app starts this one in a session of its own: it quits the app.
-#   auto-update-apply.sh --restore --checkout DIR --to REF --result FILE
-#       puts the checkout back on REF (a branch or a commit) and installs its packages: after a prepare when the sessions were no
-#       longer quiet, or when an earlier run was stopped before it said how it ended.
-#   auto-update-apply.sh --preflight --checkout DIR --result FILE
-#       runs ONLY the checks below (the plain-clone preflight and the strong clean check): moves nothing, fetches nothing, installs nothing.
-#       {"v":1,"ok":true,"step":"preflight"}, or ok:false with why "checkout-config" (not a plain clone), "checkout" (no git checkout) or
-#       "dirty". Exit 0 ok, 20 refused, 64 bad arguments. The app calls this before any git call of its own in the checkout.
-# RUNNING THE ARCHIVE MODES: the app must start them as `/bin/bash -p /path/to/auto-update-apply.sh --prepare-archive ...` (or --swap/--restore
-# --archive). Without -p (bash's privileged mode, which ignores exported functions, BASH_ENV, ENV, SHELLOPTS, PS4 and the like) they exit 64
-# before doing anything. They then run themselves again through /usr/bin/env -i with only HOME, USER, LOGNAME, TALOS_JS_RUNTIME, the
-# TALOS_APPLY_MAX_* caps and the proxy variables (when set), PATH=<the TOOL_DIRS folders>, LC_ALL=C and LANG=C, and use only those folders for tools. pnpm also
-# ignores ~/.npmrc, the global npmrc and its own rc. NOTE (a later Swift item): an app home that is only in the environment (TALOS_APP_HOME)
-# no longer reaches install.sh, which then uses the one in desktop.json or the default: the app should pass the resolved app home as an argument.
-# The ARCHIVE checkout (no git anywhere on this path: no git call is made, and the git preflight above does not run). A release's
-# source tarball (talos-source-mac-v<ver>.tar.gz, byte-stable, its sha256 in the signed manifest) is unpacked beside the checkout and
-# swapped in; the checkout it replaces is kept as DIR.previous. DIR.next and DIR.previous are beside DIR (the same folder, so the
-# renames are atomic) and are never followed when they are links (a link there is refused, why "checkout"):
-#   auto-update-apply.sh --prepare-archive --checkout DIR --tarball FILE --sha256 HEX --commit SHA --tag TAG --version VER --result FILE
-#       FILE is copied into a private 0700 folder beside DIR (.apply-tar.XXXXXX, removed on every way out) and ONLY that copy is hashed,
-#       listed and unpacked; its sha256 must be HEX (why "sha256", checked again just before unpacking; a missing or unreadable FILE is
-#       why "tarball"). It is refused before anything is unpacked (why "archive") when it unpacks to more than 2 GB or has more than
-#       200000 entries, or holds an absolute path, a . or .. component, anything outside its single top folder, a device, fifo or socket,
-#       or ANY link (the repo has none; soft and hard links are refused outright, in the listing and again on the unpacked files).
-#       It is unpacked into a fresh DIR.next (a stale one is removed first) without the top folder, owner or setuid bits (the top folder
-#       0755, group and other can not write), DIR.next/.talos-source.json is written ({"v":1,"tag":TAG,"version":VER,"gitSha":SHA},
-#       0644), and the packages are installed there, LOCKED DOWN: pnpm install --frozen-lockfile --ignore-scripts (no lifecycle script
-#       of anything runs: not the root `prepare`, which would run git, and not a workspace package's), with --config.ignore-pnpmfile=true (the flag --ignore-pnpmfile does not exist for rebuild; a
-#       .pnpmfile.cjs is code) and --config.manage-package-manager-versions=false (no other pnpm is fetched for a packageManager pin),
-#       then pnpm -r rebuild of exactly the packages in ARCHIVE_BUILD_ALLOW (the same two as package.json's pnpm.onlyBuiltDependencies:
-#       better-sqlite3 and esbuild, dependencies of workspace members; a test keeps the lists equal). Without pnpm: bun install
-#       --frozen-lockfile --ignore-scripts, which runs NO script at all (so no native build of better-sqlite3, which only the relay
-#       uses, and not esbuild's postinstall, which only checks its binary). A packages failure removes DIR.next, why "deps". DIR is
-#       never touched. The result carries the digest of the tree (every file's sha256 and mode, every folder, every link,
-#       fifo and the like, the stamp and node_modules included, taken after the packages are installed): {"v":1,"ok":true,"step":"prepare-archive","tree_sha256":"HEX"}.
-#       Failures: {"v":1,"ok":false,"step":"prepare-archive","why":W} with W: tarball (FILE missing or unreadable), sha256, archive,
-#       deps, checkout (DIR.next is a link, or the private folder or DIR.next could not be made). Exit 0 ok; 20 refused (nothing
-#       changed); 21 stopped by a signal (stopped, nothing changed: DIR.next and the private copy removed); 64 bad arguments.
-#   auto-update-apply.sh --swap --archive --checkout DIR --zip PATH --sha256 HEX --team TEAM --dest DIR --commit SHA --version VER
-#                        --tree-sha256 HEX --result FILE [--health-file FILE --health-wait SECONDS] [--to REF: ignored]
-#       --commit, --version and --tree-sha256 are required. Refused, nothing moved (exit 20), unless DIR.next holds a tree whose stamp
-#       says that commit and version (why "checkout", also for a link in the way) and whose digest, recomputed here before any rename,
-#       is the --tree-sha256 prepare printed (why "archive": the stamp is the script's own file and proves nothing alone). Then DIR
-#       becomes DIR.previous (an older one is deleted first; a git checkout converts this way on its first archive update) and DIR.next
-#       becomes DIR, and the NEW tree's install.sh --from-release runs exactly as in the git swap, with the same health gate. When it
-#       fails, or the new app is not healthy, or the swap is stopped, the new tree is removed and DIR.previous is DIR again, undone by how
-#       far the swap got ("restored":true|false, as in the git swap). Exits as the git swap: 0, 21 failed (restored or not), 22 not
-#       healthy or rollback_failed.
-#   auto-update-apply.sh --restore --archive --checkout DIR --result FILE
-#       puts DIR.previous back as DIR (the current DIR is removed): the app's way back after a crash. Refused (why "checkout", exit 20)
-#       without a DIR.previous that has a valid stamp or a .git folder, or with a link in the way. 21 if a rename failed.
-# The health gate (--swap with --health-file): after install.sh put the new app in place and opened it, the swap waits up to
-# --health-wait seconds (default 300) for the NEW app's own report that it came up healthy, the file it writes once it is (named
-# for its version, removed here before the swap so no older one counts). The old app never writes it. No report in time, or the
-# swap stopped while it waits: install.sh --rollback puts the kept previous app back, the checkout goes back to REF, the result says
-# "unhealthy", and the previous app is opened. This runs in the swap's own session, so it happens whether or not the new app ever
-# started. If the rollback itself fails, the checkout stays with the app that is installed, the kept copy (.Talos.app.previous)
-# is left where it is, and the result says "rollback_failed".
-# The relay is not waited for: a newer bridge talks to an older relay through the features each side lists (features-cap.ts), and
-# the relay updates on its own.
-# The outcome goes to --result (JSON, 0600) before Talos is opened again: {"v":1,"ok":true,"step":"prepared|swapped|restored"} or
-# {"v":1,"ok":false,"step":"...","why":"<AutoUpdate.Failure>","restored":true|false} ("restored" only when the checkout had moved).
-# Exit codes: 0 done; 20 refused or failed with nothing moved; 21 failed after the checkout moved (put back, or "restored": false);
-# 22 the new app did not report healthy and was rolled back (or the rollback failed: see the result);
-# 64 bad arguments. git and pnpm (or bun, when there is no pnpm) come from PATH (the app passes its login shell's) in the git modes.
-# The ARCHIVE modes ignore the caller's PATH: every system tool (tar, shasum/sha256sum, find, stat, cp, mv, awk, ...) is resolved by tool() to a
-# full path in the TOOL_DIRS folders (/usr/bin /bin /usr/sbin /sbin: ONE assignment near the top, no override at run time, no environment
-# variable consulted), and PATH itself, for the children they start, is exactly those folders. pnpm and bun
-# are taken by ABSOLUTE path from --pnpm FILE and --bun FILE (each an executable regular file, else exit 64; the git modes ignore them):
-# the runtime is bun when TALOS_JS_RUNTIME=bun or there is no --pnpm, else pnpm; with neither given, prepare-archive refuses, why "deps".
-# pnpm runs with PATH=<the TOOL_DIRS folders>:<its own folder> (it needs node, found after the system folders). The new tree is trusted once its sha256
-# checked out, and some of its code does run before the swap: pnpm reads its .npmrc, bun its bunfig.toml, and the allowlisted packages'
-# own install scripts (esbuild's postinstall, better-sqlite3's) run in it; no other script of the tree does (--ignore-scripts, no pnpmfile).
-# The checkout is a folder an agent can write to (its .git/config, hooks and refs), so every git call here runs hardened (g below): no
-# fsmonitor program and no hook runs, no GIT_* variable from the caller steers it, no system or user git config is read, no prompt,
-# stdin from /dev/null. Moving to a commit also needs HEAD (and a --restore REF, and the swap's way back to REF) to be in the release's
-# history: a checkout with commits of its own is refused (why "local-commits", exit 20, nothing moved), never moved back to and installed;
-# a release older than HEAD is refused as "older-release".
-# The checkout's own files steer git as well (config keys, .git/info/attributes, grafts, refs/replace, a .git that is a link), so before
-# any other git call preflight() refuses a checkout that is not a plain clone (why "checkout-config"): .git a real folder, every key of
-# its own config on a short list, none of those control files, --show-toplevel the checkout itself. The clean check also sees files hidden
-# by .git/info/exclude, a planted .gitignore, and assume-unchanged / skip-worktree entries (what the tracked .gitignore files ignore is
-# left alone: `clean`). The release's commit is fetched only from --repo-url (an https address the app
-# gives), never from the checkout's own remote. This is a TRIPWIRE for the git path: the main protection is the write guard on the
-# checkout's folder (kit/hooks/pre-tool-guard.py, apps/bridge/src/guards/rules.ts); the real fix is the sha256-pinned release tarball
-# (the archive checkout, which has no .git at all).
+#   --prepare           moves the checkout to the release's commit and installs its packages; the app waits for it
+#   --swap              runs the release's install.sh, waits for the new app's healthy report, and goes back when there is none
+#   --swap ... --resume the guard (AutoUpdaterGuard.swift): the same swap, cut short; nothing is installed again
+#   --restore           puts the checkout back
+#   --preflight         only the checks; moves nothing
+#   --prepare-archive, --swap --archive, --restore --archive: the same with a sha256-pinned source tarball instead of git, run as
+#                       /bin/bash -p, with a clean environment and tools from TOOL_DIRS only
+# Every argument, answer, reason and exit code, and why each check is there: docs/auto-update-apply.md. Change both together.
+# In short: 0 done; 20 refused, nothing moved; 21 failed after the checkout moved; 22 rolled back or rollback_failed; 64 bad arguments.
+# The checkout is a folder an agent can write to, so every git call here runs hardened (g below).
 # An archive mode must run privileged (bash -p): with the user id unchanged, bash then ignores the caller's exported functions (BASH_FUNC_*),
 # BASH_ENV, ENV, SHELLOPTS and BASHOPTS for itself (PS4, CDPATH and GLOBIGNORE are still imported: the clean re-exec below drops them before
 # anything uses them, and the exported functions are dropped from the environment of every child the same way). Decided with keywords
@@ -114,12 +31,7 @@ set -uo pipefail
 TOOL_DIRS="/usr/bin /bin /usr/sbin /sbin"
 TOOL_PATH="${TOOL_DIRS// /:}"
 # The archive modes start over with a CLEAN environment: the script runs itself again through `/usr/bin/env -i` with only the variables below,
-# so nothing the caller exported reaches any child of the archive path (pnpm, bun, the new tree's install.sh, open, osascript, tar, ...):
-# not exported functions (BASH_FUNC_x%%, which bash -p ignores for THIS shell but which stay in the environment for every child bash),
-# not SHELLOPTS, TAR_OPTIONS, GZIP, NODE_OPTIONS, npm_config_*, PERL5OPT, PERL5LIB, TMPDIR, PS4, CDPATH, GLOBIGNORE, ... What is passed:
-# PATH=<the TOOL_DIRS folders>, LC_ALL=C, LANG=C, and (when set) HOME, USER, LOGNAME, TALOS_JS_RUNTIME, the two TALOS_APPLY_MAX_* caps, and the proxy
-# variables the packages' download may need. install.sh needs nothing else (it reads TMPDIR, defaulting to /tmp, and TALOS_APP_HOME, see
-# below). The second run is told by its first argument, --env-cleaned, which only the app (whoever builds the argument list) could add.
+# told by its first argument, --env-cleaned (why, and what is passed: docs/auto-update-apply.md).
 if [ "$ARCHIVE_ARGS" = 1 ] && [ "${1:-}" != --env-cleaned ]; then
   clean=(PATH="$TOOL_PATH" LC_ALL=C LANG=C)
   for v in HOME USER LOGNAME TALOS_JS_RUNTIME TALOS_APPLY_MAX_BYTES TALOS_APPLY_MAX_ENTRIES HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy; do
@@ -136,7 +48,7 @@ if [ "$ARCHIVE_ARGS" = 1 ]; then
   fi
   shift
 fi
-MODE="" CHECKOUT="" COMMIT="" ZIP="" PIN="" TEAM="" DEST="" RESULT="" TO="" HEALTH="" HEALTH_WAIT=300 NEWV="" REPO_URL="" RELEASE_VER="" ARCHIVE=0 TARBALL="" TAG="" TREE="" PNPM_BIN="" BUN_BIN="" GIT_BIN=git
+RESUME=0 MODE="" CHECKOUT="" COMMIT="" ZIP="" PIN="" TEAM="" DEST="" RESULT="" TO="" HEALTH="" HEALTH_WAIT=300 NEWV="" REPO_URL="" RELEASE_VER="" ARCHIVE=0 TARBALL="" TAG="" TREE="" PNPM_BIN="" BUN_BIN="" GIT_BIN=git
 while [ $# -gt 0 ]; do
   case "$1" in
     --checkout|--commit|--zip|--sha256|--team|--dest|--result|--to|--health-file|--health-wait|--version|--repo-url|--release-version|--tarball|--tag|--tree-sha256|--git|--pnpm|--bun)
@@ -150,12 +62,17 @@ while [ $# -gt 0 ]; do
       esac
       shift 2 ;;
     --archive) ARCHIVE=1; shift ;;
+    --resume) RESUME=1; shift ;;
     --prepare|--swap|--restore|--preflight|--prepare-archive) [ -z "$MODE" ] || { echo "auto-update-apply: one mode only" >&2; exit 64; }; MODE="${1#--}"; shift ;;
     *) echo "auto-update-apply: unknown argument $1" >&2; exit 64 ;;
   esac
 done
 [ -n "$MODE" ] && [ -n "$CHECKOUT" ] && [ -n "$RESULT" ] || { echo "auto-update-apply: a mode, --checkout and --result are required" >&2; exit 64; }
 SEMVER_RE='^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$'
+if [ "$RESUME" = 1 ] && { [ "$MODE" != swap ] || [ "$ARCHIVE" = 1 ] || [ -z "$HEALTH" ] || [ -z "$NEWV" ]; }; then
+  echo "auto-update-apply: --resume goes with a git --swap that has --health-file and --version" >&2; exit 64
+fi
+if [ "$RESUME" = 1 ] && ! [[ "$NEWV" =~ $SEMVER_RE ]]; then echo "auto-update-apply: --version is X.Y.Z" >&2; exit 64; fi
 if [ "$ARCHIVE" = 1 ]; then
   case "$MODE" in swap|restore) ;; *) echo "auto-update-apply: --archive goes with --swap or --restore" >&2; exit 64 ;; esac
 fi
@@ -185,7 +102,7 @@ case "$MODE" in
       [[ "$PIN" =~ ^[0-9a-f]{64}$ ]] && [[ "$TEAM" =~ ^[A-Z0-9]{10}$ ]] && [ -f "$ZIP" ] && [ -n "$DEST" ] \
         || { echo "auto-update-apply: --swap --archive needs --zip, --sha256, --team and --dest" >&2; exit 64; }
     else
-    [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] && [ -n "$TO" ] && [[ "$PIN" =~ ^[0-9a-f]{64}$ ]] && [[ "$TEAM" =~ ^[A-Z0-9]{10}$ ]] && [ -f "$ZIP" ] && [ -n "$DEST" ] \
+    [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] && [ -n "$TO" ] && [[ "$PIN" =~ ^[0-9a-f]{64}$ ]] && [[ "$TEAM" =~ ^[A-Z0-9]{10}$ ]] && { [ -f "$ZIP" ] || [ "$RESUME" = 1 ]; } && [ -n "$DEST" ] \
       || { echo "auto-update-apply: --swap needs --commit, --to, --zip, --sha256, --team and --dest" >&2; exit 64; }
     fi
     [[ "$HEALTH_WAIT" =~ ^[0-9]{1,5}$ ]] || { echo "auto-update-apply: --health-wait is whole seconds" >&2; exit 64; } ;;
@@ -195,7 +112,7 @@ esac
 tool() { local d; for d in $TOOL_DIRS; do [ -x "$d/$1" ] && { printf '%s' "$d/$1"; return 0; }; done; printf '%s' "/usr/bin/$1"; }
 LS="$(tool ls)" GREP="$(tool grep)" MKTEMP="$(tool mktemp)" RM="$(tool rm)" MV="$(tool mv)" AWK="$(tool awk)" PS="$(tool ps)" SLEEP="$(tool sleep)" SEQ="$(tool seq)" BASH_BIN="$(tool bash)" OPEN="$(tool open)" OSASCRIPT="$(tool osascript)"
 TAR="$(tool tar)" SHASUM="$(tool shasum)" SHA256SUM="$(tool sha256sum)" FIND="$(tool find)" STAT="$(tool stat)" CP="$(tool cp)" GZIP="$(tool gzip)" CHMOD="$(tool chmod)" MKDIR="$(tool mkdir)"
-HEAD="$(tool head)" WC="$(tool wc)" TR="$(tool tr)" SED="$(tool sed)" SORT="$(tool sort)" DIRNAME="$(tool dirname)" PRINTF="$(tool printf)"
+HEAD="$(tool head)" WC="$(tool wc)" TR="$(tool tr)" SED="$(tool sed)" SORT="$(tool sort)" DIRNAME="$(tool dirname)" PRINTF="$(tool printf)" CODESIGN="$(tool codesign)"
 GIT_RUN=(/usr/bin/env -i GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 GIT_OPTIONAL_LOCKS=0 GIT_NO_REPLACE_OBJECTS=1)
 for v in PATH HOME LANG LC_ALL TMPDIR http_proxy https_proxy no_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY; do
   [ -z "${!v:-}" ] || GIT_RUN+=("$v=${!v}")
@@ -346,9 +263,12 @@ move_back() {
   local ref="$1"
   preflight || return 1
   in_release "$ref" || return 1
+  # cut short before the packages are in: the old commit is there and its packages may not be, so the app runs --restore again (restoreCheckout)
+  : 2>/dev/null > "$("$DIRNAME" "$RESULT")/packages-due" || true
   if g show-ref --verify --quiet "refs/heads/$ref"; then g checkout --quiet "$ref" || return 1
   else g checkout --quiet --detach "$ref" || return 1; fi
   deps >/dev/null 2>&1 || say "warning: the packages of $ref could not be installed again"
+  "$RM" -f "$("$DIRNAME" "$RESULT")/packages-due"
   return 0
 }
 
@@ -582,197 +502,16 @@ if [ "$MODE" = prepare-archive ]; then
   result true
   exit 0
 fi
-if [ "$ARCHIVE" = 1 ] && [ "$MODE" = restore ]; then
-  # only a release tree (a valid stamp) or a git clone (a .git folder) is put back as DIR
-  if [ -L "$CHECKOUT" ] || [ -L "$PREV" ] || [ ! -d "$PREV" ] || { ! stamp_ok "$PREV" && { [ -L "$PREV/.git" ] || [ ! -d "$PREV/.git" ]; }; }; then
-    result false checkout; say "there is no $PREV (with a release stamp or a .git) to put back, or a link is in the way; nothing was changed" >&2; exit 20
-  fi
-  aside="$CHECKOUT.discard.$$"
-  if [ -e "$CHECKOUT" ]; then "$MV" "$CHECKOUT" "$aside" || { result false checkout true; exit 21; }; fi
-  if "$MV" "$PREV" "$CHECKOUT"; then
-    if put_back_landed; then rm_tree "$aside" || true; result true; say "$PREV is $CHECKOUT again"; exit 0; fi
-    result false checkout false; say "$PREV did not land as $CHECKOUT; look at $CHECKOUT and $aside" >&2; exit 21
-  fi
-  [ ! -e "$aside" ] || "$MV" "$aside" "$CHECKOUT"
-  if [ -e "$CHECKOUT" ]; then result false checkout true; else result false checkout false; fi
-  say "could not put $PREV back" >&2; exit 21
-fi
-
-if [ "$ARCHIVE" != 1 ] && ! preflight; then
-  say "$CHECKOUT is not a plain git clone ($PF_WHY); nothing was changed" >&2
-  # a swap runs after the checkout moved: nothing here can put it back safely, and the result says so
-  if [ "$MODE" = swap ]; then result false "$PF_WHY" false; exit 21; fi
-  result false "$PF_WHY"; exit 20
-fi
-
-if [ "$MODE" = preflight ]; then
-  clean || { result false dirty; say "the checkout $CHECKOUT has changes of its own (or hides some): ${CLEAN_WHAT:-unreadable}; nothing was changed" >&2; exit 20; }
-  result true; say "the checkout is a plain clone with no changes of its own"; exit 0
-fi
-
-if [ "$MODE" = restore ]; then
-  in_release "$TO" || { result false local-commits; say "$TO is not in the history of $COMMIT; nothing was changed" >&2; exit 20; }
-  if move_back "$TO"; then result true; say "the checkout is back on $TO"; exit 0; fi
-  result false checkout false; say "could not put the checkout back on $TO" >&2; exit 21
-fi
-
-if [ "$MODE" = prepare ]; then
-  # A checkout with nothing of its own changed: an edited install.sh would decide the swap.
-  clean || { result false dirty; say "the checkout $CHECKOUT has changes of its own: ${CLEAN_WHAT:-unreadable}; nothing was changed" >&2; exit 20; }
-  OLD_REF="$(g symbolic-ref --quiet --short HEAD 2>/dev/null || g rev-parse HEAD)"
-  # The release's commit, from the public repo (fetched while the app waited; once more here if it is not there).
-  if ! g cat-file -e "$COMMIT^{commit}" 2>/dev/null; then
-    fetch_release "$COMMIT" >/dev/null 2>&1 || fetch_release --tags >/dev/null 2>&1 || true
-    g cat-file -e "$COMMIT^{commit}" 2>/dev/null || { result false checkout; say "commit $COMMIT is not in the public repo" >&2; exit 20; }
-  fi
-  # HEAD must be in the release's history: a checkout with commits of its own is not moved (and so never moved back to and installed).
-  # A release that is OLDER than HEAD (the commit is in HEAD's history) is its own refusal: the app decides what to do about it.
-  HEAD_NOW="$(g rev-parse --verify --quiet 'HEAD^{commit}')"
-  if ! g merge-base --is-ancestor "$HEAD_NOW" "$COMMIT" 2>/dev/null; then
-    if g merge-base --is-ancestor "$COMMIT" "$HEAD_NOW" 2>/dev/null; then
-      result false older-release; say "the release is older than the checkout; nothing was changed" >&2; exit 20
-    fi
-    release_sibling "$HEAD_NOW" || { result false local-commits; say "the checkout has commits that are not in the release's history; nothing was changed" >&2; exit 20; }
-    say "the checkout is on an older public release ($HEAD_NOW), which is not in the history of $COMMIT"
-  fi
-  # From here the checkout moves: any way out but success puts it back (a SIGKILL cannot be caught; the app restores then).
-  DONE=0
-  undo() {
-    DONE=1
-    if move_back "$OLD_REF"; then result false "$1" true; else result false "$1" false; fi
-    exit 21
-  }
-  trap '[ "$DONE" = 1 ] || undo stopped' EXIT
-  trap 'exit 143' TERM
-  trap 'exit 129' HUP
-  trap 'exit 130' INT
-  g checkout --quiet --detach "$COMMIT" || undo checkout
-  [ "$(g rev-parse HEAD)" = "$COMMIT" ] || undo checkout
-  say "the checkout is on $COMMIT (it was on $OLD_REF)"
-  release_tag
-  deps || undo deps
-  DONE=1
-  result true
-  exit 0
-fi
-
-# swap: still the prepared commit, still clean, or nothing is swapped (the checkout goes back to REF). With --archive: the prepared
-# DIR.next goes in place of DIR (DIR becomes DIR.previous), and a way out puts them back.
-DONE=0
 # The kit's `current` link as it was before ensure_kit moved it ("none" when there was no link): fail_back and roll_back put it back, so an update that
 # does not happen leaves the kit on the release the old app runs from. Set only once ensure_kit has run; nothing here can fail the way out.
+# The same target stands in KIT_PREV_FILE, for a run that did not make the move itself: the guard, and --restore after a swap that was cut short.
+KIT_PREV_FILE="$("$DIRNAME" "$RESULT")/kit-before-swap"
 KIT_RELINK_SCRIPT="" KIT_PY="" KIT_VENDOR="" KIT_PREV=""
 kit_current_back() {
-  [ -n "$KIT_PREV" ] && [ -n "$KIT_PY" ] && [ -f "$KIT_RELINK_SCRIPT" ] || return 0
-  kit_py "$KIT_PY" -I -B "$KIT_RELINK_SCRIPT" relink --vendor "$KIT_VENDOR" --target "$KIT_PREV" >/dev/null 2>&1 \
-    || say "could not put the kit's current link back on $KIT_PREV" >&2
+  local out; [ -n "$KIT_PREV" ] && [ -n "$KIT_PY" ] && [ -f "$KIT_RELINK_SCRIPT" ] || return 0
+  out="$(kit_py "$KIT_PY" -I -B "$KIT_RELINK_SCRIPT" relink --vendor "$KIT_VENDOR" --target "$KIT_PREV" 2>&1)" \
+    && "$RM" -f "$KIT_PREV_FILE" || say "could not put the kit's current link back on $KIT_PREV: ${out##*$'\n'}" >&2
   KIT_PREV=""
-}
-put_back() { if [ "$ARCHIVE" = 1 ]; then archive_put_back; else move_back "$TO"; fi; }
-fail_back() {
-  DONE=1
-  kit_current_back
-  if put_back; then result false "$1" true; else result false "$1" false; fi
-}
-trap '[ "$DONE" = 1 ] || { fail_back stopped; exit 21; }' EXIT
-trap 'exit 143' TERM
-trap 'exit 129' HUP
-trap 'exit 130' INT
-if [ "$ARCHIVE" = 1 ]; then
-  archive_move_in; rc=$?
-  if [ "$rc" = 1 ]; then DONE=1; result false checkout; say "$NEXT is not a prepared release (or a link is in the way); nothing was changed" >&2; exit 20; fi
-  if [ "$rc" = 3 ]; then DONE=1; result false archive; say "$NEXT is not the tree --prepare-archive digested; nothing was changed" >&2; exit 20; fi
-  if [ "$rc" != 0 ]; then fail_back checkout; say "could not move $NEXT into place" >&2; exit 21; fi
-  say "$NEXT is now $CHECKOUT (the one before is $PREV)"
-elif [ "$(g rev-parse HEAD 2>/dev/null)" != "$COMMIT" ] || ! clean; then
-  fail_back checkout; say "the checkout $CHECKOUT is no longer the prepared commit, or has changes of its own${CLEAN_WHAT:+: $CLEAN_WHAT}" >&2; exit 21
-fi
-# The release's own install.sh: it checks the zip again (sha256, codesign, Gatekeeper, the team), quits Talos, swaps with the old
-# copy kept, and opens the new one. A failure there leaves the old app in place (install.sh's own rule).
-[ -z "$HEALTH" ] || "$RM" -f "$HEALTH"
-INSTALLED=0
-plist_version() { /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$1/Contents/Info.plist" 2>/dev/null || true; }
-BEFORE_VERSION="$(plist_version "$DEST/Talos.app")"
-# The app is updated and healthy; the INSTALLED Chronos (the copy in ~/.local/share/chronos) follows the new checkout. refresh-live.sh (in the
-# new tree) compares the copy with the checkout itself, so it needs no old and new commit, and decides the rest (installed and Talos's own, the
-# scheduler runs from the copy, no job running, new starts held while the files are replaced). It says one line and always exits 0: a Chronos
-# that was not refreshed never undoes or fails the update, and it never changes the result file (already written).
-chronos_refresh() {
-  local script="$CHECKOUT/apps/chronos/refresh-live.sh"
-  [ -f "$script" ] && [ ! -L "$script" ] || return 0
-  # nobody reads this output (it goes to the apply log): the scheduler must not mark an old-clone notice as told
-  CHRONOS_OLD_CLONE_UNSEEN=1 "$BASH_BIN" "$script" </dev/null || true
-  return 0
-}
-# Whether the new app is in place: known from the bundle itself, so a swap stopped in the middle of install.sh (after its rename,
-# before it returned) is still rolled back, never left as a new app on old code.
-installed_new() {
-  [ "$INSTALLED" = 1 ] && return 0
-  local now; now="$(plist_version "$DEST/Talos.app")"
-  [ -n "$NEWV" ] && [ "$now" = "$NEWV" ] && [ "$now" != "$BEFORE_VERSION" ]
-}
-# Every process running from the installed app's own executable, by its full path: nothing else is ever signalled.
-app_pids() {
-  local exe="$DEST/Talos.app/Contents/MacOS/Talos"
-  "$PS" -axo pid=,comm= 2>/dev/null | "$AWK" -v e="$exe" '{ p = $1; sub(/^[ \t]*[0-9]+[ \t]+/, ""); if ($0 == e) print p }'
-}
-# A new app that hangs would not quit when install.sh --rollback asks it to: it is stopped first (TERM, 10 s, then KILL).
-stop_new_app() {
-  local pids i
-  pids="$(app_pids)"
-  [ -n "$pids" ] || return 0
-  say "stopping the new app (pid $(echo $pids))"
-  kill -TERM $pids 2>/dev/null || true
-  for i in $("$SEQ" 1 20); do [ -z "$(app_pids)" ] && return 0; "$SLEEP" 0.5; done
-  pids="$(app_pids)"
-  [ -z "$pids" ] || kill -KILL $pids 2>/dev/null || true
-  for i in $("$SEQ" 1 10); do [ -z "$(app_pids)" ] && return 0; "$SLEEP" 0.5; done
-  return 0
-}
-# After the swap: the new app stopped, the kept previous app back (install.sh --rollback), the checkout back, the result, then the
-# previous app opened (it posts the line). A rollback that fails leaves the checkout with the installed app and the kept copy.
-roll_back() {  # roll_back <reason> [why for the result, default unhealthy] [the line to say instead of the health line]
-  local rb why="${2:-unhealthy}"
-  DONE=1
-  kit_current_back
-  say "${3:-the new app did not report healthy ($1); putting the previous one back}" >&2
-  stop_new_app
-  "$BASH_BIN" "$CHECKOUT/apps/desktop/scripts/install.sh" --rollback --dest "$DEST" --no-open </dev/null
-  rb=$?
-  if [ "$rb" != 0 ]; then
-    result false rollback_failed false
-    say "install.sh --rollback failed (exit $rb); the previous app is still kept beside it" >&2
-  elif put_back; then result false "$why" true
-  else result false "$why" false; fi
-  "$OPEN" "$DEST/Talos.app" || true
-}
-# Stopped at any point: a report already written means the new app came up (never rolled back then); a new app in place without
-# one is rolled back; otherwise nothing was swapped and only the checkout goes back.
-FOLDERS_DONE=0   # 1: follow_folders came to its end, and has said what it had to say
-KEEP_NEW=0   # 1: the new app is in place and healthy; what is left (the agent folders) never brings the old one back
-on_stop() {
-  [ "$DONE" = 1 ] && return 0
-  if [ "$KEEP_NEW" = 1 ] || { installed_new && [ -n "$HEALTH" ] && [ -s "$HEALTH" ]; }; then
-    DONE=1
-    # the agent folders had their turn cut short, or never got it: said, never silent
-    if [ "$FOLDERS_DONE" = 0 ] && folders_due; then folders_warn "was brought up to the new kit release: the update was stopped first"; fi
-    result true; return 0
-  fi
-  if installed_new; then roll_back stopped; else fail_back stopped; fi
-  exit 21
-}
-trap on_stop EXIT
-# The sealed kit release of the new tree, before the app is quit or swapped: every SDK thread starts from `current` (worker-hook.ts checkRelease), so
-# no new app should start without one. An update moves forward on purpose, hence --activate. A kit problem NEVER blocks the update (a blocked updater
-# can never deliver the fix): it is said in one line here, written to the result as kit_warning, and the update goes on. The bridge tells the owner
-# how to install the kit when it is really missing. Before ensure moves `current`, its target is kept: fail_back and roll_back put it back.
-KIT_WARNING="" KIT_READY="" FOLDERS_SCRIPT="$CHECKOUT/kit/scripts/talos-update.py"   # KIT_READY: the python3, once ensure_kit has made or found the release
-kit_warn() {  # kit_warn <one line>: the log line and the result's extra field (one line, nothing that would break the JSON)
-  local w="${1%%$'\n'*}"
-  w="$(printf '%s' "$w" | LC_ALL=C "$TR" -cd ' !#-[]-~' | "$HEAD" -c 300)"   # printable ASCII only (no quote, no backslash): a cut can never split a character
-  say "kit: $w" >&2
-  KIT_WARNING="$(printf '%s' "${KIT_WARNING:+$KIT_WARNING; }$w" | "$HEAD" -c 600)"   # one field, whatever number of steps had something to say
-  RESULT_EXTRA=",\"kit_warning\":\"$KIT_WARNING\""
 }
 # The python3 for the kit step, found the way the bridge does (apps/bridge/src/supervisor/worker-hook.ts appPython, then the PATH): TALOS_PYTHON only
 # when it is an absolute executable file whose real name is python3[.N], not a #! script, and either root's own or inside the real
@@ -800,7 +539,7 @@ kit_vet_python() {
   [[ "$p" = /* ]] && [ -f "$p" ] && [ -x "$p" ] || return 1
   real="$(kit_real_file "$p")" || return 1
   [[ "${real##*/}" =~ ^python3(\.[0-9]+)*$ ]] || return 1
-  [ "$("$HEAD" -c 2 "$real" 2>/dev/null | "$TR" -d '\000')" != '#!' ] || return 1
+  [ "$("$HEAD" -c 2 "$real" 2>/dev/null | LC_ALL=C "$TR" -d '\000')" != '#!' ] || return 1
   me="$(/usr/bin/id -u)"
   read -r u m g < <(kit_owner_mode "$real") || return 1
   (( (8#$m & 8#022) == 0 )) || return 1   # the file itself: nobody but its owner can write it, and no admin exception
@@ -849,6 +588,218 @@ kit_python() {
 }
 # /usr/bin/python3 is an xcrun launcher that obeys DEVELOPER_DIR, SDKROOT and TOOLCHAINS: the kit's python runs without them (also under the archive modes' env -i, which has none)
 kit_py() { /usr/bin/env -u DEVELOPER_DIR -u SDKROOT -u TOOLCHAINS "$@"; }
+kit_prev_load() {
+  [ -s "$KIT_PREV_FILE" ] && KIT_PY="$(kit_python)" || return 0
+  KIT_RELINK_SCRIPT="$CHECKOUT/kit/scripts/plugin-release.py"
+  KIT_VENDOR="$(kit_py "$KIT_PY" -I -B "$KIT_RELINK_SCRIPT" paths 2>/dev/null </dev/null | "$SED" -n 's/^vendor=//p')"
+  [ -z "$KIT_VENDOR" ] || KIT_PREV="$("$HEAD" -n 1 "$KIT_PREV_FILE")"
+}
+if [ "$ARCHIVE" = 1 ] && [ "$MODE" = restore ]; then
+  # only a release tree (a valid stamp) or a git clone (a .git folder) is put back as DIR
+  if [ -L "$CHECKOUT" ] || [ -L "$PREV" ] || [ ! -d "$PREV" ] || { ! stamp_ok "$PREV" && { [ -L "$PREV/.git" ] || [ ! -d "$PREV/.git" ]; }; }; then
+    result false checkout; say "there is no $PREV (with a release stamp or a .git) to put back, or a link is in the way; nothing was changed" >&2; exit 20
+  fi
+  kit_prev_load; kit_current_back
+  aside="$CHECKOUT.discard.$$"
+  if [ -e "$CHECKOUT" ]; then "$MV" "$CHECKOUT" "$aside" || { result false checkout true; exit 21; }; fi
+  if "$MV" "$PREV" "$CHECKOUT"; then
+    if put_back_landed; then rm_tree "$aside" || true; result true; say "$PREV is $CHECKOUT again"; exit 0; fi
+    result false checkout false; say "$PREV did not land as $CHECKOUT; look at $CHECKOUT and $aside" >&2; exit 21
+  fi
+  [ ! -e "$aside" ] || "$MV" "$aside" "$CHECKOUT"
+  if [ -e "$CHECKOUT" ]; then result false checkout true; else result false checkout false; fi
+  say "could not put $PREV back" >&2; exit 21
+fi
+
+if [ "$ARCHIVE" != 1 ] && [ "$RESUME" != 1 ] && ! preflight; then
+  say "$CHECKOUT is not a plain git clone ($PF_WHY); nothing was changed" >&2
+  # a swap runs after the checkout moved: nothing here can put it back safely, and the result says so
+  if [ "$MODE" = swap ]; then result false "$PF_WHY" false; exit 21; fi
+  result false "$PF_WHY"; exit 20
+fi
+
+if [ "$MODE" = preflight ]; then
+  clean || { result false dirty; say "the checkout $CHECKOUT has changes of its own (or hides some): ${CLEAN_WHAT:-unreadable}; nothing was changed" >&2; exit 20; }
+  result true; say "the checkout is a plain clone with no changes of its own"; exit 0
+fi
+
+if [ "$MODE" = restore ]; then
+  in_release "$TO" || { result false local-commits; say "$TO is not in the history of $COMMIT; nothing was changed" >&2; exit 20; }
+  kit_prev_load; kit_current_back   # while the new tree, whose script does it, is still there
+  if move_back "$TO"; then result true; say "the checkout is back on $TO"; exit 0; fi
+  result false checkout false; say "could not put the checkout back on $TO" >&2; exit 21
+fi
+
+if [ "$MODE" = prepare ]; then
+  # A checkout with nothing of its own changed: an edited install.sh would decide the swap.
+  clean || { result false dirty; say "the checkout $CHECKOUT has changes of its own: ${CLEAN_WHAT:-unreadable}; nothing was changed" >&2; exit 20; }
+  OLD_REF="$(g symbolic-ref --quiet --short HEAD 2>/dev/null || g rev-parse HEAD)"
+  # The release's commit, from the public repo (fetched while the app waited; once more here if it is not there).
+  if ! g cat-file -e "$COMMIT^{commit}" 2>/dev/null; then
+    fetch_release "$COMMIT" >/dev/null 2>&1 || fetch_release --tags >/dev/null 2>&1 || true
+    g cat-file -e "$COMMIT^{commit}" 2>/dev/null || { result false checkout; say "commit $COMMIT is not in the public repo" >&2; exit 20; }
+  fi
+  # HEAD must be in the release's history: a checkout with commits of its own is not moved (and so never moved back to and installed).
+  # A release that is OLDER than HEAD (the commit is in HEAD's history) is its own refusal: the app decides what to do about it.
+  HEAD_NOW="$(g rev-parse --verify --quiet 'HEAD^{commit}')"
+  if ! g merge-base --is-ancestor "$HEAD_NOW" "$COMMIT" 2>/dev/null; then
+    if g merge-base --is-ancestor "$COMMIT" "$HEAD_NOW" 2>/dev/null; then
+      result false older-release; say "the release is older than the checkout; nothing was changed" >&2; exit 20
+    fi
+    release_sibling "$HEAD_NOW" || { result false local-commits; say "the checkout has commits that are not in the release's history; nothing was changed" >&2; exit 20; }
+    say "the checkout is on an older public release ($HEAD_NOW), which is not in the history of $COMMIT"
+  fi
+  # From here the checkout moves: any way out but success puts it back (a SIGKILL cannot be caught; the app restores then).
+  DONE=0
+  undo() {
+    DONE=1
+    if move_back "$OLD_REF"; then result false "$1" true; else result false "$1" false; fi
+    exit 21
+  }
+  trap '[ "$DONE" = 1 ] || undo stopped' EXIT
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  g checkout --quiet --detach "$COMMIT" || undo checkout
+  [ "$(g rev-parse HEAD)" = "$COMMIT" ] || undo checkout
+  say "the checkout is on $COMMIT (it was on $OLD_REF)"
+  release_tag
+  deps || undo deps
+  DONE=1
+  result true
+  exit 0
+fi
+
+# swap: still the prepared commit, still clean, or nothing is swapped (the checkout goes back to REF). With --archive: the prepared
+# DIR.next goes in place of DIR (DIR becomes DIR.previous), and a way out puts them back.
+DONE="$RESUME"   # a resumed swap that is stopped decides nothing: the timer starts it again
+put_back() { if [ "$ARCHIVE" = 1 ]; then archive_put_back; else move_back "$TO"; fi; }
+fail_back() {
+  DONE=1
+  kit_current_back
+  if put_back; then result false "$1" true; else result false "$1" false; fi
+}
+trap '[ "$DONE" = 1 ] || { fail_back stopped; exit 21; }' EXIT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+trap 'exit 130' INT
+if [ "$RESUME" = 1 ]; then :   # the checkout moved before the Mac went away
+elif [ "$ARCHIVE" = 1 ]; then
+  archive_move_in; rc=$?
+  if [ "$rc" = 1 ]; then DONE=1; result false checkout; say "$NEXT is not a prepared release (or a link is in the way); nothing was changed" >&2; exit 20; fi
+  if [ "$rc" = 3 ]; then DONE=1; result false archive; say "$NEXT is not the tree --prepare-archive digested; nothing was changed" >&2; exit 20; fi
+  if [ "$rc" != 0 ]; then fail_back checkout; say "could not move $NEXT into place" >&2; exit 21; fi
+  say "$NEXT is now $CHECKOUT (the one before is $PREV)"
+elif [ "$(g rev-parse HEAD 2>/dev/null)" != "$COMMIT" ] || ! clean; then
+  fail_back checkout; say "the checkout $CHECKOUT is no longer the prepared commit, or has changes of its own${CLEAN_WHAT:+: $CLEAN_WHAT}" >&2; exit 21
+fi
+# The release's own install.sh: it checks the zip again (sha256, codesign, Gatekeeper, the team), quits Talos, swaps with the old
+# copy kept, and opens the new one. A failure there leaves the old app in place (install.sh's own rule).
+[ -z "$HEALTH" ] || [ "$RESUME" = 1 ] || "$RM" -f "$HEALTH"
+INSTALLED=0
+RESUME_FILE="swap-guard.sh"   # AutoUpdaterGuard.swift writes it, apps/chronos/bin/chronos-tick.sh runs it
+RESUME_PAUSE=20
+RESUME_TRIES=12   # how often the guard tries to put the previous app back, five minutes apart
+# The version of an app, or nothing when it can't be read. PlistBuddy writes its errors to stdout (no file, an empty one), so its words count
+# only when it succeeded and they start as a version does: an error taken for a version would pass a missing or cut-off app as a good one.
+plist_version() {
+  local v
+  v="$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$1/Contents/Info.plist" 2>/dev/null)" || return 0
+  case "$v" in [0-9]*) printf '%s\n' "$v" ;; esac
+}
+BEFORE_VERSION="$(plist_version "$DEST/Talos.app")"
+# The app is updated and healthy; the INSTALLED Chronos (the copy in ~/.local/share/chronos) follows the new checkout. refresh-live.sh (in the
+# new tree) compares the copy with the checkout itself, so it needs no old and new commit, and decides the rest (installed and Talos's own, the
+# scheduler runs from the copy, no job running, new starts held while the files are replaced). It says one line and always exits 0: a Chronos
+# that was not refreshed never undoes or fails the update, and it never changes the result file (already written).
+chronos_refresh() {
+  local script="$CHECKOUT/apps/chronos/refresh-live.sh"
+  [ -f "$script" ] && [ ! -L "$script" ] || return 0
+  # nobody reads this output (it goes to the apply log): the scheduler must not mark an old-clone notice as told
+  CHRONOS_OLD_CLONE_UNSEEN=1 "$BASH_BIN" "$script" </dev/null || true
+  return 0
+}
+# Whether the new app is in place: known from the bundle itself, so a swap stopped in the middle of install.sh (after its rename,
+# before it returned) is still rolled back, never left as a new app on old code.
+installed_new() {
+  [ "$INSTALLED" = 1 ] && return 0
+  local now; now="$(plist_version "$DEST/Talos.app")"
+  [ -n "$NEWV" ] && [ "$now" = "$NEWV" ] && [ "$now" != "$BEFORE_VERSION" ]
+}
+# Every process running from the installed app's own executable, by its full path: nothing else is ever signalled.
+app_pids() {
+  local exe="$DEST/Talos.app/Contents/MacOS/Talos"
+  "$PS" -axo pid=,comm= 2>/dev/null | "$AWK" -v e="$exe" '{ p = $1; sub(/^[ \t]*[0-9]+[ \t]+/, ""); if ($0 == e) print p }'
+}
+# A new app that hangs would not quit when install.sh --rollback asks it to: it is stopped first (TERM, 10 s, then KILL).
+stop_new_app() {
+  local pids i
+  pids="$(app_pids)"
+  [ -n "$pids" ] || return 0
+  say "stopping the new app (pid $(echo $pids))"
+  kill -TERM $pids 2>/dev/null || true
+  for i in $("$SEQ" 1 20); do [ -z "$(app_pids)" ] && return 0; "$SLEEP" 0.5; done
+  pids="$(app_pids)"
+  [ -z "$pids" ] || kill -KILL $pids 2>/dev/null || true
+  for i in $("$SEQ" 1 10); do [ -z "$(app_pids)" ] && return 0; "$SLEEP" 0.5; done
+  return 0
+}
+# After the swap: the new app stopped, the kept previous app back (install.sh --rollback), the checkout back, the result, then the
+# previous app opened (it posts the line). A rollback that fails leaves the checkout with the installed app and the kept copy.
+roll_back() {  # roll_back <reason> [why for the result, default unhealthy] [the line to say instead of the health line]
+  local rb why="${2:-unhealthy}"
+  DONE=1
+  kit_current_back
+  say "${3:-the new app did not report healthy ($1); putting the previous one back}" >&2
+  stop_new_app
+  "$BASH_BIN" "$CHECKOUT/apps/desktop/scripts/install.sh" --rollback --dest "$DEST" --no-open </dev/null
+  rb=$?
+  if [ "$RESUME" = 1 ]; then   # nobody else is left to try: what counts is which app is in place now
+    if new_in_place; then
+      [ "$rb" != 0 ] || rb=3   # the kept copy was this same version (the owner had installed it again): nothing went back
+    elif [ -n "$(plist_version "$DEST/Talos.app")" ]; then rb=0; fi
+    if [ "$rb" != 0 ]; then
+      say "install.sh --rollback failed (exit $rb)" >&2
+      "$OPEN" "$DEST/Talos.app" || true
+      case "$rb" in 3|4|10) give_up ;; *) try_later ;; esac   # nothing kept, or not a Talos this Mac may go back to: no later try changes that
+    fi
+  fi
+  if [ "$rb" != 0 ]; then
+    result false rollback_failed false
+    say "install.sh --rollback failed (exit $rb); the previous app is still kept beside it" >&2
+  elif put_back; then result false "$why" true
+  else result false "$why" false; fi
+  "$OPEN" "$DEST/Talos.app" || true
+}
+# Stopped at any point: a report already written means the new app came up (never rolled back then); a new app in place without
+# one is rolled back; otherwise nothing was swapped and only the checkout goes back.
+FOLDERS_DONE=0   # 1: follow_folders came to its end, and has said what it had to say
+KEEP_NEW=0   # 1: the new app is in place and healthy; what is left (the agent folders) never brings the old one back
+on_stop() {
+  [ "$DONE" = 1 ] && return 0
+  if [ "$KEEP_NEW" = 1 ] || { installed_new && [ -n "$HEALTH" ] && [ -s "$HEALTH" ]; }; then
+    DONE=1
+    # the agent folders had their turn cut short, or never got it: said, never silent
+    if [ "$FOLDERS_DONE" = 0 ] && folders_due; then folders_warn "was brought up to the new kit release: the update was stopped first"; fi
+    result true; return 0
+  fi
+  if installed_new; then roll_back stopped; else fail_back stopped; fi
+  exit 21
+}
+trap on_stop EXIT
+# The sealed kit release of the new tree, before the app is quit or swapped: every SDK thread starts from `current` (worker-hook.ts checkRelease), so
+# no new app should start without one. An update moves forward on purpose, hence --activate. A kit problem NEVER blocks the update (a blocked updater
+# can never deliver the fix): it is said in one line here, written to the result as kit_warning, and the update goes on. The bridge tells the owner
+# how to install the kit when it is really missing. Before ensure moves `current`, its target is kept: fail_back and roll_back put it back.
+[ "$RESUME" = 1 ] || "$RM" -f "$KIT_PREV_FILE"   # never the note of an earlier update
+KIT_WARNING="" KIT_READY="" FOLDERS_SCRIPT="$CHECKOUT/kit/scripts/talos-update.py"   # KIT_READY: the python3, once ensure_kit has made or found the release
+kit_warn() {  # kit_warn <one line>: the log line and the result's extra field (one line, nothing that would break the JSON)
+  local w="${1%%$'\n'*}"
+  w="$(printf '%s' "$w" | LC_ALL=C "$TR" -cd ' !#-[]-~' | "$HEAD" -c 300)"   # printable ASCII only (no quote, no backslash): a cut can never split a character
+  say "kit: $w" >&2
+  KIT_WARNING="$(printf '%s' "${KIT_WARNING:+$KIT_WARNING; }$w" | "$HEAD" -c 600)"   # one field, whatever number of steps had something to say
+  RESULT_EXTRA=",\"kit_warning\":\"$KIT_WARNING\""
+}
 ensure_kit() {
   local py out script="$CHECKOUT/kit/scripts/plugin-release.py" vendor prev
   py="$(kit_python)" || py=""
@@ -859,6 +810,7 @@ ensure_kit() {
     if [ -L "$vendor/current" ]; then prev="$(readlink "$vendor/current")"; else prev=none; fi
     [ -n "$prev" ] || prev=none
     KIT_PY="$py" KIT_RELINK_SCRIPT="$script" KIT_VENDOR="$vendor" KIT_PREV="$prev"
+    ( umask 077; printf '%s\n' "$prev" > "$KIT_PREV_FILE" ) 2>/dev/null || true   # for --resume, which starts without KIT_PREV
   fi
   out="$(kit_py "$py" -I -B "$script" ensure --source "$CHECKOUT/kit" --activate </dev/null 2>&1)" \
     || { kit_warn "the sealed kit release could not be made: $out"; return 0; }
@@ -883,6 +835,132 @@ follow_folders() {
   kit_py ${home:+"TALOS_APP_HOME=$home"} TALOS_UPDATE_STEP_TIMEOUT=120 "$KIT_READY" -I -B "$FOLDERS_SCRIPT" folders </dev/null \
     || folders_warn "could be brought up to the new kit release; the lines above in the update log say which and what to run"
 }
+if [ "$RESUME" = 1 ]; then
+  SWAP_DIR="$("$DIRNAME" "$RESULT")"
+  # started every five minutes: a swap that runs decides itself, and one guard is enough (-ww: with no terminal ps cuts long lines)
+  swap_runs() { "$PS" -axww -o pid=,command= 2>/dev/null | "$AWK" -v r="--result $RESULT" 'index($0, "auto-update-apply.sh --swap") && index($0, r) && !index($0, "--resume") { f = 1 } END { exit !f }'; }
+  guard_runs() {
+    local p; p="$("$HEAD" -n 1 "$SWAP_DIR/swap-guard.pid" 2>/dev/null)"
+    [[ "$p" =~ ^[0-9]+$ ]] && [ "$p" != "$$" ] || return 1
+    case "$("$PS" -ww -p "$p" -o command= 2>/dev/null)" in *"--result $RESULT "*--resume*) return 0 ;; esac
+    return 1
+  }
+  if swap_runs || guard_runs; then exit 0; fi
+  # seen by the app (AutoUpdater.guardAlive): while this runs, an app that opens does not put the checkout back at the same time
+  ( umask 077; echo "$$" > "$SWAP_DIR/swap-guard.pid" ) 2>/dev/null || true
+  resume_over() { "$RM" -f "$SWAP_DIR/$RESUME_FILE" "$SWAP_DIR/swap-guard.pid" "$SWAP_DIR/swap-guard.tries"; exit "$1"; }
+  # ended: this swap wrote its result, or the app settled the update itself and removed its record. A swap whose own way back failed has not
+  # ended while nobody has read that: the new app does as soon as it can start.
+  settled() {
+    [ -f "$SWAP_DIR/pending.json" ] || return 0
+    [ -s "$RESULT" ] && ! "$GREP" -q '"why":"rollback_failed"' "$RESULT"
+  }
+  tries="$("$HEAD" -n 1 "$SWAP_DIR/swap-guard.tries" 2>/dev/null)"
+  [[ "$tries" =~ ^[0-9]{1,3}$ ]] || tries=0
+  [ "$tries" = 0 ] || [ "$HEALTH_WAIT" -le 60 ] || HEALTH_WAIT=60   # it had its long wait the first time
+  # The previous app is not back (a full disk, another install at work): this file stays, so the timer tries again. A try that cannot be counted (the
+  # disk is full) still ends: a day after the swap.
+  try_later() {
+    "$RM" -f "$ZIP"   # nothing installs it any more, and it makes room
+    if [ $((tries + 1)) -lt "$RESUME_TRIES" ]; then
+      if ( umask 077; echo "$((tries + 1))" > "$SWAP_DIR/swap-guard.tries" ) 2>/dev/null \
+        || [ -n "$("$FIND" "$SWAP_DIR/$RESUME_FILE" -mtime -1 2>/dev/null)" ]; then
+        say "the previous app is not back yet; trying again in five minutes" >&2
+        "$RM" -f "$SWAP_DIR/swap-guard.pid"
+        exit 22
+      fi
+    fi
+    give_up
+  }
+  # No app will start to say this one, so the app that is there is run for its one fixed line (UpdateGaveUp.swift). Only a copy signed by this
+  # team whose sealed Info.plist knows the mode: an older one would start as the whole app. 60 s each at most; it changes nothing here.
+  tell_owner() {
+    local c p n req="=anchor apple generic and identifier \"app.talos.desktop\" and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = \"$TEAM\""
+    "$RM" -f "$SWAP_DIR/gave-up"; ( umask 077; : > "$SWAP_DIR/gave-up" ) 2>/dev/null   # the app speaks only with this mark there
+    for c in "$DEST/Talos.app" "$DEST/.Talos.app.old" "$DEST/.Talos.app.previous"; do
+      [ -d "$c" ] && [ ! -L "$c" ] && "$CODESIGN" --verify --strict -R "$req" "$c" >/dev/null 2>&1 || continue
+      [ "$(/usr/libexec/PlistBuddy -c 'Print :TalosUpdateGaveUpLine' "$c/Contents/Info.plist" 2>/dev/null)" = true ] || continue
+      /usr/bin/env -i HOME="${HOME:-}" PATH="$TOOL_PATH" "$c/Contents/MacOS/Talos" --update-gave-up </dev/null >/dev/null 2>&1 &
+      p=$! n=0
+      while kill -0 "$p" 2>/dev/null && [ "$n" -lt 60 ]; do "$SLEEP" 1; n=$((n + 1)); done
+      kill -KILL "$p" 2>/dev/null
+      wait "$p" 2>/dev/null && return 0 || say "$c could not send the line for the owner (exit $?)" >&2
+    done
+    say "the owner could not be told in the chat" >&2
+  }
+  give_up() {
+    say "giving up: the previous app could not be put back" >&2
+    result false rollback_failed false
+    tell_owner
+    resume_over 22
+  }
+  # install.sh's own lock (one install or rollback at a time in this folder). One from before the Mac started has no owner any more, whatever
+  # process has its number now.
+  APP_LOCK="$DEST/.Talos.app.lock"
+  boot="$(/usr/sbin/sysctl -n kern.boottime 2>/dev/null | "$SED" -n 's/^{ sec = \([0-9]*\).*/\1/p')"
+  for l in "$APP_LOCK" "$APP_LOCK.takeover"; do
+    made="$("$STAT" -f %m "$l" 2>/dev/null)"
+    if [[ "$boot" =~ ^[0-9]+$ ]] && [[ "$made" =~ ^[0-9]+$ ]] && [ "$made" -lt "$boot" ]; then "$RM" -rf "$l"; fi
+  done
+  new_in_place() { [ "$(plist_version "$DEST/Talos.app")" = "$NEWV" ]; }
+  # what a swap still does once the new app is healthy. The app settles the moment it is, so no result is owed then.
+  after_update() {
+    ensure_kit
+    follow_folders
+    "$RM" -f "$KIT_PREV_FILE"
+    settled || result true
+    chronos_refresh
+    say "updated"
+    resume_over 0
+  }
+  leave_settled() { if [ ! -s "$RESULT" ] && new_in_place; then after_update; fi; resume_over 0; }
+  settled && leave_settled
+  # no Talos.app (killed between the two renames of install.sh), or one whose version cannot be read (cut while it was written): a kept copy
+  # takes its place, the previous version first
+  if [ -z "$(plist_version "$DEST/Talos.app")" ]; then
+    kept=""
+    for c in "$DEST/.Talos.app.old" "$DEST/.Talos.app.previous"; do
+      [ -d "$c" ] && [ ! -L "$c" ] || continue
+      v="$(plist_version "$c")"
+      if [ -n "$v" ] && [ "$v" != "$NEWV" ]; then kept="$c"; break; fi
+      [ -z "$v" ] || [ -n "$kept" ] || kept="$c"
+    done
+    if [ -n "$kept" ]; then
+      "$MKDIR" "$APP_LOCK" 2>/dev/null || { say "an install or a rollback holds $APP_LOCK" >&2; try_later; }
+      echo "$$" > "$APP_LOCK/pid"
+      trap '"$RM" -rf "$APP_LOCK"' EXIT
+      if [ -e "$DEST/Talos.app" ] || [ -L "$DEST/Talos.app" ]; then "$RM" -rf "$DEST/.Talos.app.damaged"; "$MV" "$DEST/Talos.app" "$DEST/.Talos.app.damaged"; fi
+      if "$MV" "$kept" "$DEST/Talos.app"; then say "put $kept back as Talos.app"; else say "could not put $kept back as Talos.app" >&2; try_later; fi
+      "$RM" -rf "$APP_LOCK"; trap - EXIT
+    else
+      say "there is no whole Talos.app and no kept copy" >&2; give_up
+    fi
+  fi
+  "$SLEEP" "$RESUME_PAUSE"   # the app may be starting at login by itself: never a second open
+  if ! new_in_place; then
+    # the old app: it finds pending.json with no swap at work, puts the checkout back and tells the owner (AutoUpdate.settle)
+    say "the update to $NEWV was cut short before the new app was in place; opening the app that is there"
+    kit_prev_load; kit_current_back
+    [ -n "$(app_pids)" ] || "$OPEN" "$DEST/Talos.app" || true
+    resume_over 0
+  fi
+  INSTALLED=1
+  say "the update to $NEWV was cut short after the new app was in place; waiting for its healthy report"
+  [ -n "$(app_pids)" ] || "$OPEN" "$DEST/Talos.app" || true
+  waited=0
+  until [ -s "$HEALTH" ]; do
+    settled && leave_settled
+    if [ "$waited" -ge "$HEALTH_WAIT" ]; then
+      new_in_place || resume_over 0   # the owner has installed another version meanwhile: that one stays
+      kit_prev_load
+      roll_back "no report in ${HEALTH_WAIT}s after a restart"
+      resume_over 22
+    fi
+    "$SLEEP" 1
+    waited=$((waited + 1))
+  done
+  after_update
+fi
 ensure_kit
 "$BASH_BIN" "$CHECKOUT/apps/desktop/scripts/install.sh" --from-release "$ZIP" --sha256 "$PIN" --team "$TEAM" --dest "$DEST" --no-relay-wait </dev/null
 rc=$?
@@ -900,6 +978,7 @@ if [ "$rc" = 0 ]; then
   follow_folders
   FOLDERS_DONE=1
   DONE=1
+  "$RM" -f "$KIT_PREV_FILE"   # the update stays: nothing may put the kit back any more
   result true
   chronos_refresh
   say "updated"

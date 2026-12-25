@@ -21,7 +21,7 @@ struct NativeFixtureTests {
     #expect(
       Set(w.keys) == [
         "ready", "notify", "badge", "open_external", "haptic", "threads", "pair_status", "companion_state", "companion_reply",
-        "terminal_view", "terminal_resume", "terminal_leave", "pick_folder", "shell_pane", "shell_pane_close", "run_witness", "capture_ack",
+        "terminal_view", "terminal_resume", "terminal_leave", "pick_folder", "dropped_folder", "shell_pane", "shell_pane_close", "run_witness", "capture_ack",
         "new_pair_code", "modal_view", "controls_view",
       ])
     for (type, entry) in w {
@@ -35,7 +35,7 @@ struct NativeFixtureTests {
     #expect(
       Set(n.keys) == [
         "navigate", "compose", "enroll_code", "companion_reply_request", "companion_replies", "notify_permission",
-        "terminal_sessions", "terminal_resume_result", "terminal_select", "run_result", "folder_picked", "capture_drop",
+        "terminal_sessions", "terminal_resume_result", "terminal_select", "run_result", "folder_picked", "folder_dropped", "capture_drop",
       ])
     let cases: [(String, NativeToWeb)] = [
       ("compose", .compose(threadId: "general", text: "Hello from the shell.")),
@@ -48,6 +48,7 @@ struct NativeFixtureTests {
       ("terminal_select", .terminalSelect(session: "general")),
       ("run_result", .runResult(clientMsgId: "m_01JBF3V7Q8K2M4N6P8R0S1T2V3", ok: false, reason: .expired)),
       ("folder_picked", .folderPicked(req: "r12", path: "/Users/alex/Projects")),
+      ("folder_dropped", .folderDropped(req: "r12", name: "Family recipes", drop: "5F0C2E7A9B1D4C3E8A6F7B2D1E9C0A54")),
       ("capture_drop", .captureDrop(req: "r12", threadId: nil, dataB64: "iVBORw0KGgo=", width: 1280, height: 800)),
     ]
     for (type, msg) in cases {

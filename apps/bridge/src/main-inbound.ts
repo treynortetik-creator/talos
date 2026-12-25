@@ -4,12 +4,14 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { neutralizeControlTags } from '@talos-app/protocol'
 import { agentLockPath, lockHeld } from './app-managed.ts'
+import { callMainSession } from './call-note.ts'
 import { type BridgeContext, postSystemNotice } from './context.ts'
 import { writeFileAtomic } from './fsutil.ts'
 import { redelivered } from './main-resend.ts'
 import { MAIN_SWITCH_TOLD_FILE, mainSwitchState, raiseMainWake } from './main-wake.ts'
 import type { Notification } from './notify.ts'
 import { notePeerTaint } from './peer/service.ts'
+import { owesAnswer } from './reply-debt.ts'
 import { askIfArrived, ownerDecides, settled } from './router/handover-retry.ts'
 import { readSmallFile } from './small-file.ts'
 import { BridgeStopping } from './stopping.ts'
@@ -35,6 +37,10 @@ function prepare(db: Database, now = Date.now()) {
     if (!fields.some((f) => f.name === 'was_claimed')) db.run('ALTER TABLE main_inbound ADD COLUMN was_claimed INTEGER')
     // which SDK session a row was handed to; null when it was none, or unknown
     if (!fields.some((f) => f.name === 'handed_to')) db.run('ALTER TABLE main_inbound ADD COLUMN handed_to TEXT')
+    // 1 once a read's result with this row was written towards Main; without it Main cannot have seen it
+    if (!fields.some((f) => f.name === 'landed')) db.run('ALTER TABLE main_inbound ADD COLUMN landed INTEGER')
+    // batch ids of later rows that an answer confirmed: they still name everything up to here
+    if (!fields.some((f) => f.name === 'also')) db.run('ALTER TABLE main_inbound ADD COLUMN also TEXT')
     db.run('CREATE INDEX IF NOT EXISTS main_inbound_owner_at ON main_inbound(owner_at) WHERE owner_at IS NOT NULL')
   }).immediate()
   prepared.add(db)
@@ -61,6 +67,15 @@ export class MainQueueAge {
       return !!this.connection().query('SELECT 1 FROM main_inbound WHERE batch_id IS NULL LIMIT 1').get()
     } catch {
       return false
+    }
+  }
+  /** Is there a message Main has not seen: never handed out, or lost on the way to it? */
+  hasUnseen(): boolean {
+    try {
+      const unseen = 'SELECT 1 FROM main_inbound WHERE batch_id IS NULL OR landed IS NULL LIMIT 1'
+      return !!this.connection().query(unseen).get()
+    } catch {
+      return this.hasUnread()
     }
   }
   oldest(): number | undefined {
@@ -115,7 +130,8 @@ export function claimMainInbound(db: Database, acknowledged?: string, session?: 
       // Each token names the last row in a read. An older response may be acknowledged after a newer one.
       if (acknowledged)
         db.query(
-          'DELETE FROM main_inbound WHERE batch_id IS NOT NULL AND id <= (SELECT MAX(id) FROM main_inbound WHERE batch_id=?)',
+          `DELETE FROM main_inbound WHERE batch_id IS NOT NULL AND id <=
+           (SELECT MAX(id) FROM main_inbound WHERE batch_id=?1 OR instr(' '||also||' ', ' '||?1||' '))`,
         ).run(acknowledged)
       // After the acknowledgement: a resumed conversation can still confirm what it was handed before the restart.
       const earlier = session
@@ -131,7 +147,7 @@ export function claimMainInbound(db: Database, acknowledged?: string, session?: 
           db.query('UPDATE main_inbound SET batch_id=NULL, was_claimed=1 WHERE id=?').run(row.id)
       }
       db.query(
-        'UPDATE main_inbound SET batch_id=?, handed_to=? WHERE batch_id IS NULL AND id NOT IN (SELECT value FROM json_each(?))',
+        'UPDATE main_inbound SET batch_id=?, handed_to=?, landed=NULL, also=NULL WHERE batch_id IS NULL AND id NOT IN (SELECT value FROM json_each(?))',
       ).run(randomUUID(), session ?? null, JSON.stringify(held(db).map((r) => r.id)))
       // a row from before this column, handed out again just now: from here it is this session's
       if (session)
@@ -148,6 +164,74 @@ export function claimMainInbound(db: Database, acknowledged?: string, session?: 
       return { messages, batch_id: rows.at(-1)?.batch_id }
     })
     .immediate()
+}
+
+/** The read's result with these rows was written to Main. Never throws; a row that could not be marked waits for `ack_batch`. */
+export function markLanded(ctx: BridgeContext, ids: readonly number[]) {
+  try {
+    ctx.store.db
+      .query('UPDATE main_inbound SET landed=1 WHERE batch_id IS NOT NULL AND id IN (SELECT value FROM json_each(?))')
+      .run(JSON.stringify(ids))
+  } catch (e) {
+    ctx.log.warn('read messages not marked', { error: (e as Error).message })
+  }
+}
+/**
+ * The rows of `thread` a post made now can confirm: the owner's own words and files that this very SDK session was handed, in a result that
+ * was written to it (one that got lost on the way has to come again). The reply debt settles the same ones.
+ * A wake, a job, a hand-off or a card tap waits for `ack_batch`: after a crash it still has to come again, or be asked about.
+ * None for a call that is not SDK Main's own (a job, the command line, a thread's session), or when the inbox cannot be read.
+ */
+export function handedIn(ctx: BridgeContext, thread: string): number[] {
+  const session = callMainSession()
+  if (!session || !ctx.env.mainSdk || ctx.worker) return []
+  try {
+    prepare(ctx.store.db)
+    return ctx.store.db
+      .query<{ id: number; notification: string }, [string]>(
+        'SELECT id,notification FROM main_inbound WHERE batch_id IS NOT NULL AND landed=1 AND handed_to=? ORDER BY id',
+      )
+      .all(session)
+      .filter((r) => {
+        const meta = decodeNotification(r.notification)?.meta
+        return meta?.thread_id === thread && owesAnswer(meta)
+      })
+      .map((r) => r.id)
+  } catch (e) {
+    ctx.log.warn('handed messages not read', { error: (e as Error).message })
+    return []
+  }
+}
+/** The post is out or in the outbox: these rows are done. Never throws; what could not be removed is confirmed with `ack_batch`, as before. */
+export function confirmHanded(ctx: BridgeContext, ids: readonly number[]) {
+  const { db } = ctx.store
+  try {
+    db.transaction(() => {
+      for (const id of ids) {
+        const gone = db
+          .query<{ tokens: string }, [number]>(
+            "DELETE FROM main_inbound WHERE id=? AND batch_id IS NOT NULL RETURNING batch_id||' '||COALESCE(also,'') AS tokens",
+          )
+          .get(id)
+        // a token names its batch by a row: the row before keeps it too, so `ack_batch` with either still confirms what is left
+        if (gone)
+          db.query(
+            `UPDATE main_inbound SET also=COALESCE(also||' ','')||?
+             WHERE id=(SELECT MAX(id) FROM main_inbound WHERE batch_id IS NOT NULL AND id<?)`,
+          ).run(gone.tokens.trim(), id)
+      }
+    }).immediate()
+  } catch (e) {
+    ctx.log.warn('answered messages not confirmed', { error: (e as Error).message })
+  }
+}
+/** Nothing is left in Main's inbox, neither to read nor to confirm. */
+export function mainInboxEmpty(ctx: BridgeContext): boolean {
+  try {
+    return !hasUnreadMain(ctx.store.db)
+  } catch {
+    return false
+  }
 }
 
 /** Rows a pane is being handed right now: they are on their way in, so the owner can no longer change them. */

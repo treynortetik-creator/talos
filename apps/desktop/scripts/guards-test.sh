@@ -211,17 +211,17 @@ lap "7 signing identity"
 # 8. CI path gating (scripts/ci-desktop-gate.sh at the repo root)
 GATE="$HERE/../../scripts/ci-desktop-gate.sh"
 G="$(mktemp -d)"; git -C "$G" init -q -b main; git -C "$G" config user.email t@example.com; git -C "$G" config user.name t
-mkdir -p "$G/apps/web" "$G/apps/desktop" "$G/packages/protocol/src" "$G/scripts" "$G/other" "$G/apps/bridge/src" "$G/apps/bridge/test/fixtures/agent-instructions"
+mkdir -p "$G/apps/web" "$G/apps/desktop" "$G/packages/protocol/src" "$G/scripts" "$G/other" "$G/apps/bridge/src"
 echo a > "$G/apps/web/a.txt"; echo b > "$G/apps/desktop/b.txt"; echo c > "$G/packages/protocol/src/native.ts"; echo d > "$G/other/moveme.txt"; echo e > "$G/scripts/native-fixtures.ts"
-echo f > "$G/apps/bridge/src/claude-env.ts"; echo g > "$G/apps/bridge/test/fixtures/agent-instructions/worker.txt"; echo h > "$G/apps/bridge/src/server.ts"
+echo f > "$G/apps/bridge/src/claude-env.ts"; echo h > "$G/apps/bridge/src/server.ts"
 git -C "$G" add -A; git -C "$G" commit -qm base; BASE="$(git -C "$G" rev-parse HEAD)"
 gate() { (cd "$G" && bash "$GATE" "$BASE" HEAD >/dev/null 2>&1); }
 echo a2 > "$G/apps/web/a.txt"; git -C "$G" commit -qam web
 if gate; then bad "gate ran desktop for a web-only change"; else ok "web-only change -> skipped"; fi
 echo c2 > "$G/packages/protocol/src/native.ts"; git -C "$G" commit -qam native
 if gate; then ok "native.ts change -> runs"; else bad "native.ts change did not run desktop"; fi
-# the two bridge files ci-desktop-gate.sh names (ClaudeEnvScrubTests reads the first); other bridge files do not run desktop
-for f in apps/bridge/src/claude-env.ts apps/bridge/test/fixtures/agent-instructions/worker.txt; do
+# the bridge file ci-desktop-gate.sh names here (ClaudeEnvScrubTests reads it); other bridge files do not run desktop
+for f in apps/bridge/src/claude-env.ts; do
   git -C "$G" reset -q --hard "$BASE"; echo x >> "$G/$f"; git -C "$G" commit -qam bridge
   if gate; then ok "$f change -> runs"; else bad "$f change did not run desktop"; fi
 done

@@ -2,10 +2,11 @@
 // Nothing here answers a card. Needs-you only OPENS /card/:id; the answer is that card's own buttons.
 
 import { cycleChatWidth } from '../../lib/chatWidth.ts'
-import { type ActionSpec, numberedThreads } from '../../lib/keymap.ts'
+import type { ActionSpec } from '../../lib/keymap.ts'
 import { noteOpen } from '../../lib/threadOpens.ts'
 import { openFind } from '../find/openFind.ts'
 import { openBell } from '../start/arrival.ts'
+import { NEW_THREAD_PATH } from '../threads/newThread.ts'
 import type { PaletteMode } from './store.ts'
 
 export type ActionCtx = {
@@ -33,7 +34,7 @@ const open = (ctx: ActionCtx, path: string) => {
 export function runAction(act: ActionSpec, ctx: ActionCtx): boolean {
   switch (act.kind) {
     case 'thread': {
-      const t = numberedThreads(ctx.threads)[act.index]
+      const t = ctx.threads[act.index]
       if (t) open(ctx, `/t/${t.id}`)
       return true
     }
@@ -55,7 +56,8 @@ export function runAction(act: ActionSpec, ctx: ActionCtx): boolean {
           openBell()
           return true
         case 'newThread':
-          return ctx.togglePalette('new')
+          open(ctx, NEW_THREAD_PATH)
+          return true
         case 'topCard':
           if (!ctx.topCardId) return false
           open(ctx, `/card/${ctx.topCardId}`)

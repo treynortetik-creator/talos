@@ -1,12 +1,12 @@
-// Whether the agent in the agent folder (TALOS_AGENT_DIR) has never been set up: the one case where pairing the first
-// device starts the setup interview by itself (device.pinned `first`). Stricter than the kit's session-start hook
+// Whether the agent in the agent folder (TALOS_AGENT_DIR) has never been set up: the one case where a
+// new person is greeted (onboarding-hello.ts). Stricter than the kit's session-start hook
 // (kit/hooks/_talos_session.py, onboarding_block and _onb_old_agent), which owns the interview's state. Fresh only when:
 //   - CLAUDE.md is there and untuned (the shipped placeholder or the default render): the folder exists, nobody made it
 //     their own;
 //   - no wave of wiki/_onboarding-progress.md reads `done`;
 //   - .agent-state/onboarding.json is missing, or says not_offered, or `later` at wave 1 (the hook writes `later` itself
 //     the moment it first offers). in_progress, declined and done mean someone chose.
-// Anything unreadable, odd or unknown is NOT fresh: the interview never starts for an agent this cannot vouch for.
+// Anything unreadable, odd or unknown is NOT fresh: nobody is greeted as new over an agent this cannot vouch for.
 import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs'
 import { join } from 'node:path'
 

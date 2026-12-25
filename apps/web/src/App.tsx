@@ -30,6 +30,7 @@ import { ThemeSync } from './features/settings/ThemeSync.tsx'
 import { StartRoute } from './features/start/StartRoute.tsx'
 import { useThreadSessionsController } from './features/thread-sessions/store.ts'
 import { AudioOnLeave } from './features/threads/AudioOnLeave.tsx'
+import { NewThreadScreen } from './features/threads/NewThreadScreen.tsx'
 import { PdfRoute } from './features/threads/PdfPreview.tsx'
 import { ThreadScreen, ThreadView } from './features/threads/ThreadScreen.tsx'
 import { ClientProvider, type TalosClient, useTalos, useTalosClient } from './lib/client.ts'
@@ -66,9 +67,6 @@ const TerminalScreen = lazy(() =>
   import('./features/terminal/TerminalScreen.tsx').then((m) => ({ default: m.TerminalScreen })),
 )
 const ThreadList = lazy(() => import('./features/threads/ThreadList.tsx').then((m) => ({ default: m.ThreadList })))
-const WelcomeScreen = lazy(() =>
-  import('./features/onboarding/WelcomeScreen.tsx').then((m) => ({ default: m.WelcomeScreen })),
-)
 const ThreadFilesScreen = lazy(() =>
   import('./features/files/ThreadFiles.tsx').then((m) => ({ default: m.ThreadFilesScreen })),
 )
@@ -374,8 +372,8 @@ export function App({ client, storage }: { client: TalosClient; storage: Storage
                   {/* old ways in, from before the bell took the place of the start page */}
                   <Route path="home" element={<StartRoute bell />} />
                   <Route path="needs-you" element={<StartRoute bell />} />
-                  <Route path="welcome" element={<WelcomeScreen />} />
                   <Route path="threads" element={<ThreadList />} />
+                  <Route path="new" element={<NewThreadScreen />} />
                   <Route path="t/:thread" element={<ThreadScreen />} />
                   <Route path="t/:thread/overview" element={<ThreadOverviewScreen />} />
                   <Route path="card/:id" element={<CardRoute />} />

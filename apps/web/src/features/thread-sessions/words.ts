@@ -52,7 +52,7 @@ const NAME = '{agent}'
 
 const USAGE_LIMIT = 'usage limit'
 /** The deaf-thread alarm's kind (protocol NEEDS_YOU_UNTYPEABLE): Talos cannot type into the session, so its messages wait, and the owner can have Main take them. */
-const UNTYPEABLE = 'something Talos does not type into'
+export const UNTYPEABLE = 'something Talos does not type into'
 const RUNNING = new Set<WorkerStatusItemT['state']>(['starting', 'live', 'busy'])
 
 /** "9:40 AM" today, "Nov 12, 9:40 AM" another day; empty for a time that does not parse. */
@@ -129,10 +129,9 @@ function live(i: SessionWordsInput, item: WorkerStatusItemT): SessionWords {
   if (n && n.kind === UNTYPEABLE) {
     return {
       tone: 'needs',
-      short: "Needs you · Talos can't send it messages",
-      long: `${sinceWords(at(n.since))}something on its screen is one Talos doesn't recognise, so Talos can't send it messages. If it stays that way, your messages wait for it, and you can ask Main to take them.`,
-      // the app's own words, not the bridge's `step`: an older bridge's does not say Restart
-      step: 'Restarting it usually fixes this and keeps the conversation. Tap Restart in this thread’s settings, under "Its own agent".',
+      short: 'Stuck · needs a restart',
+      long: `${sinceWords(at(n.since))}it is stuck and can't read your messages. They wait for it.`,
+      step: 'Restart it. It keeps its conversation.',
     }
   }
   if (n) {

@@ -246,7 +246,7 @@ test('a card says that a write or an edit lands in a start-up or agent file, als
     ['site', 'Bash', { command: 'cat SUB/../real.txt' }, []],
     [undefined, 'Bash', { command: 'cat real.txt' }, [blind]],
     [undefined, 'Read', { file_path: 'real.txt' }, [blind]],
-    [undefined, 'Bash', { command: 'git status' }, []],
+    [undefined, 'Bash', { command: 'git status' }, [blind]],
     [undefined, 'Bash', { command: 'cat 5' }, [blind]],
     [undefined, 'Bash', { command: 'head -n 5' }, []],
     [undefined, 'Grep', { pattern: 'x', glob: '*/a' }, [blind]],

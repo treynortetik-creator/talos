@@ -13,8 +13,6 @@ import {
   McpSignInCompletedFrame,
   McpSignInStartedFrame,
   newUlid,
-  READINESS_ANSWER_MS,
-  ReadinessResponseFrame,
   routes,
   ThreadTraceResponseFrame,
 } from '@talos-app/protocol'
@@ -240,14 +238,6 @@ export function createSocketClient(opts: SocketClientOptions): SocketClient {
         )
         return { ok: f.ok, status: f.status, ...(f.why ? { why: f.why } : {}) }
       },
-    },
-    async readReadiness() {
-      const frame = await c.askRead(
-        { type: 'readiness.request', request_id: newUlid() },
-        'readiness.response',
-        READINESS_ANSWER_MS,
-      )
-      return ReadinessResponseFrame.parse(frame).report
     },
     async readMainTrace(after) {
       const frame = await c.askRead(

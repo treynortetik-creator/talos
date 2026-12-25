@@ -191,7 +191,8 @@ Two mitigations, both used here:
    installer stops and says what is there. So is a copy with a git checkout inside it. `./uninstall.sh --purge`
    keeps such a folder too, and any file you put beside the copied folders.
 2. **A bash wrapper.** The UI plist starts `/bin/bash -c 'exec "$0" "$1"' python3 server.py` rather than Python
-   directly. In the author's setup bash was permitted where the system Python was not. If your UI log
+   directly. Both plists reach bash through the small file `~/Library/LaunchAgents/Talos`, because macOS names a login item
+   after that file. If it goes missing, the Talos app puts it back within minutes; without the app, run `./install.sh` again. In the author's setup bash was permitted where the system Python was not. If your UI log
    (`~/.chronos/logs/ui.err`) shows `PermissionError`, use `--copy`.
 
 ## Quick start

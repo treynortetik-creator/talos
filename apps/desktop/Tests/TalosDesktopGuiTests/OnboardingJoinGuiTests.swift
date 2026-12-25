@@ -253,6 +253,43 @@ struct OnboardingJoinGuiTests {
     #expect(w.logs.first == "join: started relay.example.com")
   }
 
+  /// A link copied in another app after the page opened: the button must come once Talos is in front again. The field's width
+  /// tells whether the button is there. The pasteboard is a private one.
+  @Test func thePasteButtonComesAndGoesWithTheClipboardsTextWhenTheAppReturns() async throws {
+    cannotTakeTheKeyboard()
+    let pb = NSPasteboard(name: NSPasteboard.Name("talos-join-paste-" + UUID().uuidString))
+    defer { pb.releaseGlobally() }
+    pb.clearContents()
+    var deps = JoinServerModel.Deps.inert
+    deps.clipboardHasText = { JoinLive.offersText(pb) }
+    let view = NSHostingView(
+      rootView: JoinServerContent(model: JoinServerModel(deps: deps), joined: JoinServerButtons(primaryLabel: "Done", primary: {})))
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 600), styleMask: [.titled], backing: .buffered, defer: true)
+    window.contentView = view
+    func field(in v: NSView) -> NSTextField? {
+      if let f = v as? NSTextField, f.isEditable { return f }
+      return v.subviews.lazy.compactMap { field(in: $0) }.first
+    }
+    func width() -> CGFloat {
+      view.layoutSubtreeIfNeeded()
+      return field(in: view)?.frame.width ?? 0
+    }
+    func comeToFront() { NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp) }
+    #expect(await pumpUntil(3) { width() > 460 }, "no text: no button, the field has the whole row")
+    let alone = width()
+
+    pb.setString(link, forType: .string)
+    await pump(0.1)
+    #expect(width() == alone, "nothing moves until the app comes to the front")
+    comeToFront()
+    #expect(await pumpUntil(3) { width() > 0 && width() < alone - 30 }, "text: the button takes its place beside the field")
+
+    pb.clearContents()
+    pb.setData(Data([0x89, 0x50, 0x4E, 0x47]), forType: .png)
+    comeToFront()
+    #expect(await pumpUntil(3) { width() == alone }, "only a picture: the button is gone again")
+  }
+
   static let discardWhy = "A change to this Mac's server didn't finish and can't be finished on its own. Open Talos to clear it."
 
   @Test func anUnfinishedChangeAsksFirstThenClearsThenJoinsAgainOnTheSameInvite() async {

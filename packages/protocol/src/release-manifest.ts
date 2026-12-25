@@ -40,15 +40,19 @@ export type ReleaseTrust = { keys: ReleaseKey[]; retired: string[] }
 export type ReleaseKeyUpdate = { add: { kid: string; pub: string }[]; retire: string[] }
 
 /**
- * The release keys the updater trusts. RELEASE KEY PLACEHOLDER: empty until the owner creates the real Secure Enclave key
- * (apps/desktop/scripts/release-key.swift create) and pins what it prints here and in ReleaseManifest.swift (`ReleaseTrust.keys`).
- * While it is empty the updater installs nothing.
+ * The release keys the updater trusts; `ReleaseTrust.keys` in ReleaseManifest.swift holds the same list. Each was made with
+ * apps/desktop/scripts/release-key.swift create. With an empty list the updater installs nothing.
  */
-// The owner's release key, created 2026-11-15 in Delphi's Secure Enclave (cannot be copied; see docs/desktop.md for the loss case).
+// The owner's two release keys, each in the Secure Enclave of another Mac (neither can be copied; docs/desktop.md has the loss case). The
+// first (2026-11-15) signs the releases; the second (2026-12-24) is the spare, for the day the first Mac is lost.
 export const RELEASE_KEYS: readonly ReleaseKey[] = [
   {
     kid: 'a2602db8dcbc13c5',
     publicKey: 'BL4AZLKsJrNlosGGjWiDg4LXEP0H1elOWpYdJRJQk40MZ00bAeQblxPelC7aaWEsDRUxfAaaTKlcOcTWfu6pem8=',
+  },
+  {
+    kid: '7fe332f0d69d8a42',
+    publicKey: 'BGsZ3BAcSXYvqh5oCJVRh2ONdebofAj9c9f72eX6+Ad+OVpImFJcCYUNLqbrudL4mlvy/5rbJcPEfZOP/zClqKw=',
   },
 ]
 /** The committed TEST keys' public halves (fixtures/release-manifest/test-key.json). Tests only; never trusted by a real updater. */

@@ -43,13 +43,18 @@ export class LockScreen {
 
   constructor(private host: LockScreenHost) {}
 
+  /** Hear of calls and lost headphones from now on (takes no route). */
+  listen(): void {
+    getPlatform().audioSession.onInterruption?.(this.host.onInterruption)
+  }
+
   /** The lock-screen controls for the loaded clip; the audio route too only when `route` (a clip that is playing). */
   apply(route: boolean): Promise<void> | undefined {
     const it = this.host.item()
     if (!it) return undefined
     const p = getPlatform()
     this.held = true
-    p.audioSession.onInterruption?.(this.host.onInterruption)
+    this.listen()
     let answer: Promise<void> | undefined
     if (route) {
       this.route = 'playing'

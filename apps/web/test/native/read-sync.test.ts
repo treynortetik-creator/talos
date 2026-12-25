@@ -111,11 +111,11 @@ describe('web app badge', () => {
   it('follows open cards plus unread (O21), once per change; an expired card does not count', async () => {
     const w = world()
     startReadSync(w.client, w.scope, () => NOW)
-    expect(w.badge).toEqual([8]) // 2 open cards + 2 + 1 + 3 unread
+    expect(w.badge).toEqual([7]) // 2 open cards + 2 + 3 unread; the Inbox is on no list, so its 1 is not in it
     w.set({ cards: [card('c_1'), card('c_2'), card('c_3', 'pending', '2026-10-31T14:00:00Z')] }) // expired: not counted
-    expect(w.badge).toEqual([8])
+    expect(w.badge).toEqual([7])
     w.set({ unread: { general: 9, inbox: 1, severance: 3 } })
-    expect(w.badge.at(-1)).toBe(15)
+    expect(w.badge.at(-1)).toBe(14)
     w.set({ unread: {}, cards: [card('c_2')] })
     expect(w.badge.at(-1)).toBe(1)
     w.set({ cards: [] })
@@ -133,10 +133,10 @@ describe('web app badge', () => {
     w.set({ connection: 'online' }) // socketClient sets this one tick before it dispatches ready
     expect(w.badge).toEqual([])
     w.set({ cards: [card('c_1')], readySeq: 1 })
-    expect(w.badge).toEqual([7]) // 1 open card + 6 unread (O21)
+    expect(w.badge).toEqual([6]) // 1 open card + 5 unread (O21)
     useSession.setState({ status: 'error' })
     w.set({ cards: [] })
-    expect(w.badge).toEqual([7]) // an unknown session is not a signed-out one
+    expect(w.badge).toEqual([6]) // an unknown session is not a signed-out one
     useSession.setState({ status: 'anon' })
     expect(w.badge.at(-1)).toBe('clear')
   })

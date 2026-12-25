@@ -1,9 +1,15 @@
 import { z } from 'zod'
 import { payloadHash } from './canonical.ts'
-import { CardId, DeviceId, IsoTs, ThreadId } from './ids.ts'
+import { CardId, DeviceId, IsoTs, ownValue, ThreadId } from './ids.ts'
 import { bindingFrom, type CardT, cardExpiryMs } from './models.ts'
 import { clipUnits } from './untrusted.ts'
-import { mainWaitThreadId, threadsWaitingWithoutCard, type WaitingThreadsInput } from './waiting-threads.ts'
+import {
+  liveSessionWait,
+  mainWaitThreadId,
+  threadsWaitingWithoutCard,
+  type WaitingThreadsInput,
+} from './waiting-threads.ts'
+import { NEEDS_YOU_UNTYPEABLE } from './worker-needs-you.ts'
 
 // The action identifiers already understood by the phone.
 export const CARD_PUSH_ACTIONS = { approve: 'TALOS_ACT_APPROVE', reply: 'TALOS_ACT_REPLY' } as const
@@ -293,11 +299,17 @@ export function badgeCount(
     (c) => c.state === 'pending' && cardExpiryMs(c) > nowMs && !(isFullCard(c) && isAlteredCard(c)),
   ).length
   const waiting = threadsWaitingWithoutCard(s, nowMs)
+  // a stuck thread leaves the bell once it was opened, and the icon can't know that: a number would stay with nothing behind it
+  for (const id of waiting)
+    if (liveSessionWait(s, id)?.kind === NEEDS_YOU_UNTYPEABLE && ownValue(s.statuses ?? {}, id)?.state !== 'needs_you')
+      waiting.delete(id)
   // an altered card is not counted above, so it must not cover Main's wait either (Home shows that wait)
   const unaltered = s.cards.filter((c) => !(isFullCard(c) && isAlteredCard(c)))
   const main = mainWaitThreadId({ ...s, cards: unaltered }, nowMs) // Main's own wait is one more thing to do, on the thread Main answers in (Home's row, #2165)
   if (main) waiting.add(main)
   let unread = 0
+  // The Inbox is on no list (the owner, 2026-12-24): counted, its items would hold a number nobody can clear.
+  if (s.default_thread !== 'inbox') quiet.add('inbox')
   for (const [id, n] of Object.entries(s.unread)) if (!quiet.has(id) && !waiting.has(id) && n > 0) unread += n
   return cards + waiting.size + unread
 }

@@ -180,6 +180,27 @@ describe('6b: the clip iOS paused starts again when the interruption ends', () =
     expect(screen.getByRole('button', { name: 'Pause' })).toBeTruthy()
   })
 
+  it('headphones out stops it for good, heard or not yet: no retry, no call end brings it back', async () => {
+    for (const heard of [true, false])
+      for (const lost of [{ phase: 'routeLost' }, { phase: 'began', reason: 'routeDisconnected' }]) {
+        const sh = shell()
+        const el = element()
+        render(<Row a={att()} id="m_1" />)
+        fireEvent.click(screen.getByRole('button', { name: 'Play' }))
+        await el.run(heard ? 3000 : 100)
+        await el.systemPause()
+        await sh.raw(lost)
+        await sh.ended(true)
+        await el.run(5000)
+        expect(el.s.plays).toBe(1)
+        expect(getAudioState()).toMatchObject({ playing: false, starting: false, refused: false })
+        expect(traces('interrupted')).toEqual([])
+        cleanup()
+        __resetAudioForTests()
+        localStorage.clear()
+      }
+  })
+
   it("the owner's pause (from the row) is never undone by the end of a call", async () => {
     const { sh, el } = await playing()
     fireEvent.click(screen.getByRole('button', { name: 'Pause' }))

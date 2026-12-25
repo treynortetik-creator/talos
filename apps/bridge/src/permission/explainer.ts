@@ -68,7 +68,7 @@ If you cannot tell what the command does, say that in the sentence and choose th
 const POSITIONAL_PROMPT = 'Follow the system prompt for the data on stdin.'
 
 /** The exact command line (after the claude path). Each flag is documented in docs/CLAUDE-CODE.md. */
-export function explainArgv(): string[] {
+export function explainArgv(system = EXPLAIN_SYSTEM_PROMPT): string[] {
   return [
     '-p',
     POSITIONAL_PROMPT,
@@ -92,7 +92,7 @@ export function explainArgv(): string[] {
     '--settings',
     '{"disableAllHooks":true,"disableClaudeAiConnectors":true}',
     '--system-prompt',
-    EXPLAIN_SYSTEM_PROMPT,
+    system,
   ]
 }
 
@@ -169,7 +169,7 @@ export function parseModelAnswer(stdout: string): Extract<ExplainOutcome, { ok: 
 }
 
 /** Kills the CLI and everything it started: it runs in its own process group. */
-function killGroup(pid: number) {
+export function killGroup(pid: number) {
   try {
     process.kill(-pid, 'SIGKILL')
   } catch {

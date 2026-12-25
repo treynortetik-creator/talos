@@ -31,11 +31,6 @@ private extension Rig {
   }
 }
 
-@Suite("Companion LIVE: Trouble")
-struct CompanionTroubleTests {
-
-}
-
 @Suite("Companion LIVE: Done")
 struct CompanionDoneTests {
   @Test func aNewReplyHopsOnceWithTheThreadNameAndHoldsThreeSeconds() {
@@ -100,35 +95,5 @@ struct CompanionLivePriorityTests {
     #expect(r.bubbles.contains("Overnight: 2 items"))
     #expect(r.anims.contains("waving"))
   }
-
-}
-
-@Suite("Companion LIVE: phrases are closed and hostile names stay one clean line")
-struct CompanionLivePhraseTests {
-
-}
-
-@Suite("Companion LIVE: the status list")
-struct CompanionTrayTests {
-  private func inputs(_ f: CompanionFeed?, page: CompanionPageStatus = .ready, session: CompanionSession = .running(busy: false)) -> CompanionInputs {
-    var i = CompanionInputs()
-    i.pageStatus = page
-    i.feed = f
-    i.threads = threads
-    i.session = session
-    return i
-  }
-
-}
-
-@Suite("Companion LIVE: reply banners")
-struct CompanionBannerTests {
-
-}
-
-@Suite("Companion LIVE: placement")
-struct CompanionCardPlacementTests {
-  let v = CGRect(x: 0, y: 0, width: 1280, height: 800)
-  let sprite = CGRect(x: 1160, y: 8, width: 96, height: 104)
 
 }

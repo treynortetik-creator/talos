@@ -7,16 +7,20 @@ import { seedConfig } from '../config-seed.ts'
 import { isDirectory } from '../fsutil.ts'
 import type { MainDeps } from './main-deps.ts'
 
-export function ownerRequestPending(home: string) {
+/**
+ * `since` (ms): when the cut turn began. A card made before that is an old one the owner has left open, not a question the turn
+ * waits on; without it every open card counts.
+ */
+export function ownerRequestPending(home: string, since?: number) {
   // Questions also have ledger cards. Worker-raised cards belong to the worker.
   let db: Database | undefined
   try {
     db = new Database(join(home, 'history.sqlite'), { readonly: true })
     return !!db
       .query(
-        "SELECT 1 FROM cards c WHERE state='pending' AND NOT EXISTS (SELECT 1 FROM card_raisers r WHERE r.card_id=c.id) LIMIT 1",
+        "SELECT 1 FROM cards c WHERE state='pending' AND NOT EXISTS (SELECT 1 FROM card_raisers r WHERE r.card_id=c.id) AND c.created_at >= ? LIMIT 1",
       )
-      .get()
+      .get(since !== undefined && Number.isFinite(since) ? new Date(since).toISOString() : '')
   } catch {
     return true
   } finally {

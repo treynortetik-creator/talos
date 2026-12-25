@@ -45,7 +45,7 @@ extension WorkerManager {
     {
       return String(s.prefix(8000))
     }
-    if !memory { return "You are the dedicated session for the Talos thread \"\(id)\". In the agent folder: no git commands." }
+    if !memory { return "You are the session for the Talos thread \"\(id)\".\nNo git commands in the agent folder." }
     let text = defaultPreamble(id)
     guard let folder, ThreadStateSeed.isOwnFolder(folder, agentDir: options.agentDir) else { return text }
     let file = ThreadStateSeed.stateHome(cwd: folder, agentDir: options.agentDir, threadId: id).file
@@ -55,10 +55,9 @@ extension WorkerManager {
   /// The default text (the bridge's swift-parity test reads this literal): the state file by its path inside the agent folder.
   private func defaultPreamble(_ id: String) -> String {
     return """
-      You are the dedicated session for the Talos thread "\(id)". How to use the Talos tools is in the Talos tool instructions \
-      the server gave you at start. Keep threads/\(id).state.md current the same turn an owner ask, a decision, a landing or a \
-      hold changes (under 8,000 characters; history goes elsewhere), and read it first after a restart or compaction. \
-      In the agent folder: no git commands.
+      You are the session for the Talos thread "\(id)".
+      Keep threads/\(id).state.md current (under 8,000 characters) and read it first after a restart.
+      No git commands in the agent folder.
       """
   }
 

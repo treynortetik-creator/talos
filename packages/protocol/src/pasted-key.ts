@@ -4,6 +4,9 @@
 // here: a key is also found inside a line of words, one key is taken at a time, and each format has the plain name the owner reads.
 // It knows these formats only. An ordinary password is not found, and nothing on the screen says it would be.
 
+import { loneKeys, mixedRun, spokenPasswords, withoutKeyBlocks } from './quiet-lines.ts'
+import { redact } from './redact.ts'
+
 type KeyShape = {
   /** The name the owner is offered ("OpenAI key"). */
   readonly label: string
@@ -99,4 +102,82 @@ export function findPastedKey(text: string): PastedKey | null {
     return { value, label, rest: without(text, value) }
   }
   return null
+}
+
+/** How a key of a well-known format begins, wherever that stands in a run of characters. */
+const KEY_START =
+  /(?:^|[^A-Za-z0-9])(?:sk-|gh[pousr]_|github_pat_|AIza|gsk_|xai-|hf_|pplx-|r8_|[sr]k_(?:live|test)_|npm_|lin_api_|SG\.|xox[bp]-)/
+/** No name needs more of a message than this. */
+const NAMED_FROM = 8000
+
+/** A long run of characters that may be a key, or a piece of one: it begins like one, or a part of it reads as random. */
+const maybeKey = (run: string): boolean =>
+  KEY_START.test(run) ||
+  looksRandom(run, 'alnum') ||
+  run.split(/[_.-]/).some((p) => p.length >= 16 && (looksRandom(p, 'letters') || (/\d/.test(p) && /[A-Za-z]/.test(p))))
+
+/** `text` without a key that white space broke apart: a run that begins like one, and the mixed runs right after it. */
+function withoutBrokenKeys(text: string): string {
+  const piece = (run = ''): boolean => mixedRun(run) || looksRandom(run, 'letters')
+  let inKey = false
+  return text
+    .split(/(\s+)/)
+    .map((run, i, all) => {
+      if (i % 2) return run
+      if (inKey && piece(run)) return ''
+      inKey = KEY_START.test(run)
+      return inKey && piece(all[i + 2]) ? '' : run
+    })
+    .join('')
+}
+
+/** A word that names a secret. */
+const SECRET_WORD =
+  /(?<![\p{L}\p{N}])(?:pass(?:word|code|phrase|wd)s?|pwd|passwort|kennwort|contrase\u00f1a|mot de passe|wachtwoord|senha|(?:api|access|secret|private|license)[ -]?keys?)(?![\p{L}\p{N}])/iu
+/** What follows such a word when no secret does: the sentence ends or goes on ("password manager", "my password for the bank"). */
+const NO_VALUE =
+  /^(?:\s*[.,;?!)]|\s*$|\s+(?:managers?|reset|rules?|policy|page|screen|field|for|to|on|in|at|of|from|with|and|or|but|so|if|when|that|again|does|doesn['\u2019]t|not)\b)/i
+/** Words that name a secret only with a value after them: "PIN is 8841", "code: 482913". */
+const VALUE_WORD =
+  /(?<![\p{L}\p{N}])(?:pin|code|key|token|secret)(?![\p{L}\p{N}])(?=\s*(?:[:=]|(?:is|was|ist)\s+\S*\d|(?:\S+\s+){0,3}?\S*\d{4}))/iu
+const SIGN_IN_LINK =
+  /\b(?:https?:\/\/)?(?:[\w-]+\.)+[a-z]{2,}(?::\d+)?\/\S*(?:log-?in|sign-?in|magic|auth|verif|token|reset|invite|confirm|code)/i
+
+/** The line, or the one before it, says a password, PIN or code, or holds a sign-in link. It may be wrong about a harmless line. */
+function saysSecret(line: string, i: number, all: readonly string[]): boolean {
+  if (VALUE_WORD.test(line) || SIGN_IN_LINK.test(line)) return true
+  const m = SECRET_WORD.exec(line)
+  if (!m) return false
+  const after = line.slice(m.index + m[0].length)
+  if (!NO_VALUE.test(after) || /[:=\d]|\s(?:is|was|ist)\s/i.test(after)) return true
+  if (!after.trim() && all.slice(i + 1).some((l) => l.trim())) return true // the value may be on the next line
+  return /^(?!\s*(?:what|where|how|which|who|when|why)\b).*\s(?:is|was)\s/i.test(line.slice(0, m.index)) // "x is my password"
+}
+
+/** A link as its host, and no long number (a card, a phone). A day such as 2026-12-24 stays. */
+const withoutLongNumbers = (text: string): string =>
+  text
+    .replace(/\b[a-z][a-z0-9+.-]*:\/\/(?:[^\s/@]*@)?([^\s/?#:]*)\S*/gi, '$1')
+    .replace(/(?<![\w.@-])((?:[\w-]+\.)+[a-z]{2,})\/\S+/gi, '$1')
+    .replace(/\(?\d(?:[ .()-]{0,2}\d){5,}/g, (n) => (/^\d{4}-\d\d-\d\d$/.test(n) ? n : ''))
+    .replace(/^\s*[\d\s.-]+$/, '')
+
+/**
+ * The start of a message as a thread may be named from it: without the usual kinds of keys and passwords, whole or in pieces (cut
+ * short, broken apart, inside a web address). It may drop a word too many: a name can do without it. '' when nothing readable is left,
+ * and when the message says a password, a PIN or a code: such a thread keeps its general name.
+ */
+export function withoutKeys(text: string): string {
+  if (text.slice(0, NAMED_FROM).split(/\r?\n/).some(saysSecret)) return ''
+  // a run the limit cuts through goes whole: it could be the start of a key
+  let rest = text.length > NAMED_FROM ? text.slice(0, NAMED_FROM).replace(/[A-Za-z0-9_.-]+$/, '') : text
+  // invisible characters inside a run would hide a key here and be gone from the name later
+  rest = rest.replace(/(?<=[A-Za-z0-9_.-])\p{Cf}+(?=[A-Za-z0-9_.-])/gu, '')
+  // before redact(): it would mask the first piece of a broken key and leave the others with nothing to tell them by
+  rest = withoutBrokenKeys(withoutKeyBlocks(rest.split('\n')).join('\n'))
+  rest = loneKeys(spokenPasswords(redact(rest))).replaceAll('[redacted]', '')
+  for (let key = findPastedKey(rest); key; key = findPastedKey(rest)) rest = key.rest
+  rest = rest.replace(/[A-Za-z0-9_.-]{16,}/g, (run) => (maybeKey(run) ? '' : run))
+  rest = withoutLongNumbers(rest).replace(/[<>]/g, ' ')
+  return rest === text || /[\p{L}\p{N}]/u.test(rest) ? rest : ''
 }

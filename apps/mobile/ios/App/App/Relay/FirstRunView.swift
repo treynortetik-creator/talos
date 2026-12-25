@@ -28,7 +28,7 @@ final class FirstRunView: UIView {
         body.textAlignment = .center
 
         var config = UIButton.Configuration.filled()
-        config.title = hasMacs ? "Your Macs" : "Scan setup code"
+        config.title = hasMacs ? "Your Macs" : "Scan the code on your Mac"
         config.cornerStyle = .large
         let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in self?.onScan() })
         button.accessibilityIdentifier = "firstrun.scan"

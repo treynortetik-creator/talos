@@ -254,11 +254,14 @@ fi
 # refusal comes before the relay wait, and again inside the lock, where nothing else can swap Talos.app in between.
 REGRANT=0
 identity_check() {
-  local old_dr new_dr incoming="$APP"
+  local old_dr new_dr incoming="$APP" installed="$TARGET"
   REGRANT=0
   [ "$MODE" = rollback ] && incoming="$PREV"
   is_talos_dir "$TARGET" && is_talos_dir "$incoming" || return 0
-  old_dr="$(designated "$TARGET")" new_dr="$(designated "$incoming")"
+  # An installed copy that is damaged (cut while it was written) has no signature to go by: the kept previous version says who signed
+  # Talos on this Mac. Else such a copy could never be replaced, not even by the version before it.
+  if ! "$CODESIGN" --verify --strict "$TARGET" 2>/dev/null && is_good_talos "$PREV"; then installed="$PREV"; fi
+  old_dr="$(designated "$installed")" new_dr="$(designated "$incoming")"
   [ "$old_dr" != "$new_dr" ] || return 0
   case "$old_dr" in *'cdhash H"'*) return 0 ;; esac  # ad hoc: its requirement changed with every build, nothing carried over
   if [ "$NEW_IDENTITY" = 0 ]; then

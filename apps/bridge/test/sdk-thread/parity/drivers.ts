@@ -303,7 +303,7 @@ async function open(e: Engine, runtime: 'cli' | 'sdk') {
       await wake(route('Check usage.'))
       await read('Check usage.')
       await e.usage(i.input, i.output)
-      const { turns, input, output } = new TokenLedger({ home: e.home, now: e.now }).totals().byRuntime[runtime]
+      const { turns, input, output } = (await new TokenLedger({ home: e.home, now: e.now }).totals()).byRuntime[runtime]
       return { turns, input, output }
     },
   }

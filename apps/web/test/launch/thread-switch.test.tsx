@@ -68,7 +68,6 @@ describe('switching views in the running app', () => {
     ['another thread', '/t/inbox', '[data-testid="thread-screen"]'],
     ['the thread list', '/threads', '[aria-label="Thread list"]'],
     ["a thread's overview", '/t/general/overview', 'h1'],
-    ['the welcome page', '/welcome', 'h1'],
     ['a message found by search', '/t/general?m=m_01JZ0000000000000000000001', 'main > *'],
     ['search', '/search', 'input'],
   ])('%s: the old view stays until the new one is drawn', async (_name, path, landed) => {

@@ -178,6 +178,7 @@ export function createSocketRequests(c: SocketCtx) {
       | 'bug.context_result'
       | 'agents_md.file'
       | 'files.put_result'
+      | 'files.folder_result'
       | 'files.sent_list'
       | 'memory.folders_result'
       | 'nyx.read_result'

@@ -3,10 +3,17 @@
 // largest text both still fit the button's 44 px and the bell can be seen.
 import { IconBell } from '../../ui/icons.tsx'
 
-export function BellWithCount({ count }: { count: number }) {
+export function BellWithCount({ count, fresh }: { count: number; fresh: boolean }) {
   return (
-    <span className={count > 0 ? 'relative block translate-x-[clamp(-11px,(16px-1rem)*1.4,0px)]' : 'block'}>
+    <span className={count > 0 ? 'relative block translate-x-[clamp(-11px,(16px-1rem)*1.4,0px)]' : 'relative block'}>
       <IconBell width={18} height={18} />
+      {count === 0 && fresh && (
+        <span
+          data-testid="bell-dot"
+          aria-hidden="true"
+          className="absolute top-[-1px] right-[-1px] size-[8px] rounded-pill bg-accent shadow-[0_0_0_2px_var(--chrome)]"
+        />
+      )}
       {count > 0 && (
         <span
           data-testid="bell-count"

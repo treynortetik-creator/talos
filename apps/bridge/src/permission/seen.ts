@@ -9,16 +9,18 @@ import {
   ordinaryCommand,
   ordinaryFile,
   PATH_MAX,
+  PROJECT_CODE_FIND,
   programFile,
   RUNS_FIND,
   runnableFile,
   TOO_LONG_FIND,
 } from '@talos-app/protocol'
 import type { BridgeContext } from '../context.ts'
-import { commandFolders, commandLeads, isFolder, type Leads, landsAt, leads } from './call-places.ts'
+import { commandFolders, commandLeads, isFolder, type Leads, landsAt, leads, programs } from './call-places.ts'
 import { permissionFindings } from './explain-floor.ts'
 import { explainRequestOf, findingsOf } from './explainer.ts'
 import { resolvedPath } from './frontmatter-risk.ts'
+import { gitOnlyLooks, gitRunsOwn, isGitLook } from './git-look.ts'
 
 const WRITERS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit'])
 const READERS = new Set(['Read', 'Grep', 'Glob'])
@@ -121,6 +123,7 @@ function readFinds(tool: string, input: unknown, cwd: string | undefined, home: 
 
 export function seenIn(tool: string, input: unknown, cwd: string | undefined, env: BridgeContext['env']): CardSeenT {
   let finds: string[] = []
+  let looks = false
   let folders: (string | undefined)[] = tool === 'Bash' || READERS.has(tool) || WRITERS.has(tool) ? [cwd] : []
   const agentDirs = [env.home, ...(env.claudeConfigDir ? [env.claudeConfigDir] : [])]
   try {
@@ -133,6 +136,11 @@ export function seenIn(tool: string, input: unknown, cwd: string | undefined, en
         ...leadFinds(commandLeads(command, cwd, env.userHome, warnsAsTarget(env.userHome, agentDirs))),
         ...(ordinaryCommand(command) ? [] : controlFileFinds(command, 'names')),
       ]
+      const all = programs(command, cwd, env.userHome)
+      const git = all.filter((p) => isGitLook(p.words))
+      looks = git.length > 0 && git.every((p) => gitOnlyLooks(p.words, p.cwd))
+      if (git.length > 0 && !looks) finds.push(BLIND_FIND)
+      if (all.some((p) => gitRunsOwn(p.words, p.cwd))) finds.push(PROJECT_CODE_FIND)
     } else if (tool.startsWith('mcp__')) finds = permissionFindings(tool, json).map((f) => f.why)
     else if (READERS.has(tool)) finds = readFinds(tool, JSON.parse(json), cwd, env.userHome)
     else if (WRITERS.has(tool)) finds = writeFinds(JSON.parse(json), cwd, env.userHome, agentDirs)
@@ -141,7 +149,11 @@ export function seenIn(tool: string, input: unknown, cwd: string | undefined, en
     if (tool === 'Bash') finds = [NOT_READ]
   }
   if (folders.some(inKeys)) finds.push(BLIND_FIND)
-  return { ...(env.userHome.length <= 300 ? { home: env.userHome } : {}), finds: [...new Set(finds)].slice(0, 60) }
+  return {
+    ...(env.userHome.length <= 300 ? { home: env.userHome } : {}),
+    ...(looks ? { git_looks: true as const } : {}),
+    finds: [...new Set(finds)].slice(0, 60),
+  }
 }
 
 /** What a card carries beside the call: what Talos saw, and that an explanation follows when an explainer is on. */

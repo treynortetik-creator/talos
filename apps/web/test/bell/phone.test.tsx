@@ -25,7 +25,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('the menu row, the popup and the thread mark agree, and Escape closes the popup', async () => {
+it('the menu row and the popup agree, and Escape closes the popup', async () => {
   const user = userEvent.setup()
   const client = setup({ cards: [makeCard()] })
   client.store.setState((s) => ({ ...s, statuses: {}, unread: {}, workers: undefined }))
@@ -37,8 +37,7 @@ it('the menu row, the popup and the thread mark agree, and Escape closes the pop
       </MemoryRouter>
     </ClientProvider>,
   )
-  const row = screen.getByRole('button', { name: 'Waiting for you, 1' })
-  expect(screen.getByRole('img', { name: '1 waiting for you' })).toBeTruthy()
+  const row = screen.getByRole('button', { name: 'Notifications, 1 needs you' })
   await user.click(row)
   const panel = await screen.findByTestId('bell-panel')
   expect(panel.querySelectorAll('[data-bell-line]')).toHaveLength(1)

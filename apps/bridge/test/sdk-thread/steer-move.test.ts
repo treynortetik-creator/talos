@@ -189,6 +189,16 @@ describe('what is never moved', () => {
     },
   )
 
+  it('a command is not moved while a later call of the same step is still open', async () => {
+    const x = await rig()
+    await x.calls({ id: 'toolu_a' }, { id: 'toolu_b' })
+    await x.steer()
+    await x.step(30_000)
+    expect(x.moves()).toEqual(['toolu_b'])
+    await x.step(1000) // the later call is answered now: nothing waits for the first one's output any more
+    expect(x.moves()).toEqual(['toolu_b', 'toolu_a'])
+  })
+
   it('a Bash that waits on its own approval card is not moved; it is, a full grace after the card is gone', async () => {
     const x = await rig({}, true)
     await x.bash('toolu_b1')

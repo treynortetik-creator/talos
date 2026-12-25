@@ -180,6 +180,16 @@ const EMPTY_READ: Record<FakeReadType, (f: Record<string, unknown>) => Record<st
     name: f.name,
     size: (f.media as { size?: number }).size ?? 0,
   }),
+  // a dropped folder: counted and copied as if it held 38 files
+  'files.folder': (f) => ({
+    thread_id: f.thread_id,
+    op: f.op,
+    name: 'Family recipes',
+    place: 'Documents',
+    files: 38,
+    bytes: 12_400_000,
+    left_out: 0,
+  }),
   'agents_md.write': (f) => ({
     thread_id: f.thread_id,
     exists: true,

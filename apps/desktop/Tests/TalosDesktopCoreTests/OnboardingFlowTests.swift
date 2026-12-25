@@ -351,4 +351,34 @@ struct OnboardingFlowTests {
     #expect(f.apply(.tryAgain) == [.startDownload])
     #expect(f.download == .running(pct: 50))
   }
+
+  private func atThisMac() -> OnboardingFlow {
+    var f = OnboardingFlow()
+    let facts = ReadyFacts(claude: .init(found: true, version: "2.2.0", tooOld: false), account: .init(signedIn: true))
+    for e in [OnboardingFlow.Event.getStarted, .downloadDone, .readinessFacts(facts), .startPressed] { f.apply(e) }
+    #expect(f.apply(.agentUp(hasServer: true, thisMacPinned: false)) == [.offerMacConnect])
+    return f
+  }
+
+  @Test func thisMacWaitsForThePressAndTakesOne() {
+    var f = atThisMac()
+    #expect(f.mac == .offer && !f.macNeedsWords)
+    #expect(f.apply(.macNeedsWords).isEmpty, "no words before the press")
+    #expect(f.apply(.macTryAgain).isEmpty, "nothing runs before the press")
+    #expect(f.apply(.connectMacPressed) == [.connectMac])
+    #expect(f.mac == .connecting)
+    #expect(f.apply(.connectMacPressed).isEmpty)
+    #expect(f.apply(.macPaired).isEmpty && f.step == .phone)
+  }
+
+  @Test func theFourWordsFollowATryThatDidNotPair() {
+    var f = atThisMac()
+    f.apply(.connectMacPressed)
+    #expect(f.apply(.macNeedsWords) == [.startMacPairing])
+    #expect(f.mac == .working && f.macNeedsWords)
+    #expect(f.apply(.connectMacPressed).isEmpty, "never a second try")
+    var chosen = atThisMac()
+    #expect(chosen.apply(.wordsInsteadPressed) == [.startMacPairing])
+    #expect(chosen.mac == .working && !chosen.macNeedsWords)
+  }
 }

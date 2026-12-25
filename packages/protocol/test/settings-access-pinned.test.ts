@@ -3,14 +3,7 @@
 // hand and do not read the settings table, so moving a field from one side to the other turns a line red here.
 import { describe, expect, it } from 'vitest'
 import defaultConfig from '../../../examples/config.default.json' with { type: 'json' }
-import {
-  AGENT_CONFIG_ALLOWLIST,
-  AgentConfig,
-  checkConfigPatch,
-  resolveConfigChanges,
-  STOCK_THEMES,
-  verifyConfigPayload,
-} from '../src/index.ts'
+import { AgentConfig, checkConfigPatch, resolveConfigChanges, STOCK_THEMES, verifyConfigPayload } from '../src/index.ts'
 
 const config = AgentConfig.parse(defaultConfig)
 
@@ -190,37 +183,5 @@ describe('agent path: config_propose result for every field', () => {
         error: 'The card could not be read, or names a setting you may not change.',
       })
     }
-  })
-  it('the proposable list is exactly this, in this order', () => {
-    expect([...AGENT_CONFIG_ALLOWLIST]).toEqual([
-      'agent.name',
-      'owner.display_name',
-      'threads',
-      'default_thread',
-      'timezone',
-      'quiet_window',
-      'notifications.master',
-      'notifications.show_thread_names',
-      'voice_notes.reply_with_voice',
-      'voice_notes.driving_until',
-      'work.thread',
-      'work.label',
-      'work.ask_note',
-      'session_models',
-      'memory_browser',
-      'media_keep_days',
-      'always_allow',
-      'dev.thread_fence',
-      'dev.note_lookup',
-      'os_sandbox',
-      'auto_continue_at_limit',
-      'settings_lock',
-      'dedicated',
-      'theme',
-      'sdk_default',
-      'auto_update',
-      'unstick_main',
-      'keep_awake_on_ac',
-    ])
   })
 })

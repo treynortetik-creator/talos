@@ -1,5 +1,5 @@
 import type { AttachmentRefT, CardT, InboxItemT } from '@talos-app/protocol'
-import { ownValue } from '@talos-app/protocol'
+import { isSpokenFollowUp, ownValue } from '@talos-app/protocol'
 import { Fragment, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
@@ -10,9 +10,12 @@ import { getTextSize, TEXT_SIZE_PERCENT } from '../../lib/theme.ts'
 import { RowErrorBoundary, rowRevision } from '../../ui/ErrorBoundary.tsx'
 import { Button } from '../../ui/index.ts'
 import { ScrollRegion } from '../../ui/ScrollRegion.tsx'
+import { stuckSince } from '../bell/lines.ts'
+import { noteThreadOpened } from '../bell/opened.ts'
 import { type FindRequest, type OlderPage, ThreadFind } from '../find/ThreadFind.tsx'
 import { type ReadingPlace, useReadingPlace } from '../find/useReadingPlace.ts'
 import { isCovered, whenUncovered } from '../look/idle/cover.ts'
+import { useWorkersStatus } from '../thread-sessions/store.ts'
 import { ImageViewer, useVoiceOrder, VoiceOrderContext } from './Attachments.tsx'
 import { shownChoicesIds } from './ChoiceButtons.tsx'
 import { FoldedCards, freePlace, useCardsFold, useFoldOpener } from './cardsFold.tsx'
@@ -248,6 +251,12 @@ export function Timeline({
   const autoPages = useRef(0)
   const pageCap = Math.min(10, Math.ceil(opened.unread / SHORT_THREAD_ROWS) + 1)
   const paging = hasMore && marker.needMore && autoPages.current < pageCap
+  // the agent can say it waits, or its session gets stuck, while the thread is on screen: then it has been seen as well
+  const waitsSince = useTalos((s) => {
+    const status = ownValue(s.statuses, threadId)
+    return status?.state === 'needs_you' ? status.since : undefined
+  })
+  const stuck = stuckSince(useWorkersStatus(), threadId)
   // biome-ignore lint/correctness/useExhaustiveDependencies: `away` ends when a held view reaches the end, and then it is read
   useEffect(() => {
     const mark = () => {
@@ -262,6 +271,7 @@ export function Timeline({
       // when the last page is in. The store is asked too: a tab switch can come before this render has caught up with it.
       if (catchingUp || client.store.getState().catchingUp) return
       client.markThreadRead(threadId, Math.max(lastSeq, inboxSeq) || client.store.getState().lastSeq)
+      noteThreadOpened(client, threadId)
     }
     mark()
     document.addEventListener('visibilitychange', mark)
@@ -271,7 +281,7 @@ export function Timeline({
       document.removeEventListener('visibilitychange', mark)
       offUncovered()
     }
-  }, [client, threadId, lastSeq, inboxSeq, hasMore, messages.length, paging, catchingUp, away])
+  }, [client, threadId, lastSeq, inboxSeq, hasMore, messages.length, paging, catchingUp, away, waitsSince, stuck])
 
   // Older rows were prepended: keep the owner on the message they were reading, not at the top of the new page.
   // A decided card older than the loaded window can be the first row and stay it through a prepend, so the first stored
@@ -833,7 +843,7 @@ export function Timeline({
   }, [threadId, macOnline, readySeq, devicePinned, hasMore, older, storedCount, paging, generation, loads])
 
   // Announce new agent replies politely.
-  const lastAgent = [...messages].reverse().find((m) => m.author === 'agent')
+  const lastAgent = [...messages].reverse().find((m) => m.author === 'agent' && !isSpokenFollowUp(m))
 
   // The last ask was answered "the Mac is offline" and it still is: a press could only say so again. The sentence stays, and
   // the effect above asks by itself when the Mac or the server connection is back. Until such an answer the button is

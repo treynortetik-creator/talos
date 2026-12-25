@@ -189,6 +189,8 @@ export function configProblem(
       return sub === undefined && name === 'editor' ? 'it names a program git runs' : undefined
     case 'alias':
       return v.trimStart().startsWith('!') ? 'a shell alias runs a program' : undefined
+    case 'hook': // hook.<name>.command and .event: newer git starts these beside the files in the hooks folder
+      return 'it names a program git runs'
     case 'uploadpack':
     case 'receivepack':
       return 'it changes what runs on the other end of a fetch or push'

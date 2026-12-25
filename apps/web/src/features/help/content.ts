@@ -86,9 +86,9 @@ export const HELP_SECTIONS: Section[] = [
             where: [w('settings', 'Account & devices', 'Your devices', 'Sign out everywhere')],
           },
           {
-            q: 'Add a device',
-            where: [w('settings', 'Account & devices', 'Your devices', 'Add a device')],
-            note: 'On your Mac, in ((Mac Permissions & Startup → Phone & Mac → Add a phone)), press Connect a phone… to get the link. On a phone or computer browser, open that link on that device. For the iPhone app, copy the link and paste it into the app ([[Paste a setup link]], on its sign-in screen): opening the link on the iPhone opens Safari, which sets up a Home Screen copy instead. ((Settings → Account & devices → Your devices → Add a device)) gives the short version.',
+            q: 'Connect a phone',
+            where: [w('settings', 'Account & devices', 'Your devices', 'Connect a phone')],
+            note: 'On your Mac, in ((Mac Permissions & Startup → Phone & Mac)), press Connect a phone… to get a setup link. On a phone or computer browser, open that link on that device. For the iPhone app, copy the link and paste it into the app ([[Paste a setup link]], on its sign-in screen): opening the link on the iPhone opens Safari, which sets up a Home Screen copy instead. ((Settings → Account & devices → Your devices → Connect a phone)) gives the short version.',
           },
           {
             q: 'Stop chat notifications on every device',
@@ -297,7 +297,7 @@ export const HELP_SECTIONS: Section[] = [
           'Connect this Mac: [[Connect this Mac…]] in the Window menu, under the Talos icon when it says this Mac isn’t connected, or in ((Mac Permissions & Startup → Phone & Mac)). Talos shows four words in a small Sign this Mac in window: press The words match when they are the same as the Talos window (They don\u2019t match if they differ). The button does all of it for you.',
           'Allow the macOS permissions in ((Mac Permissions & Startup → Privacy & access)).',
           'Start your agent: ((Menu bar → Start my agent)). The first start of an agent folder shows a confirmation in a Talos popup that you answer yourself.',
-          'Add your phone: on your Mac, in ((Mac Permissions & Startup → Phone & Mac → Add a phone)), press Connect a phone… to get a link or code. For a phone browser, open the link on the phone. For the iPhone app, copy the link and paste it into the app with [[Paste a setup link]] on its sign-in screen: opening the link on the iPhone opens Safari, which sets up a Home Screen copy instead.',
+          'Connect your phone: on your Mac, in ((Mac Permissions & Startup → Phone & Mac)), press Connect a phone… to get a setup link. For a phone browser, open the link on the phone. For the iPhone app, copy the link and paste it into the app with [[Paste a setup link]] on its sign-in screen: opening the link on the iPhone opens Safari, which sets up a Home Screen copy instead.',
         ],
       },
       {
@@ -337,7 +337,7 @@ export const HELP_SECTIONS: Section[] = [
             id: 'locked-out',
             q: 'I am locked out on my iPhone',
             steps: [
-              'The iPhone app signs in with a setup link from your Mac, not a password. On your Mac, in ((Mac Permissions & Startup → Phone & Mac → Add a phone)), press Connect a phone… to get a new one.',
+              'The iPhone app signs in with a setup link from your Mac, not a password. On your Mac, in ((Mac Permissions & Startup → Phone & Mac)), press Connect a phone… to get a new one.',
               'On the iPhone, press [[Paste a setup link]] on the sign-in screen and paste the link.',
               'Signing out of the iPhone app, or removing it, always needs a new link. Nothing is deleted from your Mac.',
             ],
@@ -504,7 +504,7 @@ export const HELP_SECTIONS: Section[] = [
               {
                 keys: '⌘J or Ctrl+J',
                 command: 'needsYou',
-                what: 'Open Waiting for you',
+                what: 'Open the notifications',
                 when: 'On the app’s main screens. Tab moves, Enter opens a line. The card’s own buttons are the only way to answer it.',
               },
               {

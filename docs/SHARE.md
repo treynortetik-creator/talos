@@ -10,7 +10,7 @@ Design: [V2-FEATURES.md](V2-FEATURES.md) V4.3 to V4.7.
 | Device                                       | How                                                   | What you get                                                                                               |
 | -------------------------------------------- | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
 | Android (Chrome 76+), Chrome/Edge on desktop | Install Talos, then pick **Talos** in the share sheet | The `/share` page opens with the shared item in a box. Type what Talos should do, pick a thread, tap Send. |
-| iPhone and iPad                              | An iOS Shortcut (below)                               | The item lands in **Inbox**.                                                                               |
+| iPhone and iPad                              | An iOS Shortcut (below)                               | Your agent answers in your main thread. The item itself is in Settings, Integrations, "What came in".      |
 | Any browser                                  | The bookmarklet (below)                               | The `/share` page opens with the page's title and link.                                                    |
 
 **Why a Shortcut on iPhone:** iOS does not support the Web Share Target API, as of October 2026 (MDN has Safari and

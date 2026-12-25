@@ -1,6 +1,5 @@
-// The bridge's side of the deaf-thread alarm (packages/protocol/src/deaf-thread.ts): it writes what it gave Main because a thread's
-// session did not take it (main-handled.json), and it reads which threads the supervisor says cannot be typed into
-// (deaf-threads.json) for `workers.status` and `talos-app doctor`. One writer per file; a bad file is no information, never a throw.
+// The bridge's side of the deaf-thread alarm (packages/protocol/src/deaf-thread.ts): it reads which threads the supervisor says cannot be
+// typed into (deaf-threads.json) for `workers.status` and `talos-app doctor`. A bad file is no information, never a throw.
 import { join } from 'node:path'
 import {
   DEAF_FILE_MAX_BYTES,
@@ -9,67 +8,10 @@ import {
   DEAF_THREADS_FILE,
   DeafThreadsFile,
   deafMinutes,
-  MAIN_HANDLED_FILE,
-  MAIN_HANDLED_KEEP_MS,
-  MAIN_HANDLED_MAX_BYTES,
-  MAIN_HANDLED_MAX_PER_THREAD,
-  MainHandledFile,
-  type MainHandledFileT,
-  type MainHandledKindT,
 } from '@talos-app/protocol'
 import { type BridgeContext, threadRef } from '../context.ts'
-import { writeFileAtomic } from '../fsutil.ts'
 import type { Notification } from '../notify.ts'
 import { readRegularFile } from '../safe-open.ts'
-
-/** What kind of thing Main was given, by the notification's own kind; undefined for what is not the owner's work (a wake, a handoff). */
-export function mainHandledKind(metaKind: string | undefined): MainHandledKindT | undefined {
-  if (metaKind === 'schedule_run') return 'run'
-  if (metaKind === 'card_action') return 'card'
-  if (metaKind === 'text' || metaKind === 'file') return 'message'
-  return undefined
-}
-
-function readHandled(home: string): MainHandledFileT {
-  const buf = readRegularFile(join(home, MAIN_HANDLED_FILE), MAIN_HANDLED_MAX_BYTES)
-  if (!buf) return { v: 1, threads: {} }
-  try {
-    const p = MainHandledFile.safeParse(JSON.parse(buf.toString('utf8')))
-    return p.success ? p.data : { v: 1, threads: {} }
-  } catch {
-    return { v: 1, threads: {} }
-  }
-}
-
-/**
- * Notes that Main was given something of `thread`'s because its session did not take it. Appended in one synchronous read-write (the
- * bridge is the only writer), so two at once cannot lose one. Returns false when it could not be written: the caller logs it, and the
- * fallback itself goes on (the line that says what Main answered is then short, never a failed hand-over).
- */
-export function recordMainHandled(home: string, thread: string, kind: MainHandledKindT, nowMs: number): boolean {
-  try {
-    const f = readHandled(home)
-    f.threads[thread] = [...(f.threads[thread] ?? []), { at: nowMs, kind }]
-    // every thread ages out on every write (a thread that stopped being deaf must not keep the file growing), each keeps the newest
-    // MAIN_HANDLED_MAX_PER_THREAD, and the file is compact: every thread a week can list stays far under the reader's limit (MAIN_HANDLED_MAX_BYTES, 256 KB)
-    for (const [id, list] of Object.entries(f.threads)) {
-      const kept = list.filter((e) => nowMs - e.at < MAIN_HANDLED_KEEP_MS).slice(-MAIN_HANDLED_MAX_PER_THREAD)
-      if (kept.length) f.threads[id] = kept
-      else delete f.threads[id]
-    }
-    writeFileAtomic(join(home, MAIN_HANDLED_FILE), JSON.stringify(f))
-    return true
-  } catch {
-    return false
-  }
-}
-
-/** How many of each kind Main handled for `thread` from `sinceMs` on. */
-export function mainHandledSince(home: string, thread: string, sinceMs: number): Record<MainHandledKindT, number> {
-  const out: Record<MainHandledKindT, number> = { message: 0, run: 0, card: 0 }
-  for (const e of readHandled(home).threads[thread] ?? []) if (e.at >= sinceMs) out[e.kind]++
-  return out
-}
 
 export type DeafThread = { thread: string; since: number; minutes: number; refusals_1h: number }
 
@@ -105,18 +47,9 @@ export function deafStatus(
   )
 }
 
-/**
- * Main answered something that belonged to `lead`'s own session (a sub-thread's message is its lead's: the lead is the session that
- * could not be reached, and the one the supervisor reads the tally for). `thread` is where the run or message lives, for the mark. Two records, so that nothing about it is silent: the tally the
- * supervisor reads to tell the thread what Main handled while it could not be reached (deaf-thread.ts), and, for a scheduled run, a
- * mark on the run itself ("ran in Main, not in <thread>") that the run history shows. Neither can fail the hand-over, which is done.
- */
-export function noteMainHandled(ctx: BridgeContext, n: Notification, lead: string, thread: string): void {
-  const kind = mainHandledKind(n.meta.kind)
-  if (!kind) return
-  if (!recordMainHandled(ctx.paths.home, lead, kind, ctx.clock.now()))
-    ctx.log.warn('main-handled tally not written', { thread: lead })
-  if (kind !== 'run') return
+/** Main ran a scheduled run that belonged to `thread`: the run history says so ("ran in Main, not in <thread>"). Never fails the hand-over, which is done. */
+export function markRanInMain(ctx: BridgeContext, n: Notification, thread: string): void {
+  if (n.meta.kind !== 'schedule_run') return
   try {
     ctx.schedules?.markRanInMain(n.meta.run_id, n.meta.schedule_id, n.meta.ds, thread, threadRef(ctx, thread).name)
   } catch (e) {

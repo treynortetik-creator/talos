@@ -645,13 +645,20 @@ Rules:
   - A headless bridge spawned by a `claude -p` job is outside the gate. It only answers `schedules_list` and resolves
     its default thread (S3.6).
 - **Watching.** `fs.watch` covers `watchPaths()`: Chronos's `jobs.json`, `jobs/`, the state dir, `runs.jsonl`,
-  `PAUSED`, `paused-jobs/`, `headless.blocked`. A 30 s poll backs it up.
+  `PAUSED`, `paused-jobs/`, `headless.blocked`. Every 30 s the bridge looks itself (`refresh-when.ts`), which starts no program, at
+  those files without `runs.jsonl` and `approved/` (a change of those alone can take 5 minutes to show), at each job's `prompt.md` and
+  `guard.md`, Chronos's config and the time zone. It reads the jobs again when one of them moved, while a job runs, when a job came due or its window closed, and every 5 minutes. Opening Schedules always reads.
   - On change: re-snapshot, compare `etag`/`state_rev`, and send `schedule.status` if anything moved.
-- **Health** is re-checked every 60 s even when no file changes (a missing tick changes nothing on disk).
+- **On time.** One timer for the next `next_run` (`due-timer.ts`) reads the jobs just past their minute. If a background job waits, the
+  bridge asks launchd for one look (`launchctl kickstart`, without `-k`), and again after 5, 15 and 45 s while it still waits; a
+  session job is offered. On a Mac only: elsewhere a background job still waits for the tick. A tick that is held by its event pass takes
+  the jobs that came due meanwhile when that pass is over (up to 150 s). The tick (300 s) and the runner loop (60 s) are the safety net; the claim is what prevents a second run.
+- **Health** is re-checked every 5 minutes (every 30 s while the scheduler is stuck) even when no file changes (a missing tick changes nothing on disk).
 
 ### S3.3 Session runner
 
-- **Every 60 s.** The live bridge calls `dueForSession()`. This also writes Chronos's session heartbeat, S7.4. The
+- **Every 60 s.** The live bridge calls `dueForSession()` when the last read shows a session job that waits or came due (or something
+  unreadable), and otherwise only writes Chronos's session heartbeat, S7.4. The
   60 s loop also runs at start, which is what catches up jobs after a restart.
 - **Offers.** For each due `(id, ds)` that the bridge hasn't already offered, it does two things in order. Held jobs
   never appear here: Chronos's `due` excludes them against the approved record (S2.1).

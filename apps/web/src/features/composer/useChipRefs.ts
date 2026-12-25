@@ -15,7 +15,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { Storage } from '../../lib/storage.ts'
 import { getKnownLimits } from '../health/limits.ts'
 import { fetchStatus } from '../health/useHealthStatus.ts'
-import { type Chip, composerResets, newChipKey, useComposerStore } from './composerStore.ts'
+import { type Chip, composerResets, firstFiles, newChipKey, useComposerStore } from './composerStore.ts'
 import { otherTabOpen, tabId, tabReady } from './fileWords.ts'
 import { isTooBigNote } from './uploadError.ts'
 
@@ -148,7 +148,7 @@ function writeRefs(storage: Storage, threadId: string, chips: Chip[], kept: Kept
     if (storage.putSync) storage.putSync('drafts', key, value)
     else void storage.put('drafts', key, value).catch(() => {})
   }
-  const { refs, raw } = listOf(chips, kept)
+  const { refs, raw } = listOf([...firstFiles(threadId), ...chips], kept)
   if (raw !== kept.written) {
     kept.written = raw
     save(refsKey(threadId), refs)
@@ -215,7 +215,7 @@ export function useChipRefs(o: { storage: Storage; threadId: string; chips: Chip
     // files of a read this one replaces, which never got to write.
     const before = new Set([
       ...(reading.get(threadId) ?? []),
-      ...(ownValue(useComposerStore.getState().chips, threadId) ?? []).flatMap((c) =>
+      ...[...firstFiles(threadId), ...(ownValue(useComposerStore.getState().chips, threadId) ?? [])].flatMap((c) =>
         c.ref ? [c.key, c.ref.media_id] : [c.key],
       ),
     ])

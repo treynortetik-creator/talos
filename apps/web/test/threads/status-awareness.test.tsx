@@ -157,12 +157,12 @@ describe('D18 counts', () => {
         <MemoryRouter>{ui}</MemoryRouter>
       </ClientProvider>,
     )
-  it('the bottom-bar Threads tab shows the unread total', () => {
+  it('the bottom-bar Threads tab shows the unread total of the threads it lists', () => {
     const client = setup()
     client.store.setState((s) => ({ ...s, unread: { general: 7, inbox: 3 } }))
     wrap(client, <BottomBar />)
-    expect(screen.getByTestId('threads-tab-count').textContent).toBe('10')
-    expect(screen.getByLabelText('10 unread')).toBeTruthy()
+    expect(screen.getByTestId('threads-tab-count').textContent).toBe('7')
+    expect(screen.getByLabelText('7 unread')).toBeTruthy()
   })
 })
 

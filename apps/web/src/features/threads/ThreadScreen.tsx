@@ -11,8 +11,6 @@ import { IconBack } from '../../ui/icons.tsx'
 import { Link } from '../../ui/link.tsx'
 import { ScrollRegion } from '../../ui/ScrollRegion.tsx'
 import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
-import { FirstRunCard } from '../agent-config/FirstRun.tsx'
-import { SETUP_THREAD_ID } from '../agent-config/setupThread.ts'
 import { BugCornerButton } from '../bugreport/BugButton.tsx'
 import { useAwaitingOwner } from '../cards/useAwaitingOwner.ts'
 import { Composer } from '../composer/Composer.tsx'
@@ -27,10 +25,11 @@ import { ContextView, InboxScreen } from '../registry.ts'
 import { ThreadSearchPanel } from '../search/ThreadSearchPanel.tsx'
 import { useMediaQuery } from '../settings/useMedia.ts'
 import { MainTop } from '../start/MainTop.tsx'
+import { JobLine } from '../thread-sessions/JobLine.tsx'
 import { SESSION_TONE, SessionDetails, SessionPill, useSessionDetails } from '../thread-sessions/SessionStatus.tsx'
 import { UsageLimitLine } from '../thread-sessions/UsageLimitLine.tsx'
 import { rowShowsSession, useSessionWords } from '../thread-sessions/useSessionWords.ts'
-import { WaitingLine } from '../thread-sessions/WaitingLine.tsx'
+import { StuckLine, WaitingLine } from '../thread-sessions/WaitingLine.tsx'
 import { ArchivedBanner } from './ArchivedBanner.tsx'
 import { Banners } from './Banners.tsx'
 import { ChatWidthButton } from './ChatWidthButton.tsx'
@@ -290,7 +289,6 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
           <Banners />
         </div>
         <MainTop threadId={thread.id} />
-        {thread.id === SETUP_THREAD_ID ? <FirstRunCard /> : null}
         {/* Gives way to the composer with the keyboard up on a short screen, like the banners above (app.css). */}
         {thread.archived ? (
           <div className="kb-hide-banner kb-hide-short-landscape">
@@ -341,7 +339,9 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
           <UndoStrip />
         </div>
         <UsageLimitLine threadId={threadId} />
+        <StuckLine threadId={threadId} name={thread?.name ?? 'This thread'} />
         <WaitingLine threadId={threadId} />
+        <JobLine threadId={threadId} />
         <StoppedStrip threadId={threadId} />
         <WorkingRow threadId={threadId} />
         <TimelineScrollProvider value={scrollRef}>

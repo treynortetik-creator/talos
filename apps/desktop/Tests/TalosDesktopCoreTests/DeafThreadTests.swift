@@ -46,43 +46,16 @@ struct DeafThreadTests {
     if case .deaf = DeafWatch.look(strange) {} else { Issue.record("a row with a word the guard does not know must still read deaf") }
   }
 
-  // MARK: an owed pointer refused tick after tick
+  // MARK: a session at work
 
-  /// The 2026-11-29 case: the guard refused the pointer every tick for 47 minutes while the screen read each tick said "fine", so the
-  /// run never gathered seconds and nobody was told. A pointer refused `pointerTries` ticks in a row is told and flagged by itself, in
-  /// order (the line, then Needs you), once, and a pointer that goes through starts the count over.
-  @Test func anOwedPointerRefusedTickAfterTickIsToldAndFlaggedWithoutTheScreenReads() {
-    var w = DeafWatch()
-    #expect(w.pointerTries == 45, "about 45 seconds at one tick a second: inside a minute")
-    for i in 1..<45 {
-      #expect(w.pointerRefused(wall: 1000 + Double(i)).isEmpty, "try \(i)")
-      // the screen read that looks fine each tick (a plain read of the pane): no help, no harm
-      _ = w.observe(deaf: false, awake: Double(i), wall: 1000 + Double(i))
-    }
-    #expect(w.pointerRefused(wall: 1045) == [.notice, .needsYou])
-    #expect(w.needsYou && w.noticed && w.sinceWall == 1045)
-    #expect(w.pointerRefused(wall: 1046).isEmpty, "once")
-    // a thread already told by the screen reads is only flagged
-    var told = DeafWatch(noticeAfter: 0.5, needsYouAfter: 600)
-    _ = told.observe(deaf: true, awake: 0, wall: 5)
-    #expect(told.observe(deaf: true, awake: 1, wall: 6) == [.notice])
-    told.pointerTries = 2
-    #expect(told.pointerRefused(wall: 7).isEmpty)
-    #expect(told.pointerRefused(wall: 8) == [.needsYou])
-  }
-
-  @Test func aPointerThatGoesThroughStartsTheCountOver() {
-    var w = DeafWatch()
-    w.pointerTries = 3
-    _ = w.pointerRefused(wall: 1)
-    _ = w.pointerRefused(wall: 2)
-    w.pointerNotRefused()
-    #expect(w.pointerRefused(wall: 3).isEmpty)
-    #expect(w.pointerRefused(wall: 4).isEmpty)
-    #expect(w.pointerRefused(wall: 5) == [.notice, .needsYou], "three in a row again")
-    // the end of a run starts it over as well
-    _ = w.end()
-    #expect(w.refusedStreak == 0 && !w.needsYou)
+  /// A thread with helpers and a long command was called stuck in the middle of its turn, again and again (12-24). While its files move it is
+  /// at work, and a command may run ten minutes without a line; a pane that only draws, with nothing written for longer, is not (#1588).
+  @Test func aSessionWhoseFilesMoveIsAtWorkWhateverItsScreenShows() {
+    #expect(DeafWatch.atWork(silentFor: 5, busy: false))
+    #expect(DeafWatch.atWork(silentFor: 610, busy: true))
+    #expect(!DeafWatch.atWork(silentFor: 610, busy: false))
+    #expect(!DeafWatch.atWork(silentFor: 1000, busy: true))
+    #expect(!DeafWatch.atWork(silentFor: nil, busy: true))
   }
 
   /// A real owner draft: a box at column 0 holding the owner's own text, with a row under it that Claude Code never draws. The draft hold
@@ -136,13 +109,4 @@ struct DeafThreadTests {
     for s in stride(from: 800.0, to: 860, by: 1) { _ = w.observe(deaf: true, awake: s, wall: 6000 + s) }
     #expect(w.observe(deaf: true, awake: 860, wall: 6860) == [.notice])
   }
-
-  // MARK: what Main handled
-
-  // MARK: the words
-
-  private func plain(_ s: String) -> Bool { MacWords.forbiddenWords(in: s).isEmpty }
-
-  // MARK: the file the doctor and the Health page read
-
 }

@@ -25,7 +25,8 @@ import { hostSteps, placeWords } from '../../lib/hostWords.ts'
 import { rememberedMacAppFeatures, rememberMacAppFeatures } from '../../lib/macAppFeatures.ts'
 import { folderName } from './folders.ts'
 
-export type ControlOutcome = { ok: boolean; text: string; code?: ErrorCodeT }
+/** `detail` is the raw error behind a sentence that says less. */
+export type ControlOutcome = { ok: boolean; text: string; code?: ErrorCodeT; detail?: string }
 type State = {
   status: WorkersStatusT | undefined
   /** `presence.features_at` when `status` came: which bridge hello it belongs to. */
@@ -108,7 +109,9 @@ export function createThreadSessionsController(client: TalosClient): ThreadSessi
         settle(id, {
           ok: false,
           text: e instanceof TalosClientError && e.message ? e.message : "Couldn't reach the Mac.",
-          ...(e instanceof TalosClientError ? { code: e.code } : {}),
+          ...(e instanceof TalosClientError
+            ? { code: e.code }
+            : { detail: e instanceof Error ? `${e.name}: ${e.message}`.slice(0, 300) : 'unknown error' }),
         })
       }
       const o = await answered
@@ -160,11 +163,16 @@ export function hasSdkSession(thread: ThreadT | undefined, status: Pick<WorkersS
  * Whether the connected Mac's bridge can rewind a chat: 'on', 'old' (its status does not say so), or 'waiting' (offline, or connected but its
  * own status has not come yet). A status from before the bridge's last hello is another connection's, maybe another build's, so it says nothing.
  */
-export function useBridgeRewind(): 'on' | 'old' | 'waiting' {
+export const useBridgeRewind = (): BridgeCan => useBridgeCan('rewind')
+/** The same for copying a dropped folder. */
+export const useBridgeFolderDrop = (): BridgeCan => useBridgeCan('folder_drop')
+
+type BridgeCan = 'on' | 'old' | 'waiting'
+function useBridgeCan(what: 'rewind' | 'folder_drop'): BridgeCan {
   const { status, statusHello } = useStore(useThreadSessionsController().store)
   const presence = useTalos((s) => s.presence)
   if (!presence.bridge_online || !status || statusHello !== presence.features_at) return 'waiting'
-  return status.rewind ? 'on' : 'old'
+  return status[what] ? 'on' : 'old'
 }
 
 /**

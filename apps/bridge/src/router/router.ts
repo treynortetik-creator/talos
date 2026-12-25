@@ -40,7 +40,7 @@ import { placeFilesInInbox } from '../worker/inbox.ts'
 import { type RouteRow, SupersededByMain, WorkerStore } from '../worker/store.ts'
 import { settleWorkingRows, startRow } from '../worker/working-row.ts'
 import { CLAIM_RETRY_MS, claimWithRow } from './claim-late.ts'
-import { noteMainHandled } from './deaf.ts'
+import { markRanInMain } from './deaf.ts'
 import { logLateFallback, logThreadFallback } from './fallback-log.ts'
 import { type Asked, fleetFallbackLine, postFallbackNotice } from './fallback-notice.ts'
 import { FollowPublisher, tickFollow } from './follow-publisher.ts'
@@ -739,7 +739,7 @@ export class ThreadRouter {
     })
     delivered?.()
     if (n.meta.message_id) ctx.seen.reachedMain(n.meta.message_id)
-    noteMainHandled(ctx, n, lead, thread) // what Main took of this thread's own session (deaf.ts)
+    markRanInMain(ctx, n, thread)
     await postFallbackNotice(ctx, thread, reason, fleetWait, asked)
   }
 

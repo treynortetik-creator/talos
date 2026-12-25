@@ -67,4 +67,96 @@ final class AddRelayCameraPreviewTests: XCTestCase {
         XCTAssertNil(vc.cameraBox.previewLayer.session)
     }
 
+    private struct OneServer: DescriptorFetching {
+        func fetch(origin: URL) async throws -> RelayDescriptor {
+            let json = #"{"protocol":1,"relay_version":"1.0.0","relay_id":"r_abcdefghijklmnopqrst","kind":"self","min_app":"0.0.0"}"#
+            return try JSONDecoder().decode(RelayDescriptor.self, from: Data(json.utf8))
+        }
+    }
+
+    private final class CountingKeychain: KeychainBacking {
+        private let inner = InMemoryKeychain()
+        private(set) var writes = 0
+        func read() throws -> Data? { try inner.read() }
+        func write(_ data: Data) throws { writes += 1; try inner.write(data) }
+        func delete() throws { try inner.delete() }
+    }
+
+    private func waitFor(_ what: String, _ cond: () -> Bool) {
+        let until = Date(timeIntervalSinceNow: 5)
+        while !cond(), Date() < until { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02)) }
+        XCTAssertTrue(cond(), "timed out: \(what)")
+    }
+
+    private func button(_ id: String, in view: UIView) -> UIButton? {
+        if let b = view as? UIButton, b.accessibilityIdentifier == id { return b }
+        return view.subviews.lazy.compactMap { self.button(id, in: $0) }.first
+    }
+
+    func testConnectSavesOnceStaysModalAndSwitchesWithTheScannedCode() throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first, "no window scene")
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true }
+        let root = UIViewController()
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        let keychain = CountingKeychain()
+        let store = RelayStore(backing: keychain)
+        let flow = AddRelayFlow(fetcher: OneServer(), attester: AddRelayFlowTests.StubAttestRunner(.verdict(.pass)), appVersion: "1.0")
+        let vc = AddRelayViewController(flow: flow, runtime: RelayRuntime(
+            store: { store }, dataStores: NoStores(), allowBuildTime: false, onSwitch: {}, clearKeys: { _ in }))
+        vc.cameraStatus = { .denied }
+        var switches: [URL?] = []
+        var modalAtSwitch = false
+        vc.switchRelay = { [weak vc] _, url in
+            switches.append(url)
+            modalAtSwitch = vc?.isModalInPresentation == true
+        }
+        root.present(vc, animated: false)
+        let code = "01234567890123456789012345"
+        vc.handle(link: "https://mine.example.com/enroll#\(code)&fp=\(String(repeating: "A", count: 43))")
+        waitFor("the confirm screen") { self.button("addrelay.connect", in: vc.view) != nil }
+        XCTAssertFalse(vc.isModalInPresentation, "nothing is saved before Connect")
+        XCTAssertEqual(keychain.writes, 0)
+
+        let connect = try XCTUnwrap(button("addrelay.connect", in: vc.view))
+        connect.sendActions(for: .primaryActionTriggered)
+        XCTAssertTrue(vc.isModalInPresentation)
+        XCTAssertTrue(AddRelayViewController.isConnecting())
+        XCTAssertFalse(connect.isEnabled)
+        connect.sendActions(for: .primaryActionTriggered)
+
+        waitFor("the switch") { !switches.isEmpty }
+        XCTAssertEqual(switches, [URL(string: "https://mine.example.com/enroll#\(code)")])
+        XCTAssertTrue(modalAtSwitch, "still modal when the switch runs")
+        XCTAssertEqual(keychain.writes, 1, "a double press saves once")
+    }
+
+    private func label(_ id: String, in view: UIView) -> UILabel? {
+        if let l = view as? UILabel, l.accessibilityIdentifier == id { return l }
+        return view.subviews.lazy.compactMap { self.label(id, in: $0) }.first
+    }
+
+    func testTheLostMessagesWarningIsLeftOutOnlyForAPairingThatWasNeverFinished() throws {
+        let store = RelayStore(backing: InMemoryKeychain())
+        let link = "https://mine.example.com/enroll#01234567890123456789012345&fp=\(String(repeating: "A", count: 43))"
+        func scan(unfinished: String?) throws -> AddRelayViewController {
+            let flow = AddRelayFlow(fetcher: OneServer(), attester: AddRelayFlowTests.StubAttestRunner(.verdict(.pass)), appVersion: "1.0")
+            let vc = AddRelayViewController(flow: flow, runtime: RelayRuntime(
+                store: { store }, dataStores: NoStores(), allowBuildTime: false, onSwitch: {}, clearKeys: { _ in }))
+            vc.cameraStatus = { .denied }
+            vc.unfinishedKeyId = { unfinished }
+            vc.loadViewIfNeeded()
+            vc.handle(link: link)
+            waitFor("the confirm screen") { self.button("addrelay.connect", in: vc.view) != nil }
+            return vc
+        }
+        let first = try scan(unfinished: nil)
+        XCTAssertNil(label("addrelay.replaces", in: first.view))
+        try XCTUnwrap(button("addrelay.connect", in: first.view)).sendActions(for: .primaryActionTriggered)
+        let saved = try XCTUnwrap(try store.active()).keyId
+        XCTAssertNotNil(label("addrelay.replaces", in: try scan(unfinished: nil).view))
+        XCTAssertNotNil(label("addrelay.replaces", in: try scan(unfinished: "another").view))
+        XCTAssertNil(label("addrelay.replaces", in: try scan(unfinished: saved).view))
+    }
 }

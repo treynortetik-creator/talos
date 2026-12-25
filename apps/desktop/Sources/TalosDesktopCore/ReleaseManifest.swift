@@ -254,9 +254,13 @@ public struct ReleaseKeyring: Equatable, Codable, Sendable {
 
 /// The release keys this build trusts.
 public enum ReleaseTrust {
-  /// The owner's release key, created 2026-11-15 in Delphi's Secure Enclave with apps/desktop/scripts/release-key.swift create
-  /// (cannot be copied; docs/desktop.md has the loss case). Same list as RELEASE_KEYS in packages/protocol/src/release-manifest.ts.
-  public static let keys: [ReleaseKey] = [ReleaseKey(kid: "a2602db8dcbc13c5", publicKey: "BL4AZLKsJrNlosGGjWiDg4LXEP0H1elOWpYdJRJQk40MZ00bAeQblxPelC7aaWEsDRUxfAaaTKlcOcTWfu6pem8=")]
+  /// The owner's two release keys, each made with apps/desktop/scripts/release-key.swift create in the Secure Enclave of another Mac
+  /// (neither can be copied; docs/desktop.md has the loss case). The first (2026-11-15) signs the releases; the second (2026-12-24) is
+  /// the spare. Same list as RELEASE_KEYS in packages/protocol/src/release-manifest.ts.
+  public static let keys: [ReleaseKey] = [
+    ReleaseKey(kid: "a2602db8dcbc13c5", publicKey: "BL4AZLKsJrNlosGGjWiDg4LXEP0H1elOWpYdJRJQk40MZ00bAeQblxPelC7aaWEsDRUxfAaaTKlcOcTWfu6pem8="),
+    ReleaseKey(kid: "7fe332f0d69d8a42", publicKey: "BGsZ3BAcSXYvqh5oCJVRh2ONdebofAj9c9f72eX6+Ad+OVpImFJcCYUNLqbrudL4mlvy/5rbJcPEfZOP/zClqKw="),
+  ]
   /// The committed TEST key's public half (packages/protocol/fixtures/release-manifest/test-key.json). Tests pass it in; the app never.
   public static let testKeys: [ReleaseKey] = [
     ReleaseKey(kid: "6525d5cf268c7497", publicKey: "BCXinZCnOOOafAOfzAsuRKfBGVxzRuna+9MWEFfmVp/gPjz4od8odDfwWt0q62XszgXr07SXFEdyBQI4Vr0k23o=")

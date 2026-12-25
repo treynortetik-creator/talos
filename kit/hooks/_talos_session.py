@@ -306,7 +306,8 @@ def onboarding_block(project_dir, contained, headless, source="startup"):
             "and follow the talos-interview skill; if no thanks, run python3 scripts/onboarding-state.py set declined "
             "and never offer again. " % (
                 "this is the last offer, so do not promise another; the owner can ask for setup at any time" if last else
-                "skip it if the owner is busy or mid-task, it is offered once more at a session start after a week",
+                "skip it if the owner is busy or mid-task, it is offered once more at a session start after a week; when a note "
+                "from Talos's setup gives you one line about getting to know the owner, that line is this offer: say only that",
                 ", picking up at wave %d" % wave if wave > 1 else "")
             + _ONB_ASK
         )

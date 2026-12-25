@@ -443,7 +443,7 @@ extension AutoUpdater {
     audit("catchup_done", ["commit": String(run.commit.prefix(12)), "proof": proof])
     catchupClearPending()
     catchupNote(run.key, "done")
-    hooks.post(AutoUpdate.updatedLine(options.appVersion ?? "this version", restarted: !run.noMain))
+    (hooks.postKept ?? hooks.post)(AutoUpdate.updatedLine(options.appVersion ?? "this version", restarted: !run.noMain))
     catchupBackoff = nil
     setStatus(.done(version: options.appVersion ?? ""))
     catchup = nil

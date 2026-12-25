@@ -172,8 +172,9 @@ describe('a thread session holds no key', () => {
     expect(r.isError, text(r)).toBeFalsy()
     const p = await w.callTool('publish_page', { thread_id: 'trip', title: 'T', html: '<p>x</p>' })
     expect(p.isError, text(p)).toBeFalsy()
+    // the file and, after the text, the audio, both signed by the main bridge
+    await eventually(() => expect(puts(h)).toHaveLength(2))
     expect(calls).toEqual([])
-    expect(puts(h).length).toBe(2) // the file and the audio, both signed by the main bridge
   })
 })
 

@@ -6,7 +6,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BellButton } from '../../src/features/bell/BellButton.tsx'
-import { type BellOptions, buildBell, marksOf } from '../../src/features/bell/lines.ts'
+import { type BellOptions, buildBell } from '../../src/features/bell/lines.ts'
 import { useBellStore } from '../../src/features/bell/store.ts'
 import { useAnnounceBell, useBell } from '../../src/features/bell/useBell.ts'
 import { loadSnoozed, saveSnoozed } from '../../src/features/home/snooze.ts'
@@ -80,7 +80,7 @@ const build = (client: FakeClient, o: Partial<BellOptions> = {}) =>
   buildBell(client.store.getState(), { nowMs: NOW, localSnoozed: new Map(), mainWait: waitOf(client), ...o })
 
 describe('the list', () => {
-  it('orders Main, unverified, cards as Home, failed, then threads; a card’s thread is no second line', () => {
+  it('orders Main, unverified, cards as Home, then threads; what failed is a notice; a card’s thread is no second line', () => {
     const late = card({ title: 'Late', expires_at: '2099-02-01T00:00:00.000Z' })
     const soon = card({ title: 'Soon', expires_at: '2099-01-01T00:00:00.000Z' })
     const client = world([failed(), late, soon, altered()])
@@ -89,13 +89,11 @@ describe('the list', () => {
       statuses: { ...s.statuses, trip: { thread_id: 'trip', state: 'needs_you', since: at(5) } },
       presence: { ...s.presence, main: 'signin' },
     }))
-    const { lines } = build(client)
-    expect(lines.map((l) => l.kind)).toEqual(['main', 'unverified', 'card', 'card', 'failed', 'thread'])
+    const { lines, notices } = build(client)
+    expect(lines.map((l) => l.kind)).toEqual(['main', 'unverified', 'card', 'card', 'thread'])
     expect(lines.slice(2, 4).map((l) => l.title)).toEqual(['Soon', 'Late'])
     expect(lines.at(-1)).toMatchObject({ threadId: 'bills', fact: 'Which month?' })
-    expect(lines[4]?.fact).toContain('read-only')
-    // the marks cover every line that has a listed thread
-    expect(Object.fromEntries(marksOf(lines))).toEqual({ general: 2, trip: 2, old: 1, bills: 1 })
+    expect(notices.map((l) => l.fact)).toEqual([expect.stringContaining('read-only')])
   })
 
   it('Main at a usage limit comes first, from workers.status', () => {
@@ -119,7 +117,7 @@ describe('the list', () => {
 function Host() {
   const { lines } = useBell()
   useAnnounceBell(lines.length)
-  return <BellButton count={lines.length} />
+  return <BellButton count={lines.length} fresh={false} />
 }
 const show = (client: FakeClient, ui = <Host />) =>
   render(
@@ -131,33 +129,34 @@ const show = (client: FakeClient, ui = <Host />) =>
     </ClientProvider>,
   )
 const drawn = () => document.querySelectorAll('[data-bell-line]').length
-const button = (n: number) => screen.getByRole('button', { name: `Waiting for you, ${n}` })
+const button = (n: number) =>
+  screen.getByRole('button', { name: n > 0 ? `Notifications, ${n} need${n === 1 ? 's' : ''} you` : /^Notifications/ })
 
 describe('the popup', () => {
   it('the button’s number equals the drawn lines, through Snooze, Mark done and both Undos', async () => {
     const user = userEvent.setup()
     const c = card()
-    const client = world([c, altered(), failed()])
+    const client = world([c, altered()])
     const done = vi.spyOn(client, 'markThreadDone')
     show(client)
-    await user.click(button(4))
-    expect(drawn()).toBe(4)
+    await user.click(button(3))
+    expect(drawn()).toBe(3)
     await user.click(screen.getByRole('button', { name: `More actions for ${c.title}` }))
     await user.click(screen.getByRole('button', { name: 'Snooze' }))
     await user.click(screen.getByRole('button', { name: /^In an hour/ }))
-    expect(drawn()).toBe(3)
-    button(3)
+    expect(drawn()).toBe(2)
+    button(2)
     expect(screen.getByRole('button', { name: 'Snoozed (1)' })).toBeTruthy()
     await user.click(screen.getByRole('button', { name: `Undo for ${c.title}` }))
-    expect(drawn()).toBe(4)
+    expect(drawn()).toBe(3)
     expect(loadSnoozed(Date.now()).size).toBe(0)
 
     await user.click(screen.getByRole('button', { name: 'More actions for Bills is waiting for you' }))
     await user.click(screen.getByRole('button', { name: 'Mark done' }))
-    expect(drawn()).toBe(3)
-    button(3)
+    expect(drawn()).toBe(2)
+    button(2)
     await user.click(screen.getByRole('button', { name: 'Undo for Bills is waiting for you' }))
-    button(4)
+    button(3)
     expect(done).not.toHaveBeenCalled()
 
     await user.click(screen.getByRole('button', { name: 'More actions for Bills is waiting for you' }))

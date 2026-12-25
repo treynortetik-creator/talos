@@ -660,7 +660,7 @@ CREATE TABLE IF NOT EXISTS fts_files_v2 (media_id TEXT NOT NULL, ord INTEGER NOT
      `spokenText(text, voice_text)` (plain text, external wrappers removed, the Codex rule applied) and sent through
      the existing attach path as a follow-up message, sent `silent`, with a `voice_reply` attachment and `reply_to` the text message.
      A slow TTS never holds the reply or the agent's tool call.
-  3. Outside driving mode, today's behaviour is kept (`markdownToPlain` is applied there too).
+  3. Outside driving mode the text goes out first as well (`markdownToPlain` is applied there too); see docs/bridge.md, `reply`.
   4. Owner-trust notifications get meta `driving="true"`.
   5. Instructions line: "When `driving` is `true`, the owner is listening, not reading: answer in at most three short
      spoken sentences and give the spoken version as `voice_text`, with no tables, code or links in it. Cards still

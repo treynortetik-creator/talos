@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { afterEach, describe, expect, it } from 'vitest'
 import { usePalette } from '../../src/features/palette/store.ts'
+import { NewThreadScreen } from '../../src/features/threads/NewThreadScreen.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
 import { Shell } from '../../src/Shell.tsx'
 import { setup } from '../cards/helpers.tsx'
@@ -17,26 +18,26 @@ function Where() {
 const ctrl = (code: string, key: string) =>
   act(() => void window.dispatchEvent(new KeyboardEvent('keydown', { code, key, ctrlKey: true, cancelable: true })))
 
-describe('thread chords under the New thread editor', () => {
-  it('Ctrl+1 while the New thread editor holds a draft does not wipe it', async () => {
+describe('thread chords in a new thread', () => {
+  it('Ctrl+1 while a new thread holds unsent words does not lose them', async () => {
     render(
       <ClientProvider client={setup({ cards: [] })}>
-        <MemoryRouter initialEntries={['/settings']}>
+        <MemoryRouter initialEntries={['/new']}>
           <Routes>
             <Route element={<Shell />}>
+              <Route path="new" element={<NewThreadScreen />} />
               <Route path="*" element={<Where />} />
             </Route>
           </Routes>
         </MemoryRouter>
       </ClientProvider>,
     )
-    act(() => usePalette.getState().open('new'))
-    await screen.findByRole('dialog')
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Draft name' } })
+    const box = () => screen.getByLabelText<HTMLTextAreaElement>('Message')
+    await act(async () => {})
+    fireEvent.change(box(), { target: { value: 'Unsent words' } })
     ctrl('Digit1', '1')
-    await waitFor(() => {})
-    expect(usePalette.getState().mode).toBe('new')
-    expect(screen.queryByLabelText<HTMLInputElement>('Name')?.value).toBe('Draft name')
-    expect(screen.getByTestId('where').textContent).toBe('/settings')
+    expect((await screen.findByTestId('where')).textContent).toMatch(/^\/t\//)
+    fireEvent.click(screen.getAllByTestId('new-thread')[0] as HTMLElement)
+    await waitFor(() => expect(box().value).toBe('Unsent words'))
   })
 })

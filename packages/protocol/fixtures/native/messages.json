@@ -794,6 +794,31 @@
         "additionalProperties": false
       }
     },
+    "dropped_folder": {
+      "sample": {
+        "type": "dropped_folder",
+        "req": "r12"
+      },
+      "json_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "dropped_folder"
+          },
+          "req": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,32}$"
+          }
+        },
+        "required": [
+          "type",
+          "req"
+        ],
+        "additionalProperties": false
+      }
+    },
     "shell_pane": {
       "sample": {
         "type": "shell_pane",
@@ -1388,6 +1413,58 @@
           "type",
           "req",
           "path"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "folder_dropped": {
+      "sample": {
+        "type": "folder_dropped",
+        "req": "r12",
+        "name": "Family recipes",
+        "drop": "5F0C2E7A9B1D4C3E8A6F7B2D1E9C0A54"
+      },
+      "json_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "folder_dropped"
+          },
+          "req": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,32}$"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "drop": {
+            "type": "string",
+            "pattern": "^[0-9A-F]{32}$"
+          },
+          "why": {
+            "type": "string",
+            "enum": [
+              "not_now",
+              "bad_name",
+              "not_local"
+            ]
+          }
+        },
+        "required": [
+          "type",
+          "req",
+          "name"
         ],
         "additionalProperties": false
       }

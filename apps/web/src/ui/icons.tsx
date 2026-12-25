@@ -66,6 +66,7 @@ export const IconExpand = (p: P) => <Icon d={'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v
 export const IconClose = (p: P) => <Icon d={'M6 6l12 12M18 6L6 18'} {...p} />
 export const IconImage = (p: P) => <Icon d={'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M9 9h.01'} {...p} />
 export const IconFile = (p: P) => <Icon d={'M7 3h7l5 5v13H7zM14 3v5h5'} {...p} />
+export const IconFolder = (p: P) => <Icon d={'M3 5h6l2 3h10v11H3z'} {...p} />
 export const IconCamera = (p: P) => <Icon d={'M4 8h3l2-3h6l2 3h3v11H4zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z'} {...p} />
 export const IconTrash = (p: P) => <Icon d={'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13'} {...p} />
 /** A keyboard: a key is pressed for you at the Mac (the needs-you dialog card). */

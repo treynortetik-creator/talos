@@ -2,6 +2,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildPushPayload,
+  linkWords,
+  markdownToPlain,
   normalizeNoticeText,
   PUSH_BODY_MAX,
   PushPayload,
@@ -18,6 +20,12 @@ const cfg = {
 const reply = () => buildPushPayload({ template: 'reply', thread_id: 'general', app_badge: 2 }, cfg)
 
 describe('withPushWords', () => {
+  it('shows a Markdown link as its words', () => {
+    const p = withPushWords(reply(), { thread: 'General', text: 'Turn it off in [Settings](/settings).' })
+    expect(p.notification.body).toBe('Turn it off in Settings.')
+    // the order both senders use: a plain reply first loses its addresses, then its marks
+    expect(markdownToPlain(linkWords('**Now** in [Settings](/settings)'))).toBe('Now in Settings')
+  })
   it('puts the thread name in the title and the reply in the body, and the result is still a valid payload', () => {
     const p = withPushWords(reply(), { thread: 'General', text: 'The build passed.' })
     expect(p.notification).toMatchObject({ title: 'General', body: 'The build passed.', navigate: '/t/general' })

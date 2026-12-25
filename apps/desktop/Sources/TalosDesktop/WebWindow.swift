@@ -320,7 +320,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
   }
 
   private func makeWebView() -> WKWebView {
-    let wv = WKWebView(frame: .zero, configuration: config ?? WKWebViewConfiguration())
+    let wv = TalosPageView(frame: .zero, configuration: config ?? WKWebViewConfiguration())
     wv.navigationDelegate = self
     wv.uiDelegate = self
     wv.allowsBackForwardNavigationGestures = true
@@ -375,7 +375,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     beatInFlight = false
     guard hung, webView === wv else { return }  // a view replaced meanwhile is not judged by the old answer
     pageReady = false
-    loadFailed = true
+    loadFailed = Self.noted("page did not answer", first: !loadFailed)
     replaceWebView()
   }
 
@@ -559,7 +559,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     case .runWitness(let thread, let id, let sha):
       guard signedIn, !shellPaneBarred else { break }
       runChannel.witness(threadId: thread, clientMsgId: id, scriptSha256: sha)
-    case .terminalResume, .pickFolder, .captureAck, .newPairCode, .controlsView: routeShellMessage(m)
+    case .terminalResume, .pickFolder, .droppedFolder, .captureAck, .newPairCode, .controlsView: routeShellMessage(m)
     }
   }
 
@@ -663,27 +663,27 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
 
   /// A relay that is down still answers through its host's edge (Railway: 502/503), and WebKit commits that error page as a
   /// normal load, so no failure was ever reported and the window sat on "Connecting" (audit D46). A main-frame 5xx is a
-  /// failed load: cancel it and take the same retry path as a refused connection.
+  /// failed load: cancel it and take the same retry path as a refused connection. An empty answer (204) would be committed as a blank
+  /// page that never says `ready`: cancelled too. A page that is up stays; without one, or during a retry, it is a failed load.
   func webView(
     _ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
     decisionHandler: @escaping @MainActor @Sendable (WKNavigationResponsePolicy) -> Void
   ) {
-    if navigationResponse.isForMainFrame, PageState.isServerDown(status: (navigationResponse.response as? HTTPURLResponse)?.statusCode) {
-      noteServerDown()
-      return decisionHandler(.cancel)
-    }
-    decisionHandler(.allow)
+    let status = navigationResponse.isForMainFrame ? (navigationResponse.response as? HTTPURLResponse)?.statusCode : nil
+    let empty = PageState.isEmptyAnswer(status: status)
+    if PageState.isServerDown(status: status) || (empty && (!pageReady || loadFailed)) { noteServerDown(status) }
+    decisionHandler(empty || PageState.isServerDown(status: status) ? .cancel : .allow)
   }
 
-  private func noteServerDown() {
-    loadFailed = true
+  private func noteServerDown(_ status: Int?) {
+    loadFailed = Self.noted("HTTP \(status ?? -1)", first: retryAttempt == 0)
     let delay = Self.retryDelays[min(retryAttempt, Self.retryDelays.count - 1)]
     retryAttempt += 1
     scheduleRetry(after: delay)
   }
 
   /// A new document has not said `ready` yet. Cleared only once the new document commits: a navigation that never commits
-  /// (a 204, a dropped connection) leaves the old page up and ready, and must not strand the next message.
+  /// (a cancelled 204, a dropped connection) leaves the old page up and ready, and must not strand the next message.
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
     pageReady = false
     shellPaneBarred = false  // a new document: the page that was signed out is gone
@@ -708,7 +708,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
   /// WebKit reloads a crashed page only while the view is visible; a hidden window would stay blank until someone opened it.
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
     pageReady = false
-    loadFailed = true
+    loadFailed = Self.noted("page process ended", first: !loadFailed)
     scheduleRetry(after: 1)
   }
 
@@ -716,7 +716,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     let e = error as NSError
     if e.code == NSURLErrorCancelled { return }  // our own policy cancelled it (an external link), not a failure
     if e.domain == "WebKitErrorDomain", e.code == 102 { return }  // frame load interrupted by a policy change
-    loadFailed = true
+    loadFailed = Self.noted("\(e.domain) \(e.code)", first: retryAttempt == 0)
     let delay = Self.retryDelays[min(retryAttempt, Self.retryDelays.count - 1)]
     retryAttempt += 1
     scheduleRetry(after: delay)

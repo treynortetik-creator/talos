@@ -5,6 +5,7 @@ the length of the copy with the same marker the tick already honours (PAUSED), n
 home, fixed clock."""
 import os
 from pathlib import Path
+import plistlib
 import re
 import select
 import shutil
@@ -24,6 +25,16 @@ NOW = "2026-10-05T09:30"      # a Monday; the job below fires at 09:00 and is pa
 
 def cli(e, *args):
     return e.run([sys.executable, CLI] + list(args), CHRONOS_NOW=NOW)
+
+
+def tick_entry(home, config, *program, every=300):
+    """The tick's launchd entry as an installer writes it: an update leaves any other as it is."""
+    logs = f"{home}/.chronos/logs/launchd"
+    return plistlib.dumps({
+        "Label": "io.github.chronos.tick", "ProgramArguments": [*map(str, program)],
+        "EnvironmentVariables": {"CHRONOS_CONFIG": config, "TALOS_PYTHON": ""},
+        "StartInterval": every, "RunAtLoad": True, "AbandonProcessGroup": True, "ProcessType": "Background",
+        "StandardOutPath": f"{logs}.out", "StandardErrorPath": f"{logs}.err"})
 
 
 class RefreshGuard(unittest.TestCase):
@@ -302,7 +313,7 @@ echo "<string>$run/bin/chronos-tick.sh</string>" > "$CHRONOS_LAUNCHAGENTS_DIR/io
         d = root / "apps/chronos"
         for n in ("bin", "lib", "ui", "hooks", "examples"):
             shutil.copytree(Path(ROOT) / n, d / n, ignore=shutil.ignore_patterns("__pycache__"))
-        for n in ("refresh-live.sh", "old-clone.sh"):
+        for n in ("refresh-live.sh", "old-clone.sh", "named-launcher.sh"):
             shutil.copy2(Path(ROOT) / n, d)
         (d / "install.sh").write_text(self.INSTALLER)
         if talos:
@@ -353,6 +364,35 @@ echo "<string>$run/bin/chronos-tick.sh</string>" > "$CHRONOS_LAUNCHAGENTS_DIR/io
     def test_the_copy_is_current_already_only_the_record_moves(self):
         shutil.copy2(self.new / "lib/chronoslib.py", self.live / "lib")
         self.assertEqual((self.refresh(), self.installs(), self.recorded()), ("", [], str(self.new)))
+
+    def test_a_scheduler_in_place_is_installed_again_only_for_what_launchd_starts(self):
+        self.record(self.new)
+        named, plist = self.agents / "Talos", self.agents / "io.github.chronos.tick.plist"
+
+        def starts(*first, every=300):
+            config = self.e.env().get("CHRONOS_CONFIG") or f"{self.home}/.config/chronos/config.json"
+            plist.write_bytes(tick_entry(self.home, config, *first, f"{self.new}/bin/chronos-tick.sh", every=every))
+
+        starts("/bin/bash")                             # from before the name: once
+        self.assertEqual(self.refresh(), "The scheduler was updated too.")
+        self.assertEqual(self.installs()[0].split()[0], "--no-copy")
+        self.assertEqual(subprocess.run([str(named), "-c", "echo $0-$1", "a", "b"], capture_output=True, text=True).stdout, "a-b\n")
+        written = named.read_bytes()
+        starts(named)
+        self.assertEqual((self.refresh(), len(self.installs())), ("", 1))
+        named.unlink()                                  # launchd has nothing to start any more
+        self.assertEqual((self.refresh(), len(self.installs())), ("The scheduler was updated too.", 2))
+        named.touch(mode=0o755)
+        named.chmod(0o644)
+        starts(named)
+        self.assertEqual((self.refresh(), len(self.installs())), ("The scheduler was updated too.", 3))
+        for first in (("/usr/bin/caffeinate", "-i", "/bin/bash"), (named,)):   # somebody's own change
+            starts(*first, every=60)
+            before = plist.read_bytes()
+            named.write_bytes(b"")                      # empty, and still to be run
+            named.chmod(0o755)
+            self.assertEqual((self.refresh(), len(self.installs()), plist.read_bytes()), ("", 3, before))
+        self.assertEqual(named.read_bytes(), written)   # the entry that starts through it gets it back
 
     def test_a_scheduler_that_runs_in_the_other_talos_checkout_moves_to_this_one(self):
         self.tick(self.old)
@@ -552,14 +592,12 @@ class RefreshInstaller(unittest.TestCase):
         self.assertLess(installer_limit + 4 * 20 + 2 + 2, 300)
 
     def assert_mac_installer_rolled_back(self, interrupt=None):
-        for name in ("install.sh", "launchd-guard.sh", "runtime-copy.sh"):
+        for name in ("install.sh", "launchd-guard.sh", "named-launcher.sh", "runtime-copy.sh"):
             shutil.copy2(Path(ROOT) / name, self.src)
         shutil.copytree(Path(ROOT) / "launchd", self.src / "launchd")
         agents = self.home / "Library/LaunchAgents"
         agents.mkdir(parents=True, exist_ok=True)
         tick = agents / "io.github.chronos.tick.plist"
-        old_plist = f"old plist with {self.live}/bin/chronos-tick.sh\n"
-        tick.write_text(old_plist)
         loaded = self.home / "tick-loaded"
         loaded.touch()
         installer_pid = self.home / "installer.pid"
@@ -595,6 +633,9 @@ esac
             CHRONOS_LAUNCHCTL=str(stubs / "launchctl"), CHRONOS_LAUNCHAGENTS_DIR=str(agents),
             CHRONOS_REFRESH_INSTALL_DEADLINE_S="60" if interrupt else "3",
         )
+        old_plist = tick_entry(self.home, env.get("CHRONOS_CONFIG") or f"{self.config}/chronos/config.json",
+                               "/bin/bash", f"{self.live}/bin/chronos-tick.sh")
+        tick.write_bytes(old_plist)
         # Both hung bootstrap processes keep this FIFO open. EOF confirms they've stopped even if
         # the OS has yet to reap them.
         fifo = self.home / "bootstrap-processes"
@@ -628,7 +669,7 @@ esac
                 self.assertEqual(p.returncode, 128 + interrupt if interrupt else 0)
             with self.subTest("tick loaded again"):
                 self.assertTrue(loaded.exists(), "the installer did not reload the tick")
-                self.assertEqual(tick.read_text(), old_plist)
+                self.assertEqual(tick.read_bytes(), old_plist)
             with self.subTest("hold lifted"):
                 self.assertFalse(Path(self.e.cfg["pause_all"]).exists())
             with self.subTest("lock removed"):

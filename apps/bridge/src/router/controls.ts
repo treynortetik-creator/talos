@@ -3,10 +3,11 @@
 // the desktop supervisor does the work. The result is recorded like a session.control result (same frame, same replay
 // rule), so a relay replay never runs it twice.
 import { setTimeout as wait } from 'node:timers/promises'
-import { type Frame, REWIND_WAKE_MS, supervisorFresh } from '@talos-app/protocol'
+import { type Frame, REWIND_WAKE_MS, STEP_JOB_ID_PREFIX, supervisorFresh } from '@talos-app/protocol'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
 import { RESET_REFUSAL, signedBeforeReset } from '../history-recover.ts'
 import { readRewindResult } from '../sdk-thread/store.ts'
+import { stepJobsOf } from '../step-jobs/service.ts'
 import { WorkersReader, writeControl } from '../worker/files.ts'
 import { controlThreadSession } from './session-control.ts'
 
@@ -54,6 +55,18 @@ export function onThreadSessionControl(
  * job, so it waits on the schedule queue; the result is recorded (and sent) when that is done, success or not.
  */
 async function cancelWake(ctx: BridgeContext, f: Of<'thread.session.control'>) {
+  // Stop on a job with several steps comes as the same action, naming the job: no newer relay is needed for it
+  if (f.wake_id?.startsWith(STEP_JOB_ID_PREFIX)) {
+    let r: Parameters<typeof ctx.session.recordResult>[1]
+    try {
+      r = stepJobsOf(ctx).stop(f.wake_id, f.thread_id)
+    } catch (e) {
+      ctx.log.warn('job not stopped', { job: f.wake_id, error: (e as Error).message })
+      r = { ok: false, code: 'internal', text: "Talos couldn't stop this job. Try again." }
+    }
+    ctx.session.recordResult(f.control_id, r)
+    return
+  }
   cancelling.add(f.control_id)
   try {
     const r = ctx.schedules

@@ -203,6 +203,22 @@ describe('a tap', () => {
     }
   })
 
+  it('headphones pulled out while the Mac makes the voice: it does not start by itself', async () => {
+    let lose = () => {}
+    const onInterruption = (h: (e: { phase: 'routeLost' }) => void) => {
+      lose = () => h({ phase: 'routeLost' })
+    }
+    setPlatform({ ...webPlatform, audioSession: { ...webPlatform.audioSession, onInterruption } })
+    const m = agentMsg()
+    const ready: SpeakAnswer = { state: 'ready', media: ref() }
+    mount(rig([{ state: 'working', waitS: 30 }, ready]).client, m)
+    await tap()
+    lose()
+    await tick(1600)
+    expect(plays).toBe(0)
+    expect(speakView(m.id).hint).toBe(READY_HINT)
+  })
+
   it('a failure from the Mac, a refusal and an unknown answer all show words, never silence', async () => {
     const m = agentMsg()
     const failed = rig([{ state: 'failed', reason: 'tts_failed', message: 'The voice command failed.' }])

@@ -39,6 +39,8 @@ afterEach(() => {
   for (const f of made.splice(0)) f()
 })
 const DEC1 = new Date('2026-12-01T10:00:00Z')
+/** The installer's own entry: an update leaves any other as it is. */
+const TICK = readFileSync(join(REPO, 'apps/chronos/launchd/io.github.chronos.tick.plist.tmpl'), 'utf8')
 
 /** A Mac whose tick runs `~/.local/share/chronos`, a copy that is a version behind the checkout in use (`repo`). */
 function mac(home = realpathSync(mkdtempSync(join(tmpdir(), 'talos-copy-')))) {
@@ -60,7 +62,13 @@ function mac(home = realpathSync(mkdtempSync(join(tmpdir(), 'talos-copy-')))) {
   const shipped = checkout('talos', 'v2')
   utimesSync(join(live, 'lib', 'chronoslib.py'), DEC1, DEC1)
   const tick = (dir: string) =>
-    put('Library/LaunchAgents/io.github.chronos.tick.plist', `<string>${dir}/bin/chronos-tick.sh</string>`)
+    put(
+      'Library/LaunchAgents/io.github.chronos.tick.plist',
+      TICK.replace('__INSTALL_DIR__', dir)
+        .replace('__CONFIG__', `${home}/.config/chronos/config.json`)
+        .replace('__TALOS_PYTHON__', '')
+        .replaceAll('__HOME_DIR__', `${home}/.chronos`),
+    )
   const record = (dir: string) => put('.config/talos/chronos-dir', `${dir}\n`)
   tick(live)
   record(shipped)

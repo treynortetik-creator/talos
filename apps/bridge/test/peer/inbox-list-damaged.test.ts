@@ -39,7 +39,7 @@ const consumed = (h: Install, id: unknown) =>
     (x) => x.direction === 'from_bridge' && x.raw.type === 'ack' && x.raw.ref === id && x.raw.stage === 'consumed',
   )
 const texts = (h: Install) => h.peerNotes().map((n) => /: (m\d)/.exec(n.content)?.[1])
-const toldOf = (h: Install) => rowsOf(h, 'inbox').filter((r) => r.includes('peers-inbound.json'))
+const toldOf = (h: Install) => rowsOf(h, 'general').filter((r) => r.includes('peers-inbound.json'))
 /** Sends a frame that must be held, then one for the healthy inbox: frames go in order, so when that is done the first was looked at. */
 async function sendHeld(h: Install, frame: Entry, marker: string) {
   const sent = h.relay.sendToBridge(frame)

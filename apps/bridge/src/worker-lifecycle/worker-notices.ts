@@ -30,7 +30,7 @@ import { resetsAt, USAGE_LIMIT_KIND, UsageLimitWatch, usageLimitThreadLine } fro
 import { workerDir } from '../worker/files.ts'
 import { plainPath } from '../worker/project-settings.ts'
 import { DeafFileWriter } from './deaf-file.ts'
-import { DeafNotices } from './deaf-notices.ts'
+import { type DeafDeps, DeafNotices } from './deaf-notices.ts'
 import { DeafWatch } from './deaf-watch.ts'
 import { hookCardOpen } from './hook-card-hold.ts'
 import type { WorkerRuntime } from './worker-types.ts'
@@ -163,44 +163,7 @@ export type Where = WorkerWhere
 const quoted = (names: string[]) =>
   names.map((n) => (/^and \d+ more$/.test(n) ? n : `"${n.replaceAll('"', "'")}"`)).join(', ')
 
-/** A thread's name for a line posted into it: owner data, quoted, never Talos's own words; an empty name reads as the id (the Mac's deafName). */
-const deafName = (name: string, id: string): string => {
-  const q = (n: string) => {
-    const c = cleanTitle(n)
-    return c === null ? '' : `"${c.replaceAll('"', "'")}"`
-  }
-  return q(name) || q(id)
-}
-
-/** The record kind of the "can message again" line (the Mac's WorkerNotice.deafBackKind). */
-export const DEAF_BACK_KIND = 'typing back'
-
-/** How long a run has lasted, in words that are true: under a minute is said so, then whole minutes (the Mac's deafSpan). */
-const deafSpan = (seconds: number): string => {
-  if (seconds < 60) return 'under a minute'
-  const m = Math.floor(seconds / 60)
-  return m === 1 ? '1 minute' : `${m} minutes`
-}
-
 export const lines = {
-  /** The alert for the owner when a run reaches Needs you, posted on the thread he reads (the Mac's WorkerNotice.deafAlertLine). */
-  deafAlert: (name: string, id: string, seconds: number) =>
-    `Needs you: Talos has not been able to send anything to the ${deafName(name, id)} thread for ${deafSpan(seconds)}, because its screen shows something Talos does not recognise. Restarting that thread usually fixes this and keeps the conversation. Restart is in that thread's settings, under "Its own agent". Until it clears, scheduled runs go to Main and your messages to that thread are offered to Main from a card.`,
-  /** The one line a thread gets after the notice wait of refusals (the Mac's WorkerNotice.deafLine). */
-  deaf: (name: string, id: string) =>
-    `The ${deafName(name, id)} thread has something on its screen Talos doesn't recognise, so Talos can't send it messages right now. Restarting it usually fixes this and keeps the conversation. Restart is in this thread's settings, under "Its own agent". If it stays that way, your messages wait for it. You can have Main take them from the card.`,
-  /** Typing works again, with what Main answered meanwhile (the Mac's WorkerNotice.deafBackLine). */
-  deafBack: (name: string, id: string, handled: { message: number; run: number; card: number }) => {
-    const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`
-    const parts: string[] = []
-    if (handled.message > 0) parts.push(plural(handled.message, 'message'))
-    if (handled.run > 0) parts.push(plural(handled.run, 'scheduled run'))
-    if (handled.card > 0) parts.push(plural(handled.card, 'card tap'))
-    const line = `Talos can message the ${deafName(name, id)} thread again.`
-    if (parts.length === 0) return line
-    const list = parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`
-    return `${line} Main handled ${list} while this thread couldn't be reached.`
-  },
   /** The account-switch question (issue 1288), with no card to answer it: the two accounts are the screen's own rows, quoted as data. */
   accountSwitch: (a: AccountPair) =>
     `Claude is asking about a change of account in this thread: the conversation was saved under "${a.started}" and Claude is now signed in as "${a.current}". Talos could not put it on a card, so nothing was pressed and it still waits for your answer.`,
@@ -393,20 +356,13 @@ export type NoticeRuntime = {
   /** The line for a start over the limit: its own slot, kept for `retry` until it went (or three clear failures). */
   busy: NoticeSlot
   busyLine: string | null
-  /** The deaf-thread alarm's clock (deaf-watch.ts), its two lines' slots, and the lines while they are unsent (`retry` tries them again). */
+  /** The deaf-thread alarm's clock (deaf-watch.ts). */
   deaf: DeafWatch
-  deafNotice: NoticeSlot
-  deafBack: NoticeSlot
-  deafLine: string | null
-  deafBackLine: string | null
-  /** The run's notice was held back by the debounce: it says nothing about clearing either (the Mac's DeafState.silent). */
-  deafSilent: boolean
-  /** The owner's alert for this run: sent (or on its way), clear failures so far, and the earliest next try (monotonic seconds). */
-  deafAlerted: boolean
-  deafAlertFailures: number
-  deafAlertRetryAt: number
-  /** When (wall seconds) the run that ended began, while its back line waits for a pane that reads fine. */
-  deafBackSince: number | null
+  /** The last look at the conversation's files (`looked`: monotonic seconds) and what it found (`DeafDeps.lastWrite`). */
+  deafWrote: { looked: number; at: number | null; moved: boolean } | null
+  /** When Talos last restarted this session for its screen, and last looked whether it may (monotonic seconds); both outlive the pane. */
+  deafRestartedAt: number | null
+  deafRestartLookAt: number | null
 }
 
 /**
@@ -447,32 +403,20 @@ export const newNoticeRuntime = (): NoticeRuntime => ({
   busy: newSlot(),
   busyLine: null,
   deaf: new DeafWatch(),
-  deafNotice: newSlot(),
-  deafBack: newSlot(),
-  deafLine: null,
-  deafBackLine: null,
-  deafSilent: false,
-  deafAlerted: false,
-  deafAlertFailures: 0,
-  deafAlertRetryAt: 0,
-  deafBackSince: null,
+  deafWrote: null,
+  deafRestartedAt: null,
+  deafRestartLookAt: null,
 })
 
 /** The fields of a launch's plan that the owner is told about. */
 export type LaunchTold = Pick<Extract<WorkerPlan, { launch: unknown }>, 'mcpLeftOut' | 'lockNote' | 'settingsIgnored'>
 
-export type NoticeDeps = {
+export type NoticeDeps = DeafDeps & {
   home: string
   /** One system row into the thread: 'unknown' when it timed out (it may have been sent). */
   post(thread: string, text: string): Promise<PostOutcome>
   threadName(id: string): string
-  /** The thread the owner reads (config.json's default one): where the deaf alert goes. */
-  defaultThread?(): string | null
   where(id: string): Where
-  /** Monotonic seconds, and wall seconds (the records). */
-  now(): number
-  wallS(): number
-  audit(event: string, fields?: Record<string, string>): void
   /** The line for a dialog offered as a card waits for that card (part 4b-ii); none waits without it. */
   lineWaits?(id: string): boolean
   /** Whether the sign-in card is posted, on its way or not coming (signin-desk.ts). Without it: not coming. */
@@ -484,7 +428,7 @@ export type NoticeDeps = {
 export class WorkerNotices {
   private readonly inFlight = new Set<Promise<void>>()
   private readonly deafFile: DeafFileWriter
-  /** The deaf-thread alarm's steps and lines (deaf-notices.ts). */
+  /** The deaf-thread alarm's steps (deaf-notices.ts). */
   readonly deaf: DeafNotices
   constructor(private readonly d: NoticeDeps) {
     this.deafFile = new DeafFileWriter(
@@ -492,14 +436,10 @@ export class WorkerNotices {
       (e, f) => d.audit(e, f),
       () => d.now(),
     )
-    this.deaf = new DeafNotices(
-      d,
-      (id, slot, kind, text) => this.send(id, slot, kind, text),
-      (p) => {
-        this.inFlight.add(p)
-        void p.finally(() => this.inFlight.delete(p))
-      },
-    )
+    this.deaf = new DeafNotices(d, {
+      read: (id) => readNotices(d.home, id),
+      write: (id, m) => writeNotices(d.home, id, m),
+    })
   }
 
   /** deaf-threads.json (deaf-file.ts), each tick. */
@@ -898,12 +838,12 @@ export class WorkerNotices {
     if (r.failedLine) this.send(id, r.failed, r.failedLine.kind, r.failedLine.text)
     if (r.bgCutLine) this.send(id, r.bgCut, BG_CUT_KIND, r.bgCutLine)
     if (r.busyLine) this.send(id, r.busy, BUSY_KIND, r.busyLine)
-    this.deaf.retry(id, r)
   }
 
   /** The pane is gone: what it showed is over (the clocks and the notices start again with the next one). */
   release(id: string, r: NoticeRuntime): void {
-    this.deaf.release(id, r) // the run ends with its pane; its back line waits for a pane that reads fine
+    this.deaf.release(id, r)
+    r.deafWrote = null
     r.needsYou = null
     r.needsYouAt = null
     r.needsYouResetsAt = null

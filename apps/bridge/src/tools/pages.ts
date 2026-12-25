@@ -21,7 +21,7 @@ import { AnswerLostError } from '../transport.ts'
 import { hubPage } from '../worker/hub-files.ts'
 import { fail, needStr, ok, postThreadArg, str, ToolError, threadProps } from './common.ts'
 import { OWN_THREAD, type ToolRecord } from './define.ts'
-import { deliverAgentFrame, snapshotUnanswered, type UnansweredSnapshot, workerOpts } from './send.ts'
+import { confirmAnswered, deliverAgentFrame, snapshotUnanswered, type UnansweredSnapshot, workerOpts } from './send.ts'
 
 // Per session. A lost publish answer leaves a row to build. Once built, keep the original reply and the
 // owner messages it answers until the hub or relay takes it, even if the worker misses the acknowledgement.
@@ -64,6 +64,7 @@ async function announcePage(
     // we store it before sending. A relay sequence number or a queued frame means the hub took it.
     if (ctx.store.outboxGet(row.frame.id) || ctx.store.getMessage(row.frame.message.id)?.seq !== undefined) {
       ctx.seen.answered(threadId, row.settles)
+      confirmAnswered(ctx, row.settles)
       forgetStored(ctx, pendingKey(threadId, page.page_id, page.version), row.frame.message.id)
       return
     }
@@ -110,6 +111,27 @@ function pageBytes(ctx: BridgeContext, args: Record<string, unknown>): Uint8Arra
   if (bytes.length === 0) throw new ToolError(`${name} is empty`)
   if (bytes.length > PAGE_LIMITS.versionBytes) throw new ToolError(`${name} is over 10 MB`)
   return bytes
+}
+
+const WEB = String.raw`(?:https?:)?\/\/[^\s"'<>)\\?#]+`
+const WEB_PARTS = [
+  new RegExp(String.raw`<(?:script|img|iframe|video|audio|source|embed)\b[^>]{0,2000}?\bsrc\s*=\s*["']?(${WEB})`, 'gi'),
+  new RegExp(String.raw`url\(\s*["']?(${WEB})`, 'gi'),
+  new RegExp(String.raw`@import\s+["']?(${WEB})`, 'gi'),
+  new RegExp(String.raw`\bfetch\(\s*["'\`](${WEB})`, 'gi'),
+]
+
+/** Web addresses the page asks for, which stay blank in its sandbox (no network): a chart library, a font, a picture. At most five. Plain links and `canonical` are fine. */
+export function webAddressesIn(html: Uint8Array): string[] {
+  const text = new TextDecoder().decode(html)
+  const found = new Set<string>()
+  for (const re of WEB_PARTS) for (const m of text.matchAll(re)) found.add((m[1] ?? '').slice(0, 80))
+  for (const tag of text.matchAll(/<link\b[^>]{0,2000}>/gi)) {
+    if (!/\brel\s*=\s*["']?stylesheet/i.test(tag[0])) continue
+    const href = new RegExp(String.raw`\bhref\s*=\s*["']?(${WEB})`, 'i').exec(tag[0])?.[1]
+    if (href) found.add(href.slice(0, 80))
+  }
+  return [...found].slice(0, 5)
 }
 
 export const publishPage: ToolRecord = {
@@ -201,7 +223,17 @@ export const publishPage: ToolRecord = {
           )
         }
       }
-      return ok(JSON.stringify(out.data))
+      const blank = webAddressesIn(html)
+      return ok(
+        JSON.stringify({
+          ...out.data,
+          ...(blank.length
+            ? {
+                note: `Published, but these can't load: ${blank.join(', ')}. Put them in the page and publish again with page_id.`,
+              }
+            : {}),
+        }),
+      )
     } catch (e) {
       return fail((e as Error).message)
     }

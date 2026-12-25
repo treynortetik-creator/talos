@@ -175,7 +175,7 @@ describe('the agent cannot create one, nor can anything it read', () => {
       h = await start()
       const r = await h.bridge.callTool('card', { ...EMAIL, always: true })
       expect(allowed(h)).toEqual([])
-      expect(text(r)).toMatch(/pending|invalid|unknown/)
+      expect(text(r)).toMatch(/pending|invalid|unknown/i)
     },
     HARNESS_START_MS + t(30_000),
   )

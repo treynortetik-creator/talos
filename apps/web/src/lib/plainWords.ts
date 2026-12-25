@@ -59,6 +59,7 @@ const TALOS_TOOLS: Record<string, string> = {
   handoff: OTHER_AGENT,
   inbox_raw: 'Reading your inbox',
   inbox_triage: 'Sorting your inbox',
+  job_steps: 'Noting how far the job is',
   library_pinned: 'Checking pinned files',
   list_apps: 'Checking your apps',
   list_threads: 'Looking at your threads',

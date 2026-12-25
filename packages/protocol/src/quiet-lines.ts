@@ -45,9 +45,9 @@ const flat = (row: string): string =>
     .trim()
 
 /** Letters AND digits in one piece. */
-const mixed = (t: string): boolean => /[A-Za-z]/.test(t) && /\d/.test(t)
+export const mixedRun = (t: string): boolean => /[A-Za-z]/.test(t) && /\d/.test(t)
 /** A chunk that mixes letters and digits for 16+ characters: a token, never a word. */
-const mixedChunk = (t: string): boolean => t.length >= 16 && mixed(t)
+const mixedChunk = (t: string): boolean => t.length >= 16 && mixedRun(t)
 /** A segment that begins with a known token prefix (GitHub, GitLab, Slack, Stripe/OpenAI-style, AWS key ids): never a path segment. */
 const TOKEN_PREFIX = /^(?:ghp|gho|ghu|ghs|ghr|github_pat|glpat|xox[a-z]|sk|AKIA|ASIA)(?![a-z])/
 /** Eight or more characters mixing upper case, lower case and digits: not a word in any case convention. */
@@ -60,27 +60,39 @@ const pathLike = (run: string): boolean => {
   if (!run.includes('/')) return false
   const segs = run.split('/')
   if (segs.some((seg) => TOKEN_PREFIX.test(seg) || mixedChunk(seg) || caseSoup(seg))) return false
-  return segs.filter(mixed).reduce((n, seg) => n + seg.length, 0) < 20
+  return segs.filter(mixedRun).reduce((n, seg) => n + seg.length, 0) < 20
 }
 /** Letters AND digits, and not a path: what the end or the start of a wrapped token or a key's base64 line looks like. */
-const tokenEdge = (run: string): boolean => mixed(run) && !pathLike(run)
+const tokenEdge = (run: string): boolean => mixedRun(run) && !pathLike(run)
 /** 40 base64 characters bounded by a `/`, a run edge or another character (an AWS secret key's shape), wherever it sits in a slash run. */
 const AWS_WINDOW = /(?<![A-Za-z0-9+])[A-Za-z0-9/+]{40}(?![A-Za-z0-9+])/g
+
+/** "password is …", "passphrase: …": the value goes. */
+export function spokenPasswords(row: string): string {
+  let t = row
+  t = t.replace(/\b(pass(?:word|phrase|wd)\s+(?:is|was)\s*:?\s*)(?!\[redacted\])\S+/gi, `$1${MASK}`)
+  t = t.replace(/\b(pass(?:word|phrase|wd)\s*[:=]\s*)(?!\[redacted\])\S+/gi, `$1${MASK}`)
+  return t
+}
+
+/** A long key that stands alone, an AWS secret key among them. */
+export function loneKeys(row: string): string {
+  let t = row
+  // a whole word of 32+ key characters (base64 may hold / and +, which redact()'s own run rule does not take) with a letter and a digit in it: masked unless
+  // it is a path (pathLike); in a path, any 40-character base64 window (an AWS secret key's shape) inside it is masked
+  t = t.replace(
+    /(?<![A-Za-z0-9/+=_.:~-])(?=[A-Za-z0-9/+=_-]*[A-Za-z])(?=[A-Za-z0-9/+=_-]*\d)[A-Za-z0-9/+=_-]{32,}(?![A-Za-z0-9/+=_-])/g,
+    (w) => (pathLike(w) ? w.replace(AWS_WINDOW, (win) => (mixedRun(win) ? MASK : win)) : MASK),
+  )
+  return t
+}
 
 /** What redact() does not know (it reads `name=value` and `name: value`): the value after a bare password word, a mysql `-p<password>`, a lone secret key. */
 function extras(row: string): string {
   let t = row
   if (/\b(?:mysql|mariadb|mysqldump|mysqladmin)\b/i.test(t)) t = t.replace(/(^|\s)-p(?!assword\b)\S+/g, `$1-p${MASK}`)
   t = t.replace(/\b([A-Za-z0-9_]*(?:PASSWORD|PASSWD|PWD)[A-Za-z0-9_]*\s+)(?!\[redacted\])\S+/gi, `$1${MASK}`)
-  t = t.replace(/\b(pass(?:word|phrase|wd)\s+(?:is|was)\s*:?\s*)(?!\[redacted\])\S+/gi, `$1${MASK}`)
-  t = t.replace(/\b(pass(?:word|phrase|wd)\s*[:=]\s*)(?!\[redacted\])\S+/gi, `$1${MASK}`)
-  // a whole word of 32+ key characters (base64 may hold / and +, which redact()'s own run rule does not take) with a letter and a digit in it: masked unless
-  // it is a path (pathLike); in a path, any 40-character base64 window (an AWS secret key's shape) inside it is masked
-  t = t.replace(
-    /(?<![A-Za-z0-9/+=_.:~-])(?=[A-Za-z0-9/+=_-]*[A-Za-z])(?=[A-Za-z0-9/+=_-]*\d)[A-Za-z0-9/+=_-]{32,}(?![A-Za-z0-9/+=_-])/g,
-    (w) => (pathLike(w) ? w.replace(AWS_WINDOW, (win) => (mixed(win) ? MASK : win)) : MASK),
-  )
-  return t
+  return loneKeys(spokenPasswords(t))
 }
 
 /** redact() and the extras, on a row that is already flat. */
@@ -99,7 +111,7 @@ const KEY_END = /-----END [A-Z0-9 ]*PRIVATE KEY[A-Z0-9 ]*-----/
  * Every row from a private key's BEGIN line through its END line is dropped; with no END in sight, every row after the BEGIN; and an END with no
  * BEGIN before it in the window drops every row before it too, and itself.
  */
-function withoutKeys(rows: string[]): string[] {
+export function withoutKeyBlocks(rows: string[]): string[] {
   const out: string[] = []
   let inKey = false
   for (const r of rows) {
@@ -128,7 +140,7 @@ function withoutKeys(rows: string[]): string[] {
  */
 export function sanitizePaneLines(rows: unknown): string[] {
   if (!Array.isArray(rows)) return []
-  const rs = withoutKeys(
+  const rs = withoutKeyBlocks(
     rows
       .filter((r): r is string => typeof r === 'string')
       .map(flat)

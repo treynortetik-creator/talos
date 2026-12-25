@@ -1,4 +1,5 @@
 import type { SpawnedProcess, SpawnOptions } from '@anthropic-ai/claude-agent-sdk'
+import { holdsBackground } from './background-tasks.ts'
 import { type GroupBounds, stopGroup } from './group.ts'
 import type { SdkThreadPort } from './port.ts'
 import { clearTimers, dropChild, type Rec } from './rec.ts'
@@ -27,6 +28,7 @@ export function spawnChild(rec: Rec, o: SpawnOptions, p: SdkThreadPort, bounds: 
     ...p.proc,
     audit: (event, fields) => p.audit(event, { ...fields, thread: rec.id }),
     reportCleanupProblem: (text) => void p.post(rec.id, text).catch(() => undefined),
+    working: () => rec.state !== 'idle' || holdsBackground(rec),
     allowLaunch: () => recorded,
   })
   if (s.pid === null) return s.proc // the spawn failed: the SDK reports it

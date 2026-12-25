@@ -221,35 +221,26 @@ Rules as built:
   its deadline keeps quiet for `noticeDebounce` after the first, so scrolling in and out does not repeat it) ("This thread's session is scrolled
   back, so Talos can't type into it; …press q to return to the prompt.") and **Needs you** ("scrolled back") until the mode is left.
   A pointer the mode held back keeps its deadline from then on, like one read back after a relaunch: out of the mode and past it, the
-  **A screen Talos does not type into (the deaf-thread alarm, `WorkerDeaf.swift`, `DeafWatch`).** A thread's pane can show something
-  that is not Claude's input box (a row under the box that Claude Code never draws there, no box, a box not at column 0), and then the
-  key guard refuses every key: the thread's owner messages, scheduled runs and card taps reach main at the hub's deadline, with one
-  quiet fallback line each. The pane is therefore read every tick for each live worker, whether or not anything wants to type (a
-  thread that only gets scheduled runs is as deaf as one that gets messages). A pane that repaints (a sub-agent's row ticking) is still deaf, so a running turn does not stop the look (only a screen with no
-  box is let go while one runs); a refused pointer is a look too. Not counted: a dialog or prompt that has its own card and line,
-  the owner's own typing, a scrolled-back pane, the owner's draft in the box. Only time actually seen counts: looks further apart
-  than 10 s are not one stretch, so a sleep or a stalled tick never passes the waits, and a clear look followed by a gap ends the run. After 60 s (`deafAfter.notice`)
-  the thread is flagged (`deaf-threads.json`). The words wait for an owner message: only when one has waited 60 s unread for that thread
-  (`deafOwnerWait`) does the thread get ONE line. The Mac asks the bridge's `owner-waiting.json` right before it posts, never what it is
-  owed or has typed itself: a session can read a message while a pointer is still owed, and a typed line may never be read. The bridge works
-  that file out from its claim table (`router/owner-waiting.ts`) when a message comes, is read, parked, dropped or taken by Main, and at each
-  look; a scheduled run, a hand-off or a card tap does not count, a parked message does. A list older than 60 s is not believed, and nothing is
-  said until it is renewed; no file at all (an older bridge) counts as a message waiting. The line: "Your message hasn't reached "<name>" yet: Talos can't type into it right now. It stays queued. If it can't
-  wait, restart the thread." The owner's alert at Needs you, the Mac's own banner and menu line, and the line when it clears, follow the same rule. (The name is the
-  owner's config text, quoted, never words of Talos's own. Restart ends the session by signal and resumes it, so it needs no key
-  the guard would refuse). After 10 min (`deafAfter.needsYou`) it is **Needs you** (`needs_you` in `workers.json`, `since` = when the refusals began, kind "something
-  Talos does not type into", the same kind as before, now in `WORKER_NEEDS_YOU_KINDS`, with a `needsYouStep`): the phone's
-  Needs-you item and the thread list read it from `workers.json` like any other. A screen that reads fine for under 10 s
-  (`deafAfter.recover`) does not end the run. A restart or park ends the run with its recovery said. A relaunch of the app keeps the run: when it began comes from `deaf-threads.json`, and whether the thread was told from the open notice record, so the flag does not drop out and nothing is said twice. A thread that flaps is told once in `noticeDebounce`: its notice record is closed, not forgotten, on recovery, and a run whose line never went says nothing about clearing. When it clears, the flag goes by itself and a thread that was told gets one line: "Talos can
-  message the "<name>" thread again." and, from the bridge's tally `main-handled.json`, "Main handled 3 messages, 2 scheduled runs
-  and 1 card tap while this thread couldn't be reached." What happens to each kind while it is deaf: an owner message is typed if the
-  hold clears before its claim deadline (the pointer is owed), else it is parked and the owner is offered "Have Main take it" (an owner message and a card tap; a scheduled run goes to main at once, one atomic claim, never both); a
-  scheduled run does the same and main's run is marked "Ran in Main, not in <thread>" in the run history (`RunNote.ran_in_main_for`,
-  shown ahead of the run's summary); a card tap goes to main the same way. Nothing already handled by main is delivered again.
-  Counts: `deaf-threads.json` (the Mac writes it every 15 s while a thread is listed; `talos-app doctor` has a WARN row per thread
-  with its minutes and its refused keys in the last hour, Settings → Help & updates → Connection details has one amber row, `workers.status` carries `deaf`);
-  these files are in `packages/protocol/src/deaf-thread.ts`. The Linux supervisor does not have this alarm yet; its
-  older pointer-refusal line and Needs you still work and use the same kind.
+  **A screen Talos does not type into (the deaf-thread alarm, `WorkerDeaf.swift` and `deaf-notices.ts`, the same rules).** A thread's pane
+  can show something that is not Claude's input box (a row under the box that Claude Code never draws there, no box, a box not at column
+  0), and then the key guard refuses every key. The Mac reads the pane every tick for each live worker, whether or not anything wants to
+  type; the Linux supervisor from the first refused pointer on. A session at work is never called deaf, whatever its screen shows: its
+  transcript (the one its pane has open now, from Claude Code's `sessions/<pid>.json`: a /clear or /resume moves it) or a helper's
+  (`<session>/subagents/`) was written to in the last minute, or the pane draws and that was under 15 minutes ago (`atWork`;
+  the drawing alone is not enough, a stuck pane that repaints reads as busy for ever). Its messages wait for the end of the turn. Not counted either: a dialog or prompt that has its own card, the owner's own typing, a scrolled-back pane, the owner's draft in
+  the box. Only time actually seen counts: looks further apart than 10 s are not one stretch, and a screen that reads fine for under 10 s
+  does not end the run. After 60 s the thread is listed in `deaf-threads.json`: `talos-app doctor` has a WARN row, Settings → Help &
+  updates → Connection details an amber row, `workers.status` carries `deaf`. After 5 min Talos **restarts the session by itself**, with
+  its conversation and the message it is owed, at most once an hour, and not while something the session started still runs or the owner's
+  text is in its box (looked at again every minute), nor when the pane has another conversation open than the one Talos
+  knows. Only when that did not help, or cannot be done, is it **Needs you** (`needs_you` in
+  `workers.json`, `since` = when the refusals began, kind "something Talos does not type into"): the thread has a line with "Restart
+  <name>". Nothing is posted into any thread. The Mac's own banner and menu line come only while a message of the owner's has waited 60 s
+  unread: the Mac asks the bridge's `owner-waiting.json` right before, never what it is owed or has typed itself. The bridge works that
+  file out from its claim table (`router/owner-waiting.ts`); a list older than 60 s is not believed, and no file at all (an older bridge)
+  counts as a message waiting. A relaunch of the app keeps the run (`deaf-threads.json`). While a thread is flagged, an owner message is
+  held for a minute, then parked and offered ("Have Main take it"), and a scheduled run goes to main at once, marked "Ran in Main, not
+  in <thread>" in the run history (`RunNote.ran_in_main_for`). Nothing already handled by main is delivered again.
   line is dropped (or taken out of the box), never typed for a message main already has. A worker's screen is a conversation,
   so a dialog needs its shape (`DialogMatcher.workerScreen`): a selection cursor, or a line that is the login message, not one that
   quotes it.
@@ -930,7 +921,7 @@ jobs fire in main exactly as before.
   reports that it may or may not have run. A worker that predates this has no schedule tools, so nothing asks. Nothing in the
   card payload changed, so an older app shows the card with its old wording and buttons.
 - **App.** Schedules is grouped by thread (docs/SCHEDULES.md S5.2a), each group saying who runs it.
-- **The worker preamble.** `WORKER_INSTRUCTIONS` now tells a thread session how to use schedules (see `WORKER_SCHEDULE_TEXT`).
+- **The worker preamble.** `WORKER_INSTRUCTIONS` now tells a thread session how to use schedules (in `schedule_propose`'s own words).
   A per-agent `WORKER.md` or the desktop supervisor's built-in preamble that says workers do not own schedules should be
   changed to match (the supervisor's text is in `apps/desktop`).
 
@@ -984,6 +975,28 @@ Asked for by the owner on 2026-11-15; the rules below are the build lead's.
   at the time in the wake's row whatever zone the Mac is in, and as pending (never waiting for the agent) until then.
 - **Limits of this design.** Wakes ride the session runner, so they fire only while the bridge is live and connected to the
   relay, about a minute after their time; a Mac that is asleep wakes them late, never early.
+
+## Jobs with several steps
+
+`job_steps` (#1688) keeps the steps of a longer job, so a restart does not lose the place (`apps/bridge/src/step-jobs`).
+
+- **The list.** A name and 2 to 8 short steps, in history.sqlite; at most one open job per thread. The agent marks the step it
+  is at finished with one line about the result; the last one finishes the job. A thread session's job is its own thread's, as
+  the hub proved it.
+- **After a restart.** A minute after the bridge starts, each job left open is looked at. When its session is known to do
+  nothing and no card of the thread waits for the owner, the session is woken once with a `kind=wake`, `trust=agent` item: the
+  list, the step it is at, any card that was answered with no `card_result` since, and the order to look first whether the step
+  already happened. Three such starts without one step finished leave it to the owner. A session the owner stopped is left alone, and a job
+  that was open when the owner pressed Stop (also when there was no turn to stop, or Main could not take it) waits until the agent finishes a step of it again. Stop also takes back that item while nobody has read it, and the list then says that the owner stopped.
+- **Never a permission.** The tool cannot raise, answer or read out an approval. Whether a job waits for the owner is read from
+  the cards of its thread; an OK counts for its one card, also when a later step is the same email again.
+- **A step that was cut off.** What it sends may have gone out already. So from the restart until the agent marks that step finished (and
+  for a day after a job is ended in such a step), "Always allow" does not count in the job's thread: `card` and the action rules raise a
+  real card, whatever the kind, and it says "Asked again because Talos restarted in the middle of this." (`stepCutOff`). That ends after 7
+  days, or when the thread is archived. An action rule's call from Main counts for the thread its running turn answers; when that is not
+  known, for any job of Main's.
+- **Seen.** `workers.status` carries the open jobs (`jobs`). Stop is `thread.session.control` `cancel_wake` with the job's id as
+  `wake_id`, so an older relay passes it on; it ends the job for good.
 
 ## Needs-you prompts
 

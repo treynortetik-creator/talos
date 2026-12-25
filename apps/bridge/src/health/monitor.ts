@@ -69,6 +69,7 @@ export class HealthMonitor implements HealthService {
   private readonly startedAt: number
   private lastModSeen: number | null = null
   private lastKvWrite = Number.NEGATIVE_INFINITY
+  private kvSeen: { at: number; seen: number | null } | null = null
   private lastSentAt = Number.NEGATIVE_INFINITY
   private lastKey = ''
   private fts5: boolean | null = null
@@ -148,10 +149,14 @@ export class HealthMonitor implements HealthService {
     }
   }
 
+  /** Read at most once a minute, as often as it is ever written; what this process saw itself (`lastModSeen`) goes before it. */
   private seenFromKv(): number | null {
+    const now = this.ctx.clock.now()
+    if (this.kvSeen && Math.abs(now - this.kvSeen.at) < KV_WRITE_EVERY_MS) return this.kvSeen.seen
     const v = this.ctx.store.kvGet(MOD_SEEN_KEY)
     const t = v ? Date.parse(v) : Number.NaN
-    return Number.isFinite(t) ? t : null
+    this.kvSeen = { at: now, seen: Number.isFinite(t) ? t : null }
+    return this.kvSeen.seen
   }
 
   /** Free bytes, read at most every 30 s (null = unreadable: the field is then left out, never guessed). */

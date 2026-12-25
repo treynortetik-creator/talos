@@ -2,7 +2,7 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { newUlid } from '@talos-app/protocol'
+import { appCsp, newUlid } from '@talos-app/protocol'
 import { fakeClock, mkFrame, sleep } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { macDiskImage } from '../../src/core/mac-download.ts'
@@ -39,25 +39,7 @@ describe('security headers and static serving', () => {
     expect(res.status).toBe(200)
     expect(res.headers.get('content-type')).toContain('text/html')
     const h = (k: string) => res.headers.get(k)
-    expect(h('content-security-policy')).toBe(
-      [
-        "default-src 'none'",
-        "script-src 'self'",
-        "style-src 'self'",
-        "style-src-attr 'unsafe-inline'",
-        "img-src 'self' blob: data:",
-        "media-src 'self' blob:",
-        "font-src 'self'",
-        "connect-src 'self' wss://relay.example.com",
-        "manifest-src 'self'",
-        "worker-src 'self'",
-        "frame-src 'self'",
-        "frame-ancestors 'none'",
-        "base-uri 'none'",
-        "form-action 'self'",
-        "object-src 'none'",
-      ].join('; '),
-    )
+    expect(h('content-security-policy')).toBe(appCsp('https://relay.example.com')) // word for word: csp.test.ts
     expect(h('strict-transport-security')).toBe('max-age=63072000')
     expect(h('x-content-type-options')).toBe('nosniff')
     expect(h('referrer-policy')).toBe('no-referrer')

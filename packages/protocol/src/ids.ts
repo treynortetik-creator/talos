@@ -113,6 +113,9 @@ export type IntegrationIdT = z.infer<typeof IntegrationId>
 
 export type IdPrefix = 'm' | 'c' | 'e' | 'md' | 'v' | 'sh' | 'd' | 'pg'
 
+/** One drop of a folder on the Mac app: random, made by that app and written down on its Mac, so no other device can name one. */
+export const FolderDropId = z.string().regex(/^[0-9A-F]{32}$/)
+
 /** A bare ULID, used for frame ids. */
 export function newUlid(): string {
   return ulid()

@@ -149,8 +149,8 @@ export interface Platform {
 
 /** `paused`: a clip is loaded and stopped. The route stays held, not mixing, so iOS keeps Talos as the Now Playing app (a mixing session is not eligible) and the lock screen's Play still reaches it. */
 export type AudioSessionType = 'playback' | 'paused' | 'auto'
-/** `shouldResume`: iOS's hint that playback may start again now. */
-export type AudioInterruption = { phase: 'began' } | { phase: 'ended'; shouldResume: boolean }
+/** `shouldResume`: iOS's hint that playback may start again now. `routeLost`: headphones out, or a Bluetooth speaker gone. */
+export type AudioInterruption = { phase: 'began' } | { phase: 'routeLost' } | { phase: 'ended'; shouldResume: boolean }
 export type MediaHandlers = Partial<
   Record<'play' | 'pause' | 'nexttrack' | 'previoustrack' | 'seekbackward' | 'seekforward', () => void>
 > & {

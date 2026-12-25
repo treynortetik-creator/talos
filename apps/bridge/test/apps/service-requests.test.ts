@@ -692,13 +692,12 @@ describe('turned off while work is in flight', () => {
       a.hook('pre-tool-use', { tool_name: 'mcp__probe__read_note', tool_input: { id: 'n2' }, tool_use_id: 'toolu_off' })
         ?.hookSpecificOutput.permissionDecision,
     ).toBe('deny')
-    for (const t of ['app_show', 'app_result', 'list_apps']) {
-      const r = await a.h.bridge.callTool(t, {
-        thread_id: THREAD,
-        capture_id: 'x',
-        request_id: `ar_${newUlid()}`,
-        ok: false,
-      })
+    for (const [t, input] of [
+      ['app_show', { thread_id: THREAD, capture_id: 'x' }],
+      ['app_result', { request_id: `ar_${newUlid()}`, ok: false }],
+      ['list_apps', {}],
+    ] as const) {
+      const r = await a.h.bridge.callTool(t, input)
       expect(r.isError).toBe(true)
       expect(r.content[0]?.text).toBe('Apps are turned off on this Mac.')
     }

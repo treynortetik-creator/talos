@@ -1,6 +1,6 @@
 // What the thread Overview page shows, worked out from data the app already has (no new protocol): the summary line, the
 // merged activity list and the runs line. Plain functions of their inputs, so each is tested without a screen.
-import type { MessageT, ScheduleSnapshotT, ScheduleT } from '@talos-app/protocol'
+import { isSpokenFollowUp, type MessageT, type ScheduleSnapshotT, type ScheduleT } from '@talos-app/protocol'
 import { relativeTime } from '../../../lib/format.ts'
 import { markdownLines } from '../../../lib/markdownWords.ts'
 
@@ -78,7 +78,7 @@ export function recentActivity(
   let taken = 0
   for (let i = messages.length - 1; i >= 0 && taken < messageLimit; i--) {
     const m = messages[i] as MessageT
-    if (m.author !== 'owner' && m.author !== 'agent') continue
+    if ((m.author !== 'owner' && m.author !== 'agent') || isSpokenFollowUp(m)) continue
     const text = messageLine(m)
     if (!text) continue
     items.push({ key: `m-${m.id}`, at: m.created_at, who: m.author, text })

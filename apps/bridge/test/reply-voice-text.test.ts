@@ -32,8 +32,11 @@ async function delivered(body: string) {
   return f.message
 }
 
+const followUp = (id: string) =>
+  h.relay.expectFrame('reply', (r) => r.message.reply_to === id, { direction: 'from_bridge' })
+
 describe('reply with voice_text', () => {
-  test('spoken replies never, TTS set up: the audio is attached and the result carries no note', async () => {
+  test('spoken replies never, TTS set up: the audio follows its text silently and the result carries no note', async () => {
     h = await startHarness({ env: ttsOk })
     const res = await h.bridge.callTool('reply', {
       thread_id: 'general',
@@ -42,8 +45,12 @@ describe('reply with voice_text', () => {
     })
     expect(res.isError).toBeFalsy()
     expect(text(res)).not.toContain('voice_text')
-    const voice = (await delivered('full text')).attachments.find((a) => a.role === 'voice_reply')
-    expect(voice?.kind).toBe('audio')
+    const m = await delivered('full text')
+    expect(m.attachments).toHaveLength(0)
+    const follow = await followUp(m.id)
+    expect(follow.silent).toBe(true)
+    const voice = follow.message.attachments[0]
+    expect(voice).toMatchObject({ kind: 'audio', role: 'voice_reply' })
     expect(new TextDecoder().decode(h.relay.media.get(voice?.media_id as string)?.bytes)).toBe(
       'FAKE-AUDIO:short spoken',
     )
@@ -112,11 +119,12 @@ describe('reply with voice_text', () => {
   test('no voice_text and spoken replies always: the reply is spoken as before', async () => {
     h = await startHarness({ config: voiceOn, env: ttsOk })
     await h.bridge.callTool('reply', { thread_id: 'general', text: 'full text' })
-    expect((await delivered('full text')).attachments.some((a) => a.role === 'voice_reply')).toBe(true)
+    const follow = await followUp((await delivered('full text')).id)
+    expect(follow.message.attachments[0]?.role).toBe('voice_reply')
   })
 })
 
-// A TTS command that hangs must not hold the text: past the wait the text goes out alone and the audio follows as one message.
+// A TTS command that hangs must not hold the text: the text goes out alone and the audio follows as one message.
 describe('reply with voice_text and a slow TTS command', () => {
   /** A synthesis the test finishes by hand, one call at a time. */
   function gated() {
@@ -154,17 +162,17 @@ describe('reply with voice_text and a slow TTS command', () => {
     )
   const call = () => h.bridge.callTool('reply', { thread_id: 'general', text: 'full text', voice_text: 'short spoken' })
 
-  test('audio still running at 20 s: the text goes out alone, and the audio follows as one message when it is done', async () => {
+  test('the text goes out at once, whatever the audio takes, and the audio follows as one message when it is done', async () => {
     const g = gated()
     const { clock } = await start(g)
     const p = call()
+    const m = await delivered('full text') // the clock has not moved
+    expect(m.attachments).toHaveLength(0)
     await waitFor(() => g.started() === 1, 5000, 'the synthesis to start')
-    await advanceSteps(clock, 20_000, 20_000, h.bridge.client)
+    await advanceSteps(clock, 250, 250, h.bridge.client)
     const res = await p
     expect(res.isError).toBeFalsy()
     expect(text(res)).not.toContain('made no audio') // it is still coming
-    const m = await delivered('full text')
-    expect(m.attachments).toHaveLength(0)
     expect(voiceFrames()).toHaveLength(0)
     await advanceSteps(clock, 10_000, 10_000, h.bridge.client) // 30 s in
     g.finish(g.audio())

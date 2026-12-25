@@ -34,7 +34,7 @@ it('names the conflicting command and lets Escape cancel without dispatching a s
     fireEvent.click(screen.getByRole('button', { name: /Edit shortcut for Command palette/ }))
     const input = screen.getByRole('textbox', { name: 'Keybinding for Command palette' })
     fireEvent.keyDown(input, { key: 'j', code: 'KeyJ', metaKey: true })
-    expect(screen.getByRole('alert').textContent).toContain('Waiting for you')
+    expect(screen.getByRole('alert').textContent).toContain('Notifications')
     expect(screen.getByRole('button', { name: 'Save' }).hasAttribute('disabled')).toBe(true)
     fireEvent.keyDown(input, { key: 'Escape', code: 'Escape' })
     expect(screen.getByRole('button', { name: /Edit shortcut for Command palette/ }).textContent).toBe('⌘K')

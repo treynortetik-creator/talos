@@ -24,7 +24,7 @@ import {
 import { browserFixtures } from './fixtures-browser.ts'
 import { mcpFixtures, mcpServersFixture } from './fixtures-mcp.ts'
 import { nyxReadFixtures } from './fixtures-nyx.ts'
-import { readFixtures, waitingFixtures } from './fixtures-reads.ts'
+import { folderDropFixtures, readFixtures, waitingFixtures } from './fixtures-reads.ts'
 import { catchupFixtures } from './gen-fixtures-catchup.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -957,6 +957,7 @@ unsigned['term.closed'] = { ...env('term.closed', 148), term_id: termId, why: 'c
 for (const part of [
   readFixtures({ env, ulid, msgId, mdId, owner, SHA }),
   waitingFixtures({ env, ulid, msgId, mdId, owner, SHA }),
+  folderDropFixtures({ env, ulid, msgId, mdId, owner, SHA }),
   nyxReadFixtures({ env, ulid, owner }),
   mcpFixtures({ env, ulid, owner }),
   browserFixtures({ env, ulid, owner }),
@@ -979,8 +980,7 @@ const sameButSig = (a: Record<string, unknown>, b: Record<string, unknown>) => {
   const { osig: _b, ...y } = b
   return JSON.stringify(x) === JSON.stringify(y)
 }
-// `--check`: compare only, and fail when a committed fixture is not what this script makes (a schema change that was not
-// regenerated). test/fixtures-fresh.test.ts runs it.
+// `--check`: compare only, and fail when a committed fixture is not up to date. test/fixtures-fresh.test.ts runs it.
 const check = process.argv.includes('--check')
 const stale: string[] = []
 for (const [name, frame] of Object.entries(out)) {

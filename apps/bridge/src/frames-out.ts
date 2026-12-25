@@ -218,7 +218,6 @@ export const devicePinnedFrame = (
   deviceId: string,
   ok: boolean,
   reason?: Of<'device.pinned'>['reason'],
-  first?: boolean,
   again?: boolean,
 ): Of<'device.pinned'> => ({
   ...env(now),
@@ -226,7 +225,6 @@ export const devicePinnedFrame = (
   device_id: deviceId,
   ok,
   ...(reason ? { reason } : {}),
-  ...(first ? { first: true as const } : {}),
   ...(again ? { again: true as const } : {}),
 })
 
@@ -260,6 +258,7 @@ type ReadAnswer =
   | 'bug.context_result'
   | 'agents_md.file'
   | 'files.put_result'
+  | 'files.folder_result'
   | 'files.sent_list'
   | 'memory.folders_result'
   | 'mcp_added.result'

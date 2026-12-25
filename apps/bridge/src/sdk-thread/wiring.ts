@@ -83,6 +83,8 @@ export type SdkWiringPieces = {
   bounds?: SdkThreadPort['bounds']
   /** Where each turn's tokens go as a W0 usage event (default: only the token ledger takes them). */
   onUsage?: (e: SdkUsageEventT) => void
+  /** The token ledger, when the host opened it already (default: opened here). */
+  ledger?: TokenLedger
   /** A session read `authentication_failed`: the line the owner is to be told, or null (auth-expiry.ts). */
   authExpired?: (thread: string) => ExpiryLine | null
   /** Every session message, for the flag that says Claude needs a sign-in. */
@@ -104,6 +106,9 @@ export function detachedTick(tick: () => Promise<void>, onError: (e: unknown) =>
   return () => void tick().catch(onError)
 }
 
+/** How long a slash command has to be typed before the next message, park or restart is taken: under one pass of the timer. */
+const TYPING_MS = 900
+
 export function createSdkRunner(p: SdkWiringPieces) {
   // null until one good list has been read: an unreadable config at startup switches nothing out (the pane engine's haveList rule)
   let last: WorkerThread[] | null = null
@@ -120,7 +125,7 @@ export function createSdkRunner(p: SdkWiringPieces) {
     : null
   const usage = new SdkUsageRecorder({ home: p.home, clock: p.clock, audit: p.audit })
   const context = new SdkContextRecorder({ home: p.home, now: () => p.clock.now() })
-  const ledger = new TokenLedger({ home: p.home, now: () => p.clock.now(), audit: p.audit })
+  const ledger = p.ledger ?? new TokenLedger({ home: p.home, now: () => p.clock.now(), audit: p.audit })
   const ownerCard = p.hubSock
     ? createOwnerCardSink({
         sockPath: p.hubSock,
@@ -253,6 +258,8 @@ export function createSdkRunner(p: SdkWiringPieces) {
       return dir ? [join(dir, 'projects')] : []
     })
   const controls = { home: p.home, wallMs: () => p.clock.now(), audit: p.audit }
+  /** When a thread's last slash command was taken: it is typed a moment later. */
+  const typedAt = new Map<string, number>()
   let owedKicked = false
   return {
     runner,
@@ -293,7 +300,9 @@ export function createSdkRunner(p: SdkWiringPieces) {
           await runner.acceptHandoff(id) // a message the pane engine left owed is delivered without a wake
           // Recovery or a slow command can outlast a runtime switch. Leave the next wake for its current owner.
           while (port.runtime(id) === 'sdk') {
-            const wake = takeWake(p.home, id)
+            // a file change or the timer can call this right behind a slash command: until that is typed, only a Stop or another command
+            const typing = p.clock.now() - (typedAt.get(id) ?? Number.NEGATIVE_INFINITY) < TYPING_MS
+            const wake = takeWake(p.home, id, typing ? SDK_COMMAND_FILES : undefined)
             if (!wake) break
             if (wake.action === 'rewind') {
               const deadline = Date.parse(wake.at) + REWIND_WAKE_MS
@@ -317,9 +326,11 @@ export function createSdkRunner(p: SdkWiringPieces) {
             }
             if (wake.action === 'pointer') await runner.notify(id)
             else if (wake.action === 'command') {
+              const stop = ownerStopTurn(wake.text) !== undefined
+              if (!stop) typedAt.set(id, p.clock.now())
               await command(id, wake)
               // a slash command is typed in a moment, not yet: a park, restart or message read now would end or fill the session under it
-              if (ownerStopTurn(wake.text) === undefined) break
+              if (!stop) break
             } else await carryOutControl(runner, notices, p.audit, { ...wake, action: wake.action })
           }
         }),

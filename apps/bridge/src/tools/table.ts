@@ -11,6 +11,7 @@ import { configPropose, settingsRead } from './config.ts'
 import { type AgentToolGroup, READ_THREAD_TOOLS, type ToolRecord } from './define.ts'
 import { fleetSendTool, fleetStatusTool } from './fleet.ts'
 import { handoffTool } from './handoff.ts'
+import { jobSteps } from './job-steps.ts'
 import { libraryPinned } from './library-pinned.ts'
 import { memoryNoteReadTool } from './memory-note-read.ts'
 import { inboxRaw, inboxTriage, setStatus } from './misc.ts'
@@ -53,6 +54,7 @@ export const TOOL_RECORDS: readonly ToolRecord[] = [
   scheduleRunDone,
   scheduleRerun,
   wakeMe,
+  jobSteps,
   configPropose,
   settingsRead,
   setThreadInstructions,
@@ -87,7 +89,7 @@ const inGroup = (g: AgentToolGroup) => where((t) => t.group === g)
 
 /** The 12 tools of spec 4.4. */
 export const BRIDGE_TOOLS = inGroup('core')
-/** The Schedules tools (docs/SCHEDULES.md S6.1), and `wake_me`, which writes its one-shot job through the same scheduler. */
+/** The Schedules tools (docs/SCHEDULES.md S6.1), `wake_me`, which writes its one-shot job through the same scheduler, and `job_steps`. */
 export const SCHEDULE_BRIDGE_TOOLS = inGroup('schedule')
 /** The one tool by which the agent may PROPOSE a settings change (main session, live only); the owner's card applies it. */
 export const CONFIG_BRIDGE_TOOLS = inGroup('config')

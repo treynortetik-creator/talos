@@ -2,13 +2,28 @@
 // Handlers of the Inbound class (inbound.ts), which forwards to them. Dispatch and the first trust checks are in inbound.ts;
 // some handlers here run their own seen-id, age or card-state checks, so read both when auditing trust.
 import { SHARE_THREAD } from '@talos-app/protocol'
-import { defaultThreadRef, threadRef } from './context.ts'
+import { type BridgeContext, defaultThreadRef, postSystemNotice, threadRef } from './context.ts'
 import { keepDigestEvents } from './digest-copies.ts'
 import type { Inbound } from './inbound.ts'
 import type { Item, Of } from './inbound-shared.ts'
+import { noticeRef } from './main-wake/wiring.ts'
 import { hookDigestNotification, hookEventNotification, shareItemNotification } from './notify.ts'
 import { fileShare } from './share/inbox-file.ts'
 import { saveReplyRecord } from './slack-reply-records.ts'
+
+/**
+ * A connected app stopped working (the relay's `system:poll_paused`, hooks/poller.ts): Talos's own notice, so it goes where the owner
+ * reads. The mark is the relay's: every integration puts its own name before a key an outside sender chose. Told once per event.
+ */
+async function tellPaused(ctx: BridgeContext, e: Of<'hook.event'>['event']): Promise<void> {
+  const told = `poll_paused_told:${e.id}`
+  if (!e.dedup_key.startsWith('system:poll_paused:') || ctx.store.kvGet(told)) return
+  await postSystemNotice(ctx, `${e.summary} It is in Settings, under Integrations.`, {
+    thread: noticeRef(ctx),
+    agentText: `(Talos told the owner: ${e.title}.)`, // the summary holds what the other side answered
+    onQueued: () => ctx.store.kvSet(told, '1'),
+  })
+}
 
 export const eventsFrames = {
   /**
@@ -60,7 +75,9 @@ export const eventsFrames = {
     const filing = { shareId: f.share_id, label: f.token_label, files: files.map((x) => x.path) }
     const filedPath = fileShare(ctx, { ...filing, message: m })
     if (!filedPath) ctx.store.kvSet(pendingKey, JSON.stringify(filing))
-    await ctx.emit(shareItemNotification({ thread, frame: f, files, notes, filedPath }))
+    await ctx.emit(
+      shareItemNotification({ thread, main: ctx.config.config.default_thread, frame: f, files, notes, filedPath }),
+    )
     if (!filedPath) {
       // Keep the frame available for replay. Only the notification has finished.
       this.noteHandedOver([notifiedId])
@@ -97,7 +114,10 @@ export const eventsFrames = {
     } catch (e) {
       ctx.log.warn('slack reply record not kept', { error: (e as Error).message })
     }
-    await ctx.emit(hookEventNotification({ thread, event: f.event, delivery: f.delivery }))
+    await ctx.emit(
+      hookEventNotification({ thread, main: ctx.config.config.default_thread, event: f.event, delivery: f.delivery }),
+    )
+    await tellPaused(ctx, f.event)
     this.noteHandedOver([it.frame.id])
     this.done(it)
   },
@@ -112,7 +132,8 @@ export const eventsFrames = {
     } catch {
       kept = new Set()
     }
-    await ctx.emit(hookDigestNotification({ thread, frame: f, kept }))
+    await ctx.emit(hookDigestNotification({ thread, main: ctx.config.config.default_thread, frame: f, kept }))
+    for (const e of f.events) await tellPaused(ctx, e)
     this.noteHandedOver([it.frame.id])
     this.done(it)
   },

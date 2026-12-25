@@ -166,7 +166,7 @@ public enum SessionSwitcher {
         return "Its input box holds text that may include an old line from Talos. Clear it here."
       }
       if waiting == WorkerNotice.refusedKind {
-        return "Talos can't send it messages: its screen shows something Talos doesn't recognise. Restarting it usually fixes this and keeps the conversation. Restart is in this thread's settings, under \"Its own agent\". If it stays that way, your messages wait for it. You can have Main take them from the card. See what it is here."
+        return "It is stuck and can't read your messages. They wait for it. Restarting it keeps the conversation: open the thread and choose Restart. See what it is here."
       }
       if waiting == WorkerNotice.enterUncertainKind {
         return "Talos pressed Enter as a prompt appeared here. Check what it approved here."
@@ -291,7 +291,7 @@ public enum WorkerNotice {
   }
 
   /// The `needs you` reason for a thread whose pane shows something other than Claude's input box (`DeafWatch`, the deaf-thread alarm),
-  /// after ten minutes. The Linux supervisor's HOLD_KIND.refused, the same words. Its line is `deafLine` (DeafThread.swift).
+  /// when a restart did not help or could not be done. The Linux supervisor's HOLD_KIND.refused, the same words.
   public static let refusedKind = "something Talos does not type into"
 
   /// The `needs you` reason for a pointer typed and, `screenLag` later, never seen in the input box (a menu kept the focus with an empty box

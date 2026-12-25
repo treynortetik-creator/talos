@@ -23,6 +23,8 @@ const DAY_MS = 86_400_000
 export const MEDIA_HOLD_MS = 3_600_000
 const SEEN_KEY = 'media_keep_seen'
 const STATS_KEY = 'media_by_age'
+/** The counts as this process last wrote them: the health beat asks every second. */
+const lastStats = new WeakMap<object, ReturnType<typeof mediaAgeStats>>()
 const STATS_EVERY_MS = 10 * 60_000
 /** How often a sweep runs once the hold is over (and once right when it ends). */
 const SWEEP_EVERY_MS = 3_600_000
@@ -379,12 +381,16 @@ export class MediaRetention {
 
   private refreshStats(now: number): void {
     this.statsAt = now
-    this.ctx.store.kvSet(STATS_KEY, JSON.stringify(mediaAgeStats(this.ctx, this.mediaDir, now, MEDIA_KEEP_CHOICES)))
+    const stats = mediaAgeStats(this.ctx, this.mediaDir, now, MEDIA_KEEP_CHOICES)
+    this.ctx.store.kvSet(STATS_KEY, JSON.stringify(stats))
+    lastStats.set(this.ctx.store, stats)
   }
 }
 
 /** The counts the health beat carries (media_by_age), as the last tick left them; undefined before the first. */
 export function mediaByAge(ctx: BridgeContext): Array<{ days: number; files: number; bytes: number }> | undefined {
+  const last = lastStats.get(ctx.store)
+  if (last) return last
   try {
     const v = JSON.parse(ctx.store.kvGet(STATS_KEY) ?? 'null') as unknown
     return Array.isArray(v) ? (v as Array<{ days: number; files: number; bytes: number }>) : undefined

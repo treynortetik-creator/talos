@@ -43,6 +43,7 @@ import { configuredRuntime } from '../sdk-thread/default-runtime.ts'
 import { hostedSdkWorker, liveSdkWorker } from '../sdk-thread/live-worker.ts'
 import { MAIN_ASK_KEY, readMainLive } from '../sdk-thread/main-ask-proof.ts'
 import { agentFolder } from '../secrets/files.ts'
+import { stepJobsOf } from '../step-jobs/service.ts'
 import { askSecret } from '../tools/request-secret.ts'
 import { setInstructionsAs } from '../tools/thread-setup.ts'
 import { runCreateThread } from '../tools/threads.ts'
@@ -310,23 +311,25 @@ export class HubServer {
       `Thread "${t}" no longer has its own session; the main session handles it now. Stop here.`
     const answer = (ok: boolean, text: string) =>
       this.write(c, { t: 'rpc_result', id: msg.id, ok, text: text.slice(0, HUB_RPC_MAX_TEXT) })
+    const tell = (r: { ok: boolean; text: string }) => answer(r.ok, r.text)
     // Its files and pages (R0754 step 1b): the session holds no key, so the bridge sends them as the thread this connection proved.
     if (FILE_TOOLS.has(msg.tool)) {
-      const r = await runFileTool(
-        {
-          ctx,
-          hasKey: () => Boolean(this.o.keyInfo?.()),
-          prove: () =>
-            c.proof
-              ? (this.checkWorkerProof({ thread_id: thread, ...c.proof }, c.peer_pid, 'session')?.code ?? null)
-              : 'not_owner',
-        },
-        c,
-        thread,
-        msg.tool,
-        msg.args,
+      return tell(
+        await runFileTool(
+          {
+            ctx,
+            hasKey: () => Boolean(this.o.keyInfo?.()),
+            prove: () =>
+              c.proof
+                ? (this.checkWorkerProof({ thread_id: thread, ...c.proof }, c.peer_pid, 'session')?.code ?? null)
+                : 'not_owner',
+          },
+          c,
+          thread,
+          msg.tool,
+          msg.args,
+        ),
       )
-      return answer(r.ok, r.text)
     }
     // Screen consent: the session hands over only the Mac's opaque id for an app it measured; the main bridge asks the Mac
     // what that app is, so nothing the session sends can name the app on the owner's card.
@@ -340,8 +343,7 @@ export class HubServer {
           `${hint} isn't on this Mac's allowed list yet, and the main bridge can't ask the owner right now. Nothing was done.`,
         )
       try {
-        const r = await ctx.screenConsent.ask(ask, hint)
-        return answer(r.ok, r.text)
+        return tell(await ctx.screenConsent.ask(ask, hint))
       } catch (e) {
         ctx.log.warn('hub: screen_ask failed', { error: (e as Error).message })
         return answer(false, `The main bridge could not ask the owner: ${(e as Error).message}`.slice(0, 300))
@@ -349,8 +351,9 @@ export class HubServer {
     }
     // The settings cards: the thread is the one this connection proved, never one the request names. The proposal is judged as the
     // thread's own (its fields only, the card in its thread), by the same service that judges main's.
-    if (msg.tool === 'settings_read') {
+    if (msg.tool === 'settings_read' || msg.tool === 'job_steps') {
       if (threadSessionMode(ctx.config.config, thread) !== 'dedicated') return answer(false, noOwnSession(thread))
+      if (msg.tool === 'job_steps') return tell(stepJobsOf(ctx).run(thread, msg.args))
       return answer(true, settingsReadText(ctx, thread))
     }
     if (msg.tool === 'config_propose') {
@@ -363,8 +366,7 @@ export class HubServer {
           `This session belongs to thread "${thread}" and can only propose into it. Nothing was proposed.`,
         )
       try {
-        const r = await ctx.configProposals.propose(msg.args, { scope: thread })
-        return answer(r.ok, r.text)
+        return tell(await ctx.configProposals.propose(msg.args, { scope: thread }))
       } catch (e) {
         ctx.log.warn('hub: config_propose failed', { error: (e as Error).message })
         return answer(false, `The main bridge could not run config_propose: ${(e as Error).message}`.slice(0, 300))
@@ -400,13 +402,9 @@ export class HubServer {
         const onGone = () => mine.abort()
         gone.addEventListener('abort', onGone, { once: true })
         try {
-          const r = await askSecret(
-            ctx,
-            { threadId: thread, agentKey: agentFolder(thread), agent },
-            msg.args,
-            mine.signal,
+          return tell(
+            await askSecret(ctx, { threadId: thread, agentKey: agentFolder(thread), agent }, msg.args, mine.signal),
           )
-          return answer(r.ok, r.text)
         } finally {
           gone.removeEventListener('abort', onGone)
           if (waits.get(id) === mine) waits.delete(id)
@@ -605,6 +603,7 @@ export class HubServer {
         // trust assumption: a caller with no session proof that says it is a terminal is believed (a tty can be faked, as in agent-cli.ts); a proven thread session never is
         ...(m.data.terminal === true && !caller ? { terminal: true } : {}),
         peerIsAgent: () => peerRefused(c.peer_pid),
+        noteForAgent: (id, text) => ctx.store.kvSet(`agent_later:${id}`, text),
         threadProblem: (thread) => {
           const t = ctx.config.thread(thread)
           if (!t) return `Unknown thread "${thread}". Nothing was posted.`

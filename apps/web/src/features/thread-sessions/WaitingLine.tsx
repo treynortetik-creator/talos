@@ -9,6 +9,7 @@ import { useFeature } from '../../lib/v2Client.ts'
 import { Button } from '../../ui/index.ts'
 import { useWriteBlock } from '../settings/offline.ts'
 import { type ControlOutcome, useThreadSessionsController, useWorkersStatus } from './store.ts'
+import { UNTYPEABLE } from './words.ts'
 
 export const waitingWords = (count: number): string => `${count} ${count === 1 ? 'message' : 'messages'} waiting`
 export const TAKE_LABEL = 'Have Main take it'
@@ -53,6 +54,50 @@ export function WaitingLine({ threadId }: { threadId: string }) {
       {failed && (
         <p role="alert" className="m-0 basis-full break-words text-xs text-danger">
           {placeWords(failed.text, host)}
+        </p>
+      )}
+    </div>
+  )
+}
+
+/** A thread's agent that is stuck, with the one thing that helps. Talos has restarted it by itself where it could; this is for when that did not help. */
+export function StuckLine({ threadId, name }: { threadId: string; name: string }) {
+  const host = useHost()
+  const ctl = useThreadSessionsController()
+  const status = useWorkersStatus()
+  const blocked = useWriteBlock()
+  const [busy, setBusy] = useState(false)
+  const [outcome, setOutcome] = useState<ControlOutcome | null>(null)
+  if (status?.threads.find((t) => t.thread_id === threadId)?.needs_you?.kind !== UNTYPEABLE) return null
+
+  const restart = async () => {
+    setBusy(true)
+    setOutcome(null)
+    setOutcome(await ctl.control(threadId, 'restart'))
+    setBusy(false)
+  }
+  return (
+    <div
+      data-testid="stuck-line"
+      className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line px-3 py-1"
+    >
+      <p className="m-0 min-w-0 flex-1 break-words text-sm text-text-2">
+        {name} is stuck and can't read your messages.
+      </p>
+      <Button
+        variant="outline"
+        className="shrink-0"
+        disabled={busy || blocked !== null || outcome?.ok === true}
+        onClick={() => void restart()}
+      >
+        Restart {name}
+      </Button>
+      {outcome && (
+        <p
+          role={outcome.ok ? 'status' : 'alert'}
+          className={`m-0 basis-full break-words text-xs ${outcome.ok ? 'text-text-2' : 'text-danger'}`}
+        >
+          {placeWords(outcome.text, host)}
         </p>
       )}
     </div>

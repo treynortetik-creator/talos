@@ -420,7 +420,7 @@ kill -TERM "$SW" 2>/dev/null; wait "$SW"; rc=$?
 if [ "$(res)" = '{"v":1,"ok":true,"step":"swap"}' ] && ! grep -q -- '--rollback' "$STUBLOG" && head_is "$B"; then
   ok "stopped after the report was written: kept, never rolled back"
 else bad "TERM after the report: exit $rc, result $(res), log: $(cat "$STUBLOG")"; fi
-
+. "$HERE/scripts/auto-update-apply-resume-cases.sh"   # the guard
 bash "$APPLY" --swap --checkout "$T/co" --commit "$B" --result "$T/r.json" >/dev/null 2>&1; rc=$?
 [ "$rc" = 64 ] && ok "--swap without --to/--zip/--sha256/--team/--dest: exit 64" || bad "missing arguments: exit $rc"
 
@@ -717,7 +717,7 @@ if [ "$n_tool" = 1 ] && grep -q -x 'TOOL_DIRS="/usr/bin /bin /usr/sbin /sbin"' "
   && [ "$(grep -c '^tool() {' "$APPLY_REAL")" = 1 ] && grep '^tool() {' "$APPLY_REAL" | grep -q 'for d in \$TOOL_DIRS; do' && ! grep '^tool() {' "$APPLY_REAL" | grep -q '\${TALOS\|\$PATH' \
   && [ -z "$(bare_interp "$APPLY_REAL")" ] \
   && [ "$(grep -c '^ *export PATH=' "$APPLY_REAL")" = 0 ] \
-  && [ -z "$(grep -n 'PATH=' "$APPLY_REAL" | grep -v '^[0-9]*: *#' | grep -v 'TOOL_PATH="\${TOOL_DIRS// /:}"$' | grep -v 'clean=(PATH="\$TOOL_PATH"' | grep -v 'PATH="\$TOOL_PATH:' | grep -v 'PATH="\$TOOL_PATH"; talos_is_shim')" ]; then
+  && [ -z "$(grep -n 'PATH=' "$APPLY_REAL" | grep -v '^[0-9]*: *#' | grep -v 'TOOL_PATH="\${TOOL_DIRS// /:}"$' | grep -v 'clean=(PATH="\$TOOL_PATH"' | grep -v 'PATH="\$TOOL_PATH:' | grep -v 'PATH="\$TOOL_PATH"; talos_is_shim' | grep -v 'env -i HOME="\${HOME:-}" PATH="\$TOOL_PATH" "\$c/Contents/MacOS/Talos" --update-gave-up')" ]; then
   ok "the script has exactly one TOOL_DIRS= line (the fixed system folders), a tool() that reads nothing from the environment, no bare interpreter or tool name, and no other PATH setting or override"
 else bad "TOOL_DIRS lines: $n_tool; bare interpreters: $(bare_interp "$APPLY_REAL" | cut -c1-80 | tr '\n' '|'); other PATH= lines: $(grep -n 'PATH=' "$APPLY_REAL" | grep -v '^[0-9]*: *#' | cut -c1-100 | tr '\n' '|')"; fi
 # bash -p is required: without it the caller's exported functions and BASH_ENV would run first

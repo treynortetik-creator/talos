@@ -7,6 +7,7 @@ import TalosSupervisor
 @MainActor
 enum SignInAction {
   static func start(model: SupervisorController) {
+    guard !OwnWindowGate.active else { return }  // before the sign-out below
     wire(model: model)
     let web = WebController.shared
     // a window signed in as a device this Mac has not pinned has no pairing to do: it signs out first, then connects (#1362)
@@ -29,13 +30,14 @@ enum SignInAction {
 
   /// The page's Start again, on its parts so a test drives the real controller: the gate first (`acceptPageRestart`), then the wiring, then the new code.
   static func restart(controller: PairingController, config: DesktopConfig, web: WebController, setupMacActive: Bool, wire: () -> Void) {
-    guard controller.acceptPageRestart(setupMacActive: setupMacActive) else { return }
+    guard !OwnWindowGate.active, controller.acceptPageRestart(setupMacActive: setupMacActive) else { return }
     wire()
     controller.restart(config: config, web: web)
   }
 
   /// The status menu's "Connect a phone…": the same phone pairing as the setup screen's phone step, in its own window.
   static func startPhone(model: SupervisorController) {
+    guard !OwnWindowGate.active else { return }
     wire(model: model)
     PairingController.shared.start(config: model.supervisor.currentConfig(), web: WebController.shared, purpose: .phone, ownWindow: true)
   }

@@ -121,6 +121,8 @@ that `status` to every device when the owner answers:
 - **Mark done** on the bell's line: `thread.done{thread_id, since}` (app to relay, not signed, like `thread.read`). `since` is the
   one of the status on that line; when the thread's status is no longer that one, nothing changes. Offline, the app takes
   the line off its own screen and sends the frame at the next `ready`.
+- **Opening the thread**, when the `needs_you` has no label: nothing says what it waits for, so it stands under New in the bell and
+  the app sends the same `thread.done` once the thread is on screen.
 
 A wait of the session itself (a sign-in, a usage limit, a start held at a prompt) is in `workers.status`, not in `status`. None
 of these touches it: it ends when its cause ends.

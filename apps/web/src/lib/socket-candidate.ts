@@ -12,7 +12,13 @@ import {
 } from '@talos-app/protocol'
 import { HttpsSocket } from './https-socket.ts'
 import { releaseAllAcks } from './reloadHold.ts'
-import { KEEPALIVE_LATE_FEATURE, RESUME_RACE_GRACE_MS } from './socket-constants.ts'
+import {
+  BIG_SEND_BYTES,
+  KEEPALIVE_LATE_FEATURE,
+  RESUME_RACE_FAST_AFTER_MS,
+  RESUME_RACE_FAST_MS,
+  RESUME_RACE_GRACE_MS,
+} from './socket-constants.ts'
 import type { SocketCtx } from './socket-ctx.ts'
 
 /** The probe was answered, or the old socket is gone anyway: the candidate is no longer wanted. It never carried anything. */
@@ -134,11 +140,31 @@ export function adoptCandidate(c: SocketCtx, sock: WebSocket, giveUp: (sock: Web
   )
 }
 
-/** The probe of `sock` is out: if its pong is still missing after the grace, dial the candidate. One timer per probe. */
-export function armRace(c: SocketCtx, sock: WebSocket) {
+/**
+ * Does the link to `sock` still work, though its pong is missing? Bytes still leaving (a big send on a slow uplink), an upload
+ * running, or any frame heard since the probe began mean it does: replacing it would cut the send off to start over (#2054).
+ * Over HTTPS a frame counts as leaving until its request is answered, the probe's own ping too: only a big send is one.
+ */
+export function linkLooksAlive(c: SocketCtx, sock: WebSocket): boolean {
+  const leaving = sock instanceof HttpsSocket ? BIG_SEND_BYTES : 0
+  return sock.bufferedAmount > leaving || c.uploads > 0 || c.lastRxAt > c.probeBeganAt
+}
+
+/**
+ * The probe of `sock` is out: if its pong is still missing after the grace, dial the candidate. One timer per probe. After a
+ * long absence the grace is short (the phone had time to lose the link); a living but slow link is not hurt by it: the
+ * candidate needs a whole handshake, the pong one round trip, and a link that is moving data is never raced (linkLooksAlive).
+ */
+export function armRace(c: SocketCtx, sock: WebSocket, awayFor = 0) {
   if (c.raceTimer || c.cand) return
-  c.raceTimer = setTimeout(() => {
-    c.raceTimer = null
-    if (c.ws === sock && c.probeNonce !== null) c.connect(true)
-  }, RESUME_RACE_GRACE_MS)
+  c.raceTimer = setTimeout(
+    () => {
+      c.raceTimer = null
+      if (c.ws !== sock || c.probeNonce === null) return
+      // Back after a while: an upload or bytes left from before the phone slept prove nothing, only a frame heard since does.
+      const alive = awayFor > 0 ? c.lastRxAt > c.probeBeganAt : linkLooksAlive(c, sock)
+      if (!alive) c.connect(true)
+    },
+    awayFor >= RESUME_RACE_FAST_AFTER_MS ? RESUME_RACE_FAST_MS : RESUME_RACE_GRACE_MS,
+  )
 }

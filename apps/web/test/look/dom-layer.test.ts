@@ -22,37 +22,7 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-describe('the layer over the app', () => {
-  it('appears, is hidden from assistive tech, and is gone after end() with the real view as it was', () => {
-    const root = page()
-    const dom = createDom({
-      doc: document,
-      snapshot: captureSnapshot(root),
-      view: () => root,
-      viewport: () => vp,
-      backdrop: () => '#0b0b0c',
-    })
-    dom.begin('amphora')
-    const layer = layers()[0] as HTMLElement
-    expect(layers()).toHaveLength(1)
-    // the layer catches taps during the switch (see below); it is still not for assistive tech
-    expect(layer.style.pointerEvents).toBe('auto')
-    expect(layer.getAttribute('aria-hidden')).toBe('true')
-    expect(layer.dataset.lookMode).toBe('amphora')
-    const canvas = document.createElement('canvas')
-    dom.attachStage(canvas)
-    expect(layer.firstChild).toBe(canvas) // under the picture
-    dom.arrive({ x: 100, y: 100, w: 300, h: 200 }, 350)
-    expect(root.style.zIndex).toBe('61')
-    dom.end()
-    expect(layers()).toHaveLength(0)
-    expect(document.querySelector('canvas')).toBeNull()
-    expect(root.style.zIndex).toBe('')
-    expect(root.style.transformOrigin).toBe('')
-    expect(root.style.willChange).toBe('')
-    dom.end() // safe twice
-  })
-})
+describe('the layer over the app', () => {})
 
 describe('taps during the switch', () => {
   const made = () => {

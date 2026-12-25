@@ -7,8 +7,8 @@ import Foundation
 /// `Tests/Fixtures/bridge-system-post.json`, made by the protocol's own code and checked by its test, pins both.
 ///
 /// The key is `$TALOS_APP_HOME/bridge.key`, the file the bridge itself signs with, read by the same user: nothing new is exposed.
-/// It has no command line, and its callers give it only the app's own fixed lines (never the agent's name or screen text), so a
-/// row it posts says only what the app says.
+/// Its callers give it only the app's own fixed lines (never the agent's name or screen text), so a row it posts says only what
+/// the app says. The one command line that reaches it, `--update-gave-up` (`UpdateGaveUp`), takes no words from its caller.
 public enum SystemPost {
   /// Where a line goes when `config.json` names no thread (or cannot be read): every Talos has it.
   public static let fallbackThread = "inbox"

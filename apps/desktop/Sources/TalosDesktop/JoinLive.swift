@@ -73,8 +73,12 @@ enum JoinLive {
       },
       log: { DesktopLog.join($0) },
       scrubPasteboard: { scrub(.general, secrets: $0) },
-      hostedMainRunning: { model.status.mainRuntime == .sdk && model.status.sdkMainUp })
+      hostedMainRunning: { model.status.mainRuntime == .sdk && model.status.sdkMainUp },
+      clipboardHasText: { offersText(.general) })
   }
+
+  /// Asks only which kinds of thing the pasteboard holds, never for its content.
+  static func offersText(_ pb: NSPasteboard) -> Bool { pb.availableType(from: [.string]) != nil }
 
   nonisolated static func notFound(_ host: String) -> JoinRun {
     JoinRun(outcome: .cannotRun, details: "Join \(host)\nThe talos-app command was not found.")

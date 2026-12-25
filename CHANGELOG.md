@@ -1,5 +1,171 @@
 # Changelog
 
+## The Mac app says version 0.1.52
+
+- The entries below, down to version 0.1.51, are new in this version.
+
+## The Paste button for your invite link wakes up
+
+- On the screen for your invite link, the Paste button no longer stays gray after you copy the link in another app and come back to Talos. While there is no text to paste, the button is not shown.
+
+## Updates keep coming if one Mac breaks
+
+- Every update is signed, and Talos installs only what is signed. Until now one single Mac could do that. Now a second one can too, so your Talos goes on getting updates by itself if the first Mac is ever lost.
+## "Is working" ends sooner after an answer
+
+- Your main agent no longer takes an extra step after each answer to confirm that it got your message.
+
+## Your agent knows what a scheduled job posted
+
+- When your morning brief posts a list in a thread, your agent now sees it with your next message, so "do the second one" works.
+
+## "Compacting the conversation" shows while it happens
+
+- While the conversation is being compacted, the working line says so, so a long pause no longer looks like a hang.
+
+## Pages that load from the web get repaired
+
+- When your agent publishes a page that tries to load a chart or font from the web, it is told they can't load there and puts them into the page, so you don't get a blank chart.
+
+## A wrong field in a tool call is no longer ignored
+
+- When your agent gets a field name wrong, for example a file under the wrong name, it is told that nothing was done and tries again, instead of saying a file was sent that never was.
+
+## Your main agent goes on after a restart
+
+- If an old card of yours is still open when Talos restarts in the middle of a job, your main agent now carries on with the job instead of stopping.
+
+## Links to Talos's own pages in answers
+
+- Your agent now knows it can link to Settings, a thread, Schedules, Files or Memory, so "turn that off in Settings" is one tap. On the lock screen a link shows only its words.
+
+## No question about tokens after a break
+
+- A chat you come back to after a long break no longer asks "Compact it before continuing?". Your agent reads the whole chat and answers.
+
+## An update waits while your agent works
+
+- Talos now sees when your agent is working, so an update waits up to three minutes instead of starting at once and cutting the work off.
+
+## A message no longer cuts a file in half
+
+- If you write while your agent runs one command after another, the first command is no longer moved to the background before the next one has used its result.
+
+## Your agent starts with a short text
+
+- What Talos tells your agent at the start is now a short page instead of a long one, and all of it arrives. Before, most of it was cut off.
+- Your agent can take a password or key you write in the chat. The private card is still there if you prefer it.
+- It gives big work to helpers, opens a thread only for a topic that lasts, asks everything it needs in one message and writes in plain words.
+## A file that is too big says what to do
+
+- In the Mac app, a file over the upload limit but under 500 MB now says "Put it in a folder and drop the folder here." A folder is copied straight from your disk and has no limit per file.
+
+## Copy keeps the formatting
+
+- Copying one of your agent's replies now keeps its headings, bold text, lists and links when you paste into Mail, Notes or Word. Chat apps that only take plain text still get the text as before.
+
+## Back to the app after a minute
+
+- When you open Talos on your phone after more than a minute away, a dead connection is replaced in a fraction of a second instead of a second and a half.
+
+## A dead connection is replaced sooner
+
+- If your phone lost its connection without telling anyone (leaving the Wi-Fi, say), the first message you send now gets a fresh connection in about two seconds instead of ten. A slow connection that is still working, or a big file that is still going up, is left alone.
+
+## Your agent starts on a message sooner
+
+- When you send a message, your agent now picks it up within a few milliseconds instead of up to a second later. Nothing else about how it answers changes.
+## The words no longer wait for the voice
+
+- When your agent gives a reply a spoken version, the words and their notification are there at once. Before, they could wait up to 20 seconds for the sound. The sound comes into the same message a moment later, without a second notification.
+## Talos writes far less to your disk
+
+- Talos keeps a record of what your threads used. It wrote the whole record again after every turn and every ten minutes, on a busy Mac about 20 GB a day, and text that was just coming in could stop for a moment. Now it only adds what is new. Your record so far is kept.
+## Scheduled jobs start on time
+
+- On a Mac, a job set for 9:00 now starts within seconds of 9:00. Before, a job that runs in the background could start up to five minutes late, and one that runs in a thread up to a minute late.
+## No more false "waiting for you"
+
+- A thread that is busy with a long job is no longer called stuck. Your messages wait until it is done.
+- A thread that really is stuck is restarted by Talos itself. It keeps its conversation and gets your message.
+- Only if that doesn't help do you hear of it, with a button "Restart" in the thread.
+## A new thread names itself
+
+- Tap + and an empty thread opens with the cursor in the message box. There is no form to fill in first. Your first message makes the thread and names it: first its first words, then, a few seconds later, a short name such as "Saturday in Denver". A name you typed yourself is never changed. The usual kinds of keys are left out of the name, and out of the request that makes it. A message with a password, a PIN, a code or a sign-in link in it names nothing: the thread stays "New thread" (#2497).
+- If you leave a new thread without sending anything, no thread is made. Words you typed and did not send are there the next time you tap +. So is a first message whose thread wasn't made yet when the page reloaded or you switched to another Mac.
+- Color, icon, topic and notifications are in the thread's settings, as before.
+- In a new, still empty thread there is no "Save privately" yet: send your first message, then paste the key again. If a pasted key still waits above the box when you send that message, it is not kept, and Talos says so.
+
+## Connecting your iPhone takes fewer taps
+
+- On your iPhone, tap "Scan the code on your Mac", check the address and tap Connect. There is no "Done" or "Continue" after that: the four words appear, and you confirm them on your Mac as before.
+- If a code expires or your Mac says no, the iPhone app now offers "Scan again" instead of asking you to paste a link (#1707).
+## See which threads are working
+
+- A thread that is working right now has three small dots on its icon, in the sidebar and in the phone's menu.
+
+## The bell shows everything, and clears itself
+
+- The bell now has two parts. "Needs you" holds what waits for your answer. "New" holds the threads with something new, each with the start of its last message. Tap a line to go there.
+- What you open leaves "New". A question or a request stays until it is answered, has run out or was taken back.
+- The number on the bell counts only what needs you. A small dot means there is something new.
+- "Mark all read" now sits at the bottom of the bell. The small bells beside the threads are gone; the numbers stay.
+
+## Quiet threads sleep under a moon
+
+- Threads nobody has used for a week now sit under a small moon with their number. Tap it to see them.
+
+## No more Inbox line
+
+- The Inbox is gone from your lists. Your agent reads what comes in from connected apps and tells you in your main thread what matters. The whole list is in Settings, under Integrations, "What came in", and a notification still opens it.
+- Talos's own notices now arrive in your main thread. If something is still written into the Inbox, the bell lists it.
+- The number on the app icon no longer counts what came in from connected apps.
+
+## One hello, with buttons
+
+- After setup your agent greets you once, in your main chat: "Let's do one small thing now. What would help?", with the buttons "Write a message", "Plan my day" and "Make a checklist". It asks a short question or two and then does it. You can ignore the buttons and type. If you close the setup window on the Mac before the end, the greeting comes once your Mac or a phone is connected (#2508).
+- The second "Welcome to Talos" page is gone, and the long setup questions no longer start by themselves. You find them in Settings, under My agent & threads, Agent, "Set up my agent".
+- The greeting is there at once, also when Claude is signed out. If you have written to your agent before, or your agent is already set up, you don't get it.
+- The card about turning on notifications waits until you have written your first message.
+- The chat on a Mac without a Talos server shows your agent's short answers as buttons, and calls your agent Talos instead of Main.
+- The setup kit is now 1.2.17-cli, so existing agents take this change.
+
+## One press connects your Mac in setup
+
+- When you set up Talos on a new Mac, you press "Connect this Mac" once and you're done. Before, you had to compare four words in two windows of the same Mac. If anything looks unusual, Talos still asks for the four words, and phones and other devices always do.
+
+## Drop a whole folder on a thread
+
+- In the Mac app you can now drop a folder on a thread. Talos shows its name and how many files it has, and asks first. Press "Give it to Talos" and the thread gets a copy, already named in your message. Your own folder stays as it is, and hidden files and key files stay out. Up to 2,000 files or 500 MB. On the phone and in a browser you still add the files themselves.
+
+## Headphones out means silence
+
+- When your headphones come out or disconnect while Talos reads a message aloud, it stops. Nothing goes on through the phone's speaker until you tap again.
+- While Talos is open on the screen, a long message no longer stops between two parts when the iPhone cuts off the start of the next part.
+
+## Connecting a phone has one name
+
+- It is now "Connect a phone" on the Mac, in Settings and in Help, and what you open or paste is a "setup link". Before, it was also called pairing, adding and setting up (#2371).
+
+## A card cut off by a restart still learns how it ended
+
+- If your Mac restarts just as you approve something, the card says "This may not have reached your agent. Check before asking again." If your agent did get it and says how it went within a day, the card now shows that. Before, the warning stayed for good, even when the thing was done. Nothing is approved or sent a second time.
+
+## Longer jobs keep their place
+
+- When you ask for something that takes several steps, one line above the message box now says what the job is and how far it is: "2 of 4", "Waiting for you" when it needs your OK, or "Stopped" after you press Stop. Tap it to see the steps or to stop the job (#1688).
+- If your Mac restarts in the middle, your agent carries on where it was. A finished step is never an OK: anything that sends, posts, pays or deletes still asks you each time.
+- If a restart cut a step off in the middle, your agent asks you again before it sends anything in that step, even a kind you always allow. It may have gone out already, and the card says why it asks.
+
+## An update that is cut short no longer leaves Talos broken
+
+- If your Mac loses power in the middle of an update, Talos now sorts it out by itself after you log in again. If the new version doesn't come up, the old one comes back.
+- The line in the chat about how an update ended is now sent again until it arrives. Before, it got lost when there was no connection right after the restart.
+
+## macOS shows "Talos" instead of "bash"
+
+- The notice that something was added to run in the background now names Talos. If you already have Talos, the notice comes once more, for its two background parts, this time with the right name.
+
 ## The Mac app says version 0.1.51
 
 - The entries below, down to version 0.1.50, are new in this version.

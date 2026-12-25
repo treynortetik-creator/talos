@@ -135,6 +135,14 @@ describe('liveActivity: what the working line says now', () => {
     ]
     expect(liveActivity(items, [])).toEqual({ text: 'Running the tests', waiting: false })
   })
+  it('says the conversation is being compacted until something newer comes', () => {
+    const items = [
+      it_(1, { type: 'user_message', text: 'go' }),
+      it_(2, { type: 'compact_boundary', status: 'running' }),
+    ]
+    expect(liveActivity(items, [])).toEqual({ text: 'Compacting the conversation', waiting: false })
+    expect(liveActivity([...items, it_(3, { type: 'turn_result' })], [])).toBeUndefined()
+  })
   it('flags waiting while an approval is pending, and never shows the command', () => {
     const items = [
       it_(1, {

@@ -49,7 +49,9 @@ export function toolsFor(env: {
   const base = env.scheduler === 'off' ? WITHOUT_SCHEDULER : ALL_TOOLS
   if (env.mainSdk)
     return [
-      ...base.map((t) => (t.name === 'permission_mode' ? { ...t, description: sdkPermissionWords } : t)),
+      ...base.map((t) =>
+        t.name === 'permission_mode' ? { ...t, description: sdkPermissionWords, told: [], instructions: null } : t,
+      ),
       readInboundTool,
       // not pre-allowed (worker-allow.ts): Main reads a pointed note under its own permission mode, as a thread session does
       memoryNoteReadTool,
@@ -105,6 +107,16 @@ function workerRefusal(ctx: BridgeContext, name: string, args: Record<string, un
 /** Headless processes (scheduled `claude -p` jobs) get the rows marked `headless` in AGENT_TOOLS. */
 const HEADLESS_OK = new Set<string>(HEADLESS_BRIDGE_TOOLS)
 
+/** Inputs the tool does not list (at most five, each cut): a slip like `file` for `files` would otherwise be dropped and the call look done. The mod's tools may be newer than the bridge and keep taking what they are sent; the thread is named by every tool's own check, so `thread_id` and `chat_id` are always let through. */
+function unknownInputs(tool: Tool, name: string, args: Record<string, unknown>): string[] {
+  if (AGENT_TOOLS[name]?.group === 'mod') return []
+  const known = tool.inputSchema.properties ?? {}
+  return Object.keys(args)
+    .filter((k) => k !== 'thread_id' && k !== 'chat_id' && !Object.hasOwn(known, k))
+    .slice(0, 5)
+    .map((k) => k.slice(0, 64))
+}
+
 export async function callTool(ctx: BridgeContext, name: string, args: Record<string, unknown>): Promise<ToolResult> {
   const tool = toolsFor(ctx.env).find((t) => t.name === name)
   if (!tool) return fail(`unknown tool ${name}`)
@@ -114,6 +126,16 @@ export async function callTool(ctx: BridgeContext, name: string, args: Record<st
   } else if ((ctx.mode === 'headless' || ctx.superseded) && (tool.liveOnly || !HEADLESS_OK.has(name))) {
     return fail(
       `${name} needs a live session (TALOS_APP_BRIDGE=1); in headless mode (or while another bridge owns the key) use reply, attach, card or list_threads`,
+    )
+  }
+  const unknown = unknownInputs(tool, name, args)
+  if (unknown.length) {
+    // the reply's own handler does not run, so the text that was being written is taken back here (#1720)
+    const thread = args.thread_id ?? args.chat_id
+    if (name === 'reply') ctx.session?.noteReplyRefused(typeof thread === 'string' ? thread : undefined)
+    const listed = Object.keys(tool.inputSchema.properties ?? {})
+    return fail(
+      `Nothing was done. Unknown input ${unknown.map((k) => `"${k}"`).join(', ')}. This tool takes: ${listed.join(', ') || 'no inputs'}`,
     )
   }
   // After the fence, and never able to fail the call: Main calling a tool is Main reading (status.json's unseen_oldest_at).

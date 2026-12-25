@@ -6,7 +6,7 @@ export const zapierSetup: SetupSpecT = SetupSpec.parse(
     id: 'zapier',
     name: 'Zapier',
     icon: 'zap',
-    blurb: 'Send a note to your Inbox from a Zap, such as new Gmail mail or a Google Calendar event.',
+    blurb: 'Send your agent a note from a Zap, such as new Gmail mail or a Google Calendar event.',
     steps:
       'In Zapier add a **Webhooks by Zapier** action, choose **POST**, set Payload Type to **json**, and add the header below under **Headers**.',
     more: googleSteps('Zapier', 'Zap'),

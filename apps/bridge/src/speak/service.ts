@@ -45,8 +45,10 @@ import { SERVE_READY_MS, TtsServer } from './tts-serve.ts'
  * message waiting for one goes ahead of its next piece (so a tap on a second message starts promptly).
  */
 export const SPEAK_MAX_PARALLEL = 2
-/** How long a reply waits for its `voice_text` audio before the text goes out alone and the audio follows. */
-export const VOICE_ATTACH_WAIT_MS = 20_000
+/** The text of a reply is out: its tool call stays this long, so the agent hears at once when there is no voice at all. */
+export const VOICE_REFUSAL_WAIT_MS = 250
+/** The same for a one-shot command, whose process ends with the call: as long as the audio may take. */
+export const VOICE_ONE_SHOT_WAIT_MS = 20_000
 /** Jobs that may wait for a free slot behind the running ones. One more is refused with 'busy' instead of queueing for ever. */
 export const SPEAK_MAX_WAITING = 6
 /** A first ask waits this long for a quick synthesis before it answers 'working'. */
@@ -133,8 +135,6 @@ export type SpeakOptions = {
   graceMs?: number
   maxParallel?: number
   maxWaiting?: number
-  /** Tests set a shorter wait than VOICE_ATTACH_WAIT_MS. */
-  replyWaitMs?: number
   /** Tests swap the synthesis; production uses the real command runner. */
   synth?: typeof synthesize
   /** The voices to try in order (src/voice/route.ts); without it the owner's command alone, as before. */
@@ -161,7 +161,6 @@ export class SpeakService {
   private readonly graceMs: number
   private readonly maxParallel: number
   private readonly maxWaiting: number
-  readonly replyWaitMs: number
   private readonly synth: typeof synthesize
   private readonly route: VoiceRoute | undefined
 
@@ -172,7 +171,6 @@ export class SpeakService {
     this.graceMs = o.graceMs ?? SPEAK_GRACE_MS
     this.maxParallel = o.maxParallel ?? SPEAK_MAX_PARALLEL
     this.maxWaiting = o.maxWaiting ?? SPEAK_MAX_WAITING
-    this.replyWaitMs = o.replyWaitMs ?? VOICE_ATTACH_WAIT_MS
     this.synth = o.synth ?? synthesize
     this.route = o.route
     this.warm = d.env.ttsServe ? new TtsServer(d.env, d.log) : undefined

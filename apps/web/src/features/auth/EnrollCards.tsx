@@ -5,8 +5,9 @@
 import type { Host } from '@talos-app/protocol'
 import { useEffect, useState } from 'react'
 import { MAC_APP_CONNECT } from '../../lib/hostWords.ts'
-import { useStripRoom } from '../../lib/macInfo.ts'
+import { alreadyOpen, macPlugin, useStripRoom } from '../../lib/macInfo.ts'
 import { askNewPairCode, canAskNewPairCode } from '../../lib/native/newPairCode.ts'
+import { isNativeShell } from '../../lib/native.ts'
 import { cn } from '../../ui/cn.ts'
 import { Button } from '../../ui/index.ts'
 import { Mascot, type MascotState } from '../../ui/Mascot.tsx'
@@ -25,11 +26,46 @@ export function Card({ mascot, title, children }: { mascot: MascotState; title: 
   )
 }
 
+/** The iPhone app pairs with a Mac only. It runs on an iPad too, which does not say iPhone. In a browser neither is known. */
+export const pairNames = () =>
+  isNativeShell()
+    ? { computer: 'Mac', device: /iPhone/.test(navigator.userAgent) ? 'iPhone' : 'device' }
+    : { computer: 'computer', device: 'device' }
+
+/** The iPhone app's own scanner. Nothing where there is none: a browser, the Mac app, an older app build. */
+export function ScanButton({ label }: { label: string }) {
+  const [failed, setFailed] = useState(false)
+  const open = macPlugin()?.openAddRelay
+  if (typeof open !== 'function') return null
+  const tap = async () => {
+    setFailed(false)
+    try {
+      await open()
+    } catch (e) {
+      setFailed(!alreadyOpen(e))
+    }
+  }
+  return (
+    <>
+      <Button className="w-full" onClick={() => void tap()}>
+        {label}
+      </Button>
+      {failed && (
+        <p role="alert" className="m-0 text-sm text-danger">
+          Couldn't open the scanner. Try again.
+        </p>
+      )}
+    </>
+  )
+}
+
 type DeadEnd = { kind: 'timeout'; words: string[] } | { kind: 'denied' } | { kind: 'expired'; why?: string | undefined }
 
 export function EnrollDeadEnd(p: DeadEnd & { host: Host | null; macApp: boolean; onPaste: () => void }) {
   const { macApp } = p
   const canRestart = macApp && canAskNewPairCode()
+  const canScan = typeof macPlugin()?.openAddRelay === 'function'
+  const { computer, device } = pairNames()
   // "Start again" says it is asking; if no new code arrives the button comes back. A new code replaces this screen, so it needs no reset.
   const [asked, setAsked] = useState(false)
   useEffect(() => {
@@ -55,63 +91,79 @@ export function EnrollDeadEnd(p: DeadEnd & { host: Host | null; macApp: boolean;
             Start again
           </Button>
         ))}
-      {!macApp && (
-        <Button className="w-full" onClick={p.onPaste}>
-          Paste a new link
-        </Button>
-      )}
+      {!macApp &&
+        (canScan ? (
+          <ScanButton label="Scan again" />
+        ) : (
+          <Button className="w-full" onClick={p.onPaste}>
+            Paste a new link
+          </Button>
+        ))}
     </>
   )
   if (p.kind === 'timeout')
     return (
-      <Card mascot="worried" title={macApp ? 'The words were not confirmed in time' : 'Your computer has not answered'}>
+      <Card
+        mascot="worried"
+        title={macApp ? 'The words were not confirmed in time' : `Your ${computer} has not answered`}
+      >
         <p className="m-0 text-text-2">
-          {macApp ? 'The four words ' : 'Nothing on your computer confirmed the words '}
+          {macApp ? 'The four words ' : `Nothing on your ${computer} confirmed the words `}
           <span className="font-mono font-semibold" data-testid="fingerprint">
             {p.words.join(' ')}
           </span>
           {macApp ? ' were not confirmed in time, so nothing was connected.' : ' in time, so nothing was connected.'}{' '}
-          The link you scanned is used up.
+          The {canScan ? 'code' : 'link'} you scanned is used up.
         </p>
         {macApp ? (
           restart
         ) : (
           <>
             <ol className="m-0 w-full list-decimal pl-6 text-left text-text-2">
-              <li>On your computer, start pairing again for a new link.</li>
               <li>
-                If your computer is asleep or Talos is not running there, wake it and start Talos, then pair again for a
-                new link.
+                On your {computer}, make a new {canScan ? 'code' : 'setup link'}.
+              </li>
+              <li>
+                If your {computer} is asleep or Talos is not running there, wake it and start Talos, then make a new{' '}
+                {canScan ? 'code' : 'setup link'}.
               </li>
             </ol>
-            <Button variant="outline" className="w-full" onClick={p.onPaste}>
-              Start over with a new link
-            </Button>
+            {canScan ? (
+              <ScanButton label="Scan again" />
+            ) : (
+              <Button variant="outline" className="w-full" onClick={p.onPaste}>
+                Start over with a new link
+              </Button>
+            )}
           </>
         )}
       </Card>
     )
   if (p.kind === 'denied')
     return (
-      <Card mascot="worried" title="Your computer said no to this device">
+      <Card mascot="worried" title={`Your ${computer} said no to this ${device}`}>
         <p role="alert" className="m-0 text-text-2">
           {canRestart
             ? 'If this was a mistake, start again for a new code.'
             : macApp
               ? 'If this was a mistake, connect this Mac again.'
-              : 'If this was a mistake, start pairing again on your computer.'}
+              : canScan
+                ? `If this was a mistake, make a new code on your ${computer}.`
+                : `If this was a mistake, make a new setup link on your ${computer}.`}
         </p>
         {restart}
       </Card>
     )
   return (
-    <Card mascot="worried" title="This link expired">
+    <Card mascot="worried" title={canScan ? 'This code ran out' : 'This link expired'}>
       <p role="alert" className="m-0 text-text-2">
         {canRestart
           ? 'This code ran out. Start again for a new one.'
           : macApp
             ? 'This code ran out.'
-            : 'This link expired. Start pairing again on your computer for a fresh one.'}
+            : canScan
+              ? 'Scan the new code on your Mac. If there is none, press Connect a phone there again.'
+              : 'This link expired. Make a new setup link on your computer.'}
       </p>
       {p.why && <ShowDetails>{p.why}</ShowDetails>}
       {restart}
@@ -124,6 +176,7 @@ export function EnrollDeadEnd(p: DeadEnd & { host: Host | null; macApp: boolean;
  * window asks. A pasted link's words can be on another Mac.
  */
 export function EnrollConfirm({ words, smallWindow }: { words: string[]; smallWindow: boolean }) {
+  const { computer, device } = pairNames()
   const fingerprint = (
     <p className="m-0 font-mono text-lg font-semibold" data-testid="fingerprint">
       {words.join(' ')}
@@ -140,11 +193,11 @@ export function EnrollConfirm({ words, smallWindow }: { words: string[]; smallWi
       </Card>
     )
   return (
-    <Card mascot="pleased" title="Check your computer">
-      <p className="m-0 text-text-2">Check that your computer shows these four words, and confirm them there:</p>
+    <Card mascot="pleased" title={`Check your ${computer}`}>
+      <p className="m-0 text-text-2">Check that your {computer} shows these four words, and confirm them there:</p>
       {fingerprint}
       <p role="status" className="m-0 text-sm text-text-2">
-        Waiting for your computer to confirm this device.
+        Waiting for your {computer} to confirm this {device}.
       </p>
     </Card>
   )

@@ -713,7 +713,9 @@ again by the hook (one line, no control, bidi or zero-width characters), and it 
   - **No code on the face, ever** (owner, 2026-12-24: "we don't show code in this app"). No command, field name, JSON or whole path: those stand
     in Details, complete. So the danger has to be said in words. Everyday commands have a sentence of Talos's own
     (`packages/protocol/src/permission-words.ts`: what is deleted, moved, copied, packed, installed, run or sent, and in which folder, by name);
-    a listing of an everyday folder, the project's status and its versions (`git branch`; what else git shows can run programs that the project's own settings name),
+    a listing of an everyday folder, the project's status and its versions (`git branch`), and git's `diff`, `log`, `show` and `switch` when the Mac has read the project's own
+    git settings and hooks and found nothing that this very command starts (`git-look.ts`; else every git look says that Talos can't tell, and a
+    commit, a push or a pull says that it runs the project's own code),
     `find` with nothing that runs, writes or deletes, opening a document, and mail and calendar look-ups of the two well-known connectors (`lookupWords.ts`) have
     fixed sentences too, so they stay calm while the explanation loads or when it fails;
     a short list of commands that only show something (`permission-ordinary.ts`) and a connector's look-ups with fields a person can read may be
@@ -1136,9 +1138,8 @@ or start any of them today.
 ### C7.2 Rules for the agent (append to the SPEC 4.4 instructions string; WP-C4)
 
 > Threads are topics. Reply in the thread a message came from. For work you start yourself, pick the thread whose name
-> matches the topic (`list_threads`); if a project or recurring topic has none and will produce more than one message
-> this week, `create_thread` with a short noun name, then post there once the owner has approved the card. Don't create a
-> thread for a one-off answer. When a topic is finished, post a one-line wrap-up and `archive_thread` (agent threads only);
+> matches the topic (`list_threads`). A thread is a topic the owner will come back to for weeks: never make one for a helper, a
+> single task or a one-off answer (owner, 2026-12-24). When a big project needs its own, offer it once, then `create_thread`. When a topic is finished, post a one-line wrap-up and `archive_thread` (agent threads only);
 > the owner approves the card. Hook events stay in `inbox` unless the owner routed them.
 
 ### C7.3 UI gaps (WP-C4)

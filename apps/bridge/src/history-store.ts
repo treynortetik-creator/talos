@@ -233,6 +233,10 @@ export class HistoryStore {
             del('DELETE FROM messages WHERE created_at < ? AND (copied_at IS NULL OR copied_at < ?)', before, before),
       cards: del("DELETE FROM cards WHERE state != 'pending' AND created_at < ?", iso(CARD_RETENTION_MS)),
     }
+    // a note for the agent goes with its message (`noticesBefore`)
+    del(
+      "DELETE FROM kv WHERE key >= 'agent_later:' AND key < 'agent_later;' AND substr(key, 13) NOT IN (SELECT id FROM messages)",
+    )
     if (out.messages > 0 && this.listeners.length) this.told({ op: 'prune', before_iso: before })
     return out
   }

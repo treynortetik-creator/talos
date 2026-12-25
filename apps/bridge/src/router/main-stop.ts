@@ -62,10 +62,13 @@ function tellable(r: StopReason): r is MainLine {
   return r.kind === 'stuck' && (r.how === 'tool' || r.how === 'repeat')
 }
 
+/** What an unchanged transcript said, and the quiet times (`from` up to `to`) for which it says the same. */
+type Said = { reason: StopReason; busy: boolean; from: number; to: number }
+
 export class MainStopWatch {
   private heldAt = Number.NEGATIVE_INFINITY
   private found: { session: string; path: string | undefined; at: number } | undefined
-  private cache: { key: string; lines: string[] } | undefined
+  private cache: { key: string; lines: string[]; said?: Said } | undefined
   /** The path last told as missing: one warning for it, not one per poll. */
   private missing: string | undefined
 
@@ -110,7 +113,7 @@ export class MainStopWatch {
     const from = Math.max(st.mtimeMs, this.heldAt, awakeSince)
     const key = `${path}:${st.mtimeMs}:${st.size}`
     if (this.cache?.key !== key) this.cache = { key, lines: readRun(path)?.lines ?? [] }
-    const reason = classifyStop(this.cache.lines, { quietMs: now - from, busy: this.d.busy() })
+    const reason = this.reasonOf(this.cache, now - from, this.d.busy())
     if (!tellable(reason)) return
     const session = target.session
     const own = stopKey(session, reason.uuid)
@@ -133,6 +136,22 @@ export class MainStopWatch {
     void this.d
       .post(reason, session, typeof lastUuid === 'string' ? lastUuid : undefined)
       .catch((err) => this.d.warn?.('main stop line not posted', { error: (err as Error).message }))
+  }
+
+  /** Reads the lines again only when the answer can be another one: the session's state changed, or a window ended. */
+  private reasonOf(cache: { lines: string[]; said?: Said }, quietMs: number, busy: boolean): StopReason {
+    const said = cache.said
+    if (said && said.busy === busy && quietMs >= said.from && quietMs < said.to) return said.reason
+    const reason = classifyStop(cache.lines, { quietMs, busy })
+    const left = reason.kind === 'none' ? reason.recheckInMs : undefined
+    const open = left !== undefined
+    cache.said = {
+      reason,
+      busy,
+      from: open ? Number.NEGATIVE_INFINITY : quietMs,
+      to: open ? quietMs + left : Number.POSITIVE_INFINITY,
+    }
+    return reason
   }
 
   /** The transcript: the path Main's hook gave when it resolves under the Claude projects folder, else wherever the session id lives (looked for once a minute). */

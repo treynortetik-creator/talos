@@ -248,6 +248,9 @@ export const FRAME_TABLE = {
   'agents_md.file': row({ dirs: [R2A, B2R], ephemeral: 'read', family: 'v2_read' }),
   'files.put': row({ dirs: [A2R, R2B], signed: 'owner', ephemeral: 'read', family: 'v2_read' }),
   'files.put_result': row({ dirs: [R2A, B2R], ephemeral: 'read', family: 'v2_read' }),
+  // a folder dropped in the Mac app (frames-files-folder.ts): counted and copied on the Mac, never stored here
+  'files.folder': row({ dirs: [A2R, R2B], signed: 'owner', ephemeral: 'read', family: 'v2_read' }),
+  'files.folder_result': row({ dirs: [R2A, B2R], ephemeral: 'read', family: 'v2_read' }),
   'files.sent': row({ dirs: [A2R, R2B], signed: 'owner', ephemeral: 'read', family: 'v2_read' }),
   'nyx.connect': row({ dirs: [B2R] }),
   'nyx.callback': row({ dirs: [R2B] }),

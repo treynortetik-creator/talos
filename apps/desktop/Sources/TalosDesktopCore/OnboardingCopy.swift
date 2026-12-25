@@ -140,9 +140,15 @@ public enum OnboardingCopy {
 
   // 3c This Mac's own chat window
   public static let macTitle = "Connect this Mac"
-  public static let macBody = "Talos is signing this Mac's chat window in. Check that the four words in the small Talos window are the same as the ones in the chat window, then press The words match."
+  public static let macBody = "Talos is signing this Mac's chat window in. " + macWordsHow
+  public static let macWordsHow = "Check that the four words in the small Talos window are the same as the ones in the chat window, then press The words match."
   public static let macWorking = "Connecting this Mac\u{2026}"
   public static let macFailed = "Talos couldn't connect this Mac this time. Nothing was connected."
+  public static let macOfferBody = "Press once to sign in this Mac's chat window."
+  public static let macConnect = "Connect this Mac"
+  public static let macNeedsWords = "There's one more step this time."
+  public static let macWordsInstead = "Check four words instead"
+  public static let macClosedFinish = "Setup was closed. Press Try again to finish."
   /// Offered on the failed screen: the way out that goes on with this Mac alone.
   public static let setUpWithoutServer = "Set up without a server"
   public static let macClosed = "Setup was closed before this Mac was connected."
@@ -154,7 +160,7 @@ public enum OnboardingCopy {
   public static let phoneYes = "Yes, on my phone too"
   public static let phoneYesBody = "Next, scan a code with your phone. iPhone or Android."
   public static let phoneNo = "Just this Mac for now"
-  public static let phoneNoBody = "You can add your phone any time in \(MacSettingsText.phonePath)."
+  public static let phoneNoBody = "You can connect your phone any time in \(MacSettingsText.phonePath)."
 
   // 4b Pair
   public static let pairTitle = "Connect your phone"
@@ -170,7 +176,7 @@ public enum OnboardingCopy {
   ]
   static let pairStepsApp = [
     "Scan the code in the Talos app, or with your phone's camera.",
-    "In the app, check the address and tap Add this Talos server. With the camera, tap the link that appears.", pairCheckWords,
+    "In the app, check the address and tap Connect. With the camera, tap the link that appears.", pairCheckWords,
   ]
   /// The steps beside the code, for the same ways to scan it as `pairHint`. nil: no code yet.
   public static func pairSteps(link: String?) -> [String] { link.map(takesApp) == true ? pairStepsApp : pairStepsCamera }
@@ -195,21 +201,19 @@ public enum OnboardingCopy {
   /// A download that stopped for another reason: the one button is the same.
   public static let downloadStopped = "Talos couldn't finish downloading. Nothing is lost; press Try again now."
 
-  // 5 Hello (Main's first message, sent by the agent in the app)
+  // 5 Hello (the greeting in the main chat; the bridge posts it: apps/bridge/src/onboarding-hello.ts). No screen here draws these lines.
   public static let helloGreeting = [
-    "Hi, I'm Talos. I'm running on this Mac, and your phone is connected, so you can reach me from either.",
-    "You can start right away: just tell me what you'd like done. Whenever you have a minute, I can also:",
+    "Hi, I'm Talos, your agent on this Mac.",
+    "Let's do one small thing now.",
   ]
   public static let helloOffers = [
-    "learn a few rules you'd like me to always follow,",
-    "get to know how you like things (short answers or detailed ones, your working hours),",
-    "ask for a permission only when a task needs it, never all at once.",
+    "I can also get to know you better. Any time, in Settings.",
   ]
   public static let helloStatusConnected = "Your phone is connected"
   public static let helloStatusNoPhone = "Phone not connected"
-  public static let helloAsk = "What should we do first?"
-  public static let helloChips = ["Let's set up my rules", "What can you do?", "Later"]
-  /// With no phone connected the first suggested reply is the phone.
+  public static let helloAsk = "What would help?"
+  public static let helloChips = ["Write a message", "Plan my day", "Make a checklist"]
+  /// Not offered any more: the phone step has just asked.
   public static let helloChipsNoPhone = ["Connect my phone"] + helloChips
 
   // Advanced and the menu
@@ -228,7 +232,8 @@ public enum OnboardingCopy {
       updatingTitle, updatingBody, offlineTitle, offlineBody, offlineSafe, offlineNote, offlineButton, downloadStopped, helloAsk, menuSetUp, menuUseFolder,
       advancedTitle, stepLabel(1), stepLabel(2), stepLabel(3), offlinePaused(pct: 62),
       startTitle, startBody, startConnecting, startFailedTitle, startAgain, copyDetails, copiedDetails, sendThis, startStopped, startSlow, replaceHelper, replaceHelperOnly, replacingHelper, dismissNotice, startNoServer, startNoStatus,
-      startConnectionStopped, startDidNotStart, startKeptStopping, startNotStarted, startClosed, macTitle, macBody, macWorking, macFailed, setUpWithoutServer, macClosed, macNotSignedIn,
+      startConnectionStopped, startDidNotStart, startKeptStopping, startNotStarted, startClosed, macOfferBody, macConnect, macNeedsWords,
+      macWordsInstead, macClosedFinish, macTitle, macBody, macWorking, macFailed, setUpWithoutServer, macClosed, macNotSignedIn,
       MacSettingsText.noRelayYet,
       readinessTitle, readinessBody, readinessStartHint, rowClaude, rowChecking, rowInstalling, rowInstall, rowUpdate,
       rowSignIn, rowAttention, rowUnreadable, rowReady, rowReadyPlan("Claude Max"), phoneNext, noPlan, noPlanAnswer, noPlanLink, installButton, updateButton, startButton, installFailed,

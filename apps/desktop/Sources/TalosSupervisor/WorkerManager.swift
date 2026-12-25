@@ -88,10 +88,10 @@ public final class WorkerManager: @unchecked Sendable {
     public var toolPromptHoldMax: Double = 60
     /// A pointer held back by a draft, a scroll or a line never seen this long shows the thread as Needs you (no line in it).
     public var draftNoticeAfter: Double = 120
-    public var deafAfter: (notice: Double, needsYou: Double, recover: Double) = (60, 300, 10)  // a thread Talos cannot type into: its line, Needs you, and the clear stretch that ends it
-    public var deafOwnerWait: Double = 60  // an owner message has waited this long unread before that thread's line or the alert is posted
-    public var deafAlertRetry: Double = 60  // seconds before the owner's alert is posted again after a clear failure (at most 3 posts a run)
-    public var deafPointerTries = 45  // an owed pointer the guard refused for the screen's own sake this many ticks in a row: Needs you and the line, at once
+    public var deafAfter: (notice: Double, needsYou: Double, recover: Double) = (60, 300, 10)  // a thread Talos cannot type into: listed, restarted (or Needs you), and the clear stretch that ends it
+    public var deafAtWork = DeafWatch.atWorkWaits  // how long after its last write a session counts as at work, never as stuck
+    public var deafOwnerWait: Double = 60  // an owner message has waited this long unread before the Mac's banner says so
+    public var deafRestartEvery: Double = 3600  // a session stuck behind such a screen is restarted by Talos at most this often
     /// A known dialog offered to the bridge for a tap: how long the Mac waits for its card (`dialog-card.json`) before it posts its own line, and how long the card lives.
     public var cardAckWait: Double = 15
     public var cardLifetime: Double = 86400
@@ -317,10 +317,6 @@ public final class WorkerManager: @unchecked Sendable {
   /// Posts one plain line into a thread through the bridge (`talos-app post <thread> <text>`). Blocking; called off the worker
   /// queue. `talos-app post` takes no message key, so a timeout (`unknown`) is never retried: it may have been sent. nil = this build can't post (the notice then shows only in the Mac app).
   public var postNotice: (@Sendable (_ thread: String, _ text: String) -> PostOutcome)?
-  /// The owner's alert for a thread Talos cannot type into (`sendDeafAlert`): a post to the thread he reads, apart from the notices.
-  public var postAlert: (@Sendable (_ thread: String, _ text: String) -> PostOutcome)?
-  /// The thread the Mac's other owner lines go to (`config.notifyThread ?? the app's default thread`); nil: the manager's own default. Called off the worker queue.
-  public var alertThread: (@Sendable () -> String?)?
   /// Brings the Terminals window to a thread (a tap on "Open on the Mac"); false when no window can be shown.
   public var openTerminals: (@Sendable (_ thread: String) -> Bool)?
   /// A login card's button: starts Claude's sign-in inside the app (`ClaudeLoginSession`, its link and code box) and brings that window forward. No terminal.

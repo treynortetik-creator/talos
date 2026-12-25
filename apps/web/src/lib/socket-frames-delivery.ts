@@ -2,7 +2,6 @@
 // Handlers of the frame switch in socketClient.ts, which dispatches to them. Each reads the closure through ctx.
 import { type FrameOf, refusedMessageNote, refusedMessageNoteId } from '@talos-app/protocol'
 import { TalosClientError } from './client.ts'
-import { firstPinned } from './firstPin.ts'
 import type { FrameContext } from './socket-frames-context.ts'
 
 export function onDevicePinned(ctx: FrameContext, frame: FrameOf<'device.pinned'>): void {
@@ -10,8 +9,6 @@ export function onDevicePinned(ctx: FrameContext, frame: FrameOf<'device.pinned'
   const key = ctx.getKey()
   if (key && frame.device_id === key.deviceId) {
     set(() => ({ devicePinned: frame.ok }))
-    // `first` is heard here, whatever page is up (the enroll page may have finished on /api/me and gone)
-    if (frame.ok && frame.first) firstPinned()
     if (frame.ok) {
       void flushOutbox()
       ctx.flushMediaFetches() // so do the files asked for before it

@@ -21,6 +21,15 @@ struct JoinScreenTests {
     return s
   }
 
+  @Test func thePasteButtonFollowsTheClipboardAtEachLookAndIsBuiltAnewEachTime() {
+    var p = JoinPasteOffer()
+    #expect(!p.shown, "no button before the first look")
+    for (hasText, build) in [(false, 1), (true, 2), (true, 3), (false, 4)] {
+      p.look { hasText }
+      #expect(p.shown == hasText && p.build == build)
+    }
+  }
+
   @Test func theConfirmLineNamesTheHostBeforeAnythingRuns() {
     #expect(JoinScreen().fieldLine == nil)
     #expect(!JoinScreen().canJoin)

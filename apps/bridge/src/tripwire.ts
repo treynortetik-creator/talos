@@ -1,7 +1,7 @@
 // Tripwire for the two files whose contents decide who is trusted: devices.json and the security fields of config.json.
 // The bridge remembers a hash of each in <home>/tripwire.json. A write the app makes itself (the CLI or the bridge) goes
 // through `recordedWrite`, which tells the bridge first and records the new hash after. A change nobody recorded was made
-// from outside the app, and the bridge posts one line in the Inbox thread. It then takes the new state as the baseline, so
+// from outside the app, and the bridge posts one line in the main thread. It then takes the new state as the baseline, so
 // it speaks once per change; it does not undo anything.
 import { createHash } from 'node:crypto'
 import { readFileSync, rmSync } from 'node:fs'
@@ -271,7 +271,7 @@ export class Tripwire {
     private readonly d: {
       home: string
       now: () => number
-      /** One line in the Inbox thread. */
+      /** One line in the main thread. */
       alert: (text: string) => Promise<void>
       clock?: Timers
     },

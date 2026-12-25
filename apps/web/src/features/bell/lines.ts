@@ -1,5 +1,14 @@
-// The bell's one list, pure. Its length is the only number the bell shows anywhere.
-import { type CardT, cardExpiryMs, dialogOf, type Host, isMainWaitCard, type ThreadT } from '@talos-app/protocol'
+// The bell's lists, pure. `lines` is what the owner has to answer or fix, and its length is the only number the bell shows anywhere.
+// `notices` have nothing to answer: they stand with the new messages and leave once their thread has been opened.
+import {
+  type CardT,
+  cardExpiryMs,
+  dialogOf,
+  type Host,
+  isMainWaitCard,
+  NEEDS_YOU_UNTYPEABLE,
+  type ThreadT,
+} from '@talos-app/protocol'
 import { RECENT_MS } from '../../lib/cardCache.ts'
 import type { ClientState } from '../../lib/client.ts'
 import { hostWords } from '../../lib/hostWords.ts'
@@ -35,6 +44,8 @@ export type SnoozedLine = BellLine & { row: HomeRow; back: number | undefined }
 
 export type Bell = {
   lines: BellLine[]
+  /** What did not go through, and a thread that says it waits but not for what. Never counted. */
+  notices: BellLine[]
   /** Everything snoozed, soonest back first. None of it is counted. */
   snoozed: SnoozedLine[]
 }
@@ -49,6 +60,8 @@ export type BellOptions = {
   mainWait?: MainWait | undefined
   /** Failed cards already opened on this device. */
   opened?: ReadonlySet<string>
+  /** Whether the owner has had this thread open since then (relay time), on this device or another. */
+  threadOpened?: (threadId: string, sinceMs: number) => boolean
   /** Lines marked done in the open popup, not yet sent: each with the `since` of the wait that was marked. */
   hidden?: ReadonlyMap<string, string | undefined>
 }
@@ -184,10 +197,13 @@ function endedName(card: CardT, named: string): string {
   return (tool ? revealHidden(plainTitle(card)) : named).replace(/\?$/, '')
 }
 
+/** Words that say a thread waits, but not for what. */
+export const saysNothing = (why: string | undefined) => /^(Waiting (for|on) you)?$/.test(why?.trim() ?? '')
+
 /** Why a thread waits, when there is more to say than that it does: the title says that much. */
 function threadFact(row: HomeRow): string {
   const why = rowReason(row)
-  return /^Waiting (for|on) you$/.test(why) ? '' : why
+  return saysNothing(why) ? '' : why
 }
 
 function lineOf(s: Input, row: HomeRow, kind: BellKind, host: Host | null = null): BellLine | null {
@@ -275,13 +291,24 @@ function snoozedLine(s: Input, o: BellOptions, row: HomeRow): SnoozedLine | null
   return { ...line, ...(waits ? {} : { title: line.threadName }), row, back }
 }
 
+/** Where the store of opened threads keeps the stuck wait that was on screen (its `since`): that time is of the first message that
+ * could not be typed, long before the thread is called stuck, so having been in the thread after it says nothing. */
+export const stuckKey = (threadId: string) => `stuck:${threadId}`
+
+/** When this thread's session became stuck, while it is. */
+export const stuckSince = (workers: Input['workers'], threadId: string): string | undefined => {
+  const n = workers?.threads.find((w) => w.thread_id === threadId)?.needs_you
+  return n?.kind === NEEDS_YOU_UNTYPEABLE ? n.since : undefined
+}
+
 export function buildBell(s: Input, o: BellOptions): Bell {
   const now = waiting(s, o)
   const cardNow = o.cardNowMs ?? o.nowMs
   // NaN is not "too old": a card with no readable time is listed
   const recent = (c: CardT) => !(cardNow - failedAt(c) >= RECENT_MS)
+  const seen = (threadId: string, since: number) => o.threadOpened?.(threadId, since) === true
   const failed = s.cards
-    .filter((c) => failedByApproval(c) && recent(c) && !o.opened?.has(c.id))
+    .filter((c) => failedByApproval(c) && recent(c) && !o.opened?.has(c.id) && !seen(c.thread_id, failedAt(c)))
     .flatMap((card) => {
       // no age is claimed for a time that is unknown or has not come
       const ended = failedAt(card)
@@ -294,15 +321,27 @@ export function buildBell(s: Input, o: BellOptions): Bell {
   const signin = signinLine(s, o)
   // Main's own wait stands first, as its sign-in line does
   const mains = [...(signin ? [signin] : []), ...now.threads.filter((l) => l.kind === 'main')]
-  const threads = now.threads.filter((l) => l.kind !== 'main')
-  const lines = [...mains, ...now.unverified, ...now.cards, ...failed, ...threads].filter(shown)
+  const threads: BellLine[] = []
+  const vague: BellLine[] = []
+  for (const l of now.threads) {
+    if (l.kind === 'main') continue
+    // the agent's own mark comes first, also while its session is stuck
+    const since =
+      l.row?.kind === 'thread' && l.row.status?.state !== 'needs_you' ? stuckSince(s.workers, l.threadId) : undefined
+    // the thread has the button that restarts it; once opened there is nothing left for the bell to say about this wait
+    if (since !== undefined) {
+      if (!seen(stuckKey(l.threadId), Date.parse(since)))
+        threads.push({ ...l, title: `${l.threadName} is stuck`, fact: 'Open it to restart it.' })
+    } else if (l.fact === '') {
+      const { row: _row, ...line } = l
+      vague.push(line)
+    } else threads.push(l)
+  }
+  const lines = [...mains, ...now.unverified, ...now.cards, ...threads].filter(shown)
   const listed = new Set(lines.map((l) => l.key))
-  return { lines, snoozed: now.snoozed.filter((l) => !listed.has(l.key) && shown(l)) }
-}
-
-/** How many of the lines belong to each thread. */
-export function marksOf(lines: readonly BellLine[]): Map<string, number> {
-  const out = new Map<string, number>()
-  for (const l of lines) out.set(l.threadId, (out.get(l.threadId) ?? 0) + 1)
-  return out
+  return {
+    lines,
+    notices: [...failed, ...vague].filter(shown),
+    snoozed: now.snoozed.filter((l) => !listed.has(l.key) && shown(l)),
+  }
 }

@@ -1,6 +1,7 @@
 // Dropped-frame security notices (issue 1530): a notice sits by its own time, and a burst of identical ones is one row.
 import type { MessageT } from '@talos-app/protocol'
 import { describe, expect, it } from 'vitest'
+import { newestMessage } from '../../src/features/threads/newestMessage.ts'
 import { collapseNoticeBursts } from '../../src/features/threads/noticeBursts.ts'
 import { orderTimelineRows } from '../../src/features/threads/timelineRows.ts'
 
@@ -61,5 +62,25 @@ describe('a burst of identical notices is one row', () => {
     const a = { ...real(1, 7, 0), text: 'ok' }
     const b = { ...real(2, 7, 1), text: 'ok' }
     expect(collapsed([a, b])).toHaveLength(2)
+  })
+})
+
+describe('the audio of a reply that came after its text', () => {
+  const audio = (seq: number, of: string): MessageT => {
+    const { text: _text, ...row } = real(seq, 7, seq)
+    const attachments = [{ media_id: 'x_1', kind: 'audio', role: 'voice_reply' }] as unknown as MessageT['attachments']
+    return { ...row, kind: 'file', reply_to: of, attachments }
+  }
+
+  it('is drawn in the row of its text, also after a newer message; without its text it is a row of its own', () => {
+    const list = [real(1, 7, 1), real(2, 7, 2), audio(3, 'm_1')]
+    const rows = orderTimelineRows(list, [])
+    expect(rows.map((r) => [r.key, r.message?.attachments.length])).toEqual([
+      ['m_1', 1],
+      ['m_2', 0],
+    ])
+    expect(orderTimelineRows(list, [])[0]?.message).toBe(rows[0]?.message) // the same object: the row is not drawn again
+    expect(newestMessage(list)?.id).toBe('m_2')
+    expect(keys([real(2, 7, 2), audio(3, 'm_1')])).toEqual(['m_2', 'm_3'])
   })
 })

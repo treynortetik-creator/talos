@@ -3,7 +3,7 @@
 // when it is behind (`talos-app doctor`, the health of the schedules), and runs that script again: when the owner asks, and by itself
 // once no job is running after a refresh that had to be put off (the script's note, chronos-refresh-pending). Reading changes nothing.
 import { spawn } from 'node:child_process'
-import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { accessSync, constants, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import type { HealthIssueT } from '@talos-app/protocol'
@@ -78,14 +78,15 @@ const where = (e: CopyEnv) => {
     home,
     raw,
     shipped: join(e.repo ?? REPO_DIR, 'apps', 'chronos'),
+    agents: raw.CHRONOS_LAUNCHAGENTS_DIR || join(home, 'Library', 'LaunchAgents'),
     talos: join(xdg && isAbsolute(xdg) ? xdg : join(home, '.config'), 'talos'),
   }
 }
 
 /** undefined: nothing to say. No Chronos under launchd, or one that is not Talos's (the kit's rule, chronos_record_is_ours). */
 export function schedulerCopy(e: CopyEnv): SchedulerCopy | undefined {
-  const { home, raw, shipped, talos } = where(e)
-  const plist = text(join(raw.CHRONOS_LAUNCHAGENTS_DIR || join(home, 'Library', 'LaunchAgents'), `${TICK_LABEL}.plist`))
+  const { home, raw, shipped, talos, agents } = where(e)
+  const plist = text(join(agents, `${TICK_LABEL}.plist`))
   const runs = /<string>([^<]+)\/bin\/chronos-tick\.sh<\/string>/.exec(plist)?.[1]
   const record = text(join(talos, 'chronos-dir'))
   if (!runs || !isAbsolute(record)) return undefined
@@ -145,11 +146,37 @@ export function schedulerVersionCheck(e: CopyEnv, platform: NodeJS.Platform): Ch
   return { level: 'warn', name, detail }
 }
 
-/** The script put a refresh off and it was this checkout's: it wants to be run again once no job is running. */
+/** The whole of that file, as apps/chronos/named-launcher.sh writes it (chronos_named_launcher): change both. */
+const STARTER = [
+  '#!/bin/bash',
+  '# Starts the Talos scheduler, so that macOS shows it as "Talos" (written by the Chronos installer).',
+  'exec /bin/bash "$@"',
+  '',
+].join('\n')
+
+/**
+ * launchd starts the scheduler through the small file "Talos" beside its plists (apps/chronos/named-launcher.sh), and that is gone or
+ * can't be run, or holds something else: no schedule runs until the script has put it right. launchd has no fallback of its own, so this is asked for here.
+ */
+export function starterGone(e: CopyEnv): boolean {
+  const { agents } = where(e)
+  const at = join(agents, 'Talos')
+  if (!text(join(agents, `${TICK_LABEL}.plist`)).includes(`<string>${at}</string>`)) return false
+  try {
+    accessSync(at, constants.X_OK)
+    if (lstatSync(at).isFile() && readFileSync(at, 'utf8') === STARTER) return false
+  } catch {
+    // gone, or not to be run
+  }
+  const c = schedulerCopy(e)
+  return c !== undefined && !(c.state === 'behind' && c.gone)
+}
+
+/** The script put a refresh off and it was this checkout's, or launchd has nothing to start: it wants to be run once no job is running. */
 export function updatePending(e: CopyEnv): boolean {
   const { shipped, talos } = where(e)
   const note = text(join(talos, 'chronos-refresh-pending'))
-  return note !== '' && note === real(shipped)
+  return (note !== '' && note === real(shipped)) || starterGone(e)
 }
 
 /** refresh-live.sh takes over a lock older than this: the run that made it is dead. */

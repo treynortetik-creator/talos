@@ -1,7 +1,7 @@
 // Problem reports on the Mac (docs/ERRORS.md). Three ways in, one way out:
 //   in:  a `problem.item` from the relay (the app, the iPhone shell, the relay itself), the bridge's own `error` log
 //        lines, and its own unhandled rejections;
-//   out: a file in `problems/open/` (store.ts) and, for the FIRST sighting only, a content-free line in the Inbox thread.
+//   out: a file in `problems/open/` (store.ts) and, for the FIRST sighting only, a content-free line in the main thread.
 // The notice wakes nobody (no `toAgent`). The owner's OWN report is the one exception: it wakes Main once through `wake` (main-wake/),
 // with its id and a short summary. Nothing here starts a fix or restarts anything; Main, a person or the lead decides who looks. The service logs its own trouble with `warn`, never `error`, and a guard refuses a
 // report made while another is being made, so it cannot feed itself.
@@ -58,7 +58,7 @@ export type ProblemServiceDeps = {
   timezone: () => string
   bridgeVersion: string
   userHome?: string
-  /** A line in the Inbox thread. No agent wake-up. */
+  /** A line in the main thread. No agent wake-up. */
   notice: (text: string, agentText: string) => Promise<void>
   /** Wakes Main about an owner's own report: the report's fingerprint (its id is the first 12 characters) and what he typed. */
   wake?: (a: { fingerprint: string; summary: string }) => Promise<void>

@@ -23,6 +23,7 @@ export function PastedKeyLine({
   threadId,
   text,
   canSave,
+  unmade,
   onPaste,
   onDone,
 }: {
@@ -31,6 +32,8 @@ export function PastedKeyLine({
   text: string
   /** The Mac and the relay take a pasted key (useSaveKey). */
   canSave: boolean
+  /** The thread is not made yet: the Mac can keep a key only for a thread it has, so saving is not offered. */
+  unmade: boolean
   onPaste: () => void
   /** The key is dealt with: `next` is pasted text that still holds another key, `said` a line to show in this one's place. */
   onDone: (o: { next?: string; said?: string }) => void
@@ -137,6 +140,7 @@ export function PastedKeyLine({
       ) : (
         <p role="status" className="m-0 text-text">
           This looks like a key.
+          {canSave && unmade && ' To save it privately, send your first message, then paste the key again.'}
         </p>
       )}
       <div className="flex gap-2">
@@ -147,7 +151,7 @@ export function PastedKeyLine({
           <AnswerButton className="flex-1" aria-busy={busy} onClick={() => void save()}>
             {SECRET_WORDING.save}
           </AnswerButton>
-        ) : canSave ? (
+        ) : canSave && !unmade ? (
           <Button
             className="flex-1"
             onClick={() => (client.secret?.available() ? setNaming(true) : onDone({ said: OFFLINE }))}

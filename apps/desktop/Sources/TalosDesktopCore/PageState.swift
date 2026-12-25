@@ -21,6 +21,9 @@ public enum PageState: Equatable, Sendable {
   /// A main-frame answer that means the service is down rather than the page being wrong (502, 503, ...).
   public static func isServerDown(status: Int?) -> Bool { (status ?? 0) >= 500 }
 
+  /// An answer that says it has no page (204, 205). WebKit would show it as an empty one.
+  public static func isEmptyAnswer(status: Int?) -> Bool { status == 204 || status == 205 }
+
   public static let unreachableLine = "Can't reach Talos, retrying…"
 
   /// Talos Help is a page on the server, so it cannot open while the server cannot be reached, and that is when it is wanted

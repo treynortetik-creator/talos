@@ -12,6 +12,7 @@ import { sdkDesktopPath } from '../sdk-thread/default-runtime.ts'
 import type { MacGate } from '../sdk-thread/host-gate.ts'
 import type { Clock, SdkMessage, SdkQueryFn } from '../sdk-thread/port.ts'
 import { createSdkRunner, detachedTick } from '../sdk-thread/wiring.ts'
+import { TokenLedger } from '../usage/token-ledger.ts'
 import type { WorkerLifecycle } from '../worker-lifecycle/index.ts'
 
 export type SdkRunnerPieces = {
@@ -45,6 +46,8 @@ export type SdkLink = NonNullable<WorkerPort['sdk']> & {
   restart(id: string): Promise<boolean>
   /** The runner's state for a thread it holds (`off`, `running`, ...), or null when it does not hold it. */
   state(id: string): string | null
+  /** The threads' token ledger once `openLedger` ran (none: the runner opens its own). */
+  ledger?: TokenLedger
 }
 
 /**
@@ -70,6 +73,19 @@ export async function restartAfterSignIn(
  */
 export function closedForSignIn(link: SdkLink, threads: { id: string }[] | null, id: string): boolean {
   return (threads !== null && !threads.some((t) => t.id === id)) || link.state(id) === 'off'
+}
+
+/**
+ * Opens the threads' token ledger for the runner. Resolves when its one large file of before is parsed, which is done in one go and so
+ * must not happen while live text runs; the rest is read in steps, and nobody waits for it here.
+ */
+export async function openLedger(
+  link: SdkLink,
+  home: string,
+  audit: (event: string, fields?: Record<string, string>) => void,
+): Promise<void> {
+  link.ledger = new TokenLedger({ home, audit })
+  await link.ledger.oldFileRead
 }
 
 export function makeSdkLink(): SdkLink {
@@ -166,6 +182,7 @@ export function startSdkRunner(d: SdkRunnerPieces) {
     hubSock: join(d.home, 'run', 'hub.sock'),
     ...(d.authExpired ? { authExpired: d.authExpired } : {}),
     ...(d.signInHeard ? { signInHeard: d.signInHeard } : {}),
+    ...(d.link.ledger ? { ledger: d.link.ledger } : {}),
   })
   d.link.bind(sdk.runner)
   void sdk.runner.restore().catch((e) => d.audit('sdk_restore_failed', { error: (e as Error).message, runtime: 'sdk' }))

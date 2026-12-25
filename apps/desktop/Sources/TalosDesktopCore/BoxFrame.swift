@@ -34,6 +34,8 @@ public enum BoxFrame {
     #"^↓ to manage$"#,
     // a background shell the session started (real-2.1.325-queued: "1 shell", the count read as N)
     #"^N shells?$"#,
+    // helpers and commands it runs in the background (real-2.1.329/agents-panel-finished)
+    #"^N background tasks?$"#,
     // a todo list on screen (real-2.1.325-status/todo-busy)
     #"^ctrl\+t to hide tasks$"#,
     #"^Not logged in$"#,
@@ -199,7 +201,7 @@ public enum BoxFrame {
   /// The parts Claude Code may cut at the pane's edge, digits read as N: the last part of a status row on a narrow pane is drawn as the
   /// start of one of these and "…" (real-2.1.325-queued/busy-30: "esc to…").
   static let cuttableParts = [
-    "esc to interrupt", "? for shortcuts", "← for agents", "/tasks to see subagents", "↓ to manage", "N shell", "N shells",
+    "esc to interrupt", "? for shortcuts", "← for agents", "/tasks to see subagents", "↓ to manage", "N shell", "N shells", "N background task", "N background tasks",
     "Not logged in", "Run /login", "/effort", "ctrl+t to hide tasks",
   ] + contextCutParts
 

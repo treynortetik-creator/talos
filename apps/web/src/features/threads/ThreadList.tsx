@@ -1,4 +1,4 @@
-import type { MessageT, ThreadT } from '@talos-app/protocol'
+import type { ThreadT } from '@talos-app/protocol'
 import { ownValue } from '@talos-app/protocol'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useSearchParams } from 'react-router'
@@ -13,16 +13,13 @@ import { Meander } from '../../ui/Meander.tsx'
 import { ScrollRegion } from '../../ui/ScrollRegion.tsx'
 import { StatusDot } from '../../ui/StatusDot.tsx'
 import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
-import { BellMark } from '../bell/BellMark.tsx'
-import { marksOf } from '../bell/lines.ts'
-import { useBell } from '../bell/useBell.ts'
 import { BugHeaderButton } from '../bugreport/BugButton.tsx'
 import { useAwaitingOwner } from '../cards/useAwaitingOwner.ts'
 import { CardGoneNotice } from '../home/CardGoneNotice.tsx'
 import { SessionLine } from '../thread-sessions/SessionStatus.tsx'
 import { rowShowsSession, useSessionWords } from '../thread-sessions/useSessionWords.ts'
 import { Banners } from './Banners.tsx'
-import { MarkAllRead } from './MarkAllRead.tsx'
+import { lastLine } from './lastLine.ts'
 import { ThreadManageList } from './manage/ThreadManageList.tsx'
 import { newestMessage } from './newestMessage.ts'
 import { QuietGroup } from './QuietGroup.tsx'
@@ -34,29 +31,7 @@ import { ThreadRowWithSettings } from './ThreadMoreButton.tsx'
 import { ThreadRowMenu } from './ThreadRowMenu.tsx'
 import { NewThread } from './ThreadSettings.tsx'
 import { NOTIFY_SHORT, useExplainerDismissed } from './threadMeta.ts'
-import { useAgentName } from './useThreads.ts'
-
-/** Drops markdown markup only: link syntax, heading/quote/list-bar markers at a line start, emphasis and code ticks around words. */
-function stripMarkdown(text: string): string {
-  return text
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/^[ \t]*(?:#{1,6}[ \t]+|>[ \t]?)+/gm, '')
-    .replace(/`+/g, '')
-    .replace(/(?<=\S)(?:\*{1,3}|~~)|(?:\*{1,3}|~~)(?=\S)/g, '')
-    .replace(/(?<![\p{L}\p{N}])_{1,3}(?=\S)|(?<=\S)_{1,3}(?![\p{L}\p{N}_])/gu, '')
-}
-
-export function lastLine(m: MessageT | undefined): string {
-  if (!m) return 'No messages yet'
-  if (m.kind === 'voice_note') return 'Voice note'
-  if (m.kind === 'card') return 'Card'
-  if ((m.attachments ?? []).length > 0 && !m.text) return m.attachments?.[0]?.name ?? 'Attachment'
-  if (m.kind === 'app' && !m.text) return m.app?.label ?? 'App view'
-  // A heartbeat digest carries outside text: the preview says what it is first.
-  // Only markdown-format text loses markup; plain text keeps every character (`MAX_RETRIES`, `#42`, `5 > 3`, `~/notes`).
-  const text = m.format === 'markdown' ? stripMarkdown(m.text ?? '') : (m.text ?? '')
-  return `${m.heartbeat ? 'Heartbeat: ' : ''}${text}`.replace(/\s+/g, ' ').trim().slice(0, 120)
-}
+import { hasRow, useAgentName } from './useThreads.ts'
 
 /**
  * A thread with its own session: the session's line when it has something to say (waiting on the owner, working, stopped...),
@@ -71,7 +46,7 @@ function SessionOrPreview({ threadId, preview }: { threadId: string; preview: st
   )
 }
 
-function Row({ t, by, sub = false, mark = 0 }: { t: ThreadT; by?: string | undefined; sub?: boolean; mark?: number }) {
+function Row({ t, by, sub = false }: { t: ThreadT; by?: string | undefined; sub?: boolean }) {
   const unread = useTalos((s) => ownValue(s.unread, t.id) ?? 0)
   const status = useThreadStatus(t.id)
   const last = useTalos((s) => newestMessage(ownValue(s.messages, t.id)))
@@ -131,7 +106,6 @@ function Row({ t, by, sub = false, mark = 0 }: { t: ThreadT; by?: string | undef
               <IconBell width={12} height={12} aria-hidden="true" />
               <span>{NOTIFY_SHORT[t.notify]}</span>
             </span>
-            <BellMark count={mark} className="text-accent-text" />
             {unread > 0 && (
               <span
                 className="min-w-5 rounded-pill bg-accent px-1.5 text-center font-mono text-xs leading-5 text-on-accent"
@@ -151,6 +125,7 @@ function Row({ t, by, sub = false, mark = 0 }: { t: ThreadT; by?: string | undef
 export function ThreadList() {
   const agent = useAgentName()
   const all = useTalos((s) => s.threads)
+  const main = useTalos((s) => s.config?.default_thread)
   // Settings -> Agent links here with ?manage=1: open straight in the reorder / rename mode
   const [params] = useSearchParams()
   // the phone menu's "Archived (n)" links here with ?archived=1
@@ -175,27 +150,19 @@ export function ThreadList() {
     archivedToggle.current?.focus({ preventScroll: true })
   })
   const [editing, setEditing] = useState(() => params.get('manage') === '1')
-  const [markFailed, setMarkFailed] = useState(false)
   const [dismissed, dismiss] = useExplainerDismissed()
-  const marks = marksOf(useBell().lines)
   // one list in the owner's order (the same order as the sidebar); agent-made threads carry a small "by" tag
   const quietIds = useQuietThreadIds()
   const { live, quiet, archived } = useMemo(() => {
     const sorted = all.slice().sort((a, b) => a.order - b.order)
     // each parent with its sub-threads right under it (subThreads.ts)
-    const groups = groupSubThreads(sorted.filter((t) => !t.archived))
+    const groups = groupSubThreads(sorted.filter((t) => hasRow(t, main)))
     return { ...splitQuiet(groups, quietIds), archived: sorted.filter((t) => t.archived) }
-  }, [all, quietIds])
+  }, [all, quietIds, main])
   const rows = (groups: readonly ThreadGroup<ThreadT>[]) =>
     groups.flatMap((g) =>
       [g.thread, ...g.subs].map((t) => (
-        <Row
-          key={t.id}
-          t={t}
-          mark={marks.get(t.id) ?? 0}
-          by={t.kind === 'agent' ? agent : undefined}
-          sub={t !== g.thread}
-        />
+        <Row key={t.id} t={t} by={t.kind === 'agent' ? agent : undefined} sub={t !== g.thread} />
       )),
     )
   return (
@@ -206,7 +173,6 @@ export function ThreadList() {
           <h1 className="m-0 flex-1 font-display text-2xl font-semibold">Threads</h1>
           <div className="flex min-w-0 flex-[1_1_11rem] items-center justify-end gap-1">
             <NewThread compact />
-            <MarkAllRead onResult={(ok) => setMarkFailed(!ok)} />
             <button
               type="button"
               aria-pressed={editing}
@@ -224,11 +190,6 @@ export function ThreadList() {
         </header>
         <Meander />
       </div>
-      {markFailed && (
-        <p role="status" data-testid="mark-all-read-note" className="m-0 px-4 pt-2 text-sm text-text-2">
-          Not connected, so nothing was marked read. Try again when you are back online.
-        </p>
-      )}
       {/* with no main thread to land on, a notification for a card that is gone lands here */}
       <CardGoneNotice />
       <Banners />

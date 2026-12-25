@@ -6,7 +6,7 @@
 // Two quiet lines share the footer slot and look alike (grey dot, role="status", not width-bound, #1784/#1898/#2072): the relay's
 // "Can't reach Claude" row (QueuedLine), and, for the gap before that or any status exists, "Waiting for <agent> to pick this up…"
 // (PickupLine) from the message's own receipt. The header folds the status words into a tooltip below 56rem, so these lines carry them.
-import { API_UNREACHABLE_LABEL, type MessageT, ownValue } from '@talos-app/protocol'
+import { API_UNREACHABLE_LABEL, isSpokenFollowUp, type MessageT, ownValue } from '@talos-app/protocol'
 import { useEffect, useState } from 'react'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { usePlaceWords } from '../../lib/hostWords.ts'
@@ -90,7 +90,7 @@ export const PICKUP_MAX_AGE_MS = 5 * 60_000
 
 /** The owner's newest row when it was delivered and not yet seen: the one message a pickup line could stand for. */
 function waitingMessage(rows: MessageT[] | undefined): MessageT | undefined {
-  const m = rows?.at(-1)
+  const m = rows?.findLast((r) => !isSpokenFollowUp(r))
   if (m?.author !== 'owner') return undefined
   return m.receipt === 'sent' || m.receipt === 'delivered' ? m : undefined
 }

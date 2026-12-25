@@ -1,10 +1,12 @@
 // Which failed approvals the bell lists, and when one counts as seen.
-import { CardUpdateFrame } from '@talos-app/protocol'
+import { CardUpdateFrame, NEEDS_YOU_UNTYPEABLE } from '@talos-app/protocol'
 import { act, cleanup, render } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type BellOptions, buildBell } from '../../src/features/bell/lines.ts'
+import { noteThreadOpened, threadOpened } from '../../src/features/bell/opened.ts'
 import { useBellStore } from '../../src/features/bell/store.ts'
+import { getThreadSessionsController } from '../../src/features/thread-sessions/store.ts'
 import { Sidebar } from '../../src/features/threads/Nav.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
 import type { FakeClient } from '../../src/lib/fakeClient.ts'
@@ -23,12 +25,11 @@ afterEach(() => {
 const build = (client: FakeClient, o: Partial<BellOptions> = {}) =>
   buildBell(client.store.getState(), {
     nowMs: NOW,
-
     localSnoozed: new Map(),
     opened: useBellStore.getState().opened,
     ...o,
   })
-const failedLines = (client: FakeClient) => build(client).lines.filter((l) => l.kind === 'failed')
+const failedLines = (client: FakeClient) => build(client).notices
 
 const fail = (client: FakeClient, id: string) =>
   act(() => {
@@ -92,6 +93,43 @@ describe('listed', () => {
     const client = world([c])
     tooLate(client, c.id)
     expect(failedLines(client)).toHaveLength(0)
+  })
+})
+
+describe('a notice leaves once its thread has been opened', () => {
+  const at0 = { state: 'failed' as const, resolution: approved(2), result: { ok: false, text: 'No.', at: at(1) } }
+  const listed = (client: FakeClient, seen: Record<string, number> = {}) =>
+    build(client, { threadOpened: threadOpened(client.store.getState(), seen) })
+  it('here, or on another device by the read mark; one opened before it failed is still listed', () => {
+    const c = card(at0)
+    const client = world([c])
+    expect(listed(client, { [c.thread_id]: NOW - 120_000 }).notices).toHaveLength(1)
+    expect(listed(client, { [c.thread_id]: NOW }).notices).toHaveLength(0)
+    const later = { id: 'm1', thread_id: c.thread_id, author: 'agent', created_at: at(0), seq: 9 }
+    client.store.setState((s) => ({ ...s, messages: { [c.thread_id]: [later as never] }, readUpto: {} }))
+    expect(listed(client).notices).toHaveLength(1)
+    client.store.setState({ readUpto: { [c.thread_id]: 9 } })
+    expect(listed(client).notices).toHaveLength(0)
+  })
+  it('a stuck thread stays although it was opened after its first refused message, until it is opened stuck', () => {
+    const client = world([])
+    const stuck = { thread_id: 'trip', state: 'live', needs_you: { kind: NEEDS_YOU_UNTYPEABLE, since: at(7) } }
+    const status = { supported: true, supervisor_online: true, governor: {}, threads: [stuck] } as never
+    getThreadSessionsController(client).store.setState({ status })
+    const state = { ...client.store.getState(), workers: status }
+    const titles = (seen: Record<string, number>) =>
+      buildBell(state, {
+        nowMs: NOW,
+        localSnoozed: new Map(),
+        threadOpened: threadOpened(state, seen),
+      }).lines.map((l) => l.title)
+    expect(titles({ trip: NOW - 360_000 })).toContain('Trip is stuck')
+    noteThreadOpened(client, 'trip')
+    expect(titles(useBellStore.getState().seen)).not.toContain('Trip is stuck')
+  })
+  it('but a question that says what it is about stays, opened or not', () => {
+    const client = world([])
+    expect(listed(client, { bills: NOW }).lines.map((l) => l.fact)).toEqual(['Which month?'])
   })
 })
 

@@ -43,7 +43,7 @@ afterEach(async () => {
   expect(late).toBe(0)
 })
 
-const PAIRING = /Set up .* on this device/
+const PAIRING = /^Connect this device$/
 
 async function app(opts: { path?: string; paired?: boolean } = {}) {
   const { App } = await import('../../src/App.tsx')
@@ -84,7 +84,7 @@ describe('a paired phone whose key read fails', () => {
       show()
       // the retries run out: the owner is told, and pairing is only offered, never forced
       await waitFor(
-        () => expect(screen.getByRole('heading', { name: /can't read this device's key/i })).toBeDefined(),
+        () => expect(screen.getByRole('heading', { name: /can't read this device's sign-in/i })).toBeDefined(),
         {
           timeout: t(15_000),
         },
@@ -96,7 +96,7 @@ describe('a paired phone whose key read fails', () => {
       await waitFor(
         () => {
           document.dispatchEvent(new Event('visibilitychange'))
-          expect(screen.queryByRole('heading', { name: /can't read this device's key/i })).toBeNull()
+          expect(screen.queryByRole('heading', { name: /can't read this device's sign-in/i })).toBeNull()
         },
         { timeout: t(10_000), interval: 500 },
       )

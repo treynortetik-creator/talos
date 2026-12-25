@@ -36,6 +36,7 @@ import { bridgeFeatures } from './handshake.ts'
 import { HealthMonitor } from './health/monitor.ts'
 import { openHistoryOrKeepAside } from './history-recover.ts'
 import { openHistory } from './history-store.ts'
+import { homeNews } from './home-news.ts'
 import { HubClient } from './hub/client.ts'
 import { HubServer } from './hub/server.ts'
 import { Inbound } from './inbound.ts'
@@ -48,7 +49,7 @@ import { startLocalOnly } from './local-only.ts'
 import { createLogger, type Logger } from './log.ts'
 import { startMainCards } from './main-cards-wiring.ts'
 import { deliverMain, mainEmitter, replayMainInbound } from './main-inbound.ts'
-import { bugReportWake, inboxRef, makeMainWake, retryMainWake } from './main-wake/wiring.ts'
+import { bugReportWake, makeMainWake, noticeRef, retryMainWake } from './main-wake/wiring.ts'
 import { sdkMainState, withSdkMainTurn } from './main-wake.ts'
 import { mcpAddedFor } from './mcp-added/service.ts'
 import { MediaStore } from './media.ts'
@@ -82,6 +83,7 @@ import { createSearchService, type SearchServiceHandle } from './search/install.
 import { SessionControls } from './session/controls.ts'
 import { tickOptionC } from './session/option-c-tick.ts'
 import { StatusWriter, statusStartFacts } from './status-file.ts'
+import { stepJobsOf } from './step-jobs/service.ts'
 import { PendingResults, within } from './stopping.ts'
 import { pauseSuperseded, rejoin, type SupersedeParts } from './superseded/pause-rejoin.ts'
 import { createPaneIO, createTermService } from './term/wiring.ts'
@@ -97,13 +99,7 @@ import { WorkersReader } from './worker/files.ts'
 import { WorkerStore } from './worker/store.ts'
 import { WorkerTransport } from './worker/transport.ts'
 
-export {
-  agentInstructions,
-  RUN_INSTRUCTION,
-  RUN_ONLY_WORDS,
-  TRUST_INSTRUCTIONS,
-  WORKER_INSTRUCTIONS,
-} from './instructions.ts'
+export { agentInstructions, WORKER_INSTRUCTIONS } from './instructions.ts'
 
 import { WaitingMessages } from './waiting-messages.ts'
 
@@ -404,17 +400,17 @@ export class Bridge {
         timezone: () => config.config.timezone,
         bridgeVersion: BRIDGE_VERSION,
         userHome: homedir(),
-        notice: (text, agentText) => postSystemNotice(this.ctx, text, { thread: inboxRef(this.ctx), agentText }),
+        notice: (text, agentText) => postSystemNotice(this.ctx, text, { thread: noticeRef(this.ctx), agentText }),
         fetchScreenshot: (ref) => this.ctx.media.download(ref),
         wake: bugReportWake(this.ctx, this.clock),
       })
       this.log.setErrorTap?.(this.ctx.problems.tap)
-      // security files changed outside the app: one line in the Inbox thread (no agent wake-up)
+      // security files changed outside the app: one line in the main thread (no agent wake-up)
       this.tripwire = new Tripwire({
         home: p.home,
         now: () => this.clock.now(),
         clock: this.clock,
-        alert: (text) => postSystemNotice(this.ctx, text, { thread: inboxRef(this.ctx) }),
+        alert: (text) => postSystemNotice(this.ctx, text, { thread: noticeRef(this.ctx) }),
       })
     }
     this.enrollment = new Enrollment(this.ctx, () => opts.undo?.agentDir ?? agentDirFromEnv(process.env))
@@ -549,6 +545,11 @@ export class Bridge {
     this.results.written(requestId)
   }
 
+  /** Runs `run` when that response is written, and never when it is not. */
+  whenResultWritten(requestId: string | number, run: () => void): void {
+    this.results.whenWritten(requestId, run)
+  }
+
   /** Every hand-over to the agent's channel; refused once stop has begun, so a held message is neither delivered nor acked (stopping.ts). */
   private async deliver(n: Notification): Promise<void> {
     await deliverMain(this.ctx, this.emitFn, n, false)
@@ -611,6 +612,7 @@ export class Bridge {
     backfillCardRows(this.ctx)
     this.ctx.permission.sweepStale()
     this.inbound?.sweepInterrupted() // before the socket: a replayed tap must find its marker already settled
+    if (this.ctx.mode === 'live') stepJobsOf(this.ctx) // before any session can ask for a card: marks the jobs this restart cut off
     this.ctx.config.markUnsynced() // force the first config.sync after ready
     void replayMainInbound(this.ctx, this.emitFn)
     this.client.start()
@@ -626,9 +628,10 @@ export class Bridge {
     this.expiry.sync()
     this.ctx.apps?.start()
     this.schedulePoll()
+    const news = homeNews(this.paths.home)
     const hit = (key: string) => {
       this.hits[key] = (this.hits[key] ?? 0) + 1
-      this.pokePoll()
+      this.pokePoll(news(key !== this.paths.home)) // a heartbeat written in home is an event too
     }
     // the owner's y/N lands in enroll-pending/ (a non-recursive watch of home never sees it), so watch both
     if (this.after.homeWatch !== false)
@@ -802,9 +805,11 @@ export class Bridge {
       void note(this.ctx).catch((e) => this.log.warn(`${what} note failed`, { error: (e as Error).message }))
   }
 
-  private pokePoll() {
+  private pokePoll(news: () => boolean) {
     if (this.debounce) this.clock.clearTimeout(this.debounce)
-    this.debounce = this.clock.setTimeout(() => void this.poll(), 200)
+    this.debounce = this.clock.setTimeout(() => {
+      if (news()) void this.poll()
+    }, 200)
   }
 
   /** Everything shared through files: config edits, key rotation, enrollment answers, cards from headless jobs. */
@@ -951,9 +956,11 @@ export class Bridge {
     // Before anything is awaited: nothing more goes to the agent, no frame is taken up or acked, and undo holds end without a row.
     this.ctx.closing = true
     this.ctx.undo?.abandon()
+    this.ctx.folderDrop?.stop()
     this.stopLoopWatch()
     this.statusWriter?.stop()
     this.ctx.permission.closeAll()
+    this.ctx.threadNamer?.close()
     this.stopTimers()
     const browserEnded = this.ctx.browser?.dispose() // the shared browser runs on for the next bridge (browser/chrome.ts)
     this.health?.stop()

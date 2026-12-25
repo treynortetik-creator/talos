@@ -61,7 +61,9 @@ public enum HelperRecord {
 
   /// SDK Main or an SDK thread is in a turn (or changing state), or the files cannot be read: not a moment to kill the helper.
   public static func sdkBusy(home: String) -> Bool {
-    if MainSdkLive.busy(FileManager.default.contents(atPath: home + "/" + MainSdkLive.file)) { return true }
+    let live = FileManager.default.contents(atPath: home + "/" + MainSdkLive.file)
+    // a helper that died in the middle of a turn leaves `busy` behind: only a running one counts
+    if MainSdkLive.busy(live), MainSdkLive.running(live, nowMs: Date().timeIntervalSince1970 * 1000) { return true }
     switch SdkWorkers.read(talosHome: home) {
     case .absent: return false
     case .torn: return true

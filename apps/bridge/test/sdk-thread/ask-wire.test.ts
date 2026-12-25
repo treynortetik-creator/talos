@@ -105,7 +105,6 @@ const QUESTION = {
   ],
 }
 const RESUME = { sessionAgeMinutes: 90, estimatedTokens: 250_000 }
-const RESUME_TEXT = 'This session is 1h 30m old and uses 250,000 tokens. Compact it before continuing?'
 const FORM = {
   serverName: 'notes.example.com',
   message: 'Share your notes folder?',
@@ -193,30 +192,13 @@ describe('AskUserQuestion on an SDK thread', () => {
 })
 
 describe('onUserDialog on an SDK thread', () => {
-  it('a resume question becomes a card and the compact answer comes back', async () => {
+  it('a resume question gets no card: the thread is read whole and goes on', async () => {
     const x = await open([[], []])
-    const done = opts(x).onUserDialog({ dialogKind: 'resume_return', payload: RESUME }, call())
-    await until(() => x.lines.length === 1)
-    expect(x.lines[0]).toMatchObject({ t: 'perm', sdk: true, tool_name: 'AskUserQuestion' })
-    expect(x.lines[0]?.tool_input).toMatchObject({ questions: [{ allowCustomAnswer: false }] })
-    expect(JSON.stringify(x.lines[0]?.tool_input)).toContain(RESUME_TEXT)
-    reply(x, { decision: 'answer', answers: { '0': 'Compact and continue' } })
-    expect(await done).toEqual({ behavior: 'completed', result: 'compact' })
-  })
-  it('a closed card cancels the dialog', async () => {
-    const x = await open([[], []])
-    const done = opts(x).onUserDialog({ dialogKind: 'resume_return', payload: RESUME }, call())
-    await until(() => x.lines.length === 1)
-    reply(x, { decision: 'none' })
-    expect(await done).toEqual({ behavior: 'cancelled' })
-  })
-  it('the turn ends with the dialog open: the card closes and the dialog is cancelled', async () => {
-    const x = await open([[], []])
-    const done = opts(x).onUserDialog({ dialogKind: 'resume_return', payload: RESUME }, call())
-    await until(() => x.lines.length === 1)
-    x.sdk.last().finishTurn()
-    await until(() => x.closed() === 1)
-    expect(await done).toEqual({ behavior: 'cancelled' })
+    expect(await opts(x).onUserDialog({ dialogKind: 'resume_return', payload: RESUME }, call())).toEqual({
+      behavior: 'completed',
+      result: 'continue',
+    })
+    expect(x.lines).toHaveLength(0)
   })
 })
 
@@ -324,14 +306,6 @@ describe('R1: answers, form body, refusals, caps, acks', () => {
     expect(await opts(x).onElicitation(hidden, call())).toEqual({ action: 'cancel' })
     expect(x.lines).toHaveLength(0)
     expect(x.audits.some((a) => a.startsWith('sdk_ask_refused'))).toBe(true)
-  })
-
-  it('R1-7: free text on the resume card is not a choice: the dialog is cancelled', async () => {
-    const x = await open([[], []])
-    const done = opts(x).onUserDialog({ dialogKind: 'resume_return', payload: RESUME }, call())
-    await until(() => x.lines.length === 1)
-    reply(x, { decision: 'answer', answers: { '0': 'compact it please' } })
-    expect(await done).toEqual({ behavior: 'cancelled' })
   })
 
   it('R1-8: an answered question is acked taken on the same connection, and a declined one is not', async () => {

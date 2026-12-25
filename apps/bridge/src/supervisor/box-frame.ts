@@ -2,7 +2,7 @@
 // it, with only the status rows Claude Code draws under it. Shared by the key guard (key-guard.ts: typing goes only into this box)
 // and the usage-limit reader (usage-limit.ts realBoxBelow: a menu above Claude's real box is quoted in the conversation, not live).
 // A status line is drawn indented, so rows it prints can never make a frame at column 0 (Fable R2-4 on the key-guard pair).
-import { clean, inputBox, isFrameRule, STRINGS } from './screen.ts'
+import { clean, isFrameRule, STRINGS } from './screen.ts'
 
 /**
  * The context parts Claude Code 2.1.353 draws, kept apart from the rest of STATUS_PARTS: with a dialog or a select drawn above the box they
@@ -46,6 +46,8 @@ const STATUS_PARTS = [
   /^add 'set -g focus-events on' to ~\/\.tmux\.conf and reattach for focus tracking$/,
   // a background shell (real-2.1.325-queued: `⏸ manual mode on · 1 shell · esc to interrupt · ↓ to manage`)
   /^N shells?$/,
+  // helpers and commands it runs in the background (real-2.1.329/agents-panel-finished)
+  /^N background tasks?$/,
   // the todo list's hint (real-2.1.325-status)
   /^ctrl\+t to hide tasks$/,
   ...CONTEXT_PARTS,
@@ -144,6 +146,8 @@ const CUT_PARTS = [
   '↓ to manage',
   'N shell',
   'N shells',
+  'N background task',
+  'N background tasks',
   'Not logged in',
   'Run /login',
   '/effort',
@@ -372,8 +376,6 @@ function tipSlot(raw: string, head: string, rest: string[]): boolean {
  * accept-edits mode and the todo list's old hint. Only `isFooterRow` knows them.
  */
 const OLDER_FOOTER_PARTS = [/^⏵⏵ auto-accept edits on(?: \(shift\+tab(?: to cycle\))?)?$/, /^ctrl\+t to hide todos$/]
-/** A background-task count (real-2.1.329/agents-panel-finished), a footer part only after the row's mode. The key guard reads it as an `unknownPart`. */
-const BACKGROUND_TASKS = /^N background tasks?$/
 
 /**
  * True when a screen row is Claude Code's footer or status row: not empty, and every part of it (split as the key guard splits a
@@ -392,7 +394,7 @@ export function isFooterRow(row: string): boolean {
       STATUS_PARTS.some((r) => r.test(n)) ||
       OLDER_FOOTER_PARTS.some((r) => r.test(n)) ||
       (i === parts.length - 1 && cutPart(p)) ||
-      (sawMode && i > 0 && (artifactPart(p) || BACKGROUND_TASKS.test(n)))
+      (sawMode && i > 0 && artifactPart(p))
     )
   })
 }

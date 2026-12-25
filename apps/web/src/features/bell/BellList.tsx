@@ -8,25 +8,31 @@ import { cn } from '../../ui/cn.ts'
 import { IconMore } from '../../ui/icons.tsx'
 import { Button, Popover, PopoverContent, PopoverTrigger } from '../../ui/index.ts'
 import { awaitsOwner } from '../cards/logic.ts'
+import { revealHidden } from '../cards/util.ts'
 import { markThreadHandled } from '../home/actions.ts'
 import { cardSnoozeEnd, SNOOZE_MS, setSnooze } from '../home/snooze.ts'
 import { backWordsAt, bringRowBack } from '../home/useRowSnooze.ts'
 import { SnoozeUntil } from '../inbox/SnoozeUntil.tsx'
 import { untilWords } from '../inbox/snoozeTimes.ts'
+import { MarkAllRead } from '../threads/MarkAllRead.tsx'
 import { readPoint } from '../threads/readSeq.ts'
 import type { BellLine, SnoozedLine } from './lines.ts'
+import { noteThreadOpened } from './opened.ts'
 import { type Ghost, markOpened, setBellOpen, useBellStore } from './store.ts'
 import { useBell } from './useBell.ts'
+
+const HEAD = 'm-0 px-3 pt-2.5 pb-1 text-xs font-semibold text-text-2'
 
 export function BellList() {
   const client = useTalosClient()
   const navigate = useNavigate()
-  const { lines, snoozed, now } = useBell()
+  const { lines, notices, snoozed, news, now, fresh } = useBell()
   const ghosts = useBellStore((s) => s.ghosts)
   const cards = useTalos((s) => s.cards)
   const timeZone = useTalos((s) => s.config?.timezone ?? 'UTC')
   const offset = useTalos((s) => s.clockOffset ?? 0)
   const [showSnoozed, setShowSnoozed] = useState(false)
+  const [markFailed, setMarkFailed] = useState(false)
   // the button that replaces the one just used gets the focus: Undo after an action, the line's menu after Undo
   const root = useRef<HTMLDivElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
@@ -80,11 +86,14 @@ export function BellList() {
     }
   }, [client])
 
+  const open = (to: string) => {
+    setBellOpen(null)
+    noteOpen(to) // also when its card is the address already, and folded away
+    navigate(to)
+  }
   const go = (line: BellLine) => {
     if (line.kind === 'failed') markOpened(line.key.slice('card:'.length))
-    setBellOpen(null)
-    noteOpen(line.to) // also when its card is the address already, and folded away
-    navigate(line.to)
+    open(line.to)
   }
   const ghost = (line: BellLine, kind: Ghost['kind'], until?: number) => {
     focusNext.current = `undo:${line.key}`
@@ -139,10 +148,24 @@ export function BellList() {
   for (const { line } of drawn) if (!order.current.includes(line.key)) order.current.push(line.key)
   drawn.sort((a, b) => order.current.indexOf(a.line.key) - order.current.indexOf(b.line.key))
 
+  const markNotices = (ok: boolean) => {
+    setMarkFailed(!ok)
+    if (!ok) return
+    for (const l of notices) {
+      if (l.kind === 'failed') markOpened(l.key.slice('card:'.length))
+      else noteThreadOpened(client, l.threadId)
+    }
+    if (news.some((n) => n.threadId === 'inbox')) noteThreadOpened(client, 'inbox')
+  }
+
   const row = (line: BellLine, g?: Ghost, held?: SnoozedLine) => {
     const red = line.kind === 'unverified' || line.kind === 'failed'
     return (
-      <li key={line.key} className="flex items-start" {...(g || held ? {} : { 'data-bell-line': line.kind })}>
+      <li
+        key={line.key}
+        className="flex items-start"
+        {...(g || held || notices.includes(line) ? {} : { 'data-bell-line': line.kind })}
+      >
         <button
           type="button"
           disabled={g !== undefined}
@@ -213,15 +236,43 @@ export function BellList() {
 
   return (
     <div ref={root} className="flex max-h-[inherit] flex-col">
-      <h2 ref={heading} tabIndex={-1} className="m-0 border-b border-line px-3 py-2 text-base font-semibold">
-        Waiting for you
+      <h2 ref={heading} tabIndex={-1} className="sr-only">
+        Notifications
       </h2>
       <div className="min-h-0 overflow-y-auto overscroll-contain">
-        {drawn.length === 0 ? (
-          <p className="m-0 px-3 py-4 text-sm text-text-2">Nothing is waiting for you.</p>
-        ) : (
-          <ul className="m-0 list-none divide-y divide-line p-0">{drawn.map((d) => row(d.line, d.ghost))}</ul>
-        )}
+        {drawn.length === 0 && !fresh ? <p className="m-0 px-3 py-4 text-sm text-text-2">Nothing new.</p> : null}
+        {drawn.length > 0 ? (
+          <section aria-label="Needs you">
+            <h3 className={HEAD}>Needs you</h3>
+            <ul className="m-0 list-none divide-y divide-line p-0">{drawn.map((d) => row(d.line, d.ghost))}</ul>
+          </section>
+        ) : null}
+        {fresh ? (
+          <section aria-label="New" className={drawn.length > 0 ? 'border-t border-line' : undefined}>
+            <h3 className={HEAD}>New</h3>
+            <ul className="m-0 list-none divide-y divide-line p-0">
+              {notices.map((l) => row(l))}
+              {news.map((n) => (
+                <li key={n.threadId}>
+                  <button
+                    type="button"
+                    data-bell-news={n.threadId}
+                    onClick={() => open(`/t/${n.threadId}`)}
+                    className="min-h-11 w-full px-3 py-2 text-left hover:bg-surface-2"
+                  >
+                    <span className="flex items-baseline gap-2">
+                      <span className="min-w-0 flex-1 truncate text-sm font-medium">{revealHidden(n.name)}</span>
+                      <span className="shrink-0 text-xs text-text-2">{shortAge(n.at, now)}</span>
+                    </span>
+                    <span className="line-clamp-2 text-sm text-text-2 [overflow-wrap:anywhere]">
+                      {revealHidden(n.text)}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
         {snoozed.length > 0 ? (
           <div className="border-t border-line">
             <button
@@ -238,6 +289,16 @@ export function BellList() {
           </div>
         ) : null}
       </div>
+      {fresh ? (
+        <div className="border-t border-line">
+          {markFailed ? (
+            <p role="status" className="m-0 px-3 pt-2 text-sm text-text-2">
+              Not connected, so nothing was marked read.
+            </p>
+          ) : null}
+          <MarkAllRead ids={news.map((n) => n.threadId)} onResult={markNotices} />
+        </div>
+      ) : null}
     </div>
   )
 }

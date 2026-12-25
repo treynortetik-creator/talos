@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it } from 'vitest'
 import { PhoneChrome } from '../../src/features/phone/PhoneChrome.tsx'
 import { usePhonePanel } from '../../src/features/phone/phoneStore.ts'
+import { NewThread } from '../../src/features/threads/ThreadSettings.tsx'
 import { renderWith, setup } from '../cards/helpers.tsx'
 
 afterEach(() => {
@@ -21,9 +22,17 @@ describe('a second tap after a sheet closes', () => {
       removeEventListener: () => undefined,
     })) as unknown as typeof window.matchMedia
     usePhonePanel.setState({ open: 'menu', path: '/', thread: null })
-    renderWith(<PhoneChrome />, setup(), '/', '/')
-    const menu = await screen.findByTestId('phone-menu')
-    await userEvent.click(within(menu).getByRole('button', { name: 'Add a thread' }))
+    renderWith(
+      <>
+        <PhoneChrome />
+        <NewThread sheet={{ name: 'Heartbeat', onCreated: () => {} }} />
+      </>,
+      setup(),
+      '/',
+      '/',
+    )
+    await screen.findByTestId('phone-menu')
+    fireEvent.click(screen.getByTestId('new-thread-bottom'))
     const sheet = await screen.findByTestId('thread-settings')
     await userEvent.click(within(sheet).getByRole('button', { name: 'Cancel' }))
     expect(screen.queryByTestId('thread-settings')).toBeNull()

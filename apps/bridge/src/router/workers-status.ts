@@ -12,6 +12,7 @@ import {
 import type { BridgeContext } from '../context.ts'
 import { effectiveRuntime } from '../sdk-thread/default-runtime.ts'
 import { threadLane, threadOfLane } from '../session-lane.ts'
+import { stepJobsOf } from '../step-jobs/service.ts'
 import { pendingOf } from '../wake-me/service.ts'
 import type { WakeMeStore } from '../wake-me/store.ts'
 import { deafStatus } from './deaf.ts'
@@ -42,6 +43,7 @@ export function workersStatus(d: Deps, file: WorkersFileT | null, g: GovernorRea
   }
   // main's own wakes, and those of any lane that is not a dedicated thread now (it went back to main, which runs them)
   const mainWakes = mainWakesOf(d.wakes, cfg)
+  const jobs = stepJobsOf(ctx).forApp()
   // Main's own wait (a prompt at the Mac), for the app and the relay's once-per-wait push
   const mainWait = mainNeedsYou(ctx.paths.home, now)
   // What the Mac app can do, only in its own words and whatever the heartbeat's age (a closed app still has its Settings). No list is never
@@ -55,8 +57,10 @@ export function workersStatus(d: Deps, file: WorkersFileT | null, g: GovernorRea
     at: new Date(now).toISOString(),
     rewind: true, // controls.ts rewindChat
     ...(ctx.secretCards ? { save_key: true as const } : {}), // secrets/service.ts prepareNew
+    ...(ctx.folderDrop?.available ? { folder_drop: true as const } : {}), // files/folder-drop.ts
     ...(appFeatures ? { app_features: appFeatures } : {}),
     ...(mainWait ? { main_needs_you: mainWait } : {}),
+    ...(jobs.length > 0 ? { jobs } : {}),
     ...(mainWakes.total > 0 ? { main_wakes: mainWakes.wakes, main_wakes_total: mainWakes.total } : {}),
   }
 }

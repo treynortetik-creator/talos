@@ -9,6 +9,7 @@
 import {
   COMPANION_REPLY_MAX,
   COMPANION_ROWS_MAX,
+  isSpokenFollowUp,
   markdownToPlain,
   ownValue,
   ThreadId,
@@ -221,13 +222,7 @@ export function lastReplyText(
   threadId: string,
 ): { text: string | null; truncated: boolean } {
   const list = ownValue(messages, threadId) ?? []
-  let newest: (typeof list)[number] | undefined
-  for (let i = list.length - 1; i >= 0; i--) {
-    if (list[i]?.author === 'agent') {
-      newest = list[i]
-      break
-    }
-  }
+  const newest = list.findLast((m) => m.author === 'agent' && !isSpokenFollowUp(m))
   const raw = newest?.text
   if (typeof raw !== 'string') return { text: null, truncated: false }
   const plain = markdownToPlain(raw).replace(HOSTILE, '').replace(JOINERS, '').trim()

@@ -274,7 +274,7 @@ export const routes = {
       device_pinned: z.boolean(),
       /**
        * This device was pinned as the agent's first, on an agent never set up (device.pinned `first`), within the last
-       * hour: the app starts the setup interview by itself (first run). Absent otherwise, and from an older relay.
+       * hour. Only an older bridge says so and only an older app reads it. Absent otherwise.
        */
       first_run: z.literal(true).optional(),
       has_passkey: z.boolean(),

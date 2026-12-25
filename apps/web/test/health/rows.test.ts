@@ -52,7 +52,7 @@ describe('the server row (#2327)', () => {
 
 describe('typingRows (the deaf-thread alarm)', () => {
   const nameOf = (id: string) => (id === 'delphi' ? 'Delphi' : id)
-  it('one amber row per thread Talos cannot type into, with its minutes and refused tries', () => {
+  it('one amber row per thread Talos cannot type into, with its minutes', () => {
     const r = typingRows(
       [
         { thread_id: 'delphi', state: 'live', deaf: { minutes: 11, refusals_1h: 640 } },
@@ -63,7 +63,6 @@ describe('typingRows (the deaf-thread alarm)', () => {
     expect(r).toHaveLength(1)
     expect(r[0]).toMatchObject({ id: 'typing:delphi', label: 'Delphi', tone: 'warn' })
     expect(r[0]?.detail).toContain('11 min')
-    expect(r[0]?.detail).toContain('640 tries refused this hour')
   })
 })
 

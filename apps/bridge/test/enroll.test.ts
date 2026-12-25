@@ -163,11 +163,11 @@ describe('enrollment (Mac side)', () => {
       mkdirSync(paths(home).enrollPending, { recursive: true })
       h = await startHarness({ clock, home, watch: true }) // the test is about the file watch on enroll-pending/
       let pokes = 0
-      const b = h.bridge as unknown as { pokePoll(): void }
+      const b = h.bridge as unknown as { pokePoll(...a: unknown[]): void }
       const realPoke = b.pokePoll
-      b.pokePoll = function (this: unknown) {
+      b.pokePoll = function (this: unknown, ...a: unknown[]) {
         pokes++
-        return realPoke.call(this)
+        return realPoke.apply(this, a)
       }
       // On a loaded Mac fseventsd lags: a watch can still be settling when the answer lands (that write's event is then never
       // seen) and the events of earlier writes can arrive in a late burst. A file the poll ignores is touched now and then;

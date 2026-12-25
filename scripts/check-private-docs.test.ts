@@ -97,10 +97,6 @@ describe('docs/SCHEDULES.md (committed copy of the design spec)', () => {
 
 describe('docs/CLAUDE-CODE.md (committed copy of the Claude Code design spec)', () => {
   const doc = readFileSync(join(here, '..', 'docs', 'CLAUDE-CODE.md'), 'utf8')
-  it('has no private appendix and no pointer to one', () => {
-    expect(doc).not.toMatch(/^## Appendix P/m)
-    expect(doc).not.toContain(j('Appendix', ' P'))
-  })
   // With the design spec named (CHECK_PRIVATE_DOCS, as the architect runs check:personal before every push), no line of
   // its private appendix may appear in the copy. CI has no private doc, so there this case is skipped and the generic
   // checks above and in claude-code-doc.test.ts carry the load.

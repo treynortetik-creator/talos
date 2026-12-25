@@ -2,6 +2,7 @@
 import type { CardT, MessageT } from '@talos-app/protocol'
 import { byPlace, placeSeqOf } from '../../lib/historyPlace.ts'
 import { needsOwnerNow, placedAt } from '../cards/logic.ts'
+import { joinSpoken } from './spokenFollowUp.ts'
 
 export type Row = { key: string; at: string; message?: MessageT; card?: CardT; repeat?: number }
 
@@ -23,7 +24,7 @@ export function orderTimelineRows(messages: MessageT[], cards: CardT[], nowMs: n
   const past: Row[] = []
   const byId = new Map(cards.map((c) => [c.id, c]))
   const waiting = (c: CardT | undefined) => c !== undefined && needsOwnerNow(c, nowMs)
-  for (const m of messages) {
+  for (const m of joinSpoken(messages)) {
     const c = m.kind === 'card' && m.card_id ? byId.get(m.card_id) : undefined
     const row = { key: m.id, at: m.created_at, message: m }
     // A sequenced card stays in place until we know its state has left pending.

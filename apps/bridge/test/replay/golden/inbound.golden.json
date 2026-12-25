@@ -5309,7 +5309,7 @@
           "type": "reply",
           "message": {
             "id": "m_<id12>",
-            "thread_id": "inbox",
+            "thread_id": "general",
             "author": "system",
             "kind": "text",
             "text": "Your server or your phone is newer than this Mac's Talos, so something it sent couldn't be read here. Update Talos on this Mac to see everything.",
@@ -5340,7 +5340,7 @@
           "type": "reply",
           "message": {
             "id": "m_<id12>",
-            "thread_id": "inbox",
+            "thread_id": "general",
             "author": "system",
             "kind": "text",
             "text": "Your server or your phone is newer than this Mac's Talos, so something it sent couldn't be read here. Update Talos on this Mac to see everything.",

@@ -29,6 +29,8 @@ export type SpawnDeps = {
   startOf?: (pid: number) => string | null
   reportCleanupProblem?: (text: string) => void
   audit?: CleanupAudit
+  /** False while the child rests (no turn, no background task): what it starts is then looked at less often (descendants.ts). */
+  working?: () => boolean
   /** What the child starts is recorded here (default: the process's own watch, descendants.ts). */
   watch?: DescendantWatch
   /** After the child ended on its own, how long what it left in its group has after SIGTERM before SIGKILL (group.ts DEFAULT_BOUNDS). */
@@ -128,7 +130,7 @@ export function spawnDetached(o: SpawnOptions, d: SpawnDeps = {}): Spawned {
     if (d.allowLaunch && !d.allowLaunch()) gate?.end()
     else if (start === null) child.kill('SIGKILL')
     else if (child.exitCode === null && child.signalCode === null) {
-      watch.track(pid, start, d.audit, d.reportCleanupProblem, `${CLI_MARKER_ENV}=${markerId}`)
+      watch.track(pid, start, d.audit, d.reportCleanupProblem, `${CLI_MARKER_ENV}=${markerId}`, d.working)
       gate?.end('ready\n')
     }
   })

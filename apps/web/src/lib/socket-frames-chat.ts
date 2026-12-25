@@ -1,6 +1,6 @@
 // Message frames: the stored copy of an owner message, the agent reply, voice transcripts and delivery receipts.
 // Handlers of the frame switch in socketClient.ts, which dispatches to them. Each reads the closure through ctx.
-import { type FrameOf, ownValue, sanitizePaneLines } from '@talos-app/protocol'
+import { type FrameOf, isSpokenFollowUp, ownValue, sanitizePaneLines } from '@talos-app/protocol'
 import { noteLanded, useLiveReply } from '../features/threads/liveReply.ts'
 import { useQuietLines } from '../features/threads/quietLines.ts'
 import type { FrameContext } from './socket-frames-context.ts'
@@ -41,7 +41,8 @@ export function onMessageStored(ctx: FrameContext, frame: FrameOf<'message.store
 export function onReply(ctx: FrameContext, frame: FrameOf<'reply'>, isCatchup: boolean): void {
   const { upsertMessage, withSeq, bumpSeq, bumpUnread, noteUnreadSeq } = ctx
   // the reply that was being written is this message: its row goes in the same update as the message arrives, so no text shows twice
-  if (frame.message.author === 'agent') {
+  // (the audio of an earlier reply is not: the next one may be on the screen by then)
+  if (frame.message.author === 'agent' && !isSpokenFollowUp(frame.message)) {
     const live = useLiveReply.getState()
     if (ownValue(live.byThread, frame.message.thread_id)) noteLanded(frame.message.thread_id) // the timeline reads this as the row arrives
     live.drop(frame.message.thread_id)

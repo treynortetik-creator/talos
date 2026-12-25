@@ -1,16 +1,23 @@
 // What to tell the owner when an attachment upload fails: the real reason when the server or bridge gave one
 // (a full disk, a size cap, a rate limit), else a plain "Couldn't upload".
-import { type Host, MAX_MESSAGE_ATTACHMENTS, RELAY_STORAGE_LOW } from '@talos-app/protocol'
+import { FILES_FOLDER_MAX_BYTES, type Host, MAX_MESSAGE_ATTACHMENTS, RELAY_STORAGE_LOW } from '@talos-app/protocol'
 import { TalosClientError } from '../../lib/client.ts'
 import { placeWords } from '../../lib/hostWords.ts'
 import { HttpError } from '../../lib/http.ts'
+import { canDropFolder } from '../../lib/native/folderDrop.ts'
 import { getKnownLimits } from '../health/limits.ts'
 
 export const TOO_BIG = 'Too big to send (max 50 MB)'
-/** The same note with the relay's real cap when it has told us (Health status), else the old 50 MB wording. */
-export const tooBigNote = (): string => {
+/**
+ * The same note with the relay's real cap when it has told us (Health status), else the old 50 MB wording. In the Mac app, a file
+ * that a folder drop can still take (500 MB at most) also says what to do: a folder goes straight from the disk, with no per-file cap.
+ */
+export const tooBigNote = (size?: number): string => {
   const mb = getKnownLimits().uploadMaxMb
-  return mb === undefined ? TOO_BIG : `Too big to send (max ${mb} MB)`
+  const note = mb === undefined ? TOO_BIG : `Too big to send (max ${mb} MB)`
+  return size !== undefined && size <= FILES_FOLDER_MAX_BYTES && canDropFolder()
+    ? `${note}. Put it in a folder and drop the folder here.`
+    : note
 }
 export const isTooBigNote = (note: string | undefined): boolean => note?.startsWith('Too big to send') === true
 
@@ -82,10 +89,10 @@ function macUploadFailureNote(e: unknown): string | undefined {
   return undefined
 }
 
-/** Folders have no bytes to send; the browser lists them as empty "files". Keep real files only, and say if a folder was there. */
-export function droppedFiles(dt: DataTransfer): { files: File[]; folder: boolean } {
+/** Folders have no bytes to send; the browser lists them as empty "files". Keep real files only, and say how many folders were there. */
+export function droppedFiles(dt: DataTransfer): { files: File[]; folders: number } {
   const files: File[] = []
-  let folder = false
+  let folders = 0
   const items = Array.from(dt.items ?? [])
   if (items.length > 0 && items.some((i) => i.kind === 'file')) {
     for (const it of items) {
@@ -94,15 +101,15 @@ export function droppedFiles(dt: DataTransfer): { files: File[]; folder: boolean
         it as DataTransferItem & { webkitGetAsEntry?: () => { isDirectory?: boolean } | null }
       ).webkitGetAsEntry?.()
       if (entry?.isDirectory) {
-        folder = true
+        folders++
         continue
       }
       const f = it.getAsFile()
       if (f) files.push(f)
     }
-    return { files, folder }
+    return { files, folders }
   }
-  return { files: Array.from(dt.files ?? []), folder }
+  return { files: Array.from(dt.files ?? []), folders }
 }
 
 /** A dropped folder was left out; files dropped with it are added. */

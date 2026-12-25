@@ -194,6 +194,15 @@ export interface FilesClient {
    */
   put?(threadId: string, dir: string, name: string, media: AttachmentRefT): Promise<{ name: string; size: number }>
   /**
+   * `files.folder` -> `files.folder_result`: counts a folder dropped in the Mac app, or copies it into a new folder in the thread's
+   * folder; `name` is the one the copy got. A copy that comes back not `copied` found another folder than was counted: ask again. `place`: where the counted folder is. Absent on a client that cannot ask the Mac to.
+   */
+  folder?(
+    threadId: string,
+    op: 'count' | 'copy',
+    drop: string,
+  ): Promise<{ copied: boolean; name: string; place: string; files: number; leftOut: number }>
+  /**
    * `files.sent` -> `files.sent_list`: the files sent in Talos, newest first (frames-files-sent.ts). Asked again each time the
    * sheet opens, never kept. Absent on a client that cannot ask the Mac.
    */

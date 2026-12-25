@@ -1,15 +1,8 @@
 // The page coming and going: online/offline, the app back in front or focused (the socket probe), and the activity report.
 import { newId, newUlid } from '@talos-app/protocol'
 import { NoAnswerError } from './client.ts'
-import { HttpsSocket } from './https-socket.ts'
-import { armRace } from './socket-candidate.ts'
-import {
-  ACTIVITY_REPORT_MS,
-  BIG_SEND_BYTES,
-  EAGER_DIAL_MS,
-  RESUME_RACE_AFTER_MS,
-  SEND_PROBE_FRESH_MS,
-} from './socket-constants.ts'
+import { armRace, linkLooksAlive } from './socket-candidate.ts'
+import { ACTIVITY_REPORT_MS, EAGER_DIAL_MS, RESUME_RACE_AFTER_MS, SEND_PROBE_FRESH_MS } from './socket-constants.ts'
 import type { SocketCtx } from './socket-ctx.ts'
 import { netKey } from './socket-network.ts'
 
@@ -113,7 +106,7 @@ export function createSocketLifecycle(c: SocketCtx) {
     }
     if (c.wakeTimer) {
       // A probe of this socket is already out (an 'online' that came first must not swallow the long absence that follows).
-      if (reason === 'back' && awayFor >= RESUME_RACE_AFTER_MS) armRace(c, sock)
+      if (reason !== 'back' || awayFor >= RESUME_RACE_AFTER_MS) armRace(c, sock, awayFor)
       return
     }
     const state = sock.readyState
@@ -141,16 +134,14 @@ export function createSocketLifecycle(c: SocketCtx) {
       c.wakeTimer = null
       c.probeNonce = null
       if (c.ws !== sock) return // it closed, or was replaced, meanwhile: nothing left to decide
-      // No pong is not death. Bytes still leaving (a big send on a slow uplink), an upload running, or any frame heard since the
-      // probe began mean the link works: replacing it would cut the send off to start over (#2054). The keepalive judges it later.
-      // Over HTTPS a frame counts as leaving until its request is answered, the probe's own ping too: only a big send is one.
-      const leaving = sock instanceof HttpsSocket ? BIG_SEND_BYTES : 0
-      if (sock.bufferedAmount > leaving || c.uploads > 0 || c.lastRxAt > began) return
+      // No pong is not death: a link that is moving data works (linkLooksAlive); the keepalive judges it later.
+      if (linkLooksAlive(c, sock)) return
       replaceSocket(sock)
     }, c.wakeProbeMs)
     // Back after a long absence: a socket that died asleep says nothing for the whole probe window, so if the pong is not back
     // within the grace a second socket is dialled, and whichever proves the link first stays (the pong, or its `ready`).
-    if (reason === 'back' && awayFor >= RESUME_RACE_AFTER_MS) armRace(c, sock)
+    // After a send or a network change the same race runs: the link is as likely dead there.
+    if (reason !== 'back' || awayFor >= RESUME_RACE_AFTER_MS) armRace(c, sock, awayFor)
   }
 
   /**

@@ -40,7 +40,11 @@ export const readProcessTable: ReadTable = () =>
 /** Every process under `rootPids`, however deep. */
 function descendantsOf(rows: ProcessRow[], rootPids: number[]): ProcessRow[] {
   const children = new Map<number, ProcessRow[]>()
-  for (const r of rows) children.set(r.ppid, [...(children.get(r.ppid) ?? []), r])
+  for (const r of rows) {
+    const siblings = children.get(r.ppid)
+    if (siblings) siblings.push(r)
+    else children.set(r.ppid, [r])
+  }
   const found: ProcessRow[] = []
   const seen = new Set<number>(rootPids)
   const pending = [...rootPids]
@@ -64,6 +68,7 @@ function makeTracker(
   report?: (text: string) => void,
   start = '',
   marker?: string,
+  working: () => boolean = () => true,
 ) {
   const tracked = new Map<string, ProcessRow>()
   const marked = new Set<string>() // the identities found by the marker, not by the tree
@@ -84,6 +89,8 @@ function makeTracker(
     pid: cliPid,
     start,
     marker,
+    working,
+    quiet: 0, // looks in a row that found it at rest
     marksDone: false,
     tableFails: 0,
     tracked,
@@ -100,6 +107,13 @@ export type CleanupAudit = (event: string, fields: Record<string, string>) => vo
 type Cleanup = 'gone' | 'unknown' | 'present'
 const MAX_CLEANUP_RETRIES = 10
 const MAX_TABLE_FAILS = 3
+/** How many more looks read the table after a child came to rest: a job its last moment detached is still seen. */
+const LOOKS_AFTER_WORK = 3
+/**
+ * While every child rests, only one look in this many reads the table (one look a second: every 10 s). A job started at rest in a group
+ * of its own, whose parent ends before the next read, is found by its marker alone, which macOS may hide: so not much longer.
+ */
+const REST_LOOKS = 10
 
 /** `groupOk` false: signal the pid alone even when it leads a group (someone in the group is not ours). */
 export type KillRow = (row: ProcessRow, groupOk?: boolean) => void
@@ -117,7 +131,7 @@ export function killRow(row: ProcessRow, own: { pid: number; pgid: number | null
 
 export type WatchDeps = {
   read?: ReadTable
-  /** How often the table is read while a child works. */
+  /** How often the table is read while a child works (at rest: every REST_LOOKS of these). */
   pollMs?: number
   /** How long to confirm signalled descendants before deferring to the background poll. */
   confirmMs?: number
@@ -280,6 +294,22 @@ export function makeDescendantWatch(d: WatchDeps = {}) {
       timer = null
     }
   }
+  let skipped = 0
+  /**
+   * One look of the timer. A child at rest starts next to nothing, and what it started before is recorded already, so the whole table
+   * is not read each second for it. A stop reads it anyway while the child still lives (`refresh`), and an ended child's leftovers are
+   * followed at every look.
+   */
+  const look = () => {
+    let due = ended.size > 0
+    for (const t of live.values()) {
+      t.quiet = t.working() ? 0 : t.quiet + 1
+      if (t.quiet <= LOOKS_AFTER_WORK) due = true
+    }
+    if (!due && ++skipped < REST_LOOKS) return
+    skipped = 0
+    void poll()
+  }
   let polling: Promise<void> | null = null
   const poll = () =>
     (polling ??= serial(async () => {
@@ -293,10 +323,20 @@ export function makeDescendantWatch(d: WatchDeps = {}) {
       polling = null
     }))
   return {
-    /** Starts recording what the child `pid` (just spawned by this process) starts. `marker` (`NAME=value`): the entry its jobs carry in their launch environment. */
-    track(pid: number, start = '', audit?: CleanupAudit, report?: (text: string) => void, marker?: string): void {
-      live.set(key(pid, start), makeTracker(pid, audit, report, start, marker))
-      timer ??= setInterval(() => void poll(), pollMs)
+    /**
+     * Starts recording what the child `pid` (just spawned by this process) starts. `marker` (`NAME=value`): the entry its jobs carry in
+     * their launch environment. `working`: false while it rests (no turn, no background task); without it, it always works.
+     */
+    track(
+      pid: number,
+      start = '',
+      audit?: CleanupAudit,
+      report?: (text: string) => void,
+      marker?: string,
+      working?: () => boolean,
+    ): void {
+      live.set(key(pid, start), makeTracker(pid, audit, report, start, marker, working))
+      timer ??= setInterval(look, pollMs)
       timer.unref?.()
     },
     /** Records what the child has under it right now (read before an end is asked, while the child still anchors its tree). */

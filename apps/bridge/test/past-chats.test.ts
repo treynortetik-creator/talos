@@ -304,6 +304,7 @@ test("a session Talos started is never offered, and the owner's own chat in the 
     ['an ended session', join(t, 'worker-events.jsonl'), `${event}\n`],
     ['an older one', join(t, 'worker-events.jsonl.1'), `${event}\n`],
     ['a counted turn', join(t, 'token-ledger.json'), JSON.stringify({ v: 1, records: { k: { s: A } } })],
+    ['one since', join(t, 'token-ledger', '2026-08-01.jsonl'), `${JSON.stringify({ rec: ['k', { s: A }] })}\n`],
     ["Main's turn", join(mainSessionHome(t), 'token-ledger.json'), JSON.stringify({ v: 1, live: [{ sessionId: A }] })],
     ['Main', join(t, 'supervisor.json'), JSON.stringify({ session: { id: A } })],
     ["Main's new one", join(t, 'desktop-session-handoff.json'), JSON.stringify({ v: 1, id: A })],

@@ -64,7 +64,7 @@ export class LiveReplyFeed {
 
   /**
    * The slow look on the bridge's poll, in case the watcher missed a change. It also says it again while the file still holds what is
-   * shown: the app drops a row that hears nothing for 20 s, and a finished text waits for files or audio longer than that. Never throws.
+   * shown: the app drops a row that hears nothing for 20 s, and a finished text waits for files longer than that. Never throws.
    */
   tick(): void {
     this.look(true)

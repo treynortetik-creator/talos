@@ -64,7 +64,6 @@ export function ThreadTools({
   search,
   editing,
   onEditing,
-  onCreated,
   onSearchStart,
 }: {
   /** The bell, first on the line: it stays while searching. */
@@ -72,7 +71,6 @@ export function ThreadTools({
   search: ThreadSearch
   editing: boolean
   onEditing: (v: boolean) => void
-  onCreated?: (id: string) => void
   /** Runs first when the magnifier is pressed (the folded rail unfolds itself). */
   onSearchStart?: () => void
 }) {
@@ -138,7 +136,7 @@ export function ThreadTools({
       >
         <TileGlyph glyph="search" />
       </button>
-      <NewThread compact tone="chrome" {...(onCreated ? { onCreated } : {})} />
+      <NewThread compact tone="chrome" />
       <button
         type="button"
         aria-pressed={editing}

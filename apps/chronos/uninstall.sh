@@ -25,8 +25,11 @@ if [ -z "${CHRONOS_NO_LAUNCHCTL:-}" ] && [ -f "$SRC/launchd-guard.sh" ]; then
 fi
 for label in io.github.chronos.tick io.github.chronos.ui; do
   if [ -z "${CHRONOS_NO_LAUNCHCTL:-}" ]; then launchctl bootout "gui/$UIDN/$label" 2>/dev/null && echo "unloaded $label"; fi
+  rm -f "$AGENTS/$label.plist.new"   # one an installer that was killed left half written
   [ -f "$AGENTS/$label.plist" ] && rm -f "$AGENTS/$label.plist" && echo "removed $AGENTS/$label.plist"
 done
+# the small file both start through (install.sh); one that is not ours stays
+grep -q 'written by the Chronos installer' "$AGENTS/Talos" 2>/dev/null && rm -f "$AGENTS/Talos"
 if [ "$PURGE" = 1 ]; then
   CONFIG="${CHRONOS_CONFIG:-$HOME/.config/chronos/config.json}"
   CONFIG_DIR="$(dirname "$CONFIG")"

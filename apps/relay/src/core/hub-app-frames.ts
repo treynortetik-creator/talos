@@ -174,6 +174,8 @@ export const appFrames = {
       case 'agents_md.write':
       // an upload into a thread's folder (frames-files-put.ts): the file itself went up the media path already
       case 'files.put':
+      // a folder dropped in the Mac app (frames-files-folder.ts): only the drop's id and the count pass here, never a file
+      case 'files.folder':
       // the files sent in Talos (frames-files-sent.ts): a list from the Mac's history, never stored here
       case 'files.sent':
       // Settings -> Voice on this Mac (frames-voice-local.ts): the ask, the download's start and the sample go to the Mac and back

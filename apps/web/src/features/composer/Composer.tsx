@@ -18,8 +18,10 @@ import { ErrorLine, NoteLine, PickingBar, ReplyBar, TooLongBar } from './Compose
 import { QuoteList } from './ComposerQuotes.tsx'
 import { ComposerToolbar } from './ComposerToolbar.tsx'
 import { type Chip, EMPTY_ASIDES, EMPTY_CHIPS, EMPTY_PICKS, EMPTY_QUOTES, useComposerStore } from './composerStore.ts'
+import { FolderCard } from './FolderCard.tsx'
 import { PastedKeyLine } from './PastedKeyLine.tsx'
 import { ThreadMentionPicker, useThreadMentionPicker } from './ThreadMentionPicker.tsx'
+import type { ThreadStarter } from './threadStarter.ts'
 import { useAsideDrafts } from './useAsideDrafts.ts'
 import { useChipRefs } from './useChipRefs.ts'
 import { useComposerAttachments } from './useComposerAttachments.ts'
@@ -31,7 +33,16 @@ import { useComposerTextBox } from './useComposerTextBox.ts'
 import { useReplyQuote } from './useReplyQuote.ts'
 import { useWaitingEdit } from './useWaitingEdit.ts'
 
-export function Composer({ threadId, placeholder }: { threadId: string; placeholder?: string }) {
+export function Composer({
+  threadId,
+  placeholder,
+  starter,
+}: {
+  threadId: string
+  placeholder?: string
+  /** The box of a thread that is not made yet: its first message makes it. The cursor starts in the box. */
+  starter?: ThreadStarter
+}) {
   const client = useTalosClient()
   // On a phone + , the text and Send share one line (app.css, .composer-root[data-inline])
   const inline = useMediaQuery(PHONE_QUERY)
@@ -57,10 +68,11 @@ export function Composer({ threadId, placeholder }: { threadId: string; placehol
   // CC-C3: the `/` picker and a calm note for session controls run from the box.
   const [note, setNote] = useState<Note | null>(null)
   const session = useSessionController()
-  const picker = useSlashPicker(text, threadId)
+  const picker = useSlashPicker(starter ? '' : text, threadId) // a command needs a thread to run in
   const taRef = useRef<HTMLTextAreaElement>(null)
   const chipsRef = useRef<HTMLUListElement>(null)
   const leftNote = useRef(false) // the "not sent" note below is showing
+  const holdsKey = useRef(false) // a pasted key waits above the box
 
   const loaded = useComposerDraft({ storage, threadId, text, setText, setError, taRef })
   useChipRefs({ storage, threadId, chips })
@@ -68,8 +80,10 @@ export function Composer({ threadId, placeholder }: { threadId: string; placehol
   const { syncFromDom, keepFocus, emptyBox } = useComposerTextBox({ taRef, text, setText })
   const { send, carries, noteNotUploaded, uploading, tooLong, canSend } = useComposerSend({
     client,
+    starter,
     storage,
     threadId,
+    loaded,
     text,
     taRef,
     chips,
@@ -83,6 +97,7 @@ export function Composer({ threadId, placeholder }: { threadId: string; placehol
     setError,
     setNote,
     leftNote,
+    holdsKey,
     keepFocus,
     emptyBox,
   })
@@ -136,6 +151,7 @@ export function Composer({ threadId, placeholder }: { threadId: string; placehol
   })
   // A paste with a well-known key in it waits above the box instead of going in; leaving the chat drops it
   const [heldKey, setHeldKey] = useState<{ threadId: string; text: string; n: number } | null>(null)
+  holdsKey.current = heldKey?.threadId === threadId
   const canSaveKey = useSaveKey()
   const holdKey = (pasted: string) => {
     if (!findPastedKey(pasted)) return false
@@ -152,10 +168,11 @@ export function Composer({ threadId, placeholder }: { threadId: string; placehol
     const line = useComposerStore.getState().takeNotice(threadId)
     if (line !== undefined) setError(line)
   }, [notice, threadId])
+  const startsEmpty = starter !== undefined
   useChipUpkeep({ chips, chipsRef, leftNote, setNote })
   useEffect(() => {
-    if (useComposerStore.getState().takeReplyFocus(threadId)) taRef.current?.focus()
-  }, [threadId])
+    if (useComposerStore.getState().takeReplyFocus(threadId) || startsEmpty) taRef.current?.focus()
+  }, [threadId, startsEmpty])
   // The "waiting for the upload" line goes once the upload has settled (ready, failed or removed)
   useEffect(() => {
     if (!uploading) setNote((n) => (n?.text.startsWith('Waiting for the upload') ? null : n))
@@ -175,6 +192,7 @@ export function Composer({ threadId, placeholder }: { threadId: string; placehol
     >
       <SlashPicker picker={picker} onChoose={(it) => void choose(it)} />
       <ThreadMentionPicker picker={mentions} threadId={threadId} />
+      <FolderCard threadId={threadId} files={client.files} />
       {/* the shelf: one strip joined to the message box, waiting messages first; on an iPhone, then what is saved for later */}
       <div className="composer-shelf -mb-px mx-3 max-h-[min(10.75rem,40dvh)] divide-y divide-line overflow-y-auto rounded-t-card border border-b-0 border-line bg-surface empty:hidden">
         <WaitingMessages
@@ -206,6 +224,7 @@ export function Composer({ threadId, placeholder }: { threadId: string; placehol
             threadId={threadId}
             text={heldKey.text}
             canSave={canSaveKey}
+            unmade={starter !== undefined}
             onPaste={() => {
               setHeldKey(null)
               att.pasteHeld(heldKey.text)

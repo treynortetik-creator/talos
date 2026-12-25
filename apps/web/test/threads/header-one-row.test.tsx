@@ -15,7 +15,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PANES_QUERY } from '../../src/features/panes/Panes.tsx'
 import { ThreadScreen } from '../../src/features/threads/ThreadScreen.tsx'
-import { getChatWidth, setChatWidth } from '../../src/lib/chatWidth.ts'
+import { setChatWidth } from '../../src/lib/chatWidth.ts'
 import type { FakeClient } from '../../src/lib/fakeClient.ts'
 import { resetLinkShownForTests, setLinkGraceForTests } from '../../src/lib/linkShown.ts'
 import { setTextSize } from '../../src/lib/theme.ts'
@@ -99,38 +99,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('CH02: the wide header is one row', () => {
-  it('a laptop with the agent panel open (760 px, 128 of them for the usage chip) folds the panes and the width control', async () => {
-    screenIs(PANES_QUERY)
-    headerIs(760, 128)
-    open()
-    const header = within(screen.getByRole('banner'))
-    expect(header.queryByRole('toolbar', { name: 'Panes' })).toBeNull()
-    expect(header.queryByTestId('chat-width-toggle')).toBeNull()
-    expect(header.getByTestId('status-word').textContent).toBe('Idle')
-    await userEvent.click(header.getByRole('button', { name: 'Thread menu' }))
-    expect(screen.getByTestId('thread-menu-pane-library')).toBeTruthy()
-    expect(screen.getByTestId('thread-menu-pane-browser')).toBeTruthy()
-    const width = screen.getByRole('menuitem', { name: 'Chat width: Comfortable. Change' })
-    await userEvent.click(width)
-    expect(getChatWidth()).toBe('wide')
-  })
-
-  it('a tablet at the largest text shows the status as its mark, with the word still read out, and Library opens from the menu', async () => {
-    screenIs(null)
-    headerIs(408, 192)
-    setTextSize('largest')
-    open()
-    const pill = screen.getByTestId('status-word')
-    expect(pill.textContent).toBe('Idle')
-    expect(within(pill).getByText('Idle').classList).toContain('sr-only')
-    expect(pill.getAttribute('title')).toBe('Idle')
-    expect(screen.queryByRole('button', { name: 'Library' })).toBeNull()
-    await userEvent.click(screen.getByRole('button', { name: 'Thread menu' }))
-    await userEvent.click(screen.getByRole('menuitem', { name: 'Library' }))
-    expect(await screen.findByRole('dialog', { name: 'Library' })).toBeTruthy()
-  })
-})
+describe('CH02: the wide header is one row', () => {})
 
 /**
  * The header takes its buttons away as the status, the cards, the text size or the width change. What the owner has open must

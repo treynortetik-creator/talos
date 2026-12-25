@@ -38,7 +38,7 @@ function Bell() {
   return (
     <>
       <output data-testid="bell-lines">{lines.map((l) => l.kind).join(',')}</output>
-      <BellButton count={lines.length} />
+      <BellButton count={lines.length} fresh={false} />
     </>
   )
 }
@@ -57,7 +57,7 @@ describe('a mark leaves what arrived later unread (#2337)', () => {
     client.store.setState((s) => ({ ...s, messages: { bills: [message(5, 'bills')] }, unread: { bills: 2 } }))
     const read = vi.spyOn(client, 'markThreadRead')
     within_(client, <Bell />)
-    await user.click(screen.getByRole('button', { name: 'Waiting for you, 1' }))
+    await user.click(screen.getByRole('button', { name: 'Notifications, 1 needs you' }))
     await user.click(screen.getByRole('button', { name: 'More actions for Bills is waiting for you' }))
     await user.click(screen.getByRole('button', { name: 'Mark done' }))
     act(() =>
@@ -84,7 +84,7 @@ describe('a mark leaves what arrived later unread (#2337)', () => {
       unread: { bills: 2 },
     }))
     const read = vi.spyOn(client, 'markThreadRead')
-    within_(client, <MarkAllRead onResult={() => {}} />)
+    within_(client, <MarkAllRead ids={['bills']} onResult={() => {}} />)
     await user.click(screen.getByRole('button', { name: 'Mark all read' }))
     expect(read.mock.calls).toEqual([['bills', 41, { needConnection: true }]])
   })
@@ -123,7 +123,7 @@ describe('the bell’s snooze ends before its card does', () => {
     const expires = Date.now() + minutes * 60_000
     const c = card({ expires_at: new Date(expires).toISOString() })
     within_(world([c]), <Bell />)
-    await user.click(screen.getByRole('button', { name: 'Waiting for you, 2' }))
+    await user.click(screen.getByRole('button', { name: 'Notifications, 2 need you' }))
     const menu = screen
       .getAllByRole('button', { name: /^More actions for / })
       .find((b) => !b.getAttribute('aria-label')?.includes('Bills'))

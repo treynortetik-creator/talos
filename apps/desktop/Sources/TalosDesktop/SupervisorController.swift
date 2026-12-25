@@ -266,8 +266,6 @@ final class SupervisorController: ObservableObject {
     m.setMainDialog { [weak sup] in sup?.status.devDialog ?? sup?.status.paneDialog }
     // a worker stuck on a prompt gets one line in its own thread, through the same signed `talos-app post` main's notices use
     m.postNotice = { [weak sup] thread, text in sup?.postToThread(thread, text: text) ?? .failed }
-    m.postAlert = { [weak sup] thread, text in sup?.postToThread(thread, text: text) ?? .failed }
-    m.alertThread = { [weak sup] in sup?.ownerLineThread() }
     m.onEvent = { [weak self] e in Task { @MainActor in self?.handleWorker(e) } }
     // asked from the worker queue: nothing here waits for the main thread. False when there is no controller to ask.
     m.openTerminals = { [weak self] thread in

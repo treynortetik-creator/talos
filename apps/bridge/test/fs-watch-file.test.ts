@@ -1,10 +1,11 @@
 // quietWatchFile looks at the file itself on a timer, so an edit is never lost to the OS folder watch (which misses a
 // rewrite in place and is late under load on macOS). These tests use a short interval and real files.
 import { afterEach, expect, test } from 'bun:test'
-import { renameSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdirSync, renameSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { t } from '@talos-app/testkit'
 import { quietWatchFile } from '../src/fs-watch.ts'
+import { homeNews } from '../src/home-news.ts'
 import { tempHome, waitFor } from './helpers.ts'
 
 const open: Array<{ close(): void }> = []
@@ -46,3 +47,17 @@ test(
   },
   t(30_000),
 )
+
+test('home: a new stamp alone is no news, a busy Main and a sure event are', () => {
+  const home = tempHome()
+  mkdirSync(join(home, 'run'), { recursive: true })
+  const news = homeNews(home)
+  const after = (at: number, busy: boolean) => {
+    writeFileSync(join(home, 'workers.json'), JSON.stringify({ supervisor: { heartbeat_at: `${at}` } }))
+    writeFileSync(join(home, 'run/talos-main-agents.json'), JSON.stringify({ at, snapshot: { at: `${at}` } }))
+    writeFileSync(join(home, 'run/main-sdk-live'), JSON.stringify({ at, busy }))
+    return news(false)()
+  }
+  expect([after(1, false), after(2, false), after(3, true), after(4, true)]).toEqual([true, false, true, false])
+  expect([news(true) === news(false), news(false)(), news(false)()]).toEqual([true, true, false])
+})

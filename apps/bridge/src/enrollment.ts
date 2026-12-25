@@ -2,9 +2,13 @@
 // key. A binding that verifies still is not enough: the owner answers y/N at the Mac, with a four-word fingerprint, and
 // only `y` pins the device. The one device nobody is asked about is one this Mac pinned already, with the same key, that
 // signed this very enrollment with that key: it gains nothing here, and silence at the Mac must not take its place away.
+import { existsSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import {
   type Frame,
   fingerprintWords,
+  jcs,
   SETTINGS_PLACES,
   sanitizeExternal,
   verifyDeviceProof,
@@ -13,10 +17,12 @@ import {
 import { agentNeverSetUp } from './agent-setup-state.ts'
 import { macClock } from './clock-meta.ts'
 import { type BridgeContext, postSystemNotice } from './context.ts'
-import { CONFIRM_WAIT_MS, EnrollFiles, PENDING_KEEP_MS } from './enroll-files.ts'
+import { DeviceStore } from './devices.ts'
+import { type AnswerFile, CONFIRM_WAIT_MS, type ConfirmFile, EnrollFiles, PENDING_KEEP_MS } from './enroll-files.ts'
 import { devicePinnedFrame } from './frames-out.ts'
+import { appSupportDir } from './guards/rules.ts'
 import { agentDirFromEnv } from './last-good.ts'
-import { pollOnboardingHello } from './onboarding-hello.ts'
+import { pollOnboardingHello, sayHello } from './onboarding-hello.ts'
 
 type Enrolled = Extract<Frame, { type: 'device.enrolled' }>
 type Revoked = Extract<Frame, { type: 'device.revoked' }>
@@ -50,6 +56,11 @@ const REMOVE_IT = `If this wasn't you, remove it in Settings under ${SETTINGS_PL
 const forAgent = (what: string, id: string, name: string, at: string): string =>
   `${what} (${fingerprintWords(id).join(' ')}), device-supplied name (untrusted text): "${name.replaceAll('_', '-')}", ${at.slice(0, 16).replace('T', ' ')} UTC.`
 
+// The Mac app's own setup markers (FirstHello.swift): `setup-in-progress` from when the folder is made until the end;
+// `setup-dismissed` while the owner has closed that window before the end (opening it again removes it).
+const setupMarker = (name: string): boolean => existsSync(join(appSupportDir(process.env.HOME || homedir()), name))
+const macSetupOpen = (): boolean => setupMarker('setup-in-progress')
+
 export class Enrollment {
   readonly files: EnrollFiles
   /** Called once a device is pinned, whether or not telling the relay worked (inbound-waiting.ts: its messages may be waiting). */
@@ -69,11 +80,10 @@ export class Enrollment {
     deviceId: string,
     ok: boolean,
     reason?: 'declined' | 'bad_binding' | 'code_unknown' | 'revoked',
-    first?: boolean,
     again?: boolean,
   ) {
     try {
-      await this.ctx.transport.sendDurable(devicePinnedFrame(this.ctx.clock.now(), deviceId, ok, reason, first, again))
+      await this.ctx.transport.sendDurable(devicePinnedFrame(this.ctx.clock.now(), deviceId, ok, reason, again))
     } catch (e) {
       this.ctx.log.warn('device.pinned not sent', { error: (e as Error).message })
     }
@@ -126,7 +136,7 @@ export class Enrollment {
     for (const c of spent) this.noteAgain(c, id)
     const other = this.files.readConfirm(frame.code_id)
     // queued first, removed next, acked last: a crash in between replays the enrollment and answers it the same way
-    const sent = this.pinned(id, true, undefined, undefined, true)
+    const sent = this.pinned(id, true, undefined, true)
     // an open question about this same device (from another code) goes too: left unanswered, its "declined" would unpin it
     for (const c of spent) this.files.removeAll(c)
     await sent
@@ -170,7 +180,8 @@ export class Enrollment {
         return ctx.log.warn('a paired device used a code that is no longer here', { device_id: dev.id })
       return this.pinned(dev.id, false, 'code_unknown')
     }
-    const ok = await verifyEnrollment(pending.code, dev.id, dev.pubkey_jwk, frame.binding)
+    const code = pending.own_window_code ?? pending.code ?? ''
+    const ok = await verifyEnrollment(code, dev.id, dev.pubkey_jwk, frame.binding)
     if (!ok) {
       ctx.log.security('enrollment binding did not verify', { device_id: dev.id })
       return this.pinned(dev.id, false, 'bad_binding')
@@ -261,6 +272,30 @@ export class Enrollment {
   }
 
   /**
+   * An own-window enrolment was answered without anyone comparing words, so it may only be the first device: the list is
+   * readable and empty, or holds this same id and key alone (the replay of a pin after a crash). And the key in the
+   * question must still be the one the yes was given for. Returns why it may not pin, or undefined when it may.
+   */
+  private ownWindowRefusal({ device_id: id, pubkey_jwk: jwk }: ConfirmFile, { pubkey_jwk: said }: AnswerFile) {
+    if (!said || !jwk || jcs(said) !== jcs(jwk)) return 'key'
+    const devices = new DeviceStore(this.ctx.paths.devicesJson) // read now, never from a cache
+    if (devices.isCorrupt()) return 'corrupt'
+    if (this.ctx.devices.anyRevokeUnsaved()) return 'revoke_unsaved'
+    const only = devices
+      .list()
+      .every((d) => d.id === id && !d.revoked_at && d.pubkey_jwk?.x === jwk.x && d.pubkey_jwk?.y === jwk.y)
+    return only ? undefined : 'other_device'
+  }
+
+  /** Never a new pin. A key that is pinned here already keeps its place, and is not told no. */
+  private async refuseOwnWindow(codeId: string, { device_id: id, pubkey_jwk }: ConfirmFile, why: string) {
+    this.ctx.log.security('own-window enrolment: not pinned', { why, device_id: id })
+    this.files.removeAll(codeId)
+    const pinned = this.isPinnedKey({ id, name: '', pubkey_jwk })
+    await this.pinned(id, pinned, pinned ? undefined : 'declined')
+  }
+
+  /**
    * A question whose code went (its program was cancelled or ended) is refused, whatever answer lies beside it, and its device told
    * so. Run after the answers, so a yes about the same device has pinned it first: a pinned device is never told no from here.
    */
@@ -276,7 +311,7 @@ export class Enrollment {
   async poll(): Promise<void> {
     const { ctx } = this
     // the other request file the Mac app leaves for the bridge (a fixed hello, once): checked on the same file changes and 10 s poll
-    await pollOnboardingHello(ctx, ctx.paths.onboardingDir)
+    await pollOnboardingHello(ctx, ctx.paths.onboardingDir, this.agentDir())
     const now = ctx.clock.now()
     this.files.sweepAgain(now)
     // Yes answers first: a yes closes the other questions about its device, so one that ran out while the Mac slept cannot send
@@ -303,9 +338,14 @@ export class Enrollment {
         continue
       }
       if (answer?.yes) {
+        // checked here and pinned below with no await between them
+        const why = pending.own_window_code === undefined ? undefined : this.ownWindowRefusal(confirm, answer)
+        if (why) {
+          await this.refuseOwnWindow(codeId, confirm, why)
+          continue
+        }
         const at = new Date(now).toISOString()
-        // `first`: no device was ever pinned here (revoked ones still count) and the agent was never set up, so the app
-        // starts the setup interview itself. A reinstalled bridge over a set-up agent, or a revoke-all, never gets it.
+        // no device was ever pinned here (revoked ones still count)
         const firstEver = ctx.devices.list().length === 0 && !ctx.devices.isCorrupt()
         const r = ctx.devices.pin({ id: confirm.device_id, name: confirm.name, pubkey_jwk: confirm.pubkey_jwk }, at)
         // Before this code's own files go, so a crash in between replays the yes. Left open, another question about this device
@@ -324,7 +364,7 @@ export class Enrollment {
         }
         // Before the notice below, and even when the relay could not be told: the device is pinned, so what waits for it must come
         try {
-          await this.pinned(confirm.device_id, true, undefined, firstEver && agentNeverSetUp(this.agentDir()))
+          await this.pinned(confirm.device_id, true)
         } finally {
           this.onPinned()
         }
@@ -334,6 +374,9 @@ export class Enrollment {
           agentText: forAgent('New device pinned', confirm.device_id, name, at),
         })
         ctx.log.info('device pinned', { device_id: confirm.device_id })
+        // A Mac set up without the Mac app gets its greeting here; while that app's setup is open, the app asks for it at the end.
+        const dir = this.agentDir()
+        if (firstEver && agentNeverSetUp(dir) && !macSetupOpen()) await sayHello(ctx, 'connected', dir)
       } else if (answer || now - Date.parse(confirm.created_at) > CONFIRM_WAIT_MS) {
         this.files.removeAll(codeId)
         await this.pinned(confirm.device_id, false, 'declined')
@@ -341,5 +384,8 @@ export class Enrollment {
       }
     }
     await this.refuseOrphans()
+    // a setup window closed before its end never asks for the greeting: say it once a device of the owner's is pinned
+    if (macSetupOpen() && setupMarker('setup-dismissed') && ctx.devices.list().some((d) => !d.revoked_at))
+      await sayHello(ctx, 'connected', this.agentDir())
   }
 }

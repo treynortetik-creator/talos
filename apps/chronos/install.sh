@@ -30,6 +30,8 @@
 #
 # Environment: CHRONOS_CONFIG (config path), CHRONOS_LAUNCHAGENTS_DIR (plist folder, for tests), CHRONOS_PYTHON (a stand-in
 # python) and CHRONOS_PRINT_TRIES (seconds to wait for the tick to be listed), the last two with CHRONOS_TEST_MODE=1 only.
+# CHRONOS_KEEP_CHANGED=1 (refresh-live.sh, an update): a launchd entry that is not exactly what an installer wrote is not rewritten,
+# reloaded or unloaded; CHRONOS_ENTRY_DIRS names, one a line, the folders such an entry may also run from.
 set -eu
 
 SRC="$(cd "$(dirname "$0")" && pwd)"
@@ -132,13 +134,25 @@ umask 077
 # load leaves nothing loaded and nothing launchd would load at the next login (the EXIT trap puts the plists back as they were).
 STAGE=""; BK=""; HAD=""; TOUCHED=""; LABELS=""
 STAGE=config
+# launchd may still be letting go of an entry it was just told to drop: the load is tried again for a few seconds, and only the last try's
+# error is shown (CHRONOS_PRINT_TRIES, with CHRONOS_TEST_MODE=1 only, is the number of tries for a test)
+load_entry() { # label
+  local n=1 tries=5
+  [ "${CHRONOS_TEST_MODE:-}" != 1 ] || tries="${CHRONOS_PRINT_TRIES:-5}"
+  while [ "$n" -lt "$tries" ]; do
+    if launchctl bootstrap "gui/$(id -u)" "$AGENTS/$1.plist" 2>/dev/null; then return 0; fi
+    n=$((n + 1)); sleep 1
+  done
+  launchctl bootstrap "gui/$(id -u)" "$AGENTS/$1.plist"
+}
 rollback() {   # best effort, never fails: nothing this run loaded stays loaded; a plist it made goes, one that was there comes back
   local l
   for l in $LABELS; do
+    rm -f "$AGENTS/$l.plist.new"
     case " $TOUCHED " in *" $l "*) launchctl bootout "gui/$(id -u)/$l" >/dev/null 2>&1 || true ;; esac
     if [ -n "$BK" ] && [ -f "$BK/$l.plist" ]; then
       cp -p "$BK/$l.plist" "$AGENTS/$l.plist" 2>/dev/null || true
-      case " $TOUCHED " in *" $l "*) launchctl bootstrap "gui/$(id -u)" "$AGENTS/$l.plist" >/dev/null 2>&1 || true ;; esac
+      case " $TOUCHED " in *" $l "*) load_entry "$l" >/dev/null || echo "the earlier $l could not be loaded again" >&2 ;; esac
     else
       # no backup: it was not there before this run (only then is it ours to remove)
       case " $HAD " in *" $l "*) ;; *) rm -f "$AGENTS/$l.plist" ;; esac
@@ -205,11 +219,32 @@ fi
 
 # ---- plists
 TALOS_PY_ENV=""; [ "$PY" != "${TALOS_PYTHON:-}" ] || TALOS_PY_ENV="$PY"   # the tick finds the app's python through its own environment
-render() { # template -> destination
-  sed -e "s|__INSTALL_DIR__|$INSTALL_DIR|g" -e "s|__HOME_DIR__|$HOME_DIR|g" -e "s|__CONFIG__|$CONFIG|g" -e "s|__PYTHON__|$PY|g" -e "s|__TALOS_PYTHON__|$TALOS_PY_ENV|g" "$1" > "$2"
-  plutil -lint "$2" >/dev/null
+# both start through a small file named "Talos", so that macOS shows that name and not "bash" (named-launcher.sh); where it can't be made or run, through bash
+RUN_AS=/bin/bash
+if [ -f "$SRC/named-launcher.sh" ] && . "$SRC/named-launcher.sh"; then
+  if WHY="$(chronos_named_launcher 2>&1)"; then RUN_AS="$CHRONOS_NAMED"; else echo "starts through bash: ${WHY##*$'\n'}" >&2; fi
+fi
+render() { # template -> destination, what it starts with. Written beside it, checked, then moved into place: the entry launchd reads at login is never half written
+  rm -f "$2.new"
+  sed -e "s|<string>/bin/bash</string>|<string>$3</string>|" -e "s|__INSTALL_DIR__|$INSTALL_DIR|g" -e "s|__HOME_DIR__|$HOME_DIR|g" -e "s|__CONFIG__|$CONFIG|g" -e "s|__PYTHON__|$PY|g" -e "s|__TALOS_PYTHON__|$TALOS_PY_ENV|g" "$1" > "$2.new"
+  plutil -lint "$2.new" >/dev/null
+  chmod 644 "$2.new"
+  mv -f "$2.new" "$2"
 }
 LABELS="io.github.chronos.tick"; [ "$UI" = 1 ] && LABELS="$LABELS io.github.chronos.ui"
+if [ "${CHRONOS_KEEP_CHANGED:-}" = 1 ]; then
+  DIRS=("$SRC" "$INSTALL_DIR" "$HOME/.local/share/chronos")
+  while IFS= read -r d; do [ -z "$d" ] || DIRS+=("$d"); done <<<"${CHRONOS_ENTRY_DIRS:-}"
+  MINE=""
+  for label in $LABELS; do
+    if { [ ! -e "$AGENTS/$label.plist" ] && [ ! -L "$AGENTS/$label.plist" ]; } || chronos_entry_ours "$AGENTS/$label.plist" "$label" "$PY" "${DIRS[@]}"; then
+      MINE="$MINE $label"
+    else
+      echo "left the launchd entry $label as it is (changed by hand, or not readable)"
+    fi
+  done
+  LABELS="$MINE"
+fi
 # the plists that are here now, so a failure puts them back. A rollback exists only once this backup is complete (STAGE is still config
 # until then): a failed mktemp or copy must never delete or truncate a working plist.
 BK="$(mktemp -d)"; HAD=""
@@ -217,9 +252,9 @@ for label in $LABELS; do
   if [ -f "$AGENTS/$label.plist" ]; then cp -p "$AGENTS/$label.plist" "$BK/$label.plist"; HAD="$HAD $label"; fi
 done
 STAGE=plist
-render "$SRC/launchd/io.github.chronos.tick.plist.tmpl" "$AGENTS/io.github.chronos.tick.plist"
-if [ "$UI" = 1 ]; then render "$SRC/launchd/io.github.chronos.ui.plist.tmpl" "$AGENTS/io.github.chronos.ui.plist"; fi
-chmod 644 "$AGENTS"/io.github.chronos.*.plist
+for label in $LABELS; do
+  render "$SRC/launchd/$label.plist.tmpl" "$AGENTS/$label.plist" "$RUN_AS"
+done
 say "wrote plists in $AGENTS"
 
 # ---- load
@@ -229,13 +264,14 @@ if [ "$LOAD" = 1 ]; then
   for label in $LABELS; do
     TOUCHED="$TOUCHED $label"
     launchctl bootout "gui/$UIDN/$label" 2>/dev/null || true
-    launchctl bootstrap "gui/$UIDN" "$AGENTS/$label.plist"
+    load_entry "$label"
     say "loaded $label"
   done
   # launchd can lag behind bootstrap: ask for the tick for a few seconds before saying it is not there
   # (CHRONOS_PRINT_TRIES, with CHRONOS_TEST_MODE=1 only, shortens the wait for a test)
   TRIES=10; [ "${CHRONOS_TEST_MODE:-}" = 1 ] && TRIES="${CHRONOS_PRINT_TRIES:-10}"
   n=0; RUNNING=0
+  case " $LABELS " in *" io.github.chronos.tick "*) ;; *) TRIES=0; RUNNING=1 ;; esac   # a tick left as it is is not ours to judge
   while [ "$n" -lt "$TRIES" ]; do
     if launchctl print "gui/$UIDN/io.github.chronos.tick" >/dev/null 2>&1; then RUNNING=1; break; fi
     n=$((n + 1)); sleep 1

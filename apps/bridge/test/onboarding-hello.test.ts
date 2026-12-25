@@ -1,17 +1,21 @@
 // The agent's hidden first hello (src/onboarding-hello.ts): once, never after the owner wrote, only from the app's local request file
-// and never from a client, with a quiet row and no owner bubble, and without moving any "since the owner spoke" record.
-import { afterEach, describe, expect, test } from 'bun:test'
+// and never from a client, as the agent's message with buttons, and without moving any "since the owner spoke" record.
+import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { chmodSync, existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { t } from '@talos-app/testkit'
 import {
+  greeting,
+  HELLO_CHOICES,
   HELLO_FILE,
   HELLO_KV,
-  HELLO_ROW,
   onboardingText,
   pollOnboardingHello,
   readRequest,
 } from '../src/onboarding-hello.ts'
 import { type Harness, startHarness, waitFor } from './helpers.ts'
+
+setDefaultTimeout(t(15_000)) // a harness start (8 s) and one wait (4 s)
 
 let h: Harness | undefined
 afterEach(async () => {
@@ -35,9 +39,8 @@ const hellos = (x: Harness) => x.notes.filter((n) => n.meta.kind === 'onboarding
 const rows = (x: Harness) =>
   x.relay.frames
     .filter((r) => r.direction === 'from_bridge' && r.raw.type === 'reply')
-    .map((r) => r.raw as { message: { text: string; author: string; thread_id: string }; silent?: true })
-    .filter((m) => m.message.text === HELLO_ROW)
-const far = () => new Date(Date.now() + 86_400_000).toISOString()
+    .map((r) => r.raw as { message: { text: string; author: string; thread_id: string; choices?: string[] } })
+    .filter((m) => m.message.text === greeting('Talos'))
 
 describe('the setup hello', () => {
   test('exactly once: a second request, and two polls at once, add nothing', async () => {
@@ -64,12 +67,12 @@ describe('the setup hello', () => {
     expect(await pollOnboardingHello(h.bridge.ctx, dirOf(h))).toBe('already')
   })
 
-  test('skipped, and settled for good, when the owner already wrote in the thread', async () => {
+  test('skipped, and settled for good, when the owner already wrote in any thread', async () => {
     h = await startHarness()
-    await h.app.sendMessage('general', 'hello there')
+    await h.app.sendMessage('inbox', 'hello there')
     await h.waitNotes(1)
     ask(h)
-    expect(await pollOnboardingHello(h.bridge.ctx, dirOf(h))).toBe('owner_wrote')
+    expect(await pollOnboardingHello(h.bridge.ctx, dirOf(h))).toBe('not_new')
     expect(hellos(h)).toHaveLength(0)
     expect(rows(h)).toHaveLength(0)
     ask(h)
@@ -133,22 +136,16 @@ describe('the setup hello', () => {
     expect(readRequest(v2, now).ok).toBe(false)
   })
 
-  test('a quiet row shows, an owner bubble does not, and the agent sees system/onboarding', async () => {
+  test('the greeting is there with its buttons, no owner bubble is, and the agent sees system/onboarding', async () => {
     h = await startHarness()
     ask(h)
     await h.bridge.poll()
-    await waitFor(() => rows(h as Harness).length === 1, 4000, 'the row')
-    const row = rows(h)[0]
-    expect(row?.message.author).toBe('system')
-    expect(row?.silent).toBe(true)
-    expect(row?.message.thread_id).toBe('general')
-    // no owner row exists in the thread
-    expect(h.bridge.ctx.store.previousOwnerAt('general', far())).toBeUndefined()
+    await waitFor(() => hellos(h as Harness).length === 1, 4000, 'the note')
+    const said = rows(h)[0]?.message
+    expect(said).toMatchObject({ author: 'agent', thread_id: 'general', choices: HELLO_CHOICES })
     expect(h.bridge.ctx.store.ownerRowsSince(new Date(0).toISOString(), 10)).toHaveLength(0)
     const n = hellos(h)[0]
-    expect(n?.meta.trust).toBe('system')
-    expect(n?.meta.kind).toBe('onboarding')
-    expect(n?.content).toContain("Hi, I'm Talos.")
+    expect(n?.meta).toMatchObject({ trust: 'system', kind: 'onboarding' })
     expect(n?.content).toContain('not from the owner')
   })
 

@@ -19,7 +19,9 @@ import {
   buildGuardConfig,
   denyRules,
   guardDecision,
+  HOME_NEVER,
   HOME_READ_ONLY,
+  HOME_WRITE_DENIED,
   KEY_FILES,
   real,
   SUPERVISOR_NEVER,
@@ -2017,5 +2019,91 @@ describe("more ways to write the app's folders: links, downloads, unpacking, cp 
     expect(b(`echo x > "${data}/checkout/.git/config"`)).toBeDefined()
     expect(b(`rm -rf "${data}/checkout"`)).toBeDefined()
     expect(b(`cat "${data}/checkout/package.json"`)).toBeUndefined()
+  })
+})
+
+describe('the own-window enrolment pins with no words compared, so no session runs it', () => {
+  test('any command text that holds its name is refused, however the program is spelled', () => {
+    for (const cmd of [
+      'talos-app enroll-own-window',
+      'talos enroll-own-window',
+      '/usr/local/bin/talos-app enroll-own-window',
+      'talos-app "enroll-own"-window',
+      'talos-app enroll\\-own-window',
+      'TALOS-APP ENROLL-OWN-WINDOW',
+      'node x enroll-own-window',
+      'bunx talos-app enroll-own-window',
+      'bun apps/bridge/src/cli.ts enroll-own-window',
+      'env -u CLAUDECODE talos-app enroll-own-window',
+      'bash -c "talos-app enroll-own-window"',
+      'echo $(talos-app enroll-own-window)',
+      'talos-app enroll-own-{window,}',
+      'talos-app enroll-own-${x:-window}',
+      'talos-app enroll-own-$x',
+      `bun -e "import('./apps/bridge/src/own-window.ts').then((m) => m.cmdOwnWindow())"`,
+    ])
+      expect(bash(cmd)?.deny, cmd).toContain('enroll-own-window')
+    expect(denyRules(cfg)).toContain('Bash(talos-app enroll-own-window:*)')
+  })
+  test("Talos's program runs only with a command name that is written out", () => {
+    for (const cmd of [
+      'talos-app $a-own-window',
+      't=talos-app; $t $a-own-window',
+      'talos-app {enroll,}-own-window',
+      'a=enroll; env -u CLAUDECODE -u TALOS_SESSION_ROLE talos-app $a-own-$b',
+      'talos-app "$x"',
+      'talos-app enr{oll,}-$y',
+      'bun apps/bridge/src/cli.ts `cat name`',
+      'bash -c "talos-app $x"',
+      'echo "$(talos-app $x)"',
+      'for c in a; do talos-app $c; done',
+      'printf x | xargs talos-app',
+      'printf x | xargs -I % env talos-app --quiet [e]nroll',
+      'xargs -n1 talos-app < f',
+      'talos-app >/dev/null $x',
+      '>o talos-app 2> e $x',
+      'talos-app &>o $x',
+      'talos-app @(enroll)-own*',
+      'find . -exec talos-app $y \\;',
+      'timeout 5 bunx talos-app $x',
+      'sudo -u me talos-app $x',
+      'bun x talos-app $x',
+      'cd apps/bridge/src && bun cli.ts $x',
+      'trap "talos-app $x" EXIT',
+    ])
+      expect(bash(cmd)?.deny, cmd).toContain('Talos guard')
+    for (const cmd of [
+      'talos-app status',
+      'talos-app search "$q"',
+      'talos-app --help',
+      'grep -rn talos $dir',
+      'ls talos-app *',
+      'cp talos-app $dest',
+      'node cli.js $file',
+      'bun cli.ts $dir',
+      'npx tsx src/cli.ts "$1"',
+      'bun test cli.ts $x',
+      'sudo cp talos $d',
+      'time grep talos $f',
+      'if grep -q talos $f; then echo talos $f; fi',
+      'npm install talos $x',
+      'bash build.sh talos $x',
+      'while read x; do echo talos $x; done',
+      'env A=1 python3 x.py talos $x',
+      'find . -name talos -newer $x',
+      'git commit -m "talos-app $x says more"',
+      'git commit -m "the **own-window** part, see `own-window`"',
+      'cat $dir/own-window.ts',
+    ])
+      expect(bash(cmd), cmd).toBeUndefined()
+  })
+  test('the file that keeps it to one run is not removed or written', () => {
+    expect(bash(`rm ${home}/own-window-used`)).toBeDefined()
+    expect(bash('rm "$HOME/.config/talos/own-window-used"')).toBeDefined()
+    expect(bash('cd ~/.config && rm talos/app/own-window-"used"')).toBeDefined()
+    expect(bash('git add apps/bridge/src/own-window.ts apps/bridge/test/own-window.test.ts')).toBeUndefined()
+    expect(write(join(home, 'own-window-used'))).toBeDefined()
+    expect(HOME_NEVER).toContain('own-window-used')
+    expect(HOME_WRITE_DENIED).toContain('own-window-used')
   })
 })

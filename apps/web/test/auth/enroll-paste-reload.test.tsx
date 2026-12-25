@@ -1,5 +1,5 @@
 // #2209: the Home Screen path. The setup link is PASTED (nothing in the address), then the page reloads while the Mac asks: the
-// four words come back and first run still happens. The code stays a secret: a pasted one is never in the address or in storage.
+// four words come back and the pairing still ends on Home. The code stays a secret: a pasted one is never in the address or in storage.
 // The real EnrollPage; only the passkey call and the network are stubbed.
 import { newEnrollCode } from '@talos-app/protocol'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
@@ -11,7 +11,6 @@ vi.mock('../../src/features/auth/passkeys.ts', async (orig) => ({
   runEnrollment: vi.fn(async () => ({ words: ['amber', 'birch', 'cedar', 'dune'], deviceId: 'dev_1' })),
 }))
 
-import { resetFirstRun, useFirstRun } from '../../src/features/agent-config/firstRun.ts'
 import { CONFIRM_WAIT_MS, EnrollPage } from '../../src/features/auth/EnrollPage.tsx'
 import { EnrollError, runEnrollment } from '../../src/features/auth/passkeys.ts'
 import { useSession } from '../../src/features/auth/session.ts'
@@ -58,7 +57,6 @@ function page(browser = false) {
 
 beforeEach(() => {
   sessionStorage.clear()
-  resetFirstRun()
   pinned = false
   key = {}
   vi.useFakeTimers()
@@ -66,15 +64,15 @@ beforeEach(() => {
     'fetch',
     vi.fn(
       async () =>
-        new Response(
-          JSON.stringify({ device_pinned: pinned, device_id: 'dev_1', ...(pinned ? { first_run: true } : {}) }),
-          { status: 200, headers: { 'content-type': 'application/json' } },
-        ),
+        new Response(JSON.stringify({ device_pinned: pinned, device_id: 'dev_1' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
     ),
   )
   history.replaceState(null, '', '/enroll')
   vi.spyOn(useSession.getState(), 'refresh').mockImplementation(async () => {
-    useSession.setState({ me: { device_pinned: pinned, first_run: pinned || undefined } as never })
+    useSession.setState({ me: { device_pinned: pinned } as never })
     return 'authed'
   })
 })
@@ -106,12 +104,11 @@ const sayNo = () =>
   })
 
 describe('a pasted link', () => {
-  it('control: with no reload, the approval starts first run', async () => {
+  it('control: with no reload, the approval leads Home', async () => {
     await pasteAndWait()
     pinned = true
     await pass(5000)
     expect(screen.getByText('Home screen')).toBeTruthy()
-    expect(useFirstRun.getState().stage).toBe('pending')
   })
 
   it('a reload shows the four words again', async () => {
@@ -121,14 +118,13 @@ describe('a pasted link', () => {
     expect(screen.queryByTestId('fingerprint')?.textContent).toBe(WORDS)
   })
 
-  it('a reload, then the Mac says yes: first run still happens', async () => {
+  it('a reload, then the Mac says yes: Home', async () => {
     await pasteAndWait()
     cleanup()
     page()
     pinned = true
     await pass(12_000)
     expect(screen.getByText('Home screen')).toBeTruthy()
-    expect(useFirstRun.getState().stage).toBe('pending')
   })
 })
 
@@ -148,7 +144,7 @@ describe('a reload at every step of a pasted pairing', () => {
     expect(screen.getByTestId('fingerprint').textContent).toBe(WORDS)
   })
 
-  it('while setting up (the answer was lost), then the computer says yes: Home, with first run', async () => {
+  it('while setting up (the answer was lost), then the computer says yes: Home', async () => {
     vi.mocked(runEnrollment).mockReturnValueOnce(new Promise(() => {}))
     page()
     await paste()
@@ -159,7 +155,6 @@ describe('a reload at every step of a pasted pairing', () => {
     pinned = true
     await pass(15_000)
     expect(screen.getByText('Home screen')).toBeTruthy()
-    expect(useFirstRun.getState().stage).toBe('pending')
   })
 
   it('on "This device is ready": goes on to Home', async () => {
@@ -329,20 +324,18 @@ describe('the exit from the paste form when this device is paired after all', ()
     return client
   }
 
-  it('starts first run', async () => {
+  it('goes Home and opens the queue', async () => {
     key = { deviceId: 'dev_1' }
     const client = await open()
     expect(screen.getByText('Home screen')).toBeTruthy()
     expect(client.setPinned).toHaveBeenCalledWith(true)
-    expect(useFirstRun.getState().stage).toBe('pending')
   })
 
-  it("another device's pin opens no queue and starts no first run", async () => {
+  it("another device's pin opens no queue", async () => {
     key = { deviceId: 'dev_other' }
     const client = await open()
     expect(screen.getByText('Home screen')).toBeTruthy() // as before this change
     expect(client.setPinned).not.toHaveBeenCalled()
-    expect(useFirstRun.getState().stage).toBeNull()
   })
 
   it('a link pasted while it is leaving is followed, not dropped for Home', async () => {
@@ -368,6 +361,5 @@ describe('the exit from the paste form when this device is paired after all', ()
     expect(screen.queryByText('Home screen')).toBeNull()
     await pass(1100)
     expect(screen.getByText('Home screen')).toBeTruthy()
-    expect(useFirstRun.getState().stage).toBe('pending')
   })
 })

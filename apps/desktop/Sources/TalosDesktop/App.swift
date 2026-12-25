@@ -9,6 +9,10 @@ enum Entry {
     if CommandLine.arguments.contains("--selftest") {
       exit(SelfTest.run())
     }
+    // the one line after an update the guard gave up on (UpdateGaveUpCLI.swift): that argument alone, or nothing at all
+    if CommandLine.arguments.contains(UpdateGaveUp.argument) {
+      exit(Array(CommandLine.arguments.dropFirst()) == [UpdateGaveUp.argument] ? UpdateGaveUpCLI.run() : 2)
+    }
     // the read-only report of what an update would restart: before anything of the app starts (UpdateCheckCLI.swift)
     if CommandLine.arguments.dropFirst().first == "--update-check" {
       let rest = Array(CommandLine.arguments.dropFirst(2))

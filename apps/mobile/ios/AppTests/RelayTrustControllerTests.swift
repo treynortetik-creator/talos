@@ -337,6 +337,53 @@ final class RelayTrustControllerTests: XCTestCase {
         XCTAssertNil(c.lastRelayLoad)
     }
 
+    private func finishLoad(_ c: TalosBridgeViewController) throws {
+        let web = try XCTUnwrap(c.webView)
+        web.navigationDelegate?.webView?(web, didFinish: c.relayNavigation)
+    }
+
+    func testThePageIsToldToConnectOnceAndOnlyAfterAPass() throws {
+        try pair()
+        let c = try show(firstPage: URL(string: "https://mine.example.com/enroll#01234567890123456789012345")!)
+        waitFor("the load") { c.lastRelayLoad != nil }
+        XCTAssertEqual(c.connectScriptRunsForTests, 0, "not before the page has loaded")
+        try finishLoad(c)
+        try finishLoad(c)
+        XCTAssertEqual(c.connectScriptRunsForTests, 1)
+    }
+
+    func testAPairingThatNeverLeftItsEnrollPageIsKnownUntilItDoes() throws {
+        try pair()
+        let page = URL(string: "https://mine.example.com/enroll#01234567890123456789012345")!
+        let c = try show(firstPage: page)
+        waitFor("the load") { c.lastRelayLoad != nil }
+        XCTAssertNil(c.onlyEverEnrolling, "not before the page is up")
+        c.shownURLForTests = page
+        try finishLoad(c)
+        XCTAssertEqual(c.onlyEverEnrolling, c.relayContext?.active.profile?.keyId)
+        XCTAssertNotNil(c.onlyEverEnrolling)
+        c.pageMoved(to: URL(string: "https://mine.example.com/enroll"))
+        XCTAssertNotNil(c.onlyEverEnrolling)
+        c.pageMoved(to: URL(string: "https://mine.example.com/"))
+        c.pageMoved(to: page)
+        XCTAssertNil(c.onlyEverEnrolling, "once it was elsewhere, messages may be waiting")
+    }
+
+    func testAnUnverifiedRelayOrAnOrdinaryStartIsToldNothing() throws {
+        try pair()
+        stub.fallback = .unreachable(.macOffline)
+        let c = try show(firstPage: URL(string: "https://mine.example.com/enroll#01234567890123456789012345")!)
+        settled(c)
+        try finishLoad(c)
+        XCTAssertEqual(c.connectScriptRunsForTests, 0)
+        window?.isHidden = true
+        stub.fallback = .verdict(.pass)
+        let plain = try show()
+        settled(plain)
+        try finishLoad(plain)
+        XCTAssertEqual(plain.connectScriptRunsForTests, 0)
+    }
+
     // MARK: a key change: the blocking native confirm
 
     func testAKeyChangeAsksOnScreenAndDeclineKeepsItUnverified() throws {

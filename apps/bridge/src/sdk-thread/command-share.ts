@@ -4,9 +4,9 @@
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { SessionInventory, type SessionInventoryT, ThreadId } from '@talos-app/protocol'
-import { writeJsonAtomic } from '../fsutil.ts'
+import { fileStamp, writeJsonAtomic } from '../fsutil.ts'
 import { readSmallFile } from '../small-file.ts'
-import { sdkLiveSessionId } from '../worker/files.ts'
+import { sdkLiveSessionId, sdkWorkersPath } from '../worker/files.ts'
 import { commandsOfMessage, inventoryFromSdkCommands } from './command-inventory.ts'
 import type { Clock, SdkMessage, SdkQuery } from './port.ts'
 import { bounded } from './runner-util.ts'
@@ -35,6 +35,10 @@ export function writeThreadInventory(
   mkdirSync(join(home, THREAD_INVENTORY_DIR), { recursive: true, mode: 0o700 })
   writeJsonAtomic(file, { thread_id: threadId, session_id: sessionId, inventory }, 0o600)
 }
+
+/** What `readThreadInventory` answers from: the same text, the same answer. */
+export const threadInventoryStamp = (home: string, threadId: string): string =>
+  `${fileStamp(sdkWorkersPath(home))} ${fileStamp(fileOf(home, threadId) ?? '')}`
 
 /** Bridge side: the list of one thread, or nothing (no file, a link, past the cap, another thread's or another session's stamp, or one that does not fit the type). */
 export function readThreadInventory(home: string, threadId: string): SessionInventoryT | undefined {

@@ -27,6 +27,7 @@ import { sdkMainState } from '../main-wake.ts'
 import { say } from '../owner-words.ts'
 import { noteTurnEnded } from '../router/update-resend.ts'
 import { OWNER_STOP_LINE } from '../sdk-thread/owner-stop.ts'
+import { stepJobsOf } from '../step-jobs/service.ts'
 import { LiveReplyFeed } from './live-reply-feed.ts'
 import { SdkMainAgents } from './sdk-main-agents.ts'
 import { dispatchMainControl, isTaskStopAnswer, mainControlResult } from './sdk-main-control.ts'
@@ -129,11 +130,14 @@ export class SessionControls {
     }
     const sessionAction = f.action === 'stop' || f.action === 'compact'
     if (sessionAction && threadGone(ctx, f.thread_id)) {
+      if (f.action === 'stop') this.holdJob(f.thread_id, Date.parse(f.ts))
       this.record(f.control_id, { ok: false, code: 'worker_unavailable', text: 'That thread is gone or archived.' })
       finish()
       return
     }
     const sdkLead = sessionAction && sdkLeadFor(ctx, f.thread_id)
+    // whatever comes of this Stop below (no turn, another turn, Main not there): the job is not carried on
+    if (f.action === 'stop') this.holdJob(leadThreadFor(ctx.config.config, f.thread_id) ?? null, Date.parse(f.ts))
     const mainControl =
       (sessionAction || f.action === 'agent_stop') && ctx.env?.mainSdk && !leadThreadFor(ctx.config.config, f.thread_id)
     if (mainControl) {
@@ -317,12 +321,22 @@ export class SessionControls {
       })
   }
 
+  /** The owner's Stop: a job the session was at (null: Main's) is not carried on by itself, now or after a restart. `pressed`: when, in ms. */
+  private holdJob(thread: string | null, pressed = this.ctx.clock.now()): void {
+    try {
+      stepJobsOf(this.ctx).hold(thread, pressed)
+    } catch (e) {
+      this.ctx.log.warn('job not held after a stop', { thread, error: (e as Error).message }) // the stop itself stands
+    }
+  }
+
   /** Both stops end the target thread's turn. Main's mod also updates the missed-turn watch and needs a stop notice. */
   private stopped(thread: string, target: 'sdk' | 'main'): void {
     const { ctx } = this
     const at = ctx.clock.now()
     noteTurnEnded(ctx, thread) // per thread: the update's offer is not made for a turn the owner ended
     ctx.seen.debt?.abandon(thread) // what the thread read and had not answered is the owner's to ask again: no wake, no row (#2058)
+    this.holdJob(target === 'main' ? null : thread)
     ctx.log.info('session control: stopped by owner', { thread_id: thread, at: new Date(at).toISOString() })
     if (target === 'main') {
       ctx.seen.noteStop(at)

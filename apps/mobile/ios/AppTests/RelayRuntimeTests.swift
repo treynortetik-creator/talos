@@ -1,5 +1,6 @@
 import BridgeGuard
 import TalosPushCore
+import JavaScriptCore
 import TalosRelayCore
 import WebKit
 import XCTest
@@ -83,6 +84,31 @@ final class RelayRuntimeTests: XCTestCase {
     func testTheEnrollURLCarriesTheScannedCodeToTheScannedOrigin() {
         let url = RelayContext.enrollURL(origin: URL(string: "https://mine.example.com:8443")!, code: "01234567890123456789012345")
         XCTAssertEqual(url?.absoluteString, "https://mine.example.com:8443/enroll#01234567890123456789012345")
+    }
+
+    func testTheConnectScriptSpeaksOnlyToTheScannedPage() throws {
+        let code = "01234567890123456789012345"
+        let page = try XCTUnwrap(URL(string: "https://mine.example.com:8443/enroll#\(code)"))
+        let script = try XCTUnwrap(ConnectFlag.script(for: page))
+        func said(origin: String = "https://mine.example.com:8443", path: String = "/enroll", hash: String? = nil) throws -> [String] {
+            let js = try XCTUnwrap(JSContext())
+            js.evaluateScript("""
+                var told = []; var window = { dispatchEvent: function (e) { told.push(e.type, e.detail) } }
+                function CustomEvent(type, o) { this.type = type; this.detail = o.detail }
+                var location = { origin: '\(origin)', pathname: '\(path)', hash: '\(hash ?? "#" + code)' }
+                """)
+            js.evaluateScript(script)
+            XCTAssertNil(js.exception)
+            let told = js.evaluateScript("told")?.toArray() as? [String] ?? []
+            XCTAssertEqual(js.evaluateScript("window.talosConnect || ''")?.toString(), told.isEmpty ? "" : code)
+            return told
+        }
+        XCTAssertEqual(try said(), ["talos:connect", code])
+        XCTAssertEqual(try said(origin: "https://other.example.com"), [])
+        XCTAssertEqual(try said(path: "/threads"), [])
+        XCTAssertEqual(try said(hash: "#76543210765432107654321076"), [])
+        XCTAssertNil(ConnectFlag.script(for: URL(string: "https://mine.example.com/enroll#'+alert(1)+'")!))
+        XCTAssertNil(ConnectFlag.script(for: URL(string: "https://mine.example.com/threads#\(code)")!))
     }
 
     func testAReleaseRuntimeIgnoresTheBuildTimeURL() {

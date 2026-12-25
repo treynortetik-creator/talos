@@ -3,9 +3,14 @@
 // command or delete something remotely, and the truncated-JSON previews Claude Code relays. A call the floor cannot read is
 // "opaque": at least Changes files, always a mismatch, and the card says so.
 import { describe, expect, test } from 'bun:test'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { ExplainTag } from '@talos-app/protocol'
 import { permissionFloor } from '../src/permission/explain-floor.ts'
 import { explainRequestOf } from '../src/permission/explainer.ts'
+import { gitOnlyLooks, gitRunsOwn } from '../src/permission/git-look.ts'
 
 const D: ExplainTag = 'Deletes'
 const S: ExplainTag = 'Sends over the internet'
@@ -179,4 +184,28 @@ describe('opaque', () => {
     expect(f).not.toBeNull()
     expect(Date.now() - t).toBeLessThan(20_000) // a hang guard, not a speed claim
   })
+})
+
+test('a look with git is only a look, and a commit only a commit, when nothing of the project starts', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'talos-look-'))
+  const git = (...a: string[]) => spawnSync('git', ['-C', dir, ...a])
+  const verdicts = () =>
+    ['status', 'log', 'switch'].map((v) => gitOnlyLooks(['git', v], dir)).concat(gitRunsOwn(['git', 'commit'], dir))
+  expect(verdicts()).toEqual([false, false, false, false]) // no project
+  git('init', '-q', '--template=')
+  expect(verdicts()).toEqual([true, true, true, false])
+  for (const key of 'core.fsmonitor diff.external filter.x.clean remote.x.promisor url.x.insteadOf'.split(' ')) {
+    git('config', key, `touch ${dir}/ran`)
+    expect([key, ...verdicts(), existsSync(join(dir, 'ran'))]).toEqual([key, false, false, false, true, false])
+    git('config', '--unset', key)
+  }
+  git('config', 'hook.x.event', 'post-checkout')
+  expect(verdicts()).toEqual([true, true, false, false])
+  git('config', '--unset', 'hook.x.event')
+  git('config', 'core.hooksPath', 'own')
+  mkdirSync(join(dir, 'own'))
+  writeFileSync(join(dir, 'own/pre-commit'), '')
+  expect(verdicts()).toEqual([true, true, true, true])
+  writeFileSync(join(dir, 'own/post-index-change'), '')
+  expect(verdicts()).toEqual([false, true, false, true])
 })

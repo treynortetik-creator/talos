@@ -10,6 +10,7 @@ import { Sidebar } from '../../src/features/threads/Nav.tsx'
 import { QUIET_OPEN_KEY, quietThreadIds, setQuietOpen } from '../../src/features/threads/quietThreads.ts'
 import { setSidebarCollapsed } from '../../src/features/threads/sidebarPref.ts'
 import { ThreadList } from '../../src/features/threads/ThreadList.tsx'
+import { workingThreads } from '../../src/features/threads/workingThreads.tsx'
 import type { FakeClient } from '../../src/lib/fakeClient.ts'
 import { makeCard, renderWith, setup } from '../cards/helpers.tsx'
 
@@ -149,7 +150,7 @@ describe.each([
   it('folds a quiet thread away at the end, opens on a tap and remembers it', async () => {
     show(world())
     const toggle = await screen.findByRole('button', { name: 'Show 1 quiet thread' })
-    expect(toggle.textContent).toContain('Quiet')
+    expect(toggle.textContent).toBe('1')
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
     expect(row(/Trip/)).toBeNull()
     const notes = row(/Notes/) as HTMLElement
@@ -170,4 +171,10 @@ describe.each([
     expect(trip.compareDocumentPosition(row(/Notes/) as HTMLElement) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(screen.queryByRole('button', { name: /quiet/ })).toBeNull()
   })
+})
+
+it('marked as working: a session in a turn; none with the Mac offline', () => {
+  const threads = [{ thread_id: 'notes', state: 'busy', turn_started_at: ago(0) }]
+  const status = { supported: true, supervisor_online: true, threads } as unknown as WorkersStatusT
+  expect([true, false].map((on) => [...workingThreads(status, undefined, on, NOW)])).toEqual([['notes'], []])
 })

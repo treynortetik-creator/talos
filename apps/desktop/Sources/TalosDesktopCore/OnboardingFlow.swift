@@ -51,6 +51,10 @@ public struct OnboardingFlow: Equatable, Sendable {
   }
 
   public enum Mac: Equatable, Sendable {
+    /// The button Connect this Mac waits for the owner's press; nothing has been started.
+    case offer
+    /// The press was made: the window is being paired without the four words.
+    case connecting
     /// This Mac's own chat window is being signed in (the four words are answered in the small Talos window).
     case working
     case failed(String)
@@ -113,6 +117,12 @@ public struct OnboardingFlow: Equatable, Sendable {
     case macPaired
     case macFailed(String)
     case macTryAgain
+    /// The owner's own click on Connect this Mac (the coordinator checks the click before it sends this).
+    case connectMacPressed
+    /// "Check four words instead" under the button.
+    case wordsInsteadPressed
+    /// The try without the words did not end paired: go on with the four words.
+    case macNeedsWords
     /// "Set up without a server" on the failed Connect this Mac screen.
     case setUpWithoutServer
     case choosePhone
@@ -156,6 +166,10 @@ public struct OnboardingFlow: Equatable, Sendable {
     /// Sign this Mac's own chat window in (its four words are answered in the small Talos window).
     case startMacPairing
     case cancelMacPairing
+    /// Show the Connect this Mac button (watch the page); nothing is started.
+    case offerMacConnect
+    /// The press: one try without the four words.
+    case connectMac
     case startPairing
     case cancelPairing
     /// The owner's yes to the four words. Only ever from `wordsMatch` on a screen that showed them.
@@ -178,7 +192,11 @@ public struct OnboardingFlow: Equatable, Sendable {
   /// When the code on the phone step stops working.
   public private(set) var pairExpires: Date?
   public private(set) var start: Start = .idle
-  public private(set) var mac: Mac = .working
+  public private(set) var mac: Mac = .offer
+  /// The try without the words ended: the step says the four words are needed this time.
+  public private(set) var macNeedsWords = false
+  /// The button was pressed in this setup: it is never offered again.
+  private var macPressed = false
   /// The Claude row of the readiness screen.
   public private(set) var claude: ClaudeRowState = .checking
   /// The check could not run for a long while.
@@ -472,8 +490,13 @@ public struct OnboardingFlow: Equatable, Sendable {
       }
       if hasServer, !pinned {
         step = .thisMac
-        mac = .working
-        return [.startMacPairing]
+        if macPressed {
+          mac = .working
+          macNeedsWords = true
+          return [.startMacPairing]
+        }
+        mac = .offer
+        return [.offerMacConnect]
       }
       step = .phone
       return []
@@ -507,7 +530,26 @@ public struct OnboardingFlow: Equatable, Sendable {
 
     case .macTryAgain:
       guard step == .thisMac, case .failed = mac else { return [] }
+      // the page never came up, so the button was never pressed: it is offered again
+      mac = macPressed ? .working : .offer
+      return [macPressed ? .startMacPairing : .offerMacConnect]
+
+    case .connectMacPressed:
+      guard step == .thisMac, mac == .offer, !macPressed else { return [] }
+      macPressed = true
+      mac = .connecting
+      return [.connectMac]
+
+    case .wordsInsteadPressed:
+      guard step == .thisMac, mac == .offer else { return [] }
+      macPressed = true
       mac = .working
+      return [.startMacPairing]
+
+    case .macNeedsWords:
+      guard step == .thisMac, mac == .connecting else { return [] }
+      mac = .working
+      macNeedsWords = true
       return [.startMacPairing]
 
     case .setUpWithoutServer:

@@ -3,7 +3,6 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { clearLocalData } from '../../src/features/auth/session.ts'
 import { BellButton } from '../../src/features/bell/BellButton.tsx'
 import { useBellStore } from '../../src/features/bell/store.ts'
 import { useAnnounceBell, useBell } from '../../src/features/bell/useBell.ts'
@@ -23,7 +22,7 @@ afterEach(() => {
 function Host() {
   const { lines } = useBell()
   useAnnounceBell(lines.length)
-  return <BellButton count={lines.length} />
+  return <BellButton count={lines.length} fresh={false} />
 }
 const show = (client: FakeClient) =>
   render(
@@ -33,7 +32,8 @@ const show = (client: FakeClient) =>
       </MemoryRouter>
     </ClientProvider>,
   )
-const button = (n: number) => screen.getByRole('button', { name: `Waiting for you, ${n}` })
+const button = (n: number) =>
+  screen.getByRole('button', { name: n > 0 ? `Notifications, ${n} need${n === 1 ? 's' : ''} you` : /^Notifications/ })
 const act_ = async (user: ReturnType<typeof userEvent.setup>, title: string, what: string) => {
   await user.click(screen.getByRole('button', { name: `More actions for ${title}` }))
   await user.click(screen.getByRole('button', { name: what }))
@@ -56,21 +56,6 @@ it('Mark done reads only up to what was there at the tap', async () => {
   await user.keyboard('{Escape}')
   await waitFor(() => expect(read).toHaveBeenCalled())
   expect(read.mock.calls).toEqual([['bills', 5, { unreadThen: 0 }]])
-})
-
-it('sign-out drops the Undo rows, and nothing marked done is sent', async () => {
-  const user = userEvent.setup()
-  const client = world()
-  const done = vi.spyOn(client, 'markThreadDone')
-  const view = show(client)
-  await user.click(button(1))
-  await act_(user, BILLS, 'Mark done')
-  await act(async () => {
-    await clearLocalData({ clear: async () => {} } as never).catch(() => {})
-  })
-  view.unmount()
-  expect(useBellStore.getState().ghosts).toEqual([])
-  expect(done).not.toHaveBeenCalled()
 })
 
 const waitSince = (client: FakeClient, since: string | null) =>

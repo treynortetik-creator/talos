@@ -4,11 +4,11 @@
 // the shell validates what it receives from the page. Shells cannot do passkeys in a web view; they sign in with the
 // one-time setup code (`POST /api/auth/enroll/session`, docs/SPEC.md 5.3).
 //
-//   web -> native   ready · notify · badge · open_external · haptic · threads · pair_status · companion_state · companion_reply · terminal_view · terminal_resume · terminal_leave · modal_view · controls_view · pick_folder · shell_pane · shell_pane_close · run_witness · capture_ack · new_pair_code
-//   native -> web   navigate · compose · enroll_code · companion_reply_request · notify_permission · terminal_sessions · terminal_resume_result · terminal_select · run_result · folder_picked · capture_drop
+//   web -> native   ready · notify · badge · open_external · haptic · threads · pair_status · companion_state · companion_reply · terminal_view · terminal_resume · terminal_leave · modal_view · controls_view · pick_folder · dropped_folder · shell_pane · shell_pane_close · run_witness · capture_ack · new_pair_code
+//   native -> web   navigate · compose · enroll_code · companion_reply_request · notify_permission · terminal_sessions · terminal_resume_result · terminal_select · run_result · folder_picked · folder_dropped · capture_drop
 import { z } from 'zod'
 import { normalizeEnrollCode } from './enroll.ts'
-import { MsgId, ThreadId } from './ids.ts'
+import { FolderDropId, MsgId, ThreadId } from './ids.ts'
 
 export const NATIVE_SHELL_API = 1
 export const NATIVE_FEATURES_MAX = 32
@@ -218,6 +218,12 @@ const PickPath = z.string().max(512).regex(PICK_PATH)
  */
 export const NativePickFolder = msg('pick_folder', { req: PickReq, start: PickPath.optional() })
 
+// ---- a folder dropped on the Talos window (Mac app) ----
+/** The feature the Mac app lists in its user agent (`TalosFeatures/…,drop-folder`) when it can answer `dropped_folder`. */
+export const SHELL_FEATURE_DROP_FOLDER = 'drop-folder'
+/** A folder was just dropped on the page, which sees that but not where the folder is. It asks which one; the Mac app says so once. */
+export const NativeDroppedFolder = msg('dropped_folder', { req: PickReq })
+
 // ---- the owner's own shell in the Mac app's Terminal pane (docs/TERMINAL-PANE.md) ----
 /** The feature the Mac app lists in its user agent (`TalosFeatures/…,shell-pane`) when it lays a shell over the pane's slot. */
 export const SHELL_FEATURE_SHELL_PANE = 'shell-pane'
@@ -276,6 +282,7 @@ export const WEB_TO_NATIVE = {
   modal_view: NativeModalView,
   controls_view: NativeControlsView,
   pick_folder: NativePickFolder,
+  dropped_folder: NativeDroppedFolder,
   shell_pane: NativeShellPane,
   shell_pane_close: NativeShellPaneClose,
   run_witness: NativeRunWitness,
@@ -298,6 +305,7 @@ export const WebToNative = z.discriminatedUnion('type', [
   NativeModalView,
   NativeControlsView,
   NativePickFolder,
+  NativeDroppedFolder,
   NativeShellPane,
   NativeShellPaneClose,
   NativeRunWitness,
@@ -443,6 +451,19 @@ export const NativeFolderPicked = msg('folder_picked', {
   why: z.enum(['not_now', 'bad_name']).optional(),
 })
 
+/**
+ * The answer to `dropped_folder`: the name of the folder of the last drop on this window, told once and only right after the drop, and the
+ * random id the Mac app wrote it down under for its bridge. The page isn't told here where the folder is; the bridge's count names the folders above it
+ * (`files.folder_result` `place`). No name when there was none, or more
+ * than one, or it isn't on this Mac's own disks (`not_local`).
+ */
+export const NativeFolderDropped = msg('folder_dropped', {
+  req: PickReq,
+  name: z.string().min(1).max(255).nullable(),
+  drop: FolderDropId.optional(),
+  why: z.enum(['not_now', 'bad_name', 'not_local']).optional(),
+})
+
 // ---- the screenshot hotkey (Mac app): a capture dropped into a thread's composer, never sent by itself ----
 /** The feature the web lists in its `ready` when it can take `capture_drop`; the shell sends one only to a page that lists it. */
 export const WEB_FEATURE_CAPTURE_DROP = 'capture-drop'
@@ -477,6 +498,7 @@ export const NATIVE_TO_WEB = {
   terminal_select: NativeTerminalSelect,
   run_result: NativeRunResult,
   folder_picked: NativeFolderPicked,
+  folder_dropped: NativeFolderDropped,
   capture_drop: NativeCaptureDrop,
 } as const
 export const NativeToWeb = z.discriminatedUnion('type', [
@@ -491,6 +513,7 @@ export const NativeToWeb = z.discriminatedUnion('type', [
   NativeTerminalSelect,
   NativeRunResult,
   NativeFolderPicked,
+  NativeFolderDropped,
   NativeCaptureDrop,
 ])
 export type NativeToWebT = z.infer<typeof NativeToWeb>

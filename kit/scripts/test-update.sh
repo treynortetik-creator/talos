@@ -938,7 +938,7 @@ chron_world 1 1 1; out="$(chron_upd)"; rc=$?
 { [ "$rc" = 0 ] && [ "$(installs)" = 0 ] && [ "$(ownerline)" = "$(LB "couldn't check")" ] && grep -qF 'install.sh --copy' "$LOGF" && [ ! -e "$CH_HOME/PAUSED" ] && [ "$(cur)" = "releases/$V2" ]; } \
   && ok "Chronos does not answer within its deadline: not refreshed, said plainly, the update still succeeds" || no "a hung Chronos query blocked or refreshed (rc=$rc)" "$out"
 chron_world 1 1; touch "$CH_UNLOADED"; out="$(chron_upd)"; rc=$?
-{ [ "$rc" = 0 ] && grep -qx 'install --copy --quiet --no-load' "$CH_LOG"; } && ok "a scheduler that is not loaded is not loaded by the refresh (--no-load)" || no "the refresh did not keep --no-load (rc=$rc)" "$(cat "$CH_LOG" 2>/dev/null)"
+{ [ "$rc" = 0 ] && grep -qx 'install --copy --quiet --no-load' "$CH_LOG" && [ -z "$(ownerline)" ]; } && ok "a scheduler that is not loaded is not loaded by the refresh (--no-load), and no line says it was updated" || no "the refresh did not keep --no-load (rc=$rc)" "$(cat "$CH_LOG" 2>/dev/null)"
 chron_world 1 1; echo 14 > "$CH_RC"; out="$(chron_upd)"; rc=$?
 { [ "$rc" = 0 ] && [ "$(installs)" = 1 ] && [ "$(ownerline)" = "$(LC 'its installer stopped')" ] && grep -q 'exit 14' "$LOGF" && grep -q 'launchctl refused to load it' "$LOGF" && grep -q 'were refreshed' "$LOGF" && grep -qF 'install.sh --copy' "$LOGF" && [ "$(cur)" = "releases/$V2" ]; } \
   && ok "the installer fails after its copy (exit 14): the owner reads one short line with the log's path, the log says the files were refreshed, why, and the command to run by hand; the update is kept" || no "an after-copy failure was reported as not refreshed (rc=$rc)" "$out"

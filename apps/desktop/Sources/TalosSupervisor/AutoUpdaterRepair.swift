@@ -10,7 +10,10 @@ extension AutoUpdater {
   @discardableResult
   func restoreCheckout(_ p: AutoUpdate.Pending) -> Bool {
     // a checkout that is not a plain clone is not read by git here: the script refuses it too, and says so
-    if readableForRestore(p.checkout),
+    // `packages-due`: a way back was cut short while it installed the packages, so the commit alone says nothing
+    // `kit-before-swap`: the swap had moved the kit to the new release, and it is not back yet
+    let due = ["/packages-due", "/kit-before-swap"].contains { FileManager.default.fileExists(atPath: dir + $0) }
+    if !due, readableForRestore(p.checkout),
       git(p.checkout, ["rev-parse", "HEAD"]) == p.old_head, git(p.checkout, ["symbolic-ref", "--quiet", "--short", "HEAD"]) == p.old_ref
     {
       audit("restore_not_needed")
@@ -67,9 +70,10 @@ extension AutoUpdater {
 
   /// Every file of a settled update goes. Called only after `checkedBack` passed (or when nothing needed putting back).
   func clearUpdateFiles(_ p: AutoUpdate.Pending) {
-    for f in [pendingPath, resultPath, preparePath, scriptPath, dir + "/" + p.version, healthPath(p.version)] {
+    for f in [pendingPath, resultPath, preparePath, scriptPath, dir + "/packages-due", dir + "/" + p.version, healthPath(p.version)] {
       try? FileManager.default.removeItem(atPath: f)
     }
+    disarmGuard()
   }
 
   /// The record that needs repair, kept in memory as well as on disk: a disk that cannot be written must not make every look run the

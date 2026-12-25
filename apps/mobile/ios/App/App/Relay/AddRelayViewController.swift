@@ -4,13 +4,20 @@ import UIKit
 
 /// The native "Add your relay" sheet (BYOR 3.2): scan the setup QR, check the relay, confirm the HOST, save. The only way a link
 /// gets in is `handle(link:)`, called by the camera scan here (or by the DEBUG hook, compiled out of Release). A saved relay becomes
-/// the active one: Done puts a new web view controller in the window, built from it. Nothing is saved unless the Mac passes an attest
+/// the active one, and a new web view controller built from it takes the window. Nothing is saved unless the Mac passes an attest
 /// against the QR's key first (`AddRelayFlow.prepare`). This sheet does not run device/verify.
 final class AddRelayViewController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
     private let flow: AddRelayFlow
     private let runtime: RelayRuntime
     private var pending: PendingRelay?
     private var handled = false
+    /// The switch to the saved relay. Tests replace it.
+    var switchRelay: (SceneDelegate?, URL?) -> Void = { $0?.switchRelay(enrollURL: $1) }
+
+    /// The pairing under this sheet that never got past its enroll page (`TalosBridgeViewController.onlyEverEnrolling`). Tests set it.
+    lazy var unfinishedKeyId: () -> String? = { [weak self] in
+        (self?.view.window?.rootViewController as? TalosBridgeViewController)?.onlyEverEnrolling
+    }
 
     private let session = AVCaptureSession()
     private let sessionQueue = DispatchQueue(label: "talos.addrelay.camera")
@@ -77,7 +84,7 @@ final class AddRelayViewController: UIViewController, AVCaptureMetadataOutputObj
     func showScanner() {
         handled = false
         pending = nil
-        reset(title: "Add your Talos server")
+        reset(title: "Scan the code on your Mac")
         content.addArrangedSubview(label("On your Mac, click Talos in the menu bar, choose Mac Permissions & Startup, then Phone & Mac, and press Connect a phone. Then scan the code it shows.", style: .body, color: .secondaryLabel))
         cameraBox.backgroundColor = .secondarySystemBackground
         cameraBox.layer.cornerRadius = 16
@@ -98,26 +105,25 @@ final class AddRelayViewController: UIViewController, AVCaptureMetadataOutputObj
         content.addArrangedSubview(spinner)
     }
 
-    /// `replaces`: the pairings on this phone this one takes the place of, named before the owner says yes.
+    /// `replaces`: the pairings on this phone this one takes the place of, named before the owner says yes. One that was never
+    /// finished has nothing to lose and is not named.
     private func showConfirm(_ p: PendingRelay, replaces: [RelayProfile]) {
         pending = p
-        reset(title: "Add this Talos server?")
+        reset(title: "Connect to this Mac?")
         let host = label(p.host, style: .largeTitle, weight: .bold)
         host.accessibilityIdentifier = "addrelay.host"
         host.adjustsFontSizeToFitWidth = true
         host.minimumScaleFactor = 0.5
         host.numberOfLines = 2
         content.addArrangedSubview(host)
-        content.addArrangedSubview(label("Check this address. It must be the address you set up for Talos. If it looks even slightly different, cancel.", style: .callout, color: .secondaryLabel))
-        let kind = p.profile.kind == .hosted ? "Hosted Talos server" : "Your own Talos server"
-        content.addArrangedSubview(label(kind, style: .footnote, color: .secondaryLabel))
+        content.addArrangedSubview(label("Is your own Mac showing this code right now? Then connect. If someone sent you the code, cancel.", style: .callout, color: .secondaryLabel))
         if !replaces.isEmpty {
             let warning = label(Self.replaceWarning(replaces.map(\.label)), style: .callout, color: .systemOrange)
             warning.accessibilityIdentifier = "addrelay.replaces"
             content.addArrangedSubview(warning)
         }
         if let note = p.note { content.addArrangedSubview(label(note, style: .callout, color: .systemOrange)) }
-        content.addArrangedSubview(button("Add this Talos server", primary: true) { [weak self] in self?.save() })
+        content.addArrangedSubview(button("Connect", primary: true) { [weak self] in self?.save() })
         content.addArrangedSubview(button("Cancel", primary: false) { [weak self] in self?.dismiss(animated: true) })
     }
 
@@ -132,9 +138,9 @@ final class AddRelayViewController: UIViewController, AVCaptureMetadataOutputObj
         return "Couldn't save the Talos server on this phone. Nothing was added."
     }
 
-    /// True while a saved Mac waits at Done on top of the window: its code is still to be handed to the new page, so nothing may switch
+    /// True from the save until the switch to the saved Mac: its code is still to be handed to the new page, so nothing may switch
     /// Macs under it.
-    static func isWaitingAtDone() -> Bool {
+    static func isConnecting() -> Bool {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         for root in scenes.flatMap(\.windows).compactMap(\.rootViewController) {
             var top: UIViewController? = root
@@ -146,22 +152,9 @@ final class AddRelayViewController: UIViewController, AVCaptureMetadataOutputObj
         return false
     }
 
-    private func showSaved(_ p: PendingRelay) {
-        reset(title: "Talos server added")
-        // Only Done closes it, so a saved relay is always followed by the switch to it.
-        isModalInPresentation = true
-        let host = label(p.host, style: .largeTitle, weight: .bold)
-        host.accessibilityIdentifier = "addrelay.saved"
-        host.adjustsFontSizeToFitWidth = true
-        host.minimumScaleFactor = 0.5
-        content.addArrangedSubview(host)
-        content.addArrangedSubview(label("Saved on this phone. Talos will now connect to it.", style: .callout, color: .secondaryLabel))
-        content.addArrangedSubview(button("Done", primary: true) { [weak self] in self?.finish() })
-    }
-
     private func showError(_ message: String, settings: Bool = false) {
         stopCamera()
-        reset(title: "Couldn't add the Talos server")
+        reset(title: "Couldn't connect to your Mac")
         let l = label(message, style: .body)
         l.accessibilityIdentifier = "addrelay.error"
         content.addArrangedSubview(l)
@@ -185,18 +178,25 @@ final class AddRelayViewController: UIViewController, AVCaptureMetadataOutputObj
         Task { @MainActor in
             switch await flow.prepare(link: link) {
             case let .success(p):
-                do { showConfirm(p, replaces: try runtime.replaced(by: p)) } catch { showError(Self.saveError(error)) }
+                let unfinished = unfinishedKeyId()
+                do {
+                    showConfirm(p, replaces: try runtime.replaced(by: p).filter { $0.keyId != unfinished })
+                } catch { showError(Self.saveError(error)) }
             case let .failure(e): showError(e.message)
             }
         }
     }
 
     private func save() {
-        guard let p = pending else { return }
+        // A second press finds the sheet already modal: one save, one switch.
+        guard let p = pending, !isModalInPresentation else { return }
         do {
             guard runtime.store() != nil else { return showError("Talos can't save this on your phone. Update the Talos app.") }
             try runtime.save(p)
-            showSaved(p)
+            // No swipe closes it now, so a saved relay is always followed by the switch to it.
+            isModalInPresentation = true
+            content.arrangedSubviews.compactMap { $0 as? UIButton }.forEach { $0.isEnabled = false }
+            finish()
         } catch {
             showError(Self.saveError(error))
         }
@@ -208,7 +208,8 @@ final class AddRelayViewController: UIViewController, AVCaptureMetadataOutputObj
         let scene = presentingViewController?.view.window?.windowScene?.delegate as? SceneDelegate
         let enroll = pending.flatMap { RelayContext.enrollURL(origin: $0.profile.origin, code: $0.code) }
         pending = nil
-        dismiss(animated: true) { scene?.switchRelay(enrollURL: enroll) }
+        let go = switchRelay
+        dismiss(animated: true) { go(scene, enroll) }
     }
 
     // MARK: Camera

@@ -134,6 +134,8 @@ export type InterruptionHost = {
   startable(): boolean
   /** The interruption began while it played: a console line now, a Problem later if nothing brings the clip back. */
   interrupted(): void
+  /** What he listened with is gone (headphones out): stop, and start nothing that is still being prepared. */
+  routeLost(): void
   /** The clip is started again: a log line only (the success case). */
   trace(code: 'resumed'): void
   resume(): void
@@ -146,6 +148,11 @@ export function interruptionHandler(
 ): (e: AudioInterruption) => void {
   return (e) => {
     const key = host.key()
+    if (e.phase === 'routeLost') {
+      // Never on through the phone's own speaker: not by a retry, and not at the end of a call either.
+      calls.forget(true)
+      return host.routeLost()
+    }
     if (e.phase === 'began') {
       if (host.playing() || calls.holding()) host.interrupted()
       calls.began(key)

@@ -1,19 +1,13 @@
 // The fact under a card's title: the amount of a payment, a question's own words, a recipient in full.
-import { cleanup, render, screen } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { BellButton } from '../../src/features/bell/BellButton.tsx'
+import { beforeEach, describe, expect, it } from 'vitest'
 import { buildBell } from '../../src/features/bell/lines.ts'
 import { useBellStore } from '../../src/features/bell/store.ts'
-import { ClientProvider } from '../../src/lib/client.ts'
 import { card, NOW, world } from './world.tsx'
 
 beforeEach(() => {
   localStorage.clear()
   useBellStore.setState({ open: null, ghosts: [], opened: new Set() })
 })
-afterEach(cleanup)
 
 const factOf = (over: Record<string, unknown>) =>
   buildBell(world([card(over)]).store.getState(), { nowMs: NOW, localSnoozed: new Map() }).lines[0]?.fact
@@ -78,20 +72,6 @@ it('a thread’s name shows its hidden characters, in the title and beside the l
     ['thread', shown],
   ])
   expect(lines[1]?.title).toBe(`${shown} is waiting for you`)
-})
-
-it('a recipient is never cut', async () => {
-  const user = userEvent.setup()
-  const value = 'a.very.long.address.for.the.venue@example.com'
-  render(
-    <ClientProvider client={world([card({ destination: [{ label: 'To', value }] })])}>
-      <MemoryRouter>
-        <BellButton count={2} />
-      </MemoryRouter>
-    </ClientProvider>,
-  )
-  await user.click(screen.getByRole('button', { name: 'Waiting for you, 2' }))
-  expect(screen.getByText(`To ${value}`).className).not.toMatch(/clamp|truncate/)
 })
 
 it('an amount is never cut', () => {

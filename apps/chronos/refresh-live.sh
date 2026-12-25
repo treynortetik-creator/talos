@@ -2,7 +2,7 @@
 # refresh-live.sh: bring the INSTALLED Chronos (the copy in ~/.local/share/chronos) up to this checkout's apps/chronos. Talos's own updates call
 # it after they moved the checkout (talos-update.py, the Mac app's auto-update-apply.sh); you can run it by hand too. It says ONE plain line when
 # it did something or could not, and nothing when there was nothing to do. There are three lines, and only three:
-#   A  The scheduler was updated too.
+#   A  The scheduler was updated too. (Not said while launchd does not have it loaded: then only its files are new.)
 #   B  The scheduler wasn't updated this time (<a job was running | couldn't check | another update was doing it>). It'll try again soon.
 #      The scheduler wasn't updated this time (couldn't read its settings). It'll try again on the next update.
 #   C  The scheduler didn't finish updating (<its installer stopped>). Your Talos update is fine. Details: <the log>.
@@ -18,9 +18,13 @@
 #      exists, and the live copy is not the checkout itself.
 #   2. The scheduler runs from that copy: the tick's launchd plist names ~/.local/share/chronos. A Chronos that
 #      launchd runs from the checkout is never moved onto a copy. (One that runs from the other Talos checkout moves to this one, the way
-#      the kit installs it.)
+#      the kit installs it.) One that runs from this checkout itself has nothing to refresh, except as in 3.
 #   3. The copy differs from this checkout: bin lib ui hooks examples (the folders install.sh copies), __pycache__ left out. This is
 #      the whole test, so a refresh that was skipped or failed is caught up by the next update, and so is a copy that was already old.
+#      Or launchd starts the tick through the file "Talos" and that can't be run, or not through it yet (named-launcher.sh): then the
+#      installer runs too, where the scheduler runs now.
+# A launchd entry is rewritten only when the whole of it is what an installer wrote (chronos_entry_ours); any other stays as it is,
+# neither rewritten, reloaded nor unloaded, and the log says so.
 # Then, keeping how it was installed (a refresh never changes that): --no-ui when no UI agent is installed, --no-load when the tick is not loaded, and the config's workspace and ui_port. A config it cannot read means the options cannot be known:
 # no refresh, said plainly.
 # New starts are held while the files are replaced: `chronos hold` makes the PAUSED marker the tick already honours (an owner's own PAUSED is
@@ -183,6 +187,15 @@ other_talos_checkout() {
   done
   return 0
 }
+left_alone() { log "the scheduler's launchd entry was left as it is (changed by hand, or not readable)"; }
+starts_wrong() {
+  local src=0 why
+  [ -f "$SRC/named-launcher.sh" ] && . "$SRC/named-launcher.sh" || return 1
+  why="$(chronos_starts_wrong "$TICKFILE" "$PY" "$LIVE" "$SRC" "$REC" "$OTHER" 2>&1)" || src=$?
+  [ -z "$why" ] || log "the file named Talos that starts the scheduler: ${why##*$'\n'}"
+  [ "$src" != 2 ] || left_alone
+  [ "$src" = 0 ]
+}
 write_record() {
   local t
   t="$(mktemp "$(dirname "$REC_FILE")/.chronos-dir.XXXXXX" 2>/dev/null)" && printf '%s\n' "$SRC" > "$t" && mv -f "$t" "$REC_FILE" && return 0
@@ -208,7 +221,7 @@ move_record() {
   fi
   log "the scheduler now follows $SRC (it was set up from $OTHER, which was left as it is)"
 }
-OTHER=""; INPLACE=0
+OTHER=""; INPLACE=0; ONLYSTART=0   # ONLYSTART: it runs from this checkout, and only what launchd starts is to be put right
 if [ "$OLDMODE" = 0 ]; then
 # 1. installed, and Talos's own: this checkout's, or another Talos checkout's (OTHER)
 [ -n "$REC" ] && [ -f "$CFG" ] || exit 0
@@ -227,13 +240,15 @@ if tick_names "$LIVE"; then
   [ -f "$LIVE/bin/chronos" ] || exit 0                          # not installed as a copy: nothing to refresh
   [ "$(cd "$LIVE" && pwd -P)" != "$SRC" ] || exit 0             # the checkout itself is the live copy: it was refreshed by the update
   # 3. the copy differs from the checkout
-  if ! copy_differs; then [ -z "$OTHER" ] || move_record "$LIVE"; exit 0; fi
+  if ! copy_differs && ! starts_wrong; then [ -z "$OTHER" ] || move_record "$LIVE"; exit 0; fi
 elif [ -n "$OTHER" ] && { tick_names "$REC" || tick_names "$OTHER"; }; then INPLACE=1
 elif [ -n "$OTHER" ] && tick_names "$SRC"; then move_record "$SRC"; exit 0   # an earlier move stopped before the record
+elif [ -z "$OTHER" ] && { tick_names "$SRC" || tick_names "$REC"; } && starts_wrong; then INPLACE=1; ONLYSTART=1; NEWRUN="$SRC"
 else exit 0; fi
 fi   # (OLDMODE = 0: steps 1 to 3 do not apply to the old clone)
 COPYARGS=(--copy); COPYTXT=" --copy"
 [ "$OLDMODE$INPLACE" = 00 ] || { COPYARGS=(); COPYTXT=""; }   # the old clone moves the way the kit installs it: the installer decides on a copy
+[ "$ONLYSTART" = 0 ] || { COPYARGS=(--no-copy); COPYTXT=" --no-copy"; }   # it stays where it runs
 
 # the options that keep how it was installed
 cfgval() { "$PY" -c '
@@ -247,9 +262,9 @@ if not isinstance(d, dict):
 v = d.get(sys.argv[2])
 print("" if v is None else v)
 ' "$CFG" "$1" 2>/dev/null; }
-OPTS=()
+OPTS=(); NOTLOADED=0
 [ -f "${CHRONOS_LAUNCHAGENTS_DIR:-$HOME/Library/LaunchAgents}/io.github.chronos.ui.plist" ] || OPTS+=(--no-ui)
-"$LCTL" print "gui/$(id -u)/io.github.chronos.tick" >/dev/null 2>&1 || OPTS+=(--no-load)
+"$LCTL" print "gui/$(id -u)/io.github.chronos.tick" >/dev/null 2>&1 || { OPTS+=(--no-load); NOTLOADED=1; }
 WS=""; PT=""
 if [ -n "$PY" ]; then
   HD=""
@@ -289,8 +304,9 @@ LOCKED=1
 trap 'xrc=$?; release; settle_pending "$xrc"' EXIT
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 # the copy may have been refreshed by the one that held the lock a moment ago
-if [ "$INPLACE" = 1 ]; then tick_names "$REC" || tick_names "$OTHER" || exit 0
-elif [ "$OLDMODE" = 0 ] && ! copy_differs; then [ -z "$OTHER" ] || move_record "$LIVE"; exit 0; fi
+if [ "$ONLYSTART" = 1 ]; then starts_wrong || exit 0
+elif [ "$INPLACE" = 1 ]; then tick_names "$REC" || tick_names "$OTHER" || exit 0
+elif [ "$OLDMODE" = 0 ] && ! copy_differs && ! starts_wrong; then [ -z "$OTHER" ] || move_record "$LIVE"; exit 0; fi
 cannot() { detail "not refreshed: could not tell whether a job is running (no python3, a full disk, or Chronos did not answer in $DL seconds). It will be tried again soon. By hand, once no job is running: $BYHAND"; lineB "couldn't check"; exit 0; }
 if [ "$OLDMODE" != 0 ]; then
   # the shared guard (old-clone.sh): the clone checked again under the lock, new starts held, no job running
@@ -324,9 +340,15 @@ fi
 out="$(
   # Keep the capture shell alive until the watchdog finishes, so rollback runs while the hold and lock are still in place.
   trap ':' HUP INT TERM
+  export CHRONOS_KEEP_CHANGED=1 CHRONOS_ENTRY_DIRS="$LIVE"$'\n'"$REC"$'\n'"$OTHER"$'\n'"$OLDDIR"
   ch_step --group "$INSTALL_DL" install bash "$SRC/install.sh" ${COPYARGS[@]+"${COPYARGS[@]}"} --quiet ${OPTS[@]+"${OPTS[@]}"} 2>&1 </dev/null
 )"
 rc=$?
+if [ "$rc" = 0 ] && printf '%s\n' "$out" | grep -q '^left the launchd entry '; then
+  left_alone
+  # a scheduler that was to move stays where its entry has it, and the record with it
+  if [ "$OLDMODE$INPLACE" != 00 ] && printf '%s\n' "$out" | grep -q '^left the launchd entry io.github.chronos.tick ' && ! tick_names "$NEWRUN"; then exit 0; fi
+fi
 if [ "$rc" = 0 ] && [ "$OLDMODE" != 0 ]; then
   # the installer is done: the tick must now name the new runtime, then the agent hook, and only then the record (a move that stops
   # before the record is done again by the next update, which is why the record comes last)
@@ -372,7 +394,8 @@ if [ "$rc" = 0 ]; then
     move_record "$RUN" || exit 0
   fi
   log "refreshed: install.sh$COPYTXT --quiet finished (exit 0)"
-  lineA
+  # a scheduler that launchd does not run (the owner took it out, or an earlier load failed) got the files, no more: no line says it was updated
+  if [ "$NOTLOADED" = 1 ]; then log "the scheduler is not loaded, so nothing was said to the owner"; else lineA; fi
   exit 0
 fi
 # install.sh copies the runtime FIRST, then writes the config and plists and loads: after 11, 12, 14 and 15 the files are already the new ones
@@ -397,6 +420,6 @@ case "$rc" in
   *) did="the installer stopped, so the files may be only partly refreshed" ;;
 esac
 detail "installer exit $rc${why:+ ($why)}: $did. Your Talos update itself is fine and was not undone. By hand: $BYHAND"
-printf '%s\n' "$out" | tail -n 3 | while IFS= read -r l; do log "  installer said: $l"; done
+printf '%s\n' "$out" | tail -n 10 | while IFS= read -r l; do log "  installer said: $l"; done
 if [ "$rc" = 137 ]; then lineC "$why"; else lineC "its installer stopped"; fi
 exit 0

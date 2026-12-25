@@ -575,12 +575,6 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
         return { ok: false, status: '', why: 'Sign-in is not part of the demo.' }
       },
     },
-    async readReadiness() {
-      return {
-        claude: { found: true, tooOld: false },
-        account: { signedIn: true, planLabel: 'Claude Pro Subscription', problem: null },
-      }
-    },
     store,
     session,
     async sendOwnerFrame(frame) {

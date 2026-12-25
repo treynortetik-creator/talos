@@ -3,6 +3,7 @@
 //   - Every agent reply goes out as text at once; a spoken version follows as its own (silent) message.
 import type { AgentConfigT } from './config.ts'
 import { closesFence, fenceLine, markdownToPlain } from './markdown-plain.ts'
+import type { MessageT } from './models.ts'
 import { stripExternalBlocks } from './untrusted.ts'
 
 export const DRIVING_FEATURE = 'driving/1'
@@ -19,6 +20,22 @@ export const DETAILS_IN_THREAD = 'Details are in the thread.'
 /** The silent text the bridge posts (reply_to the reply) when the spoken version could not be made. It is for the screen, never read aloud. */
 export const VOICE_FOLLOW_UP_FAILED_TEXT =
   'The spoken version could not be delivered. The text reply is available above.'
+
+/** The audio of an agent's reply, which comes after its text: a file message, `reply_to` that text, with voice-reply audio alone. */
+export const isSpokenAudio = (m: MessageT): m is MessageT & { reply_to: string } =>
+  m.author === 'agent' &&
+  m.reply_to !== undefined &&
+  m.kind === 'file' &&
+  m.attachments.length > 0 &&
+  m.attachments.every((a) => a.role === 'voice_reply')
+
+/**
+ * What the bridge sends after a message it was asked to speak: its audio, or the fixed line that there is none. It belongs to that
+ * message and is no word of the agent's own, so it answers nothing the owner wrote since (worker/store.ts `answeredIn` says it in SQL).
+ */
+export const isSpokenFollowUp = (m: MessageT): boolean =>
+  isSpokenAudio(m) ||
+  (m.author === 'agent' && m.reply_to !== undefined && m.kind === 'text' && m.text === VOICE_FOLLOW_UP_FAILED_TEXT)
 
 type DrivingCfg = {
   voice_notes: Pick<AgentConfigT['voice_notes'], 'reply_with_voice'> & { driving_until?: string | null }

@@ -61,6 +61,7 @@ enum OnboardingLive {
     var deps = OnboardingCoordinator.Deps(pairing: LivePhonePairing(config: { model.supervisor.currentConfig() }, web: web))
     deps.macPairing = LiveMacPairing(config: { model.supervisor.currentConfig() }, web: web)
     deps.thisMacPinned = { web.signedIn }
+    deps.ownWindow = LiveOwnWindow(config: { model.supervisor.currentConfig() }, web: web)
     deps.home = home
     wirePermissionMode(&deps, userHome: home, model: model) { agent.firstRunPermissionMode = $0 }
     deps.provision = { progress, tools, ignoreSpace in
@@ -237,12 +238,15 @@ enum OnboardingLive {
   }
 
   /// "Copy details" from a screen that failed: a redacted block (version, step, the sentence on screen; home folder as ~, no user name) goes
-  /// on the pasteboard. A failed start adds what the supervisor wrote (`startDetails`). Nothing is opened and nothing is sent.
+  /// on the pasteboard. A failed start adds what the supervisor wrote (`startDetails`), "Connect this Mac" the app's last logged causes.
+  /// Nothing is opened and nothing is sent.
   static func copyDetails(
     reason: String?, step: String, version: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown",
     home: String = NSHomeDirectory(), user: String = NSUserName(), pasteboard: NSPasteboard = .general, talosHome: String? = nil
   ) {
-    let extra = step == OnboardingCopy.startTitle ? talosHome.map(startDetails) ?? [] : []
+    var extra: [String] = []
+    if step == OnboardingCopy.startTitle { extra = talosHome.map(startDetails) ?? [] }
+    if step == OnboardingCopy.macTitle { extra = PlainFailure.recent(["own window", "pairing", "window"]) }
     SignInAction.copy(DetailsBlock.block(step: step, reason: reason, version: version, home: home, user: user, extra: extra), to: pasteboard)
   }
 
@@ -530,16 +534,20 @@ final class LiveMacPairing: MacPairing {
   private func phaseChanged(_ p: PairingPhase) {
     guard running, controller.purpose == .thisMac else { return }
     switch p {
-    case .failed, .mismatch, .blocked(.notRunning), .blocked(.starting), .blocked(.claudeSignedOut): fail(OnboardingCopy.macFailed)
+    case .failed(let m): fail(OnboardingCopy.macFailed, m)  // every one is a fixed sentence of `PairingController`
+    case .mismatch: fail(OnboardingCopy.macFailed, "the words did not match")
+    case .blocked(.notRunning): fail(OnboardingCopy.macFailed, "the agent is not running")
+    case .blocked(.starting): fail(OnboardingCopy.macFailed, "the agent is still starting")
+    case .blocked(.claudeSignedOut): fail(OnboardingCopy.macFailed, "Claude is signed out")
     // the owner closed the small window (its X ends the try); the restart's own end of the old try is not that
-    case .idle where !controller.cancellingForRestart: fail(OnboardingCopy.macClosed)
+    case .idle where !controller.cancellingForRestart: fail(OnboardingCopy.macClosed, "the sign-in window was closed")
     default: break
     }
   }
 
   private func confirmed(exit code: Int32) {
     guard watching, controller.purpose == .thisMac else { return }
-    guard code == 0 else { return fail(OnboardingCopy.macFailed) }
+    guard code == 0 else { return fail(OnboardingCopy.macFailed, "program status \(code)") }
     waiting?.cancel()
     waiting = Task { [weak self] in
       guard let self else { return }
@@ -549,7 +557,8 @@ final class LiveMacPairing: MacPairing {
         waited += 0.2
       }
       guard !Task.isCancelled, self.watching else { return }
-      if self.web.signedIn { self.paired() } else { self.fail(OnboardingCopy.macNotSignedIn) }
+      if self.web.signedIn { return self.paired() }
+      self.fail(OnboardingCopy.macNotSignedIn, "the window did not sign in within \(Int(self.signedInWait)) s")
     }
   }
 
@@ -562,11 +571,13 @@ final class LiveMacPairing: MacPairing {
     onEvent?(.macPaired)
   }
 
-  private func fail(_ message: String) {
+  /// `cause` goes to the log: fixed words, a status or a number.
+  private func fail(_ message: String, _ cause: String) {
     guard running else { return }
     running = false
     waiting?.cancel()
     bound?.cancel()
+    PlainFailure.log("pairing", cause)
     onEvent?(.macFailed(message))
   }
 
@@ -578,7 +589,7 @@ final class LiveMacPairing: MacPairing {
     // the page already says it is signed in: there is nothing to connect, and no code is made
     if web.signedIn { return paired() }
     running = true
-    guard web.relay != nil else { return fail(OnboardingCopy.macFailed) }
+    guard web.relay != nil else { return fail(OnboardingCopy.macFailed, "no server address") }
     armBound()
     // a code from an earlier try (or the menu's) is ended first, then a fresh one is made for this window
     controller.restart(config: config(), web: web)
@@ -593,7 +604,7 @@ final class LiveMacPairing: MacPairing {
     bound = Task { [weak self] in
       try? await Task.sleep(nanoseconds: UInt64(limit * 1_000_000_000))
       guard !Task.isCancelled, let self, self.running else { return }
-      self.fail(OnboardingCopy.macFailed)
+      self.fail(OnboardingCopy.macFailed, "no answer in \(Int(limit)) s")
       self.controller.cancel()
     }
   }

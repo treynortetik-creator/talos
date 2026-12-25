@@ -52,8 +52,8 @@ The `nyx` job is a sixth, outside the five: it is selected only by a path under 
 Mobile does not read the web app: its `package.json` says the shell loads the relay origin and ships no web assets, and its tests do read `apps/web` (`apps/mobile/test/config.test.ts` reads `../../web/src`), which is harmless: the `check` job runs that test and is never skipped. `mod` and `image` are short (3 s and 15 to 30 s) and nothing here proves they can be dropped, so they always run. A change that
 spans classes runs the union: web and desktop together run check, desktop (+ mod, image). One unknown path anywhere in
 the change runs all five: the default is more, never less. Desktop is whatever `ci-desktop-gate.sh` says (it is still the one list
-of desktop paths; `ci-affected.sh` asks it, so there is no second gate). So two bridge files also run desktop, because desktop
-tests read them: `apps/bridge/src/claude-env.ts` and `apps/bridge/test/fixtures/agent-instructions/worker.txt`. Renames count
+of desktop paths; `ci-affected.sh` asks it, so there is no second gate). So `apps/bridge/src/claude-env.ts` also runs desktop,
+because a desktop test reads it. Renames count
 both paths (`--no-renames`) and a deleted file is a change. Names are read NUL-separated, so spaces, quotes and newlines in a path are one path.
 
 **The base, per job.** Each job is compared with the last commit where **that job** passed, not with the parent and not with

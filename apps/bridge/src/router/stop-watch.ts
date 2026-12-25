@@ -106,7 +106,8 @@ export type StopWatchDeps = {
 export const stopKey = (session: string, uuid: string) => `stop_reason:${session}:${uuid}`
 export const stopToldKey = (thread: string) => `stop_told:${thread}`
 
-type Look = { key: string; reason: StopReason; last: string | undefined }
+/** `due`: a stop inside its window, which ends once the session was quiet this long; until then the same file gives the same answer. */
+type Look = { key: string; reason: StopReason; last: string | undefined; due?: number }
 /** Wall time beyond the monotonic clock that counts as a sleep gap, kept at three normal poll intervals. */
 export const ASLEEP_GAP_MS = 3 * 10_000
 type Mode = { event?: 'turn_ended' | 'exited'; asked?: boolean; path?: string; session?: string }
@@ -350,15 +351,22 @@ export class StopWatch implements StopPort {
 
   private look(thread: string, path: string, key: string, quietMs: number, m: Mode, busy: boolean): Look {
     const hit = this.looks.get(thread)
-    // a cached answer with a pending stuck window is decided again: the quiet time moved
-    if (hit && hit.key === `${path}:${key}` && !(hit.reason.kind === 'none' && hit.reason.recheckInMs !== undefined))
-      return hit
+    if (hit && hit.key === `${path}:${key}`) {
+      if (hit.due === undefined) return hit
+      // its window is still open: only the time left moved
+      if (quietMs < hit.due) return { ...hit, reason: { kind: 'none', recheckInMs: hit.due - quietMs } }
+    }
     const r = readRun(path)
-    const reason = r
+    const reason: StopReason = r
       ? classifyStop(r.lines, { quietMs, exited: m.event === 'exited', busy })
-      : ({ kind: 'none' } as const)
+      : { kind: 'none' }
     const lastRow = r ? lastConversationRecord(r.lines) : undefined
-    const look = { key: `${path}:${key}`, reason, last: typeof lastRow?.uuid === 'string' ? lastRow.uuid : undefined }
+    const look: Look = {
+      key: `${path}:${key}`,
+      reason,
+      last: typeof lastRow?.uuid === 'string' ? lastRow.uuid : undefined,
+      ...(reason.kind === 'none' && reason.recheckInMs !== undefined ? { due: quietMs + reason.recheckInMs } : {}),
+    }
     this.looks.set(thread, look)
     return look
   }

@@ -6,7 +6,7 @@
 // While a message stands here the chat leaves it out (`inStrip`); it becomes a bubble once the agent has it.
 // A message sent while the agent is at work stands here from the start; one sent to a free agent is a bubble, and comes here only when it
 // still waits after FIRST_LOOK_MS. After that the Mac says what waits (`waiting.request`).
-import { type MessageT, ownValue, WAITING_EDIT_FEATURE, WAITING_WORDING } from '@talos-app/protocol'
+import { isSpokenFollowUp, type MessageT, ownValue, WAITING_EDIT_FEATURE, WAITING_WORDING } from '@talos-app/protocol'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { announce } from '../../lib/announce.ts'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
@@ -53,6 +53,7 @@ function unreadTail(messages: MessageT[] | undefined): MessageT[] {
   const tail: MessageT[] = []
   for (let i = (messages?.length ?? 0) - 1; i >= 0; i--) {
     const m = messages?.[i]
+    if (m && isSpokenFollowUp(m)) continue
     if (!m || m.author === 'agent') break
     if (m.author === 'owner' && m.kind === 'text') tail.unshift(m)
   }

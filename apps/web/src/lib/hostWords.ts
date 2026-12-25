@@ -168,7 +168,7 @@ const MAC_STEPS: HostSteps = {
  * The way to pair, for a computer not known yet (every first pairing: an unpinned device gets no features). A Mac never
  * needs a command: its app shows the code.
  */
-export const PAIR_WAYS = 'on a Mac, open the Talos app and use the code it shows'
+export const PAIR_WAYS = 'on a Mac, open the Talos app and use the code or setup link it shows'
 
 /**
  * What the Mac app's own window does to sign in: the menu item connects it, no command and no link to copy. The items are
@@ -180,7 +180,7 @@ export const MAC_APP_CONNECT =
 export const CONNECT_A_PHONE = 'Connect a phone…'
 /** Where a Mac makes a phone's setup link after setup, in a sentence's middle ("…, on your Mac, open…"). */
 export const PHONE_LINK_STEP = `on your Mac, open Mac Permissions & Startup, go to Phone & Mac and press ${CONNECT_A_PHONE}`
-export const MAC_PHONE_LINK = `${PHONE_LINK_STEP.replace(/^on/, 'On')}, which shows a code to scan with this phone or a link to paste here.`
+export const MAC_PHONE_LINK = `${PHONE_LINK_STEP.replace(/^on/, 'On')}, which shows a setup link to paste here. On a phone, you can scan the code it shows instead.`
 
 export function hostSteps(host: Host | null): HostSteps {
   if (host === 'mac') return MAC_STEPS

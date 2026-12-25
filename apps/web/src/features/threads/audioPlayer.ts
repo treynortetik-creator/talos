@@ -173,6 +173,7 @@ export const currentPartId = (): string | undefined => pieces.currentId()
 function loadSource(a: HTMLAudioElement, src: string, at: number, patch: Partial<AudioState>): void {
   startGen++
   pendingSeek = at > 0 ? at : null
+  moved = false // nothing of this source was heard yet: a pause before its first sound is a start that did not take
   fixing = false
   fixResume = false
   set({ src, failed: false, playing: false, ...patch })
@@ -395,8 +396,7 @@ function onEnded(): void {
   if (!done || fixing) return // a fix's seek to the end is not the clip ending
   if (pieces.next()) {
     // the next piece plays in the same element, or is still being made: wait here, wanted, and go on when it is added
-    if (!pieces.awaiting) return
-    wanted = true
+    if (!pieces.awaiting || !wanted) return
     disarmStallWatch()
     set({ playing: true, buffering: true, starting: false, cur: pieces.total() })
     pushPosition(false)
@@ -448,6 +448,7 @@ const lock = new LockScreen({
     playing: () => state.playing,
     startable: () => !wanted && !state.failed,
     interrupted: () => interrupted('native'),
+    routeLost: () => (wanted ? pause() : void pauseRequests++), // idle: a Listen still being made stays silent
     trace: (code) => infoAudioTrace(traceInput(code, { detail: 'native' })),
     resume: () => resume(), // the same start as the lock screen's Play: a refused play() shows on the row, as any refusal does
   }),
@@ -496,7 +497,7 @@ let askedPause = false
  * way round: a stale event cannot unset it.
  */
 let wanted = false
-/** The clip has moved since the last tap that started it: a pause from now on is a stop, not a start that did not take. */
+/** The clip has moved since its last tap or load: a pause from now on is a stop, not a start that did not take. */
 let moved = false
 /** Bumped by every start, open and stop: a refusal from an older start (its promise settles late) does nothing. */
 let startGen = 0
@@ -673,10 +674,8 @@ function startPlayback(recovery = false): void {
   const answered = applySession(true)
   lastSave = Date.now()
   wanted = true
-  if (!recovery) {
-    moved = false
-    if (!state.playing) set({ starting: true })
-  }
+  if (!recovery) moved = false
+  if (!recovery && !state.playing) set({ starting: true })
   if (!joins) armStallWatch(!recovery)
   if (!answered) {
     playNow(a, gen) // a browser: inside the tap
@@ -954,7 +953,7 @@ const active = (): boolean => wanted
 export const audioPlayer = {
   open,
   /** Inside a tap whose clip comes later: Safari then lets the element play without another tap. Silent, and takes no audio route. */
-  unlock: (): void => void (state.item || reloadElement(audio())),
+  unlock: (): void => (lock.listen(), void (state.item || reloadElement(audio()))),
   resume,
   pause,
   pauseRequestCount,

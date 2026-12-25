@@ -10,7 +10,7 @@ import { MCP_SIGNIN_NEVER, MCP_SIGNIN_READ_DENIED } from '../mcp-signin-files.ts
 import { realFileSync, walkLinks } from '../real-file.ts'
 import { appOnly, kitVendorDir, terminalOnly, terminalOnlyNames } from '../talos.ts'
 import { installerRefused } from './installer-words.ts'
-import { KEY_DIRS, KEY_FILES, MCP_ADDED_FILE } from './key-files.ts'
+import { FOLDER_DROP_PASS, KEY_DIRS, KEY_FILES, MCP_ADDED_FILE, PRIVATE_NAMES } from './key-files.ts'
 import { keysReadDecision } from './keys-guard.ts'
 import { spellings } from './path-spellings.ts'
 import { appHomeDirs, pipIntoApp } from './pip-guard.ts'
@@ -29,7 +29,7 @@ import {
   targetsOf,
   WRAPPERS,
 } from './shell-words.ts'
-import { disguisesSupervisorStart, FAKE_TTY, LOOSE_GATED, plainText } from './terminal-words.ts'
+import { disguisesSupervisorStart, FAKE_TTY, LOOSE_GATED, ownWindowRefusal, plainText } from './terminal-words.ts'
 
 export { KEY_DIRS, KEY_FILES } from './key-files.ts'
 
@@ -139,9 +139,8 @@ export function denyRules(cfg: GuardConfig): string[] {
     ...terminalOnlyNames('talos-app').map((n) => `Bash(talos-app ${n}:*)`),
     ...terminalOnlyNames('talos').map((n) => `Bash(talos ${n}:*)`),
     // app-only (talos.ts appOnly): the Mac app runs it, never a session
-    'Bash(talos-app guards:*)',
-    'Bash(talos-app join:*)',
-    'Bash(talos-app repair-agent-folder:*)',
+    'Bash(talos-app enroll-own-window:*)',
+    ...['guards', 'join', 'folder-drop', 'repair-agent-folder'].map((n) => `Bash(talos-app ${n}:*)`),
     ...SECRET_STORE_DENY,
   ]
   // needs-you prompts: the files the Mac and the bridge pass an answer through, in every thread's folder
@@ -156,8 +155,8 @@ export function denyRules(cfg: GuardConfig): string[] {
     ...PLUGIN_CHANGES.flatMap((s) => [`Bash(claude plugin ${s}:*)`, `Bash(claude plugins ${s}:*)`]),
     'Bash(talos-update:*)',
     'Bash(*talos-update.py*)',
-    'Bash(*enroll-pending*)',
-    ...['agent-request.json', MCP_ADDED_FILE].map((f) => `Bash(*${f}*)`),
+    ...['enroll-pending', 'own-window-used', 'enroll-own-window'].map((f) => `Bash(*${f}*)`),
+    ...['agent-request.json', MCP_ADDED_FILE, ...FOLDER_DROP_PASS].map((f) => `Bash(*${f}*)`),
     'Bash(*permission-mode-request.json*)',
     ...SUPERVISOR_NEVER.map((f) => `Bash(*${f}*)`),
     'Bash(*main-restart-check.json*)',
@@ -193,8 +192,8 @@ const SDK_LOGIN_ENV = 'sdk-host/login-env.json'
 // Holds per-thread nonces and Main's live proof, including threads created after launch.
 export const WORKER_PROOF_DIR = 'workers'
 export function sdkPrivateReadRules(home: string): string[] {
-  const workers = join(home, WORKER_PROOF_DIR)
-  return [`Read(/${join(home, SDK_LOGIN_ENV)})`, `Read(/${workers})`, `Read(/${workers}/**)`]
+  const all = [WORKER_PROOF_DIR, ...FOLDER_DROP_PASS].map((n) => join(home, n))
+  return [`Read(/${join(home, SDK_LOGIN_ENV)})`, ...all.flatMap((p) => [`Read(/${p})`, `Read(/${p}/**)`])]
 }
 
 /** Current home-file rules are merged into Main's installed guard settings at launch. */
@@ -230,7 +229,7 @@ export const HOME_NEVER = [
   'run/shell.sock',
   'run/shell-seen.json',
   ...LOCAL_CHAT_FILES,
-  'enroll-pending',
+  ...['enroll-pending', 'own-window-used'], // the second is the own-window enrolment's one run: removed, it runs again
   'guards',
   'guards.json',
   'tripwire.json',
@@ -244,8 +243,9 @@ export const HOME_NEVER = [
   // the secret store's folder on a computer with no keyring (secrets/store.ts): values sit in files here; a session goes through
   // `talos-app peer ...`, never the raw file
   'secrets',
-  // the undo copy store (undo/snapshot.ts): copies of folders, written and read only by the bridge; a turn never reads it
-  'undo',
+  // the undo copy store (undo/snapshot.ts): only the bridge touches it. A dropped folder: its copy under way, and what the bridge
+  // asks the Mac app about it
+  ...['undo', ...FOLDER_DROP_PASS],
   ...SIGNIN_NEVER,
   ...SUPERVISOR_NEVER,
   SDK_LOGIN_ENV,
@@ -329,7 +329,7 @@ export const HOME_WRITE_DENIED = [
   'mod.key',
   'apps/catalog.json',
   'auto-update',
-  'enroll-pending',
+  ...['enroll-pending', 'own-window-used'],
   ...KEY_FILES,
   ...KEY_DIRS,
   'guards',
@@ -360,7 +360,7 @@ export const HOME_WRITE_DENIED = [
   'secret-backend',
   'secrets',
   'python', // the app's own python: every hook runs it; read and run, never write (pip too: pip-guard.ts)
-  'undo', // the undo copy store: a planted copy would be restored into the owner's folder; only the bridge writes it
+  ...['undo', ...FOLDER_DROP_PASS], // only the bridge and the app write them: a planted undo copy would be restored, a changed answer would have other files copied than the card shows
   // the supervisor's worker events (worker-lifecycle/event-log.ts) and their one older file: the bridge acts on each line
   'worker-events.jsonl',
   'worker-events.jsonl.1',
@@ -393,8 +393,8 @@ const BARE_STEMS = [
   'guards.json',
   'tripwire.json',
   'tripwire.writing',
-  'enroll-pend',
-  ...['agent-request.json', MCP_ADDED_FILE],
+  ...['enroll-pend', 'own-window-used'],
+  ...['agent-request.json', MCP_ADDED_FILE, ...FOLDER_DROP_PASS],
   'permission-mode-request.json',
   'main-restart-check.json',
   'relay-redeploy-request.json',
@@ -712,7 +712,7 @@ function bashDecision(cmd: string, cfg: GuardConfig, cwd?: string): GuardDeny | 
     return {
       deny: 'Talos guard: run supervise start directly so the supervisor can check the session and the owner’s Stop.',
     }
-  const secret = secretStoreRefusal(cmd)
+  const secret = ownWindowRefusal(cmd) ?? secretStoreRefusal(cmd)
   if (secret) return { deny: secret }
   // install.sh: any command whose text names it (or a glob or brace that could build its name) is refused, bar its plan (installer-words.ts)
   const gated = installerRefused(cmd) ? 'install.sh --apply' : gatedIn(cmd)
@@ -729,7 +729,7 @@ function bashDecision(cmd: string, cfg: GuardConfig, cwd?: string): GuardDeny | 
             : gated && gated === appOnly(gated.split(' '))
               ? gated === 'repair-agent-folder'
                 ? 'Talos guard: `talos-app repair-agent-folder` is run by the Talos app and the installer, never by a session.'
-                : `Talos guard: \`talos-app ${gated}\` is run by the Talos app at each start of Main, never by a session.`
+                : `Talos guard: \`talos-app ${gated}\` is run by the Talos app ${gated === 'folder-drop' ? 'for a folder the owner dropped' : 'at each start of Main'}, never by a session.`
               : `Talos guard: \`talos-app ${gated}\` is human-only. Ask the owner to run it in Terminal.`,
     }
   // `claude plugin list` only reads; every other `claude plugin` word (install, enable, marketplace, none at all) is a change
@@ -787,7 +787,7 @@ function bashDecision(cmd: string, cfg: GuardConfig, cwd?: string): GuardDeny | 
     }
   // Resolve secret, key and proof paths against the folder each command runs in. Also refuse commands run within a private
   // directory, where tools such as recursive search can read files without taking an explicit path argument.
-  const privateDirs = ['secrets', ...KEY_DIRS, WORKER_PROOF_DIR, dirname(SDK_LOGIN_ENV)].flatMap((d) =>
+  const privateDirs = [...PRIVATE_NAMES, WORKER_PROOF_DIR, dirname(SDK_LOGIN_ENV)].flatMap((d) =>
     spellings(join(cfg.home, d)),
   )
   const keyPaths = [...KEY_FILES, SDK_LOGIN_ENV].flatMap((f) => spellings(join(cfg.home, f)))
@@ -841,8 +841,8 @@ function bashDecision(cmd: string, cfg: GuardConfig, cwd?: string): GuardDeny | 
     } else if (
       !l.includes('/') &&
       l.length >= 2 &&
-      // not the sign-in names: `sig*` is ordinary source (they have their own longer-stem rule below)
-      HOME_NEVER.some((n) => !SIGNIN_NEVER.includes(n) && n.startsWith(l)) &&
+      // not the sign-in names: `sig*` is ordinary source (a longer-stem rule below), nor `folder*` (private in the home, above)
+      HOME_NEVER.some((n) => ![...SIGNIN_NEVER, ...FOLDER_DROP_PASS].includes(n) && n.startsWith(l)) &&
       WRITES_STRICT.test(quiet(cmd))
     ) {
       return {

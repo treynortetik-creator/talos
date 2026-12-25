@@ -128,11 +128,11 @@ describe('finding a thread’s transcripts and filling the ledger from workers.j
     await backfillAllThreads(deps)
     expect(audits).toEqual([])
     const day = { sinceMs: Date.parse(`${DAY}T00:00:00Z`), untilMs: Date.parse('2026-08-02T00:00:00Z') }
-    expect(ledger.totals(day).total.turns).toBe(7)
-    expect(ledger.totals({ ...day, thread: 'pane' }).total.turns).toBe(2)
+    expect((await ledger.totals(day)).total.turns).toBe(7)
+    expect((await ledger.totals({ ...day, thread: 'pane' })).total.turns).toBe(2)
     // a restart: a new ledger on the same home, and the pass again, give the same numbers
     const after = new TokenLedger({ home, now: () => Date.parse(`${DAY}T23:00:00Z`) })
     await backfillAllThreads({ ...deps, ledger: after })
-    expect(after.totals(day).total).toEqual(ledger.totals(day).total)
+    expect((await after.totals(day)).total).toEqual((await ledger.totals(day)).total)
   })
 })

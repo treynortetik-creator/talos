@@ -2,7 +2,6 @@
 
 import { type CSSProperties, type ReactNode, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Outlet, useLocation, useMatch, useNavigate } from 'react-router'
-import { FirstRunGate } from './features/agent-config/FirstRun.tsx'
 import { BugReporter } from './features/bugreport/BugReporter.tsx'
 import { openBugReport } from './features/bugreport/store.ts'
 import { CardCodeSheet } from './features/cards/CardCodeSheet.tsx'
@@ -30,6 +29,7 @@ import { useMediaQuery } from './features/settings/useMedia.ts'
 import { BellArrival } from './features/start/BellArrival.tsx'
 import { DetailPanelContext } from './features/threads/DetailPanel.tsx'
 import { BottomBar, Sidebar, useNeedsYouCount } from './features/threads/Nav.tsx'
+import { NEW_THREAD_PATH } from './features/threads/newThread.ts'
 import { toggleSidebar, useSidebarCollapsed } from './features/threads/sidebarPref.ts'
 import { ThreadBanner } from './features/threads/ThreadBanner.tsx'
 import { useAgentName, useVisibleThreads } from './features/threads/useThreads.ts'
@@ -68,7 +68,8 @@ export function Shell() {
   // Home, the thread list and a thread show the agent's chats: with the Mac never connected they are empty, so say why instead.
   // Settings and Help stay reachable.
   const neverConnected = useNeverConnected()
-  const showsAgent = loc.pathname === '/' || loc.pathname === '/threads' || loc.pathname.startsWith('/t/')
+  const onNew = loc.pathname === NEW_THREAD_PATH
+  const showsAgent = loc.pathname === '/' || loc.pathname === '/threads' || onNew || loc.pathname.startsWith('/t/')
   const launch = useLaunchCover(loc.pathname, !neverConnected)
   const [detail, setDetail] = useState<{ node: ReactNode; title?: string } | null>(null)
 
@@ -154,15 +155,14 @@ export function Shell() {
     () => ({
       onAction: (entry: KeyEntry) => {
         if (DIALOG_GUARDED.has(entry.id) && dialogOpen(approving)) return true
-        // A route change closes the palette and unmounts the New thread editor with its draft: navigation waits until it is closed.
-        // The drawing editor over a picture holds navigation back the same way. The other boxes keep nothing the owner typed.
+        // The drawing editor over a picture holds navigation back until it is closed. The other boxes keep nothing the owner typed.
         // `topCard` is a `ui` entry that navigates too (to the top card).
         const navigates =
           entry.act.kind === 'thread' ||
           entry.act.kind === 'threadStep' ||
           entry.act.kind === 'nav' ||
           (entry.act.kind === 'ui' && entry.act.name === 'topCard')
-        if (navigates && (usePalette.getState().mode === 'new' || dialogHoldsWork())) return true
+        if (navigates && dialogHoldsWork()) return true
         return runAction(entry.act, ctx)
       },
     }),
@@ -215,7 +215,8 @@ export function Shell() {
                 <FirstScreenDrawn onDrawn={launch.onDrawn} />
               </Suspense>
             </main>
-            {!inThread && <BottomBar />}
+            {/* a new thread has no bar either, so the message box stays put when its first message makes it a thread */}
+            {!inThread && !(onNew && !neverConnected) && <BottomBar />}
           </div>
           {/* the thread's stacked panes (Files, Terminal, Pages), beside the reading column on a desktop (features/panes) */}
           {sessionThread && desktop && !detail && <PaneColumn threadId={sessionThread} />}
@@ -254,7 +255,6 @@ export function Shell() {
         <IdleAmphora />
         <ThreadBanner />
         <DriveOffNotice />
-        <FirstRunGate />
         <UpdateReady />
         <BugReporter />
         <CardCodeSheet />

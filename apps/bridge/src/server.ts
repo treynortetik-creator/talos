@@ -18,6 +18,7 @@ import { recordLiveVersion } from './apps/live-version.ts'
 import { agentInstructions, Bridge } from './bridge.ts'
 import { reportOldBun } from './bun-floor.ts'
 import { MAIN_SESSION_META, progressNotify, runCall } from './call-note.ts'
+import { resolveClaude } from './claude-path.ts'
 import { loadEnv, paths } from './config.ts'
 import { readJsonFile } from './fsutil.ts'
 import { recordHealthyStart } from './good-starts.ts'
@@ -37,19 +38,12 @@ import { createExplainerFromEnv } from './permission/explainer.ts'
 import { startDeclaration } from './permission/start-declaration.ts'
 import { trackWrites } from './stopping.ts'
 import { lockHolder } from './supervisor/lock.ts'
-import { APP_INSTRUCTIONS } from './tools/apps.ts'
+import { createThreadNamer } from './thread-namer.ts'
 import { listedTools } from './tools/common.ts'
 import { toolTableProblems } from './tools/index.ts'
 import { LiveTransport } from './transport.ts'
 import { createSpendMeterFromEnv } from './usage/spend-wiring.ts'
-import {
-  BRIDGE_COMMIT,
-  BRIDGE_DIRTY,
-  BRIDGE_VERSION,
-  CHANNEL_CAPABILITY,
-  MCP_SERVER_NAME,
-  REPO_DIR,
-} from './version.ts'
+import { BRIDGE_COMMIT, BRIDGE_VERSION, CHANNEL_CAPABILITY, MCP_SERVER_NAME, REPO_DIR } from './version.ts'
 
 async function main() {
   const loaded = loadEnv()
@@ -167,6 +161,8 @@ async function main() {
     })
     bridge.ctx.permission.setExplainer(explainer)
     log.info('permission explainer', { on: explainer !== undefined })
+    const claude = resolveClaude(process.env.PATH, undefined, process.env.HOME)
+    if (claude) bridge.ctx.threadNamer = createThreadNamer({ claude })
     // the company spend figure, asked of the owner's own claude (usage/); only a live bridge has a usage pool to hold it
     // (only while the relay is connected: with no app able to see the figure there is nothing to ask for)
     const relayLink = bridge.ctx.transport
@@ -186,12 +182,10 @@ async function main() {
       instructions: agentInstructions({
         worker: Boolean(worker),
         memory: bridge.ctx.config.config.threads.find((t) => t.id === env.workerThread)?.session_opts?.memory !== false,
-        appInstructions: env.apps ? APP_INSTRUCTIONS : undefined,
+        apps: Boolean(env.apps),
         nyxUrl: bridge.ctx.config.config.memory.nyx_url,
         trust: trustOn(bridge.ctx.config.config),
         env: process.env,
-        // the relay reports no version in hello or ready (only /healthz), so none is passed and the line is left out
-        self: { bridgeDir: REPO_DIR, commit: BRIDGE_COMMIT, dirty: BRIDGE_DIRTY },
       }),
     },
   )
@@ -220,7 +214,7 @@ async function main() {
     })
   }
   mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: listedTools(bridge.tools),
+    tools: listedTools(bridge.tools, worker ? 'worker' : 'main'),
   }))
   mcp.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
     const args = (req.params.arguments ?? {}) as Record<string, unknown>
@@ -235,6 +229,7 @@ async function main() {
         notify: progressNotify(req.params._meta?.progressToken, (n) => extra.sendNotification(n as never)),
         signal: extra.signal,
         mainSession: req.params._meta?.[MAIN_SESSION_META],
+        whenWritten: (run) => bridge.whenResultWritten(extra.requestId, run),
       },
       () => bridge.callTool(req.params.name, args),
     )

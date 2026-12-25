@@ -45,7 +45,7 @@ extension WorkerManager {
   /// typing, Claude starting one by itself) cannot be told from the repainting. Known gap, accepted: a pointer delivered before the screen
   /// went strange leaves a deaf, repainting thread with nothing owed; it holds as before, and the owner is told of it after 3 give-ups.
   private func deafPointerStuck(_ id: String, _ r: Runtime) -> Bool {
-    guard r.deaf.watch.noticed, !r.deaf.silent, r.pendingPointer, DeafWatch.isDeaf(why: r.deaf.lastWhy),
+    guard r.deaf.watch.noticed, r.pendingPointer, DeafWatch.isDeaf(why: r.deaf.lastWhy),
       let refusedAt = r.deaf.lastRefusalAwake, awake() - refusedAt < Self.refusalWins,
       r.entry.turn_started_at == nil, !r.enterOwed, !r.owed.leftover, r.needsYouPrompt == nil,
       r.promptWatch.current == nil, r.heldPrompt == nil, r.entry.dialog == nil,

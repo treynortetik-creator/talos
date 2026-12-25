@@ -80,7 +80,9 @@ type ListenerPlugin = {
 /** The plugin's `interruption` payload, read strictly: an unknown phase is dropped, and only a real `true` is a resume. */
 export function readInterruption(d: unknown): AudioInterruption | null {
   if (typeof d !== 'object' || d === null) return null
-  const { phase, shouldResume } = d as { phase?: unknown; shouldResume?: unknown }
+  const { phase, reason, shouldResume } = d as { phase?: unknown; reason?: unknown; shouldResume?: unknown }
+  // iOS can report lost headphones as an interruption with this reason; a newer shell says it by itself.
+  if (phase === 'routeLost' || (phase === 'began' && reason === 'routeDisconnected')) return { phase: 'routeLost' }
   if (phase === 'began') return { phase: 'began' }
   if (phase === 'ended') return { phase: 'ended', shouldResume: shouldResume === true }
   return null

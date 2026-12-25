@@ -24,6 +24,11 @@ import Testing
     #expect(mode == 0o600)
   }
 
+  @Test func theLastLinesAreKeptForCopyDetails() {
+    PlainFailure.log("own window", "kept for details")
+    #expect(PlainFailure.recent(["own window"]).contains("own window: kept for details"))
+  }
+
   @Test func noAddressHomeFolderOrUserNameIsWritten() {
     let s = PlainFailure.clean(
       "copy /Users/alex/Downloads/a.txt from https://example.invalid/f?key=abc123 for alex failed", home: "/Users/alex", user: "alex")

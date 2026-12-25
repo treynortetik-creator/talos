@@ -6,6 +6,7 @@ import { Database } from 'bun:sqlite'
 import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { VOICE_FOLLOW_UP_FAILED_TEXT } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import type { BridgeContext } from '../src/context.ts'
 import { pgidOf } from '../src/hub/server.ts'
@@ -197,6 +198,21 @@ describe('what the review found', () => {
     expect(store?.answeredIn('trip', 'trip', at)).toBe(true)
     post('packing', 'm_01JBF3V7Q8K2M4N6P8R0S2T4B2')
     expect(store?.answeredIn('trip', 'packing', at)).toBe(true)
+  })
+
+  test('the late audio of an earlier reply, or the line that there is none, answers nothing; a file sent as a reply does', async () => {
+    const hh = await hub()
+    const store = hh.bridge.router?.store
+    const at = Date.now() - 1000
+    const post = (n: number, json: object) =>
+      hh.bridge.ctx.store.db
+        .query("INSERT INTO messages (id, thread_id, created_at, author, json) VALUES (?, 'trip', ?, 'agent', ?)")
+        .run(`m_01JBF3V7Q8K2M4N6P8R0S2T4C${n}`, new Date().toISOString(), JSON.stringify({ reply_to: 'm_a', ...json }))
+    post(1, { kind: 'file', attachments: [{ role: 'voice_reply' }] })
+    post(2, { kind: 'text', text: VOICE_FOLLOW_UP_FAILED_TEXT, attachments: [] })
+    expect(store?.answeredIn('trip', 'trip', at)).toBe(false)
+    post(3, { kind: 'file', attachments: [{ role: 'attachment' }] })
+    expect(store?.answeredIn('trip', 'trip', at)).toBe(true)
   })
 })
 

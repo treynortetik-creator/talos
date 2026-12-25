@@ -126,6 +126,10 @@ verifies "$CUR" && verifies "$PREV" && no_temp "$D" && ok "both verify after the
 case "$OUT" in *"rolled back; now installed: "*"(build $VA)"*"(build $VB, abc1234) is kept as the previous version"*) ok "the rollback says which build is installed and which is kept" ;; *) bad "rollback summary line: $OUT" ;; esac
 OUT="$(run --rollback --dest "$D" --no-open --no-quit 2>&1)"; rc=$?
 [ "$rc" = 0 ] && [ "$(state)" = "$VB/$VA" ] && verifies "$CUR" && ok "rollback again goes forward: B is installed, A is kept" || bad "after the second rollback: exit $rc, $(state)"
+cp "$CUR/Contents/MacOS/Talos" "$T/main.bak"; head -c "$(wc -c < "$T/main.bak")" /dev/zero > "$CUR/Contents/MacOS/Talos"   # as a power cut leaves it
+OUT="$(run --rollback --dest "$D" --no-open --no-quit 2>&1)"; rc=$?
+[ "$rc" = 0 ] && [ "$(build_of "$CUR")" = "$VA" ] && verifies "$CUR" && ok "a damaged app is rolled back too: the kept version's signature decides" || bad "rollback of a damaged app: exit $rc, $(state): $OUT"
+run --app "$B" --dest "$D" --no-open --no-quit >/dev/null 2>&1; [ "$(state)" = "$VB/$VA" ] || bad "could not get back to B over A: $(state)"
 [ "$(snap "$FAKEHOME")" = "$home_before" ] && ok "two rollbacks left ~/.config/talos and the login item alone" || bad "a rollback changed something under HOME"
 [ ! -s "$STUBLOG" ] && ok "two rollbacks ran no tmux, launchctl, osascript or open (--no-open --no-quit)" || bad "a rollback called: $(tr '\n' ';' < "$STUBLOG")"
 if [ -n "$TMUX_BIN" ]; then

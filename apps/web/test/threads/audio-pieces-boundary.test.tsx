@@ -150,4 +150,29 @@ describe('a listen in pieces, at a piece boundary', () => {
     expect(getAudioState().playing).toBe(true)
     expect(getAudioState().refused).toBe(false)
   })
+
+  it('a pause in the moment a piece ends holds: the next one is loaded and waits for Play', async () => {
+    await start(item(2, true))
+    audioPlayer.pause()
+    endPiece()
+    await settle(2000)
+    expect(log.filter((l) => l.startsWith('play:'))).toEqual([])
+    expect([a.src, getAudioState().playing]).toEqual([part(1).src, false])
+  })
+
+  it('starts a later piece again when iOS pauses it before its first sound', async () => {
+    await start(item(2, true))
+    churn = false
+    Object.defineProperty(a, 'currentTime', { configurable: true, writable: true, value: 5 })
+    a.dispatchEvent(new Event('timeupdate')) // the first piece was heard
+    a.currentTime = 0
+    endPiece()
+    await settle(2)
+    paused = true
+    a.dispatchEvent(new Event('pause'))
+    expect(getAudioState()).toMatchObject({ playing: false, starting: true })
+    await settle(ROUTE_LANDS_MS * 2 + 200)
+    expect(log.filter((l) => l.startsWith('play:'))).toEqual([`play:${part(1).src}`, `play:${part(1).src}`])
+    expect(getAudioState().playing).toBe(true)
+  })
 })

@@ -261,6 +261,13 @@ export function traceParts(msg: unknown): Part[] {
       ...(num(meta.pre_tokens) !== undefined ? { preTokens: num(meta.pre_tokens) } : {}),
       ...(num(meta.post_tokens) !== undefined ? { postTokens: num(meta.post_tokens) } : {}),
     })
+  } else if (
+    m.type === 'system' &&
+    m.subtype === 'status' &&
+    (m.status === 'compacting' || m.compact_result === 'failed')
+  ) {
+    // the cut is under way (running) or did not work (failed); the finished cut is the compact_boundary above. The trigger is not told here.
+    out.push({ type: 'compact_boundary', status: m.status === 'compacting' ? 'running' : 'failed', trigger: 'auto' })
   } else if (m.type === 'system' && m.subtype === 'api_retry') {
     // a request that failed and will be tried again: the numbers, the HTTP status and the error word from the SDK's list, nothing else
     const status = m.error_status

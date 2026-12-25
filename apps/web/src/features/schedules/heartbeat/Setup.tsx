@@ -215,7 +215,7 @@ export function HeartbeatSetupScreen() {
               </select>
             )}
           </Field>
-          <NewThread className="self-start" defaultName="Heartbeat" onCreated={(id) => up('threadId', id)} />
+          <NewThread className="self-start" sheet={{ name: 'Heartbeat', onCreated: (id) => up('threadId', id) }} />
 
           {shown('form') ? (
             <p role="alert" className="m-0 text-sm text-danger">

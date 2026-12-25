@@ -6,15 +6,15 @@ import {
   labelOfPath,
   type PermissionRequestT,
 } from '@talos-app/protocol'
-import { render, screen, within } from '@testing-library/react'
+import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { talosToolWords } from '../../src/features/cards/talosToolWords.ts'
+import { faceWords, talosToolWords } from '../../src/features/cards/talosToolWords.ts'
 import { installAlwaysVisible } from '../helpers/intersection.ts'
 import { LiveCard, renderWith, setup } from './helpers.tsx'
 
 const NOW = Date.parse('2030-03-05T15:00:00.000Z')
-const make = (tool_name: string, input: unknown) =>
+const make = (tool_name: string, input: unknown, extra: object = {}) =>
   composePermissionCard({
     request: {
       request_id: 'abcde',
@@ -26,6 +26,7 @@ const make = (tool_name: string, input: unknown) =>
     thread_id: 'general',
     now: NOW,
     client_version: '2.1.312',
+    ...extra,
   })
 
 let restore = () => {}
@@ -58,12 +59,14 @@ describe('a permission card for a Talos tool', () => {
     expect(screen.getByRole('button', { name: /^Allow:/ })).toBeTruthy()
   })
 
-  it('Details still shows the whole raw call', async () => {
+  it('Details still shows the whole raw call, to its real end', async () => {
     const c = make('mcp__talos-app__config_propose', propose)
     renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
     await userEvent.click(screen.getByTestId('permission-open'))
     const sheet = screen.getByTestId('permission-details')
     expect(within(sheet).getByTestId('permission-call').textContent).toContain('"changes"')
+    expect(sheet.textContent).toContain('mcp__talos-app__config_propose')
+    expect(screen.getByTestId('permission-tail').textContent).toContain('"value":"dark"}]}')
   })
 
   it('the bound title and body are unchanged, so every other app still accepts Allow', () => {
@@ -84,6 +87,22 @@ describe('a permission card for a Talos tool', () => {
       title: 'Change 2 Talos settings',
       lines: ['Colour theme → "dark"', 'alerts → true', 'Why: "You asked"', 'In thread: "general"'],
     })
+  })
+
+  it('job_steps: the card names the job and its steps, never a change of settings', () => {
+    const start = { name: 'Trip \u2192 Rome', steps: ['Find flights', 'Book'] }
+    const said = words('job_steps', { thread_id: 'g', start })
+    expect(said && faceWords(said)).toMatchObject({ title: 'Keep track of a longer job?', unsure: false })
+    expect(said?.lines.slice(0, 3)).toEqual(['Job: "Trip \u2192 Rome"', 'Step 1: "Find flights"', 'Step 2: "Book"'])
+    expect(words('job_steps', { start, done: 'x' })).toBeUndefined()
+  })
+
+  it('wake_me: the time in everyday words; anything but a plain time stays as it was written', () => {
+    const face = (input: object) => faceWords(words('wake_me', input) ?? { title: '', lines: [] }).lines[0]
+    expect(face({ in_minutes: 30 })).toBe('In 30 minutes')
+    expect(face({ at: '2026-12-25T09:00' })).toBe('When: Friday, December 25, 2026, 9:00 AM')
+    const odd = ['2026-02-31T09:00', '2026-12-25T09:00:30', '2026-12-25T09:00+13:45', 'soon']
+    expect(odd.map((at) => face({ at }))).toEqual(odd.map((at) => `When: \u201c${at}\u201d`))
   })
 
   it.each([
@@ -109,30 +128,16 @@ describe('a permission card for a Talos tool', () => {
     const nine = Object.fromEntries([...Array(9).keys()].map((n) => [`k${n}`, n]))
     expect(talosToolWords(req('mcp__talos-app__wake_me', JSON.stringify(nine)))).toBeUndefined() // 9 fields
     expect(talosToolWords(req('mcp__talos-app__wake_me', 'nope'))).toBeUndefined()
-    expect(talosToolWords(req('mcp__talos-app__wake_me', JSON.stringify({ a: 'x'.repeat(300) })))).toBeUndefined()
     // hidden reasons (a redacted part): raw
     expect(talosToolWords(req(cp, JSON.stringify({ ...propose, reason: '[REDACTED]' })))).toBeUndefined()
   })
 
   it('marks a newline and U+2028 in a value, in the title and the lines', () => {
-    const w = talosToolWords(
-      req(
-        'mcp__talos-app__config_propose',
-        JSON.stringify({ ...propose, changes: [{ path: 'topic', value: 'a\nb\u2028c' }] }),
-      ),
-    )
+    const w = words('config_propose', { ...propose, changes: [{ path: 'topic', value: 'a\nb\u2028c' }] })
     expect(w?.title).not.toMatch(/[\n\u2028]/)
     expect(w?.title).toContain('⏎')
     expect(w?.lines.join('')).not.toMatch(/[\n\u2028]/)
     expect(w?.lines[0]).toContain('⏎')
-  })
-
-  it('Details name the real tool', async () => {
-    const c = make('mcp__talos-app__config_propose', propose)
-    renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
-    await userEvent.click(screen.getByTestId('permission-open'))
-    const sheet = screen.getByTestId('permission-details')
-    expect(sheet.textContent).toContain('mcp__talos-app__config_propose')
   })
 
   it('a call that fails closed is named by its tool, with the raw call in Details', async () => {
@@ -145,7 +150,6 @@ describe('a permission card for a Talos tool', () => {
 
   it('a tool that is not Talos\u2019s own gets its own title', () => {
     const c = make('Bash', { command: 'ls' })
-    render(<div />)
     renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
     expect(screen.getByRole('heading').textContent).toBe('Look into a folder?')
   })
@@ -153,17 +157,7 @@ describe('a permission card for a Talos tool', () => {
   // R1-1: a value is its JSON text, so different values never read the same
   it('values that differ read differently: quotes, null, numbers and trailing spaces', () => {
     const line = (v: unknown) => words('wake_me', { text: v })?.lines[0]
-    const all = [
-      line('empty'),
-      line(''),
-      line(null),
-      line('1'),
-      line(1),
-      line('x'),
-      line('x '),
-      line(true),
-      line('true'),
-    ]
+    const all = ['empty', '', null, '1', 1, 'x', 'x ', true, 'true'].map((v) => line(v))
     expect(new Set(all).size).toBe(all.length)
     expect(line('empty')).toBe('text: "empty"')
     expect(line(null)).toBe('text: null')
@@ -186,19 +180,7 @@ describe('a permission card for a Talos tool', () => {
 
   // R1-3
   it('a card that loses Allow stays raw, even with a valid config_propose input', () => {
-    const c = composePermissionCard({
-      request: {
-        request_id: 'abcde',
-        tool_name: 'mcp__talos-app__config_propose',
-        description: 'd',
-        input_preview: JSON.stringify(propose),
-      },
-      card_id: 'c_01JBF3V7Q8K2M4N6P8R0S2T4E0',
-      thread_id: 'general',
-      now: NOW,
-      client_version: '2.1.312',
-      repeated: true,
-    })
+    const c = make('mcp__talos-app__config_propose', propose, { repeated: true })
     renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
     expect(screen.queryByRole('button', { name: /^Allow:/ })).toBeNull()
     expect(screen.getByRole('heading').textContent).toBe('Use the connector \u201ctalos-app\u201d?')
@@ -217,13 +199,6 @@ describe('a permission card for a Talos tool', () => {
     expect(words('wake_me', { ['k'.repeat(120)]: 'v'.repeat(120) })).toBeUndefined()
   })
 
-  it('the tail line in Details shows the real end of the call', async () => {
-    const c = make('mcp__talos-app__config_propose', propose)
-    renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
-    await userEvent.click(screen.getByTestId('permission-open'))
-    expect(screen.getByTestId('permission-tail').textContent).toContain('"value":"dark"}]}')
-  })
-
   // R1-4: the settings card's own label for a known path, its value words only when they say more than the value and stay unambiguous
   it('every known setting label belongs to one path', () => {
     const rows = AGENT_SETTING_PATHS.filter((p) => p !== 'threads')
@@ -232,38 +207,24 @@ describe('a permission card for a Talos tool', () => {
     expect(rows.every((p) => labelOfPath(p) !== p)).toBe(true)
   })
 
-  it('a known setting uses its label; its value words only when they add something', () => {
+  // value words only when they add something: 7 and "7" both read "7 days", true and the string "on" both read "on", and when_voice
+  // and never both read "never", so the JSON text tells them apart; a path the settings card does not know, or a thread path, stays raw
+  it.each<[string, unknown, string]>([
+    ['media_keep_days', null, `${labelOfPath('media_keep_days')} → for good`],
+    ['media_keep_days', 7, `${labelOfPath('media_keep_days')} → 7`],
+    ['notifications.master', true, `${labelOfPath('notifications.master')} → true`],
+    ['voice_notes.reply_with_voice', 'when_voice', 'Spoken replies → "when_voice"'],
+    ['voice_notes.reply_with_voice', 'never', 'Spoken replies → "never"'],
+    ['nope.x', 1, 'nope.x → 1'],
+    ['threads.a b.name', 'x', 'threads.a b.name → "x"'],
+  ])('%s set to %j reads by its label, its value in words only when that is clear', (path, value, said) => {
+    const title = words('config_propose', { ...propose, changes: [{ path, value }] })?.title
+    expect(title).toBe(`Change a Talos setting: ${said}`)
+  })
+
+  it('a value the setting cannot hold gets no settings words', () => {
     expect(describeValue('media_keep_days', null)).toBe('for good')
-    const days = words('config_propose', {
-      ...propose,
-      changes: [{ path: 'media_keep_days', value: null }],
-    })
-    expect(days?.title).toBe(`Change a Talos setting: ${labelOfPath('media_keep_days')} → for good`)
-    // 7 and "7" both read "7 days", so the JSON text tells them apart; a value the setting cannot hold gets no settings words
-    const seven = (value: unknown) =>
-      words('config_propose', { ...propose, changes: [{ path: 'media_keep_days', value }] })?.title
-    expect(seven(7)).toBe(`Change a Talos setting: ${labelOfPath('media_keep_days')} → 7`)
     const window = words('config_propose', { ...propose, changes: [{ path: 'quiet_window', value: true }] })
     expect(window?.title).not.toContain('undefined')
-    // "on" is what both true and the string "on" read as, so the JSON text stays
-    const on = words('config_propose', { ...propose, changes: [{ path: 'notifications.master', value: true }] })
-    expect(on?.title).toBe(`Change a Talos setting: ${labelOfPath('notifications.master')} → true`)
-  })
-
-  it('a path the settings card does not know, or a thread path, keeps the raw path', () => {
-    expect(words('config_propose', { ...propose, changes: [{ path: 'nope.x', value: 1 }] })?.title).toBe(
-      'Change a Talos setting: nope.x → 1',
-    )
-    expect(words('config_propose', { ...propose, changes: [{ path: 'threads.a b.name', value: 'x' }] })?.title).toBe(
-      'Change a Talos setting: threads.a b.name → "x"',
-    )
-  })
-
-  it('a value description that two different values share is not used', () => {
-    // when_voice and never both read "never" on the settings card: the JSON text tells them apart
-    const at = (value: unknown) =>
-      words('config_propose', { ...propose, changes: [{ path: 'voice_notes.reply_with_voice', value }] })?.title
-    expect(at('when_voice')).toBe('Change a Talos setting: Spoken replies → "when_voice"')
-    expect(at('never')).toBe('Change a Talos setting: Spoken replies → "never"')
   })
 })

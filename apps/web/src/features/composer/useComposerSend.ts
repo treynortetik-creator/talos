@@ -19,9 +19,19 @@ import { MAX_MESSAGE_CHARS } from '../../lib/socketClient.ts'
 import type { Storage as AppStorage } from '../../lib/storage.ts'
 import type { useSessionController } from '../session/store.ts'
 import type { PhonePick, ReplyTarget } from './composerStore.ts'
-import { type Chip, clearDraftAfterSend, composerResets, saveDraft, useComposerStore } from './composerStore.ts'
+import {
+  type Chip,
+  clearDraftAfterSend,
+  composerResets,
+  endFirst,
+  giveBackFirst,
+  keepFirst,
+  saveDraft,
+  useComposerStore,
+} from './composerStore.ts'
 import { dropKept, holdWords } from './fileWords.ts'
 import { composeWithQuotes, type TerminalQuote } from './terminalQuote.ts'
+import { moveBox, ThreadNotMade, type ThreadStarter } from './threadStarter.ts'
 import { removeToSendWords } from './uploadError.ts'
 import { dropStoredReply } from './useReplyQuote.ts'
 
@@ -31,12 +41,17 @@ export const hasWords = (s: string) => s.replace(INVISIBLE, '').trim().length > 
 
 /** How the note about a pick still on its way begins; it goes once the pick is over. */
 export const PICK_WAIT = 'Waiting for your'
+const KEY_LEFT = 'The key you pasted was not kept. Paste it again.'
 export type Note = { kind: 'ok' | 'pending' | 'error'; text: string }
 
 export function useComposerSend(o: {
   client: TalosClient
+  /** Makes the thread this box's first message goes to. Absent: the thread is there. */
+  starter?: ThreadStarter | undefined
   storage: AppStorage
   threadId: string
+  /** The stored draft is in the box. */
+  loaded: boolean
   text: string
   taRef: RefObject<HTMLTextAreaElement | null>
   chips: Chip[]
@@ -53,13 +68,17 @@ export function useComposerSend(o: {
   setNote: Dispatch<SetStateAction<Note | null>>
   /** The "not sent" note is showing. */
   leftNote: MutableRefObject<boolean>
+  /** A pasted key waits above the box. Only that there is one is known here, never the key. */
+  holdsKey: MutableRefObject<boolean>
   keepFocus: (blurOnPhone?: boolean) => void
   emptyBox: () => void
 }) {
   const {
     client,
+    starter,
     storage,
     threadId,
+    loaded,
     text,
     taRef,
     chips,
@@ -73,6 +92,7 @@ export function useComposerSend(o: {
     setError,
     setNote,
     leftNote,
+    holdsKey,
     keepFocus,
     emptyBox,
   } = o
@@ -89,7 +109,9 @@ export function useComposerSend(o: {
   const picking = picks[0]?.what
   // the trimmed text, as send() counts it: a full-length message with a trailing newline still goes as a message
   const tooLong = text.trim().length > MAX_MESSAGE_CHARS
-  const canSend = (hasWords(text) || ready.length > 0 || quotes.length > 0) && !uploading && !picking
+  // The first message of a new thread is kept in the stored draft while the thread is made: not before that draft was read
+  const canStart = !starter || (starter.can && loaded)
+  const canSend = (hasWords(text) || ready.length > 0 || quotes.length > 0) && !uploading && !picking && canStart
 
   // What only a message can take along. A failed upload is not in it: it cannot go, and is said instead (noteNotUploaded).
   // Nor is a reply quote where skills are typed into the session: Send types them too, and the quote stays in the box.
@@ -118,6 +140,7 @@ export function useComposerSend(o: {
   /** Resolves true when a message was accepted (sent or queued); not when it was refused, had to wait, or ran as a command. */
   // biome-ignore lint/correctness/useExhaustiveDependencies: refs and state setters are stable; the list is kept as it was
   const send = useCallback(async () => {
+    if (!canStart) return
     const startedIn = generation.current
     const sentText = taRef.current?.value ?? text
     if (picking) {
@@ -158,7 +181,7 @@ export function useComposerSend(o: {
     const body = composed.text
     const sentQuotes = quotes
     // CC-C3: /compact, /clear, /model x ... typed out run as session controls when the mod's list knows them.
-    const typed = ready.length === 0 && sentQuotes.length === 0 ? session.typed(threadId, body) : null
+    const typed = !starter && ready.length === 0 && sentQuotes.length === 0 ? session.typed(threadId, body) : null
     if (typed) {
       emptyBox()
       setText('')
@@ -182,13 +205,14 @@ export function useComposerSend(o: {
     const resetsAtStart = composerResets()
     // A photo that failed to upload is not sent, and must not vanish unseen: it stays, with a line saying so.
     const left = chips.filter((c) => c.state === 'error')
+    const first = starter && keepFirst(storage, threadId, sentText, ready)
     setError(null)
     emptyBox()
     setText('')
     setChips(left.map((c) => ({ ...c, told: true as const })))
     if (sentQuotes.length > 0) useComposerStore.getState().clearQuotes(threadId)
     noteNotUploaded()
-    void clearDraftAfterSend(storage, threadId)
+    if (!first) void clearDraftAfterSend(storage, threadId)
     unlockChatAudio()
     getPlatform().haptic('light')
     keepFocus()
@@ -201,13 +225,31 @@ export function useComposerSend(o: {
       ...cur.filter((c) => !ready.some((s) => s.key === c.key)).map(({ told: _, ...c }) => c),
     ]
     let accepted = false
+    let to = threadId
     try {
-      const sent = await client.sendMessage({
-        threadId,
+      if (starter) {
+        to = await starter.make(hasWords(sentText) ? sentText : body, attachments)
+        if (composerResets() !== resetsAtStart) return // signed out meanwhile
+      }
+      const sending = client.sendMessage({
+        threadId: to,
         text: body,
         attachments,
         ...(replyTarget ? { replyTo: replyTarget.id } : {}),
       })
+      if (starter) {
+        moveBox(threadId, to, generation.current === startedIn ? (taRef.current?.value ?? '') : '')
+        if (generation.current === startedIn) {
+          emptyBox()
+          setText('')
+          void saveDraft(storage, threadId, '').catch(() => {})
+          // the held key stays behind with this box
+          if (holdsKey.current) useComposerStore.getState().setNotice(to, KEY_LEFT)
+        }
+        starter.open(to)
+      }
+      // Not before the message is stored to go out: until then the draft is its only copy on this device.
+      const sent = await sending.finally(() => first && endFirst(storage, threadId, first))
       accepted = true
       // The box just empties, which says nothing to a screen reader. A failure shows in the box's own alert instead.
       if (sent.state === 'sent') playChatSound('send')
@@ -223,15 +265,20 @@ export function useComposerSend(o: {
       // A sign-out wiped the composer while this was in flight: its words are not given back.
       if (composerResets() !== resetsAtStart) return
       const message =
-        e instanceof TalosClientError && e.code === 'too_large'
+        e instanceof ThreadNotMade || (e instanceof TalosClientError && e.code === 'too_large')
           ? e.message
           : "Couldn't send. Your message is still here."
-      if (generation.current !== startedIn) {
+      const here = generation.current === startedIn && to === threadId
+      if (first && to === threadId) giveBackFirst(threadId, first, here)
+      else if (first) void endFirst(storage, threadId, first)
+      if (!here) {
         // The owner left the thread while this was in flight: this box is gone. The words wait in the store for the
         // thread's box to take, with the failure line (see the effect that takes them).
-        setChips(giveBack)
-        useComposerStore.getState().addQuotes(threadId, sentQuotes)
-        useComposerStore.getState().addSendFailure(threadId, sentText, message)
+        useComposerStore.getState().setChips(to, giveBack)
+        useComposerStore.getState().addQuotes(to, sentQuotes)
+        useComposerStore.getState().addSendFailure(to, sentText, message)
+        // the files went along to the new thread: their words must not come back in this box too
+        if (to !== threadId) void dropKept(storage, threadId, fileKeys).catch(() => {})
         return
       }
       // Nothing was queued: give the words back without losing what was typed while it was in flight. A merged text
@@ -256,6 +303,8 @@ export function useComposerSend(o: {
     storage,
     threadId,
     client,
+    starter,
+    canStart,
     keepFocus,
     emptyBox,
     session,

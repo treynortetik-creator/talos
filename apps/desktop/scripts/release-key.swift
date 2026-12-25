@@ -12,8 +12,8 @@
 //
 // The key file is JSON {"v":1,"type":"se"|"software","key":"<base64>"}: for "se" the Enclave's wrapped blob (useless on any other
 // Mac), for "software" the raw private scalar. Nothing here prints a private key. The blob lives outside the repo
-// (~/.config/talos/release-key/<kid>.se by convention) and outside every backup. If this Mac is lost, the key is gone: each beta Mac
-// then needs one reinstall by hand with a new pinned key.
+// (~/.config/talos/release-key/<kid>.se by convention) and outside every backup. If this Mac is lost, this key is gone, and the
+// other pinned key signs the next release (docs/desktop.md, "Losing a release key").
 // Exit codes: 0 done; 1 a step failed (it says which); 64 bad arguments.
 import CryptoKit
 import Foundation

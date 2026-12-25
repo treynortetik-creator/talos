@@ -28,10 +28,12 @@ import { WakeMe } from '../wake-me/service.ts'
 import { WorkersReader } from '../worker/files.ts'
 import type { AdapterError, ChronosAdapter } from './chronos-adapter.ts'
 import { type Discovered, discover } from './discovery.ts'
+import { armDue, newDueState, onDue } from './due-timer.ts'
 import { InstanceRegistry } from './instances.ts'
 import { JobMemory } from './job-memory.ts'
 import { newBackgroundMemoryState } from './job-memory-background.ts'
 import { proposerKey, pruneScheduleKv, startedKey } from './kv-prune.ts'
+import { beforeRead, edgeAfter, type LastRead, lookAtJobs, onlyBeat, programMark } from './refresh-when.ts'
 import { noteSleep } from './run-sleep.ts'
 import {
   applyCard,
@@ -117,6 +119,7 @@ import { hasHeartbeatMeta } from './worker-scope.ts'
 
 export { RUN_TIMEOUT_MS, readChronosLimits, runTimeoutMs } from './run-limits.ts'
 export const RUNNER_EVERY_MS = 60_000
+/** The look whether the jobs are worth reading again (refresh-when.ts); run-sleep.ts counts on it too. */
 export const REFRESH_EVERY_MS = 30_000
 export const DISCOVER_EVERY_MS = 5 * 60_000
 export type ScheduleServiceDeps = {
@@ -155,7 +158,12 @@ export class ScheduleService {
   private queueTail: Promise<unknown> = Promise.resolve()
   private started = false
   stopped = false
-  private timers: { refresh?: unknown; runner?: unknown; discover?: unknown } = {}
+  timers: { refresh?: unknown; runner?: unknown; discover?: unknown; due?: unknown } = {}
+  /** The timer for the next job (due-timer.ts). */
+  readonly due = newDueState()
+  lastRead: LastRead = null
+  beatAt = 0
+  private program = ''
   private watchers: Array<{ close(): void }> = []
   private watchKey = ''
   private pokeTimer: ReturnType<typeof setTimeout> | null = null
@@ -408,9 +416,7 @@ export class ScheduleService {
       }
       tick()
     }
-    every('refresh', this.ctx.env.scheduleRefreshMs ?? REFRESH_EVERY_MS, async () => {
-      await this.refresh(true)
-    })
+    every('refresh', this.ctx.env.scheduleRefreshMs ?? REFRESH_EVERY_MS, () => lookAtJobs.call(this))
     every('runner', this.ctx.env.scheduleRunnerMs ?? RUNNER_EVERY_MS, () => this.runnerTick())
     every('discover', DISCOVER_EVERY_MS, () => this.rediscover())
   }
@@ -444,11 +450,14 @@ export class ScheduleService {
 
   private async rediscover() {
     const before = this.disc
+    const program = programMark(this.ctx.env)
+    if (before?.state === 'ready' && program === this.program) return this.armWatchers() // nothing new to ask
     this.disc = null
     const d = await this.ensure().catch(() => before as Discovered)
     // A probe that got no answer never replaces a ready Chronos: keep the working adapter until a real answer arrives.
     if (before && (before.state === d.state || (d.unanswered && before.chronos)))
       this.disc = before.chronos ? before : d
+    if (!d.unanswered) this.program = program
     this.armWatchers()
   }
 
@@ -500,14 +509,28 @@ export class ScheduleService {
   async refresh(fromLoop = false): Promise<ScheduleSnapshotT | null> {
     if (!this.disc) await this.ensure()
     if (fromLoop) this.chronos()?.invalidate()
+    const before = beforeRead.call(this)
     const snap = await this.safeSnapshot()
-    this.armWatchers()
-    if (!this.gate()) return snap
-    await this.noticesFor(snap)
-    await this.pauseJobsOfArchivedThreads(snap)
-    await this.syncBackgroundMemory(snap)
-    this.sendStatus(snap)
-    return snap
+    // false: the scheduler gave no answer. By time, not by object: another caller may have shared this very read
+    const read = snap.as_of === this.lastGood?.as_of
+    // a read that is not from the loop may share one up to 2 s old, so it does not count as having seen the files as they are now
+    if (!read) this.lastRead = null
+    else if (fromLoop) this.lastRead = { ...before, edge: edgeAfter(snap, before.at) }
+    try {
+      this.armWatchers()
+      if (!this.gate()) return snap
+      await this.noticesFor(snap)
+      await this.pauseJobsOfArchivedThreads(snap)
+      await this.syncBackgroundMemory(snap)
+      this.sendStatus(snap)
+      return snap
+    } finally {
+      if (read) armDue.call(this, snap) // last: a job that starts now finds its memory in place
+    }
+  }
+
+  onDue(...a: Parameters<typeof onDue>) {
+    return onDue.call(this, ...a)
   }
 
   /** What a card may say about Chronos and memory: it can give background jobs memory, it is too old to, or none was found. */
@@ -584,7 +607,7 @@ export class ScheduleService {
     this.watchKey = ''
   }
 
-  /** fs.watch on the scheduler's files; the 30 s poll backs it up (S3.2). Live bridge only. */
+  /** fs.watch on the scheduler's files; the 30 s look (refresh-when.ts) backs it up (S3.2). Live bridge only. */
   private armWatchers() {
     if (this.deps.watch === false || !this.gate()) return this.closeWatchers()
     const paths = (this.disc?.adapter.watchPaths() ?? []).filter((p) => existsSync(p))
@@ -595,7 +618,7 @@ export class ScheduleService {
     const open = this.deps.watchFn ?? quietWatch
     for (const p of paths) {
       try {
-        this.watchers.push(open(p, () => this.poke()))
+        this.watchers.push(open(p, (_event?: string, file?: string | null) => this.poke(file)))
       } catch {
         // the poll still runs
       }
@@ -606,8 +629,8 @@ export class ScheduleService {
     if (this.watchers.length > 0) this.poke()
   }
 
-  private poke() {
-    if (this.pokeTimer || this.stopped) return
+  private poke(file?: string | null) {
+    if (this.pokeTimer || this.stopped || onlyBeat.call(this, file)) return
     this.pokeTimer = setTimeout(() => {
       this.pokeTimer = null
       if (!this.gate()) return

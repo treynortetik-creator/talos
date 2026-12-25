@@ -1,6 +1,7 @@
 // The lines above the box: a calm note, an error, the too-long offer, and the reply bar.
 import { MAX_MESSAGE_CHARS } from '../../lib/socketClient.ts'
 import { IconAlert, IconClose } from '../../ui/icons.tsx'
+import { ShowDetails } from '../../ui/ShowDetails.tsx'
 import type { PhonePick, ReplyTarget } from './composerStore.ts'
 import type { Note } from './useComposerSend.ts'
 
@@ -18,11 +19,16 @@ export function NoteLine({ note }: { note: Note }) {
   )
 }
 
+/** Lines after the first are the exact cause, behind "Show details". */
 export function ErrorLine({ error }: { error: string }) {
+  const [first = '', ...more] = error.split('\n')
   return (
-    <p role="alert" className="m-0 mb-2 flex items-center gap-2 text-sm text-danger">
-      <IconAlert width={16} height={16} /> {error}
-    </p>
+    <>
+      <p role="alert" className="m-0 mb-2 flex items-center gap-2 text-sm text-danger">
+        <IconAlert width={16} height={16} /> {first}
+      </p>
+      {more.length > 0 && <ShowDetails>{more.join(' ')}</ShowDetails>}
+    </>
   )
 }
 

@@ -111,6 +111,8 @@ final class OnboardingCoordinator: ObservableObject {
     /// This Mac's own chat window sign-in, and whether that window is already signed in (the page said so).
     var macPairing: any MacPairing = NoMacPairing()
     var thisMacPinned: () -> Bool = { true }
+    /// Connect this Mac: the pairing of this window without the four words.
+    var ownWindow: any OwnWindowPairing = NoOwnWindow()
     /// "Copy details" on a screen that failed: the sentence on screen and the step's name; the live one puts a redacted block on the pasteboard.
     var copyDetails: (_ reason: String?, _ step: String) -> Void = { _, _ in }
     /// The Join a server screen's own machinery (the command, the window's address, the log). The live one is `JoinLive`.
@@ -160,6 +162,16 @@ final class OnboardingCoordinator: ObservableObject {
     var onEvent: ((OnboardingFlow.Event) -> Void)?
     nonisolated init() {}
     func start() {}
+    func cancel() {}
+  }
+
+  @MainActor final class NoOwnWindow: OwnWindowPairing {
+    var onEvent: ((OnboardingFlow.Event) -> Void)?
+    var onServer: ((String?) -> Void)?
+    var askedForYes: Bool { false }
+    nonisolated init() {}
+    func offer() {}
+    func connect(server: String) {}
     func cancel() {}
   }
 
@@ -223,6 +235,10 @@ final class OnboardingCoordinator: ObservableObject {
     }
     self.deps.pairing.onEvent = { [weak self] e in self?.send(e) }
     self.deps.macPairing.onEvent = { [weak self] e in self?.send(e) }
+    self.deps.ownWindow.onEvent = { [weak self] e in self?.send(e) }
+    self.deps.ownWindow.onServer = { [weak self] server in
+      if let self, self.extras.macServer != server { self.extras.macServer = server }
+    }
   }
 
   func setOpenURL(_ f: @escaping (URL) -> Void) { deps.openURL = f }
@@ -355,6 +371,8 @@ final class OnboardingCoordinator: ObservableObject {
       },
       replaceHelper: { [weak self] in self?.replaceHelper() },
       macTryAgain: { [weak self] in self?.send(.macTryAgain) },
+      connectMac: { [weak self] e, b in self?.connectMac(event: e, button: b) },
+      wordsInstead: { [weak self] in self?.wordsInstead() },
       setUpWithoutServer: { [weak self] in self?.send(.setUpWithoutServer) },
       copyDetails: { [weak self] in self?.copyDetails() },
       showAppleWindow: { [weak self] in self?.showAppleWindow() },
@@ -373,6 +391,23 @@ final class OnboardingCoordinator: ObservableObject {
     guard case .confirm = flow.pair, flow.step == .pair else { return }
     guard deps.pairing.approve(event: event, button: button) else { return }
     send(.wordsMatch)
+  }
+
+  /// Connect this Mac: only the owner's own click, on the offered button, starts it.
+  func connectMac(event: NSEvent?, button: NSButton) {
+    guard flow.step == .thisMac, flow.mac == .offer, extras.macServer != nil else { return }
+    guard NeedsYouPopupView.isRealClick(event, on: button) else {
+      SyntheticInput.flight.drop(event.map(SyntheticInputGuard.token(of:)) ?? 0)
+      return
+    }
+    send(.connectMacPressed)
+  }
+
+  /// The way for a keyboard or VoiceOver: today's flow, whose own answer still takes a real click.
+  func wordsInstead() {
+    guard flow.step == .thisMac, flow.mac == .offer else { return }
+    deps.ownWindow.cancel()
+    send(.wordsInsteadPressed)
   }
 
   /// "Yes, on my phone too": with somewhere to connect phones, the code and the four words; on a fresh Mac straight on, and the agent
@@ -401,6 +436,7 @@ final class OnboardingCoordinator: ObservableObject {
     perform(resume)
     refreshOldRelayWarning()
     keepPlace()
+    if flow.step == .thisMac, flow.mac == .offer { deps.ownWindow.offer() }
     // a window opened again on the readiness screen looks at Claude again (closing stopped the looking)
     if flow.step == .readiness, !resume.contains(.checkReadiness) { watchReadiness() }
   }
@@ -478,6 +514,8 @@ final class OnboardingCoordinator: ObservableObject {
       case .restartAgent: if !join.bridgeWillConnect { deps.restartAgent() }
       case .startMacPairing: deps.macPairing.start()
       case .cancelMacPairing: deps.macPairing.cancel()
+      case .offerMacConnect: deps.ownWindow.offer()
+      case .connectMac: deps.ownWindow.connect(server: extras.macServer ?? "")
       case .confirmWords: break  // already written by `wordsMatch`, on the real click
       case .declineWords: deps.pairing.decline()
       case .finish: finish()
@@ -862,6 +900,12 @@ final class OnboardingCoordinator: ObservableObject {
     if flow.step == .thisMac, flow.mac == .working {
       deps.macPairing.cancel()
       send(.macFailed(OnboardingCopy.macClosed))
+    }
+    if flow.step == .thisMac, flow.mac == .offer { deps.ownWindow.cancel() }
+    if flow.step == .thisMac, flow.mac == .connecting {
+      let asked = deps.ownWindow.askedForYes
+      deps.ownWindow.cancel()
+      send(.macFailed(asked ? OnboardingCopy.macClosedFinish : OnboardingCopy.macClosed))
     }
     // a code the owner has not confirmed is cancelled with the window, and the flow goes back to the phone choice with it: this coordinator is
     // reused when setup opens again in the same run, and it would draw the cancelled code with nothing waiting to confirm it

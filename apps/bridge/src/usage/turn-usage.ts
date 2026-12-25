@@ -28,11 +28,14 @@ export function resultChannels(usage: unknown): Channels {
   }
 }
 
-/** The hook the runner calls on a result: (thread, the result, when the turn started or null). Never throws into the runner. */
+/**
+ * The hook the runner calls on a result: (thread, the result, when the turn started or null). It never throws into the runner or rejects,
+ * and the runner does not wait: a result that comes while the ledger is still being opened is counted once it is.
+ */
 export function createTurnUsageHook(
   d: TurnUsageDeps,
-): (thread: string, result: SdkMessage, startedAt: string | null | undefined) => void {
-  return (thread, result, startedAt) => {
+): (thread: string, result: SdkMessage, startedAt: string | null | undefined) => Promise<void> {
+  return async (thread, result, startedAt) => {
     try {
       const subtype = (result.subtype ?? 'success') as SDKResultMessage['subtype']
       const status = normalizeClaudeTurnTokenUsage({ subtype, usage: result.usage }, false, 'completed')
@@ -46,11 +49,8 @@ export function createTurnUsageHook(
       const tokens = resultChannels(result.usage)
       const cost =
         typeof result.total_cost_usd === 'number' && result.total_cost_usd >= 0 ? result.total_cost_usd : undefined
-      const turn = d.ledger.recordLive({
-        key:
-          typeof result.uuid === 'string' && result.uuid.length > 0
-            ? result.uuid
-            : `${thread}:${d.ledger.nextTurn(thread)}`,
+      const turn = await d.ledger.recordLive({
+        ...(typeof result.uuid === 'string' && result.uuid.length > 0 ? { key: result.uuid } : {}),
         thread,
         sessionId: result.session_id ?? '',
         startMs: Number.isNaN(started) ? endMs - duration : started,

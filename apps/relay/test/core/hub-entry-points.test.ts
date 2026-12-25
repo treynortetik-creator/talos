@@ -163,6 +163,7 @@ describe('hub entry points, app socket', () => {
         'bug.context',
         'card.resolve',
         'config.patch',
+        'files.folder',
         'files.list',
         'files.put',
         'files.read',

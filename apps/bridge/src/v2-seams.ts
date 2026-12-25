@@ -8,8 +8,9 @@ export class ReadError extends Error {
   constructor(
     readonly code: ErrorCodeT,
     message: string,
+    options?: ErrorOptions,
   ) {
-    super(message)
+    super(message, options)
   }
 }
 
@@ -76,8 +77,6 @@ export interface SpeakServiceSeam {
   request(f: FrameOf<'speak.request'>): Promise<SpeakBody>
   /** A reply's `voice_text` audio, under the read-aloud parallel limit (waits for a slot). */
   synthesizeForReply(text: string, id: string): Promise<import('./tts.ts').TtsResult>
-  /** How long a reply waits for that audio before its text goes out alone. */
-  readonly replyWaitMs: number
   /** Shutdown: stops a voice command kept running between pieces. */
   stop?(): void
   /** The voice read aloud uses now: the first step in line ('command', 'local' or 'say'); null when there is none (not a Mac, no command). */

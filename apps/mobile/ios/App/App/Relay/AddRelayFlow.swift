@@ -30,7 +30,7 @@ enum AddRelayError: Error, Equatable {
         case .link(.noCode): return "This setup link has no pairing code. Show the code again on your Mac and scan it."
         case .link(.badFp): return "This setup link is damaged. Show the code again on your Mac and scan it."
         case .link(.dupFp): return "This setup link is not valid. Show the code again on your Mac."
-        case .noFp: return "This setup link is from an older Talos. Update Talos on your Mac and show the code again."
+        case .noFp: return "This code can't be used in the app. Make a new code on your Mac and scan that one. If it happens again, update Talos on your Mac."
         case let .unreachable(host): return "Couldn't reach \(host). Check that your Mac is online, then scan again."
         case let .notARelay(host): return "\(host) did not answer like a Talos server. Nothing was saved."
         case let .macUnreachable(host, why):

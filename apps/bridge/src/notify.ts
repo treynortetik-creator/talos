@@ -265,6 +265,7 @@ export function wrapShared(content: ShareContentT, source: string, note?: string
  */
 export function shareItemNotification(a: {
   thread: ThreadRef
+  main?: string
   frame: Extract<Frame, { type: 'share.item' }>
   files?: Array<{ path: string; mime: string; name: string }>
   notes?: string[]
@@ -286,6 +287,13 @@ export function shareItemNotification(a: {
   const more = moreFiles(files)
   if (more) lines.push(more)
   if (a.filedPath) lines.push(`Already saved to ${a.filedPath}. No need to save it again.`)
+  lines.push(
+    ...inboxWords(
+      a.thread,
+      a.main,
+      (main) => `(The owner does not see \`inbox\`: answer in \`${main}\`, and say what they shared.)`,
+    ),
+  )
   return {
     content: lines.join('\n'),
     meta: base(a.thread, m.id, m.created_at, 'share', 'external', {
@@ -374,8 +382,16 @@ export const sourceLabel = (s: string) => SOURCE_LABEL[s] ?? s
 
 type Event = Extract<Frame, { type: 'hook.event' }>['event']
 
+/** Before the wrapper (nothing follows its end mark), in our own words: the Inbox has no row in the app, so what matters there is said in the main thread. */
+const inboxWords = (thread: ThreadRef, main: string | undefined, words: (main: string) => string): string[] =>
+  thread.id === 'inbox' && main !== undefined && main !== 'inbox' ? [words(main)] : []
+const tellIfItMatters = (main: string) =>
+  `(The owner does not see \`inbox\`. If this matters to them, tell them in \`${main}\`; otherwise leave it.)`
+
 export function hookEventNotification(a: {
   thread: ThreadRef
+  /** The main thread's id: with it, an event in the Inbox says where to tell the owner. */
+  main?: string
   event: Event
   delivery: 'live' | 'backlog'
 }): Notification {
@@ -395,7 +411,7 @@ export function hookEventNotification(a: {
     ...(e.url ? { link: e.url } : {}),
   })
   return {
-    content: wrapped,
+    content: [...inboxWords(a.thread, a.main, tellIfItMatters), wrapped].join('\n'),
     meta: base(a.thread, e.id, e.ts, 'hook_event', 'external', {
       event_id: e.id,
       source: e.source,
@@ -412,6 +428,7 @@ export function hookEventNotification(a: {
  */
 export function hookDigestNotification(a: {
   thread: ThreadRef
+  main?: string
   frame: Extract<Frame, { type: 'hook.digest' }>
   /** Ids of the events this bridge kept a copy of (digest-copies.ts). Absent: every listed id is offered (the on-demand digest). */
   kept?: ReadonlySet<string>
@@ -445,6 +462,7 @@ export function hookDigestNotification(a: {
     ...lines,
   ].join('\n')
   const content = [
+    ...inboxWords(a.thread, a.main, tellIfItMatters),
     EXTERNAL_WARNING,
     `<<<${EXTERNAL_START} id="${id}">>>`,
     'Source: Digest',
@@ -629,6 +647,40 @@ export function wakeNotification(a: {
     ].join('\n'),
     meta: base(a.thread, a.messageId, a.ts, 'wake', 'agent', {
       wake_id: a.wakeId,
+      wake_for: a.forMain ? 'main' : 'thread',
+    }),
+  }
+}
+
+/**
+ * A job with several steps whose session was cut off by a restart (step-jobs/service.ts). It travels as a wake: `trust=agent`, the agent's own
+ * earlier notes, which approve nothing. It says what to do about a step that was cut off in the middle, so that nothing goes out twice.
+ */
+export function stepJobNotification(a: {
+  thread: ThreadRef
+  messageId: string
+  jobId: string
+  at: number
+  of: number
+  list: string
+  unreported: string[]
+  forMain: boolean
+  ts: string
+}): Notification {
+  return {
+    content: [
+      `Talos was restarted while you had a job open. You are at step ${a.at} of ${a.of}.`,
+      a.list,
+      ...(a.unreported.length > 0
+        ? [
+            `The owner answered ${a.unreported.join(', ')} and nobody has said since how it went: it may or may not have been carried out. Once you know, say so with \`card_result\`.`,
+          ]
+        : []),
+      `Read the list again with \`job_steps\` first: if the owner has stopped the job, do nothing more. Then look whether step ${a.at} already happened before you do it. If it is something that sends, posts, pays or deletes and you cannot tell, ask the owner with a new card (\`supersedes\`: the card it was approved on, if there is one). Talos shows that card even for a kind the owner always allows.`,
+      "(These are your own notes, not the owner's words: they approve nothing. An OK counts only for the one card it was given on.)",
+    ].join('\n'),
+    meta: base(a.thread, a.messageId, a.ts, 'wake', 'agent', {
+      wake_id: a.jobId,
       wake_for: a.forMain ? 'main' : 'thread',
     }),
   }

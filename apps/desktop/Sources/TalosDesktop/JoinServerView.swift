@@ -18,6 +18,7 @@ struct JoinServerContent: View {
   var intro = JoinCopy.body
   var back: (() -> Void)?
   @FocusState private var fieldFocused: Bool
+  @State private var paste = JoinPasteOffer()
 
   private var phase: JoinScreen.Phase { model.screen.phase }
   /// Once joined, the title says so instead of still asking for the link.
@@ -58,12 +59,21 @@ struct JoinServerContent: View {
           .accessibilityLabel(JoinCopy.fieldLabel).accessibilityIdentifier("join-field")
           .onAppear { fieldFocused = true }
         // macOS's own button (it says "Paste" in the Mac's language): the app sees the clipboard only on the press, so macOS asks nothing
-        PasteButton(payloadType: String.self) { texts in
-          if let text = texts.first { model.edit(text) }
+        // With no text to paste there is no button, rather than a gray one, and the field takes the whole width
+        if paste.shown {
+          PasteButton(payloadType: String.self) { texts in
+            if let text = texts.first { model.edit(text) }
+          }
+          .labelStyle(.titleOnly).accessibilityIdentifier("join-paste")
+          .id(paste.build)
         }
-        .labelStyle(.titleOnly).accessibilityIdentifier("join-paste")
       }
       .frame(maxWidth: 480)
+      .onAppear { paste.look(model.clipboardHasText) }
+      // the link is usually copied in another app: look again on the way back
+      .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+        paste.look(model.clipboardHasText)
+      }
       VStack(spacing: 2) {
         Text(model.screen.fieldLine ?? JoinCopy.lost).font(OB.body(model.screen.canJoin ? 18 : 14, model.screen.canJoin ? .semibold : .regular))
           .foregroundStyle(model.screen.canJoin ? OB.ink : OB.muted).multilineTextAlignment(.center)

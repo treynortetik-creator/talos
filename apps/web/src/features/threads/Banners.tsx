@@ -117,8 +117,8 @@ export function Banners() {
           </>
         ) : (
           <>
-            If your computer isn't asking: start pairing on it again ({PAIR_WAYS}), then open the new link here. Your
-            computer needs to be on.
+            If your computer isn't asking: start again on it ({PAIR_WAYS}), then open the new link here. Your computer
+            needs to be on.
           </>
         ),
     })

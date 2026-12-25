@@ -26,6 +26,7 @@ import {
   BrowserTabsFrame,
 } from './frames-browser.ts'
 import { CARD_CODE_FEATURE, CardCodeFrame, CardCreateFrame, CardResolveFrame, CardUpdateFrame } from './frames-cards.ts'
+import { FilesFolderFrame, FilesFolderResultFrame } from './frames-files-folder.ts'
 import { FilesPutFrame, FilesPutResultFrame } from './frames-files-put.ts'
 import { FilesSentFrame, FilesSentListFrame } from './frames-files-sent.ts'
 import { MemoryGraphFrame, MemoryGraphResultFrame } from './frames-memory-graph.ts'
@@ -145,6 +146,8 @@ export {
   CardCreateFrame,
   CardResolveFrame,
   CardUpdateFrame,
+  FilesFolderFrame,
+  FilesFolderResultFrame,
   FilesPutFrame,
   FilesPutResultFrame,
   FilesSentFrame,
@@ -634,8 +637,8 @@ export const DevicePinnedFrame = frame('device.pinned', {
   ok: z.boolean(),
   reason: z.enum(['declined', 'bad_binding', 'code_unknown', 'revoked']).optional(),
   /**
-   * The agent's first device ever, and the agent has never been set up (apps/bridge/src/agent-setup-state.ts): the app
-   * offers the setup interview by itself. Absent from an older bridge; an older app ignores it.
+   * Only from an older bridge: the agent's first device ever, on an agent never set up. An older app then started the setup
+   * interview by itself; now the bridge greets instead (apps/bridge/src/onboarding-hello.ts) and the app ignores this.
    */
   first: z.literal(true).optional(),
   /** With `ok`: the Mac had pinned this device before and it proved its key, so it signed in again and nobody was asked. */
@@ -1250,6 +1253,7 @@ export const V2_READ_RESPONSE_FOR = {
   'agents_md.read': 'agents_md.file',
   'agents_md.write': 'agents_md.file',
   'files.put': 'files.put_result',
+  'files.folder': 'files.folder_result',
   'files.sent': 'files.sent_list',
   'voice.local': 'voice.local_result',
   'memory.folders': 'memory.folders_result',
@@ -1379,6 +1383,8 @@ export const frameSchemas = {
   'agents_md.file': AgentsMdFileFrame,
   'files.put': FilesPutFrame,
   'files.put_result': FilesPutResultFrame,
+  'files.folder': FilesFolderFrame,
+  'files.folder_result': FilesFolderResultFrame,
   'files.sent': FilesSentFrame,
   'nyx.connect': NyxConnectFrame,
   'nyx.callback': NyxCallbackFrame,

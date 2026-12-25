@@ -29,6 +29,7 @@ import { basename, dirname, extname, isAbsolute, join } from 'node:path'
 import { promisify } from 'node:util'
 import {
   type AttachmentRefT,
+  FILES_FOLDER_WORDING,
   FILES_IMAGE_MAX,
   FILES_LIST_MAX,
   FILES_NAME_MAX,
@@ -48,8 +49,10 @@ import {
 } from '@talos-app/protocol'
 import { foldPath } from '../folders/service.ts'
 import { LEAD_MARKER } from '../lead/init.ts'
+import { walkLinks } from '../real-file.ts'
 import { openLooked, openResolvedNoFollow, readRegularFile } from '../safe-open.ts'
 import { ReadError } from '../v2-seams.ts'
+import { type DropSource, folderNoAccess } from './folder-drop.ts'
 import { listZip, ZipError } from './zip-directory.ts'
 
 export type FilesDeps = {
@@ -57,6 +60,8 @@ export type FilesDeps = {
   rootFor(threadId: string): string | null
   /** Never shown, even inside a thread's folder (the bridge's own home, Claude's config, the secret stores, ~/Library). */
   refused: readonly string[]
+  /** How a refused place is resolved (default realpathSync). The Mac app's child passes one that opens nothing (walkLinks). */
+  realOf?: (path: string) => string
   media: { uploadBytes(bytes: Uint8Array, name: string, mime: string, role: 'attachment'): Promise<AttachmentRefT> }
   listMax?: number
   textChunk?: number
@@ -140,6 +145,11 @@ const jsonBytes = (v: unknown) => Buffer.byteLength(JSON.stringify(v))
  */
 type Stop = { now: boolean; release?: () => void }
 
+/** In iCloud Drive's own folder (~/Library/Mobile Documents), whose files may not be on this Mac yet. */
+const inCloudDrive = (p: string) => `${foldPath(p)}/`.includes('/library/mobile documents/')
+/** Where macOS asks the owner before a program may open something: a drop gives the right to the dropped folder only. */
+const macAsks = (p: string) => /\/(desktop|documents|downloads|library)\/|^\/volumes\//.test(`${foldPath(p)}/`)
+
 export class FilesService {
   readonly available = true
   private readonly refused: string[]
@@ -153,7 +163,7 @@ export class FilesService {
       ...new Set(
         d.refused.flatMap((r) => {
           try {
-            return [foldPath(r), foldPath(realpathSync(r))]
+            return [foldPath(r), foldPath((d.realOf ?? realpathSync)(r))]
           } catch {
             return [foldPath(r)]
           }
@@ -270,9 +280,10 @@ export class FilesService {
   /**
    * The roots every `.talos-lead` marker at or above `dir` protects, folded (the lead fence's rule: all of them, not the nearest).
    * A marker is read only as a small regular file, never blocking (a named pipe in its place is not waited on); one that is
-   * there but cannot be read or understood refuses everything, as it does for a lead's `attach`.
+   * there but cannot be read or understood refuses everything, as it does for a lead's `attach`. `dropped`: the dropped folder. Above
+   * it, in a place macOS guards, a marker is only looked for (no question comes of that) and never opened: one that is there refuses.
    */
-  private async leadRoots(dir: string): Promise<string[]> {
+  private async leadRoots(dir: string, dropped?: string): Promise<string[]> {
     const roots: string[] = []
     for (let d = dir; ; d = dirname(d)) {
       const at = join(d, LEAD_MARKER)
@@ -284,6 +295,7 @@ export class FilesService {
         there = false
       }
       if (there) {
+        if (dropped !== undefined && !within(d, dropped) && macAsks(d)) this.refuse()
         const buf = readRegularFile(at, 64 * 1024)
         if (!buf) this.refuse()
         let protect: unknown
@@ -301,8 +313,10 @@ export class FilesService {
         for (const r of protect as string[]) {
           roots.push(foldPath(r))
           try {
-            roots.push(foldPath(realpathSync(r)))
-          } catch {
+            // for a dropped folder without opening anything: the path may lead to where macOS asks
+            roots.push(foldPath(dropped === undefined ? realpathSync(r) : walkLinks(r)))
+          } catch (e) {
+            if (dropped !== undefined && code(e) !== 'ENOENT' && code(e) !== 'ENOTDIR') this.refuse()
             // not there now: the path as written still counts
           }
         }
@@ -384,6 +398,53 @@ export class FilesService {
         }
       },
     }
+  }
+
+  /**
+   * A folder dropped in the Mac app (src/files/folder-drop.ts): as the disk spells it, when it is the very folder the app saw
+   * (`fileId`: its inode; the same path on another Mac is another folder), not a link, and by this pane's own rules neither
+   * hidden, refused nor lead-protected. `refuses` says the same of a path inside it, and `under` what the lead markers in folders
+   * below it protect. Opens nothing but those markers. Only the app's child calls this: the bridge has no right to the folder.
+   */
+  async droppedFolder(path: string, fileId: string): Promise<DropSource> {
+    const W = FILES_FOLDER_WORDING
+    // A Desktop or Documents that syncs with iCloud is still ~/Desktop and ~/Documents on the disk; dropped from the Finder's iCloud Drive
+    // its path may lead through iCloud's own folder, so there the real path decides.
+    const viaCloud = inCloudDrive(path)
+    if (!viaCloud && this.isRefused(path)) throw new ReadError('bad_frame', W.refused, { cause: 'refused place' })
+    let real: string
+    try {
+      const look = await fsp.lstat(path, { bigint: true })
+      real = await fsp.realpath(path)
+      const there = await fsp.lstat(real, { bigint: true })
+      if (!look.isDirectory() || String(look.ino) !== fileId || there.ino !== look.ino || there.dev !== look.dev)
+        throw new ReadError('bad_frame', W.notThere)
+    } catch (e) {
+      if (e instanceof ReadError) throw e
+      if (viaCloud) throw new ReadError('bad_frame', W.inCloud, { cause: e })
+      throw new ReadError('bad_frame', folderNoAccess(e) ?? W.notThere, { cause: e })
+    }
+    if (inCloudDrive(real)) throw new ReadError('bad_frame', W.inCloud)
+    const roots = (dir: string) =>
+      this.leadRoots(dir, real).catch((): never => {
+        throw new ReadError('bad_frame', W.refused, { cause: 'lead marker not readable' })
+      })
+    const lead = await roots(real)
+    const refuses = (p: string) => this.isRefused(p) || lead.some((r) => within(foldPath(p), r))
+    const hidden = real.split('/').some(hiddenName)
+    if (hidden || refuses(real))
+      throw new ReadError('bad_frame', W.refused, { cause: hidden ? 'hidden' : 'refused place' })
+    const under = async (dirs: string[]) => {
+      const below: string[] = []
+      for (const d of dirs) below.push(...(await roots(d)))
+      return (p: string) => below.some((r) => within(foldPath(p), r))
+    }
+    return { real, refuses, under }
+  }
+
+  /** Whether a dropped folder or a file in it is hidden or in a refused place, by the text of its path alone. */
+  refusesDropped(path: string): boolean {
+    return path.split('/').some(hiddenName) || this.isRefused(path)
   }
 
   /** The real path of `path` inside the thread's folder, or a refusal. */

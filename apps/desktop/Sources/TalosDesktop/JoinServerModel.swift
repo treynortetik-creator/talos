@@ -27,6 +27,8 @@ final class JoinServerModel: ObservableObject {
 
     /// A running SDK Main has a separately supervised bridge that connects by itself when its first server is added.
     var hostedMainRunning: @MainActor () -> Bool = { false }
+    /// Whether the clipboard holds text, asked without reading it (macOS may put a question to the owner for a read).
+    var clipboardHasText: @MainActor () -> Bool = { false }
 
     /// Nothing wired: the command is not found, nothing is read, copied, logged or changed. The default of a screen that is only drawn.
     static let inert = Deps(
@@ -59,6 +61,8 @@ final class JoinServerModel: ObservableObject {
   }
 
   var undoOffered: Bool { undoHost != nil }
+
+  func clipboardHasText() -> Bool { deps.clipboardHasText() }
 
   func send(_ e: JoinScreen.Event) {
     var next = screen

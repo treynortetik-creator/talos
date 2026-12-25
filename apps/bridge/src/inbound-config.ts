@@ -10,6 +10,7 @@ import { systemNotification } from './notify.ts'
 import { recordOwnerFolders } from './supervisor/owner-folders.ts'
 import { describeDefaultChange, describeThreadChanges } from './thread-changes.ts'
 import { forgetThreads, removedThreadIds } from './thread-forget.ts'
+import { isLateNewThread, noteAutoNames } from './thread-namer.ts'
 import { keptInboxThreadIds, removeGoneInboxes } from './worker/inbox.ts'
 
 export const configFrames = {
@@ -36,6 +37,9 @@ export const configFrames = {
           `can't delete thread "${t.id}": it has cards waiting. Answer or dismiss its waiting cards first`,
         )
     }
+    // the person was told long ago that the thread was not made: it must not turn up empty now
+    if (isLateNewThread(before.threads, (rawPatch as { threads?: unknown }).threads, f.ts, ctx.clock.now()))
+      return this.reject(it, 'mac_offline', 'Your Mac was away for too long. Send your message again.')
     const r = ctx.config.applyPatch(f.base_rev, rawPatch as Record<string, unknown>, ctx.clock.now())
     if (!r.ok) {
       ctx.log.warn('config.patch rejected', { code: r.code })
@@ -54,6 +58,7 @@ export const configFrames = {
     } catch (e) {
       ctx.log.warn('owner-folders.json not written: folder trust will ask on the phone', { why: (e as Error).message })
     }
+    noteAutoNames(ctx, before.threads, r.config.threads, (rawPatch as { threads?: unknown }).threads)
     ctx.permission.reconcile()
     ctx.log.info('config patched', { rev: r.config.rev })
     emitFolderEvents(ctx.log, before.threads, r.config.threads)

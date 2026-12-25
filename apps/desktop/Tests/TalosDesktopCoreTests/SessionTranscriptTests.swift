@@ -27,6 +27,10 @@ struct SessionTranscriptTests {
     #expect(SessionTranscript.isSaved(sessionId: Self.id, folder: root, claudeDir: claude), "found under any folder name: the id is the session")
     #expect(SessionTranscript.find(sessionId: Self.id, folder: agent, claudeDir: claude) == file, "the exact name first")
     #expect(!SessionTranscript.isSaved(sessionId: Self.id, folder: agent, claudeDir: root + "/other-claude"), "another config folder")
+    #expect(SessionTranscript.liveId(pid: 4242, claudeDir: claude) == nil, "no file: it cannot be told")
+    try fm.createDirectory(atPath: claude + "/sessions", withIntermediateDirectories: true)
+    fm.createFile(atPath: claude + "/sessions/4242.json", contents: Data(#"{"pid":4242,"sessionId":"\#(Self.id)"}"#.utf8))
+    #expect(SessionTranscript.liveId(pid: 4242, claudeDir: claude) == Self.id)
   }
 
   /// An id that is not a plain UUID is never turned into a path: it counts as saved, so the start resumes as before.

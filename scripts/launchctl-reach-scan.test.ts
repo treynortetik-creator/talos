@@ -54,8 +54,8 @@ describe('which shipped files change launchd', () => {
     expect(rl.indexOf('C.pretend_home()')).toBeGreaterThan(0)
     expect(rl.indexOf('[launchctl, "submit"')).toBeGreaterThan(rl.indexOf('C.pretend_home()'))
 
-    // The owner's Restart scheduler, and the load after an update: each asks notOwnHome (the TS twin of launchd-guard.sh) before its first
-    // call, and reaches the real tools only past it. The bootstrap both share is a private helper, called from these two alone.
+    // The owner's Restart scheduler, the load after an update, and the look at a job's time: each asks notOwnHome (the TS twin of launchd-guard.sh) before its first
+    // call, and reaches the real tools only past it. The bootstrap both share is a private helper, called from the first two alone.
     const RESTART = 'apps/bridge/src/schedules/restart-tick.ts'
     const rt = text(RESTART)
     const body = (head: string) => {
@@ -64,7 +64,7 @@ describe('which shipped files change launchd', () => {
       return rt.slice(at, rt.indexOf('\n}\n', at))
     }
     const helper = body('\nasync function bootstrapTick(run: ToolRun,')
-    const asking = [body('export async function loadTick('), body('export async function restartTick(')]
+    const asking = ['loadTick', 'restartTick', 'startLook'].map((f) => body(`export async function ${f}(`))
     const reaches = [...callers(RESTART), 'bootstrapTick(', 'runTool\n']
     for (const fn of asking) {
       const guard = fn.indexOf('if (!o.run && notOwnHome(o.home)) return')

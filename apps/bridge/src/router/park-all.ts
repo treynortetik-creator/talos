@@ -9,7 +9,7 @@ import {
   type WorkersFileT,
 } from '@talos-app/protocol'
 import { type BridgeContext, postSystemNotice } from '../context.ts'
-import { inboxRef } from '../main-wake/wiring.ts'
+import { noticeRef } from '../main-wake/wiring.ts'
 import { limitWaitDeadlineMs } from '../supervisor/limit-wait.ts'
 import { writeControl } from '../worker/files.ts'
 import { type GovernorReading, type GovernorWindow, governorWindows } from './governor.ts'
@@ -138,7 +138,7 @@ export class ParkAll {
       this.owed = false
       if (stillTrue) return
       void postSystemNotice(ctx, parkAllLine(known, now, ctx.config.config.timezone), {
-        thread: inboxRef(ctx),
+        thread: noticeRef(ctx),
         throwIfUnsent: true,
       }).catch((e) => {
         this.owed = true

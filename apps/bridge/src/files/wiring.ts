@@ -10,6 +10,7 @@ import { agentDirFromEnv } from '../last-good.ts'
 import { LEAD_SECRET_PATHS } from '../lead/fence.ts'
 import type { AgentsMdDeps } from './agents-md.ts'
 import { AGENTS_MD, AgentsMdService } from './agents-md.ts'
+import { FolderDropService, folderDropRequest, folderDropStaging } from './folder-drop.ts'
 import { FilesPutService } from './put.ts'
 import { type FilesDeps, FilesService } from './service.ts'
 
@@ -146,4 +147,14 @@ export function installFiles(
     now: o.now,
     ...(opts.filesPut ?? {}),
   })
+  // a folder dropped in the Mac app: the app reads it, the bridge puts the checked copy into the thread's folder, inside the same fence
+  if (process.platform === 'darwin')
+    ctx.folderDrop = new FolderDropService({
+      fencedDir: (id, dir) => files.fencedDir(id, dir),
+      refuses: (path) => files.refusesDropped(path),
+      request: folderDropRequest(o.talosHome),
+      staging: folderDropStaging(o.talosHome),
+      now: o.now,
+      log: ctx.log,
+    })
 }

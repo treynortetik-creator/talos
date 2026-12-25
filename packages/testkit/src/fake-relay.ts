@@ -519,6 +519,7 @@ export class FakeRelay {
       case 'bug.context_result':
       case 'agents_md.file':
       case 'files.put_result':
+      case 'files.folder_result':
       case 'voice.local_result':
       case 'secret.result':
       case 'secret.keys_result':

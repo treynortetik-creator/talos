@@ -354,7 +354,7 @@ public struct ThreadNotices: Equatable, Sendable {
     }
     // the deaf-thread alarm (WorkerDeaf.swift): not a prompt, a screen Talos cannot type into
     if prompt == WorkerNotice.refusedKind {
-      return "\(SupervisorNotice.needsYou): the \(name) agent has something on its screen Talos doesn't recognise, so Talos can't send it messages. Restarting it usually fixes this and keeps the conversation. Restart is in the thread's settings, under \"Its own agent\". If it stays that way, your messages wait for it. You can have Main take them from the card. Choose \(MacWords.agentScreenPath)."
+      return "\(name) is stuck and can't read your messages. Restarting it keeps the conversation: open the thread and choose Restart."
     }
     let what = prompt.isEmpty ? "a prompt" : "a '\(prompt)' prompt"
     if answeredOnPaneCard.contains(prompt) { return "\(SupervisorNotice.needsYou): the \(name) agent is waiting on \(what). Answer it on its card, or at the Mac." }

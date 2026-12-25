@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto'
 import { mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { webAddressesIn } from '../src/tools/pages.ts'
 import { AGENT_TOOL_NAMES, PAGE_BRIDGE_TOOLS, WORKER_THREAD_LOCKED_TOOLS } from '../src/tools/table.ts'
 import { type Harness, startHarness } from './helpers.ts'
 
@@ -195,5 +196,18 @@ describe('publish_page', () => {
     expect([...PAGE_BRIDGE_TOOLS]).toEqual(['publish_page'])
     expect(WORKER_THREAD_LOCKED_TOOLS).toContain('publish_page')
     expect(AGENT_TOOL_NAMES.filter((n) => /share|unshare/.test(n))).toEqual([])
+  })
+})
+
+describe('a page that asks the web for something', () => {
+  test('names a chart library, a font and a picture, and leaves plain links alone', () => {
+    const page = `<link rel="canonical" href="https://a.example/x"><a href="https://b.example/">b</a>
+      <script src="https://cdn.example/chart.js"></script><link rel="stylesheet" href="https://f.example/font.css">
+      <div style="background:url(https://i.example/bg.png)"></div><svg xmlns="http://www.w3.org/2000/svg"></svg>`
+    expect(webAddressesIn(new TextEncoder().encode(page))).toEqual([
+      'https://cdn.example/chart.js',
+      'https://i.example/bg.png',
+      'https://f.example/font.css',
+    ])
   })
 })

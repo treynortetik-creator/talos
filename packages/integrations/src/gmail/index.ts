@@ -27,7 +27,7 @@ export const integration: IntegrationModule & ModuleExtras = {
         starred: false,
         labels: [],
         forwarded: false,
-        text: 'If you can read this in your Inbox, the Gmail connection works.',
+        text: 'If you can read this, the Gmail connection works.',
         link: 'https://mail.google.com/mail/u/0/#all/test_thread',
       },
     ],

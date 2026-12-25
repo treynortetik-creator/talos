@@ -5,7 +5,7 @@
 import { SESSION_THREAD_COMMANDS_FEATURE, type SessionInventoryT } from '@talos-app/protocol'
 import type { BridgeContext } from '../context.ts'
 import * as frames from '../frames-out.ts'
-import { readThreadInventory } from '../sdk-thread/command-share.ts'
+import { readThreadInventory, threadInventoryStamp } from '../sdk-thread/command-share.ts'
 import { configSdkIds } from '../worker/files.ts'
 
 /** An unchanged list is sent again this often (Main's list does the same). */
@@ -19,6 +19,8 @@ export class ThreadInventoryFeed {
   private features: readonly string[] = []
   private readonly sent = new Map<string, { key: string; at: number }>()
   private checkedAt = Number.NEGATIVE_INFINITY
+  /** Each thread's last list read, and the files it came from: not read again while they are the same. A failed read is never kept. */
+  private readonly kept = new Map<string, { from: string; list: SessionInventoryT }>()
 
   constructor(private readonly ctx: BridgeContext) {}
 
@@ -50,8 +52,11 @@ export class ThreadInventoryFeed {
       const live = new Set<string>()
       for (const id of [...configSdkIds(ctx.paths.home)].slice(0, THREAD_INVENTORY_MAX_THREADS)) {
         live.add(id)
-        const read = readThreadInventory(ctx.paths.home, id)
+        const from = threadInventoryStamp(ctx.paths.home, id)
+        const kept = this.kept.get(id)
+        const read = kept?.from === from ? kept.list : readThreadInventory(ctx.paths.home, id)
         if (!read) continue
+        this.kept.set(id, { from, list: read })
         const inv = frames.wireInventory(read, this.features)
         const key = JSON.stringify([inv.commands, inv.supported_models])
         const was = this.sent.get(id)
@@ -62,6 +67,7 @@ export class ThreadInventoryFeed {
         )
       }
       for (const id of this.sent.keys()) if (!live.has(id)) this.sent.delete(id)
+      for (const id of this.kept.keys()) if (!live.has(id)) this.kept.delete(id)
     } catch (e) {
       ctx.log.warn('thread inventory not sent', { error: (e as Error).message })
     }

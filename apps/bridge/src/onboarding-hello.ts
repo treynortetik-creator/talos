@@ -1,5 +1,5 @@
-// The agent's first hello at the end of the Mac app's setup. A HIDDEN first turn: the owner sees one quiet row in the thread
-// ("Your agent is ready."), never a bubble that looks like they wrote it, and the agent gets a FIXED template from the bridge.
+// The one greeting a new person gets, in their main chat, with buttons under it. The bridge posts it itself, from a FIXED text, so it is
+// there at once and also when Claude is signed out. The agent gets a fixed note about it: what was said, and how to go on.
 //
 // How it is asked for: the Mac app writes `$TALOS_APP_HOME/onboarding/hello.json` (the same kind of local request file as
 // `auto-update/check-now.json`, the other way round): `{"v":1,"action":"hello","phone":"connected"|"not_connected","ts":<ISO>}`. There is
@@ -7,59 +7,57 @@
 // the file can choose only between the fixed templates below, never any text. The file is trusted only for what it is: a real file (not a
 // link) this user owns, that nobody else can write, small, one known shape with no other keys, and recent.
 //
-// What it is not: the owner's words. The notification is kind `onboarding`, trust `system`; it goes through none of the owner-message
-// paths, so `last_owner_ts`, `last_owner_device` (agent-cli's since-owner-spoke gates) and the owner rows never move for it. The row it
-// posts is author `system`.
+// The Mac app asks at the end of its setup. A Mac set up without that app gets the same greeting when its first device is paired
+// (enrollment.ts), and so does one whose setup window was closed before the end, once a device is pinned.
+//
+// What it is not: the owner's words. The note is kind `onboarding`, trust `system`; it goes through none of the owner-message paths, so
+// `last_owner_ts`, `last_owner_device` (agent-cli's since-owner-spoke gates) and the owner rows never move for it.
 //
 // Exactly once per install: the claim is written to kv BEFORE anything is sent (one process, no await between the check and the write,
-// so two polls cannot both pass), so a crash after the claim means no hello rather than two. Never when the owner has already written in
-// the thread: the request is then settled as skipped and never asked again.
+// so two polls cannot both pass), so a crash after the claim means no hello rather than two. Never for someone who is not new: the owner
+// has written in any thread, or the agent was already set up. That is settled for good too, and never asked again.
 import { lstatSync, readFileSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
-import { type BridgeContext, defaultThreadRef, postSystemNotice } from './context.ts'
+import { newId } from '@talos-app/protocol'
+import { agentNeverSetUp } from './agent-setup-state.ts'
+import { type BridgeContext, defaultThreadRef } from './context.ts'
 import { onboardingNotification } from './notify.ts'
 import { say } from './owner-words.ts'
+import { deliverAgentMessage } from './tools/send.ts'
 
 export const HELLO_FILE = 'hello.json'
 export const HELLO_KV = 'onboarding_hello'
-export const HELLO_ROW = 'Your agent is ready.'
 const MAX_BYTES = 512
 const MAX_AGE_MS = 10 * 60_000
 const MAX_AHEAD_MS = 60_000
 
 export type PhoneState = 'connected' | 'not_connected'
 
-const OFFERS = [
-  "learn a few rules you'd like me to always follow,",
-  'get to know how you like things (short answers or detailed ones, your working hours).',
-]
-export const HELLO_CHIPS = ["Let's set up my rules", 'What can you do?', 'Later']
-/** With no phone connected the first suggested reply is the phone. */
-export const HELLO_CHIPS_NO_PHONE = ['Connect my phone', ...HELLO_CHIPS]
+export const HELLO_CHOICES = ['Write a message', 'Plan my day', 'Make a checklist']
 
-/** The fixed text: phone connected, not yet, or no server to connect one to (then it promises no phone). No other input reaches it. */
-export function onboardingText(phone: PhoneState, hasServer = true): string {
-  const here = say({ mac: 'this Mac', linux: 'this computer' })
-  const opening =
-    phone === 'connected'
-      ? `Hi, I'm Talos. I'm running on ${here}, and your phone is connected, so you can reach me from either.`
-      : hasServer
-        ? `Hi, I'm Talos. I'm running on ${here}. Your phone isn't connected yet, and I'll help you with that next.`
-        : `Hi, I'm Talos. I'm running on ${here}, and you can talk to me right here.`
-  const chips = phone === 'not_connected' && hasServer ? HELLO_CHIPS_NO_PHONE : HELLO_CHIPS
+/** What the new person reads. `name` is the agent's name in this computer's own settings. */
+export const greeting = (name: string): string =>
+  `Hi, I'm ${name}, your agent on ${say({ mac: 'this Mac', linux: 'this computer' })}. Let's do one small thing now. What would help?`
+
+/** What the agent is told. Nothing in it comes from the request but which phone line it ends with. */
+export function onboardingText(phone: PhoneState, hasServer = true, name = 'Talos'): string {
+  const later = hasServer
+    ? 'I can also get to know you better. Any time, in Settings.'
+    : 'I can also get to know you better. Any time, just ask me.'
   const lines = [
-    "This note is from Talos's setup, not from the owner. Setup just finished.",
-    'Greet the owner in this chat now, once, in your own voice, with the reply tool, and say these things in this order:',
-    opening,
-    'You can start right away: just tell me what you\'d like done. Try: "Turn my notes into a summary." Whenever you have a minute, I can also:',
-    ...OFFERS.map((o) => `- ${o}`),
-    'What should we do first?',
-    `End with ${chips.length === 4 ? 'four' : 'three'} short lines the owner can answer with, in this order: ${chips.map((c) => `"${c}"`).join(', ')}.`,
+    "This note is from Talos's setup, not from the owner. Setup just finished, and Talos has already greeted them for you in this chat:",
+    `"${greeting(name)}"`,
+    `Under it are buttons: ${HELLO_CHOICES.join(', ')}. Don't greet them again, and post nothing now. Wait for their answer: a button, or their own words.`,
+    'When they press a button:',
+    '1. Ask one short question that fits, with `choices` on `reply`. For a message: "What is it for?" with "Thank someone", "Ask for help", "Move a meeting". Ask one more only if you can\'t do it without.',
+    '2. Then do it: put the finished thing in the chat, with the choices "Shorter", "Warmer", "Good" for a message, and "Shorter", "Change something", "Good" for a plan or a list. Under a message, also say "Nothing was sent." Write it yourself, from what they told you: no files, accounts or apps, nothing that asks for a permission.',
+    `3. When they are happy with it, say one line: "${later}" That line is the setup offer. Make no other today, and start the setup interview only if they ask for it.`,
+    'If they write something else, help with that instead. Use plain words and keep it short.',
   ]
   if (phone === 'not_connected')
     lines.push(
       hasServer
-        ? "Their phone isn't connected. After the hello, lead them through connecting it one step at a time, with a card for each step, in plain words: no addresses, no servers, nothing technical."
+        ? "Their phone isn't connected. Setup has just asked about it, so don't bring it up. If they ask: Mac Permissions & Startup, Phone & Mac, Connect a phone."
         : "This Mac has no Talos server, so a phone can't be connected yet. Don't bring the phone up. If they ask, say so plainly: a phone needs a Talos server. With an invite link from someone who runs one, they add it in Mac Permissions & Startup, Phone & Mac, Join a server. Setting up their own takes about an hour and some technical steps. Never promise to connect the phone without a server.",
     )
   return lines.join('\n')
@@ -99,51 +97,47 @@ export function readRequest(path: string, now: number, uid: number | undefined =
   return { ok: true, phone: r.phone }
 }
 
-export type HelloOutcome = 'none' | 'sent' | 'already' | 'owner_wrote' | 'refused' | 'not_live'
+export type HelloOutcome = 'none' | 'sent' | 'already' | 'not_new' | 'refused' | 'not_live'
 
-/**
- * Looks for the request and, when it is good and the hello was never made, makes it. Called from the bridge's poll (and a few
- * seconds after it starts). Never throws.
- */
-export async function pollOnboardingHello(ctx: BridgeContext, dir: string): Promise<HelloOutcome> {
-  // only the live main bridge talks to main; a thread's worker or a headless one leaves the request where it is
-  if (ctx.mode !== 'live' || ctx.worker) return 'not_live'
-  const file = join(dir, HELLO_FILE)
-  let verdict: Verdict
+// only the live main bridge talks to main; a thread's worker or a headless one leaves the request where it is
+const speaksForMain = (ctx: BridgeContext): boolean => ctx.mode === 'live' && !ctx.worker
+
+/** Greets a new person, once. `agentDir`: the agent folder, when known; one that somebody already set up is not greeted. Never throws. */
+export async function sayHello(ctx: BridgeContext, phone: PhoneState, agentDir?: string): Promise<HelloOutcome> {
+  if (!speaksForMain(ctx)) return 'not_live'
   try {
-    lstatSync(file)
-  } catch {
-    return 'none'
-  }
-  try {
-    const now = ctx.clock.now()
-    verdict = readRequest(file, now)
-    // the request is read once: whatever it said, it is not read again
-    try {
-      unlinkSync(file)
-    } catch {
-      // already gone
-    }
-    if (!verdict.ok) {
-      ctx.log.warn('onboarding request refused', { why: verdict.why })
-      return 'refused'
-    }
     if (ctx.store.kvGet(HELLO_KV) !== undefined) return 'already'
-    const thread = defaultThreadRef(ctx)
+    const now = ctx.clock.now()
     const iso = new Date(now).toISOString()
-    // the owner already wrote here: no hello, now or ever (settled, so a later request cannot sneak it in)
-    const wrote = ctx.store.previousOwnerAt(thread.id, new Date(now + 1000).toISOString()) !== undefined
-    if (wrote) {
-      ctx.store.kvSet(HELLO_KV, JSON.stringify({ state: 'owner_wrote', at: iso }))
-      return 'owner_wrote'
+    const known = ctx.store.ownerRowsSince(new Date(0).toISOString(), 1).length > 0
+    if (known || (agentDir !== undefined && !agentNeverSetUp(agentDir))) {
+      ctx.store.kvSet(HELLO_KV, JSON.stringify({ state: 'not_new', at: iso }))
+      return 'not_new'
     }
     // the claim, before anything goes out: no await between the check above and this write
-    ctx.store.kvSet(HELLO_KV, JSON.stringify({ state: 'sent', phone: verdict.phone, at: iso }))
-    await postSystemNotice(ctx, HELLO_ROW, { thread, silent: true })
+    ctx.store.kvSet(HELLO_KV, JSON.stringify({ state: 'sent', phone, at: iso }))
+    const thread = defaultThreadRef(ctx)
+    const { name } = ctx.config.config.agent
+    await deliverAgentMessage(
+      ctx,
+      {
+        id: newId('m'),
+        thread_id: thread.id,
+        author: 'agent',
+        kind: 'text',
+        text: greeting(name),
+        format: 'plain',
+        choices: HELLO_CHOICES,
+        attachments: [],
+        via: 'app',
+        created_at: iso,
+      },
+      { settles: false },
+    )
     await ctx.emit(
       onboardingNotification({
         thread,
-        text: onboardingText(verdict.phone, !!ctx.env.relayUrl),
+        text: onboardingText(phone, !!ctx.env.relayUrl, name),
         ts: iso,
         id: `onb_${now.toString(36)}`,
       }),
@@ -153,4 +147,30 @@ export async function pollOnboardingHello(ctx: BridgeContext, dir: string): Prom
     ctx.log.warn('onboarding hello failed', { error: (e as Error).message })
     return 'refused'
   }
+}
+
+/**
+ * Looks for the Mac app's request and, when it is good, says the hello. Called from the bridge's poll (and a few seconds after it
+ * starts). Never throws.
+ */
+export async function pollOnboardingHello(ctx: BridgeContext, dir: string, agentDir?: string): Promise<HelloOutcome> {
+  if (!speaksForMain(ctx)) return 'not_live'
+  const file = join(dir, HELLO_FILE)
+  try {
+    lstatSync(file)
+  } catch {
+    return 'none'
+  }
+  const verdict = readRequest(file, ctx.clock.now())
+  // the request is read once: whatever it said, it is not read again
+  try {
+    unlinkSync(file)
+  } catch {
+    // already gone
+  }
+  if (!verdict.ok) {
+    ctx.log.warn('onboarding request refused', { why: verdict.why })
+    return 'refused'
+  }
+  return sayHello(ctx, verdict.phone, agentDir)
 }

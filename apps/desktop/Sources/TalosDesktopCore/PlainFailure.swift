@@ -12,8 +12,20 @@ public enum PlainFailure {
   /// The Mac app's log. The app names it when it starts; until then (and in tests) only the Mac's own log gets the line.
   public static func use(logPath: String?) { file.withLock { $0 = logPath } }
 
+  /// The last lines of this run of the app, for "Copy details" on a screen that failed.
+  private static let kept = OSAllocatedUnfairLock(initialState: [(what: String, line: String)]())
+
+  /// The newest five lines logged under one of `whats`, oldest first.
+  public static func recent(_ whats: Set<String>) -> [String] {
+    kept.withLock { $0.filter { whats.contains($0.what) }.suffix(5).map { "\($0.what): \($0.line)" } }
+  }
+
   public static func log(_ what: String, _ cause: String) {
     let line = clean(cause)
+    kept.withLock {
+      $0.append((what: what, line: line))
+      if $0.count > 40 { $0.removeFirst() }
+    }
     Logger(subsystem: "app.talos.desktop", category: "failure").error("\(what, privacy: .public): \(line, privacy: .public)")
     file.withLock { path in
       guard let path else { return }

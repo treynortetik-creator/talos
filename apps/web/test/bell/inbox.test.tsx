@@ -1,13 +1,14 @@
 // Inbox and the bell. Unread in Inbox is not waiting: it shows on the Inbox row only. A card asked there is a line like
 // any other thread's. Inbox is a system thread, so a "waiting" status on it alone makes no line.
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { BellList } from '../../src/features/bell/BellList.tsx'
 import { useBellStore } from '../../src/features/bell/store.ts'
+import { inboxNotes, inboxUnknown } from '../../src/features/start/inboxNotes.ts'
 import { ClientProvider } from '../../src/lib/client.ts'
 import type { FakeClient } from '../../src/lib/fakeClient.ts'
-import { card, world } from './world.tsx'
+import { at, card, NOW, world } from './world.tsx'
 
 beforeEach(() => {
   localStorage.clear()
@@ -26,12 +27,11 @@ function draw(client: FakeClient) {
 }
 const lines = () => [...document.querySelectorAll('[data-bell-line]')]
 
-it('unread in Inbox is not in the bell', () => {
-  const client = world()
-  client.store.setState({ statuses: {}, unread: { inbox: 3 } })
-  draw(client)
-  expect(screen.getByText('Nothing is waiting for you.')).toBeTruthy()
-  expect(lines()).toHaveLength(0)
+it('a note there counts until it is read, also when the relay stopped counting it; a device with no rows asks for them', () => {
+  const inbox = [{ id: 'm1', thread_id: 'inbox', author: 'system', text: 'x', created_at: at(5), seq: 7 } as never]
+  const s = { config: null, unread: {}, messages: { inbox }, readUpto: { inbox: 6 } }
+  expect([inboxNotes(s), inboxNotes(s, NOW), inboxNotes({ ...s, readUpto: { inbox: 7 } })]).toEqual([1, 0, 0])
+  expect(inboxUnknown({ ...s, unread: { inbox: 2 }, messages: {} })).toBe(true)
 })
 
 it('a card asked in Inbox is a line', () => {

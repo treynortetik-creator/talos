@@ -36,6 +36,7 @@ export class MainSteerMove {
   /** Every command this child had moved (a tool_use id): kept while the child lives, for the host's "still working on it" (#1660). Never the agent's own background commands. */
   private readonly movedTools = new Set<string>()
   private uuid: string | undefined
+  private msgId: string | undefined
   private read = false
   /** A pointer was taken inside a running turn, and no turn end has looked yet whether its message was read. */
   private took = false
@@ -49,6 +50,7 @@ export class MainSteerMove {
     if (child !== this.child) {
       this.off()
       this.open.clear()
+      this.msgId = undefined
       this.took = false
       this.movedTools.clear()
       this.child = child
@@ -77,6 +79,12 @@ export class MainSteerMove {
     const content = (m.message as { content?: unknown } | undefined)?.content
     if (!Array.isArray(content)) return
     let calls = false
+    const mid = (m.message as { id?: unknown } | undefined)?.id
+    if (m.type === 'assistant' && typeof mid === 'string' && mid !== this.msgId) {
+      // the root asks again only once every result is in: a call left open from an earlier step never got one
+      this.msgId = mid
+      this.open.clear()
+    }
     for (const b of content as Array<Record<string, unknown> | null>) {
       if (m.type === 'assistant' && b?.type === 'tool_use' && typeof b.id === 'string' && !this.open.has(b.id)) {
         const input = b.input as { run_in_background?: unknown } | null | undefined
@@ -180,6 +188,12 @@ export class MainSteerMove {
       again(STEER_TOOL_GRACE_MS, null, false) // the card is gone: it starts now, so a short approved command is never moved
       return
     }
+    // another call of the same step stands open after this one and may need its output: the move would hand it a half result
+    const ids = [...this.open.keys()]
+    if (ids.indexOf(id) < ids.length - 1) {
+      again(STEER_MOVE_RETRY_MS, null, false)
+      return
+    }
     const start = began ?? clock.now()
     const fail = (e: unknown): void => {
       if (live())
@@ -196,13 +210,15 @@ export class MainSteerMove {
       // a yes that came after the turn ended or the pointer was taken: the command still runs in the background, so it is recorded
       if (moved && !live(false) && this.child === child && this.d.live(child)) this.movedTools.add(id)
       if (!live(!moved)) return
+      // an earlier call is still open: this one may not have started, so its window has not either
+      const queued = this.open.keys().next().value !== id
       if (moved) {
         this.moved.add(id)
         this.movedTools.add(id)
         audit('main_steer_moved', { tool: id })
-      } else if (clock.now() + STEER_MOVE_RETRY_MS - start >= STEER_MOVE_WINDOW_MS)
+      } else if (!queued && clock.now() + STEER_MOVE_RETRY_MS - start >= STEER_MOVE_WINDOW_MS)
         audit('main_steer_move_gave_up', { tool: id })
-      else again(STEER_MOVE_RETRY_MS, start, false)
+      else again(STEER_MOVE_RETRY_MS, queued ? null : start, false)
     }, fail)
   }
 }

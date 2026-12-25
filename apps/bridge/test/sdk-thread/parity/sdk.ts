@@ -32,6 +32,7 @@ export function sdk() {
   }
   // where the runner's tool asks go: the permission scenario points this at the bridge's hook handler (no socket, as the suite says)
   let sink: ToolAskSink | undefined
+  const ledger = new TokenLedger({ home, now: clock.now })
   const open = () =>
     new SdkThreadRunner({
       ...hostPart(home),
@@ -53,7 +54,7 @@ export function sdk() {
       handoff: { peek: () => null, take: () => null, give: () => {} },
       options: { realFile: (p) => p },
       toolAsks: { ask: (a) => sink?.ask(a), withdrawn: (t, id) => sink?.withdrawn(t, id) },
-      turnUsage: createTurnUsageHook({ ledger: new TokenLedger({ home, now: clock.now }), now: clock.now, audit }),
+      turnUsage: createTurnUsageHook({ ledger, now: clock.now, audit }),
     })
   let runner = open()
   return {
@@ -148,6 +149,7 @@ export function sdk() {
         usage: { input_tokens: input, output_tokens: output },
       })
       await settle()
+      await ledger.totals() // the turn waits for the ledger to open, and is written by then
     },
     close: () => runner.detach(),
   }

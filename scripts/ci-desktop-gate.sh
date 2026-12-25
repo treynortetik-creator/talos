@@ -18,7 +18,7 @@
 set -uo pipefail
 paths=(
   apps/desktop/ packages/protocol/src/native.ts scripts/native-fixtures.ts assets/brand/talos-icon-1024.png
-  apps/bridge/src/claude-env.ts apps/bridge/test/fixtures/agent-instructions/worker.txt
+  apps/bridge/src/claude-env.ts
   package.json scripts/version.mjs scripts/ci-desktop-gate.sh scripts/ci-local.sh scripts/ci-local/
   # read by the Swift Core tests
   packages/protocol/fixtures/

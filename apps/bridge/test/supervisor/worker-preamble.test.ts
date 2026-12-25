@@ -41,7 +41,7 @@ describe('the preamble', () => {
     const d = agent()
     const file = join(d, 'threads', 'trip.state.md')
     const t = workerPreamble(d, 'trip', join(d, 'elsewhere'))
-    expect(t).toContain(`Keep ${file} current the same turn`)
+    expect(t).toContain(`Keep ${file} current (`)
     expect(t).not.toContain('Keep threads/trip.state.md')
     expect(t).toBe(defaultPreamble('trip', file))
     // inside the agent folder the relative path is right, and the Mac's text stays word for word
@@ -52,7 +52,7 @@ describe('the preamble', () => {
   it('names the thread’s live state file, not the old thread file', () => {
     const t = defaultPreamble('trip')
     expect(t).toContain(
-      'Keep threads/trip.state.md current the same turn an owner ask, a decision, a landing or a hold changes (under 8,000 characters; history goes elsewhere), and read it first after a restart or compaction.',
+      'Keep threads/trip.state.md current (under 8,000 characters) and read it first after a restart.',
     )
     expect(t).not.toContain('threads/trip.md')
     expect(swiftDefault('trip')).toContain('threads/trip.state.md current')

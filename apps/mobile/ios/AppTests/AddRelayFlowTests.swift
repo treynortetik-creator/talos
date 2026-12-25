@@ -69,7 +69,7 @@ final class AddRelayFlowTests: XCTestCase {
             seen.insert(e.message)
         }
         XCTAssertEqual(seen.count, cases.count, "one message per error")
-        XCTAssertEqual(AddRelayError.noFp.message, "This setup link is from an older Talos. Update Talos on your Mac and show the code again.")
+        XCTAssertEqual(AddRelayError.noFp.message, "This code can't be used in the app. Make a new code on your Mac and scan that one. If it happens again, update Talos on your Mac.")
     }
 
     func testNoPinNeverFetches() async {

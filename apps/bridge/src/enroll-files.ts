@@ -1,6 +1,7 @@
 // The files that carry device enrollment between the CLI and the live bridge (spec 4.10), all under
 // $TALOS_APP_HOME/enroll-pending/, written atomically with 0600:
 //   <code_id>.json          {code, label, created_at, expires_at}     written by `talos-app enroll`
+//                           {own_window_code, created_at, expires_at}  written by own-window.ts
 //   <code_id>.confirm.json  {device_id, name, fingerprint, ...}       written by the live bridge on device.enrolled
 //   <code_id>.answer.json   {yes, device_id}                                   written by the CLI after the y/N prompt
 //   <code_id>.again.json    {device_id, at}   written by the live bridge when a device it already pinned used the code, or when a
@@ -14,7 +15,14 @@ import { readJsonFile, removeFile, writeJsonAtomic } from './fsutil.ts'
 export const PENDING_KEEP_MS = 24 * 3600_000
 export const CONFIRM_WAIT_MS = 10 * 60_000
 
-export type PendingCode = { code: string; label?: string; created_at: string; expires_at: string }
+/**
+ * An own-window enrolment (the Mac pairing its setup window, no four words) keeps its code under its own name. That marks
+ * it for the stricter check at the pin, and a bridge too old to make that check finds no code and pins nothing.
+ */
+export type PendingCode = { label?: string; created_at: string; expires_at: string } & (
+  | { code: string; own_window_code?: never }
+  | { own_window_code: string; code?: never }
+)
 export type ConfirmFile = {
   device_id: string
   name: string
@@ -24,8 +32,9 @@ export type ConfirmFile = {
 }
 export type AgainFile = { device_id: string; at: string }
 /** The CLI binds the answer to the device whose fingerprint the owner saw; the bridge pins only a matching `device_id`
- * (an answer without one is accepted only because a second enrollment on a code withdraws the confirm and answer). */
-export type AnswerFile = { yes: boolean; device_id?: string }
+ * (an answer without one is accepted only because a second enrollment on a code withdraws the confirm and answer).
+ * An own-window yes also names the key it was given for, `pubkey_jwk`; no other answer has it. */
+export type AnswerFile = { yes: boolean; device_id?: string; pubkey_jwk?: JwkP256T }
 
 const CODE_ID = /^[0-9a-f]{16}$/
 export const validCodeId = (id: string) => CODE_ID.test(id)
@@ -116,8 +125,13 @@ export class EnrollFiles {
     }
   }
 
-  /** Code ids that have a confirm file but no answer yet (what `enroll --confirm` prompts for). */
+  /**
+   * Code ids that have a confirm file but no answer yet (what `enroll --confirm` prompts for). Never an own-window one:
+   * only the program that made it answers it.
+   */
   awaitingAnswer(): string[] {
-    return this.codeIds().filter((id) => this.readConfirm(id) && !this.readAnswer(id))
+    return this.codeIds().filter(
+      (id) => this.readConfirm(id) && !this.readAnswer(id) && this.readPending(id)?.own_window_code === undefined,
+    )
   }
 }

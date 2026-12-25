@@ -1,6 +1,7 @@
 // The tools around the reply debt (#2058): read_inbound arms a row for Main, a reply or the settle seam of a card clears it, no_answer
 // clears it and sends nothing, and Main's read tells the phone "Seen". Real bridge (harness); made-up names and words.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { runCall } from '../src/call-note.ts'
 import { queueMainInbound } from '../src/main-inbound.ts'
 import { callTool } from '../src/tools/index.ts'
 import { readInboundTool } from '../src/tools/read-inbound.ts'
@@ -96,6 +97,34 @@ describe('no_answer', () => {
     ctx.transport.sendDurable = durable
     expect(posts).toBe(0)
   })
+})
+
+test('an answer confirms only the messages of its thread that Main was really handed', async () => {
+  const asMain = async (run: () => Promise<unknown>, written = true) =>
+    void (await runCall({ mainSession: 'one', whenWritten: (mark) => written && mark() }, async () => {
+      await run()
+      return {}
+    }))
+  const answer = (text: string) => asMain(() => callTool(ctx, 'reply', { thread_id: general, text }))
+  const waiting = () =>
+    ctx.store.db
+      .query<{ message: string }, []>(
+        "SELECT json_extract(notification,'$.meta.message_id') AS message FROM main_inbound ORDER BY id",
+      )
+      .all()
+      .map((r) => r.message)
+  const wake = queue('timer', { kind: 'wake', trust: 'system' })
+  const other = queue('And the car?', { thread_id: ctx.config.threadIds().find((t) => t !== general) as string })
+  const boat = queue('Is the boat booked?')
+  await asMain(() => read(), false) // its result never reached Main
+  await answer('The list is done.')
+  expect(waiting()).toEqual([wake, other, boat])
+  await asMain(() => read())
+  const newer = queue('One more thing')
+  await answer('') // refused
+  expect(waiting()).toEqual([wake, other, boat, newer])
+  await answer('Booked for Friday.')
+  expect(waiting()).toEqual([wake, other, newer])
 })
 
 describe('Seen for SDK Main', () => {

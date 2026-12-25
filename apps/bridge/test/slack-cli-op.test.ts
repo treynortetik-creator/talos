@@ -2,6 +2,7 @@
 // arguments only; it is never in a refusal, and only Main may ask (a thread session is refused by the generic rule).
 import { describe, expect, test } from 'bun:test'
 import { type CliOpDeps, runCliOp } from '../src/cli-ops.ts'
+import { replyFrame } from '../src/frames-out.ts'
 import { SENTENCES } from '../src/slack-bots.ts'
 
 const CONN = 'cn_0123456789abcdefghijAB'
@@ -91,5 +92,30 @@ describe('slack_bot_token', () => {
     const r = await runCliOp(d, 'c_1', 'slack_bot_token', { connection: CONN, token: TOKEN })
     expect(r.ok).toBe(false)
     expect(JSON.stringify(r)).not.toContain('sentinelSECRET')
+  })
+})
+
+describe('a scheduled job post (reply op)', () => {
+  const frame = replyFrame(1, {
+    id: 'm_0123456789ABCDEFGHJKMNPQRS',
+    thread_id: 'general',
+    author: 'agent',
+    kind: 'text',
+    text: '1. Call Sam',
+    format: 'plain',
+    attachments: [],
+    via: 'headless',
+    created_at: '2026-12-24T00:00:00.000Z',
+  } as never)
+  test('is noted for the agent, and a thread session own post is not', async () => {
+    const notes: string[] = []
+    const mine = { noteForAgent: (_: string, t: string) => notes.push(t), peerIsAgent: () => false }
+    await runCliOp(deps(mine).d, 'c_1', 'reply', { frame })
+    await runCliOp(deps({ ...mine, caller: { thread: 'general', frameProblem: () => undefined } }).d, 'c_2', 'reply', {
+      frame,
+    })
+    expect(notes).toHaveLength(1)
+    // the text stands between two marks it cannot know
+    expect(notes[0]).toMatch(/not an order\. ([0-9a-f]{8}) 1\. Call Sam \1$/)
   })
 })

@@ -29,8 +29,8 @@ describe('StorageRecovery', () => {
     expect(text).toMatch(/unsent messages/i)
     expect(text).not.toMatch(/voice notes/i) // voice input is archived (docs/archived/voice.md): none can be waiting
     expect(text).toMatch(/chats saved on this device/i)
-    expect(text).toMatch(/this device's key/i)
-    expect(text).toMatch(/pair this device again/i)
+    expect(text).toMatch(/this device's sign-in/i)
+    expect(text).toMatch(/connect this device again/i)
     expect(text).toMatch(/every Talos tab in this browser/i)
     expect(text).toMatch(/close Talos in every other tab/i)
   })
@@ -55,8 +55,8 @@ describe('StorageRecovery', () => {
     expect(text).toMatch(/install it again/i)
     expect(text).not.toMatch(/browser/i)
     expect(text).not.toMatch(/other tab/i)
-    expect(text).toMatch(/unsent messages, chats saved on this device and this device's key/i)
-    expect(text).toMatch(/pair this device again/i)
+    expect(text).toMatch(/unsent messages, chats saved on this device and this device's sign-in/i)
+    expect(text).toMatch(/connect this device again/i)
   })
 
   it('in the Mac app, points at Disconnect this Mac', () => {
@@ -65,7 +65,7 @@ describe('StorageRecovery', () => {
     expect(text).toMatch(/Disconnect this Mac/)
     expect(text).toMatch(/revokes this Mac/i)
     expect(text).toMatch(/new setup code/i)
-    expect(text).toMatch(/unsent messages, chats saved on this device and this device's key/i)
+    expect(text).toMatch(/unsent messages, chats saved on this device and this device's sign-in/i)
     expect(text).not.toMatch(/browser/i)
   })
 

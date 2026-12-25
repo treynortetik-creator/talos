@@ -4,7 +4,7 @@ import TalosDesktopCore
 @testable import TalosSupervisor
 import TalosTestSupport
 
-/// #1588: a thread whose pane Talos cannot type into (a row under the input box, the deaf-thread alarm told) and whose pane repaints
+/// #1588: a thread whose pane Talos cannot type into (a row under the input box, listed by the deaf-thread alarm) and whose pane repaints
 /// reads as busy for ever, so the app's updater waited its 2 hours on it and gave up, every cycle. When a message owed to it is what the
 /// guard keeps refusing, and no turn of ours runs and nobody types, that is not work: it does not hold the update. Every other deaf pane
 /// still does (a turn Talos did not start looks the same from outside).
@@ -14,36 +14,35 @@ struct WorkerUpdateDeafHoldTests {
   static let stuck = ["FAKE_REAL_START": "screen:unknown-menu-under-box", "FAKE_REAL_TICK": "1"]
 
   /// A thread "trip" up and reading busy on a repainting pane; `env` says what its pane shows. The tmux shim lets a test name the clients.
-  static func make(_ env: [String: String] = stuck, noticeAfter: Double = 1.5, _ body: (WorkerRig, NoticeLog) throws -> Void) throws {
+  static func make(_ env: [String: String] = stuck, noticeAfter: Double = 1.5, _ body: (WorkerRig) throws -> Void) throws {
     let r = try WorkerRig(scenario: "worker-real.sh", extraEnv: env)
     defer { r.teardown() }
     r.tmuxBin = try SuggestionScreen.shim(dir: r.root, tmux: Rig.tmuxPath!)
     r.makeManager()
-    let log = NoticeLog()
-    r.trackNotices(log)
     r.mgr.tune {
       $0.deafAfter = (noticeAfter, 600, 1.5)
+      $0.deafAtWork = (0, 0)  // the session has only just started
       $0.busyWindow = 5
     }
     r.mgr.startTicking()
     try r.wake("trip")
     #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
     #expect(r.wait(10) { r.entry("trip")?.state == "busy" }, "control: the repainting pane reads as busy")
-    try body(r, log)
+    try body(r)
   }
 
   static func look(_ r: WorkerRig) -> [UpdateWaitReason] { r.mgr.autoUpdateLook().notQuiet }
 
   @Test func aDeafThreadNotYetToldStillHolds() throws {
-    try Self.make(noticeAfter: 600) { r, _ in
+    try Self.make(noticeAfter: 600) { r in
       usleep(2_500_000)  // timing-ok: the time passing without the alarm telling is the behaviour under test
       #expect(Self.look(r) == [Self.hold], "the alarm has not said it is deaf: a busy read still holds")
     }
   }
 
   @Test func aRealTurnOnADeafThreadStillHolds() throws {
-    try Self.make { r, log in
-      #expect(r.wait(10) { log.all.count == 1 }, "\(log.all)")
+    try Self.make { r in
+      #expect(r.wait(10) { r.mgr.queue.sync { r.mgr.rt["trip"]?.deaf.watch.noticed == true } }, "\(r.why("trip"))")
       r.mgr.queue.sync { r.mgr.rt["trip"]?.entry.turn_started_at = ISOTime.string(Date().timeIntervalSince1970) }
       #expect(Self.look(r) == [Self.hold], "a turn Talos started is running")
     }
@@ -51,8 +50,8 @@ struct WorkerUpdateDeafHoldTests {
 
   /// R1-2: someone typing in an attached client is a person at the pane, not a stuck retry.
   @Test func ownerKeysInAnAttachedClientStillHold() throws {
-    try Self.make { r, log in
-      #expect(r.wait(10) { log.all.count == 1 }, "\(log.all)")
+    try Self.make { r in
+      #expect(r.wait(10) { r.mgr.queue.sync { r.mgr.rt["trip"]?.deaf.watch.noticed == true } }, "\(r.why("trip"))")
       #expect(r.wait(5) { Self.look(r).isEmpty }, "control: nobody typing, it does not hold: \(Self.look(r))")
       func typed(secondsAgo: Double) throws {
         let t = Date().timeIntervalSince1970 - secondsAgo
@@ -65,30 +64,6 @@ struct WorkerUpdateDeafHoldTests {
     }
   }
 
-  /// R1-2 and R1-1 (accepted for now): the pointer was delivered before the strange row appeared. A turn is on file, so it holds; with that
-  /// cleared (a turn Talos did not start, nothing owed) a deaf busy pane still holds, as it cannot be told from one. The owner hears of it
-  /// after 3 give-ups (the next test).
-  static let delivered = ["FAKE_REAL_TICK": "1", "FAKE_REAL_THEN": "unknown-menu-under-box"]
-
-  @Test func aDeafBusyPaneWithNothingOwedStillHolds() throws {
-    let switchFile = TestTemp.base + "talos-deafhold-\(UUID().uuidString.prefix(6))"
-    defer { unlink(switchFile) }
-    try Self.make(Self.delivered.merging(["FAKE_REAL_SWITCH": switchFile]) { _, b in b }) { r, log in
-      #expect(r.wait(10) { r.entry("trip")?.turn_started_at != nil }, "control: the pointer went in")
-      // typed for, and not read yet: the bridge says the message still waits
-      let ms = Int(Date().timeIntervalSince1970 * 1000)
-      try "{\"v\":1,\"at\":\(ms),\"threads\":{\"trip\":\(ms - 120_000)}}"
-        .write(toFile: r.talosHome + "/" + OwnerWaiting.name, atomically: true, encoding: .utf8)
-      FileManager.default.createFile(atPath: switchFile, contents: nil)
-      #expect(r.wait(10) { log.all.count == 1 }, "the row appeared and the thread was told: \(log.all)")
-      #expect(Self.look(r) == [Self.hold], "the delivered turn holds")
-      r.mgr.queue.sync {
-        r.mgr.rt["trip"]?.entry.turn_started_at = nil
-        r.mgr.rt["trip"]?.pendingPointer = false
-      }
-      #expect(Self.look(r) == [Self.hold], "nothing owed: a busy deaf pane holds")
-    }
-  }
 }
 
 /// The updater itself, on a real thread session (not only the look).
@@ -106,8 +81,8 @@ struct DeafThreadUpdateTests {
   }
 
   @Test func theUpdateGoesInPastAThreadStuckOnARefusedMessage() throws {
-    try WorkerUpdateDeafHoldTests.make { r, log in
-      #expect(r.wait(10) { log.all.count == 1 }, "\(log.all)")
+    try WorkerUpdateDeafHoldTests.make { r in
+      #expect(r.wait(10) { r.mgr.queue.sync { r.mgr.rt["trip"]?.deaf.watch.noticed == true } }, "\(r.why("trip"))")
       let ur = try UpdRig()
       let u = try Self.updater(ur, r)
       for _ in 0..<16 {

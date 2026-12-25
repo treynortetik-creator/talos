@@ -66,7 +66,8 @@ if [ -n "${FAKE_TRANSCRIPTS:-}" ] && [ "$saves" = 1 ]; then
     mkdir -p "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/$enc" && printf '{"type":"user"}\n' >> "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/$enc/$t.jsonl"
   done
 fi
-[ -n "${FAKE_LOG:-}" ] && printf 'start %s %s\n' "$$" "$*" >> "$FAKE_LOG"
+args=$*  # an argument may hold line breaks (the start text does): still one line per start
+[ -n "${FAKE_LOG:-}" ] && printf 'start %s %s\n' "$$" "${args//$'\n'/ }" >> "$FAKE_LOG"
 # FAKE_CLAUDE_EXEC: the shell that runs the scenario. The background-work tests give a `claude` link to a copy of bash named for a
 # version, as Claude Code's native install is (the kernel then names this process "2.1.325" and its argv[0] is the link).
 exec "${FAKE_CLAUDE_EXEC:-/bin/bash}" "$here/${FAKE_SCENARIO:-dev-dialog.sh}" "$@"

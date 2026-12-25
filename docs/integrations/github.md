@@ -12,5 +12,5 @@ only ever sent to `api.github.com`.
   else is `github.event` (low).
 - **Filters:** Mentions, Review requests, Assigned and Failed builds are on; Everything else is off.
 - **Failures:** ten failed polls in a row (an expired token is the usual cause) pause the connection and leave
-  "GitHub polling paused: GitHub answered 401. Re-paste the token." in the Inbox.
+  "GitHub polling paused: GitHub answered 401. Re-paste the token." in your main thread.
 - **Webhooks** (build alerts per repository) are not part of v1; they are planned for v1.1. Setup asks for the token only.

@@ -11,6 +11,8 @@ export type MainSpawnSeat = {
   audit: MainDeps['audit']
   /** A cleanup problem for the owner's thread. */
   report: (text: string) => void
+  /** False while Main rests (no turn, no background task). */
+  working: () => boolean
   /** The record of the child's pid and start time, so a restart of the bridge can find and stop it. */
   processFile: string
   /** The spawn's stderr/exit diagnostics, kept for a start failure. */
@@ -28,6 +30,7 @@ export function mainSpawn(seat: MainSpawnSeat): (o: SpawnOptions) => SpawnedProc
     const child = spawnDetached(o, {
       audit: seat.audit,
       reportCleanupProblem: seat.report,
+      working: seat.working,
     })
     seat.spawned(child)
     if (child.pid !== null && child.start === null) {

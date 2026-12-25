@@ -32,13 +32,15 @@ export async function within(p: Promise<unknown>, capMs: number): Promise<void> 
   clearTimeout(cap)
 }
 
+type Pending = { done: () => void; landed: Promise<void>; onWritten?: () => void }
+
 /**
  * `read_inbound` responses that are not yet written to the agent's transport. `read_inbound` claims what it returns, so a
  * session stopped between the claim and the write would strand the batch. server.ts says when a request is pending and when its
  * response was handed to the transport; stop() waits for the pending ones, within a cap.
  */
 export class PendingResults {
-  private readonly pending = new Map<string | number, { done: () => void; landed: Promise<void> }>()
+  private readonly pending = new Map<string | number, Pending>()
 
   add(requestId: string | number): void {
     let done = () => {}
@@ -48,15 +50,22 @@ export class PendingResults {
     this.pending.set(requestId, { done, landed })
   }
 
-  written(requestId: string | number): void {
+  /** `run` is called once that response was written; never when the request was cancelled, before this or after. */
+  whenWritten(requestId: string | number, run: () => void): void {
     const e = this.pending.get(requestId)
-    this.pending.delete(requestId)
-    e?.done()
+    if (e) e.onWritten = run
+  }
+
+  written(requestId: string | number): void {
+    this.pending.get(requestId)?.onWritten?.() // before `done`: a stop that waits for this closes the store next
+    this.cancelled(requestId)
   }
 
   /** The request was cancelled: no response will be written, so there is nothing to wait for. */
   cancelled(requestId: string | number): void {
-    this.written(requestId)
+    const e = this.pending.get(requestId)
+    this.pending.delete(requestId)
+    e?.done()
   }
 
   settled(capMs: number): Promise<void> {

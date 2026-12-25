@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process'
 import { join } from 'node:path'
 import type { Host } from '@talos-app/protocol'
 import { notOwnHome } from '../own-home.ts'
+import { testRootOf } from './test-root.ts'
 
 export const TICK_LABEL = 'io.github.chronos.tick'
 export const TIMER_UNIT = 'chronos-tick.timer'
@@ -102,6 +103,17 @@ export async function loadTick(o: { uid: number; home: string; run?: ToolRun }):
     ok: false,
     text: `launchd did not say whether the scheduler is loaded: ${oneLine(p.stderr || p.stdout) || 'no reason given'}.`,
   }
+}
+
+/**
+ * Mac: one look at the jobs now. Without `-k`, so a look that is running is left to finish (launchd then starts no second one). A tick
+ * launchd does not have stays that way: Restart scheduler is for that. Null: refused, this is a test or not this user's own home.
+ */
+export async function startLook(o: { uid: number; home: string; run?: ToolRun }): Promise<ToolResult | null> {
+  if (!o.run && notOwnHome(o.home)) return null
+  if (!o.run && testRootOf(undefined) !== undefined) return null
+  const run = o.run ?? runTool
+  return run('launchctl', ['kickstart', `gui/${o.uid}/${TICK_LABEL}`])
 }
 
 /**

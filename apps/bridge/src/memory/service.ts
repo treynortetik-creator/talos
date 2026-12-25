@@ -30,7 +30,8 @@ export const MAX_TEXT_BYTES = 200 * 1024 * 1024
 export const POLL_MS = 5 * 60_000
 const WATCH_STAT_MS = 1000
 const WATCH_STAT_MAX_MS = 60_000
-const WATCH_STAT_BUDGET_MS = 20
+/** The look rests this many times as long as it took, so a big notes folder costs a thousandth of a core at most. */
+const WATCH_STAT_REST = 1000
 const WATCH_STAT_FOLDERS = 2000
 export const WATCH_DEBOUNCE_MS = 2000
 const FRAME_BUDGET = MAX_FRAME_BYTES - MEMORY_FRAME_SLACK
@@ -269,7 +270,8 @@ export class MemoryBrowser implements MemoryService {
   private armDirectoryPoll(delay = WATCH_STAT_MS) {
     this.statTimer = this.o.clock.setTimeout(() => {
       if (!this.o.switchOn() || this.debounce !== null) {
-        this.armDirectoryPoll(delay)
+        // a walk is due: look again soon after it, not a full rest later
+        this.armDirectoryPoll(this.debounce !== null ? WATCH_STAT_MS : delay)
         return
       }
       const start = this.o.clock.now()
@@ -279,8 +281,8 @@ export class MemoryBrowser implements MemoryService {
           break
         }
       }
-      const slow = this.o.clock.now() - start > WATCH_STAT_BUDGET_MS
-      this.armDirectoryPoll(slow ? Math.min(delay * 2, WATCH_STAT_MAX_MS) : WATCH_STAT_MS)
+      const rest = (this.o.clock.now() - start) * WATCH_STAT_REST
+      this.armDirectoryPoll(Math.min(Math.max(rest, WATCH_STAT_MS), WATCH_STAT_MAX_MS))
     }, delay)
   }
   private closeWatchers() {

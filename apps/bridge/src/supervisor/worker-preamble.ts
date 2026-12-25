@@ -20,11 +20,9 @@ const BLANK = /^[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u2
  */
 export function defaultPreamble(id: string, stateFile = `threads/${id}.state.md`): string {
   return (
-    `You are the dedicated session for the Talos thread "${id}". ` +
-    'How to use the Talos tools is in the Talos tool instructions the server gave you at start. ' +
-    `Keep ${stateFile} current the same turn an owner ask, a decision, a landing or a hold changes ` +
-    '(under 8,000 characters; history goes elsewhere), and read it first after a restart or compaction. ' +
-    'In the agent folder: no git commands.'
+    `You are the session for the Talos thread "${id}".\n` +
+    `Keep ${stateFile} current (under 8,000 characters) and read it first after a restart.\n` +
+    'No git commands in the agent folder.'
   )
 }
 
@@ -61,7 +59,6 @@ export function workerPreamble(
     text = null
   }
   if (text !== null && !BLANK.test(text)) return firstCharacters(text, PREAMBLE_MAX)
-  if (!memory)
-    return `You are the dedicated session for the Talos thread "${id}". In the agent folder: no git commands.`
+  if (!memory) return `You are the session for the Talos thread "${id}".\nNo git commands in the agent folder.`
   return defaultPreamble(id, folder === null ? undefined : stateHome(folder, agentDir, id, sharedOk, fence).file)
 }

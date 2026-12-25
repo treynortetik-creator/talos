@@ -1,6 +1,6 @@
 // The service worker precaches every built file the app needs to start offline, minus a short deny-list of heavy lazy
 // chunks and files a start never needs. Starting needs more than what index.html links: the routes (home, thread list,
-// welcome, inbox, approval cards, share target, settings) are React.lazy chunks that the entry script imports on first
+// inbox, approval cards, share target, settings) are React.lazy chunks that the entry script imports on first
 // render. The deny-list files are cached by sw.ts the first time they are fetched (features/pwa/runtimeAssets.ts).
 import type { Plugin } from 'vite'
 

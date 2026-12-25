@@ -4,6 +4,7 @@ import type { MessageT, ThreadT } from '@talos-app/protocol'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { BellList } from '../../src/features/bell/BellList.tsx'
 import { useComposerStore } from '../../src/features/composer/composerStore.ts'
 import { MessageView } from '../../src/features/threads/MessageView.tsx'
 import { ThreadList } from '../../src/features/threads/ThreadList.tsx'
@@ -35,6 +36,14 @@ const T = (id: string, over: Partial<ThreadT> = {}): ThreadT =>
 function Where() {
   return <p data-testid="where">{useLocation().pathname}</p>
 }
+const mountBell = (client: TalosClient) =>
+  render(
+    <ClientProvider client={client}>
+      <MemoryRouter>
+        <BellList />
+      </MemoryRouter>
+    </ClientProvider>,
+  )
 function mountList(client: TalosClient) {
   return render(
     <StorageProvider storage={createMemoryStorage()}>
@@ -100,7 +109,7 @@ describe('thread row menu', () => {
     expect(sent.threads.find((t) => t.id === 'ideas')).not.toHaveProperty('notify')
   })
 
-  it('Archive follows the editor: allowed on a plain thread, refused on the default and on the system thread', async () => {
+  it('Archive follows the editor: allowed on a plain thread, refused on the default one', async () => {
     const client = listClient()
     mountList(client)
     fireEvent.contextMenu(screen.getByTestId('thread-row-general'))
@@ -109,11 +118,7 @@ describe('thread row menu', () => {
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
     await waitFor(() => expect(screen.queryByTestId('row-menu')).toBeNull())
 
-    fireEvent.contextMenu(screen.getByTestId('thread-row-inbox'))
-    expect((await screen.findByTestId('row-archive')).hasAttribute('disabled')).toBe(true)
-    expect(screen.getByTestId('row-menu-note').textContent).toMatch(/cannot be archived/)
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
-    await waitFor(() => expect(screen.queryByTestId('row-menu')).toBeNull())
+    expect(screen.queryByTestId('thread-row-inbox')).toBeNull() // the Inbox has no row
 
     fireEvent.contextMenu(screen.getByTestId('thread-row-plans'))
     fireEvent.click(await screen.findByTestId('row-archive'))
@@ -169,16 +174,16 @@ describe('thread row menu', () => {
     await waitFor(() => expect(client.patchConfig).toHaveBeenCalledTimes(1))
   })
 
-  it('Mark all read reads every thread that shows unread, once each, and is off when there is none', () => {
+  it('Mark all read in the bell reads every thread that shows unread, once each, and is not there when there is none', () => {
     const client = listClient({ unread: { plans: 2, ideas: 1, general: 0 } })
-    mountList(client)
+    mountBell(client)
     fireEvent.click(screen.getByTestId('mark-all-read'))
     expect(client.markThreadRead).toHaveBeenCalledTimes(2)
     expect(client.markThreadRead).toHaveBeenCalledWith('plans', 77, { needConnection: true })
     expect(client.markThreadRead).toHaveBeenCalledWith('ideas', 77, { needConnection: true })
     cleanup()
-    mountList(listClient({ unread: {} }))
-    expect(screen.getByTestId('mark-all-read').hasAttribute('disabled')).toBe(true)
+    mountBell(listClient({ unread: {} }))
+    expect(screen.queryByTestId('mark-all-read')).toBeNull()
   })
 })
 
@@ -242,7 +247,7 @@ describe('review findings', () => {
     cleanup()
     const c2 = listClient({ unread: { plans: 2, ideas: 1 } })
     c2.store.setState({ lastSeq: 0, serverSeq: 412 })
-    mountList(c2)
+    mountBell(c2)
     fireEvent.click(screen.getByTestId('mark-all-read'))
     expect(c2.markThreadRead).toHaveBeenCalledWith('plans', 412, { needConnection: true })
     expect(c2.markThreadRead).toHaveBeenCalledWith('ideas', 412, { needConnection: true })

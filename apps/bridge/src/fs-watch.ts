@@ -5,7 +5,7 @@ import { type FSWatcher, statSync, watch } from 'node:fs'
  * uncaught exception and stops the bridge; on Linux, Bun emits one when a unix socket appears in a watched
  * folder. Every caller has a poll behind its watch, so a watcher that errors costs latency, never correctness.
  */
-export function quietWatch(path: string, onChange: () => void): FSWatcher {
+export function quietWatch(path: string, onChange: (event?: string, file?: string | null) => void): FSWatcher {
   const w = watch(path, { persistent: false }, onChange)
   w.on('error', () => {})
   return w

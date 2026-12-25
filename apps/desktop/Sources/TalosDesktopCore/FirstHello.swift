@@ -1,12 +1,12 @@
 import Foundation
+import os
 
 /// The agent's first hello (the Hello screen of the new setup), asked for from the bridge, never typed into a chat. When setup ends the
 /// app writes one small request file in the Talos home, `onboarding/hello.json`, which only the owner's user can write, and the bridge
-/// (apps/bridge/src/onboarding-hello.ts) makes the hello from its own fixed template: a quiet "Your agent is ready." row in the chat, and
-/// the agent greets as its first turn. The file chooses only the phone variant (`connected` or `not_connected`); it carries no text, so
-/// nothing here can change what the agent is told. The bridge makes it once per install and never after the owner wrote in the chat.
-///
-/// The suggestion chips of the mock are lines in the greeting for the owner to answer with: the chat has no chip control yet.
+/// (apps/bridge/src/onboarding-hello.ts) posts the hello from its own fixed text, with buttons under it, and tells
+/// the agent how to go on from there. The file chooses only the phone variant (`connected` or `not_connected`); it carries no text, so
+/// nothing here can change what the agent is told. The bridge makes it once per install and never for someone who has
+/// already written in a chat.
 public enum FirstHello {
   public static let folder = "onboarding"
   public static let fileName = "hello.json"
@@ -20,6 +20,18 @@ public enum FirstHello {
     return Data("{\"v\":1,\"action\":\"hello\",\"phone\":\"\(phone)\",\"ts\":\"\(ts)\"}".utf8)
   }
 
+  private static let lastFailure = OSAllocatedUnfairLock(initialState: "")
+
+  /// Logs a cause once: the request is tried again every few seconds. Always false.
+  private static func failed(_ cause: String) -> Bool {
+    let new = lastFailure.withLock { (last: inout String) -> Bool in
+      defer { last = cause }
+      return last != cause
+    }
+    if new { PlainFailure.log("greeting request", cause) }
+    return false
+  }
+
   /// Writes the request: the folder 0700, the file 0600, whole or not at all (a temporary file, then a rename). false: it could not be written.
   @discardableResult
   public static func writeRequest(talosHome: String, phoneConnected: Bool, now: Date = Date()) -> Bool {
@@ -29,13 +41,14 @@ public enum FirstHello {
       try fm.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
       let tmp = dir + "/.hello-" + UUID().uuidString
       guard fm.createFile(atPath: tmp, contents: requestBody(phoneConnected: phoneConnected, now: now), attributes: [.posixPermissions: 0o600])
-      else { return false }
+      else { return failed("file not written, errno \(errno)") }
       if rename(tmp, requestPath(talosHome: talosHome)) != 0 {
+        let code = errno
         try? fm.removeItem(atPath: tmp)
-        return false
+        return failed("rename, errno \(code)")
       }
       return true
-    } catch { return false }
+    } catch { return failed("folder: \(PlainFailure.codes(error))") }
   }
 }
 

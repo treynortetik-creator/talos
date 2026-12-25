@@ -40,8 +40,10 @@ import { type BridgeContext, defaultThreadRef } from './context.ts'
 import { liveRuleProblemsAsync } from './doctor-guards.ts'
 import { cardCreateFrame, cardUpdateFrame } from './frames-out.ts'
 import { agentDirFromEnv } from './last-good.ts'
+import { sdkMainState } from './main-wake.ts'
 import { gazetteerPath } from './memory/reflex.ts'
 import { foldWhitespace } from './permission/hook-render.ts'
+import { ASKED_AGAIN, stepCutOff } from './step-jobs/service.ts'
 import { assertFrameFits, type DurableResult } from './transport.ts'
 
 /** An approval is good for one use, this long after the tap (the kit's old default). */
@@ -524,6 +526,12 @@ export class ActionRuleAsks {
 
   constructor(private readonly ctx: BridgeContext) {}
 
+  /** A send of an always allowed kind in a step a restart cut off. Main's call does not say its thread; its running turn does. */
+  private cutOff(c: RuleCall): boolean {
+    const { ctx } = this
+    return stepCutOff(ctx, c.thread ?? sdkMainState(ctx.paths.home, ctx.clock.now())?.state.turn_thread_id)
+  }
+
   private live(): boolean {
     return this.ctx.mode === 'live' && !this.ctx.worker && !this.ctx.superseded
   }
@@ -541,7 +549,8 @@ export class ActionRuleAsks {
     this.approvals.delete(key)
     if (until === undefined) {
       const kind = ruleKindOf(c)
-      if (!kind || !alwaysAllowedNow(this.ctx, kind)) return { decision: 'none', reason: 'not_approved' }
+      if (!kind || !alwaysAllowedNow(this.ctx, kind) || this.cutOff(c))
+        return { decision: 'none', reason: 'not_approved' }
       await this.allowAlways(c, kind, shape.shown)
       return { decision: 'allow', reason: 'always' }
     }
@@ -566,7 +575,9 @@ export class ActionRuleAsks {
     if (have !== undefined && have >= now) return { decision: 'allow', reason: 'already' }
     const kind = ruleKindOf(c)
     const thread = c.thread ?? defaultThreadRef(ctx).id
-    if (kind && alwaysAllowedNow(ctx, kind)) {
+    const always = kind !== null && alwaysAllowedNow(ctx, kind)
+    const unsure = always && this.cutOff(c)
+    if (kind && always && !unsure) {
       this.approvals.set(key, now + RULE_APPROVAL_MS)
       await this.allowAlways(c, kind, shape.shown)
       return { decision: 'allow', reason: 'always' }
@@ -580,7 +591,7 @@ export class ActionRuleAsks {
       if ([c.tool_name, c.cwd ?? ''].some((v) => permissionVisibleText(v).length > MAX_ROW)) return none('too_long')
       const pending = ctx.ledger.list('pending').filter((r) => r.actor === 'bridge' && isRuleAskCard(r.binding)).length
       if (pending >= RULE_MAX_PENDING) return none('busy')
-      const card = this.card(c, key, kind, thread, shape.shown, now)
+      const card = this.card(c, key, kind, thread, shape.shown, now, unsure)
       if (typeof card === 'string') {
         ctx.log.warn('action rule card not drawn', { why: card })
         return none('unreadable')
@@ -667,13 +678,14 @@ export class ActionRuleAsks {
     thread: string,
     shown: string,
     now: number,
+    unsure: boolean,
   ): CardT | string {
     const candidate = {
       id: newId('c'),
       thread_id: thread,
       kind: kind ?? ('generic' as const),
       title: clipUnits(visibleText(RULE_TEXT.title(c.rule)), 120),
-      summary: clipUnits(visibleText(RULE_TEXT.summary(c.why ?? '')), 280),
+      summary: clipUnits(`${unsure ? `${ASKED_AGAIN} ` : ''}${visibleText(RULE_TEXT.summary(c.why ?? ''))}`, 280),
       destination: [
         { label: 'Tool', value: permissionVisibleText(c.tool_name) },
         ...(c.cwd ? [{ label: 'Folder', value: permissionVisibleText(c.cwd) }] : []),

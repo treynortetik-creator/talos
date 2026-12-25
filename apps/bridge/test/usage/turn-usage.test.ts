@@ -36,14 +36,14 @@ const result = (over: Record<string, unknown> = {}) => ({
 })
 
 describe('the usage hook at a turn’s result', () => {
-  it('emits one valid W0 usage event with the turn’s four channels and cost, and feeds the ledger the same turn', () => {
+  it('emits one valid W0 usage event with the turn’s four channels and cost, and feeds the ledger the same turn', async () => {
     const r = rig()
-    r.hook('trip', result(), '2026-08-01T10:00:30Z')
+    await r.hook('trip', result(), '2026-08-01T10:00:30Z')
     expect(r.events).toEqual([
       { thread: 'trip', turn: 1, tokens: { input: 100, output: 250, cacheRead: 4000, cacheNew: 30 }, costUsd: 0.0123 },
     ])
     expect(SdkUsageEvent.safeParse(r.events[0]).success).toBe(true)
-    expect(r.ledger.totals().byRuntime.sdk).toMatchObject({
+    expect((await r.ledger.totals()).byRuntime.sdk).toMatchObject({
       turns: 1,
       input: 100,
       cacheNew: 30,

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import {
   AGENT_CONFIG_ALLOWLIST,
   AGENT_CONFIG_REFUSED,
+  AGENT_SETTING_PATHS,
   AgentConfig,
   BRIDGE_ONLY_CARD_KINDS,
   bindingFrom,
@@ -71,37 +72,8 @@ const approve = async (x: Harness, card: CardT) => x.app.resolveCard(card, 'prim
 const noCardMinted = (x: Harness) => expect(cards(x).filter((c) => c.kind === 'config')).toHaveLength(0)
 
 describe('what the list is', () => {
-  test('the agent rows are the ones the table turns on (twenty-seven), none of them a device, key, enrollment or security setting', () => {
-    expect([...AGENT_CONFIG_ALLOWLIST]).toEqual([
-      'agent.name',
-      'owner.display_name',
-      'threads',
-      'default_thread',
-      'timezone',
-      'quiet_window',
-      'notifications.master',
-      'notifications.show_thread_names',
-      'voice_notes.reply_with_voice',
-      'voice_notes.driving_until',
-      'work.thread',
-      'work.label',
-      'work.ask_note',
-      'session_models',
-      'memory_browser',
-      'media_keep_days',
-      'always_allow',
-      'dev.thread_fence',
-      'dev.note_lookup',
-      'os_sandbox',
-      'auto_continue_at_limit',
-      'settings_lock',
-      'dedicated',
-      'theme',
-      'sdk_default',
-      'auto_update',
-      'unstick_main',
-      'keep_awake_on_ac',
-    ])
+  test('the agent rows are the ones the table turns on, none of them a device, key, enrollment or security setting', () => {
+    expect(AGENT_CONFIG_ALLOWLIST).toEqual(AGENT_SETTING_PATHS) // named in settings-risk.test.ts
     // what proves who the owner is, or opens a door off the Mac, stays the owner's (the relay's passkey rows among them)
     for (const refused of ['permission_relay', 'work.enabled', 'work.retention', 'trust_mode', 'bug_webhook_url'])
       expect(AGENT_CONFIG_REFUSED as readonly string[]).toContain(refused)

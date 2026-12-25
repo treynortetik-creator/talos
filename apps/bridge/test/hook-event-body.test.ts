@@ -106,6 +106,16 @@ describe('through the bridge', () => {
     })
   }
 
+  test('an app that stopped working is told in the main thread, once', async () => {
+    const e = event({ dedup_key: 'system:poll_paused:cn_1:1', summary: 'X polling paused: 401.' })
+    for (const _ of [1, 2]) {
+      h.relay.sendToBridge(frame(e), { durable: false })
+      await h.waitNotes(h.notes.length + 1)
+    }
+    const rows = h.bridge.ctx.store.db.query("SELECT thread_id t FROM messages WHERE json LIKE '%X polling%'").all()
+    expect(rows).toEqual([{ t: h.bridge.ctx.config.config.default_thread }])
+  })
+
   test('a 6,000-character message arrives cut, with the marker as its last line', async () => {
     const before = h.notes.length
     const body = `@U0SENDER01: ${words(3990)}…\n${MARK}`

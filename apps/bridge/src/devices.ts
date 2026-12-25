@@ -78,6 +78,10 @@ export class DeviceStore {
     return this.unsaved.has(id)
   }
 
+  anyRevokeUnsaved(): boolean {
+    return this.unsaved.size > 0
+  }
+
   /** The public key of a pinned, not revoked device, and not one whose revoke is waiting to be written. */
   pinnedKey(id: string): JwkP256T | undefined {
     return this.unsaved.has(id) ? undefined : this.pinnedKeyOnDisk(id)

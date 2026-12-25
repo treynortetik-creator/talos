@@ -50,13 +50,13 @@ function inOrder(els: HTMLElement[]) {
 }
 
 const top = (scope: ReturnType<typeof within>) => [
-  scope.getByRole('button', { name: 'Waiting for you, 1' }),
+  scope.getByRole('button', { name: 'Notifications, 1 needs you' }),
   scope.getByRole('button', { name: 'Search threads' }),
   scope.getByRole('button', { name: 'Add a thread' }),
   scope.getByRole('button', { name: 'Manage threads' }),
 ]
 
-it('phone menu: bell, search, plus, pencil; then threads and Mark all read; then Schedules to Settings', () => {
+it('phone menu: bell, search, plus, pencil; then Schedules to Settings', () => {
   media(true)
   usePhonePanel.getState().set('menu')
   draw(<PhoneChrome />)
@@ -65,7 +65,8 @@ it('phone menu: bell, search, plus, pencil; then threads and Mark all read; then
   inOrder(icons)
   expect(new Set(icons.map((b) => b.parentElement)).size).toBeLessThanOrEqual(2)
   const foot = [/^Schedules/, /Settings/].map((name) => menu.getByRole('link', { name }))
-  inOrder([icons[3] as HTMLElement, menu.getByRole('button', { name: 'Mark all read' }), ...foot])
+  inOrder([icons[3] as HTMLElement, ...foot])
+  expect(menu.queryByRole('button', { name: 'Mark all read' })).toBeNull() // at the foot of the bell
   const block = (foot[1] as HTMLElement).parentElement as HTMLElement
   expect(block.contains(foot[0] as HTMLElement)).toBe(true)
   const shown = [...block.querySelectorAll('a')].map((a) => a.textContent?.trim())
@@ -73,15 +74,13 @@ it('phone menu: bell, search, plus, pencil; then threads and Mark all read; then
   expect(shown).toEqual(order.filter((n) => shown.includes(n)))
   // no row for either: the bell is an icon only
   expect(menu.queryByText('Needs you')).toBeNull()
-  expect(menu.queryByText('Waiting for you')).toBeNull()
   expect(menu.queryByRole('link', { name: /Needs you/ })).toBeNull()
 })
 
-it('sidebar: bell, search, plus, pencil, and no Needs you or Waiting for you row', () => {
+it('sidebar: bell, search, plus, pencil, and no Needs you row', () => {
   media(false)
   draw(<Sidebar />)
   const bar = within(screen.getByRole('complementary', { name: 'Sidebar' }))
   inOrder(top(bar))
   expect(bar.queryByText('Needs you')).toBeNull()
-  expect(bar.queryByText('Waiting for you')).toBeNull()
 })

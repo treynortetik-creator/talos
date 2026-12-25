@@ -16,6 +16,21 @@ export const SUPERVISOR_FILES = {
 
 type LockHolder = { pid: number; start: string }
 
+/**
+ * Reads start times, this process's own only once: it never changes while the process runs, and on a Mac every read starts `ps`
+ * (the supervisor's loop asks each second). A read that failed is not kept, and any other pid is asked about each time: it can be
+ * another process by now.
+ */
+function startTimes(read: (pid: number) => string | null = (p) => processStartTime(p)) {
+  let own: string | null = null
+  return (pid: number): string | null => {
+    if (pid !== process.pid) return read(pid)
+    own ??= read(pid)
+    return own
+  }
+}
+const startTime = startTimes()
+
 /** What the lock file says: the holder, `none` (no file: definite), or `unknown` (unreadable or torn: say nothing, look again). */
 function readLockState(home: string): LockHolder | 'none' | 'unknown' {
   try {
@@ -44,10 +59,7 @@ function readLock(home: string): LockHolder | null {
 }
 
 /** The supervisor that holds the lock, when it is still that process; null when none runs. */
-export function lockHolder(
-  home: string,
-  startOf: (pid: number) => string | null = (p) => processStartTime(p),
-): LockHolder | null {
+export function lockHolder(home: string, startOf: (pid: number) => string | null = startTime): LockHolder | null {
   const held = readLock(home)
   return held && held.pid > 1 && sameStart(held.start, startOf(held.pid)) ? held : null
 }
@@ -61,7 +73,7 @@ export function supportsPhoneMainControl(bridge: { independentOfMain?: boolean; 
  * over. Two supervisors taking a stale lock at once both unlink and create, so the lock is read back after: only the one
  * whose pid and token it holds goes on (and each tick checks that again, `holdsLock`).
  */
-export function takeLock(home: string, startOf: (pid: number) => string | null = (p) => processStartTime(p)): boolean {
+export function takeLock(home: string, startOf: (pid: number) => string | null = startTime): boolean {
   const path = join(home, SUPERVISOR_FILES.lock)
   const mine = startOf(process.pid)
   if (mine === null) return false // a lock nobody could check would read as stale to everyone
@@ -88,7 +100,7 @@ export function takeLock(home: string, startOf: (pid: number) => string | null =
 }
 
 /** The lock still names this process (a supervisor that lost a takeover race finds out here and steps back). */
-export function holdsLock(home: string, startOf: (pid: number) => string | null = (p) => processStartTime(p)): boolean {
+export function holdsLock(home: string, startOf: (pid: number) => string | null = startTime): boolean {
   const held = readLock(home)
   return held !== null && held.pid === process.pid && sameStart(held.start, startOf(process.pid))
 }
@@ -99,10 +111,7 @@ export function holdsLock(home: string, startOf: (pid: number) => string | null 
  * failed (the start-time probe, `ps`, gave nothing, or the file could not be read): that proves nothing, so it is never "lost".
  */
 export type LockState = 'mine' | 'other' | 'unknown'
-export function lockState(
-  home: string,
-  startOf: (pid: number) => string | null = (p) => processStartTime(p),
-): LockState {
+export function lockState(home: string, startOf: (pid: number) => string | null = startTime): LockState {
   const held = readLockState(home)
   if (held === 'none') return 'other'
   if (held === 'unknown') return 'unknown'
@@ -157,7 +166,7 @@ export async function lockHeldAtStart(
   return true // never proven lost: takeLock had just proven it ours
 }
 
-export function releaseLock(home: string, startOf: (pid: number) => string | null = (p) => processStartTime(p)): void {
+export function releaseLock(home: string, startOf: (pid: number) => string | null = startTime): void {
   if (holdsLock(home, startOf)) {
     try {
       unlinkSync(join(home, SUPERVISOR_FILES.lock))

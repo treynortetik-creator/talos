@@ -65,9 +65,11 @@ struct StaleHelperTests {
     try FileManager.default.createDirectory(atPath: home + "/run", withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(atPath: home) }
     #expect(!HelperRecord.sdkBusy(home: home))
-    try Data(#"{"pid":5,"at":1,"busy":true}"#.utf8).write(to: URL(fileURLWithPath: home + "/" + MainSdkLive.file))
+    try Data(#"{"pid":\#(getpid()),"at":1,"busy":true}"#.utf8).write(to: URL(fileURLWithPath: home + "/" + MainSdkLive.file))
     #expect(HelperRecord.sdkBusy(home: home), "SDK Main mid-turn")
-    try Data(#"{"pid":5,"at":1,"busy":false}"#.utf8).write(to: URL(fileURLWithPath: home + "/" + MainSdkLive.file))
+    try Data(#"{"pid":\#(Int32.max),"at":1,"busy":true}"#.utf8).write(to: URL(fileURLWithPath: home + "/" + MainSdkLive.file))
+    #expect(!HelperRecord.sdkBusy(home: home), "the helper died mid-turn")
+    try Data(#"{"pid":\#(getpid()),"at":1,"busy":false}"#.utf8).write(to: URL(fileURLWithPath: home + "/" + MainSdkLive.file))
     #expect(!HelperRecord.sdkBusy(home: home))
     try Data(#"{"v":1,"threads":{"trip":{"state":"busy"}}}"#.utf8).write(to: URL(fileURLWithPath: SdkHandoff.workersPath(talosHome: home)))
     #expect(HelperRecord.sdkBusy(home: home), "an SDK thread mid-turn")

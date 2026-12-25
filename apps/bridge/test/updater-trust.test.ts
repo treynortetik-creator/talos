@@ -646,6 +646,7 @@ describe('the config denylist (configProblem), key by key', () => {
     ['sequence.editor', 'vi'],
     ['alias.st', '!sh -c x'],
     ['alias.st', '  !x'],
+    ['hook.x.command', '/x'],
     ['uploadpack.packObjectsHook', '/x'],
     ['uploadpack.allowAnySHA1InWant', 'true'],
     ['receivepack.denyCurrentBranch', 'ignore'],

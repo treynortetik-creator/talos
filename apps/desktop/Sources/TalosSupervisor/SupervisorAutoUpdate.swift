@@ -107,11 +107,26 @@ extension Supervisor {
 
   /// The updater's one line into the default thread, through the same path as the crash-loop line: `talos-app post`, else the Mac's
   /// own signed system row. The text is the app's own (`AutoUpdate.updatedLine`, `failedLine`), never anything the agent wrote.
-  public func postAutoUpdateLine(_ text: String) {
-    q.async {
-      self.audit("auto_update_line", [:])
-      _ = self.postToPhone { _ in text }
+  /// `keep`: a line about how an update ended. Right after a restart the relay is often not reachable yet, so one that clearly did not go
+  /// out is tried again: every minute for half an hour, then every ten minutes for a day, while this app runs. A post that timed out may
+  /// have arrived and is not sent again.
+  public func postAutoUpdateLine(_ text: String, keep: Bool = false) {
+    q.async { self.sendAutoUpdateLine(text, keep: keep, tries: 1) }
+  }
+
+  private func sendAutoUpdateLine(_ text: String, keep: Bool, tries: Int) {
+    audit("auto_update_line", ["try": "\(tries)"])
+    guard keep, tries < 174 else {
+      _ = postToPhone { _ in text }
+      return
     }
+    let queue = q
+    let me = WeakRef(self)
+    let again: @Sendable (PostOutcome) -> Void = { outcome in
+      guard outcome == .failed else { return }
+      queue.asyncAfter(deadline: .now() + (tries < 30 ? 60 : 600)) { me.value?.sendAutoUpdateLine(text, keep: true, tries: tries + 1) }
+    }
+    _ = postToPhone({ _ in text }, settled: again)
   }
 }
 

@@ -11,7 +11,7 @@ import { DESKTOP_SESSION_HANDOFF_FILE } from '@talos-app/protocol'
 import { desktopJsonPath } from '../app-managed.ts'
 import { mainSessionHome } from '../main-wake.ts'
 import { SUPERVISOR_FILES } from '../supervisor/lock.ts'
-import { LEDGER_FILE } from '../usage/token-ledger.ts'
+import { LEDGER_FILE, ledgerDays } from '../usage/token-ledger.ts'
 import { sdkWorkersPath, workersJsonPath } from '../worker/files.ts'
 import { HANDOFF_FILE, WORKER_EVENTS_FILE } from '../worker-lifecycle/index.ts'
 
@@ -41,6 +41,8 @@ export function ownSessions(talosHome: string, userHome: string): ReadonlySet<st
     join(talosHome, `${WORKER_EVENTS_FILE}.1`),
     join(talosHome, LEDGER_FILE),
     join(mainSessionHome(talosHome), LEDGER_FILE),
+    ...there(() => ledgerDays(talosHome), []),
+    ...there(() => ledgerDays(mainSessionHome(talosHome)), []),
     ...there(() => readdirSync(workers), []).map((thread) => join(workers, thread, HANDOFF_FILE)),
   ]
   const ids = new Set<string>()

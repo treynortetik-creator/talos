@@ -117,7 +117,7 @@ struct ReleaseManifestTests {
   }
 
   @Test func theRealKeysArePinnedNeverATestKey() {
-    #expect(ReleaseTrust.keys.map(\.kid) == ["a2602db8dcbc13c5"])
+    #expect(ReleaseTrust.keys.map(\.kid) == ["a2602db8dcbc13c5", "7fe332f0d69d8a42"])
     #expect(!ReleaseTrust.keys.contains { k in ReleaseTrust.testKeys.contains { $0.kid == k.kid } })
   }
 

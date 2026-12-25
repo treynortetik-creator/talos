@@ -420,6 +420,18 @@ describe('a permission card on a phone', () => {
     }
   })
 
+  it.each([
+    ['git diff --staged | git show | git log --oneline -20 | git switch next', 'Allow'],
+    ['git checkout main | git diff --output=x | git show HEAD:.env | git -c diff.external=x diff', 'Allow anyway'],
+  ])('git looks are calm only after the Mac read the project\u2019s settings: %s', (all, want) => {
+    const extra = { explain: { status: 'failed' }, seen: { finds: [], git_looks: true } } as Partial<CardT>
+    for (const [, input] of silent(all)) {
+      show(make({ input, extra }))
+      expect(rows()[1]?.at(-1)).toBe(want)
+      cleanup()
+    }
+  })
+
   it('a site is named only when it is written out, and nothing in front of an @ shows', () => {
     expect([siteOf('https://www.gov.uk/x'), siteOf('https://BANK.com:443/x')]).toEqual(['www.gov.uk', 'bank.com'])
     const odd =

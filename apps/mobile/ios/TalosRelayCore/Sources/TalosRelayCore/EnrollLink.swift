@@ -13,7 +13,7 @@ public enum EnrollLinkError: String, Error, Equatable {
 
 /// The iPhone app's own refusal, on top of the parser (docs/specs/BYOR.md section 10 (e)).
 public enum EnrollPinRefusal: Error, Equatable {
-    /// No `fp=`. The UI says: "this setup link is from an older Talos; update the Mac".
+    /// No `fp=`. The UI asks for a new code, then for an update of the Mac.
     case noFp
 }
 

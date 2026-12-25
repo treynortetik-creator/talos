@@ -24,7 +24,6 @@ import { searchBoxKeys } from '../../ui/keys.ts'
 import { Mascot } from '../../ui/Mascot.tsx'
 import { Meander } from '../../ui/Meander.tsx'
 import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
-import { useFirstRun } from '../agent-config/firstRun.ts'
 import { BugHeaderButton } from '../bugreport/BugButton.tsx'
 import { isAltered, killedWord, resultOverdue } from '../cards/logic.ts'
 import { NavScope } from '../cards/nav.tsx'
@@ -108,19 +107,6 @@ function dateLine(nowMs: number): string {
   return new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }).format(nowMs)
 }
 
-/**
- * True while first run still has this Home to hand over (to Welcome or the Setup thread): the one-time tip waits, or it is
- * used up on a screen the owner never gets to read. The older flow ends first run a moment before it leaves Home, so a
- * Home that saw it due and then the Setup thread opened (`card`) keeps waiting; the next Home shows the tip.
- */
-function useTipWaits(): boolean {
-  const due = useFirstRun((s) => s.stage !== null)
-  const opened = useFirstRun((s) => s.card)
-  const [wasDue, setWasDue] = useState(due)
-  if (due && !wasDue) setWasDue(true)
-  return due || (wasDue && opened)
-}
-
 function FirstChatTip({ chatButton }: { chatButton: string }) {
   const app = detectShell() === 'desktop' ? 'desktop' : capacitorPlatform()
   const key = `talos.firstChatTip.seen.${app}`
@@ -160,7 +146,6 @@ export function HomeScreen(_props: HomeScreenProps) {
 
 function HomeScreenInner({ navigate }: { navigate: NavigateFunction }) {
   const client = useTalosClient()
-  const tipWaits = useTipWaits()
   const { model, now, relayNow, localSnoozed } = useHomeModel()
   const { snoozeEnd, snooze, backAt, backWords, bringBack } = useRowSnooze({ now, relayNow, localSnoozed })
   const catchup = useTalos((s) => s.catchup)
@@ -261,7 +246,7 @@ function HomeScreenInner({ navigate }: { navigate: NavigateFunction }) {
       <CardGoneNotice />
 
       <div className="flex flex-col gap-3 px-4 pt-4">
-        {tipWaits ? null : <FirstChatTip chatButton={allEmpty ? `Talk to ${agent}` : `Ask ${agent}`} />}
+        <FirstChatTip chatButton={allEmpty ? `Talk to ${agent}` : `Ask ${agent}`} />
         <SetupCard onSettings={() => navigate('/settings/notifications')} />
         <div className="flex items-center gap-2">
           <Input

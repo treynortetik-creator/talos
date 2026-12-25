@@ -1,5 +1,5 @@
 // `talos-app` CLI (spec 4.8). It never opens the bridge's relay socket (4.10): it reads files, or asks the live bridge on hub.sock
-// for a named operation that the bridge signs (cli-link.ts, cli-ops.ts). Only `enroll` and `rotate` load bridge.key.
+// for a named operation that the bridge signs (cli-link.ts, cli-ops.ts). Only `enroll`, `enroll-own-window` and `rotate` load bridge.key.
 
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -133,7 +133,7 @@ async function httpFor(env: BridgeEnv, answerMs?: number, terminal?: boolean): P
 }
 
 /**
- * The two commands that run with no agent to ask keep the key: `enroll` (it runs before any agent exists) and `rotate` (the
+ * The commands that run with no agent to ask keep the key: `enroll` and `enroll-own-window` (first setup) and `rotate` (the
  * owner runs it in a terminal; it swaps the key itself). Nothing else may call this (key-less-cli.test.ts audits it).
  */
 async function httpWithKey(env: BridgeEnv) {
@@ -1570,6 +1570,8 @@ export async function runCli(
         })
       case 'enroll':
         return await cmdEnroll(env, rest, io, enrollCli(env, io, deps))
+      case 'enroll-own-window':
+        return await (await import('./own-window.ts')).cmdOwnWindow(env, rest, io, enrollCli(env, io, deps), raw)
       case 'devices':
         await cmdDevices(env, rest, io)
         break
@@ -1652,6 +1654,8 @@ export async function runCli(
         return (await import('./apps/cli.ts')).cmdInstallAppHooks(env, rest, io)
       case 'apps':
         return await (await import('./apps/cli.ts')).cmdApps(env, rest, io, deps.apps)
+      case 'folder-drop':
+        return await (await import('./files/folder-drop-cli.ts')).cmdFolderDrop(env.home, () => Bun.stdin.text())
       case 'supervise':
         return await (await import('./supervisor/cli.ts')).cmdSupervise(env, rest, io)
       case 'relay-local':

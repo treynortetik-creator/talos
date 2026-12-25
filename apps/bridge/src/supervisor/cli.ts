@@ -65,7 +65,7 @@ import { ownerTeller, viewCommand } from './notices.ts'
 import { systemIdentity } from './proc.ts'
 import { restartActorWiring, watchPhoneRestarts } from './restart-wiring.ts'
 import { startSupervisorSdk, superviseHost } from './sdk-mac-host.ts'
-import { closedForSignIn, makeSdkLink, realClock, restartAfterSignIn } from './sdk-wiring.ts'
+import { closedForSignIn, makeSdkLink, openLedger, realClock, restartAfterSignIn } from './sdk-wiring.ts'
 import { auditInvoked, auditTo, refusedMoved, refusedSecond, refusedSettings } from './second-owner.ts'
 import type { SignInDriver } from './signin.ts'
 import { SignInDesk } from './signin-desk.ts'
@@ -74,6 +74,7 @@ import { quitInOrder, startInOrder } from './supervise-order.ts'
 import { checkTakeover, listClaudeAgents, procOf, readBotPid, readBridgePid } from './takeover.ts'
 import { testSocket } from './tmux-commands.ts'
 import { TmuxPtyHost } from './tmux-host.ts'
+import { noOverlap, watchWakes } from './wake-watch.ts'
 import { threadFolderReader, workerConfigReaders } from './worker-config.ts'
 import { kitVendor, releaseHook } from './worker-hook.ts'
 import { workerPortFor } from './worker-port-wiring.ts'
@@ -624,7 +625,14 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
     },
     undefined,
     undefined, // ask cards: the default (none)
-    macMain ? { paneGone: macMain.paneGone, appHere: macMain.appHere, otherBridge: macMain.otherBridge } : undefined,
+    macMain
+      ? {
+          paneGone: macMain.paneGone,
+          paneUp: macMain.paneUp,
+          appHere: macMain.appHere,
+          otherBridge: macMain.otherBridge,
+        }
+      : undefined,
   )
   // Thread sessions (P3d2): the manager runs, publishes workers.json (workers_supported: false until P3d3; true only under the sandbox seam) and adopts what a supervisor before it left running; with no dedicated thread it starts nothing.
   const loginEnv = new LoginEnvCache(
@@ -734,6 +742,7 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
       audit('lock_lost')
       io.err('talos-app supervise: another supervisor took over')
     },
+    beforeMain: () => openLedger(sdkLink, home, configReaders.auditMove),
     attachMain: () => attachWhilePolling(home, main, first.startOnLaunch, pollControl, restartActor, audit),
     makeLifecycle,
   })
@@ -766,8 +775,7 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
     })()
   } else audit('pane_lifecycle_off', { why: 'the app runs the pane threads' })
   let stopping = false
-  // #1277: on the Mac app's helper any signal ends it NON-zero (KeepAlive SuccessfulExit=false restarts it; a restart honours the stop flag).
-  // Elsewhere a signal is a clean stop: the systemd unit's own stop must leave it inactive, not failed.
+  // #1277: on the Mac app's helper any signal ends it NON-zero (KeepAlive SuccessfulExit=false restarts it; a restart honours the stop flag). Elsewhere a signal is a clean stop: the systemd unit's own stop must leave it inactive, not failed.
   let exitCode = 0
   const { promise: finished, resolve: done } = Promise.withResolvers<void>()
   const quit = async (why: string, code = 0) => {
@@ -778,6 +786,7 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
     await quitInOrder({
       stopTimers: () => {
         clearInterval(timer)
+        wakeWatch.close()
         stopPhoneRestarts()
         signIn?.cancel()
         desk.close()
@@ -820,6 +829,16 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
       audit('tick_failed', { error: String((e as Error)?.message ?? e) })
     }
   }, 1_000)
+  const wakeMain = noOverlap(async () => {
+    if (!stopping && !main.startRuns) await main.tick()
+  }, audit)
+  const wakeWatch = watchWakes({
+    home,
+    onWake: () => {
+      if (!stopping) sdk.tick() // never behind Main: its pass can take long, a thread's wake must not wait for it
+      wakeMain()
+    },
+  })
   process.once('SIGTERM', () => void quit('SIGTERM', mac ? 143 : 0))
   process.once('SIGINT', () => void quit('SIGINT', mac ? 130 : 0))
   await finished

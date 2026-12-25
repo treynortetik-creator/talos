@@ -208,10 +208,8 @@ extension WorkerManager {
 
   func closeNoticeRecord(_ id: String) {
     var m = readNotices(id)
-    // the deaf-thread run's record is its own (a relaunch knows by it that the thread was told): only `recoverDeaf` closes it
-    let keys = m.keys.filter { $0 != WorkerNotice.refusedKind }
-    guard keys.contains(where: { m[$0]?.open == true }) else { return }
-    for k in keys { m[k]?.open = false }
+    guard m.values.contains(where: \.open) else { return }
+    for k in m.keys { m[k]?.open = false }
     writeNotices(id, m)
   }
 
@@ -321,19 +319,20 @@ extension WorkerManager {
   /// flagged has its own notice, so it is not also counted as a missing box.
   func noteHeldPointer(_ id: String, _ hold: PointerHold) {
     guard rt[id] != nil else { return }
+    // a session at work takes the message when its turn is over, whatever stands under its box now: busy, not stuck
+    let shown = hold == .refused && deafAtWork(id, busy: rt[id]?.entry.state == "busy") ? PointerHold.none : hold
     // the hold as the hub reads it: typed_unseen > draft > refused (scrolled is the copy-mode branch's). A pane the deaf-thread alarm has
     // a run on, with a box (a pane with none, and an Enter that may have answered a prompt, say it in their own lines), is a refusal
     let deafRun = rt[id]?.deaf.watch.sinceWall != nil
     notePointerHold(
       id,
       WorkersFile.PointerHold.pick(
-        unseen: hold == .unseen, draft: hold == .draft, scrolled: false, refused: hold == .refused || (hold == .none && deafRun)))
+        unseen: shown == .unseen, draft: shown == .draft, scrolled: false, refused: shown == .refused || (shown == .none && deafRun)))
     // (the deaf-thread alarm already says a pane with no input box, once it has held for its wait: not said twice)
-    let hold = hold == .noBox && (rt[id]?.needsYouPrompt != nil || rt[id]?.deaf.watch.noticed == true) ? PointerHold.none : hold
+    let hold = shown == .noBox && (rt[id]?.needsYouPrompt != nil || rt[id]?.deaf.watch.noticed == true) ? PointerHold.none : shown
     noteDraftHold(id, held: hold == .draft)
     noteNoBoxHold(id, held: hold == .noBox)
     noteTimedHold(id, \.unseenHold, kind: WorkerNotice.unseenKind, held: hold == .unseen)
-    if hold != .refused { rt[id]?.deaf.watch.pointerNotRefused() }
     if hold == .refused { noteRefusedPointer(id) }  // a refused pointer is a look at the deaf-thread alarm (WorkerDeaf.swift)
     noteCopyModeHold(id, held: false)  // every caller has read the pane as in no mode, or has no pointer left to hold
   }
@@ -375,10 +374,11 @@ extension WorkerManager {
     rt[id]?.draftSince = nil
     rt[id]?.noBox.since = nil
     rt[id]?.noBox.notice.reset()
-    endDeafRun(id)  // a run told about ends with its recovery said, not dropped
-    let backSince = rt[id]?.deaf.backSince
+    endDeafRun(id)
+    let (restartedAt, lookAt) = (rt[id]?.deaf.restartedAt, rt[id]?.deaf.restartLookAt)  // these outlive the pane
     rt[id]?.deaf = DeafState()
-    rt[id]?.deaf.backSince = backSince
+    rt[id]?.deaf.restartedAt = restartedAt
+    rt[id]?.deaf.restartLookAt = lookAt
     rt[id]?.unseenHold = NoBoxHold()
     rt[id]?.enterHold = NoticeState()
     noteCopyModeHold(id, held: false)

@@ -4,6 +4,7 @@
 import { WEB_FEATURE_CAPTURE_DROP } from '@talos-app/protocol'
 import type { TalosClient } from '../../lib/client.ts'
 import { setCompanionReplies } from '../../lib/native/companionReplies.ts'
+import { folderDropped } from '../../lib/native/folderDrop.ts'
 import { folderPicked } from '../../lib/native/folderPick.ts'
 import { setMacNotifyPermission } from '../../lib/native/notifyPermission.ts'
 import type { Shell } from '../../lib/native/shell.ts'
@@ -100,6 +101,15 @@ export function attachShell(shell: Shell, client: TalosClient, opts: { nav?: Nav
     folder_picked(m) {
       // no sign-in needed: it only answers a request this page made, and the path still goes through the checked patch
       folderPicked(m.req, m.path, m.why)
+    },
+    folder_dropped(m) {
+      // like folder_picked: it only answers a request this page made
+      folderDropped(
+        m.req,
+        m.name !== null && m.drop !== undefined
+          ? { name: m.name, drop: m.drop }
+          : { name: null, ...(m.why ? { why: m.why } : {}) },
+      )
     },
     capture_drop(m) {
       // Always answered (capture_ack), never thrown: the Mac app needs the reason to tell the owner, and drops the image.

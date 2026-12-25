@@ -15,7 +15,7 @@ import { onAgentRecover, resendAgentRecover } from './agent-recover.ts'
 import type { RunCli } from './card-cli.ts'
 import type { CardExpiry } from './card-expiry.ts'
 import { dropClosingMarker } from './card-replace.ts'
-import { type BridgeContext, defaultThreadRef, postSystemNotice, threadRef } from './context.ts'
+import { type BridgeContext, postSystemNotice } from './context.ts'
 import type { Enrollment } from './enrollment.ts'
 import { ackFrame, errorFrame } from './frames-out.ts'
 import { browserFrames } from './inbound-browser.ts'
@@ -36,6 +36,7 @@ import type { Item, Of } from './inbound-shared.ts'
 import { termFrames } from './inbound-term.ts'
 import { WaitingForPair } from './inbound-waiting.ts'
 import { KeyedChain } from './keyed-chain.ts'
+import { noticeRef } from './main-wake/wiring.ts'
 import { say } from './owner-words.ts'
 import { onPluginAddRequest, resendPluginAdd } from './plugins/request.ts'
 import { onThreadSessionControl } from './router/controls.ts'
@@ -271,7 +272,7 @@ export class Inbound {
 
   /**
    * A frame from a newer relay or phone (a type this build lacks, or a known type with a value it lacks): tell the owner once
-   * per type, in the Inbox thread like the problem reports (no agent wake-up, no new channel), at most `MAX_NEWER_NOTICES`
+   * per type, in the main thread like the problem reports (no agent wake-up, no new channel), at most `MAX_NEWER_NOTICES`
    * types a process. This decides ONLY that notice; the frame is refused and logged by the caller whatever it returns.
    * A signed or owner-originated frame never gets it: a refused one of those is a security matter with its own alarms. The
    * notice does not repeat the frame's type: that is the peer's text, and it is in the log for anyone who needs it.
@@ -282,7 +283,7 @@ export class Inbound {
     if (why.kind === 'broken' || this.newerTold.has(why.type) || this.newerTold.size >= MAX_NEWER_NOTICES) return
     this.newerTold.add(why.type)
     void postSystemNotice(ctx, NEWER_NOTICE(), {
-      thread: ctx.config.thread('inbox') ? threadRef(ctx, 'inbox') : defaultThreadRef(ctx),
+      thread: noticeRef(ctx),
     }).catch((e) => ctx.log.warn('newer-peer notice not posted', { error: (e as Error).message }))
   }
 

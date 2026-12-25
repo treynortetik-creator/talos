@@ -29,7 +29,10 @@ extension AutoUpdater {
     return !FileManager.default.fileExists(atPath: healthPath(v))
   }
 
-  func removePending() { try? FileManager.default.removeItem(atPath: pendingPath) }
+  func removePending() {
+    try? FileManager.default.removeItem(atPath: pendingPath)
+    disarmGuard()
+  }
 
   func readResult(_ path: String) -> AutoUpdate.Result? {
     FileManager.default.contents(atPath: path).flatMap { $0.count < 4096 ? $0 : nil }

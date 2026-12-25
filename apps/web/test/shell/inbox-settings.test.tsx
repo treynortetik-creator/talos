@@ -11,7 +11,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-it('opens Inbox settings from the desktop sidebar and thread header', async () => {
+it('the Inbox has no row in the sidebar; its page still opens its settings', async () => {
   vi.stubEnv('VITE_FAKE', '1')
   vi.stubGlobal(
     'matchMedia',
@@ -34,13 +34,13 @@ it('opens Inbox settings from the desktop sidebar and thread header', async () =
     const { createFakeClient } = await import('../../src/lib/fakeClient.ts')
     const { createMemoryStorage } = await import('../../src/lib/storage.ts')
     const user = userEvent.setup()
-    window.history.replaceState({}, '', '/t/general')
+    window.history.replaceState({}, '', '/t/inbox')
     render(<App client={createFakeClient()} storage={createMemoryStorage()} />)
 
     const sidebar = await screen.findByRole('complementary', { name: 'Sidebar' })
     const threads = within(sidebar).getByRole('navigation', { name: 'Primary' })
-    await user.click(within(threads).getByRole('link', { name: /Inbox/ }))
-    expect(window.location.pathname).toBe('/t/inbox')
+    await within(threads).findByRole('link', { name: /General/ })
+    expect(within(threads).queryByRole('link', { name: /Inbox/ })).toBeNull()
 
     await user.click(screen.getByTestId('thread-settings-trigger'))
     await user.click(await screen.findByRole('menuitem', { name: 'Thread settings' }))

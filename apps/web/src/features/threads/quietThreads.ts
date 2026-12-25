@@ -65,7 +65,7 @@ function isOpen(s: QuietState, id: string, rows: readonly MessageT[], cards: rea
   if (!w) return false
   // its own session: at work, about to be, or stopped by something the owner has to see
   if (w.state === 'starting' || w.state === 'busy' || w.state === 'failed') return true
-  return !!(w.needs_you || w.waiting || w.deaf || w.error || w.wakes?.length || w.wakes_total)
+  return !!(w.turn_started_at || w.needs_you || w.waiting || w.deaf || w.error || w.wakes?.length || w.wakes_total)
 }
 
 function isQuiet(s: QuietState, t: ThreadT, now: number): boolean {

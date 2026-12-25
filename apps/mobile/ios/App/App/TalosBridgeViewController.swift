@@ -72,6 +72,13 @@ final class TalosBridgeViewController: CAPBridgeViewController {
     private var launchLoadDone = false
     /// For tests: the address the last `loadRelay` asked the web view for.
     private(set) var lastRelayLoad: URL?
+    /// The load that carries a scanned code, until it finishes: its page is then told the owner pressed Connect (`ConnectFlag`).
+    private var connectLoad: (navigation: WKNavigation?, page: URL)?
+    private(set) var connectScriptRunsForTests = 0
+    /// The pairing (its key id) whose page has shown nothing but `/enroll` since it was scanned. Its data store is new, so nothing can be
+    /// waiting in it: scanning again costs the owner no message. Any other page forgets it, for good.
+    private(set) var onlyEverEnrolling: String?
+    private var enrollWatch: NSKeyValueObservation?
     private var pathMonitor: NWPathMonitor?
     /// What the path monitor last said: the Mac check waits on it after a resume or a handoff.
     private let pathGate = NetworkPathGate()
@@ -164,6 +171,12 @@ final class TalosBridgeViewController: CAPBridgeViewController {
                 if attestCoordinator == nil { loadRelay(startingAt: page) } else { pendingFirstPage = page }
             }
         }
+    }
+
+    func pageMoved(to url: URL?) {
+        guard url?.path != "/enroll" else { return }
+        onlyEverEnrolling = nil
+        enrollWatch = nil
     }
 
     /// Shows or hides the notice from the two flags. VoiceOver is told when it appears.
@@ -693,6 +706,8 @@ final class TalosBridgeViewController: CAPBridgeViewController {
             updateReconnectNotice()
         }
         relayNavigation = webView.load(URLRequest(url: target))
+        // `startingAt` is only ever a scanned code's page. Any later load forgets it, so a reload asks for Continue.
+        connectLoad = startingAt.map { (relayNavigation, $0) }
         startLaunchWatchdog()
     }
 
@@ -838,6 +853,19 @@ final class TalosBridgeViewController: CAPBridgeViewController {
         if isRelayLoad { relayNavigation = nil }
         let shown = shownURLForTests ?? webView?.url
         if !isRelayLoad, let shown, guardian?.isRelayURL(shown) == true { return }
+        if let load = connectLoad, navigation === load.navigation {
+            connectLoad = nil
+            if shown?.path == "/enroll" {
+                onlyEverEnrolling = relayContext?.active.profile?.keyId
+                enrollWatch = webView?.observe(\.url) { [weak self] _, _ in
+                    DispatchQueue.main.async { self?.pageMoved(to: self?.webView?.url) }
+                }
+            }
+            if let script = ConnectFlag.script(for: load.page) {
+                connectScriptRunsForTests += 1
+                webView?.evaluateJavaScript(script, completionHandler: nil)
+            }
+        }
         launchSpinner.stopAnimating()
         // A page is on screen again, the relay's or the offline page (which has its own "Try again").
         hasShownAPage = true

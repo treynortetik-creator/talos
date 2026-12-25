@@ -278,6 +278,31 @@ it('cli to sdk waits for the app’s pane to be gone, then starts Main with the 
   await main.stop()
 })
 
+it('an owner stop while Main waits for the app’s pane drops the cut turn, and so does the app’s pane running', async () => {
+  const w = world('sdk')
+  const turn = join(w.home, MAIN_TURN_FILE)
+  const cut = () => {
+    mkdirSync(join(w.home, 'run'), { recursive: true })
+    writeFileSync(turn, '{}')
+  }
+  let up = false
+  const main = new MainRuntime(w.home, w.deps, w.sdk.queryFn, undefined, {
+    paneGone: async () => false,
+    paneUp: () => up,
+  })
+  cut()
+  await main.attachOrStart(true)
+  await w.advance(main, 5)
+  expect(existsSync(turn)).toBe(true) // only waiting: the turn is still to be gone on with
+  up = true
+  await w.advance(main, 5)
+  expect(existsSync(turn)).toBe(false)
+  up = false
+  cut()
+  await main.stop()
+  expect(existsSync(turn)).toBe(false)
+})
+
 it('an owner stop keeps Main off, whatever the runtime says, until a start', async () => {
   const w = world('sdk')
   const main = w.runtime()

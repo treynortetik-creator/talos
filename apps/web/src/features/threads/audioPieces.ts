@@ -96,7 +96,7 @@ export class Pieces {
     const it = this.host.item()
     if (!ps || !it) return false
     if (this.part + 1 < ps.length) {
-      this.load(this.part + 1, 0, true, true)
+      this.load(this.part + 1, 0, this.host.wanted(), true) // stopped in the very moment it ended: it waits there for Play
       return true
     }
     if (it.partsDone) return false

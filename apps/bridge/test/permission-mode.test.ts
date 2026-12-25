@@ -17,6 +17,7 @@ import {
 } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { Bridge } from '../src/bridge.ts'
+import { jobPostNote } from '../src/clock-meta.ts'
 import { loadEnv } from '../src/config.ts'
 import { pgidOf } from '../src/hub/server.ts'
 import { nullLogger } from '../src/log.ts'
@@ -72,8 +73,8 @@ async function ownerAsks(text = 'switch yourself to ask me') {
   await sleep(20)
 }
 /** Outside text (an email, a page, a peer) reached the agent in the thread after the owner spoke. */
-function outsideText() {
-  noteOutsideText((h as Harness).bridge.ctx, { meta: { thread_id: thread(), trust: 'external' } })
+function outsideText(meta: Record<string, string> = { trust: 'external' }) {
+  noteOutsideText((h as Harness).bridge.ctx, { meta: { thread_id: thread(), ...meta } })
 }
 const cards = () =>
   (h as Harness).relay.frames
@@ -93,7 +94,6 @@ describe('the record', () => {
     expect(r?.worker).toBe(false)
     expect(r?.headless).toBe(false)
     expect(r?.liveOnly).toBe(true)
-    expect(r?.told).toEqual(['main'])
     expect(toolsFor({ scheduler: 'auto' }).map((t) => t.name)).toContain('permission_mode')
     for (const scheduler of ['auto', 'off'])
       expect(toolsFor({ scheduler, workerThread: 'trip' }).map((t) => t.name)).not.toContain('permission_mode')
@@ -166,7 +166,7 @@ describe('a stricter change needs no ask; a looser one needs the owner’s words
       async () => {
         await start()
         await ownerAsks()
-        outsideText()
+        outsideText(mode === 'bypass' ? { trust: 'owner', system_notice: jobPostNote('a quoted mail') } : undefined)
         const r = await call({ mode })
         expect(r.error).toBe(true)
         expect(r.text).toBe(PERMISSION_MODE_TEXT.asked(mode))

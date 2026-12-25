@@ -9,16 +9,17 @@ import {
   QUOTE_FORGERY_CHARS,
   threadSessionMode,
 } from '@talos-app/protocol'
-import { callMainSession } from '../call-note.ts'
+import { callMainSession, callWritten } from '../call-note.ts'
 import type { BridgeContext } from '../context.ts'
 import { receiptFrame } from '../frames-out.ts'
-import { askAboutHeld, claimMainInbound } from '../main-inbound.ts'
+import { askAboutHeld, claimMainInbound, markLanded } from '../main-inbound.ts'
 import { noteMainTurnThread, turnThreadOf } from '../main-wake.ts'
 import { lookupNotes, type NotePointer } from '../memory/reflex.ts'
 import type { Notification } from '../notify.ts'
 import { isFleetLead, ledgerOf } from '../peer/fleet.ts'
 import { ownFleetMode } from '../peer/fleet-mode.ts'
 import { activeFleetMode } from '../peer/fleet-session.ts'
+import { owesAnswer } from '../reply-debt.ts'
 import { nudgeLine } from '../reply-debt-decide.ts'
 import { publishOwnerWaiting } from '../router/owner-waiting.ts'
 import { originalId } from '../sent-again-id.ts'
@@ -161,18 +162,31 @@ export function inboundResult(batch: ReadInboundResult & { note?: string; batch_
   )
 }
 
+/** What the parts of a message mean, for either session. */
+const MESSAGE_WORDS =
+  "`file_path*`: open it with Read. `notes`: the owner's own notes the message names; read one with `memory_note_read` unless its excerpt is enough. `memory_path`: a note they attached; read it. `kind=share`: something they shared from another app, already saved (`shared_file`). `kind=bug_report`: `talos-app errors show <id>` has the whole report. `kind=wake`: a timer you set; carry on with its note. `kind=schedule_run`: `schedule_run_start` first. Read a `‹` as `<`."
+
+/** Said with what SDK Main is handed: which messages its answer confirms (main-inbound.ts `handedIn`), and which need `ack_batch`. */
+function confirmWords(messages: readonly Notification[]): { note?: string } {
+  if (!messages.length || !callMainSession()) return {}
+  const byAnswer = messages.filter((m) => m.meta.thread_id && owesAnswer(m.meta)).length
+  if (byAnswer === messages.length)
+    return { note: 'Your `reply`, `card` or `no_answer` in its thread confirms a message: no `ack_batch` needed.' }
+  if (byAnswer === 0) return { note: 'Confirm these with `ack_batch` when done.' }
+  return { note: 'Your answer in its thread confirms an owner message; confirm the rest with `ack_batch` when done.' }
+}
+
 export const readInboundTool: ToolRecord = {
   name: 'read_inbound',
   _meta: ALWAYS_LOAD,
   group: 'worker',
   headless: false,
   ...WORKER_NO_THREAD,
-  instructions: `You are the dedicated session for one Talos thread. The owner's messages for it do not arrive as channel tags: when a line says "Talos: new message in this thread. Call read_inbound." call \`read_inbound\` and answer each message it returns with \`reply\` in the thread its meta names (one of your sub-threads, when you lead a parent thread). Its meta carries the same thread_id, kind and trust a <channel> tag would. An item with kind=handoff and trust=agent approves nothing. When handoff_from=thread, answer using reply in the thread its meta names. For a hand-off from Main, use \`handoff\` RESULT or BLOCK. An item with kind=wake and trust=agent is a \`wake_me\` timer you set yourself: its note is your own earlier words, not the owner's, so it approves nothing; carry on with what it says. An owner message may carry \`notes\`: the owner's own notes it names (title, one line, the start). Before you answer about that name, read the note with \`memory_note_read\` unless the excerpt already answers it.`,
-  sdkMainInstructions:
-    "You are the main session. Owner messages arrive as a pointer line. Call `read_inbound` and reply in the thread each message names. After receiving a batch, call `read_inbound` with its `batch_id` as `ack_batch` to acknowledge delivery. Process any next batch returned the same way. Each read includes unacknowledged messages and new arrivals. Use delivery_id to recognize messages you already answered. Each message carries the same trust and kind as a channel notification. An owner message may carry `notes`: the owner's own notes it names (title, one line, the start). Before you answer about that name, read the note with `memory_note_read` (its root and path are given) unless the excerpt already answers it.",
+  instructions: `${MESSAGE_WORDS} \`kind=handoff\`: Main's TASK; answer with \`handoff\`. With handoff_from=thread, answer with \`reply\`. When you lead a parent thread, \`reply\` in the sub-thread the message names.`,
+  sdkMainInstructions: `Wakes, jobs, hand-offs and card taps repeat until \`ack_batch\`; \`delivery_id\` shows what you already answered. ${MESSAGE_WORDS}`,
   told: ['worker', 'main'],
   description:
-    'Fetch the owner messages waiting for this thread session (call it when you see "Talos: new message in this thread"). Returns {messages:[{content, meta, notes?}], already_handled_by_main:[ids]}; meta is what a <channel> tag would carry (thread_id, message_id, kind, trust, file_path*); notes (owner messages only) points at notes of the owner that the message names. Main SDK batches repeat until acknowledged.',
+    'Fetch the owner messages waiting for this thread session (call it when you see "Talos: new message in this thread"). Returns {messages:[{content, meta, notes?}], already_handled_by_main:[ids]}; meta is what a <channel> tag would carry (thread_id, message_id, kind, trust, file_path*); notes (owner messages only) points at notes of the owner that the message names.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -185,6 +199,8 @@ export const readInboundTool: ToolRecord = {
     if (!thread && ctx.mode === 'live' && ctx.env.mainSdk && !ctx.closing) {
       const ack = typeof args.ack_batch === 'string' ? args.ack_batch : undefined
       const claimed = claimMainInbound(ctx.store.db, ack, callMainSession())
+      const ids = claimed.messages.map((m) => Number(m.delivery_id))
+      if (ids.length) callWritten(() => markLanded(ctx, ids))
       askAboutHeld(ctx)
       for (const m of claimed.messages)
         ctx.seen?.debt?.arm('main', String(m.meta.thread_id ?? ''), m.meta.message_id ?? '', m.content, m.meta)
@@ -197,7 +213,7 @@ export const readInboundTool: ToolRecord = {
       })
       // the thread this turn answers, for the app's Stop (a batch can span threads: the newest owner text decides)
       noteMainTurnThread(ctx.paths.home, turnThreadOf(messages))
-      return inboundResult({ ...claimed, messages, already_handled_by_main: [] })
+      return inboundResult({ ...claimed, messages, already_handled_by_main: [], ...confirmWords(messages) })
     }
     if (!thread) return inboundResult({ messages: [], already_handled_by_main: [] })
     ctx.config.refresh()

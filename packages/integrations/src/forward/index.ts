@@ -40,7 +40,7 @@ export const integration: IntegrationModule & ModuleExtras = {
         starred: false,
         labels: ['Talos/Inbound'],
         forwarded: true,
-        text: 'If you can read this in your Inbox, forwarding works.',
+        text: 'If you can read this, forwarding works.',
         link: 'https://mail.google.com/mail/u/0/#all/test_thread',
       },
     ],

@@ -12,6 +12,7 @@ import { MacAppFeatures } from './mac-app-features.ts'
 import { ThreadPluginList } from './plugin-name.ts'
 import { SpecHash } from './spec-hash.ts'
 import { StatusWaiting } from './status-waiting.ts'
+import { StepJobs } from './step-jobs.ts'
 import { clipUnits } from './untrusted.ts'
 import { PendingWakes } from './wake-me.ts'
 import { WorkerLimitWait } from './worker-limit-wait.ts'
@@ -659,6 +660,7 @@ export const HUB_RPC_TOOLS = [
   'config_propose',
   'request_secret',
   'wake_me',
+  'job_steps',
   // files and pages a key-less thread session has the main bridge send (R0754 step 1b; hub/worker-files.ts)
   'media_put',
   'voice_put',
@@ -893,6 +895,8 @@ export const WorkersStatus = z.object({
   /** Main's own pending `wake_me` timers (and those of a thread that has gone back to main), like `threads[].wakes`. */
   main_wakes: PendingWakes.optional().catch(undefined),
   main_wakes_total: z.number().int().min(0).max(10_000).optional().catch(undefined),
+  /** The open jobs with several steps, of every thread (step-jobs.ts); none from an older bridge. */
+  jobs: StepJobs.optional().catch(undefined),
   /**
    * This bridge runs the `rewind` action of `thread.session.control` (REWIND_FEATURE is the relay's half). An older bridge sends none and
    * refuses the action. Here and not in the bridge's hello, whose features list is full (FEATURES_MAX).
@@ -900,6 +904,8 @@ export const WorkersStatus = z.object({
   rewind: z.literal(true).optional().catch(undefined),
   /** This bridge saves a key the owner pasted (`secret.keys` op `new`; SECRET_NEW_FEATURE is the relay's half). Here for the same reason. */
   save_key: z.literal(true).optional().catch(undefined),
+  /** This Mac counts and copies a dropped folder (`files.folder`). Here for the same reason as `rewind`. */
+  folder_drop: z.literal(true).optional().catch(undefined),
 })
 export type WorkersStatusT = z.infer<typeof WorkersStatus>
 

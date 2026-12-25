@@ -5,6 +5,8 @@
 //  - on quit it is stopped right after Main is halted, before Main's queue is waited for, so no worker pass starts a session, types a
 //    pointer or parks one while the supervisor is going: the next supervisor adopts what runs.
 
+/** The longest Main's start waits for what is done before it: a stuck disk must not hold it for good. */
+const BEFORE_MAIN_WAIT_MS = 10_000
 /** How long a quit waits for each part to settle. */
 export const QUIT_WAIT_MS = 5_000
 /** How long a quit waits for the SDK side: its drain of running turns (sdk-thread/runner.ts DRAIN_MS, 15 s) and a margin. */
@@ -17,12 +19,22 @@ const bounded = (p: Promise<unknown>, ms: number): Promise<unknown> =>
 export async function startInOrder<L>(a: {
   holdsLock(): boolean | Promise<boolean>
   lockLost(): void
+  /** What must be done before any live text runs (default: nothing). */
+  beforeMain?(): Promise<void>
   attachMain(): Promise<void>
   makeLifecycle(): L
 }): Promise<{ lifecycle: L } | null> {
   if (!(await a.holdsLock())) {
     a.lockLost()
     return null
+  }
+  if (a.beforeMain) {
+    await bounded(a.beforeMain(), BEFORE_MAIN_WAIT_MS)
+    // that took a moment: another supervisor may have taken over meanwhile, and there must never be two Mains
+    if (!(await a.holdsLock())) {
+      a.lockLost()
+      return null
+    }
   }
   await a.attachMain()
   return { lifecycle: a.makeLifecycle() }

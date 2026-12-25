@@ -67,6 +67,7 @@ function forgetKeyed(store: Pick<HistoryStore, 'db' | 'kvDelete'>, id: string): 
     }
   }
   run('DELETE FROM wake_me WHERE thread_id = ? OR lane = ?', id, threadLane(id))
+  run('DELETE FROM step_jobs WHERE thread_id = ?', id)
   run('DELETE FROM worker_routes WHERE thread_id = ?', id)
   run('DELETE FROM route_offers WHERE thread_id = ?', id)
   run('DELETE FROM offer_rewake WHERE thread_id = ?', id)

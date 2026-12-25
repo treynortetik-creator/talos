@@ -17,7 +17,7 @@ export function genericFamilyModule(setup: SetupSpecT): IntegrationModule & Modu
     normalize: (raw, conn) => normalizeGeneric(id, raw, conn),
     sample: () => ({
       title: 'Test event from Talos',
-      summary: 'If you can read this in your Inbox, the connection works.',
+      summary: 'If you can read this, the connection works.',
       url: 'https://example.com/talos-test',
       priority: 'normal',
     }),

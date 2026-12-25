@@ -42,6 +42,27 @@ public enum SessionTranscript {
     return nil
   }
 
+  /// When the conversation was last written to (wall clock, seconds), a helper's (below `<id>/subagents/`) counted in. Nil: no file.
+  public static func lastWrite(sessionId: String, folder: String, claudeDir: String) -> Double? {
+    guard let main = find(sessionId: sessionId, folder: folder, claudeDir: claudeDir) else { return nil }
+    let fm = FileManager.default
+    let time = { (path: String) in ((try? fm.attributesOfItem(atPath: path))?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0 }
+    let helpers = String(main.dropLast(".jsonl".count)) + "/subagents"
+    var at = time(main)
+    for f in fm.enumerator(atPath: helpers)?.allObjects as? [String] ?? [] where f.hasSuffix(".jsonl") { at = max(at, time(helpers + "/" + f)) }
+    return at
+  }
+
+  /// The conversation the claude with this pid has open now, from the file Claude Code keeps for each running session: a /clear or
+  /// /resume in the pane moves it off the one Talos started. Nil: it cannot be told.
+  public static func liveId(pid: Int, claudeDir: String) -> String? {
+    guard pid > 1, let d = FileManager.default.contents(atPath: claudeDir + "/sessions/\(pid).json"),
+      let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any], (o["pid"] as? NSNumber)?.intValue == pid,
+      let id = o["sessionId"] as? String, ResumeRewrite.isUUID(id)
+    else { return nil }
+    return id
+  }
+
   /// Saved: a file exists anywhere. An id that is not a UUID is never looked up and counts as saved (it is resumed, as before).
   public static func isSaved(sessionId: String, folder: String, claudeDir: String) -> Bool {
     guard ResumeRewrite.isUUID(sessionId) else { return true }

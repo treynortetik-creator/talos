@@ -81,11 +81,6 @@ struct CompanionStateTests {
 
 }
 
-@Suite("Companion reducer: hysteresis")
-struct CompanionHysteresisTests {
-
-}
-
 @Suite("Companion reducer: asleep, quiet, mic, motion")
 struct CompanionClampTests {
 
@@ -104,42 +99,5 @@ struct CompanionClampTests {
     #expect(o.dot)
     #expect(o.word == "Needs you · 1", "hover tells the truth")
   }
-
-}
-
-@Suite("Companion reducer: beats")
-struct CompanionBeatTests {
-
-}
-
-@Suite("Companion reducer: Morning, Rounds, wake")
-struct CompanionDayTests {
-  let quiet = QuietWindow(start: 22 * 60, end: 6 * 60, timeZone: Rig.fixedUtcMinus5)
-
-}
-
-@Suite("Click gate")
-struct ClickGateTests {
-
-}
-
-@Suite("Companion clamps gate every path alike")
-struct CompanionGateTests {
-  enum Cause: CaseIterable { case mic, notYetKnown }
-
-  func close(_ r: inout Rig, _ c: Cause) {
-    switch c {
-    case .mic: r.env.micRunning = true
-    case .notYetKnown: r.inputs.quiet = nil
-    }
-  }
-
-}
-
-// MARK: review of PR #106: the reducer findings
-
-@Suite("Companion reducer: review fixes")
-struct CompanionReviewFixTests {
-  let quiet = QuietWindow(start: 22 * 60, end: 6 * 60, timeZone: Rig.fixedUtcMinus5)
 
 }

@@ -2,10 +2,14 @@
 
 ## Next release
 
+- **A slow event check no longer holds back a job whose time comes meanwhile.** The tick looks for due jobs once more when its event pass took
+  long. launchd may also start the tick again after 1 second instead of 10 (`ThrottleInterval`), so a look that Talos asks for isn't put off.
 - **More than 10 emails between two checks no longer vanish.** A Gmail trigger now reads up to 100 when the newest 10 are all new, and runs
   the oldest first. If it still has to skip some, it tells you up to how many, through `notify` (#2142).
 - **A job made after its time of day did not miss it.** A daily 09:00 job made at 15:00 read `missed` at once, and `health` listed it. A time
   that was over before the job was made now reads `not_due` (#2246).
+- **The tick starts the Talos app's check for an update that was cut short.** Only when the app left `auto-update/swap-guard.sh` in its folder and the
+  file is five minutes old. Without the app nothing changes (#1672).
 - **Changing the times of a job that already ran today neither repeats nor skips a run.** A daily 17:00 job that ran and was then given 09:00
   and 17:00 ran 17:00 a second time at once; a 09:00 job that ran and was then moved to 14:00 and 18:00 skipped 14:00. When a job goes from one
   time to several, each time that had come when today's run ended now counts as done, and each later one still runs (#2214).

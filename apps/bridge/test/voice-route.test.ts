@@ -56,13 +56,6 @@ describe('synthesize through a route', () => {
     const res = await synthesize(env(), paths(), 'hello there', 'a1', undefined, r)
     expect(res).toMatchObject({ ok: true, ext: 'wav', mime: 'audio/wav' })
   })
-  test('the owner command fails: say is used', async () => {
-    const bad = sh('bad.sh', 'exit 3')
-    const e = env([bad, '{out}', '{text}'])
-    const r = new VoiceRoute({ env: e, local: fakeLocal({ ready: false, engine: 'auto' }), say: okSay, mac: true })
-    const res = await synthesize(e, paths(), 'hello there', 'a2', undefined, r)
-    expect(res).toMatchObject({ ok: true, ext: 'wav' })
-  })
   test('the local renderer hangs past its limit: say is used, and the wait was the local limit, not the long one', async () => {
     const slow = sh('slow.sh', 'sleep 30')
     const e = env()

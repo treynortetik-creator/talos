@@ -24,6 +24,8 @@ import { claudeIsReady, draftPresent } from './screen.ts'
  */
 export type MacMain = {
   paneGone: (ours?: (pid: number) => boolean) => Promise<boolean>
+  /** The app says its pane runs Main now. */
+  paneUp?: () => boolean
   /** The Talos app's process runs. One that cannot be told counts as running: Main is never kept from an app that may be there. */
   appHere?: () => Promise<boolean>
   /** A live bridge that is not `ours` holds Main's channel (someone started Claude by hand). */
@@ -95,7 +97,11 @@ export class MainRuntime {
   }
   /** A turn the SDK host left cut is not Main's to continue once Main has run on the pane; the pane's own session goes on. */
   private clearCutMarkerOnPane() {
-    if (this.cli.status().panePid === null) return
+    // a Mac: the app runs the pane and this side never has its pid, so the app's own word counts
+    const onPane = this.mac ? this.mac.paneUp?.() === true : this.cli.status().panePid !== null
+    if (onPane) this.dropCutMarker()
+  }
+  private dropCutMarker() {
     removeFile(join(this.bridgeHome(), MAIN_TURN_FILE))
   }
   private writeHold(home: string) {
@@ -350,6 +356,7 @@ export class MainRuntime {
       this.ownerStopped = true
       this.switching = false
       this.releaseHold()
+      this.dropCutMarker() // also while Main waits for the app's pane, when the SDK host that clears its own marker does not run
       await this.active.stop(opts)
     }).finally(applied)
   }
@@ -422,6 +429,7 @@ export class MainRuntime {
       )
         await this.waitForAppPane(false)
       if (this.mac && this.active === this.cli && !this.switching) {
+        this.clearCutMarkerOnPane()
         // cli to sdk on a Mac: nothing of ours stops. The SDK starts once the app's pane is gone, never before.
         const wants = desired === this.sdk && !this.ownerStopped && !this.gaveUp
         if (wants && (await this.paneGone())) {

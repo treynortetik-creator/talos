@@ -4,16 +4,19 @@
 //    also said in the final result (runCall appends it). With no token (or outside a call) a note is dropped.
 //  - the call's cancel signal (the client gave up, or its tool timeout passed): a send that is still waiting stops and sends nothing.
 //  - how long the call has spent waiting for Main so far, ONE budget for every step of the call (file, page, text).
+//  - a way to act once the call's result was written to the caller (only `read_inbound` results are followed).
 //  - which session of SDK Main calls, as the supervisor's proxy names it (supervisor/main-bridge.ts).
 import { AsyncLocalStorage } from 'node:async_hooks'
 
 type Notify = (text: string, step: number) => Promise<void>
+type WhenWritten = (run: () => void) => void
 type CallState = {
   notify: Notify | undefined
   step: number
   signal: AbortSignal | undefined
   heldMs: number
   mainSession: string | undefined
+  whenWritten: WhenWritten | undefined
 }
 
 /** The `_meta` key of a tool call that names the SDK Main session: new at every start of Main, the same while its bridge restarts. */
@@ -27,11 +30,12 @@ export const heldNote = (heldMs: number) =>
 
 /** Runs one tool call with its way to speak, its cancel signal and a fresh wait budget. A call that waited says so in its result. */
 export async function runCall<R extends { isError?: boolean; content?: unknown }>(
-  o: { notify?: Notify; signal?: AbortSignal; mainSession?: unknown },
+  o: { notify?: Notify; signal?: AbortSignal; mainSession?: unknown; whenWritten?: WhenWritten },
   run: () => Promise<R>,
 ): Promise<R> {
   const mainSession = typeof o.mainSession === 'string' ? o.mainSession : undefined
-  const c: CallState = { notify: o.notify, step: 0, signal: o.signal, heldMs: 0, mainSession }
+  const { notify, signal, whenWritten } = o
+  const c: CallState = { notify, step: 0, signal, heldMs: 0, mainSession, whenWritten }
   const r = await store.run(c, run)
   if (c.heldMs <= 0 || r.isError || !Array.isArray(r.content)) return r
   return { ...r, content: [...r.content, { type: 'text', text: heldNote(c.heldMs) }] }
@@ -66,6 +70,9 @@ export const callSignal = (): AbortSignal | undefined => store.getStore()?.signa
 
 /** The SDK Main session that made the running call, when the call says. */
 export const callMainSession = (): string | undefined => store.getStore()?.mainSession
+
+/** Runs `run` once the running call's result was written to the caller; never when it was not, or when nobody can tell. */
+export const callWritten = (run: () => void): void => store.getStore()?.whenWritten?.(run)
 
 /** How long the running call has already waited for Main (0 outside a call). */
 export const callHeldMs = (): number => store.getStore()?.heldMs ?? 0

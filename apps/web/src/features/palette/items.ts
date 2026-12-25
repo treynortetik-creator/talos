@@ -1,6 +1,6 @@
 // What the palette lists. Pure: the Palette component feeds it the live threads, cards and commands.
 import type { CardT, InventoryCommandT } from '@talos-app/protocol'
-import { type ActionSpec, chordLabel, isActive, type KeyEntry, numberedThreads } from '../../lib/keymap.ts'
+import { type ActionSpec, chordLabel, isActive, type KeyEntry } from '../../lib/keymap.ts'
 import { foldSearchQuery, rankSearchGroups, scoreSearchTerms } from '../../lib/paletteSearch.ts'
 import { SETTINGS_INDEX, settingsLink } from '../settings/settingsIndex.ts'
 import { type AppearanceNow, type AppearanceSet, appearanceChoices, PAGE_ENTRIES } from './appearance.ts'
@@ -143,14 +143,12 @@ export function buildItems(i: ItemInput): PaletteItem[] {
       ...(id === 'memory' ? { hint: PALETTE_TEXT.memoryHint } : {}),
     })
   }
-  // numbered as the sidebar numbers them (the Inbox is listed, but has no number); opening goes by id
-  const numbered = numberedThreads(i.threads)
-  const threads: PaletteItem[] = i.threads.map((t) => {
-    const n = numbered.indexOf(t)
+  // numbered as the sidebar numbers them; opening goes by id
+  const threads: PaletteItem[] = i.threads.map((t, n) => {
     return {
       id: `thread-${t.id}`,
       label: t.name,
-      shortcut: n >= 0 && n < 9 ? keys(byId.get(`thread${n + 1}`)) : '',
+      shortcut: n < 9 ? keys(byId.get(`thread${n + 1}`)) : '',
       group: 'Threads',
       run: { type: 'act', act: { kind: 'nav', to: `/t/${t.id}` } },
       thread: t,

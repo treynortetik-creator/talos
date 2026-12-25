@@ -36,6 +36,35 @@ export function waitingFixtures({ env, ulid, owner }: FixtureHelpers): {
   return { unsigned, signed }
 }
 
+export function folderDropFixtures({ env, ulid, owner }: FixtureHelpers): {
+  unsigned: Record<string, Frame>
+  signed: Record<string, Frame>
+} {
+  const unsigned: Record<string, Frame> = {}
+  const signed: Record<string, Frame> = {}
+  // a folder dropped in the Mac app: counted first, then copied under the name it got
+  signed['files.folder'] = {
+    ...env('files.folder', 446),
+    request_id: ulid(447),
+    thread_id: 'general',
+    op: 'copy',
+    drop: '5F0C2E7A9B1D4C3E8A6F7B2D1E9C0A54',
+    ...owner,
+  }
+  unsigned['files.folder_result'] = {
+    ...env('files.folder_result', 448),
+    request_id: ulid(447),
+    thread_id: 'general',
+    op: 'copy',
+    name: 'Family recipes (2)',
+    place: 'Documents › Kitchen',
+    files: 38,
+    bytes: 12_400_000,
+    left_out: 3,
+  }
+  return { unsigned, signed }
+}
+
 export function readFixtures({ env, ulid, msgId, mdId, owner, SHA }: FixtureHelpers): {
   unsigned: Record<string, Frame>
   signed: Record<string, Frame>

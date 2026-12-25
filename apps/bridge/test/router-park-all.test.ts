@@ -109,7 +109,7 @@ describe('Talos parks every thread at the plan limit', () => {
       await x.tick()
       expect(x.told()).toHaveLength(1)
       const f = x.told()[0]
-      expect(f?.message).toMatchObject({ author: 'system', thread_id: 'inbox' })
+      expect(f?.message).toMatchObject({ author: 'system', thread_id: 'general' })
       expect(f?.message.text).toBe(`${LINE} They can start again once the limit resets at 6 pm.`)
       // not silent and not held back: the relay pushes it
       expect(f?.silent).toBeUndefined()

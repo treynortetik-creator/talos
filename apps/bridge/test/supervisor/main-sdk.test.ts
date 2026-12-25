@@ -51,6 +51,7 @@ import { releaseLock, takeLock } from '../../src/supervisor/lock.ts'
 import type { MainDeps } from '../../src/supervisor/main-deps.ts'
 import { MainRuntime } from '../../src/supervisor/main-runtime.ts'
 import { MAIN_INIT_MS, MainSdkHost } from '../../src/supervisor/main-sdk.ts'
+import { ownerRequestPending } from '../../src/supervisor/main-sdk-fs.ts'
 import { MainSignInNeed } from '../../src/supervisor/main-sign-in-need.ts'
 import { systemIdentity } from '../../src/supervisor/proc.ts'
 import { checkTakeover, procOf, readBridgePid } from '../../src/supervisor/takeover.ts'
@@ -567,6 +568,21 @@ it('continues three cut turns and refuses the fourth while preserving crash back
   await flush()
   expect(w.host.status().stopReason).toBe('crash_loop')
 })
+it('a card left open before the cut turn began does not stop Main going on; one the turn raised does', () => {
+  const w = world()
+  const h = openHistory(join(w.home, 'history.sqlite'))
+  const add = (id: string, at: string) =>
+    h.db.run(
+      "INSERT INTO cards (id, thread_id, binding_json, payload_hash, state, origin, risk, created_at, expires_at) VALUES (?, 'general', '{}', 'h', 'pending', 'agent', 'low', ?, '2099-01-01T00:00:00.000Z')",
+      [id, at],
+    )
+  add('c_old', '2026-12-20T00:00:00.000Z')
+  expect(ownerRequestPending(w.home, Date.parse('2026-12-24T00:00:00.000Z'))).toBe(false)
+  add('c_new', '2026-12-24T00:01:00.000Z')
+  expect(ownerRequestPending(w.home, Date.parse('2026-12-24T00:00:00.000Z'))).toBe(true)
+  expect(ownerRequestPending(w.home)).toBe(true)
+  h.db.close()
+})
 it('refused sign-in waits for the owner', async () => {
   const w = world(false)
   await w.host.start()
@@ -657,6 +673,26 @@ it('continues a taken owner turn after a supervisor halt, unless it finished dur
     expect(JSON.stringify(w.sdk.last().inputs).includes('Continue where you left off.')).toBe(!finished)
     await next.stop()
   }
+})
+
+it('goes on with a message the cut turn had read, and does not call it a new one', async () => {
+  const w = world()
+  await w.host.start()
+  const history = openHistory(join(w.home, 'history.sqlite'))
+  queueMainInbound(history.db, w.home, { content: 'Order the tickets', meta: { trust: 'owner', kind: 'text' } })
+  await w.host.tick()
+  claimMainInbound(history.db, undefined, 'reader')
+  history.db.run('UPDATE main_inbound SET landed=1')
+  history.close()
+  w.host.halt()
+  await w.host.idle()
+  const next = new MainSdkHost(w.deps, w.home, w.sdk.queryFn)
+  await next.start()
+  await flush()
+  const said = JSON.stringify(w.sdk.last().inputs)
+  expect(said).toContain('Continue where you left off.')
+  expect(said).not.toContain('New messages are waiting')
+  await next.stop()
 })
 
 it('queues an owner delivery while the pane idle check is in flight', async () => {

@@ -378,6 +378,8 @@ export type BridgeContext = {
   usage?: import('./router/usage-pool.ts').UsagePool
   /** App controls for the live Claude session (C4): policy check, queue for the mod, recorded result. */
   session: SessionControls
+  /** One small Claude call that turns a new thread's first message into a short name (thread-namer.ts); absent = the first words stay. */
+  threadNamer?: import('./thread-namer.ts').ThreadNamer
   /** Schedules (docs/SCHEDULES.md): present in live and headless mode; loops and writes only ever run when live and gated. */
   schedules?: ScheduleService
   /** O1: settings the agent may PROPOSE (a card the owner approves, applied by the bridge). Live main session only. */
@@ -414,6 +416,8 @@ export type BridgeContext = {
   agentsMd?: import('./files/agents-md.ts').AgentsMdService
   /** Uploads into a thread's folder (src/files/put.ts; live main bridge only); absent = `files.put` answers a fixed error. */
   filesPut?: import('./files/put.ts').FilesPutService
+  /** A folder dropped in the Mac app (src/files/folder-drop.ts; live main bridge on a Mac only); absent = `files.folder` answers a fixed error. */
+  folderDrop?: import('./files/folder-drop.ts').FolderDropService
   /** Edits and withdraws owner messages nobody has read yet (waiting-messages.ts); present on a live main bridge. */
   waiting?: import('./waiting-messages.ts').WaitingMessages
   /** The files sent in Talos, from history (src/files/sent.ts); absent = `files.sent` answers a fixed error. */

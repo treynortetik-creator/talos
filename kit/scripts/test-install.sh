@@ -789,7 +789,7 @@ if [ -n "${TALOS_TEST_CHRONOS:-}" ] && [ -f "$TALOS_TEST_CHRONOS/install.sh" ]; 
   c="$(python3 "$TALOS_TEST_CHRONOS/bin/chronos" list 2>&1)"; <<<"$c" grep -q 'talos-memory-index' && ok "[real Chronos] the index command job shows in chronos list" || no "[real Chronos] index job missing" "$c"
   labels="$(grep -ho '<string>[a-z.]*chronos[a-z.]*</string>' "$HOME"/Library/LaunchAgents/*.plist 2>/dev/null | sort -u | tr '\n' ' ')"
   ls "$HOME"/Library/LaunchAgents/*.plist >/dev/null 2>&1 && ok "[real Chronos] plists were written into the FAKE LaunchAgents folder only" || no "[real Chronos] no plists rendered"
-  ls "$HOME"/Library/LaunchAgents/ | grep -qi talos && no "[real Chronos] a Talos launchd agent exists; Talos must add none" || ok "[real Chronos] Talos added no launchd agent of its own"
+  ls "$HOME"/Library/LaunchAgents/ | grep -qi 'talos.*plist' && no "[real Chronos] a Talos launchd agent exists; Talos must add none" || ok "[real Chronos] Talos added no launchd agent of its own"
   [ ! -e "$SB/launchctl.calls" ] && ok "[real Chronos] launchctl was never called" || no "[real Chronos] launchctl WAS called" "$(cat "$SB/launchctl.calls")"
   c="$(python3 "$TALOS_TEST_CHRONOS/bin/chronos" list 2>&1)"
   <<<"$c" grep -q 'talos-morning-brief' && ok "[real Chronos] 'chronos list' shows the Talos jobs" || no "[real Chronos] list does not show Talos jobs" "$c"

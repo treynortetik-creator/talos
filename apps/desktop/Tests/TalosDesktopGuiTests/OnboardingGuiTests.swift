@@ -677,10 +677,11 @@ struct OnboardingCoordinatorGuiTests {
     defer { try? FileManager.default.removeItem(atPath: h) }
     co.send(.getStarted)
     #expect(await pumpUntil(3) { co.flow.step == .thisMac })
+    co.send(.connectMacPressed)
     c.mac.onEvent?(.macFailed(OnboardingCopy.macFailed))
     #expect(co.flow.mac == .failed(OnboardingCopy.macFailed))
     co.actions.macTryAgain()
-    #expect(c.mac.starts == 2 && co.flow.mac == .working)
+    #expect(c.mac.starts == 1 && co.flow.mac == .working, "the four words only, from the press of Try again")
     #expect(c.shown == 0 && c.closed == 0)
   }
 

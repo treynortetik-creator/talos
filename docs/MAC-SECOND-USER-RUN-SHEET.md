@@ -257,8 +257,8 @@ address (or a file to copy over), its sha256 and the team id, all printed by `ap
     it again. A Talos opened with the flag still on runs from a temporary copy; it says so once in its default thread and takes
     no updates until it is moved to Applications and reopened.
 13. **Later updates** are the same line with the new zip's address and sha256. Her permissions stay.
-    - **If the publishing Mac is lost:** the release key lives only in its Secure Enclave and cannot be backed up, so her Talos
-      stops taking automatic updates; she needs one install by hand (this step) of a build that pins the new key.
+    - **If the publishing Mac is lost:** a second release key on another Mac signs the next release, and her Talos takes it by itself.
+      Only a Talos older than that second key needs one install by hand (this step).
 
 Where the zip lives (for [OWNER]): a release of a private GitHub repository needs her to sign in, so either attach the zip to a
 release of the public repository when the snapshot is published, or hand her a link that expires (a signed URL from any file

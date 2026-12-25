@@ -160,6 +160,9 @@ export function createSocketConnection(c: SocketCtx) {
         if (frame.type !== 'ready') return
         // Over HTTPS the link in use may still carry the answer to a tap: taking over would fail it. The next minute tries again.
         if (c.ws instanceof HttpsSocket && pending.size > 0) return discardCandidate(c)
+        // The link in use said something since its probe went out: slow, not dead. Taking over would fail what waits on it.
+        const slow = c.probeNonce !== null && !(c.ws instanceof HttpsSocket) && c.lastRxAt > c.probeBeganAt
+        if (slow) return discardCandidate(c)
         promoteCandidate(c, sock)
       }
       // Let go of but left open for its inbox answers (inboxLetGo): nothing else on it is ours any more.

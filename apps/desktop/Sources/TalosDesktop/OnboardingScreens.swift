@@ -24,6 +24,8 @@ struct OnboardingExtras: Equatable {
   var oldRelayWarning: String?
   /// The screen after "Continue without an invite": what was moved, or the problem.
   var oldRelayNote: String?
+  /// The server under Connect this Mac; nil: the button cannot be pressed yet.
+  var macServer: String?
 }
 
 /// The buttons and links of every screen, handed in by the coordinator (a screenshot passes empty ones).
@@ -59,6 +61,9 @@ struct OnboardingActions {
   /// "Fix it and start" on a failed start whose cause is an older kit's helper.
   var replaceHelper: () -> Void = {}
   var macTryAgain: () -> Void = {}
+  /// Connect this Mac, with the event and the button so the click can be checked.
+  var connectMac: (NSEvent?, NSButton) -> Void = { _, _ in }
+  var wordsInstead: () -> Void = {}
   var setUpWithoutServer: () -> Void = {}
   var copyDetails: () -> Void = {}
   var showAppleWindow: () -> Void = {}
@@ -399,8 +404,19 @@ private struct ThisMacScreen: View {
         if case .failed(let why) = flow.mac {
           Text(why).font(OB.body(15)).foregroundStyle(OB.danger).fixedSize(horizontal: false, vertical: true)
           muted(OnboardingCopy.sendThis, size: 14)
+        } else if flow.mac == .offer {
+          muted(OnboardingCopy.macOfferBody)
+          VStack(alignment: .leading, spacing: 8) {
+            // a real click only: this press pairs the window with no words to check
+            RealClickPill(title: OnboardingCopy.macConnect, enabled: extras.macServer != nil, action: actions.connectMac)
+              .frame(width: 220, height: 44)
+            if let server = extras.macServer { muted(server, size: 14) } else { OBSpinner(size: 20) }
+          }
+          Button(OnboardingCopy.macWordsInstead, action: actions.wordsInstead)
+            .buttonStyle(PillStyle(kind: .outline, padding: 20))
         } else {
-          muted(OnboardingCopy.macBody)
+          if flow.mac == .working, flow.macNeedsWords { Text(OnboardingCopy.macNeedsWords).font(OB.body(15, .medium)) }
+          if flow.mac == .working { muted(flow.macNeedsWords ? OnboardingCopy.macWordsHow : OnboardingCopy.macBody) }
           HStack(spacing: 10) {
             OBSpinner(size: 20)
             Text(OnboardingCopy.macWorking).font(OB.body(15, .medium))
@@ -613,7 +629,7 @@ private struct QRBox: View {
   static func image(for text: String) -> NSImage? { QRImage.make(for: text) }
 }
 
-/// An orange pill that is a real `NSButton`, so the click can be checked: only the owner's own mouse answers the four words.
+/// An orange pill that is a real `NSButton`, so the click can be checked: only the owner's own mouse presses it.
 private struct RealClickPill: NSViewRepresentable {
   var title: String
   var enabled: Bool

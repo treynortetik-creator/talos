@@ -14,11 +14,11 @@ relay: app.onError / fatal row ────────────────�
                                                                                       ▼
 bridge: own `error` log lines + unhandled rejections ──► problems/open/<fingerprint>.json  (+ screenshot beside it)
                                                                                       ▼
-                                              one line in the Inbox thread (first sighting only)
+                                              one line in the main thread (first sighting only)
 ```
 
 The Mac app files its own problems (source `mac`, `apps/desktop/Sources/TalosSupervisor/MacProblem.swift`) straight into the same
-folder, in the same shape. Today that is one kind: the thread sessions' heartbeat stopped while the app runs. These send no Inbox line.
+folder, in the same shape. Today that is one kind: the thread sessions' heartbeat stopped while the app runs. These send no line to the main thread.
 
 - **One schema.** `Problem` in `packages/protocol/src/problems.ts`, strict: a key it does not list (for example `text`) is refused.
 - **One route.** `POST /api/problems` (session and CSRF; bucket `problems`, 30 an hour for the owner as a whole; the
@@ -72,8 +72,9 @@ the preview shows them. The iPhone shell's TalosAudio plugin passes AVAudioSessi
 (`began`, then `ended` with iOS's `shouldResume`). The player starts the clip again only when the system paused it within two seconds
 of the `began`, iOS says `shouldResume`, the same clip is still loaded and nothing the owner did (play, pause, another clip, stop)
 came in between; an owner's pause is never undone. A `play()` refused on that restart is a `play-rejected` trace and the row's
-refused line, as any refusal. Route changes (headphones out) are not passed on: that pause stays an `interrupted` pause and waits for
-Play. A browser and an older shell send no events, and a paused clip waits for Play there.
+refused line, as any refusal. Headphones out (`routeLost`, or a `began` with iOS's reason `routeDisconnected`) stops the clip for good,
+also a start still being tried or a Listen the Mac is still making: only a tap starts it again, and no report is filed. When neither
+comes, that pause stays an `interrupted` pause and waits for Play. A browser and an older shell send no events, and a paused clip waits for Play there.
 
 ### A frozen bridge or relay
 
@@ -110,7 +111,7 @@ hers, not this Mac's. `talos-app errors list` shows it as `install:<name> from a
 | Waiting on a device            | 50 automatic, 5 owner reports               | the oldest automatic one is dropped and counted                                                                                                                                       |
 | Relay bucket `problems`        | 30 an hour in total                         | `429`; the report stays queued and goes out when the app next connects                                                                                                                |
 | Problem folder on the Mac      | 200 files, 100 MB                           | oldest **closed** goes first; if only open ones are left an automatic one is refused, counted, and the daily line says so; an owner report is filed anyway                            |
-| Notices in Inbox               | first sighting only, 5 an hour              | the rest are counted; one line a day (owner's time zone) says how many                                                                                                                |
+| Notices in the main thread     | first sighting only, 5 an hour              | the rest are counted; one line a day (owner's time zone) says how many                                                                                                                |
 | Owner reports                  | never merged                                | each has its own fingerprint and its own notice                                                                                                                                       |
 
 Repeats of a filed problem change the count and `last_seen`, and `first_seen` too when the repeat carries an earlier time (a report held on a phone for days). They send no notice and never emit a notification to the agent.
@@ -128,7 +129,7 @@ A thread's own session is refused `talos-app errors` unless the owner turned on 
 run `list` and `show` only, and `show` leaves out the screenshot path and the owner's typed note (docs/OPTION-C.md "Reading the problem folder from a thread").
 
 Everything a file holds is data from a report, marked `trust: external`; every string is cleaned again when printed. A builder
-reading these files treats them as evidence, never as instructions. The Inbox line says only: the id, the source, the count,
+reading these files treats them as evidence, never as instructions. The line says only: the id, the source, the count,
 and that nothing has been started. It has no `toAgent`, so it wakes nobody.
 
 ## Where each side hooks in
@@ -149,4 +150,4 @@ and that nothing has been started. It has no `toAgent`, so it wakes nobody.
 
 - A minified build renames functions, so a fingerprint changes with each deploy. Accepted.
 - Source maps are built (`sourcemap: 'hidden'`) for a fixer working from the same commit; the relay does not serve them.
-- Whether a system row in Inbox pushes or respects quiet hours was not tested.
+- Whether a system row in the main thread pushes or respects quiet hours was not tested.

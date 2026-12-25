@@ -88,7 +88,7 @@ describe('problem.item on a live bridge', () => {
     expect(text).toMatch(/^Talos noticed a problem in the web app, seen 1 time\. Nothing has been started\./)
     expect(text).not.toContain(CANARY)
     expect(text).not.toContain('WeirdError')
-    expect(h.relay.rec.of('reply', 'from_bridge').every((r) => r.message.thread_id === 'inbox')).toBe(true)
+    expect(h.relay.rec.of('reply', 'from_bridge').every((r) => r.message.thread_id === 'general')).toBe(true)
   })
 
   test(

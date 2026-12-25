@@ -8,6 +8,7 @@ import { useConnectionMeta } from '../../lib/connectionMeta.ts'
 import { clockTime, formatDuration } from '../../lib/format.ts'
 import { placeWords, useHost } from '../../lib/hostWords.ts'
 import { getPlatform } from '../../lib/platform.ts'
+import { copyReplyRich } from '../../lib/replyClipboard.ts'
 import { replyExcerpt } from '../../lib/replyExcerpt.ts'
 import type { SocketClient } from '../../lib/socketClient.ts'
 import { copyTable } from '../../lib/tableClipboard.ts'
@@ -249,6 +250,13 @@ async function copyText(t: string): Promise<boolean> {
   }
 }
 
+/** An agent's markdown reply goes as formatted text too (so it pastes well into Mail or Word); anything else, or a refusal, as plain text. */
+async function copyReply(m: MessageT): Promise<boolean> {
+  const text = m.text ?? ''
+  if (m.author === 'agent' && m.format === 'markdown' && (await copyReplyRich(text))) return true
+  return copyText(text)
+}
+
 /** How long "Copied" (or the failure) stays beside the time before the icon comes back. */
 const COPY_NOTE_MS = 2000
 
@@ -256,7 +264,7 @@ const COPY_NOTE_MS = 2000
  * Copy in the row under a message. Same text and same helper as the menu's Copy. On touch the button is 44 tall: it makes the
  * row 44 tall, so it never covers what sits above or below.
  */
-function CopyButton({ text }: { text: string }) {
+function CopyButton({ m }: { m: MessageT }) {
   const [state, setState] = useState<'ok' | 'fail' | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(
@@ -266,7 +274,7 @@ function CopyButton({ text }: { text: string }) {
     [],
   )
   const copy = async () => {
-    const ok = await copyText(text)
+    const ok = await copyReply(m)
     announceCopy(ok)
     setState(ok ? 'ok' : 'fail')
     if (timer.current) clearTimeout(timer.current)
@@ -462,7 +470,7 @@ function MessageActions({
           data-testid="msg-copy"
           className="flex min-h-11 items-center rounded-button px-3 text-left hover:bg-surface-2"
           onClick={async () => {
-            const ok = await copyText(text)
+            const ok = await copyReply(m)
             announceCopy(ok)
             setCopied(ok ? 'ok' : 'fail')
           }}
@@ -871,7 +879,7 @@ export const MessageView = memo(function MessageView({
         ) : null}
         <time dateTime={m.created_at}>{clockTime(m.created_at)}</time>
         {owner && <Receipt m={m} />}
-        {actionable ? <CopyButton text={m.text ?? ''} /> : null}
+        {actionable ? <CopyButton m={m} /> : null}
         {/* The play button: an agent's own words only (never a shared page, an app view or a message the owner wrote). It
             shares the row so time, Copy, Listen and the menu are one 44 px row; its status text is full width and wraps below. */}
         {!owner && actionable ? <SpeakButton m={m} /> : null}

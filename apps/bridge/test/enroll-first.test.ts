@@ -1,6 +1,6 @@
-// device.pinned `first`: the agent's first device ever, on an agent never set up, is the one pin after which the app
-// starts the setup interview by itself. Never for a set-up agent (a reinstalled bridge over it), never after a revoke-all
-// (the device history is kept), never for a second device.
+// The agent's first device ever, on an agent never set up, is the one pin after which the bridge greets (a Mac set up without
+// the Mac app). Never for a set-up agent (a reinstalled bridge over it), never after a revoke-all (the device history is
+// kept), never for a second device.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -15,6 +15,7 @@ import {
 } from '@talos-app/protocol'
 import { agentNeverSetUp, DEFAULT_PERSONA } from '../src/agent-setup-state.ts'
 import { runCli } from '../src/cli.ts'
+import { HELLO_CHOICES } from '../src/onboarding-hello.ts'
 import { type Harness, startHarness, waitFor } from './helpers.ts'
 
 let h: Harness
@@ -66,31 +67,61 @@ async function pinOne(name = 'iPhone') {
   return h.relay.expectFrame('device.pinned', (f) => f.device_id === dev.deviceId, { direction: 'from_bridge' })
 }
 
-describe('device.pinned first', () => {
-  test('the first device on a fresh agent: first, and only that one', async () => {
+const greetings = () =>
+  h.relay.frames.filter((r) => {
+    const m = (r.raw as { message?: { choices?: string[] } }).message
+    return r.direction === 'from_bridge' && m?.choices?.[0] === HELLO_CHOICES[0]
+  }).length
+
+describe('the greeting after a pin', () => {
+  test('the first device on a fresh agent is greeted, and only that one', async () => {
     h = await startHarness({ pinApp: false, bridge: { undo: { agentDir: freshInstall() } } })
     const one = await pinOne()
     expect(one.ok).toBe(true)
-    expect(one.first).toBe(true)
+    expect(one.first).toBeUndefined() // an older app would start the interview on it
+    expect(greetings()).toBe(1)
     const two = await pinOne('second phone')
     expect(two.ok).toBe(true)
-    expect(two.first).toBeUndefined()
+    expect(greetings()).toBe(1)
   })
 
-  test('a reinstalled bridge (no devices) over a set-up agent: never first', async () => {
+  test('a setup window closed before its end: greeted once, not while it is open', async () => {
+    const realHome = process.env.HOME
+    process.env.HOME = mkdtempSync(join(tmpdir(), 'home-'))
+    try {
+      const app = join(process.env.HOME, 'Library/Application Support/app.talos.desktop')
+      mkdirSync(app, { recursive: true })
+      writeFileSync(join(app, 'setup-in-progress'), '')
+      h = await startHarness({ pinApp: false, bridge: { undo: { agentDir: freshInstall() } } })
+      expect((await pinOne('this Mac')).ok).toBe(true)
+      expect(greetings()).toBe(0)
+      writeFileSync(join(app, 'setup-dismissed'), '')
+      await h.bridge.enrollment.poll()
+      await h.bridge.enrollment.poll()
+      await waitFor(() => greetings() > 0, 3000, 'the greeting')
+      expect(greetings()).toBe(1)
+    } finally {
+      if (realHome === undefined) delete process.env.HOME
+      else process.env.HOME = realHome
+    }
+  })
+
+  test('a reinstalled bridge (no devices) over a set-up agent: no greeting', async () => {
     const dir = agentFolder({
       'CLAUDE.md': '# My agent\n\nYou are Ada, my research partner.\n', // tuned, and no onboarding.json (an older kit)
     })
     h = await startHarness({ pinApp: false, bridge: { undo: { agentDir: dir } } })
-    expect((await pinOne()).first).toBeUndefined()
+    expect((await pinOne()).ok).toBe(true)
+    expect(greetings()).toBe(0)
   })
 
-  test("after a revoke-all on the owner's agent: the revoked devices still count, never first", async () => {
+  test("after a revoke-all on the owner's agent: the revoked devices still count, no second greeting", async () => {
     h = await startHarness({ pinApp: false, bridge: { undo: { agentDir: freshInstall() } } })
     const one = await pinOne()
     h.bridge.ctx.devices.revoke(one.device_id, new Date().toISOString())
     expect(h.bridge.ctx.devices.list().every((d) => d.revoked_at)).toBe(true)
-    expect((await pinOne('new phone')).first).toBeUndefined()
+    expect((await pinOne('new phone')).ok).toBe(true)
+    expect(greetings()).toBe(1)
   })
 })
 

@@ -29,7 +29,6 @@ tool relay-image-*.test.ts
 tool release-*.test.ts
 tool reliability-select.test.ts
 tool silent-ci.test.ts
-tool spend.test.ts
 tool test-*.test.ts
 tool testflight.test.ts
 tool timing-lint.test.ts

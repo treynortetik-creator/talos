@@ -70,8 +70,8 @@ One table, `TOOL_RECORDS` in `apps/bridge/src/tools/table.ts`, holds one record 
   refuses to start on any other (`tableProblems`) and a test fails. `apps/bridge/test/agent-tool-table.test.ts` also checks the
   record against the tool's schema.
 - To add a tool: write its record in a file in `apps/bridge/src/tools` and add it to the array in `table.ts`. That is the whole
-  change: it is listed, run, given to headless jobs and workers by its flags, and its words reach the agent (after the text that
-  `apps/bridge/src/instructions.ts` places by name) with no edit to any other file. A duplicate name, or words told to a session
+  change: it is listed, run, given to headless jobs and workers by its flags, and its words reach the agent (after its
+  description, `listedTools` in `tools/common.ts`) with no edit to any other file. A duplicate name, or words told to a session
   that has none, is reported by name when the bridge starts (`server.ts` calls `toolTableProblems` right after the logger
   exists, writes the message to `bridge.log` and stderr, and exits 1).
 - Derived from the records, so not edited by hand: `BRIDGE_TOOLS`, `SCHEDULE_BRIDGE_TOOLS`, `CONFIG_BRIDGE_TOOLS`,
@@ -80,8 +80,9 @@ One table, `TOOL_RECORDS` in `apps/bridge/src/tools/table.ts`, holds one record 
   `TALOS_APP_SCHEDULER=off` (every group but `schedule`; a new group that needs the scheduler goes in `NEEDS_SCHEDULER`
   in `tools/index.ts`). A new group goes in `AGENT_TOOL_GROUPS` (`define.ts`) and the main session lists it by itself; only `apps` and
   `worker` are kept out (`NOT_MAIN`).
-- What the agent is told: the words of the tools that `instructions.ts` names (`toolInstructions('<name>')`, read from the record)
-  sit where that file puts them, among the words that belong to no tool. A tool it does not name is told after them, in table order.
+- What the agent is told: `instructions.ts` holds the start text, under 4,000 characters (Claude Code hands on 4,096); the owner
+  approved it line by line, so nothing is added there. How to use a tool is in its `description`, and in its record's `instructions`
+  (`workerInstructions` for a thread's own session) where the two sessions differ.
   `apps/bridge/test/tool-lists.test.ts` pins which tools each list holds.
 - Counts still edited by hand: `apps/bridge/test/schedules/tools.test.ts` adds up the lists of five named groups and
   compares the sum with what the main session lists, so a tool in a new group fails it until that group is added to the sum.

@@ -80,29 +80,3 @@ export function startSetup(client: TalosClient): Promise<SetupStart> {
   run.then(clear, clear)
   return run
 }
-
-export const SETUP_SKIP = 'Skip the setup interview for now. I can start it later from Settings → Agent.'
-
-/**
- * The first-run card's Skip: the Setup thread is archived (it stays, so first run never starts again: any Setup thread,
- * archived or not, means this agent was offered setup) and the agent is told, so it does not carry on asking.
- * Settings → Agent → "Set up my agent" brings the thread back and picks up the interview.
- */
-export async function skipSetup(client: TalosClient): Promise<void> {
-  // told first: a question the agent is posting now still lands in the Setup thread, not the default one. Once: a retry
-  // after a failed archive does not tell it twice.
-  const msgs = client.store.getState().messages[SETUP_THREAD_ID] ?? []
-  const kickoff = msgs.findLastIndex((m) => m.author === 'owner' && m.text === SETUP_KICKOFF)
-  if (!msgs.slice(kickoff + 1).some((m) => m.author === 'owner' && m.text === SETUP_SKIP))
-    await client.sendMessage({ threadId: SETUP_THREAD_ID, text: SETUP_SKIP })
-  const base = client.store.getState().threads
-  const there = base.find((t) => t.id === SETUP_THREAD_ID)
-  if (there && !there.archived)
-    await client.patchConfig({
-      threads: wireThreads(
-        base.map((t) => (t.id === SETUP_THREAD_ID ? { ...t, archived: true } : t)),
-        false,
-        { base },
-      ),
-    })
-}

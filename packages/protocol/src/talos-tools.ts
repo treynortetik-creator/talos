@@ -21,6 +21,7 @@ export const TALOS_TOOL_NAMES: readonly string[] = [
   'handoff',
   'inbox_raw',
   'inbox_triage',
+  'job_steps',
   'library_pinned',
   'list_apps',
   'list_threads',

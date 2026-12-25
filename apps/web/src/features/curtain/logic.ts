@@ -211,6 +211,8 @@ export function toRow(e: TraceRaw, asks: Map<string, Ask>, names: Map<string, st
     case 'session_init':
       return { ...base, kind: 'start', label: 'Session started' }
     case 'compact_boundary': {
+      if (e.status === 'running') return { ...base, kind: 'compact', label: 'Compacting the conversation' }
+      if (e.status === 'failed') return { ...base, kind: 'compact', label: 'Compacting the conversation did not work' }
       const pre = typeof e.preTokens === 'number' ? e.preTokens : undefined
       const post = typeof e.postTokens === 'number' ? e.postTokens : undefined
       const sizes = pre !== undefined && post !== undefined ? `From ${pre} to ${post} tokens.` : undefined
@@ -295,6 +297,9 @@ export function liveActivity(
   const ended = items.findLastIndex((e) => e.type === 'turn_result' || e.type === 'session_init')
   const now = items.slice(ended + 1)
   const waiting = [...askStates(now).values()].includes('pending')
+  const last = now.at(-1)
+  if (last?.type === 'compact_boundary' && last.status === 'running')
+    return { text: 'Compacting the conversation', waiting }
   if (live.some((e) => e.type === 'assistant_message' && str(e.text))) return { text: 'Writing the reply', waiting }
   const done = new Set<string>()
   for (const e of now) {

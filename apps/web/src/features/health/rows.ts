@@ -49,7 +49,7 @@ export function typingRows(
             id: `typing:${i.thread_id}`,
             label: nameOf(i.thread_id),
             tone: 'warn',
-            detail: `Talos can't send it messages · ${i.deaf.minutes} min · ${i.deaf.refusals_1h} ${i.deaf.refusals_1h === 1 ? 'try' : 'tries'} refused this hour. Restarting it usually fixes this and keeps the conversation. Restart is in the thread’s settings, under "Its own agent". If it stays that way, its messages wait, and you can ask Main to take them.`,
+            detail: `It can't read your messages (${i.deaf.minutes} min). Talos restarts it by itself when it stays stuck. You can also open the thread and tap Restart. It keeps its conversation.`,
           },
         ]
       : [],

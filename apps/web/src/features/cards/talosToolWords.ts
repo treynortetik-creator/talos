@@ -13,6 +13,7 @@ import {
   permissionHiddenReasons,
   permissionRequestOf,
   permissionVisibleText,
+  STEP_JOB_MAX_STEPS,
   TALOS_TOOL_NAMES,
   TALOS_TOOL_PREFIX,
 } from '@talos-app/protocol'
@@ -37,6 +38,7 @@ const TITLES: Record<string, string> = {
   handoff: 'Hand a task to another agent',
   inbox_raw: 'Read an inbox message',
   inbox_triage: 'Sort your inbox',
+  job_steps: 'Note how far a job is',
   library_pinned: 'List the documents you pinned',
   list_apps: 'List your apps',
   list_threads: 'List your threads',
@@ -171,6 +173,38 @@ function configWords(input: Record<string, unknown>): TalosToolWords | undefined
   return { title: `Change a Talos setting: ${name} → ${value}`, lines }
 }
 
+const KEEP_JOB = 'Keep track of a longer job?'
+const JOB_TITLES = [
+  KEEP_JOB,
+  'Mark a step of the longer job as done?',
+  'Close the longer job before it is finished?',
+  'Look at the steps of the longer job?',
+]
+const JOB_LINE_MAX = 260 // a step's result may have 200 characters
+
+/** A call of `job_steps`: the job and its steps one below the other, or what happens to the job that is open. */
+function jobWords(input: Record<string, unknown>): TalosToolWords | undefined {
+  const { thread_id, start, done, end, ...rest } = input
+  if (Object.keys(rest).length > 0 || (end !== undefined && typeof end !== 'boolean')) return undefined
+  if ([start, done, end || undefined].filter((v) => v !== undefined).length > 1) return undefined
+  const parts: [string, unknown][] = []
+  let title = JOB_TITLES[end ? 2 : 3] as string
+  if (start !== undefined) {
+    if (typeof start !== 'object' || start === null) return undefined
+    const { name, steps, ...more } = start as Record<string, unknown>
+    if (Object.keys(more).length > 0 || !Array.isArray(steps) || steps.length > STEP_JOB_MAX_STEPS) return undefined
+    title = KEEP_JOB
+    parts.push(['Job', name], ...steps.map((s, i): [string, unknown] => [`Step ${i + 1}`, s]))
+  } else if (done !== undefined) {
+    title = JOB_TITLES[1] as string
+    parts.push(['Result', done])
+  }
+  if (thread_id !== undefined) parts.push(['In thread', thread_id])
+  if (parts.some(([, v]) => typeof v !== 'string')) return undefined
+  const lines = parts.map(([label, v]) => `${label}: ${permissionVisibleText(jsonOf(v) ?? '')}`)
+  return lines.some((l) => [...l].length > JOB_LINE_MAX) ? undefined : { title, lines }
+}
+
 /** Plain title and summary lines for a call of a Talos-own tool that they show whole, or undefined (the raw card stays). */
 export function talosToolWords(request: PermissionRequestT): TalosToolWords | undefined {
   if (!request.tool_name.startsWith(TALOS_TOOL_PREFIX)) return undefined
@@ -180,6 +214,7 @@ export function talosToolWords(request: PermissionRequestT): TalosToolWords | un
   const input = parse(request.input_preview)
   if (!input) return undefined
   if (tool === 'config_propose') return configWords(input)
+  if (tool === 'job_steps') return jobWords(input)
   const entries = Object.entries(input)
   if (entries.length > FIELDS_MAX) return undefined
   const lines: string[] = []
@@ -223,6 +258,19 @@ const MODE_WORDS: Readonly<Record<string, string>> = {
   ask: 'From now on: your agent asks you each time.',
   bypass: 'From now on: your agent never asks you again, whatever it does.',
 }
+/**
+ * A wake-up's `at` as a day and a time, as written: without a zone it is the Mac's own clock. Undefined (the text stays) for another
+ * form, a time that is not on the calendar, seconds, or a zone whose clock is not this device's then.
+ */
+function wakeTime(json: string): string | undefined {
+  const [, at = '', zone = ''] = /^"(\d{4}-\d\d-\d\dT\d\d:\d\d)(?::00)?(Z|[+-]\d\d:\d\d)?"$/.exec(json) ?? []
+  const day = new Date(`${at}:00Z`) // read and written in one zone, so nothing is converted
+  if (!at || Number.isNaN(day.getTime()) || !day.toISOString().startsWith(at)) return undefined
+  if (zone && Date.parse(`${at}:00${zone}`) !== Date.parse(`${at}:00`)) return undefined
+  const say = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat('en-US', { ...o, timeZone: 'UTC' }).format(day)
+  const date = say({ weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })
+  return `${date}, ${say({ hour: 'numeric', minute: '2-digit' }).replace(/\s/g, ' ')}`
+}
 const text = (json: string): string => (/^".*"$/s.test(json) ? `\u201c${json.slice(1, -1)}\u201d` : json)
 
 export type FaceWords = {
@@ -236,11 +284,18 @@ export function faceWords({ title, lines }: TalosToolWords): FaceWords {
   const out: string[] = []
   let more = false
   let unsure = false
+  const wake = title === TITLES.wake_me
+  const cancels = wake && lines.some((l) => l.startsWith('cancel: '))
   for (const line of lines) {
     const setting = /^(.*?) \u2192 (.*)$/s.exec(line)
     const [, key = '', json = ''] = /^([\w $-]+): (.*)$/s.exec(line) ?? []
     if (line === 'No details.') continue
-    if (setting) {
+    if (JOB_TITLES.includes(title) && key !== 'In thread') out.push(`${key}: ${text(json)}`)
+    else if (wake && key === 'at' && /^"/.test(json)) out.push(`When: ${wakeTime(json) ?? text(json)}`)
+    else if (wake && key === 'in_minutes' && /^\d+$/.test(json))
+      out.push(json === '1' ? 'In 1 minute' : `In ${json} minutes`)
+    else if (wake && key === 'cancel' && lines.length === 1) more = true
+    else if (setting) {
       const [, name = '', value = ''] = setting
       // a setting without a name of its own is shown by its path in the settings file
       if (/[._]/.test(name) || /^[a-z]/.test(name)) unsure = true
@@ -254,10 +309,13 @@ export function faceWords({ title, lines }: TalosToolWords): FaceWords {
     else if (key === 'thread_id' || key === 'In thread') more = true
     else unsure = true
   }
+  if (title === KEEP_JOB)
+    out.push("After a restart your agent goes on from this list. A yes here doesn't approve the steps themselves.")
   if (more) out.push('There is a little more to this in Details.')
   return {
-    title:
-      unsure || /\u2192 [[{]/.test(title)
+    title: cancels
+      ? 'Cancel a wake-up'
+      : title.startsWith('Change a Talos setting') && (unsure || /\u2192 [[{]/.test(title))
         ? 'Change Talos settings'
         : title.replace(/ \u2192 (.*)$/s, (_, v: string) => ` to ${text(v)}`),
     lines: out,

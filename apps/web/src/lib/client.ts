@@ -14,7 +14,6 @@ import type {
   InboxItemT,
   MessageT,
   PresenceT,
-  ReadinessReport,
   RouteReq,
   RouteRes,
   ThreadStatusT,
@@ -215,7 +214,6 @@ export type SendResult = { clientMsgId: string; state: 'sent' | 'queued' | 'held
 export type FrameMeta = { catchup?: boolean }
 
 export interface TalosClient {
-  readReadiness?(): Promise<ReadinessReport>
   /** Signs in to an MCP server (protocol mcp-signin.ts): the two signed frames; the app calls them through features/mcp-signin only. */
   mcpSignIn?: {
     start(server: string): Promise<{ ok: boolean; why?: string; url?: string }>

@@ -14,7 +14,7 @@ export const WORKER_NEEDS_YOU_KIND_MAX = 80
  */
 export const NEEDS_YOU_COMPUTER_USE = 'computer-use permissions'
 export const NEEDS_YOU_USAGE_LIMIT = 'usage limit'
-/** The deaf-thread alarm's kind (deaf-thread.ts): Talos cannot type into the pane, so its messages go to Main. Same words as the Mac's `WorkerNotice.refusedKind`. */
+/** The deaf-thread alarm's kind (deaf-thread.ts): Talos cannot type into the pane, so its messages wait. Same words as the Mac's `WorkerNotice.refusedKind`. */
 export const NEEDS_YOU_UNTYPEABLE = 'something Talos does not type into'
 /**
  * The `needs_you.kind` names a supervisor writes for the prompts it knows (the Mac's SessionSwitcher.promptName; Linux uses the same
@@ -47,8 +47,7 @@ const NEEDS_YOU_STEPS: Record<string, (place: string) => string> = {
   [NEEDS_YOU_USAGE_LIMIT]: (place) =>
     `press Esc in its pane ${place}, then /model <another model> (Talos presses nothing there: one option spends usage credits)`,
   // no place: Restart is in the app, on the phone too
-  [NEEDS_YOU_UNTYPEABLE]: () =>
-    `restart it: that usually fixes this and keeps the conversation (Restart is in the thread's settings, under "Its own agent"); if it stays that way, your messages wait for it, and you can ask Main to take them`,
+  [NEEDS_YOU_UNTYPEABLE]: () => 'restart it: it keeps its conversation (the button is in the thread)',
 }
 /**
  * What the owner does for a `needs_you.kind`, for the kinds that must never read as "answer it"; undefined for any other kind, one

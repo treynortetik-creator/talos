@@ -5,6 +5,8 @@
 // for the thread and path asked, an entry must be one plain name that is not hidden (the Mac never sends one; a forged one is
 // dropped, not shown), and a kind the app does not know shows as a file it cannot display.
 import {
+  FILES_FOLDER_ANSWER_MS,
+  FILES_FOLDER_COUNT_MS,
   FILES_PUT_ANSWER_MS,
   FILES_SENT_PAGE_MAX,
   FILES_WORDING,
@@ -25,7 +27,7 @@ export type SocketFilesDeps = {
   /** Signs and sends `frame`, resolves with the answer that carries its `request_id`. */
   ask(
     frame: Record<string, unknown>,
-    answer: 'files.listing' | 'files.file' | 'files.put_result' | 'files.sent_list',
+    answer: 'files.listing' | 'files.file' | 'files.put_result' | 'files.folder_result' | 'files.sent_list',
     timeoutMs?: number,
   ): Promise<Record<string, unknown>>
   /** A thread this device lists: a sent file under any other is dropped. */
@@ -145,6 +147,17 @@ export function createSocketFiles(d: SocketFilesDeps): FilesClient {
       // the answer must be for the folder asked, under one plain name, with the size that was sent
       if (f.thread_id !== threadId || f.dir !== dir || !isName(f.name) || f.size !== media.size) refuse()
       return { name: f.name as string, size: count(f.size) }
+    },
+    async folder(threadId, op, drop) {
+      const f = await d.ask(
+        { type: 'files.folder', request_id: newUlid(), thread_id: threadId, op, drop },
+        'files.folder_result',
+        op === 'count' ? FILES_FOLDER_COUNT_MS : FILES_FOLDER_ANSWER_MS,
+      )
+      const copied = f.op === 'copy'
+      if (f.thread_id !== threadId || (copied && op !== 'copy') || !isName(f.name)) refuse()
+      const place = typeof f.place === 'string' ? f.place : refuse()
+      return { copied, name: f.name as string, place, files: count(f.files), leftOut: count(f.left_out) }
     },
     async sent({ filters, cursor, limit }) {
       const f = await d.ask({ type: 'files.sent', request_id: newUlid(), filters, cursor, limit }, 'files.sent_list')

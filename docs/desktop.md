@@ -137,8 +137,10 @@ owner switches it on.
   every 30 seconds), so the network has time to come back; an update that is already waiting is left as it is.
 - Rotation: a manifest that verifies under a key trusted now may carry `keys: {add, retire}`. The app keeps the result in
   `$TALOS_APP_HOME/auto-update/keys.json` (0600), never lets the list go empty, and refuses a retired kid from then on.
-- **Losing the release key:** it lives only in the publishing Mac's Secure Enclave and cannot be backed up; if that Mac is lost,
-  each Mac with Talos needs one install by hand of a build that pins a new key.
+- **Losing a release key:** there are two, each in the Secure Enclave of another Mac, and neither can be copied or backed up. If the
+  publishing Mac is lost, the other one signs the next release, and that release retires the lost key and adds a new spare
+  (`keys`, above). That Mac also needs an Apple signing certificate of the same team and the notarization key. Only a Mac whose
+  Talos is older than the second key, or the loss of both keys, needs one install by hand.
 - Only a newer version installs (`x.y.z`, compared as numbers). An app older than the release's `min_app_version` is told to
   install by hand.
 - The zip is downloaded into `$TALOS_APP_HOME/auto-update/`, its size and sha256 must be the manifest's, and then
@@ -180,6 +182,15 @@ owner switches it on.
   commit, and the previous app opens and posts "Talos 1.5.0 didn't start properly, so it went back to 1.4.0. The update is paused
   for a week." If the rollback itself fails, the line says so and the kept copy stays as `.Talos.app.previous`. Only after the
   report does the new app post that it updated.
+- The guard (`AutoUpdaterGuard.swift`): a power cut also ends the process that waits. So right before the swap, the app writes the
+  swap's command with `--resume` to `$TALOS_APP_HOME/auto-update/swap-guard.sh`. The scheduler's timer (`chronos-tick.sh`, at login and every
+  five minutes) runs it once it is five minutes old, and it does nothing while the swap still runs or once `pending.json` says the update is
+  over. If the previous app can't be put back (a full disk, another install at work), it tries again every five minutes, 12 times in all. It
+  installs nothing. With the new app in place it opens it, gives it 15 minutes for its report and otherwise rolls back as above;
+  with the old app in place it opens that one, which puts the checkout back itself. There is no guard on a Mac without the scheduler or
+  with its timer off, and none for a Talos home in another place than `~/.config/talos/app`: the timer looks only there. When the 12 tries are
+  used up, the guard runs the signed Talos that is there (`--update-gave-up`), which sends one fixed chat line asking to install Talos
+  again. With no signed copy that knows this, or no network right then, nothing in the chat says so. A Mac that waits at the login window after a power cut waits there; nobody can log in from a phone.
 - `$TALOS_APP_HOME/auto-update/skipped.json` holds the versions the health gate rolled back and when; each is skipped for 7 days
   and then tried once more (a newer version is tried at once). Delete the file to try again sooner.
 - The relay is not waited for. A newer bridge talks to an older relay through the features each side lists in its hello and
@@ -300,13 +311,15 @@ use "Advanced: use a folder I already have" below: without an invite, the setup 
 4. **Get Talos going**. You need a paid Claude plan. Press **Install Claude** if this Mac does not have it. Press **Sign in with Claude** and finish in the browser;
    Talos notices by itself, and if the page shows a code there is a box for it. When the Claude row says **Ready**, press
    **Start Talos**. Nothing else is asked of you while it starts.
-5. **Connect this Mac** (only with a server). Check that the four words in the small Talos window are the ones in the chat window, then
-   press **The words match**.
+5. **Connect this Mac** (only with a server). Check the server's name under the button and press **Connect this Mac** once. If Talos
+   asks you to check four words, or you pressed **Check four words instead** (the way without a mouse), compare the
+   ones in the small Talos window with the ones in the chat window, then press **The words match**.
 6. **Use Talos on your phone?** (only with a server). Press **Yes, on my phone too**, scan the code with the phone's camera, and press
    **The words match** only if both show the same four words. **Just this Mac for now** skips it; **Connect a phone…** in Mac Permissions & Startup, Phone & Mac,
    does it later.
 
-The Talos window then opens on your agent's first message.
+The Talos window then opens on your agent's greeting: "Let's do one small thing now. What would help?", with three buttons. Tap
+one, or type whatever you like.
 
 Permissions come later, when a task needs one. To give them now: the Talos menu, Mac Permissions & Startup…, then Privacy & access. Add Full Disk
 Access, Accessibility and Screen Recording only if you want the agent to use them.
@@ -572,6 +585,14 @@ the same one the agent's screen window shows, so the two always agree.
 that) and answers `folder_picked` with the absolute path or `null` for Cancel. Only one panel is up at a time, and a signed-out page gets none. The page
 then saves the path through the same owner-signed thread patch as a typed one; the bridge checks it. The Mac app lists `TalosFeatures/pick-folder` in its
 user agent, so a page never asks an older app that would drop the message; the page then uses its in-app folder browser instead.
+
+**A folder dropped on a thread.** The page sees that a folder was dropped, not where it is. The page view (`TalosPageView`) keeps the folders of the last
+drop, and the page asks for it with `dropped_folder` (a request id, nothing else). The Mac answers `folder_dropped` with its name and a random id, once,
+within 10 seconds of the drop, only for one folder on this Mac's own disks and only to a signed-in page; else `null`. Where the folder is stays
+in the app's memory under that id. Only the app reads the folder: on the owner's signed request the bridge asks it (`folder-drop-request.json`), and
+`FolderDropHelper` runs `talos-app folder-drop` as the app's child, which counts, or copies into the Talos home. The bridge checks the finished copy and puts it into the
+thread's folder.
+The Mac app lists `drop-folder` in `TalosFeatures`; without it the page says folders can't be added.
 
 **Start again on the pairing page.** `/enroll` in the Talos window ends in one of three dead ends: the code expired, the Mac said no, or the four
 words were not confirmed in time (the page gives up at 50 s; the Mac offers the words for 55 s, `PairingSession.defaultPinWait`, and a test holds the

@@ -22,7 +22,7 @@ import {
   type WorkersStatusT,
 } from '@talos-app/protocol'
 import type { BridgeContext } from '../context.ts'
-import { cardWaiting } from './turn-push.ts'
+import { type CardSources, cardWaiting } from './turn-push.ts'
 
 export const FOLLOW_COALESCE_MS = 2_000
 const RETRY_MS = [2_000, 5_000, 15_000, 60_000] as const
@@ -138,11 +138,14 @@ export function tickFollow(follow: FollowPublisher, ctx: BridgeContext, status: 
   try {
     const cfg = ctx.config.config
     const now = ctx.clock.now()
+    let pending: ReturnType<CardSources['ledger']['list']> | undefined // read once for all threads, and only when one asks
+    const ledger = { list: () => (pending ??= ctx.ledger.list('pending')) }
+    const cards: CardSources = { ledger, permission: ctx.permission, questions: ctx.questions }
     follow.tick({
       status,
       threads: cfg.threads.map((t) => t.id),
       mainThread: cfg.default_thread,
-      cardWaits: (t) => cardWaiting(ctx, t, 0, now),
+      cardWaits: (t) => cardWaiting(cards, t, 0, now),
       now,
     })
   } catch (e) {

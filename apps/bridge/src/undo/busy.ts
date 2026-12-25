@@ -75,7 +75,7 @@ export function sessionActivity(ctx: BridgeContext, root: string, thread: string
   return all.find((a) => a.state === 'busy') ?? all.find((a) => a.state === 'unknown') ?? { state: 'idle' }
 }
 
-function mainActivity(ctx: BridgeContext): SessionActivity {
+export function mainActivity(ctx: BridgeContext): SessionActivity {
   // the merged reading the app is shown: the SDK's busy flag wins over the mod's
   const sdk = ctx.env.mainSdk ? sdkMainState(ctx.paths.home, ctx.clock.now())?.state : undefined
   const st = withSdkMainTurn(ctx.mod.liveState(), sdk)
@@ -125,7 +125,7 @@ export function workerActivity(ctx: BridgeContext, lead: string, handOverIsMains
   return { state: 'idle' }
 }
 
-/** A fresh read of the schedules state, when there is a scheduler to read (the refresh loop runs every 30 s). */
+/** A fresh read of the schedules state, when there is a scheduler to read (the loop may be five minutes behind). */
 export async function refreshSchedules(ctx: BridgeContext): Promise<void> {
   const svc = ctx.schedules
   if (svc?.disc?.state === 'ready') await svc.safeSnapshot().catch(() => undefined)

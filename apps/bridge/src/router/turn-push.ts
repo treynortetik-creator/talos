@@ -17,6 +17,7 @@
 //     Never on a timer while workers.json says the session runs: a long turn with long gaps is still one push, at its end.
 //   - Main and shared threads never pass through here (their replies are main's own): a push per reply, unchanged.
 import {
+  linkWords,
   type MessageT,
   markdownToPlain,
   newUlid,
@@ -152,7 +153,7 @@ export class TurnPush {
     const none = { mark: false, undo: () => {}, accepted: () => {} }
     if (!this.on || silent || !this.d.dedicated(session) || this.d.everyReply(m.thread_id)) return none
     const raw = m.text ?? ''
-    const text = m.format === 'markdown' ? markdownToPlain(raw) : raw
+    const text = m.format === 'markdown' ? markdownToPlain(linkWords(raw)) : raw
     const now = this.d.now()
     let before: string | undefined
     let written: string

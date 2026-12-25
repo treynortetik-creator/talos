@@ -142,13 +142,13 @@ export function unknownSubcommand(argv: readonly string[]): string | undefined {
 }
 
 /**
- * Commands only the Talos app runs, never a session: `guards refresh` (the Mac app, before each start of Main) and `join` (the owner
- * pasted an invite into the app; it changes which relay this computer talks to). Not terminal-only
+ * Commands only the Talos app runs, never a session: `guards refresh` (the Mac app, before each start of Main), `join` (the owner
+ * pasted an invite into the app; it changes which relay this computer talks to) and `enroll-own-window` (it pins a device). Not terminal-only
  * (the app has no terminal), so they are kept from a session by the guards instead: the hook and a deny rule (guards/rules.ts).
  * The name of the one `argv` runs, or undefined.
  */
 export function appOnly(argv: readonly string[]): string | undefined {
-  if (argv[0] === 'join') return 'join'
+  if (['join', 'enroll-own-window', 'folder-drop'].includes(argv[0] ?? '')) return argv[0]
   return argv[0] === 'guards' ? 'guards refresh' : argv[0] === 'repair-agent-folder' ? 'repair-agent-folder' : undefined
 }
 
@@ -448,6 +448,12 @@ export const COMMANDS: readonly CommandInfo[] = [
     summary:
       'Make an agent folder from an older Talos work with this one (without --yes it only says what it would change)',
     args: '<dir> [--json] [--yes] [--no-layout]',
+  },
+  {
+    name: 'folder-drop',
+    who: 'internal', // the Talos app runs it for a folder dropped on its window (files/folder-drop.ts)
+    effects: ['writes_home'],
+    summary: 'Count or copy a folder dropped on the Talos window (the Talos app runs it)',
   },
   { name: 'install-app-hooks', summary: 'Install the MCP apps hooks' },
   // no longer terminal-only (owner ruling 2026-11-14: what a person could ask the agent to do, it may)

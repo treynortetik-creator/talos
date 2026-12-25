@@ -8,6 +8,8 @@ packages/protocol/src/guarded-fetch.ts
 apps/bridge/src/keys.ts
 apps/bridge/src/devices.ts
 apps/bridge/src/enrollment.ts
+apps/bridge/src/enroll-cli.ts
+apps/bridge/src/own-window.ts
 apps/bridge/src/enroll-files.ts
 apps/bridge/src/handshake.ts
 apps/bridge/src/redact.ts
@@ -28,3 +30,8 @@ packages/protocol/src/canonical.ts
 packages/protocol/src/patches.ts
 packages/protocol/src/config-propose.ts
 packages/protocol/src/card-edits.ts
+apps/desktop/Sources/TalosDesktopCore/OwnWindowProtocol.swift
+apps/desktop/Sources/TalosDesktopCore/OwnWindowAttempt.swift
+apps/desktop/Sources/TalosDesktop/OwnWindowChild.swift
+apps/desktop/Sources/TalosDesktop/OwnWindowScripts.swift
+apps/desktop/Sources/TalosDesktop/OwnWindowPairing.swift

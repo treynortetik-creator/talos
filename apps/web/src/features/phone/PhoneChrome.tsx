@@ -1,4 +1,4 @@
-// Phone chrome mounted once in the shell: the left menu (every thread, inbox, schedules, settings), the session
+// Phone chrome mounted once in the shell: the left menu (every thread, schedules, settings), the session
 // drawer on the right, and the edge swipes that open them. Renders nothing at tablet width and up.
 
 import { ownValue, type ThreadT } from '@talos-app/protocol'
@@ -16,10 +16,8 @@ import { NavLink } from '../../ui/link.tsx'
 import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
 import { TileGlyph } from '../../ui/TileGlyph.tsx'
 import { Wordmark } from '../../ui/Wordmark.tsx'
-import { BellMark } from '../bell/BellMark.tsx'
 import { BellMenuButton } from '../bell/BellMenuButton.tsx'
 import { BellPhonePanel } from '../bell/BellPhonePanel.tsx'
-import { marksOf } from '../bell/lines.ts'
 import { setBellOpen, useBellStore } from '../bell/store.ts'
 import { useBell } from '../bell/useBell.ts'
 import { useBrowserViewListed } from '../browser/listed.ts'
@@ -28,7 +26,6 @@ import { useSchedulesDot } from '../schedules/sync.ts'
 import { type ParkedListSearch, useListSearchReturn } from '../search/listSearch.ts'
 import { PHONE_QUERY, useMediaQuery } from '../settings/useMedia.ts'
 import { useTermViewListed } from '../terminal/openTerminal.ts'
-import { MarkAllRead, useMarkAllReadShown } from '../threads/MarkAllRead.tsx'
 import { ThreadManageList } from '../threads/manage/ThreadManageList.tsx'
 import { overviewPath, useLegacySettingsLink } from '../threads/overview/paths.ts'
 import { QuietGroup } from '../threads/QuietGroup.tsx'
@@ -41,6 +38,7 @@ import { ThreadRowWithSettings } from '../threads/ThreadMoreButton.tsx'
 import { ThreadRowMenu } from '../threads/ThreadRowMenu.tsx'
 import { ThreadSearchResults, ThreadTools, useThreadSearch } from '../threads/ThreadSearch.tsx'
 import { useAgentName, useVisibleThreads } from '../threads/useThreads.ts'
+import { atWork, useWorkingThreads, WorkingIcon } from '../threads/workingThreads.tsx'
 import { attachEdgeSwipe } from './edgeSwipe.ts'
 import { type PhonePanel, usePhonePanel } from './phoneStore.ts'
 import './phone.css'
@@ -146,7 +144,13 @@ export function PhoneChrome() {
           side="left"
           aria-describedby={undefined}
           data-testid="phone-menu"
-          onCloseAutoFocus={returnFocus('menu')}
+          onCloseAutoFocus={(e) => {
+            // + in the menu: the cursor belongs in the new thread's box, not back on the menu button
+            const box = document.querySelector<HTMLElement>('[data-testid="new-thread-screen"] textarea')
+            if (!box || usePhonePanel.getState().open) return returnFocus('menu')(e)
+            e.preventDefault()
+            box.focus()
+          }}
           onPointerDownOutside={keepOnOpenerTap}
           // Escape in the search box clears it or puts the thread list back; the menu itself stays
           onEscapeKeyDown={keepEscapeInBox}
@@ -214,29 +218,24 @@ function MenuBody({
   const unread = useTalos((s) => s.unread)
   const search = useThreadSearch(initialSearch)
   const [managing, setManaging] = useState(false)
-  const inbox = useTalos((s) => s.threads.find((t) => t.id === 'inbox'))
   const openSubs = useOpenSubThreads()
   const quietIds = useQuietThreadIds()
+  const workingIds = useWorkingThreads()
   const current = /^\/t\/([^/]+)/.exec(useLocation().pathname)?.[1]
   const bell = useBell()
-  const marks = marksOf(bell.lines)
   const waiting = bell.lines.length
   const driving = useFeature('driving/1')
   const schedulesDot = useSchedulesDot()
   const archived = useTalos((s) => s.threads.filter((t) => t.archived).length)
-  const markAllShown = useMarkAllReadShown()
-  const [markFailed, setMarkFailed] = useState(false)
   const link = ({ isActive }: { isActive: boolean }) =>
     cn(
       'flex min-h-11 items-center gap-3 rounded-button px-3 text-sm',
       isActive ? 'bg-chrome-active font-semibold text-on-chrome' : 'text-on-chrome-2 hover:bg-chrome-hover',
     )
-  // `beside`: a bell mark sits before the circle and already holds them both to the right
-  const count = (n: number, label: string, beside = false) => (
+  const count = (n: number, label: string) => (
     <span
       className={cn(
-        'min-w-5 rounded-pill bg-accent px-1.5 text-center font-mono text-xs leading-5 text-on-accent',
-        !beside && 'ml-auto',
+        'ml-auto min-w-5 rounded-pill bg-accent px-1.5 text-center font-mono text-xs leading-5 text-on-accent',
       )}
       role="img"
       aria-label={label}
@@ -263,6 +262,7 @@ function MenuBody({
         <ThreadTools
           bell={
             <BellMenuButton
+              fresh={bell.fresh}
               count={waiting}
               onOpen={() => {
                 if (sheetJustClosed()) return false // a double tap on a sheet's button: its second tap lands here
@@ -281,18 +281,8 @@ function MenuBody({
           <>
             {!managing &&
               (() => {
-                const groups = groupSubThreads(threads.filter((t) => t.id !== 'inbox'))
-                let openParent: string | undefined
-                // a closed parent carries its sub-threads' marks, as it does their unread
-                const markOf = (t: ThreadT, sub: boolean) =>
-                  (marks.get(t.id) ?? 0) +
-                  (sub || t.id === openParent
-                    ? 0
-                    : (groups.find((g) => g.thread.id === t.id)?.subs ?? []).reduce(
-                        (n, x) => n + (marks.get(x.id) ?? 0),
-                        0,
-                      ))
-                const threadRow = (t: ThreadT, shown: number, sub: boolean, toggle?: ReactNode) => (
+                const groups = groupSubThreads(threads)
+                const threadRow = (t: ThreadT, shown: number, busy: boolean, sub: boolean, toggle?: ReactNode) => (
                   <ThreadRowWithSettings
                     key={t.id}
                     thread={t}
@@ -316,15 +306,13 @@ function MenuBody({
                       }}
                       draggable={false}
                     >
-                      <ThreadIcon id={t.id} icon={t.icon} color={t.color} size={24} framed />
+                      <WorkingIcon working={busy}>
+                        <ThreadIcon id={t.id} icon={t.icon} color={t.color} size={24} framed />
+                      </WorkingIcon>
                       <span className="min-w-0 truncate" title={t.name}>
                         {t.name}
                       </span>
-                      <BellMark
-                        count={markOf(t, sub)}
-                        className={cn('text-accent', shown > 0 ? 'ml-auto -mr-1.5' : 'ml-auto')}
-                      />
-                      {shown > 0 && count(shown, `${shown} unread`, markOf(t, sub) > 0)}
+                      {shown > 0 && count(shown, `${shown} unread`)}
                     </NavLink>
                   </ThreadRowWithSettings>
                 )
@@ -332,7 +320,7 @@ function MenuBody({
                   const hasSubs = g.subs.length > 0
                   const isOpen = hasSubs && (openSubs.has(g.thread.id) || g.subs.some((x) => x.id === current))
                   const shown = rolledUpUnread(g, unread, isOpen)
-                  openParent = isOpen ? g.thread.id : undefined
+                  const busy = atWork(workingIds, g, isOpen)
                   // one wrapper with or without sub-threads: a thread's first side chat must not remount the row, which
                   // holds the sheet that is starting it
                   return (
@@ -340,12 +328,13 @@ function MenuBody({
                       {threadRow(
                         g.thread,
                         shown,
+                        busy,
                         false,
                         hasSubs ? <SubThreadToggle parent={g.thread} subs={g.subs} open={isOpen} /> : undefined,
                       )}
                       {isOpen && (
                         <div id={`subthreads-${g.thread.id}`}>
-                          {g.subs.map((x) => threadRow(x, ownValue(unread, x.id) ?? 0, true))}
+                          {g.subs.map((x) => threadRow(x, ownValue(unread, x.id) ?? 0, workingIds.has(x.id), true))}
                         </div>
                       )}
                     </div>
@@ -361,44 +350,11 @@ function MenuBody({
                   </>
                 )
               })()}
-            {(() => {
-              const row = (
-                <NavLink
-                  to="/t/inbox"
-                  className={(st) => cn(link(st), inbox && 'pr-14')}
-                  onClick={(e) => {
-                    opensHere('/t/inbox')(e)
-                    onClose()
-                  }}
-                >
-                  <ThreadIcon id="inbox" icon={inbox?.icon} color={inbox?.color} size={24} framed />
-                  Inbox
-                  {(unread.inbox ?? 0) > 0 && count(unread.inbox ?? 0, `${unread.inbox} unread`)}
-                </NavLink>
-              )
-              return (
-                <ThreadFileDrop threadId="inbox" onOpen={onClose}>
-                  {inbox ? (
-                    <ThreadRowWithSettings thread={inbox} tone="chrome" onOpenSettings={onEditThread}>
-                      {row}
-                    </ThreadRowWithSettings>
-                  ) : (
-                    row
-                  )}
-                </ThreadFileDrop>
-              )
-            })()}
             {archived > 0 && (
               <NavLink to="/threads?archived=1" className={() => link({ isActive: false })} onClick={onClose}>
                 <span className="w-6" />
                 Archived ({archived})
               </NavLink>
-            )}
-            {markAllShown && <MarkAllRead onChrome onResult={(ok) => setMarkFailed(!ok)} />}
-            {markFailed && (
-              <p role="status" className="m-0 px-3 text-sm">
-                Not connected, so nothing was marked read.
-              </p>
             )}
           </>
         )}

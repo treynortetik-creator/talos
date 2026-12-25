@@ -109,7 +109,7 @@ describe('service worker precache, from a real build', () => {
     expect(wanted.length).toBeGreaterThan(50)
     expect(wanted.filter((f) => !app.precached.has(f))).toEqual([])
     // the chunks the app needs to start, by name
-    for (const name of ['home', 'ThreadList', 'WelcomeScreen', 'inbox', 'CardView', 'share', 'SettingsScreen'])
+    for (const name of ['home', 'ThreadList', 'inbox', 'CardView', 'share', 'SettingsScreen'])
       expect(
         wanted.some((f) => f.startsWith(`assets/${name}-`)),
         `${name} chunk exists in the build`,

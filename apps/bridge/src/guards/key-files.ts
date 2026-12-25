@@ -12,3 +12,12 @@ export const KEY_DIRS = ['join-keys']
 
 /** The tools the owner added from the app: a header or env value in the list can be a key, so no session reads or writes it (the bridge and the supervisor read it from outside). */
 export { MCP_ADDED_FILE } from '@talos-app/protocol'
+
+/**
+ * What the bridge asks the Mac app about a dropped folder (files/folder-drop.ts), and the folder of the answer and the copy: a forged one
+ * would name another copy.
+ */
+export const FOLDER_DROP_PASS = ['folder-drop-request.json', 'folder-drops']
+
+/** Names no command reaches by any spelling, and nothing in them: the secret store, the keys that wait for a server, a folder drop under way. */
+export const PRIVATE_NAMES = ['secrets', ...KEY_DIRS, ...FOLDER_DROP_PASS]

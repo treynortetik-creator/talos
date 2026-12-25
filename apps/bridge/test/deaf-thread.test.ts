@@ -1,5 +1,4 @@
-// The deaf-thread alarm's bridge side (packages/protocol/src/deaf-thread.ts): what Main handled while a thread's session could not be
-// typed into (the tally the Mac reads to say it), nothing lost and nothing delivered twice when typing works again, the supervisor's
+// The deaf-thread alarm's bridge side (packages/protocol/src/deaf-thread.ts): nothing lost and nothing delivered twice when typing works again, the supervisor's
 // word reaching `workers.status` and `talos-app doctor`, and a hostile or old file saying nothing.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
@@ -10,7 +9,6 @@ import { t } from '@talos-app/testkit'
 import { deafThreadChecks } from '../src/doctor-deaf.ts'
 import { pgidOf } from '../src/hub/server.ts'
 import type { Notification } from '../src/notify.ts'
-import { mainHandledSince } from '../src/router/deaf.ts'
 import { ThreadRouter } from '../src/router/router.ts'
 import { readInbound, workerStoreOf } from '../src/tools/read-inbound.ts'
 import { type Harness, startHarness, waitFor } from './helpers.ts'
@@ -151,7 +149,6 @@ describe('typing works again: nothing lost, nothing delivered twice', () => {
     await r.route(owner('m-old'))
     await r.route(owner('m-new'))
     expect(got).toHaveLength(1)
-    expect(mainHandledSince(hh.home, 'trip', 0)).toEqual({ message: 1, run: 0, card: 0 })
     r.close()
   })
 
@@ -198,7 +195,7 @@ describe('typing works again: nothing lost, nothing delivered twice', () => {
     const item = r.status(file, { state: 'open' } as never, now).threads[0]
     expect(item?.needs_you?.kind).toBe(NEEDS_YOU_UNTYPEABLE) // a known kind: named, not "a prompt"
     expect(item?.needs_you?.since).toBe(raw.threads.trip.needs_you.since)
-    expect(item?.needs_you?.step).toContain('ask Main to take them')
+    expect(item?.needs_you?.step).toContain('it keeps its conversation')
     r.close()
   })
 })

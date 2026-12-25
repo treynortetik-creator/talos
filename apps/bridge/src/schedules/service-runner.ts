@@ -19,13 +19,14 @@ import { WorkerStore } from '../worker/store.ts'
 import type { AdapterError, ChronosAdapter } from './chronos-adapter.ts'
 import { memoryForRun } from './job-memory-run.ts'
 import { startedKey } from './kv-prune.ts'
+import { mustAskDue } from './refresh-when.ts'
 import { RUNNING_LONG_TEXT, readChronosLimits, runTimeoutMs, visiblyWorking } from './run-limits.ts'
 import { awakeAge } from './run-sleep.ts'
 import type { ScheduleService } from './service.ts'
 import { excerptOf, failKeys } from './service-shared.ts'
 import { MAX_SKIPS_PER_SLOT, type Offer } from './sidecar.ts'
 
-/** Asks Chronos which jobs a live session may take now (this also refreshes its session heartbeat), and offers them. */
+/** Offers the jobs a live session may take now, asking Chronos only when there can be one, and keeps its session heartbeat fresh. */
 export async function runnerTick(this: ScheduleService): Promise<void> {
   if (!this.gate()) return
   this.sidecar.flush() // a write that failed or was refused earlier goes out now
@@ -45,7 +46,7 @@ export async function runnerTick(this: ScheduleService): Promise<void> {
   }
   let due: Awaited<ReturnType<SchedulerAdapter['dueForSession']>>
   try {
-    due = await d.adapter.dueForSession()
+    due = mustAskDue.call(this) ? await d.adapter.dueForSession() : []
   } catch (e) {
     this.onProblem(e as AdapterError)
     return

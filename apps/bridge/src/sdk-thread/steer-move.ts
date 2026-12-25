@@ -127,6 +127,15 @@ function scheduleSteerMoves(rec: Rec, p: MovePort): void {
         )
         return
       }
+      // another call of the same step stands open after this one and may need its output: the move would hand it a half result
+      const ids = [...openRootTools(rec).keys()]
+      if (ids.indexOf(id) < ids.length - 1) {
+        rec.steer.moves.set(
+          id,
+          p.clock.setTimeout(() => attempt(null), STEER_MOVE_RETRY_MS),
+        )
+        return
+      }
       let reply: Promise<boolean>
       try {
         reply = Promise.resolve(q.backgroundTasks?.(id) ?? false) // always with the id: none would move every subagent (Ctrl+B)
@@ -141,13 +150,15 @@ function scheduleSteerMoves(rec: Rec, p: MovePort): void {
           p.audit('sdk_steer_moved', { thread: rec.id, tool: id })
           return
         }
-        if (p.clock.now() + STEER_MOVE_RETRY_MS - began >= STEER_MOVE_WINDOW_MS) {
+        // an earlier call is still open: this one may not have started, so its window has not either
+        const queued = openRootTools(rec).keys().next().value !== id
+        if (!queued && p.clock.now() + STEER_MOVE_RETRY_MS - began >= STEER_MOVE_WINDOW_MS) {
           p.audit('sdk_steer_move_gave_up', { thread: rec.id, tool: id })
           return
         }
         rec.steer.moves.set(
           id,
-          p.clock.setTimeout(() => attempt(began), STEER_MOVE_RETRY_MS),
+          p.clock.setTimeout(() => attempt(queued ? null : began), STEER_MOVE_RETRY_MS),
         )
       }, fail)
     }

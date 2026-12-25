@@ -41,13 +41,14 @@ import { doctorCommand, noteChronos, withTalosAppPath } from './doctor-command.t
 import { ISSUES, NAMES_JOBS } from './health-issues.ts'
 import { cannotRunText, heldJobsText, listIds, unreadableText } from './health-text.ts'
 import { headlessOffMac } from './off-mac.ts'
-import { loadTick, restartTick, type ToolRun } from './restart-tick.ts'
+import { loadTick, restartTick, startLook, type ToolRun } from './restart-tick.ts'
 import {
   behindIssue,
   type CopyEnv,
   type RefreshRun,
   STILL_UPDATING,
   schedulerCopy,
+  starterGone,
   type UpdateResult,
   updatePending,
   updateRunning,
@@ -207,7 +208,7 @@ export class ChronosAdapter implements SchedulerAdapter {
       LANG: 'en_US.UTF-8',
       // Compiled bytecode goes to the owner's own cache, never next to the vendored copy (which a run must not dirty).
       // Not PYTHONDONTWRITEBYTECODE: that recompiles Chronos on every call, ~110 ms each on a Mac, and the bridge calls it
-      // every 30 s. Not a shared /tmp folder either: another account could plant a .pyc there that this one would run.
+      // every minute. Not a shared /tmp folder either: another account could plant a .pyc there that this one would run.
       PYTHONPYCACHEPREFIX: chronosPycache(this.o.env?.home),
     }
     Object.assign(e, identityEnv(this.o.inherit ?? process.env))
@@ -917,7 +918,7 @@ export class ChronosAdapter implements SchedulerAdapter {
     return { ok: r.ok, text: r.text }
   }
 
-  private onMac() {
+  onMac() {
     return (this.o.ownerHost ?? ownerHost()) === 'mac'
   }
   private copyEnv(): CopyEnv {
@@ -928,7 +929,15 @@ export class ChronosAdapter implements SchedulerAdapter {
       ...(this.o.copy?.raw ? { raw: this.o.copy.raw } : {}),
     }
   }
-  /** A refresh of the scheduler's files was put off (a job was running) and is still to be done. */
+  private tools() {
+    const run = this.o.runTool
+    return { uid: process.getuid?.() ?? 0, home: this.o.env?.home ?? homedir(), ...(run ? { run } : {}) }
+  }
+  /** Asks launchd for one look at the jobs now, beside its own every 300 s (due-timer.ts). */
+  async startLook() {
+    return this.onMac() ? startLook(this.tools()) : null
+  }
+  /** A refresh of the scheduler's files was put off (a job was running) and is still to be done, or launchd can't start it. */
   updatePending(): boolean {
     return this.onMac() && updatePending(this.copyEnv())
   }
@@ -952,16 +961,12 @@ export class ChronosAdapter implements SchedulerAdapter {
    */
   async restartScheduler() {
     this.invalidate()
-    const tools = {
-      uid: process.getuid?.() ?? 0,
-      home: this.o.env?.home ?? homedir(),
-      ...(this.o.runTool ? { run: this.o.runTool } : {}),
-    }
+    const tools = this.tools()
     let notUpdated = ''
     if (this.onMac()) {
       if (updateRunning(this.copyEnv())) return { ok: false, text: STILL_UPDATING }
       const c = schedulerCopy(this.copyEnv())
-      if (c?.state === 'behind' && !c.gone) {
+      if ((c?.state === 'behind' && !c.gone) || starterGone(this.copyEnv())) {
         const u = await this.updateScheduler()
         if (u.how === 'busy') return { ok: false, text: u.text }
         if (u.how === 'updated') {

@@ -1,6 +1,7 @@
 // Trust mode on the bridge (docs/SECURITY.md "Trust mode"). The setting lives in config.json. The owner writes it: `talos-app trust on|off` at the Mac, or a signed
 // config.patch from the app (the relay asks for the passkey on `on`); the agent never does; everything that relaxes a check asks `trustOn` here, so there is one place to look.
 import { leadPostThreads, type MessageT, riskForTrust, trustOn } from '@talos-app/protocol'
+import { carriesJobPost } from './clock-meta.ts'
 import { type BridgeContext, postSystemNotice } from './context.ts'
 import { isShareOnly } from './share-only.ts'
 import { anyLeadSpokeSince, leadSpokeSince } from './worker/handoff.ts'
@@ -23,15 +24,19 @@ const OUTSIDE_KEY = (thread: string) => `${OUTSIDE_PREFIX}${thread}`
  * Records that outside text (`trust=external`: a hook event or digest, a share, an app's message or tool call, an integration
  * event, a call's tail) reached the agent in a thread: from then on the owner's earlier words there no longer count as his ask.
  * A `wake_me` note firing (`kind=wake`) counts the same way: it is the agent's own earlier words, which may carry what it read,
- * and the turn it starts is the agent's, not an answer to the owner. Called for every notification the bridge emits; the
+ * and the turn it starts is the agent's, not an answer to the owner. So does a scheduled job's post that comes with the owner's message
+ * (clock-meta.ts): it can quote a mail, so his next message is the first one that counts as his ask again. Called for every notification the bridge emits; the
  * agent's own replies are never emitted, so they never count.
  */
 export function noteOutsideText(ctx: Pick<BridgeContext, 'store' | 'clock'>, n: { meta: Record<string, string> }) {
   const thread = n.meta.thread_id
   // a fleet message is another machine's session talking (peer/fleet-arrival.ts): its words may carry what it read
-  if ((n.meta.trust !== 'external' && n.meta.kind !== 'wake' && n.meta.kind !== 'fleet') || !thread) return
+  const job = carriesJobPost(n.meta)
+  if ((n.meta.trust !== 'external' && n.meta.kind !== 'wake' && n.meta.kind !== 'fleet' && !job) || !thread) return
   try {
-    ctx.store.kvSet(OUTSIDE_KEY(thread), String(ctx.clock.now()))
+    // a phone's clock may run ahead: the message that carries the post never counts as sent after it
+    const sent = job ? Date.parse(n.meta.ts ?? '') || 0 : 0
+    ctx.store.kvSet(OUTSIDE_KEY(thread), String(Math.max(ctx.clock.now(), sent)))
   } catch {
     // a store that refuses the write: the ask is judged on the rows alone, as before
   }

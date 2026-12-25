@@ -70,7 +70,7 @@ export const diskSync = {
 }
 
 /** Flushes a folder's entries (a new or renamed file) to disk. A platform that cannot open a folder for this is left as it is. */
-function syncDir(dir: string): void {
+export function syncDir(dir: string): void {
   let fd: number
   try {
     fd = openSync(dir, 'r')
@@ -167,6 +167,16 @@ export function mtimeMs(path: string): number {
     return statSync(path).mtimeMs
   } catch {
     return 0
+  }
+}
+
+/** What changes when a file is replaced or edited: its time, size and inode; '' when it is not there. */
+export function fileStamp(path: string): string {
+  try {
+    const { mtimeMs, size, ino } = statSync(path)
+    return `${mtimeMs} ${size} ${ino}`
+  } catch {
+    return ''
   }
 }
 

@@ -1,12 +1,6 @@
 import { useState } from 'react'
-import { macPlugin, useMacInfo } from '../../lib/macInfo.ts'
+import { alreadyOpen, macPlugin, useMacInfo } from '../../lib/macInfo.ts'
 import { Button } from '../../ui/index.ts'
-
-/** The app's answer to a second tap while its sheet is still open: the first tap worked, so there is nothing to say. */
-function alreadyOpen(e: unknown): boolean {
-  const o = e as { code?: unknown; message?: unknown } | null | undefined
-  return o?.code === 'already_open' || o?.message === 'Already open.'
-}
 
 /**
  * iPhone app only. With one Mac the only new thing is "Add a Mac"; with more, "Your Macs" opens the app's own list. The page hands the

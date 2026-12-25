@@ -1,8 +1,8 @@
 // Entry points to thread settings: the "..." menu in a thread's header (it opens the thread's Overview page, overview/), and
-// "New thread" (the create sheet, manage/ThreadEditor.tsx).
+// "New thread".
 import type { ThreadT } from '@talos-app/protocol'
 import { type RefObject, useRef, useState } from 'react'
-import { useNavigate } from 'react-router'
+import { useLocation, useNavigate } from 'react-router'
 import { cycleChatWidth } from '../../lib/chatWidth.ts'
 import { cn } from '../../ui/cn.ts'
 import {
@@ -22,11 +22,13 @@ import { CURTAIN_LINE, CURTAIN_TITLE, CurtainSheet } from '../curtain/CurtainShe
 import { useTraceId } from '../curtain/entry.tsx'
 import { SENT_TEXT } from '../files/sentLogic.ts'
 import { usePaneMenuItems } from '../panes/Panes.tsx'
+import { usePhonePanel } from '../phone/phoneStore.ts'
 import { SESSION_DETAILS_TITLE } from '../thread-sessions/SessionStatus.tsx'
 import { IconChatWidth, useChatWidthLabel } from './ChatWidthButton.tsx'
 import { ThreadEditor } from './manage/ThreadEditor.tsx'
 import { useThreadLimit } from './manage/threadLimit.ts'
 import { focusMenuItem, menuNavigation } from './menu-navigation.ts'
+import { NEW_THREAD_PATH } from './newThread.ts'
 import { overviewPath, useLegacySettingsLink } from './overview/paths.ts'
 import { START_SIDE_CHAT, useCanStartSideChat } from './subThreads.ts'
 
@@ -278,20 +280,23 @@ export function ThreadSettings({
   )
 }
 
-/** "+ New thread": opens the sheet in create mode. `compact` is the icon-only header/sidebar button. */
+/**
+ * "+ New thread": opens an empty thread, which is made when its first message is sent (NewThreadScreen.tsx). `compact` is the
+ * icon-only header/sidebar button. With `sheet` the thread is made here and now for a purpose the caller knows, named in the sheet.
+ */
 export function NewThread({
   compact,
   tone = 'surface',
-  onCreated,
   className,
-  defaultName,
+  sheet,
 }: {
-  defaultName?: string
+  sheet?: { name: string; onCreated: (id: string) => void }
   compact?: boolean
   tone?: 'surface' | 'chrome'
-  onCreated?: (id: string) => void
   className?: string
 }) {
+  const nav = useNavigate()
+  const { pathname } = useLocation()
   const [open, setOpen] = useState(false)
   const btn = useRef<HTMLButtonElement>(null)
   // After a thread is made the caller decides what comes next (often opening it), so focus is left alone then.
@@ -307,6 +312,11 @@ export function NewThread({
         aria-label={compact ? 'Add a thread' : undefined}
         title={hint}
         onClick={() => {
+          if (!sheet) {
+            usePhonePanel.getState().set(null) // the phone's menu, when + is in it
+            // already there: again, so the cursor is back in the message box
+            return void nav(NEW_THREAD_PATH, { replace: pathname === NEW_THREAD_PATH })
+          }
           made.current = false
           setOpen(true)
         }}
@@ -322,18 +332,20 @@ export function NewThread({
         {tone === 'chrome' ? <TileGlyph glyph="plus" /> : <IconPlus width={20} height={20} />}
         {!compact && 'New thread'}
       </button>
-      <ThreadEditor
-        open={open}
-        onOpenChange={setOpen}
-        onCreated={(id) => {
-          made.current = true
-          onCreated?.(id)
-        }}
-        onCloseAutoFocus={(e) => {
-          if (!made.current) backTo(btn)(e)
-        }}
-        {...(defaultName ? { defaultName } : {})}
-      />
+      {sheet && (
+        <ThreadEditor
+          open={open}
+          onOpenChange={setOpen}
+          onCreated={(id) => {
+            made.current = true
+            sheet.onCreated(id)
+          }}
+          onCloseAutoFocus={(e) => {
+            if (!made.current) backTo(btn)(e)
+          }}
+          defaultName={sheet.name}
+        />
+      )}
     </>
   )
 }

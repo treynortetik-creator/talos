@@ -196,7 +196,7 @@ describe('release manifest vectors', () => {
 
   it('the real release keys are pinned (the Secure Enclave key), never a test key, each kid its own key', () => {
     expect(RELEASE_KEYS.every((k) => !RELEASE_TEST_KEYS.some((t) => t.kid === k.kid))).toBe(true)
-    expect(RELEASE_KEYS.map((k) => k.kid)).toEqual(['a2602db8dcbc13c5'])
+    expect(RELEASE_KEYS.map((k) => k.kid)).toEqual(['a2602db8dcbc13c5', '7fe332f0d69d8a42'])
     for (const k of RELEASE_KEYS) expect(releaseKid(k.publicKey)).toBe(k.kid)
   })
 })

@@ -1,5 +1,6 @@
 // The phone's thread header: ONE slim row. Menu button (with the bell's number), thread name, the context ring that opens
 // the session panel, search, and the thread's settings. Everything else lives one tap away.
+
 import type { ThreadStatusT, ThreadT } from '@talos-app/protocol'
 import { useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router'
@@ -21,6 +22,7 @@ import { rowShowsSession, useSessionWords } from '../thread-sessions/useSessionW
 import { headerOpener } from '../threads/headerFold.ts'
 import { overviewPath } from '../threads/overview/paths.ts'
 import { saysNothingNew, useStatusMark } from '../threads/StatusPill.tsx'
+import { hasRow } from '../threads/useThreads.ts'
 import { usePhonePanel } from './phoneStore.ts'
 
 const R = 14
@@ -77,6 +79,31 @@ export function ContextRing({ pct, warn }: { pct: number | undefined; warn?: boo
   )
 }
 
+/** The header's height: a second line under the title when the Mac is named. */
+export const phoneHeaderHeight = (macName: string | null): string =>
+  macName ? 'h-[calc(3.5rem+env(safe-area-inset-top))]' : 'h-[calc(2.75rem+env(safe-area-inset-top))]'
+
+/** The open Mac's name under a chat's title (useMacName); it opens the app's list of Macs. Nothing with one Mac. */
+export function MacNameButton({ name }: { name: string | null }) {
+  if (!name) return null
+  return (
+    <button
+      type="button"
+      aria-haspopup="dialog"
+      aria-label={`${name}. Your Macs`}
+      data-testid="phone-mac-name"
+      data-private // the Mac's name: a bug picture leaves it out
+      onClick={() => void openMacs().catch(() => {})}
+      className="-my-[13px] inline-flex min-h-[44px] items-center gap-1 self-start pr-3 text-sm font-medium leading-tight text-accent"
+    >
+      <span className="truncate">{name}</span>
+      <svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true" className="shrink-0">
+        <path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+      </svg>
+    </button>
+  )
+}
+
 export function PhoneHeader({
   thread,
   state,
@@ -121,15 +148,23 @@ export function PhoneHeader({
   const showMark = state !== 'needs_you' && !quiet
   const details = useSessionDetails(sessionWords)
   const firstCard = useAwaitingOwner(thread.id).find((c) => c.kind === 'permission')
-  // Messages waiting in the other threads. An archived or deleted thread is on no list, so its unread count is not one
+  // Messages waiting in the other threads. An archived or deleted thread and the Inbox are on no list, so their unread count is not one
   // the menu can clear.
   const unread = useTalos((st) => {
-    const listed = new Set(st.threads.filter((t) => !t.archived).map((t) => t.id))
+    const listed = new Set(st.threads.filter((t) => hasRow(t, st.config?.default_thread)).map((t) => t.id))
     return Object.entries(st.unread).reduce((n, [id, c]) => (id !== thread.id && listed.has(id) ? n + c : n), 0)
   })
   // the same number as the menu's bell row and the lines in its list; a snoozed line is not one of them
-  const waiting = useBell().lines.length
-  const said = ['Open menu', waiting > 0 ? `${waiting} waiting for you` : '', unread > 0 ? `${unread} unread` : '']
+  const bell = useBell()
+  const waiting = bell.lines.length
+  // something new in the bell that no thread's unread number says: an approval that did not go through, a note in the Inbox
+  const told = unread === 0 && bell.fresh
+  const said = [
+    'Open menu',
+    waiting > 0 ? `${waiting} waiting for you` : '',
+    unread > 0 ? `${unread} unread` : '',
+    told ? 'something new' : '',
+  ]
     .filter(Boolean)
     .join(', ')
   const chat =
@@ -143,7 +178,7 @@ export function PhoneHeader({
       data-testid="phone-header"
       className={cn(
         'kb-hide-short frieze flex shrink-0 items-center px-0.5 pt-[env(safe-area-inset-top)]',
-        macName ? 'h-[calc(3.5rem+env(safe-area-inset-top))]' : 'h-[calc(2.75rem+env(safe-area-inset-top))]',
+        phoneHeaderHeight(macName),
       )}
     >
       <button
@@ -166,7 +201,7 @@ export function PhoneHeader({
             {waiting}
           </span>
         ) : (
-          unread > 0 && (
+          (unread > 0 || told) && (
             <span
               data-testid="phone-menu-badge"
               aria-hidden="true"
@@ -180,22 +215,7 @@ export function PhoneHeader({
           <h1 data-look-title className="m-0 min-w-[3.5ch] truncate font-display text-base font-semibold leading-tight">
             {thread.name}
           </h1>
-          {macName && (
-            <button
-              type="button"
-              aria-haspopup="dialog"
-              aria-label={`${macName}. Your Macs`}
-              data-testid="phone-mac-name"
-              data-private // the Mac's name: a bug picture leaves it out
-              onClick={() => void openMacs().catch(() => {})}
-              className="-my-[13px] inline-flex min-h-[44px] items-center gap-1 self-start pr-3 text-sm font-medium leading-tight text-accent"
-            >
-              <span className="truncate">{macName}</span>
-              <svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true" className="shrink-0">
-                <path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-              </svg>
-            </button>
-          )}
+          <MacNameButton name={macName} />
         </div>
         {session && !quiet ? (
           <SessionPill

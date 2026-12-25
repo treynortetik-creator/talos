@@ -3,6 +3,8 @@
 // case-insensitive and after Unicode NFKC, so "Work", " work " and a full-width "Ｗｏｒｋ" are one name.
 // A config that ALREADY holds duplicates still loads: this is a patch-time rule (like threadPatchIssue), never part of the schema.
 
+import { clipUnits } from './untrusted.ts'
+
 /** What the app says when the name field is empty or only spaces. */
 export const THREAD_NAME_EMPTY = 'A thread needs a name.'
 
@@ -35,4 +37,36 @@ export function newThreadNameIssue(
     if (threadNameTaken(after.threads, t.name, t.id)) return threadNameTakenMessage(t.name)
   }
   return null
+}
+
+/** What an empty thread is called until its first message names it. */
+export const NEW_THREAD_NAME = 'New thread'
+/** The longest name a thread may have (the `Thread` schema's own limit). */
+export const THREAD_NAME_MAX = 40
+/**
+ * On a thread the app adds in a `config.patch`: its name is the first words of the message about to be sent, not one a person
+ * typed, so the Mac may improve it once. Never stored: the schema drops it, and an older Mac just keeps the first words.
+ */
+export const AUTO_NAME_KEY = 'auto_name'
+
+/** One line of plain text, at most 40 characters, cut between words when it can be. '' when nothing readable is left. */
+export function shortThreadName(text: string): string {
+  const line = text
+    .slice(0, 2000)
+    .replace(/[\p{Cc}\s]+/gu, ' ')
+    .replace(/(?!\u200d)[\p{Cf}\p{Cs}]/gu, '')
+    .trim()
+  if (line.length <= THREAD_NAME_MAX) return line
+  const cut = clipUnits(line, THREAD_NAME_MAX)
+  const space = cut.lastIndexOf(' ')
+  const words = line[cut.length] === ' ' || space < 1 ? cut : cut.slice(0, space)
+  return words.replace(/[\s,;:.\u2013\u2014-]+$/u, '') || cut
+}
+
+/** `name`, or with a number after it ("Denver 2") when another thread has it. Never over 40 characters. */
+export function freeThreadName(threads: readonly Named[], name: string, exceptId?: string): string {
+  let out = name
+  for (let n = 2; threadNameTaken(threads, out, exceptId); n++)
+    out = `${clipUnits(name, THREAD_NAME_MAX - String(n).length - 1).trimEnd()} ${n}`
+  return out
 }

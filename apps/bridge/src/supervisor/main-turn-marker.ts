@@ -9,17 +9,21 @@ import { MARKER_REFRESH_MS } from './main-sdk-limits.ts'
 export class MainTurnMarker {
   private file: string | undefined
   private markedAt = 0
+  /** When the turn first wrote its marker; kept while it runs, so a card that was open before it began can be told from its own. */
+  private began = 0
   private said = false
   constructor(
     private readonly d: Pick<MainDeps, 'wallMs' | 'audit'>,
-    /** The session the turn is in, and the times of its last continuations. */
-    private readonly turn: () => { session: string | null; times: number[] },
+    /** The session the turn is in, the times of its last continuations, and the name it reads the inbox under. */
+    private readonly turn: () => { session: string | null; times: number[]; reader: string },
   ) {}
 
   /** Names the file for this run's home and returns the marker an earlier run left there. */
   open(bridgeHome: string) {
     this.file = join(bridgeHome, MAIN_TURN_FILE)
-    return readJsonFile<{ session?: string; times?: unknown; at?: unknown }>(this.file)
+    return readJsonFile<{ session?: string; reader?: string; times?: unknown; at?: unknown; began?: unknown }>(
+      this.file,
+    )
   }
   /** False until a start has named the file. */
   get ready() {
@@ -32,8 +36,9 @@ export class MainTurnMarker {
   mark() {
     if (!this.file) return
     this.markedAt = this.d.wallMs()
+    if (!this.began) this.began = this.markedAt
     try {
-      writeJsonAtomic(this.file, { ...this.turn(), at: this.markedAt }, 0o600, { durable: true })
+      writeJsonAtomic(this.file, { ...this.turn(), at: this.markedAt, began: this.began }, 0o600, { durable: true })
       this.said = false
     } catch (e) {
       if (!this.said)
@@ -46,6 +51,7 @@ export class MainTurnMarker {
     if (this.d.wallMs() - this.markedAt >= MARKER_REFRESH_MS) this.mark()
   }
   clear() {
+    this.began = 0
     if (this.file) removeFile(this.file)
   }
 }

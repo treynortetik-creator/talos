@@ -69,13 +69,6 @@ public struct DeafWatch: Equatable, Sendable {
   private var clearSeen = false
   public private(set) var noticed = false
   public private(set) var needsYou = false
-  /// A pointer the thread is owed, refused by the guard for the screen's own sake this many ticks in a row (a tick is about a second), is
-  /// told and flagged at once: it does not wait for the 10 minutes `needsYouAfter` asks of a screen no message waits on. The screen read
-  /// each tick (`look`) and the guard's read before a key can disagree; the key's read is the one that holds a message back, so a run of
-  /// refused pointers stands on its own.
-  public var pointerTries: Int = 45
-  /// Consecutive ticks a pointer was refused for a deaf reason (`pointerRefused`).
-  public private(set) var refusedStreak = 0
   /// Wall-clock times of refused keys (real attempts to press one), the last hour only.
   public private(set) var refusals: [Double] = []
 
@@ -132,29 +125,18 @@ public struct DeafWatch: Equatable, Sendable {
     return out
   }
 
-  /// An owed pointer was refused for a deaf reason on this tick. After `pointerTries` in a row the thread is told (if it was not) and
-  /// shown as Needs you, whatever the screen reads say (a run is begun for it when none is).
-  public mutating func pointerRefused(wall: Double) -> [Step] {
-    refusedStreak += 1
-    guard refusedStreak >= pointerTries, !needsYou else { return [] }
-    if sinceWall == nil {
-      sinceWall = wall
-      observed = 0
-    }
-    needsYou = true
-    var out: [Step] = []
-    if !noticed {
-      noticed = true
-      out.append(.notice)
-    }
-    out.append(.needsYou)
-    return out
+  /// Whether the session is at work, so that a screen Talos does not know is no sign that it is stuck: its conversation or a helper's was
+  /// written to within `movedWithin`, or the pane draws and that write is younger than `longestSilence` (one command may run 10 minutes
+  /// without a line). `silentFor`: seconds since the last write, else since the turn on file began; nil when neither is known. The
+  /// drawing alone is not enough: a stuck pane that repaints reads as busy for ever (#1588). deaf-watch.ts `atWork`, the same.
+  public static func atWork(silentFor: Double?, busy: Bool, waits: AtWorkWaits = atWorkWaits) -> Bool {
+    guard let s = silentFor else { return false }
+    return s < waits.movedWithin || (busy && s < waits.longestSilence)
   }
+  public typealias AtWorkWaits = (movedWithin: Double, longestSilence: Double)
+  public static let atWorkWaits: AtWorkWaits = (60, 900)
 
-  /// The pointer went through, or nothing is owed: the streak starts over.
-  public mutating func pointerNotRefused() { refusedStreak = 0 }
-
-  /// The run is over: what to say about it (only a run that was told about has anything to say).
+  /// The run is over: what to say about it (only a run that was flagged has anything to say).
   public mutating func end() -> [Step] {
     let was = noticed ? [Step.recovered(sinceWall: sinceWall ?? 0)] : []
     sinceWall = nil
@@ -163,7 +145,6 @@ public struct DeafWatch: Equatable, Sendable {
     clearSeen = false
     noticed = false
     needsYou = false
-    refusedStreak = 0
     return was
   }
 
@@ -184,36 +165,6 @@ public struct DeafWatch: Equatable, Sendable {
 
   /// Whole minutes since the run began, at least 1 once it has begun; nil when it has not.
   public func minutes() -> Int? { sinceWall == nil ? nil : max(1, Int(observed / 60)) }
-}
-
-/// What Main handled for a thread while it could not be reached (the bridge's `main-handled.json`: one writer, the bridge).
-public struct MainHandledCounts: Equatable, Sendable {
-  public var messages = 0
-  public var runs = 0
-  public var cards = 0
-  public init(messages: Int = 0, runs: Int = 0, cards: Int = 0) {
-    self.messages = messages
-    self.runs = runs
-    self.cards = cards
-  }
-  public var total: Int { messages + runs + cards }
-
-  /// The counts for `thread` from `sinceMs` (epoch ms) on. A file that is missing, too big, damaged or of another version is no count.
-  public static func read(_ data: Data?, thread: String, sinceMs: Double) -> MainHandledCounts {
-    guard let data, data.count <= 256 * 1024, let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-      root["v"] as? Int == 1, let threads = root["threads"] as? [String: Any], let list = threads[thread] as? [[String: Any]]
-    else { return MainHandledCounts() }
-    var out = MainHandledCounts()
-    for e in list {
-      guard let at = (e["at"] as? NSNumber)?.doubleValue, at >= sinceMs else { continue }
-      switch e["kind"] as? String {
-      case "run": out.runs += 1
-      case "card": out.cards += 1
-      default: out.messages += 1
-      }
-    }
-    return out
-  }
 }
 
 /// Since when a message of the owner's own has waited unread for a thread, as the bridge says it (`owner-waiting.json`, worked out from its
@@ -292,48 +243,4 @@ public enum DeafThreadsFile {
 
   /// The bytes of the file in this Talos home; nil when it is missing, too big or not a plain file.
   public static func read(talosHome: String) -> Data? { WorkerHook.readSmall(talosHome + "/" + name, cap: 64 * 1024) }
-}
-
-extension WorkerNotice {
-  /// The thread's name for a line posted into it: from the owner's config, so it is only ever quoted data (`quoted`), never words of
-  /// Talos's own. An empty name reads as the thread's id.
-  static func deafName(_ name: String, id: String) -> String { quoted([name]).isEmpty ? quoted([id]) : quoted([name]) }
-
-  /// The one line a thread gets when an owner message is stuck behind a screen Talos does not type into. No jargon: what is wrong, what
-  /// happens to the message meanwhile, what to do.
-  public static func deafLine(name: String, id: String) -> String {
-    "Your message hasn't reached \(deafName(name, id: id)) yet: Talos can't type into it right now. It stays queued. If it can't wait, restart the thread."
-  }
-
-  /// The line when typing works again, with what Main answered meanwhile (nothing said of a kind that was zero).
-  public static func deafBackLine(name: String, id: String, handled: MainHandledCounts) -> String {
-    let who = deafName(name, id: id)
-    var parts: [String] = []
-    if handled.messages > 0 { parts.append("\(handled.messages) message\(handled.messages == 1 ? "" : "s")") }
-    if handled.runs > 0 { parts.append("\(handled.runs) scheduled run\(handled.runs == 1 ? "" : "s")") }
-    if handled.cards > 0 { parts.append("\(handled.cards) card tap\(handled.cards == 1 ? "" : "s")") }
-    var line = "Talos can message the \(who) thread again."
-    guard !parts.isEmpty else { return line }
-    let list = parts.count == 1 ? parts[0] : parts.dropLast().joined(separator: ", ") + " and " + parts[parts.count - 1]
-    line += " Main handled \(list) while this thread couldn't be reached."
-    return line
-  }
-
-  /// The alert the owner gets, on the thread he reads, once a thread has been refused for `DeafWatch.needsYouAfter` (5 minutes): plain
-  /// words, what is wrong and what Talos does meanwhile. Not the quiet line the stuck thread itself got after a minute (#2105: three hours
-  /// of refusals, nobody saw it).
-  public static func deafAlertLine(name: String, id: String, seconds: Double) -> String {
-    "Needs you: Talos has not been able to send anything to the \(deafName(name, id: id)) thread for \(deafSpan(seconds)), because its screen shows something Talos does not recognise. Restarting that thread usually fixes this and keeps the conversation. Restart is in that thread's settings, under \"Its own agent\". Until it clears, scheduled runs go to Main and your messages to that thread are offered to Main from a card."
-  }
-
-  /// How long a run has lasted, in words that are true: under a minute is said so (a pointer refused tick after tick reaches Needs you in
-  /// about 45 seconds), then whole minutes, "1 minute" in the singular.
-  public static func deafSpan(_ seconds: Double) -> String {
-    guard seconds >= 60 else { return "under a minute" }
-    let m = Int(seconds / 60)
-    return m == 1 ? "1 minute" : "\(m) minutes"
-  }
-
-  /// The record kind of the "can message again" line.
-  public static let deafBackKind = "typing back"
 }

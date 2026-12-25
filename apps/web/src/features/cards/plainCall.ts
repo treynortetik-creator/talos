@@ -30,6 +30,7 @@ import {
   PERMISSION_DEFAULT_NO_TEXT,
   PERMISSION_DEFAULT_NO_WARNING,
   PERMISSION_OLD_CLIENT_WARNING,
+  PROJECT_CODE_FIND,
   pathWords,
   permissionCardAllowsPrimary,
   permissionHiddenReasons,
@@ -198,7 +199,9 @@ export function plainSentence(card: CardT): string | null {
   const home = card.seen?.home
   if (r.tool_name === 'Bash') {
     const command = commandOf(card)
-    return (command !== null && describeCommand(command, home, finds.includes(PROJECT_FIND))) || null
+    return (
+      (command !== null && describeCommand(command, home, finds.includes(PROJECT_FIND), card.seen?.git_looks)) || null
+    )
   }
   const input = callInput(r.input_preview)
   if (!input) return null
@@ -326,7 +329,9 @@ const ACTION_TITLES: ReadonlyArray<[RegExp, string]> = [
   [/^runs the project's own /i, 'Run a tool of the project?'],
   [/^(?:saves changes|marks) /i, 'Save changes in the project?'],
   [/^lists what is in /i, 'Look into a folder?'],
-  [/^shows which files /i, 'See what changed in the project?'],
+  [/^shows (?:which files|what changed) /i, 'See what changed in the project?'],
+  [/^shows the project's history/i, "See the project's history?"],
+  [/^switches /i, 'Switch to another version of the project?'],
   [/^lists the project's versions/i, "See the project's versions?"],
   [/^opens /i, 'Open a file?'],
   [/^gets the newest /i, 'Get the newest version of the project?'],
@@ -360,7 +365,7 @@ export function plainTitle(card: CardT): string {
   const warned = plainWarnings(open, explainShown(card.explain, card.created_at, Date.parse(card.created_at)))
   const has = (id: string) => warned.some((w) => w.id === id)
   // "Run a program?" is what the warning about programs says; it takes no other title away
-  const more = warned.filter((w) => w.id !== 'program')
+  const more = warned.filter((w) => w.id !== 'program' && w.text !== PROJECT_CODE_FIND)
   const text = more.map((w) => w.text).join(' ')
   const connector = connectorName(tool)
   if (connector) {
@@ -495,7 +500,8 @@ const OWN_TAG: Readonly<Record<string, ExplainTag>> = {
 const WORTH_SAYING =
   /\b(download|install|execut|launch|delet|upload|send|internet|password|secret|credential|automatic|hidden)\w*|\bruns?\b|\b(by itself|every time)\b|\b(ssh|api|access|private) keys?\b|\b(at|when|after|on) (you )?(start|log ?in|sign ?in)/i
 
-const LOOK_ONLY = /^(?:lists what is in|lists the project's versions|shows which|looks for files in) /i
+const LOOK_ONLY =
+  /^(?:lists what is in|lists the project's versions|shows (?:which|what|the project's history)|looks for files in) /i
 /** What the words Talos wrote for a command already say. */
 function commandTag(card: CardT): ExplainTag | null {
   const said = toolOf(card) === 'Bash' ? plainSentence(card) : null
@@ -548,7 +554,7 @@ function touchesSecret(card: CardT): boolean {
     return true
   const command = commandOf(card)
   // words Talos wrote itself name no such thing
-  if (command !== null && describeCommand(command, card.seen?.home) !== null) return false
+  if (command !== null && describeCommand(command, card.seen?.home, false, card.seen?.git_looks) !== null) return false
   return SECRET_LIKE.test((command ?? permissionRequestOf(card)?.input_preview ?? card.body ?? '').slice(0, 20_000))
 }
 
@@ -561,7 +567,6 @@ export function mailMessage(card: CardT, said: string): string | null {
 
 const PROJECT_FIND = 'runs a tool of this project'
 export const PROGRAM_TEXT = "Talos can't see what this program does. It can change, delete or send anything."
-const PROJECT_TEXT = "This runs the project's own code, which Talos can't check."
 const SETTINGS_TEXT = 'This file can change how a program on your Mac works.'
 const PRIVATE_TEXT = 'This is a hidden or private place. It can hold passwords, sign-ins or messages.'
 const LOOKS: ReadonlySet<string> = new Set(['Read', 'Grep', 'Glob'])
@@ -633,7 +638,8 @@ export function plainWarnings(card: CardT, shown: ExplainShown, doubt = false): 
   const does = command === null ? null : readCommand(command, card.seen?.home, card.seen?.finds.includes(PROJECT_FIND))
   for (const text of new Set(does?.writes.flatMap(writtenThere)))
     if (!out.some((w) => w.text === text)) add('writes', text)
-  add('program', does?.runs === 'program' ? PROGRAM_TEXT : does?.runs === 'project' && PROJECT_TEXT)
+  const steps = does?.runs === 'project' && !finds.has(PROJECT_CODE_FIND)
+  add('program', does?.runs === 'program' ? PROGRAM_TEXT : steps && PROJECT_CODE_FIND)
   add(
     'default-no',
     // a card from an older bridge carries the note but not the field

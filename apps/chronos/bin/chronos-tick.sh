@@ -20,6 +20,12 @@ set -u
 umask 077     # state, logs and event files are private to the owner even on an install that install.sh did not prepare
 DIR="$(cd "$(dirname "$0")" && pwd)"
 export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+# An update of the Talos app that was cut short (#1672, AutoUpdaterGuard.swift): the app leaves this file right before it swaps itself and removes it
+# after. It comes before the config and Python, which an update can leave unfinished. Five minutes old: the swap itself has long started by then.
+GUARD="${TALOS_APP_HOME:-$HOME/.config/talos/app}/auto-update/swap-guard.sh"
+if [ -z "${CHRONOS_DRYRUN:-}" ] && [ -f "$GUARD" ] && [ -n "$(find "$GUARD" -type f -mmin +5 2>/dev/null)" ]; then
+  nohup /bin/bash "$GUARD" >> "${GUARD%/*}/apply.log" 2>&1 </dev/null &
+fi
 # the Talos app puts its python first on PATH (a job's own `python3` must not be Apple's stub); the reset above would lose that
 [ -f "${TALOS_PYTHON:-}" ] && export PATH="$(dirname "$TALOS_PYTHON"):$PATH"
 # v0.3.0 (N3): every Python step runs as a child under a watchdog that kill -9s it from outside after CH_STEP_DEADLINE_S
@@ -33,6 +39,9 @@ DRY="${CHRONOS_DRYRUN:-}"
 PREV_BEAT=""; [ -f "$CH_HOME/chronos.beat" ] && PREV_BEAT="$(head -c 40 "$CH_HOME/chronos.beat" | tr -d '\n')"
 [ -z "$DRY" ] && { if [ -n "${CHRONOS_NOW:-}" ]; then echo "$CHRONOS_NOW" > "$CH_HOME/chronos.beat"; else date "+%Y-%m-%dT%H:%M:%S%z" > "$CH_HOME/chronos.beat"; fi; }   # with the offset (-0400): elapsed time is measured on the absolute timeline
 
+# ---- clock pass: claims every clock job that is due and starts its run. Not 0 when the jobs could not be read.
+clock_pass() {
+local DUE RC id ds
 DUE=$(ch_step "$CH_STEP_DEADLINE_S" due "$PYBIN" "$DIR/chronos" due 2>>"$CH_LOGS/chronos.log")
 RC=$?
 if [ "$RC" -ne 0 ]; then
@@ -41,7 +50,7 @@ if [ "$RC" -ne 0 ]; then
   else
     echo "$(date '+%F %T') TICK-ERROR jobs file unreadable or its directory is missing ($CH_JOBS_FILE); doing nothing" >> "$CH_LOGS/chronos.log"
   fi
-  exit 0
+  return 1
 fi
 
 while IFS='|' read -r id ds; do
@@ -52,6 +61,9 @@ while IFS='|' read -r id ds; do
   echo "$(date '+%F %T') CLAIMED $id -> spawning run" >> "$CH_LOGS/chronos.log"
   nohup /bin/bash "$DIR/chronos-run.sh" "$id" "$ds" >> "$CH_LOGS/chronos.log" 2>&1 &
 done <<< "$DUE"
+return 0
+}
+clock_pass || exit 0
 
 # ---- session-wait notifications (v0.3.0, S7.4). A session job that has waited session_wait_notify_min with no live session
 # is announced once per (id, ds) through the `notify` command, with CHRONOS_JOB exported so the command can pick the job's thread.
@@ -96,4 +108,7 @@ else
     nohup /bin/bash "$DIR/chronos-run.sh" "$tid" "$(ch_step "$CH_STEP_DEADLINE_S" today "$PYBIN" "$DIR/chronos" today)" "$tfile" "$thash" "$ttype" >> "$CH_LOGS/chronos.log" 2>&1 &
   done <<< "$HITS"
 fi
+
+# ---- a slow event pass (up to 150 s) held this tick, and launchd starts no second one beside it: take the clock jobs that came due meanwhile
+[ -z "$DRY" ] && [ "$SECONDS" -ge 5 ] && clock_pass
 exit 0

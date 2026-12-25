@@ -8,6 +8,8 @@ import {
   type FrameOf,
   goneThreadNotes,
   isShellOpenedText,
+  isSpokenFollowUp,
+  linkWords,
   MAX_FRAME_BYTES,
   type MessageT,
   markdownToPlain,
@@ -190,6 +192,7 @@ export const bridgeFrames = {
       case 'bug.context_result':
       case 'agents_md.file':
       case 'files.put_result':
+      case 'files.folder_result':
       case 'files.sent_list':
       case 'memory.folders_result':
       case 'mcp_added.result':
@@ -479,8 +482,11 @@ export const bridgeFrames = {
 
     switch (frame.type) {
       case 'reply':
-        this.clearThreadQueued(frame.message.thread_id)
-        this.clearDerivedQueued(frame.message.thread_id)
+        // the late audio of an earlier reply says nothing of a message that waits since
+        if (!isSpokenFollowUp(frame.message)) {
+          this.clearThreadQueued(frame.message.thread_id)
+          this.clearDerivedQueued(frame.message.thread_id)
+        }
         // `push: false` (turn-push.ts): no push for this reply, its turn pushes once at its end; unread and the apps' banners are a reply's
         if (!frame.silent && frame.push !== false) {
           // `shell_opened` counts only for the bridge's own fixed notice: a system reply with exactly that text. A flag on anything else
@@ -511,7 +517,7 @@ export const bridgeFrames = {
             frame.message.text
               ? {
                   // a heartbeat digest carries outside text: the push says so first, so it cannot read as Talos itself
-                  text: `${frame.message.heartbeat ? 'Heartbeat: ' : ''}${frame.message.format === 'plain' ? frame.message.text : markdownToPlain(frame.message.text)}`,
+                  text: `${frame.message.heartbeat ? 'Heartbeat: ' : ''}${frame.message.format === 'plain' ? frame.message.text : markdownToPlain(linkWords(frame.message.text))}`,
                 }
               : undefined,
           )

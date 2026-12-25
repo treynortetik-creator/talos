@@ -121,7 +121,7 @@ describe('which reports wake Main (the service on its own)', () => {
 })
 
 describe('a bug report wake that Main never takes', () => {
-  test('is not lost without a word: after the last try one line in the Inbox says so, with the id', async () => {
+  test('is not lost without a word: after the last try one line in the main thread says so, with the id', async () => {
     h = await startHarness()
     const wake = h.bridge.ctx.mainWake
     const p = report()
@@ -140,7 +140,7 @@ describe('a bug report wake that Main never takes', () => {
     await waitFor(() => rows().some((r) => (r.message.text ?? '').includes('Main')), 5000, 'the Inbox line')
     const mine = rows().filter((r) => (r.message.text ?? '').includes('Main'))
     expect(new Set(mine.map((r) => r.message.id)).size).toBe(1)
-    expect(mine[0]?.message.thread_id).toBe('inbox')
+    expect(mine[0]?.message.thread_id).toBe('general')
     expect(mine[0]?.message.text).toContain('talos-app errors show')
   })
 })

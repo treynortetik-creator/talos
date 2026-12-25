@@ -109,6 +109,15 @@ const MAKER_PREFIX = 'card_maker:'
 /** `card_late:<card>` = `<until, ms>:<maker>`: a restart ended this approved card without knowing, and its maker may still say how it went. */
 const LATE_PREFIX = 'card_late:'
 export const LATE_REPORT_MS = 24 * 3_600_000
+/** `card_again:<card>` = the cards (comma-separated) whose outcome was unknown when it was made and that it may be asking for again. */
+const AGAIN_PREFIX = 'card_again:'
+/** A destination row that says who sends, or how, and not who gets it: every mail of one account shares it. */
+const SENDER_ROW = /^(from|sender|send(ing)? (as|from|with)|as|account|via|using|reply[- ]?to|signed[- ]by|subject)$/i
+type Goes = Pick<CardBinding, 'destination'>
+const valuesOf = (d: Goes['destination']) => [...new Set(d.map((r) => r.value.trim().toLowerCase()))].sort()
+/** Who or what gets it. */
+const recipients = (c: Goes) =>
+  valuesOf(c.destination.filter((d) => !SENDER_ROW.test(d.label.trim().replace(/:$/, ''))))
 
 export class CardLedger {
   constructor(private readonly store: HistoryStore) {}
@@ -130,12 +139,16 @@ export class CardLedger {
     this.store.kvDelete(`${TELLING_PREFIX}${id}`)
   }
 
-  /** `maker`: see MAKER_PREFIX; only the `card` tool gives it, so no other card can take a late report. */
-  create(card: CardT, actor: CardActor = 'agent', maker?: string): LedgerRow {
+  /**
+   * `maker`: see MAKER_PREFIX; only the `card` tool gives it, so no other card can take a late report. `again`: `mayRepeat` of this card.
+   * Of a card and the one that repeats it only one can end as done: a late report closes the new card, an OK on the new one ends the report.
+   */
+  create(card: CardT, actor: CardActor = 'agent', maker?: string, again: string[] = []): LedgerRow {
     const binding = bindingFrom(card)
     const hash = payloadHash(binding)
     if (hash !== card.payload_hash) throw new Error('card payload_hash does not match its binding')
     if (maker !== undefined) this.store.kvSet(`${MAKER_PREFIX}${card.id}`, maker)
+    if (again.length > 0) this.store.kvSet(`${AGAIN_PREFIX}${card.id}`, again.join(','))
     if (actor === 'agent' && card.supersedes && this.get(card.supersedes)?.state === 'pending')
       this.store.kvSet(`${REPLACES_PREFIX}${card.id}`, card.supersedes)
     this.store.db
@@ -324,19 +337,58 @@ export class CardLedger {
     return maker === by && nowMs < Number(until) && this.get(id)?.state === 'failed'
   }
 
-  /** Takes the one late report: failed -> done, or failed for good. False when there is none to take. */
-  finishLate(id: string, by: string, ok: boolean, nowMs: number): boolean {
+  /**
+   * The cards of unknown outcome this new card may be asking for again. `ties`: the one it names (`supersedes`), those of the card it
+   * replaces, and any of the same maker and kind for exactly the same recipients (with no destination at all: under the same title). A
+   * report on one of them closes the new card, so nothing looser may tie. `ask`: these, or one that shares any destination value: the owner
+   * is asked, whatever is always allowed.
+   */
+  mayRepeat(
+    card: Pick<CardT, 'kind' | 'title' | 'destination' | 'supersedes'>,
+    maker: string,
+    nowMs: number,
+  ): { ties: string[]; ask: boolean } {
+    const named = card.supersedes ? [card.supersedes, ...this.repeats(card.supersedes)] : []
+    const to = recipients(card)
+    const all = valuesOf(card.destination)
+    const ties: string[] = []
+    let ask = false
+    for (const k of this.store.kvKeys(LATE_PREFIX)) {
+      const id = k.slice(LATE_PREFIX.length)
+      const b = this.lateReportOpen(id, maker, nowMs) ? this.get(id)?.binding : undefined
+      if (!b) continue
+      const bare = all.length + b.destination.length === 0 && b.title === card.title
+      const same = bare || (to.length > 0 && recipients(b).join('\n') === to.join('\n'))
+      if (named.includes(id) || (b.kind === card.kind && same)) ties.push(id)
+      else if (b.kind === card.kind && valuesOf(b.destination).some((v) => all.includes(v))) ask = true
+    }
+    return { ties, ask: ask || ties.length > 0 }
+  }
+
+  private repeats(id: string): string[] {
+    return this.store.kvGet(`${AGAIN_PREFIX}${id}`)?.split(',') ?? []
+  }
+
+  /**
+   * Takes the one late report: failed -> done, or failed for good. Undefined when there is none to take. `closed`: the open cards that asked
+   * for the same again; it was done after all, so they can no longer be approved.
+   */
+  finishLate(id: string, by: string, ok: boolean, nowMs: number): { closed: string[] } | undefined {
     return this.store.db.transaction(() => {
-      if (!this.lateReportOpen(id, by, nowMs)) return false
+      if (!this.lateReportOpen(id, by, nowMs)) return undefined
       this.store.kvDelete(`${LATE_PREFIX}${id}`)
       this.store.kvDelete(`${MAKER_PREFIX}${id}`)
-      return !ok || this.transition(id, 'failed', 'done')
+      if (!ok) return { closed: [] }
+      this.transition(id, 'failed', 'done')
+      const newer = this.store.kvKeys(AGAIN_PREFIX).map((k) => k.slice(AGAIN_PREFIX.length))
+      return { closed: newer.filter((n) => this.repeats(n).includes(id) && this.supersede(n)) }
     })()
   }
 
   /** Undoes `finishLate` when the report could not be queued, as `reopen` does for `finish`. */
-  reopenLate(id: string, by: string, ok: boolean, nowMs: number) {
+  reopenLate(id: string, by: string, ok: boolean, nowMs: number, closed: string[]) {
     this.store.db.transaction(() => {
+      for (const n of closed) this.transition(n, 'superseded', 'pending')
       if (ok) this.transition(id, 'done', 'failed')
       this.store.kvSet(`${MAKER_PREFIX}${id}`, by)
       this.allowLateReport(id, nowMs)
@@ -440,6 +492,12 @@ export class CardLedger {
       if (!this.transition(row.id, 'pending', 'resolved', resolution.taken_at, resolution)) return false
       // One decision per replacement: the others are retired in the same transaction, so a tap on one is card_not_pending
       for (const other of this.linked(row.id)) this.supersede(other)
+      // the owner let it be done (again): the outcome of the card it repeats stays unknown for good, so there are never two "done"
+      if (input.action === 'primary')
+        for (const old of this.repeats(row.id)) {
+          this.store.kvDelete(`${LATE_PREFIX}${old}`)
+          this.store.kvDelete(`${MAKER_PREFIX}${old}`)
+        }
       if (tells) this.store.kvSet(`${TELLING_PREFIX}${row.id}`, opts.frameId ?? '')
       return true
     })()

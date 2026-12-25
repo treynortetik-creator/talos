@@ -21,7 +21,7 @@ import {
 } from '@talos-app/protocol'
 import { type BridgeEnv, paths } from './config.ts'
 import { DeviceStore } from './devices.ts'
-import { EnrollFiles } from './enroll-files.ts'
+import { EnrollFiles, type PendingCode } from './enroll-files.ts'
 import { cleanDeviceName } from './enrollment.ts'
 import { ensureDir } from './fsutil.ts'
 import type { RelayHttp } from './relay-http.ts'
@@ -65,7 +65,7 @@ export type EnrollIO = {
 type EndSignal = 'SIGTERM' | 'SIGHUP'
 const SIGNAL_EXIT: Record<EndSignal, number> = { SIGTERM: 143, SIGHUP: 129 }
 
-function onProcessSignal(signals: EndSignal[], stop: () => void): () => void {
+export function onProcessSignal(signals: EndSignal[], stop: () => void): () => void {
   const added = signals.map((sig) => {
     const run = () => {
       try {
@@ -154,7 +154,7 @@ async function promptPending(files: EnrollFiles, codeId: string, io: EnrollIO) {
 }
 
 /** The code the running `enroll` made, for a cancel. */
-type Made = { codeId?: string }
+export type Made = { codeId?: string }
 
 /**
  * The program was ended (SIGTERM: the Mac app's Cancel, or a code it replaced): the code must not stay on disk or work later.
@@ -168,6 +168,31 @@ function cancelOnSignal(values: EnrollFlags, io: EnrollIO, files: EnrollFiles, m
   })
 }
 
+/**
+ * Keeps the code in its file, then sends its hash to the relay: only the hash leaves this machine. A relay that does not
+ * take it gets the file removed again. Returns the code's id.
+ */
+export async function registerCode(
+  http: Pick<RelayHttp, 'enroll'>,
+  files: EnrollFiles,
+  code: string,
+  pending: PendingCode,
+  made: Made,
+): Promise<string> {
+  const hash = enrollAuthHash(deriveEnrollAuth(code))
+  const codeId = enrollCodeId(hash)
+  const { expires_at, label } = pending
+  made.codeId = codeId // before the write, so a cancel from here on finds the file
+  files.writePending(codeId, pending)
+  try {
+    await http.enroll({ code_id: codeId, code_auth_hash: hash, expires_at, ...(label ? { label } : {}) })
+  } catch (e) {
+    files.removeAll(codeId) // the file above holds a code the relay never heard of: take it back
+    throw e
+  }
+  return codeId
+}
+
 /** A new one-use code: kept here, its hash sent to the relay. Returns the link and when it stops working. */
 async function newCode(
   relay: { http: Pick<RelayHttp, 'enroll' | 'descriptor'>; url: string },
@@ -179,8 +204,6 @@ async function newCode(
 ) {
   const { http, url: relayUrl } = relay
   const code = newEnrollCode()
-  const hash = enrollAuthHash(deriveEnrollAuth(code))
-  const codeId = enrollCodeId(hash)
   const expiresAt = new Date(now + CODE_MS).toISOString()
   // Before anything is written, so a failure here cannot leave a pending code. Only a relay that answers its descriptor gets
   // `fp=`: an older relay's web takes the whole fragment as the code, so a link with `fp` would fail there, while a relay
@@ -190,18 +213,17 @@ async function newCode(
   const fp = d.kind === 'found' ? bridgeKeyFingerprintFromB64(await cli.bridgeKeyB64()) : undefined
   const noFp = d.kind === 'unavailable'
   const oldRelay = d.kind === 'absent'
-  made.codeId = codeId // before the write, so a cancel from here on finds the file
-  files.writePending(codeId, {
+  const pending = {
     code,
     ...(label ? { label } : {}),
     created_at: new Date(now).toISOString(),
     expires_at: expiresAt,
-  })
-  // only the hash goes to the relay; the code itself stays on this machine and in the link fragment
+  }
+  // the code itself stays on this machine and in the link fragment
+  let codeId: string
   try {
-    await http.enroll({ code_id: codeId, code_auth_hash: hash, expires_at: expiresAt, ...(label ? { label } : {}) })
+    codeId = await registerCode(http, files, code, pending, made)
   } catch (e) {
-    files.removeAll(codeId) // the file above holds a code the relay never heard of: take it back
     if (e instanceof RelayHttpError && e.status === 401)
       throw Object.assign(cli.fail(await cli.keyRefusedHint(e)), { keyRefused: true })
     throw e

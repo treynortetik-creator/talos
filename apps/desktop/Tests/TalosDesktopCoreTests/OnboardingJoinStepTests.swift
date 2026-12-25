@@ -27,7 +27,7 @@ struct OnboardingJoinStepTests {
     #expect(f.apply(.joinDone) == [.restartAgent, .startAgent])
     #expect(f.step == .readiness && f.start == .starting)
     // then as for a Mac that had a server from the start: this Mac's chat window, then the phone
-    #expect(f.apply(.agentUp(hasServer: true, thisMacPinned: false)) == [.startMacPairing])
+    #expect(f.apply(.agentUp(hasServer: true, thisMacPinned: false)) == [.offerMacConnect])
     #expect(f.step == .thisMac)
     f.apply(.macPaired)
     #expect(f.step == .phone && f.phoneLinkAvailable)

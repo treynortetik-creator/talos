@@ -691,6 +691,8 @@ describe('guards refresh through the real CLI: no rule input from the environmen
       expect(d?.deny, cmd).toContain('talos-app join')
       expect(d?.deny, cmd).toContain('never by a session')
     }
+    const drop = guardDecision({ tool_name: 'Bash', tool_input: { command: 'talos-app folder-drop' } }, cfg)
+    expect(drop?.deny).toContain('`talos-app folder-drop` is run by the Talos app')
     expect(
       guardDecision({ tool_name: 'Bash', tool_input: { command: 'grep -rn "talos-app join" docs' } }, cfg),
     ).toBeUndefined()

@@ -1,7 +1,7 @@
 // Re-review of PR #97 at 54c2cb9. Each test below FAILS at 54c2cb9 and names the finding it pins. Real bridge, real Chronos,
 // injected clock; a wrapper around `chronos` stalls one `api version`, the same way read-path.test.ts does.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { chmodSync, existsSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ScheduleSnapshot } from '@talos-app/protocol'
@@ -64,6 +64,7 @@ async function startedWith(x: SchedHarness) {
 const note = (x: SchedHarness) => x.bridge.ctx.schedules?.discoveryNote() ?? 'no schedule service'
 
 describe('a Chronos that is merely slow (finding H1, H2, H3)', () => {
+  // timing-ok: longTimeouts() above gives every test here its time, and only the injected clock moves
   test('H1: one slow periodic re-discovery keeps the working adapter, the job list, and sends no `removed`', async () => {
     const box = new ChronosBox(MON_0700_EDT)
     box.configure({ sessionRunner: 'talos', approvalRequired: true })
@@ -72,6 +73,7 @@ describe('a Chronos that is merely slow (finding H1, H2, H3)', () => {
     h = await startSched({ box, env: { TALOS_APP_CHRONOS_BIN: s.bin }, discoveryTimeoutMs: BUDGET_MS })
     expect((await startedWith(h)).schedules.map((j) => j.id)).toEqual(['daily-digest'])
     s.arm()
+    utimesSync(s.bin, 1, 1) // only a changed program is asked again
     await h.advance(5 * 60_000 + 1_000) // the 5-minute rediscover asks, and this one probe misses its budget
     await waitFor(s.fired, 10_000, 'the stalled probe')
     const during = await snapshotOf(h) // queued behind the rediscover, so this is what the owner sees after it

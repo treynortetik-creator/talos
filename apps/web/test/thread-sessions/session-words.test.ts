@@ -32,7 +32,7 @@ describe('sessionWords', () => {
       { needs_you: { kind: 'something Talos does not type into', since: ago(40), step: 'look at its screen' } },
       {},
       'needs',
-      "Needs you · Talos can't send it messages",
+      'Stuck · needs a restart',
     ],
     [
       'needs you: usage limit, only the plan window',
@@ -108,12 +108,6 @@ describe('sessionWords', () => {
       expect(w.short).toBe(short)
       expect(w.long.length).toBeGreaterThan(0)
     })
-
-  it('a screen Talos cannot type into says Restart, and where, whatever step the bridge sent (#2429)', () => {
-    const w = words({ needs_you: { kind: 'something Talos does not type into', since: ago(40), step: 'look at it' } })
-    expect(w.step).toContain('Restarting it usually fixes this and keeps the conversation.')
-    expect(w.step).toContain('under "Its own agent"')
-  })
 
   it('a label it does not know is never shown, short or long', () => {
     const w = words({ needs_you: { kind: 'Allow /home/alex/run.sh', since: ago(12) } })

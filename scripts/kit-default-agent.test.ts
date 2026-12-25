@@ -1,31 +1,9 @@
-// gate-reads: kit/templates/CLAUDE.md.tmpl kit/CLAUDE.md kit/.claude/rules/talos-defaults.md kit/.upgradeignore kit/scripts/render-default.py AGENTS.md CLAUDE.md docs/AGENT-GUIDE.md
+// gate-reads: kit/CLAUDE.md kit/scripts/render-default.py
 import { createHash } from 'node:crypto'
-// K5b: a new agent works right away. The template says "the owner" (so a rename needs no rewrite), has no setup-first section 0,
-// and the floor rules ship as a Talos-owned file. The shell test kit/scripts/test-default-agent.sh (run by kit-tests.test.ts)
-// covers the fresh render and the upgrade carve-out end to end.
+// The shell test kit/scripts/test-default-agent.sh (run by kit-tests.test.ts) covers the fresh render and the upgrade carve-out.
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { ROOT } from './size-report.ts'
-
-const read = (f: string) => readFileSync(join(ROOT, 'kit', f), 'utf8')
-
-describe('default agent template', () => {
-  it('puts every floor rule in talos-defaults.md, short', () => {
-    const rules = read('.claude/rules/talos-defaults.md')
-    for (const phrase of [
-      'do not retry or route around',
-      'never sends, posts, deletes, spends or shares',
-      'carries the substance',
-      'second channel poller',
-      'Never infer who approves',
-      'NEVER_DO',
-      'GUARDRAILS',
-    ])
-      expect(rules, phrase).toContain(phrase)
-    expect(rules.split(/\s+/).length).toBeLessThan(500)
-  })
-})
 
 const ROOT_PIN = join(import.meta.dirname, '..')
 

@@ -62,7 +62,10 @@ export function IntegrationsHub({ readOnly: readOnlyProp }: { readOnly?: boolean
         </Button>
       </div>
       <div className="-mt-2 text-sm">
-        <p className="m-0 text-text-2">Apps and webhooks that send events to your Inbox.</p>
+        <p className="m-0 text-text-2">Your agent hears what happens in these apps and tells you what matters.</p>
+        <Link to="/t/inbox" className="mr-5 inline-flex min-h-11 items-center text-accent-text underline">
+          What came in
+        </Link>
         <Link to={AGENT_TOOLS_LINK} className="inline-flex min-h-11 items-center text-accent-text underline">
           Give your agent a tool
         </Link>

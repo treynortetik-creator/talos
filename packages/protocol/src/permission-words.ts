@@ -333,7 +333,9 @@ const SAYS: Readonly<Record<string, Say>> = {
 }
 
 /** Harmless daily things, alone on their line, in fixed words: so the card stays calm while the explanation is still coming. */
-const LOOKS: Readonly<Record<string, (args: Args, home: string | undefined, command: string) => string | null>> = {
+const LOOKS: Readonly<
+  Record<string, (args: Args, home: string | undefined, command: string, gitRead: boolean) => string | null>
+> = {
   ls: (args, home) => {
     const names = split(args, /^-[aAlhtrS1FGpT]+$/, 0, 3)
     return folders('lists what is in', names?.length === 0 ? ['.'] : names, home)
@@ -362,7 +364,14 @@ const LOOKS: Readonly<Record<string, (args: Args, home: string | undefined, comm
     args.length === 1 && OPENS.test(args[0] as string) && ordinaryFile(args[0] as string)
       ? inside('opens', args[0] as string, home)
       : null,
-  git: ([sub = '', ...args]) => (Object.hasOwn(GIT_LOOKS, sub) ? (GIT_LOOKS[sub]?.(args) ?? null) : null),
+  git: ([sub = '', ...args], _home, _command, gitRead) => {
+    const look = Object.hasOwn(GIT_LOOKS, sub)
+      ? GIT_LOOKS[sub]
+      : gitRead && Object.hasOwn(GIT_LOOKS_READ, sub)
+        ? GIT_LOOKS_READ[sub]
+        : undefined
+    return look?.(args) ?? null
+  },
 }
 const FIND_TESTS: Readonly<Record<string, RegExp>> = {
   '-name': /^[\w*?. -]+$/,
@@ -393,10 +402,26 @@ function inside(before: string, name: string, home: string | undefined): string 
 }
 
 /**
- * Only these two. The others run what a project's own settings name (a program that compares or shows files), so in a stranger's project
- * they are not only a look, and changing to another version can throw work away. No option before the verb.
+ * A version of the project, or a file of it: `main`, `HEAD~2`, `main..next`, `src/App.tsx`. Only plain letters, never a place outside the
+ * project, and never `HEAD:.env`, which prints a whole file.
  */
-const GIT_LOOKS: Readonly<Record<string, (args: Args) => string | null>> = {
+const inProject = (a: string): boolean =>
+  /^[A-Za-z0-9][\w./^~-]{0,120}$/.test(a) && plainPlace(a) && !a.split('/').includes('..')
+/** Every option is one of `options`; what is left are versions or files of the project. */
+const shows = (options: RegExp, words: string, most: number) => (args: Args) => {
+  const cut = args.indexOf('--')
+  const rest = args.filter((_, i) => i !== cut)
+  const ok = rest.every((a, i) => (a.startsWith('-') && (cut < 0 || i < cut) ? options.test(a) : inProject(a)))
+  return ok && rest.filter((a) => !a.startsWith('-')).length <= most ? words : null
+}
+const CHANGES = "shows what changed in the project's files"
+const DIFF_OPTIONS =
+  /^(?:-w|-[pu]|-U[0-5]|--(?:staged|cached|stat|shortstat|numstat|name-only|name-status|patch|no-color))$/
+const LOG_OPTIONS =
+  /^(?:-\d{1,4}|-n\d{1,4}|-p|--(?:oneline|graph|all|decorate|stat|shortstat|name-only|name-status|patch|no-merges|merges|reverse|no-color)|--max-count=\d{1,4}|--(?:since|until|after|before|author)=[\w .@-]{1,40})$/
+type Look = (args: Args) => string | null
+/** What git only shows. No option before the verb. A project's own settings can still make it more: that is the Mac's to say (`Card.seen`). */
+const GIT_LOOKS: Readonly<Record<string, Look>> = {
   status: (args) =>
     args.every((a) => /^(?:-s|-b|-sb|--short|--branch|--porcelain)$/.test(a))
       ? 'shows which files of the project have changed'
@@ -406,6 +431,23 @@ const GIT_LOOKS: Readonly<Record<string, (args: Args) => string | null>> = {
     args.every((a) => /^(?:-a|-r|-v|-vv|--(?:all|remotes|list|show-current|no-color))$/.test(a))
       ? "lists the project's versions"
       : null,
+}
+/**
+ * These have words only after a Mac that says it read the project's settings (`git_looks`): an older one does not look. `switch` takes no
+ * file names and refuses when it would overwrite unsaved work; `checkout` does neither, so it is not here.
+ */
+const GIT_LOOKS_READ: Readonly<Record<string, Look>> = {
+  diff: shows(DIFF_OPTIONS, CHANGES, 6),
+  show: shows(DIFF_OPTIONS, CHANGES, 1),
+  log: (args) =>
+    // `-n 5` says a number in two words
+    shows(
+      LOG_OPTIONS,
+      "shows the project's history",
+      3,
+    )(args.filter((a, i) => !(a === '-n' && /^\d{1,4}$/.test(args[i + 1] ?? '')) && args[i - 1] !== '-n')),
+  switch: ([name = '', ...rest]) =>
+    rest.length === 0 && inProject(name) ? 'switches the project to another version of its files' : null,
 }
 
 export type CommandRead = {
@@ -417,13 +459,13 @@ export type CommandRead = {
   runs: false | 'project' | 'program'
 }
 
-/** A command in words, or null when any part of it can't be said. `tools`: the Mac found the tools `npx` names in the project itself. */
-export function readCommand(command: string, home?: string, tools = false): CommandRead | null {
+/** A command in words, or null when any part of it can't be said. `tools`: the Mac found the tools `npx` names in the project itself. `gitRead`: it read the project's git settings. */
+export function readCommand(command: string, home?: string, tools = false, gitRead = false): CommandRead | null {
   const parts = commandParts(command)
   if (!parts) return null
   const [name = '', ...args] = parts[0]?.words ?? []
   // nothing beside it: what stands before or after could change what it does or where
-  const look = parts.length === 1 && Object.hasOwn(LOOKS, name) ? LOOKS[name]?.(args, home, command) : null
+  const look = parts.length === 1 && Object.hasOwn(LOOKS, name) ? LOOKS[name]?.(args, home, command, gitRead) : null
   if (look) return { text: `${look.charAt(0).toUpperCase()}${look.slice(1)}.`, writes: [], runs: false }
   const said: string[] = []
   const writes: string[] = []
@@ -466,8 +508,8 @@ export function readCommand(command: string, home?: string, tools = false): Comm
     runs: other ? 'program' : said.some((c) => c.startsWith('runs ')) ? 'project' : false,
   }
 }
-export const describeCommand = (command: string, home?: string, tools = false): string | null =>
-  readCommand(command, home, tools)?.text ?? null
+export const describeCommand = (command: string, home?: string, tools = false, gitRead = false): string | null =>
+  readCommand(command, home, tools, gitRead)?.text ?? null
 
 /** Whether a search there goes through more than one folder of the owner's: their home, the top of the disk, or anything the home is in. */
 export function wideFolder(path: unknown, home: string | undefined): boolean {

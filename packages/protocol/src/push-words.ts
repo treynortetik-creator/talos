@@ -38,16 +38,18 @@ function clip(text: string, max: number): string {
   return out
 }
 
+/** Markdown links and pictures as their words only. Run it before `markdownToPlain`, which writes the address out behind the words. */
+export const linkWords = (md: string): string => md.replace(/!?\[([^\]]{1,200})\]\([^)\s]{0,300}\)/g, '$1')
+
 /**
  * One line of a reply for a lock screen. Whitespace is flattened first and secrets are redacted after that, so one split
  * across a line break is still caught (`redact`: link codes, passwords, bearer tokens, keys). Emoji joiners and variation
  * selectors are dropped (they are ordinary in emoji, and marking them breaks ⚠️ and 👨‍💻); every other hidden or
- * direction-changing character is shown as `[U+XXXX]`.
+ * direction-changing character is shown as `[U+XXXX]`. A Markdown link is cut to its words first.
  */
 function oneLine(text: string, max: number): string {
   // `talos-link:` then a space is a code a line break pulled apart: the strict redactor needs them joined (the shared one stays strict, since the card text the phone signs a hash of passes through it).
-  const flat = text
-    .replace(/\s+/g, ' ')
+  const flat = linkWords(text.replace(/\s+/g, ' '))
     .replace(/[\u200D\uFE00-\uFE0F]/g, '')
     .replace(/talos-link: /gi, 'talos-link:')
     .trim()

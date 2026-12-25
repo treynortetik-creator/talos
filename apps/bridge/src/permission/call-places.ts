@@ -107,7 +107,7 @@ export function leads(
 }
 
 /** The programs of a simple command with the folder each runs in (`cd` followed); [] when it is no simple command. */
-function programs(
+export function programs(
   command: string,
   cwd: string | undefined,
   home: string,

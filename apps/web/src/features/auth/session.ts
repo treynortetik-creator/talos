@@ -10,7 +10,7 @@ import type { Storage } from '../../lib/storage.ts'
 import { keepsUnsent, sharesStorage } from '../../lib/unsent.ts'
 import { stopUploadRetries } from '../../lib/uploadStall.ts'
 import { resetAgentDraft } from '../agent-config/draftStore.ts'
-import { resetBell } from '../bell/store.ts'
+import { forgetBell, resetBell } from '../bell/store.ts'
 import { forgetChat } from '../bugreport/fromChat.ts'
 import { resetAnswerDrafts } from '../cards/answerDrafts.ts'
 import { resetEditDrafts } from '../cards/editDrafts.ts'
@@ -170,11 +170,10 @@ export async function clearLocalData(storage: Storage, opts: { keepUnsent?: bool
   try {
     ls()?.removeItem(RECENT_KEY)
   } catch {}
-  // An unfinished first run (agent-config/firstRun.ts, kept in localStorage since #954) belongs to this pairing, not the next one.
-  try {
-    ls()?.removeItem('talos.firstRun')
-  } catch {}
-  if (!opts.keepUnsent) forgetSnoozes() // an expired session is the same owner's: a snooze not sent yet still goes out
+  if (!opts.keepUnsent) {
+    forgetSnoozes() // an expired session is the same owner's: a snooze not sent yet still goes out
+    forgetBell()
+  }
   forgetMacAppFeatures() // what this pairing's Mac app can do says nothing about the next one's
   useQuietLines.getState().clear() // pane text held in memory for a notice
   useLiveReply.getState().clear() // a reply that was being written

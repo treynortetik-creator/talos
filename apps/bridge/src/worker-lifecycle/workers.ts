@@ -30,7 +30,7 @@ import { UpdateRestarts } from './update-restart.ts'
 import { WakeReader } from './wake-reader.ts'
 import { blankWorker, newWorker } from './worker-blank.ts'
 import { declinedTrustText, forgetDeclined, type OfferTarget, WorkerDialogs } from './worker-dialogs.ts'
-import { askedOf, exitedEvent, turnEndedEvent } from './worker-events.ts'
+import { askedOf, exitedEvent, lastWrite, turnEndedEvent } from './worker-events.ts'
 import { folderHeldBy, freedClaims } from './worker-folder.ts'
 import { activeNow, NEW_BUSY_WATCH, noteScreen } from './worker-idle.ts'
 import {
@@ -144,7 +144,9 @@ export class WorkerManager {
       home: d.home,
       post: d.post ?? (async () => 'sent'),
       threadName: (id) => this.known.find((t) => t.id === id)?.name ?? id,
-      defaultThread: d.defaultThread,
+      lastWrite: (w) => lastWrite(d, w),
+      background: (w) => this.slots.background(w),
+      restart: (w) => this.restartNow(w.id, {}),
       where: (id) =>
         d.where?.(id) ?? {
           attach: `talos-app supervise attach ${id}`,
@@ -815,7 +817,7 @@ export class WorkerManager {
         const busy = await this.slots.isBusy(w)
         this.move(w, busy ? 'busy' : 'live')
         this.cuts.lookedAt(w, busy) // where the turn began, a new turn, the re-run guard
-        await this.notices.deaf.tick(w, () => this.ownerTyping(w.host as WorkerHost)) // the deaf-thread alarm reads the pane while a run is on
+        if (await this.notices.deaf.tick(w, () => this.ownerTyping(w.host as WorkerHost))) return // stuck: restarted (deaf-notices.ts)
         const lookedAt = new Date(this.d.wallMs()).toISOString()
         if (status.turnLook(w, busy, lookedAt)) {
           this.dirty = true // the look that ended the turn (last_turn_at is now): told once, not on the quiet looks after it
@@ -933,6 +935,7 @@ export class WorkerManager {
       },
     })
     w.owed = r.state
+    if (r.hold === 'refused' && this.notices.deaf.atWork(w)) r.hold = r.held = null // busy: it waits for the turn's end
     auditPointerLook((e, f) => this.d.audit(e, f), w.id, r.enterCheck, w.host?.unknownShapes?.() ?? [])
     status.applyHold(w, r, new Date(nowMs).toISOString(), () => this.publish())
     const wasHeld = w.heldFor ?? null
@@ -949,7 +952,7 @@ export class WorkerManager {
         })
       }
     }
-    if (r.looked) this.notices.deaf.pointer(w.id, w.notes, r.delivered, r.held === 'refused' ? w.host : null) // the deaf-thread alarm
+    if (r.looked) this.notices.deaf.pointer(w, r.delivered, r.held === 'refused' ? w.host : null) // the deaf-thread alarm
     if (r.delivered) {
       w.idle = activeNow(w.idle, nowMs, this.d.now()) // a pointer is activity
       this.d.audit('worker_pointer', { thread: w.id })

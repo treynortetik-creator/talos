@@ -17,7 +17,7 @@ export function BellPhonePanel({ returnTo }: { returnTo: () => HTMLElement | nul
           returnTo()?.focus()
         }}
       >
-        <SheetTitle className="sr-only">Waiting for you</SheetTitle>
+        <SheetTitle className="sr-only">Notifications</SheetTitle>
         <BellList />
       </SheetContent>
     </Sheet>

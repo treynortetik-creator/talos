@@ -253,7 +253,6 @@ async function addCard(x: Harness): Promise<CardT> {
     thread_id: 'general',
     kind: 'generic',
     title: 'Go on?',
-    summary: 'Shall I go on?',
     primary_label: 'Go on',
     kill_label: 'Stop here',
     risk: 'low',

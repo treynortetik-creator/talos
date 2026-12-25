@@ -1,6 +1,6 @@
 // The clock behind the deaf-thread alarm, ported from the Mac's `DeafWatch` (DeafThread.swift) without its screen read. A thread
-// whose pane shows something Talos does not recognise is refused every key by the guard; this decides when that is told (once,
-// into the thread) and flagged (Needs you). Pure: the caller passes both clocks (monotonic seconds, wall seconds) and acts on
+// whose pane shows something Talos does not recognise is refused every key by the guard; this decides when that is listed and
+// when it is stuck (a restart, or Needs you). Pure: the caller passes both clocks (monotonic seconds, wall seconds) and acts on
 // the steps returned. The waits come from the protocol's constants when it is built, never copied here.
 
 import { DEAF_NEEDS_YOU_AFTER_S, DEAF_NOTICE_AFTER_S } from '@talos-app/protocol'
@@ -9,6 +9,19 @@ import { DEAF_WHYS, type DeafLook, deafLookOf, isDeaf } from '../supervisor/deaf
 export { DEAF_WHYS, type DeafLook, deafLookOf, isDeaf }
 
 export type DeafStep = { kind: 'notice' } | { kind: 'needsYou' } | { kind: 'recovered'; sinceWall: number }
+
+/** The conversation or a helper's was written to within this: at work. */
+const MOVED_WITHIN_S = 60
+/** A pane that draws is at work this long after the last such write: one command may run 10 minutes without a line. */
+const LONGEST_SILENCE_S = 900
+
+/**
+ * Whether the session is at work, so that a screen Talos does not know is no sign that it is stuck. `silentS`: seconds since its
+ * conversation or a helper's was last written to, else since the turn on file began; null when neither is known. The drawing alone is
+ * not enough: a stuck pane that repaints reads as busy for ever (#1588). DeafThread.swift `atWork`, the same.
+ */
+export const atWork = (silentS: number | null, busy: boolean): boolean =>
+  silentS !== null && (silentS < MOVED_WITHIN_S || (busy && silentS < LONGEST_SILENCE_S))
 
 export class DeafWatch {
   noticeAfter: number
@@ -19,9 +32,6 @@ export class DeafWatch {
   maxGap = 10
   observed = 0
   sinceWall: number | null = null
-  /** Refused pointers in a row that are told and flagged at once, whatever the screen reads say. */
-  pointerTries = 45
-  refusedStreak = 0
   noticed = false
   needsYou = false
   refusals: number[] = []
@@ -70,30 +80,7 @@ export class DeafWatch {
     return out
   }
 
-  /** An owed pointer was refused for a deaf reason on this tick. After `pointerTries` in a row: told (if not yet) and flagged. */
-  pointerRefused(wall: number): DeafStep[] {
-    this.refusedStreak++
-    if (this.refusedStreak < this.pointerTries || this.needsYou) return []
-    if (this.sinceWall === null) {
-      this.sinceWall = wall
-      this.observed = 0
-    }
-    this.needsYou = true
-    const out: DeafStep[] = []
-    if (!this.noticed) {
-      this.noticed = true
-      out.push({ kind: 'notice' })
-    }
-    out.push({ kind: 'needsYou' })
-    return out
-  }
-
-  /** The pointer went through, or nothing is owed: the streak starts over. */
-  pointerNotRefused(): void {
-    this.refusedStreak = 0
-  }
-
-  /** The run is over: what to say about it (only a run that was told about has anything to say). */
+  /** The run is over: what to say about it (only a run that was flagged has anything to say). */
   end(): DeafStep[] {
     const was: DeafStep[] = this.noticed ? [{ kind: 'recovered', sinceWall: this.sinceWall ?? 0 }] : []
     this.sinceWall = null
@@ -102,7 +89,6 @@ export class DeafWatch {
     this.clearSeen = false
     this.noticed = false
     this.needsYou = false
-    this.refusedStreak = 0
     return was
   }
 

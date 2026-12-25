@@ -166,8 +166,7 @@ export class SecretCards {
     signal?: AbortSignal,
   ): Promise<string> {
     const { ctx } = this
-    if (!this.available())
-      return 'not available: update the app or relay. Do not ask the owner to paste the value into the chat instead.'
+    if (!this.available()) return 'not available: update the app or relay.'
     // the key pair first: from the checks below to `pending.set` there is no await, so parallel calls cannot both pass them
     const pair = await newSecretKeyPair()
     if (signal?.aborted) return 'stopped waiting' // the call ended before there was a card: none is posted

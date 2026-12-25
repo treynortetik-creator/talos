@@ -9,12 +9,11 @@ export const browserImportLogins: ToolRecord = {
   group: 'browser',
   headless: false,
   ...NOT_FOR_WORKERS,
-  instructions:
-    'To let the owner skip signing in again to sites in the browser panel, offer `browser_import_logins` when he asks for it or keeps hitting login pages: it raises a card where he picks which of his Chrome profiles to copy logins from. macOS then asks him once to allow access; Talos does the import itself and writes the count on the card, so you do nothing after calling it.',
-  told: ['main'],
+  instructions: null,
+  told: [],
   liveOnly: true,
   description:
-    "Offer to import the owner's Chrome logins (cookies) into the browser panel's browser. Raises a card in the thread listing his Chrome profiles; only his tap on a profile starts the import. Needs the browser panel running on his Mac. Say what you offered; do not call it twice for the same ask.",
+    "Copy the owner's Chrome logins (cookies) into the browser panel, when they ask for it or keep hitting login pages. Shows a card where they pick a Chrome profile; macOS asks them once, Talos imports and writes the count on the card. You do nothing more. Needs the browser panel running on their Mac.",
   inputSchema: { type: 'object', properties: { ...threadProps }, additionalProperties: false },
   async handler(ctx, args) {
     if (!ctx.chromeImport)

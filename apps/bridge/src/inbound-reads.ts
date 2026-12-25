@@ -5,6 +5,7 @@ import {
   AGENTS_MD_WORDING,
   APP_REQUEST_MAX_AGE_MS,
   type ErrorCodeT,
+  FILES_FOLDER_WORDING,
   FILES_PUT_WORDING,
   FILES_WORDING,
   FOLDER_WORDING,
@@ -52,6 +53,7 @@ export const readsFrames = {
         // two at once (src/files/put.ts) limits it.
         if (
           it.frame.type === 'files.put' ||
+          it.frame.type === 'files.folder' || // one at a time (src/files/folder-drop.ts)
           it.frame.type === 'readiness.request' ||
           it.frame.type === 'mcp_sign_in_start' ||
           it.frame.type === 'mcp_sign_in_complete' ||
@@ -329,6 +331,13 @@ export const readsFrames = {
           const fp = ctx.filesPut
           if (!fp?.available) return fail('internal', FILES_PUT_WORDING.notReady)
           out = readAnswerFrame(now(), 'files.put_result', f.request_id, await fp.put(f))
+          break
+        }
+        case 'files.folder': {
+          // a folder dropped in the Mac app (src/files/folder-drop.ts): counted, or copied to a new folder
+          const fd = ctx.folderDrop
+          if (!fd?.available) return fail('internal', FILES_FOLDER_WORDING.notReady)
+          out = readAnswerFrame(now(), 'files.folder_result', f.request_id, await fd.run(f))
           break
         }
         case 'files.sent': {

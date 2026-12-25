@@ -27,7 +27,6 @@ test(
         thread_id: 'general',
         kind: 'generic',
         title: `${MARK} card`,
-        summary: `${MARK} summary`,
         primary_label: 'Archive',
         kill_label: 'Kill archive',
         risk: 'low',

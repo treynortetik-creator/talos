@@ -39,6 +39,8 @@ public enum WebToNative: Equatable, Sendable {
   public static let controlsMax = 400
   /// Choose… next to a thread's folder (`pick_folder`): show the open panel, beginning at `start` when it is given.
   case pickFolder(req: String, start: String?)
+  /// A folder was just dropped on the page (`dropped_folder`), which asks which one. It names nothing itself.
+  case droppedFolder(req: String)
   /// Where the page left room for a thread's Terminal pane, or nil while the slot is not showing (`shell_pane`). Geometry and a
   /// thread id, nothing else: the message has no field for a folder the shell must use, a command, or text to type.
   case shellPane(threadId: String, rect: TerminalViewRect?)
@@ -129,6 +131,9 @@ public enum WebToNative: Equatable, Sendable {
         start = s
       }
       return .pickFolder(req: req, start: start)
+    case "dropped_folder":
+      guard only(["req"]), let req = o["req"] as? String, CompanionReq.isValid(req) else { return nil }
+      return .droppedFolder(req: req)
     case "terminal_resume":
       guard only(["thread_id"]), let t = o["thread_id"] as? String, ThreadIdRule.isValid(t) else { return nil }
       return .terminalResume(threadId: t)
@@ -232,6 +237,9 @@ public enum NativeToWeb: Equatable, Sendable {
   /// What the owner chose in the open panel for `pick_folder`: an absolute path, or nil when they cancelled. `why` says it was not the
   /// owner cancelling: the app cannot show the panel now, or the chosen folder's name has a character Talos cannot use.
   case folderPicked(req: String, path: String?, why: FolderPickWhy? = nil)
+  /// The name of the folder of the last drop on this window (`folder_dropped`) and the id it was written down under, or nil when there is
+  /// none to tell.
+  case folderDropped(req: String, name: String?, drop: String?, why: FolderPickWhy? = nil)
   /// What became of a Run for the terminal pane that the app accepted or refused (`run_result`): the page shows it by the message it
   /// sent. `reason` is present exactly when `ok` is false. Carries no text the shell printed.
   case runResult(clientMsgId: String, ok: Bool, reason: RunResultReason?)
@@ -256,6 +264,11 @@ public enum NativeToWeb: Equatable, Sendable {
     case .terminalSelect(let s): return ["type": "terminal_select", "session": s]
     case .folderPicked(let r, let p, let why):
       var o: [String: Any] = ["type": "folder_picked", "req": r, "path": p.map { $0 as Any } ?? NSNull()]
+      if let why { o["why"] = why.rawValue }
+      return o
+    case .folderDropped(let r, let name, let drop, let why):
+      var o: [String: Any] = ["type": "folder_dropped", "req": r, "name": name.map { $0 as Any } ?? NSNull()]
+      if let drop { o["drop"] = drop }
       if let why { o["why"] = why.rawValue }
       return o
     case .runResult(let id, let ok, let reason):
@@ -287,6 +300,8 @@ public enum NativeToWeb: Equatable, Sendable {
     case .terminalSelect(let s): return TerminalSessions.isValidSession(s) ? m : nil
     case .folderPicked(let r, let p, let why):
       return CompanionReq.isValid(r) && (p.map(FolderPath.isValid) ?? true) && !(p != nil && why != nil) ? m : nil
+    case .folderDropped(let r, let name, let drop, let why):
+      return CompanionReq.isValid(r) && name != "" && (name == nil) == (drop == nil) && !(name != nil && why != nil) ? m : nil
     case .runResult(let id, let ok, let reason): return PaneRun.isMsgId(id) && ok == (reason == nil) ? m : nil
     case .captureDrop(let r, let t, let d, let w, let h):
       let edge = 1...CaptureImage.maxEdge
@@ -424,6 +439,8 @@ public enum AppPath {
 public enum FolderPickWhy: String, Equatable, Sendable {
   case notNow = "not_now"
   case badName = "bad_name"
+  /// A dropped folder on another computer or a network disk (`folder_dropped` only).
+  case notLocal = "not_local"
 }
 
 /// An absolute folder path the page and the shell exchange for the folder picker: one leading "/", at most 512 characters, no
@@ -431,6 +448,45 @@ public enum FolderPickWhy: String, Equatable, Sendable {
 public enum FolderPath {
   public static func isValid(_ s: String) -> Bool {
     s.hasPrefix("/") && s.utf16.count <= 512 && !s.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7f })
+  }
+}
+
+/// A folder dropped on the Talos window.
+public enum DroppedFolder {
+  /// Its number on the disk (the inode), or nil when the path is no folder; a link is none.
+  public static func fileId(_ path: String) -> String? {
+    var st = stat()
+    guard lstat(path, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR else { return nil }
+    return String(st.st_ino)
+  }
+
+  /// On one of this Mac's own disks. A network disk can hang while it is read, so a folder there is not taken; nor is one whose disk is not known.
+  public static func isLocal(_ path: String) -> Bool {
+    (try? URL(fileURLWithPath: path).resourceValues(forKeys: [.volumeIsLocalKey]))?.volumeIsLocal == true
+  }
+
+  /// A random id for one drop.
+  public static func newDrop() -> String { UUID().uuidString.replacingOccurrences(of: "-", with: "") }
+
+  /// The bridge's question about a dropped folder, which only this app may read (folder-drop.ts askApp). nil: not a question. `input` is what this
+  /// app's child gets, or nil for a drop this app does not remember: the question names a drop, and where it is comes from `known` only.
+  public static func question(_ data: Data, known: [String: (path: String, fileId: String)]) -> (id: String, input: Data?, untilMs: Double)? {
+    guard var o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let id = o["id"] as? String,
+      id.range(of: "^[0-9A-HJKMNP-TV-Z]{26}$", options: .regularExpression) != nil,  // it names the file of the answer
+      let drop = o["drop"] as? String, let until = o["until_ms"] as? Double
+    else { return nil }
+    guard let k = known[drop] else { return (id, nil, until) }
+    o["path"] = k.path
+    o["file_id"] = k.fileId
+    return (id, try? JSONSerialization.data(withJSONObject: o), until)
+  }
+
+  /// The answer this app writes itself when its child could not: `why` is `unknown_drop`, `slow` or nil. The bridge says the rest.
+  public static func refuse(home: String, id: String, why: String?) {
+    var o: [String: Any] = ["v": 1, "id": id, "ok": false]
+    if let why { o["why"] = why }
+    guard let d = try? JSONSerialization.data(withJSONObject: o) else { return }
+    try? AtomicFile.write(d, to: home + "/folder-drops/\(id).json", mode: 0o600)
   }
 }
 

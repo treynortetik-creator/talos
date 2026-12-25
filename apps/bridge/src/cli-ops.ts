@@ -23,6 +23,7 @@ import {
   ThreadId,
 } from '@talos-app/protocol'
 import { z } from 'zod'
+import { jobPostNote } from './clock-meta.ts'
 import type { DeviceStore } from './devices.ts'
 import { workerReplyProblem } from './hub/worker-fence.ts'
 import type { PublicKeyInfo } from './keys.ts'
@@ -98,6 +99,8 @@ export type CliOpDeps = {
   terminal?: boolean
   /** The process at the other end of the socket carries an agent session's environment (hub/peer-agent.ts); absent = not known. */
   peerIsAgent?: () => boolean
+  /** Keeps a note for the agent to read with the owner's next message (`agent_later:<id>`, context.ts). */
+  noteForAgent?: (messageId: string, text: string) => void
   /** Set by `runCliOp`: where the parity rules leave a notice for the answer. */
   noteWarning?: (line: string) => void
   /**
@@ -264,12 +267,19 @@ export const CLI_OPS: Record<string, Op> = {
     if (!ThreadId.safeParse(f.message.thread_id).success) throw new OpRefusal('bad_frame', 'not a thread id')
     const tp = d.threadProblem(f.message.thread_id)
     if (tp) throw new OpRefusal('bad_thread', tp)
+    // looked at before the send: the command at the other end can be gone after it
+    const job = !d.caller && d.peerIsAgent?.() === false
+    let sent: Awaited<ReturnType<typeof d.sendDurable>>
     try {
-      return await d.sendDurable(f)
+      sent = await d.sendDurable(f)
     } catch (e) {
       if (e instanceof RelayRejectedError) throw new OpRefusal(e.code, e.message)
       throw e
     }
+    // A job's post (the kit's morning brief) is not written by the agent: it reads it with the owner's next message, so "do the second one" has a list behind it.
+    // A command the agent itself runs (a thread session's proof, or an agent's environment) is its own words and is not noted.
+    if (job && f.message.text) d.noteForAgent?.(f.message.id, jobPostNote(f.message.text))
+    return sent
   }),
 }
 

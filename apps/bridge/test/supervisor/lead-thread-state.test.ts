@@ -165,7 +165,7 @@ for (const profile of ['light', 'sandbox'] as const)
       'its state is BOARD.md: the preamble names it by its absolute path, and no state file is seeded',
       () => {
         const w = start({ lead: true, profile })
-        expect(w.prompt).toContain(`Keep ${w.folder}/BOARD.md current the same turn`)
+        expect(w.prompt).toContain(`Keep ${w.folder}/BOARD.md current (under 8,000 characters)`)
         expect(w.prompt).not.toContain('state.md')
         expect(existsSync(join(w.agentDir, 'threads', 'trip.state.md'))).toBe(false)
       },
@@ -259,7 +259,7 @@ describe('a thread is a lead only when the marker names it', () => {
       }
       expect(w.settings.permissions.allow).toContain(`Edit(/${file})`)
       expect(w.settings.permissions.allow?.filter((r) => r.includes('/threads/trip.state.md'))).toEqual([])
-      expect(w.prompt).toContain(`Keep ${file} current the same turn`)
+      expect(w.prompt).toContain(`Keep ${file} current (under 8,000 characters)`)
       expect(w.prompt).not.toContain('BOARD.md')
     },
   )
@@ -359,7 +359,7 @@ describe('the state home follows the fence the thread will carry, not only its o
     }
     expect(w.settings.permissions.allow).toContain(`Edit(/${file})`)
     expect(w.settings.permissions.allow?.filter((r) => r.includes('/threads/trip.state.md'))).toEqual([])
-    expect(w.prompt).toContain(`Keep ${file} current the same turn`)
+    expect(w.prompt).toContain(`Keep ${file} current (under 8,000 characters)`)
     expect(w.prompt).not.toContain('BOARD.md')
     for (const cmd of hookCommands(w)) {
       expect(cmd).toContain(`TALOS_APP_THREAD_BOARD='${file}'`)
