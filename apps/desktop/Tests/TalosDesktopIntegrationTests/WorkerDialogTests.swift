@@ -63,7 +63,7 @@ struct WorkerDialogTests {
     #expect(log.all.count == 1, "\(log.all)")
     let n = try #require(log.all.first)
     #expect(n.thread == "trip")
-    #expect(n.text == "This thread's session is waiting on a 'trust this folder' prompt; open this thread in Terminals on the Mac to answer.")
+    #expect(n.text == "This thread is waiting for you: should it trust this folder? Answer on your Mac: \(MacWords.agentScreenPath), then pick this thread.")
     // it stays up for the owner to answer, and nothing was typed
     #expect(r.state("trip") == "starting", "\(r.why("trip"))")
     #expect(r.entry("trip")?.error == nil, "not given up by the ready timer")

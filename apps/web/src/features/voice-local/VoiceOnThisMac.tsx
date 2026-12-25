@@ -4,6 +4,7 @@
 import { RELAY_STORAGE_LOW, VOICE_LOCAL_FEATURE, VOICE_LOCAL_VOICES, voiceSize } from '@talos-app/protocol'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { TalosClientError, useTalosClient } from '../../lib/client.ts'
+import { macWords } from '../../lib/hostWords.ts'
 import type { VoiceLocalStatus } from '../../lib/v2Client.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { Button } from '../../ui/index.ts'
@@ -16,7 +17,9 @@ export const VOICE_LOCAL_TEXT = {
   privacy:
     'Speech is made on your Mac. The finished audio still travels to your phone through your Talos server, like any reply.',
   updateMac: 'Update Talos on your Mac to use a voice made there.',
-  offline: "Your Mac is offline, so this can't be changed now.",
+  get offline() {
+    return macWords("Your Mac is offline, so this can't be changed now.")
+  },
   say: 'Reading aloud with the built-in Mac voice for now.',
   partial: 'A download was started and not finished. Try again, or remove what is there.',
   local: 'Speech is made on your Mac.',
@@ -30,7 +33,9 @@ const NOT_FETCHED = "Couldn't get the sample from your Mac. Tap Play sample to m
 /** Why the sample's file did not come back from the Mac, and what to do. */
 const SAMPLE_MISS: Record<AskMiss, string> = {
   silent: "Your Mac didn't answer. Tap Play sample to try again.",
-  offline: 'Your Mac is offline. Tap Play sample when it is back.',
+  get offline() {
+    return macWords('Your Mac is offline. Tap Play sample when it is back.')
+  },
   removed: NOT_FETCHED,
   full: `Couldn't get the sample from your Mac. ${RELAY_STORAGE_LOW.message}`,
   refused: NOT_FETCHED,

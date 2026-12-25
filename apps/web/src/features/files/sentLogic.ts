@@ -10,6 +10,7 @@ import {
   sentFileType,
 } from '@talos-app/protocol'
 import { dayLabel, formatBytes, formatDuration } from '../../lib/format.ts'
+import { macWords } from '../../lib/hostWords.ts'
 
 export const SENT_TEXT = {
   title: 'Library',
@@ -32,13 +33,17 @@ export const SENT_TEXT = {
   noMatchAny: 'No pages or files match.',
   noMatchYet: 'Nothing recent matches. Show more looks further back.',
   /** Pages still list with the Mac offline; its files need it. */
-  filesNeedMac: 'Files come from your Mac, which is offline. Pages are listed.',
+  get filesNeedMac() {
+    return macWords('Files come from your Mac, which is offline. Pages are listed.')
+  },
   /** App widgets live in their thread's messages: only threads opened on this device show theirs. */
   widgetsNote: 'Widgets show in their thread.',
   page: 'Page',
   pagesFailed: "Couldn't load your pages. Files are listed.",
   updateMac: 'Update Talos on your Mac to see sent files.',
-  offline: "Your Mac is offline, so the files sent in Talos can't be listed.",
+  get offline() {
+    return macWords("Your Mac is offline, so the files sent in Talos can't be listed.")
+  },
   removed: 'Greyed files were removed from your Mac (Settings, Chats and attachments) and can no longer be opened.',
   gone: 'On your Mac: tap to get it',
   fetching: 'Getting it from your Mac…',

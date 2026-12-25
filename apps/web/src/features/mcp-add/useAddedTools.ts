@@ -2,10 +2,13 @@
 import { MCP_ADDED_FEATURE, type McpAddedRowT } from '@talos-app/protocol'
 import { useCallback, useEffect, useState } from 'react'
 import { TalosClientError, useTalosClient } from '../../lib/client.ts'
+import { macWords } from '../../lib/hostWords.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 
 export const ADDED_TOOLS_TEXT = {
-  offline: "Your Mac is offline, so the list of tools can't be read or changed now.",
+  get offline() {
+    return macWords("Your Mac is offline, so the list of tools can't be read or changed now.")
+  },
   updateMac: 'Update Talos on your Mac to add tools here.',
   failed: "Your Mac couldn't be asked. Try again.",
 } as const

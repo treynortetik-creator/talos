@@ -5,7 +5,7 @@ import type { CardT, MessageT } from '@talos-app/protocol'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { createRef } from 'react'
 import { MemoryRouter } from 'react-router'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Timeline } from '../../src/features/threads/Timeline.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
 import type { FakeClient } from '../../src/lib/fakeClient.ts'
@@ -149,6 +149,17 @@ describe('a waiting card in view', () => {
     expect(jump()).not.toBeNull()
     tap('Send A')
     expect(sent()).toEqual([a.id])
+  })
+
+  it('leaves the end in view when the text size changes', async () => {
+    const { a } = await withCard()
+    document.documentElement.style.setProperty('font-size', '125%')
+    onTestFinished(() => void document.documentElement.style.removeProperty('font-size'))
+    height = 1250
+    cardY.set(a.id, 1125)
+    act(() => grew())
+    expect(scrollTop).toBe(850)
+    expect(jump()).toBeNull()
   })
 
   it('scrolls along with a reply streaming in above it, and stays armed for 3 s of it', async () => {

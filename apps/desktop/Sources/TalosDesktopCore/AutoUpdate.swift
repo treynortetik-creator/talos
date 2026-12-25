@@ -134,7 +134,10 @@ public enum AutoUpdate {
     "Talos needs your OK before it can update: it has not used the Talos code folder \(oneLine(clone)) before. "
       + "\(AllowUpdatesCopy.whereToAnswer) Allow updates only if it is the folder you installed from."
   }
-  public static let notHealthyLine = "Talos can\u{2019}t update right now because your agent isn\u{2019}t running normally. Fix that, then try again."
+  public static let notHealthyLine = "Talos can\u{2019}t update right now because your agent isn\u{2019}t running normally. To install it anyway, press \(AboutCopy.tryAgainButton), then \(AboutCopy.installButton)."
+  /// The agent runs, only its link to the server is down (#1618): the menu says "Agent: running", so the window must not blame the agent.
+  public static let notConnectedLine =
+    "Talos can\u{2019}t update right now because this Mac isn\u{2019}t connected to your Talos server. Check your internet connection, choose \(MacWords.restartMyAgent) in the Talos menu, then try again."
   public static let sdkRestartLine = "Talos will close and reopen to install the update. Your agent restarts right after, so it runs the new version."
   public static let cannotRestartLine =
     "Talos can\u{2019}t update right now because your agent might not come back after a restart. Check the Talos window, then try again."
@@ -148,6 +151,11 @@ public enum AutoUpdate {
   /// An update failed and Talos could not check that the app and its code went back together: the record stays until Try again passes.
   public static func repairLine(_ version: String, old: String) -> String {
     "Talos couldn\u{2019}t update to \(oneLine(version)), and it couldn\u{2019}t check that everything went back to \(oneLine(old)), so Talos may not work properly. Choose Check for Updates in the Talos menu, then press Try again."
+  }
+  /// The launch catch-up failed or was cut off, and its files could not be put back: which version they are of is not known until a later launch
+  /// manages it, so the line names none.
+  public static func notPutBackLine(_ version: String) -> String {
+    "Talos couldn\u{2019}t update your agent to \(oneLine(version)), and it couldn\u{2019}t put its own files back, so Talos may not work properly. It tries again the next time you open Talos."
   }
   public static func pausedLine(_ version: String, old: String) -> String {
     "Talos \(oneLine(version)) didn\u{2019}t start properly on this Mac, so updates to it are paused for a week. Still on \(oneLine(old))."
@@ -177,6 +185,19 @@ public enum AutoUpdate {
     "Talos \(oneLine(version)) didn't start properly, so it went back to \(oneLine(old)). The update is paused for a week."
   }
 
+  /// The same way back after the owner's own press with an agent that was down already: that says nothing against the release, so it is not paused.
+  public static func agentStillDownLine(_ version: String, old: String) -> String {
+    "Your agent didn\u{2019}t start with Talos \(oneLine(version)) either, so Talos went back to \(oneLine(old)). "
+      + "Check the Talos window for what stops your agent, then try again."
+  }
+  /// Finish update's form: the app stays, only the agent's code went back, and the next launch takes the step up again.
+  public static func agentStillDownFinishLine(_ version: String) -> String {
+    "Your agent didn\u{2019}t start with Talos \(oneLine(version)) either, so it went back to its older code. "
+      + "Check the Talos window for what stops your agent. Once it runs, quit Talos and open it again to finish the update."
+  }
+  /// The cause behind Details for both.
+  public static let agentWasDownCause = "your agent was not running before the update either"
+
   /// The health gate could not put the previous app back: the kept copy is still there.
   public static func rollbackFailedLine(_ version: String, old: String) -> String {
     "Talos \(oneLine(version)) didn't start properly, and going back to \(oneLine(old)) failed. The previous version is kept as "
@@ -194,15 +215,22 @@ public enum AutoUpdate {
   public static let gateBackoffCap: Double = 6 * 3600
 
   /// #1873: the clause the window gives for a postponed attempt (`UpdateStatus.postponed`).
-  public static func postponedWhy(notHealthy: Bool) -> String {
-    notHealthy ? "Your agent isn\u{2019}t running normally." : "Your main agent might not come back after a restart."
+  /// `agentUp`: the agent itself runs, so what is not healthy is this Mac's connection.
+  public static func postponedWhy(notHealthy: Bool, agentUp: Bool = false) -> String {
+    if notHealthy, agentUp { return "This Mac isn\u{2019}t connected to your Talos server." }
+    return notHealthy ? "Your agent isn\u{2019}t running normally." : "Your main agent might not come back after a restart."
   }
 
   /// Said once when the update cannot go in because of the app's own state (`reason`: not healthy, or Main may not come back).
-  public static func gateLine(_ version: String, notHealthy: Bool) -> String {
-    let why = notHealthy ? "your agent isn\u{2019}t running normally" : "your main agent might not come back after a restart"
-    return "Talos \(oneLine(version)) is ready, but it can\u{2019}t install right now because \(why). Talos tries again later, less often each time. "
-      + "Check the Talos window; once that is fixed, Check for Updates installs it."
+  public static func gateLine(_ version: String, notHealthy: Bool, agentUp: Bool = false) -> String {
+    let why =
+      !notHealthy
+      ? "your main agent might not come back after a restart"
+      : agentUp ? "this Mac isn\u{2019}t connected to your Talos server" : "your agent isn\u{2019}t running normally"
+    let ready = "Talos \(oneLine(version)) is ready, but it can\u{2019}t install right now because \(why). Talos tries again later, less often each time. "
+    // a new version may be what gets the agent running again, so the owner's own press does not wait for it
+    if notHealthy, !agentUp { return ready + "To install it anyway, choose Check for Updates in the Talos menu, then press \(AboutCopy.installButton)." }
+    return ready + "Check the Talos window; once that is fixed, Check for Updates installs it."
   }
 
   /// One line into each thread the update really restarted in the middle of a turn (a thread in the background helper), from the new app; the
@@ -360,6 +388,9 @@ public enum AutoUpdate {
     /// #1872: setup had never finished when the update was prepared (Main has never come up), so the old app skipped its Main gates and the new app
     /// proves itself by being up on this version (`AutoUpdater.healthyOnNewApp`) unless Main is up. nil (an older record): as before.
     public var setup_unfinished: Bool?
+    /// The owner pressed Install while the agent did not run: a new app that never got healthy is then no proof against the release. nil (an
+    /// older record): it ran.
+    public var agent_was_down: Bool?
     /// Whether this update, once it went through, restarted Main (#2071). Not when setup never finished (no Main), and not when Main already
     /// ran the release's commit (#1871); on the SDK, Main also restarts with the helper.
     public var restartedMain: Bool {

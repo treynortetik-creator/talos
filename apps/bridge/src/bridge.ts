@@ -693,7 +693,8 @@ export class Bridge {
     // a `ready` that lands after supersede/stop (headless transport, closed store) has nothing to flush
     if (ctx.mode !== 'live' || this.stopped || this.closed) return
     if (this.superseded) this.rejoin()
-    void this.historyRelay?.onReady(ready.server_seq) // first: before this connection's numbers reach the history
+    const placed = this.historyRelay?.onReady(ready.server_seq) // first: before this connection's numbers reach the history
+    if (placed) this.inbound?.readsAfter(placed)
     ctx.store.kvSet('last_connect_at', new Date(this.clock.now()).toISOString())
     this.statusWriter?.poke()
     ctx.config.reloadIfChanged()

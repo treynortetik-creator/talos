@@ -4,6 +4,7 @@
 import { FILES_PUT_FEATURE, FILES_WORDING } from '@talos-app/protocol'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { TalosClientError, useTalosClient } from '../../lib/client.ts'
+import { macWords } from '../../lib/hostWords.ts'
 import { type FilesFile, type FilesListing, useFeature } from '../../lib/v2Client.ts'
 
 export type DirState =
@@ -41,7 +42,9 @@ export const FILES_TEXT = {
   lineOutOfRange: (line: number, total: number) => `Line ${line} is past the end of this file, which has ${total}.`,
   lineNotShown: (line: number) => `Line ${line} is past the part of this file shown here.`,
   close: 'Close Files',
-  offline: "Your Mac is offline, so its files can't be shown.",
+  get offline() {
+    return macWords("Your Mac is offline, so its files can't be shown.")
+  },
   moreCount: FILES_WORDING.more,
   showRaw: 'Show raw text',
   showTable: 'Show table',

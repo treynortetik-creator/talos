@@ -70,6 +70,10 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
   var front: (NSPanel) -> Void = { PairingPanel.bringToFront($0) }
   /// How long after the owner's Confirm the child may take to finish on its own before it is ended (never sooner: it writes the answer).
   var exitGrace: TimeInterval = 15
+  /// The same after "They don't match": the program only reads its `n`, writes it down and exits. Shorter than `oldChildEnded` waits.
+  private static let noGrace: TimeInterval = 3
+  /// "They don't match" was written to this run's program. Until it has exited it is never asked to end: that would read as a cancel.
+  private var noWritten = false
   private var exitWatch: Task<Void, Never>?
   var panelForTest: PairingPanel? { panel }
   var writeOverride: (([UInt8]) -> Void)?
@@ -156,6 +160,7 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
     launched = r.command
     launchedEnv = r.env
     exitWatch?.cancel()
+    noWritten = false
     var fresh = PairingSession(relay: relay, deviceName: purpose.askedName)
     fresh.readDelay = readDelay
     fresh.pinWait = pinWait
@@ -330,25 +335,36 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
     write(PairingSession.yesBytes)
     phase = .done("Confirmed. If the Talos window shows This device is ready, you're signed in.")
     // From here the child is never ended early: it writes the owner's answer and exits by itself; only a stuck one is ended, after a grace.
+    endChild(after: exitGrace)
+    return true
+  }
+
+  /// Leaves the child to write the owner's answer and exit by itself; ends it only if it is still there after `grace`.
+  private func endChild(after grace: TimeInterval) {
     exitWatch?.cancel()
-    let grace = exitGrace
     let mine = terminal  // only this run's child: a later run's must never be ended by this timer
     exitWatch = Task { @MainActor in
       try? await Task.sleep(nanoseconds: UInt64(grace * 1_000_000_000))
       guard !Task.isCancelled, let mine, mine.process.running else { return }
       mine.terminate()
     }
-    return true
   }
 
-  /// "They don't match": writes `n` (only while a whole question is open), ends the child, and offers a new code. Nothing is connected.
+  /// "They don't match": writes `n` (only while a whole question is open), lets the child write that no down, and offers a new code.
+  /// Nothing is connected. The one place a no is written: ending the child without it only cancels the question.
   func mismatch() {
     guard var s = session, s.answered == nil, case .confirm = phase else { return cancel() }
-    if s.decline() { write(PairingSession.noBytes) }
+    let wordsWereUp = s.decline()
     session = s
     confirmEnabled = false
     pinTimer?.cancel()
-    endChild()
+    if wordsWereUp {
+      noWritten = true
+      write(PairingSession.noBytes)
+      endChild(after: Self.noGrace)
+    } else {
+      endChild()
+    }
     phase = .mismatch
     frontPanel()
   }
@@ -409,7 +425,7 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
     return ok
   }
 
-  /// "Start again" from the page: a try that is still waiting is ended (a no, if the words are up), then a fresh code is made. A try the owner
+  /// "Start again" from the page: a try that is still waiting is ended (cancelled, never a no), then a fresh code is made. A try the owner
   /// already said yes to is left to finish; one that is being made right now is not made twice.
   func restart(config: DesktopConfig, web: WebController, purpose: PairingPurpose = .thisMac, ownWindow: Bool = false) {
     guard !starting else { return }
@@ -444,9 +460,12 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
     for _ in 0..<20 where isRunning { try? await Task.sleep(nanoseconds: 100_000_000) }
   }
 
-  /// "Make a new code" after a mismatch or a failure: a fresh enroll (a new one-use code); the old child is already gone.
+  /// "Make a new code" after a mismatch or a failure: a fresh enroll (a new one-use code). The old child is gone, or still
+  /// writing down "They don't match": then the new code waits for it.
   func newCode() {
-    guard let cfg = lastConfig, let web, !isRunning, !starting else { return }
+    guard let cfg = lastConfig, let web, !starting else { return }
+    if isRunning, noWritten { return restart(config: cfg, web: web, purpose: purpose, ownWindow: phoneWindow) }
+    guard !isRunning else { return }
     start(config: cfg, web: web, purpose: purpose, ownWindow: phoneWindow)
   }
 
@@ -456,8 +475,8 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
     terminal?.send(data: bytes[...])
   }
 
-  /// Ends our own enroll child (`n` first when a question is open, then SIGTERM via LocalProcess) and removes tab 2 and the
-  /// sign-in window. Nothing else is touched.
+  /// Ends our own enroll child (SIGTERM via LocalProcess) and removes tab 2 and the sign-in window. Nothing else is touched. It writes no
+  /// `n`: nobody said no, and a no would unpin a phone that was paired before. A "They don't match" still being written down is left to finish.
   @objc func cancel() {
     // a Start again, or a new code after one ran out, still waiting for the old child never launches after this
     restarting?.cancel()
@@ -469,12 +488,14 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
       return
     }
     if var s = session {
-      if s.decline() { write(PairingSession.noBytes) }
+      _ = s.decline()
       session = s
     }
     pinTimer?.cancel()
-    exitWatch?.cancel()
-    endChild()
+    if !(noWritten && isRunning) {
+      exitWatch?.cancel()
+      endChild()
+    }
     container = nil
     label = nil
     TerminalWindowController.shared.setPairingTab(nil)
@@ -486,7 +507,7 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
     panel = nil
   }
 
-  /// Close, and the title-bar X: before the owner confirmed it is a decline (`n`, end the child); after, it only hides the window.
+  /// Close, and the title-bar X: before the owner confirmed it cancels (ends the child, no answer); after, it only hides the window.
   func closeWindow() {
     if renewing { return cancel() }  // the old program may be gone already, and the new code must not appear after a close
     if isRunning, session?.answered != true { return cancel() }

@@ -207,6 +207,22 @@ describe('install', () => {
     expect(ctl(s).filter((c) => c.startsWith('bootstrap'))).toEqual([`bootstrap gui/${UID} ${s.plistPath}`])
     expect(ctl(s).some((c) => c.startsWith('bootout'))).toBe(false)
   })
+  it("#1388: the app's helper names the app for macOS; one already running without that is not restarted for it", async () => {
+    const s = setup({ appHome: true })
+    const key = /\n {2}<key>AssociatedBundleIdentifiers<\/key>\s*<string>app\.talos\.desktop<\/string>/
+    expect(await s.run('install', '--app')).toBe(0)
+    const text = readFileSync(s.plistPath, 'utf8')
+    expect(text).toMatch(key)
+    const before = text.replace(key, '')
+    writeFileSync(s.plistPath, before)
+    s.calls.length = 0
+    expect(await s.run('install', '--app')).toBe(0)
+    expect(ctl(s).filter((c) => /^(bootout|bootstrap|kickstart)/.test(c))).toEqual([])
+    expect(readFileSync(s.plistPath, 'utf8')).toBe(before)
+    s.loaded.clear()
+    expect(await s.run('install', '--app')).toBe(0)
+    expect(readFileSync(s.plistPath, 'utf8')).toBe(text)
+  })
   it('is idempotent: the same contents, loaded, means no bootout and no bootstrap', async () => {
     const s = setup()
     expect(await s.run('install')).toBe(0)

@@ -123,6 +123,8 @@ public final class AutoUpdater: @unchecked Sendable {
     public var bridgeNotOn: @Sendable (_ commit: String) -> Bool = { _ in false }
     /// Main cold-restarted onto the checkout's `commit` (`Supervisor.restartMain(onto:)`).
     public var restartMainOnto: @Sendable (_ commit: String) -> AutoUpdate.MainRestart = { _ in .notNeeded }
+    /// Starts a Main that had failed or given up (never one the owner stopped); false: there was none (`Supervisor.startFailedMain`).
+    public var startFailedMain: @Sendable () -> Bool = { false }
     /// The launchd helper that runs the thread sessions, kickstarted onto `commit` (CLI mode; on the SDK `restartMainOnto` is that kickstart), and
     /// whether it (re)started after `since` (wall seconds). Only the launch catch-up asks (#1458).
     public var restartHelperOnto: @Sendable (_ commit: String) -> AutoUpdate.MainRestart = { _ in .notNeeded }
@@ -222,7 +224,7 @@ public final class AutoUpdater: @unchecked Sendable {
   private var saidNoKey = false
   /// When the swap of this process's own pending update was asked to stop (over `applyCap`).
   var stopAskedAt: Double?
-  let repairLock = NSLock()
+  let repairLock = NSLock(); var mixStays = false  // mixStays: another app was installed and the mixed code could not be put back (AutoUpdaterRepair.swift)
   var heldForRepair: AutoUpdate.Pending?  // behind `repairLock`; see `repairHold` (AutoUpdaterRepair.swift)
   /// Since when (awake) a rollback has waited for Main to be restartable onto the previous code.
   private var goingBackSince: Double?
@@ -383,7 +385,7 @@ public final class AutoUpdater: @unchecked Sendable {
   /// "Update now": the owner asked for the downloaded release without the 2-hour wait and the 2-minute notice. It does NOT go in while a
   /// turn runs or the owner types: until that ends nothing moves (the code folder stays on the old commit under the old app), and then
   /// the same 2 quiet looks in a row as the automatic path, the prepare and the swap follow together. After 2 hours of waiting it gives up
-  /// with nothing moved. The app's own health check right before the swap, and the one the new app passes after it, are not skipped.
+  /// with nothing moved. The app's own health is not asked first (`ownerSkipsHealth`); the check the new app passes after the swap is not skipped.
   public func updateNow() {
     queue.async {
       switch self.phase {
@@ -557,12 +559,13 @@ public final class AutoUpdater: @unchecked Sendable {
         // network down) could not tell a bad release from its own trouble. Postponed, nothing said; the next window tries again.
         let noMain = skipsMainGates  // #1872: setup never finished and no Main is up, so there is none to be healthy or to restart
         let sdk = forced && hooks.sdkMainUp()
-        guard noMain || sdk || hooks.healthy() else {
+        let pressed = ownerSkipsHealth(forced && forcedThreads.byOwner)
+        guard noMain || sdk || pressed || hooks.healthy() else {
           restore(ready, ref: ref)
           return gateBackoff(ready, notHealthy: true)
         }
         // and Main must be able to restart onto the release afterwards, or every good release would fail its health gate
-        guard noMain || hooks.mainCanRestart() else {
+        guard noMain || (pressed && !hooks.mainIsUp()) || hooks.mainCanRestart() else {
           restore(ready, ref: ref)
           return gateBackoff(ready, notHealthy: false)
         }
@@ -787,17 +790,6 @@ public final class AutoUpdater: @unchecked Sendable {
     }
   }
 
-  /// The relay's build when it is provably older than the release (its commit is in the clone and is an ancestor of the release's);
-  /// nil when it is the same or newer, cannot be read, or cannot be placed (no claim is made about a build this clone does not know).
-  private func relayBehind(_ r: Ready) -> String? {
-    guard let build = hooks.relayBuild(), let hex = AutoUpdate.relayHex(build) else { return nil }
-    let sha = r.manifest.gitSha.lowercased()
-    if sha.hasPrefix(hex) || hex.hasPrefix(sha) { return nil }
-    guard preflight(r.checkout) == nil else { return nil }  // a folder that is not a plain clone is not asked anything
-    guard gitRun(r.checkout, ["cat-file", "-e", hex + "^{commit}"], timeout: 30)?.ok == true else { return nil }
-    return gitRun(r.checkout, ["merge-base", "--is-ancestor", hex, sha], timeout: 30)?.ok == true ? build : nil
-  }
-
   /// A failed release: said once per version and reason, and not tried again for a day.
   private func refuse(_ m: ReleaseManifest, _ why: AutoUpdate.Failure, space: String? = nil) {
     audit("refused", ["version": m.version, "why": why.rawValue])
@@ -805,18 +797,6 @@ public final class AutoUpdater: @unchecked Sendable {
     let line = AutoUpdate.failedLine(m.version, why: why, old: options.appVersion ?? "this version", detail: space)
     fail(line, why: why, detail: why == .dirty ? dirtyDetail : nil)
     sayOnce(m.version + "|" + why.rawValue, line)
-  }
-
-  /// A line said once per key (a check runs about every hour); the log has every one.
-  func sayOnce(_ key: String, _ line: String) {
-    var said = (FileManager.default.contents(atPath: saidPath).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]) ?? [:]
-    if said[key] != nil { return }
-    said[key] = ISOTime.string(hooks.wall())
-    if said.count > 50 { said = [key: said[key]!] }
-    if let d = try? JSONSerialization.data(withJSONObject: said, options: [.sortedKeys]) {
-      try? AtomicFile.write(d, to: saidPath, mode: 0o600)
-    }
-    (hooks.postKept ?? hooks.post)(line)
   }
 
   /// git by full path, looked for once (`Options.gitPath` names one for a test).
@@ -881,6 +861,7 @@ public final class AutoUpdater: @unchecked Sendable {
       return why == .checkoutConfig ? refuseMoved(m, pending: readPending()) : refuseApply(m, why)
     }
     if forced && hooks.sdkMainUp() { hooks.post(AutoUpdate.sdkRestartLine) }  // the preflight passed: only the spawn can still refuse
+    let agentDown = agentDownAtPress(forced && forcedThreads.byOwner)
     writeRestartedList(m.version)  // the background-helper threads in a turn right now; cleared if the spawn refuses
     if let guardEnv = applyEnv(deps: true) { armGuard(argv, env: guardEnv) }  // AutoUpdaterGuard.swift
     guard var p = readPending(), let swapEnv = applyEnv(deps: true), let pid = hooks.spawn(argv, swapEnv, dir + "/apply.log") else {
@@ -893,6 +874,7 @@ public final class AutoUpdater: @unchecked Sendable {
     p.helper_pid = pid
     p.bridge_on_target = !hooks.bridgeNotOn(m.gitSha); p.helper_on_target = hooks.helperRunsCommit(m.gitSha)  // #1871: seen now, before the swap
     p.helper_started = hooks.processStart(pid); p.main_runtime = hooks.mainOnSdk() ? "sdk" : "cli"  // what Main ran as at the swap
+    p.agent_was_down = agentDown ? true : nil
     // the swap's own start, not the prepare's: only what started after this counts as restarted by it
     p.started_at = ISOTime.string(hooks.wall())
     _ = writePending(p)
@@ -965,7 +947,8 @@ public final class AutoUpdater: @unchecked Sendable {
       case .unhealthy:
         // the previous app is back; Main may still run the release's bridge (the new app restarted it onto it): back onto the
         // checkout's code too, before the line, or the line says how to finish
-        var line = AutoUpdate.unhealthyLine(p.version, old: old)
+        let wasDown = p.agent_was_down == true
+        var line = wasDown ? AutoUpdate.agentStillDownLine(p.version, old: old) : AutoUpdate.unhealthyLine(p.version, old: old)
         if readableForRestore(p.checkout), let head = git(p.checkout, ["rev-parse", "HEAD"]), hooks.bridgeNotOn(head) {
           let r = hooks.restartMainOnto(head)
           audit("rollback_restart_main", ["answer": "\(r)"])
@@ -977,13 +960,20 @@ public final class AutoUpdater: @unchecked Sendable {
           if r == .refused || r == .notYet { line = AutoUpdate.restartByHandLine(line) }
         }
         goingBackSince = nil
+        if wasDown {  // not the release's fault: never paused, so it goes in once the agent runs (`noteFailed` still spaces the automatic tries)
+          if back {
+            failUnhealthy(line, p)
+            sayOnce(p.version + "|agent_was_down", line)
+          }
+          break
+        }
         // the health gate put the previous app back: this version is skipped for a week
         skip(p.version)
         if back { failUnhealthy(line, p); sayOnce(p.version + "|" + why.rawValue, line) }  // not back: the repair line is the only one
       case .rollbackFailed:
         skip(p.version)
         let line = AutoUpdate.rollbackFailedLine(p.version, old: old)
-        if back { fail(line); sayOnce(p.version + "|" + why.rawValue, line) }
+        if back { fail(line, why: why); sayOnce(p.version + "|" + why.rawValue, line) }
       default:
         let line = AutoUpdate.failedLine(p.version, why: why, old: options.appVersion ?? p.old_version)
         if back { fail(line, why: why); sayOnce(p.version + "|" + why.rawValue, line) }

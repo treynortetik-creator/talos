@@ -41,9 +41,10 @@ public enum OnboardingText {
   public static let brewFailed = "The install did not finish. Open Terminal and run: brew install tmux"
   public static let brewMissingForTmux = "tmux needs Homebrew first. Open brew.sh, install it, then press Check again."
 
-  /// The sentence on the "Sign in to Claude again" window (a thread or Main found Claude signed out).
-  public static let signInAgainSentence =
-    "Claude Code is signed out, so a session is waiting. Sign in below: open the link, then paste the code it gives you."
+  /// The first sentence of the "Sign in to Claude again" window (`ClaudeSignInPlan.cardSentence`): Claude is signed out.
+  public static let signInAgainSentence = "Claude is signed out. Sign in below: open the link, then paste the code it gives you."
+  /// The same window while Claude is signed in; the panel below it says "Claude is signed in."
+  public static let signInNotNeededSentence = "You only need this if Claude asks you to sign in again."
 
   // First start
   public static let firstStartTitle = "Start Talos"

@@ -413,6 +413,16 @@ a {
     transform: translateY(8px);
   }
 }
+/* old rows of a long thread, out of view (farRows.ts) */
+[data-far] {
+  contain-intrinsic-size: auto 200px;
+}
+[data-far].contents {
+  display: block;
+}
+[data-far="skip"] {
+  content-visibility: auto;
+}
 .enter-up {
   animation: slide-up var(--dur-2) var(--ease);
 }

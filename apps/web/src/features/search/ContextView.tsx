@@ -9,6 +9,7 @@ import { useLocation, useNavigate } from 'react-router'
 import { SearchFallbackError, TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
 import { useConnectionMeta } from '../../lib/connectionMeta.ts'
 import { dayLabel } from '../../lib/format.ts'
+import { macWords } from '../../lib/hostWords.ts'
 import { replyExcerpt } from '../../lib/replyExcerpt.ts'
 import { useShownThread } from '../../lib/threadWindow.ts'
 import { cn } from '../../ui/cn.ts'
@@ -42,12 +43,16 @@ function cachedWindow(list: MessageT[], start: number, end: number): HistoryWind
 
 const NONE: InboxItemT[] = []
 const cachedHistoryNote = {
-  mac_offline: 'Your Mac is offline. Showing messages from this device.',
+  get mac_offline() {
+    return macWords('Your Mac is offline. Showing messages from this device.')
+  },
   socket_offline: "You're offline. Showing messages from this device.",
   timeout: "Your Mac didn't answer in time. Showing messages from this device.",
 }
 const pageFallbackNote = {
-  mac_offline: 'Your Mac is offline. Try again when it is back.',
+  get mac_offline() {
+    return macWords('Your Mac is offline. Try again when it is back.')
+  },
   socket_offline: "You're offline. Try again when you're back online.",
   timeout: "Your Mac didn't answer in time. Try again.",
 }
@@ -307,7 +312,7 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
                 ? cachedHistoryNote[fallbackReason]
                 : fallbackReason === 'socket_offline'
                   ? "You're offline. Try again when you're back online."
-                  : 'Your Mac is offline. This conversation lives there.'}
+                  : macWords('Your Mac is offline. This conversation lives there.')}
             </p>
             <Button variant="ghost" onClick={() => setAttempt((previous) => previous + 1)}>
               Retry

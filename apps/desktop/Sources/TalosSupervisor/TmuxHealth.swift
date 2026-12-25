@@ -90,14 +90,17 @@ public enum TmuxHealth {
 /// Whether a tmux server of ours runs, by `ps` alone and whatever host the app picked: after the probe turns tmux down the host is not tmux,
 /// and a pane Main that was started on `tmux -L talos` before may still be alive. Nothing is started or asked.
 public enum TmuxServerCheck {
+  public static func askPs() -> RunResult {
+    ProcessRunner.run(["/bin/ps", "-u", "\(getuid())", "-o", "command="], env: ["PATH": "/usr/bin:/bin"], timeout: 5)
+  }
+
   /// `ps` that cannot be read says "yes": never "gone".
-  public static func runs(
-    socket: String,
-    ps: () -> RunResult = { ProcessRunner.run(["/bin/ps", "-u", "\(getuid())", "-o", "command="], env: ["PATH": "/usr/bin:/bin"], timeout: 5) }
-  ) -> Bool {
+  public static func runs(socket: String, ps: () -> RunResult = askPs) -> Bool { look(socket: socket, ps: ps) ?? true }
+
+  /// The same look with "no answer" (nil) kept apart: a Mac that has just started can be too slow for `ps` (#2393).
+  public static func look(socket: String, ps: () -> RunResult = askPs) -> Bool? {
     let r = ps()
-    guard r.ok else { return true }
-    return TmuxPtyHost.listsServer(r.out, socket: socket)
+    return r.ok ? TmuxPtyHost.listsServer(r.out, socket: socket) : nil
   }
 }
 

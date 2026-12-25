@@ -291,6 +291,8 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     wireInputStamps(w)
     w.center()
     w.setFrameAutosaveName("TalosWebWindow")
+    w.contentMinSize = NSSize(width: 380, height: 400)  // the phone layout fits
+    growToSmallestSize(w)
     window = w
     wv.load(URLRequest(url: relay.url))
     startWatchdog()
@@ -308,6 +310,16 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
       Task { @MainActor in self?.pushNotifyPermission() }
     }
     observeAppVisibilityForModal()
+  }
+
+  /// `contentMinSize` holds only while somebody drags: a window remembered smaller grows here, and stays whole on its screen.
+  private func growToSmallestSize(_ w: NSWindow) {
+    let least = w.frameRect(forContentRect: NSRect(origin: .zero, size: w.contentMinSize)).size
+    let size = NSSize(width: max(w.frame.width, least.width), height: max(w.frame.height, least.height))
+    guard size != w.frame.size else { return }
+    var origin = NSPoint(x: w.frame.minX, y: w.frame.maxY - size.height)
+    if let screen = w.screen ?? NSScreen.main { origin = CompanionPlacement.clamp(origin, size: size, in: screen.visibleFrame) }
+    w.setFrame(NSRect(origin: origin, size: size), display: false)
   }
 
   /// Tells the page what macOS says about notifications (Settings > Notifications). Only to a page that has said `ready`.

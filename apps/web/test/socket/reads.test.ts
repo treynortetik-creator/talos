@@ -4,6 +4,7 @@ import { type CardT, newId, newUlid, verifyOwnerFrame } from '@talos-app/protoco
 import { buildCard, FakeBridge, FakeRelay, mkFrame, t, waitFor } from '@talos-app/testkit'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { needsOwnerNow } from '../../src/features/cards/logic.ts'
+import { orderTimelineRows } from '../../src/features/threads/timelineRows.ts'
 import { SNAPSHOT } from '../../src/lib/socket-constants.ts'
 import { createSocketClient, type SocketClient } from '../../src/lib/socketClient.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
@@ -519,6 +520,43 @@ describe('catchup snapshot', () => {
     return all.map((m) => ({ ...m, receipt: undefined }))
   }
 
+  // [saved here, on the Mac]: a text and its number, oldest first
+  it.each([
+    ['moved before the update', { old: 900, today: 3 }, { old: -9, today: 3 }],
+    ['went back to this server', { a1: 7, a2: 8 }, { a1: -9, a2: -8, there: -7, back: 12 }],
+  ])('%s: a saved chat takes the order the Mac has, and keeps what is unsent', async (_name, saved, onMac) => {
+    client.close()
+    const m = (text: string, i: number, seq?: number) =>
+      row(seq as number, 'general', {
+        id: `m_${String(i).padStart(26, '0')}`,
+        text,
+        created_at: `2026-12-0${i + 1}T00:00:00Z`,
+      })
+    const mac = Object.entries(onMac).map(([text, seq], i) => m(text, i, seq))
+    const storage = createMemoryStorage()
+    const list = Object.entries(saved).map(([text, seq], i) => m(text, i, seq))
+    await storage.put('cache', SNAPSHOT, {
+      messages: { general: [...list, { ...m('unsent', 8), author: 'owner', receipt: 'not_delivered' }] },
+      lastSeq: 9,
+    })
+    const o = { storage, wsUrl: 'ws://relay.example.com/ws', WebSocketImpl: rig.Impl, isOnline: () => true }
+    client = createSocketClient(o)
+    await client.ensureDevice()
+    await client.start({ pinned: true })
+    client.showThread?.('general')
+    const answered = new Set<unknown>()
+    await vi.waitFor(() => {
+      for (const f of rig.sent('history.request').filter((x) => !answered.has(x) && answered.add(x))) {
+        const at = mac.findIndex((x) => x.id === (f.around_id ?? f.after_id))
+        const messages =
+          f.before_seq === 0 ? mac.filter((x) => x.seq < 0).slice(-1) : mac.slice(f.after_id ? at + 1 : at)
+        rig.push(mkFrame('history.page', { request_id: f.request_id, thread_id: 'general', messages, has_more: false }))
+      }
+      const drawn = orderTimelineRows(state().messages.general ?? [], []).map((r) => r.message?.text)
+      expect(drawn).toEqual([...Object.keys(onMac), 'unsent'])
+    }, t(3000))
+  })
+
   it('a thread that was left keeps its newest rows, what never went, what is unsent, and the waiting card', async () => {
     const card = buildCard({ thread_id: 'general' })
     rig.push({ ...mkFrame('card.create', { card }), ...STAMP(1) })
@@ -533,8 +571,9 @@ describe('catchup snapshot', () => {
     const all = await leftLong()
     expect(state().messages.general?.find((m) => m.seq !== undefined)?.seq).toBe(61)
     const page = client.loadHistory('general', 61)
-    await vi.waitFor(() => expect(rig.sent('history.request')).toHaveLength(1))
-    const { request_id } = rig.sent('history.request')[0] as { request_id: string }
+    const asked = () => rig.sent('history.request').filter((f) => f.before_seq === 61)
+    await vi.waitFor(() => expect(asked()).toHaveLength(1))
+    const { request_id } = asked()[0] as { request_id: string }
     rig.push(mkFrame('history.page', { request_id, thread_id: 'general', messages: all.slice(0, 60), has_more: false }))
     await page
     expect(texts('general')).toEqual(all.map((m) => m.text))

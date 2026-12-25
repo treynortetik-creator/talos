@@ -98,6 +98,17 @@ extension Supervisor {
     }
   }
 
+  /// After the owner's Finish update: a Main that is stopped because it failed gets a cold start on the code now in the checkout. One the
+  /// owner stopped stays stopped. True: it is on its way.
+  public func startFailedMain() -> Bool {
+    q.sync {
+      guard case .stopped(let why) = phase, why != .user else { return false }
+      audit("update_start_main", [:])
+      startColdLocked()
+      return phase == .starting || phase == .running
+    }
+  }
+
   /// Before a swap: on a tmux host Main lives on across the app swap and the new app must restart it onto the release, so the
   /// restart check must say Main would come back (else every good release would fail its health gate). A direct host's Main ends
   /// with the app, so it starts fresh anyway.

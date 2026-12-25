@@ -5,7 +5,7 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import type { Said } from '../../lib/failure.ts'
-import { placeWords, useHost } from '../../lib/hostWords.ts'
+import { macWords, placeWords, useHost } from '../../lib/hostWords.ts'
 import { cn } from '../../ui/cn.ts'
 import { IconBack } from '../../ui/icons.tsx'
 import { Switch } from '../../ui/index.ts'
@@ -101,7 +101,7 @@ function Row({
   }
   const canEdit = s.editable && t.macOnline
   const editWhy = !t.macOnline
-    ? COPY.editOffline
+    ? macWords(COPY.editOffline)
     : placeWords(s.read_only_reason ? 'This one can only be changed at the Mac.' : COPY.editWhy, host)
   // who runs the job, in words: shown when it differs from what its group says, read out always
   const who = jobRunnerText(s, runner, threadName, agent)

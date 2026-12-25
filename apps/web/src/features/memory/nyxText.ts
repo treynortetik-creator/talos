@@ -1,4 +1,6 @@
 // Every word on the Nyx screen, in one place. Plain words: the owner reads these on a phone.
+import { macWords } from '../../lib/hostWords.ts'
+
 export const NYX_TEXT = {
   title: 'Nyx',
   intro: "Your team's memory lives in Nyx. Connect it here.",
@@ -14,13 +16,17 @@ export const NYX_TEXT = {
   saved: 'Saved. Next:',
   signIn: 'Sign in to Nyx',
   loading: 'Loading…',
-  macOffline: "Your Mac is offline, so Nyx can't be connected now.",
+  get macOffline() {
+    return macWords("Your Mac is offline, so Nyx can't be connected now.")
+  },
   notConnected: 'Not connected yet. You can connect Nyx once you are.',
   agentsTitle: 'Add Nyx to agents',
   agentsIntro:
     "Adds Nyx's two read tools, search and open, to the agent. It can read what you can read, and nothing else.",
   agentsOldMac: 'This needs a newer Talos on your Mac.',
-  agentsMacOffline: 'Your Mac is offline. This comes back when it does.',
+  get agentsMacOffline() {
+    return macWords('Your Mac is offline. This comes back when it does.')
+  },
   agentsNotConnected: 'This device is not connected. This comes back when it is.',
   agentsCheck: 'Check again',
   agentsSignIn: 'Sign in to Nyx to finish',

@@ -5,6 +5,7 @@ import { clockTime, dayLabel } from '../../lib/format.ts'
 import { Button } from '../../ui/button.tsx'
 import { IconChevronUp, IconClose, IconTurnOutline } from '../../ui/icons.tsx'
 import { Sheet, SheetClose, SheetContent, SheetTitle, SheetTrigger } from '../../ui/sheet.tsx'
+import { placeBox } from './farRows.ts'
 import type { Turn } from './outlineTurns.ts'
 import { markOwnerScroll } from './ownerScroll.ts'
 
@@ -55,7 +56,8 @@ export function TurnOutline({
       let high = prompts.length
       while (low < high) {
         const mid = (low + high) >>> 1
-        if ((prompts[mid]?.getBoundingClientRect().top ?? Infinity) <= edge) low = mid + 1
+        const prompt = prompts[mid]
+        if ((prompt ? placeBox(prompt).getBoundingClientRect().top : Infinity) <= edge) low = mid + 1
         else high = mid
       }
       return Math.max(0, low - 1)

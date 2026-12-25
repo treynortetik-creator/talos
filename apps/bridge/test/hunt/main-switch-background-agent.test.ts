@@ -1,12 +1,12 @@
 // Main's turn is over but a background agent it started still works. Moving Main to the terminal (or a changed --model) ends the SDK child
 // and everything it runs, so it waits for the agent, as the app's own pane-to-SDK switch does.
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fakeSdkQuery } from '@talos-app/testkit'
 import { desktopJsonPath } from '../../src/app-managed.ts'
-import { MAIN_POINTER, raiseMainWake } from '../../src/main-wake.ts'
+import { MAIN_POINTER, MAIN_TURN_FILE, raiseMainWake } from '../../src/main-wake.ts'
 import { folderHash, profileFile } from '../../src/sdk-thread/host-gate.ts'
 import type { SdkQueryFn } from '../../src/sdk-thread/port.ts'
 import { readSupervisorConfig } from '../../src/supervisor/cli.ts'
@@ -15,6 +15,7 @@ import type { MainDeps } from '../../src/supervisor/main-deps.ts'
 import { macMainHost } from '../../src/supervisor/main-mac-host.ts'
 import { MainRuntime } from '../../src/supervisor/main-runtime.ts'
 import { systemIdentity } from '../../src/supervisor/proc.ts'
+import { signInDriverFor } from '../../src/supervisor/signin-wiring.ts'
 import { FakeHost } from '../supervisor/fake-main-host.ts'
 
 const ID = '11111111-2222-3333-4444-555555555555'
@@ -195,4 +196,64 @@ it("the owner's Stop ends Main at once, also while its report turn is open", asy
   expect(child.closed).toBe(false)
   await main.stop({ quiet: true })
   expect(child.closed).toBe(true)
+})
+
+it('a sign-in card finished while Main works does not cut the job: Main restarts once it is idle, once', async () => {
+  const w = world()
+  const main = w.runtime()
+  await main.attachOrStart(true)
+  const child = w.sdk.last()
+  let exit: number | null = null
+  let token = 'old'
+  const signIn = signInDriverFor({
+    home: w.home,
+    env: () => ({}),
+    claude: () => join(w.home, 'no-claude-here'),
+    main,
+    stoppedFlag: join(w.home, 'stopped'),
+    runtime: () => 'sdk',
+    login: () => ({
+      rows: () => ['visit: https://claude.ai/oauth/authorize?code=true&state=abc123', 'Paste code here if prompted > '],
+      write: () => true,
+      alive: () => exit === null,
+      exitCode: () => exit,
+      kill: () => {},
+      pid: null,
+    }),
+    probe: async () => true,
+    tokenStamp: () => token,
+    threads: () => [],
+    workers: { entry: () => undefined, restart: async () => {} },
+    audit: () => {},
+    startLogins: true,
+  })
+  expect(signIn.expired()).toBe('card')
+  await signIn.tick()
+  for (let i = 0; i < 1000 && signIn.link() === null; i++) await Bun.sleep(5)
+  // the login works again, and Main starts on the owner's next message
+  raiseMainWake(w.home)
+  await main.tick()
+  await flush()
+  child.assistant('Booking the flights now.')
+  await flush()
+  // only now the owner finishes the card
+  expect(await signIn.submitCode('GoodCode1234567890#state')).toEqual({ ok: true })
+  token = 'new'
+  exit = 0
+  await signIn.settled()
+  w.clock.s += 12 * 60 // a long job is waited for as well
+  await signIn.tick()
+  expect(child.closed).toBe(false)
+  expect(existsSync(join(w.home, MAIN_TURN_FILE))).toBe(true) // a crash now would still be continued
+  expect(signIn.expired()).toBe(null) // the old login fails once more: no second card
+  child.finishTurn()
+  await flush()
+  await signIn.tick()
+  expect(child.closed).toBe(true)
+  expect(main.status().phase).toBe('running')
+  w.sdk.last().finishTurn()
+  await flush()
+  await signIn.tick()
+  expect(w.sdk.children).toHaveLength(2)
+  await main.stop({ quiet: true })
 })

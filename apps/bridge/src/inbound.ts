@@ -89,6 +89,16 @@ export class Inbound {
   schedQueue: Promise<void> = Promise.resolve()
   /** Signed v2 reads (search, memory): their own queue, so a search never waits behind chat (docs/V2-FEATURES.md V1.3). */
   readQueue: Promise<void> = Promise.resolve()
+  /** Reads wait for `work` (old messages getting their places after a move), at most 5 s: a page read before it shows the old places. */
+  readsAfter(work: Promise<void>): void {
+    const { clock } = this.ctx
+    let timer: ReturnType<typeof clock.setTimeout> | undefined
+    const enough = new Promise<void>((resolve) => {
+      timer = clock.setTimeout(resolve, 5000)
+    })
+    const done = Promise.race([work, enough]).finally(() => clock.clearTimeout(timer as never))
+    this.readQueue = this.readQueue.then(() => done)
+  }
   /** Signed MCP-app requests (MCP-APPS-SPEC M4.3): their own queue, so a slow app never delays chat. */
   appQueue: Promise<void> = Promise.resolve()
   /** Signed terminal-view frames (src/inbound-term.ts): their own queue, so a view never waits behind chat. */

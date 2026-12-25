@@ -40,7 +40,7 @@ import type {
 } from './socket-types.ts'
 import type { Storage } from './storage.ts'
 import type { createUnknownNotes } from './unknownFrames.ts'
-import { withoutDeletedMessages } from './unreadUpdate.ts'
+import { withoutDeletedThreads } from './unreadUpdate.ts'
 
 export type SocketCtx = {
   opts: SocketClientOptions
@@ -438,7 +438,7 @@ export function createSocketCtx(opts: SocketClientOptions): SocketCtx {
     store,
     meta,
     set: (fn: (s: ClientState) => Partial<ClientState>) =>
-      store.setState((s) => withoutDeletedMessages({ ...s, ...fn(s) })),
+      store.setState((s) => withoutDeletedThreads({ ...s, ...fn(s) })),
     batch,
     setMeta: (p: Partial<ConnectionMeta>) => meta.setState((m) => ({ ...m, ...p })),
     listeners: new Map(),

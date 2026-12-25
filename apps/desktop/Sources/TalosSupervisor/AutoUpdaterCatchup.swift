@@ -15,6 +15,13 @@ struct CatchupRun {
   var owner: String?
   /// A back-off retry's own, short limit for its wait (nil: the normal cap). Such a run is never counted.
   var cap: Double?
+  /// The owner pressed Finish update: an agent that does not run no longer holds it (`ownerSkipsHealth`).
+  var byOwner = false
+  /// The owner pressed and the agent was down right before the move: a proof that never comes is then not counted as a try.
+  var agentWasDown = false
+  /// Since when (awake) only an agent that does not run has held the wait, and whether Finish update was offered for it.
+  var sickSince: Double?
+  var offered = false
   /// The checkout is moved and the restarts are being asked for; `since` is the wall time it was (what the proofs must start after).
   var proving = false
   var since = 0.0
@@ -57,21 +64,46 @@ extension AutoUpdater {
     return (try? AtomicFile.write(d, to: catchupPendingPath, mode: 0o600)) != nil
   }
 
+  /// The run that `catchup-pending.json` names, nil when there is none or it cannot be read.
+  private func catchupCutOff(_ co: String) -> CatchupRun? {
+    guard let d = FileManager.default.contents(atPath: catchupPendingPath), d.count < 4096,
+      let p = (try? JSONSerialization.jsonObject(with: d)) as? [String: String],
+      let commit = p["commit"], let old = p["old_head"], let ref = p["ref"], let key = p["key"], Self.isCommit(commit), Self.isCommit(old)
+    else { return nil }
+    var run = CatchupRun(
+      checkout: co, head: old, commit: commit, ref: ref, key: key, wait: QuietWait(since: hooks.awake()), owner: hooks.ownerActivity())
+    run.resumed = true
+    run.since = ISOTime.parse(p["at"] ?? "") ?? hooks.wall()  // a restart the cut-off run did get to counts as proof; an older start does not
+    return run
+  }
+
+  /// A run cut off while git moved the files, on its way there or back, is put back first (`--restore`), whatever the settings and the tries
+  /// say; the normal look follows on the old commit. False: it could not be, so the record stays for the next launch and this look is over.
+  private func catchupUnmix(_ co: String, version: String) -> Bool {
+    guard let run = catchupCutOff(co), leftMixed(co, old: run.head, commit: run.commit) else { return true }
+    guard catchupRestore(run) else {
+      let line = AutoUpdate.notPutBackLine(version)
+      fail(line, why: .stopped)
+      sayOnce("catchup|unmix|" + run.key, line)
+      return false
+    }
+    catchupClearPending()  // back on the old commit: a file changed from here on is somebody's own
+    return true
+  }
+
   private func catchupClearPending() { try? FileManager.default.removeItem(atPath: catchupPendingPath) }
 
   /// A run that was cut off, by what the checkout is on now: the new commit (the move happened: restart and prove, as a live run does), the
   /// old head (it never moved: the record goes and the normal look follows), anything else (somebody moved it: the record goes, said once).
   /// True when this launch's look is over.
   private func catchupResume(co: String, head: String, version: String, on: Bool) -> Bool {
-    guard let d = FileManager.default.contents(atPath: catchupPendingPath), d.count < 4096,
-      let p = (try? JSONSerialization.jsonObject(with: d)) as? [String: String],
-      let commit = p["commit"], let old = p["old_head"], let ref = p["ref"], let key = p["key"], Self.isCommit(commit), Self.isCommit(old)
-    else {
+    guard let run = catchupCutOff(co) else {
       if FileManager.default.fileExists(atPath: catchupPendingPath) { audit("catchup_pending_dropped", ["why": "unreadable"]) }
       catchupClearPending()
       return false
     }
-    if head == old {
+    let commit = run.commit, key = run.key
+    if head == run.head {
       audit("catchup_pending_dropped", ["why": "never_moved"])
       catchupClearPending()
       return false
@@ -97,10 +129,6 @@ extension AutoUpdater {
       sayOnce("catchup|mixed|" + key, line)
       return true
     }
-    var run = CatchupRun(
-      checkout: co, head: old, commit: commit, ref: ref, key: key, wait: QuietWait(since: hooks.awake()), owner: hooks.ownerActivity())
-    run.resumed = true
-    run.since = ISOTime.parse(p["at"] ?? "") ?? hooks.wall()  // a restart the cut-off run did get to counts as proof; an older start does not
     guard on, !busyCapped else {  // automatic updates are off, or its wait never ended: nothing restarts at once; the owner is offered the step
       if on { catchupBackoff = run; catchupRetryAt = hooks.awake() } else { catchupOffer = run }
       audit("catchup_offered", ["commit": String(commit.prefix(12)), "resumed": "1"])
@@ -128,6 +156,8 @@ extension AutoUpdater {
   /// A busy-capped catch-up (updates on) tries again every launch and after this many seconds, each time for at most the window.
   static let catchupRetryEvery = 3600.0
   static let catchupRetryWindow = 300.0
+  /// How long an agent that does not run holds the wait before the owner is offered Finish update (a start takes a while too).
+  static let catchupSickFor = 300.0
 
   /// Starts the back-off's quiet retry when it is due (the updater idle). True: a run began and its first look is to be made.
   func catchupRetryDue(_ now: Double) -> Bool {
@@ -260,6 +290,7 @@ extension AutoUpdater {
     // the same checkout the updater uses: a recorded or stamped clone Talos manages, never an owner's own code folder
     guard let co = hooks.checkout() else { return skip("no_managed_checkout") }
     guard stageScript(for: co) else { return skip("no_script") }
+    guard catchupUnmix(co, version: version) else { return skip("not_put_back") }
     if let why = preflight(co) {
       if why == .dirty {  // the owner can fix this one: said once, not only logged
         let line = AutoUpdate.failedLine(version, why: .dirty, old: "the older agent code")
@@ -302,8 +333,10 @@ extension AutoUpdater {
   /// The window's Finish update: the same run, with the owner's yes.
   public func finishCatchup() {
     queue.async {
-      guard var run = self.catchupOffer ?? self.catchupBackoff else { return }
+      let waiting = self.catchup.flatMap { $0.proving ? nil : $0 }
+      guard var run = self.catchupOffer ?? self.catchupBackoff ?? waiting else { return }
       self.catchupOffer = nil
+      run.byOwner = true
       run.cap = nil  // the owner's press waits the full time, and a wait that never ends is counted as before
       self.setStatus(.preparing(version: self.options.appVersion ?? ""))  // so that the offer coming back is a change the window shows
       run.wait = QuietWait(since: self.hooks.awake())
@@ -325,8 +358,10 @@ extension AutoUpdater {
         why.append(UpdateWaitReason.ownerWrote.logToken)
         run.owner = ownerNow
       } else if why.isEmpty, !skipsMainGates {  // only a quiet look asks the app's own questions; none when setup never finished and no Main is up (#1872)
-        if !(hooks.healthy() || hooks.sdkMainUp()) { why.append(UpdateWaitReason.appNotHealthy.logToken) }
-        if !hooks.mainCanRestart() { why.append(UpdateWaitReason.mainWouldNotRestart.logToken) }
+        let pressed = ownerSkipsHealth(run.byOwner)
+        if !(pressed || hooks.healthy() || hooks.sdkMainUp()) { why.append(UpdateWaitReason.appNotHealthy.logToken) }
+        if !(pressed && !hooks.mainIsUp()), !hooks.mainCanRestart() { why.append(UpdateWaitReason.mainWouldNotRestart.logToken) }
+        run.sickSince = why.first == UpdateWaitReason.appNotHealthy.logToken ? run.sickSince ?? now : nil
       }
       let quiet = why.isEmpty
       run.lastWhy = why
@@ -336,20 +371,29 @@ extension AutoUpdater {
       }
       switch run.wait.look(quiet: quiet, now: now, cap: run.cap ?? options.quietCap) {
       case .go:
+        run.agentWasDown = agentDownAtPress(run.byOwner)
         guard run.resumed else { return catchupMove(run, now: now) }
         run.proving = true  // already moved: only the restarts and their proof are left
         run.deadline = now + options.healthWait
         catchup = run
         setStatus(.restarting(version: options.appVersion ?? ""))
         catchupStep(now)
-      case .wait: catchup = run
+      case .wait:
+        // the newer code may be what gets the agent running again: the owner can go ahead without it
+        if !run.byOwner, !run.offered, let sick = run.sickSince, now - sick >= Self.catchupSickFor {
+          run.offered = true
+          audit("catchup_offered", ["why": UpdateWaitReason.appNotHealthy.logToken])
+          setStatus(.finishUpdate(version: options.appVersion ?? ""))
+          sayOnce("catchup|offer|" + run.key, AutoUpdate.finishUpdateLine(options.appVersion ?? ""))
+        }
+        catchup = run
       case .gaveUp:
         audit("gave_up_waiting", ["for": "catchup", "why": Self.catchupReasonText(run.lastWhy)])
         if run.cap != nil {  // a back-off retry: never counted, the offer stays and the next retry comes later
           catchup = nil
           return setStatus(.finishUpdate(version: options.appVersion ?? ""))
         }
-        guard catchupTries(run.key) + 1 >= Self.catchupMaxTries else {
+        guard run.offered || catchupTries(run.key) + 1 >= Self.catchupMaxTries else {
           return catchupTransient(run.key, .busy, say: false, reasons: run.lastWhy)  // counted
         }
         // the third wait that never ended: not silence, but the owner's Finish update, on this launch and every later one
@@ -379,7 +423,8 @@ extension AutoUpdater {
         run.deadline = now + options.healthWait  // the proof's time starts when the restart was accepted
       case .notNeeded:  // no Main runs: the next start takes the checkout as it is
         run.mainDone = true
-        run.noMain = true
+        run.noMain = !(run.byOwner && hooks.startFailedMain())  // one that had given up starts on the new code, and is held to the proof
+        if !run.noMain { run.deadline = now + options.healthWait }
       case .notYet: break  // Main is starting or somebody is typing: asked again at the next look
       case .refused: return catchupRollback(run, why: .unhealthy)
       }
@@ -420,7 +465,8 @@ extension AutoUpdater {
         catchupBackoff = nil
         return setStatus(.idle)
       }
-      return catchupTransient(run.key, why, clearPending: res?.restored != false)
+      let back = res?.restored != false
+      return catchupTransient(run.key, why, line: back ? nil : AutoUpdate.notPutBackLine(options.appVersion ?? "this version"), clearPending: back)
     }
     audit("catchup_prepared", ["commit": String(run.commit.prefix(12))])
     var r = run
@@ -449,19 +495,38 @@ extension AutoUpdater {
     catchup = nil
   }
 
-  /// The way back, as the updater has it: the checkout on where it was (`--restore`), Main (and the helper, if it was restarted) restarted
-  /// onto that code, and the line says how to finish when one of them could not be.
-  private func catchupRollback(_ run: CatchupRun, why: AutoUpdate.Failure) {
+  /// The checkout on where it was (`--restore`). True: it is.
+  private func catchupRestore(_ run: CatchupRun) -> Bool {
     let out = runApply(
       applyArgs("--restore", run, extra: ["--to", run.ref, "--result", catchupRestorePath]), deps: true, timeout: options.prepareTimeout)
     audit("catchup_restore", ["ok": out.ok ? "1" : "0", "exit": "\(out.status)"])
-    var line = AutoUpdate.failedLine(options.appVersion ?? "this version", why: out.ok ? why : .rollbackFailed, old: "the older agent code")
-    if out.ok {
+    return out.ok
+  }
+
+  /// The way back, as the updater has it: the checkout back (`catchupRestore`), Main (and the helper, if it was restarted) restarted
+  /// onto that code, and the line says how to finish when one of them could not be.
+  private func catchupRollback(_ run: CatchupRun, why: AutoUpdate.Failure) {
+    let back = catchupRestore(run)
+    let stillDown = back && run.agentWasDown && !run.noMain  // with no Main to prove it is the helper that failed: counted as ever
+    let version = options.appVersion ?? "this version"
+    var line =
+      !back
+      ? AutoUpdate.notPutBackLine(version)
+      : stillDown ? AutoUpdate.agentStillDownFinishLine(version) : AutoUpdate.failedLine(version, why: why, old: "the older agent code")
+    if back {
       var answers = [hooks.restartMainOnto(run.head)]
       if run.helperDone { answers.append(hooks.restartHelperOnto(run.head)) }
       audit("rollback_restart_main", ["answer": answers.map { "\($0)" }.joined(separator: ",")])
       if answers.contains(where: { $0 == .refused || $0 == .notYet }) { line = AutoUpdate.restartByHandLine(line) }
     }
-    catchupTransient(run.key, out.ok ? why : .rollbackFailed, line: line, clearPending: out.ok)
+    if stillDown {  // not the new code's fault: no try is used up, and the next launch takes it up again
+      audit("catchup_failed", ["why": why.rawValue, "agent_was_down": "1"])
+      catchupBackoff = nil
+      catchup = nil
+      catchupClearPending()
+      setStatus(.failed(line: line, logPath: logPathForOwner, cause: AutoUpdate.agentWasDownCause))
+      return sayOnce("catchup|" + run.key + "|agent_was_down", line)
+    }
+    catchupTransient(run.key, back ? why : .rollbackFailed, line: line, clearPending: back)
   }
 }

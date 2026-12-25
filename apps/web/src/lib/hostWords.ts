@@ -85,11 +85,16 @@ export function useHost(): Host | null {
   return getShell() !== null ? 'mac' : heard
 }
 
+/** For a fixed sentence about "Your Mac": the same text, except in the Mac app's own window (below). Ask when it is shown, not at load. */
+export const macWords = (text: string): string => (getShell() === null ? text : ownMacWindowWords(text))
+
 const ownMacWindowWords = (text: string) =>
   text
-    .replace(/\b(?:Your|The) Mac is offline\b/g, "Talos on this Mac isn't connected")
+    .replace(/\b(?:[Yy]our Mac|The Mac|Your computer) is offline\b/g, "Talos on this Mac isn't connected")
+    .replace(/\bYour Mac may be offline\b/g, 'Talos on this Mac may not be connected')
+    .replace(/\byour Mac, which is offline\b/g, "this Mac, which isn't connected")
     .replace(/^.+'s Mac is offline\b/, "Talos on this Mac isn't connected") // named after the agent, on a card
-    .replace(/\bMac offline\b/g, 'Not connected')
+    .replace(/\bMac (?:is )?offline\b/g, 'Not connected')
 
 /**
  * A Mac sentence for the host it is shown on. On a Mac it is the very same text, byte for byte. Elsewhere only the place
@@ -99,7 +104,7 @@ const ownMacWindowWords = (text: string) =>
  * The Mac app's own window is the one exception: the owner is sitting at that Mac, so it is never called offline there (#1875).
  */
 export function placeWords(text: string, host: Host | null): string {
-  if (host === 'mac') return getShell() === null ? text : ownMacWindowWords(text)
+  if (host === 'mac') return macWords(text)
   return text
     .replace(/\b([Yy])our Mac\b(?! app)/g, '$1our computer')
     .replace(/'s Mac\b(?! app)/g, "'s computer") // "Talos's Mac is offline", whatever the name

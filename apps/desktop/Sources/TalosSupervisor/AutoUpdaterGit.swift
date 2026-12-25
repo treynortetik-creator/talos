@@ -128,4 +128,15 @@ extension AutoUpdater {
     fail(line)
     sayOnce(m.version + "|moved-checkout-config", line)
   }
+
+  /// The relay's build when it is provably older than the release (its commit is in the clone and is an ancestor of the release's);
+  /// nil when it is the same or newer, cannot be read, or cannot be placed (no claim is made about a build this clone does not know).
+  func relayBehind(_ r: Ready) -> String? {
+    guard let build = hooks.relayBuild(), let hex = AutoUpdate.relayHex(build) else { return nil }
+    let sha = r.manifest.gitSha.lowercased()
+    if sha.hasPrefix(hex) || hex.hasPrefix(sha) { return nil }
+    guard preflight(r.checkout) == nil else { return nil }  // a folder that is not a plain clone is not asked anything
+    guard gitRun(r.checkout, ["cat-file", "-e", hex + "^{commit}"], timeout: 30)?.ok == true else { return nil }
+    return gitRun(r.checkout, ["merge-base", "--is-ancestor", hex, sha], timeout: 30)?.ok == true ? build : nil
+  }
 }

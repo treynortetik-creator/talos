@@ -27,6 +27,9 @@ final class UpdateController: ObservableObject {
   private(set) var bannerPanel: UpdateBannerPanel?
   /// How many times "Update now" was really pressed.
   private(set) var updateNowPresses = 0
+  /// Whether the update window is on screen, and an update that failed while it was not (#2513): shown before the next check.
+  var windowOpen = false
+  private var unseen: UpdateStatus?
   private let announcedKey = "talos.update.announced"
   private var announced: Set<String> {
     get { Set(UserDefaults.standard.stringArray(forKey: announcedKey) ?? []) }
@@ -36,6 +39,7 @@ final class UpdateController: ObservableObject {
   func apply(_ s: UpdateStatus) {
     status = s
     notes.windowNames(s)
+    noteUnseen(s)
     if !s.offersFinishUpdate { checkNote = nil }
     if !s.isBusy {
       let asked = ownerWaits
@@ -58,6 +62,19 @@ final class UpdateController: ObservableObject {
       announced.insert(v)
       banner = line
       presentBanner(line, offersUpdate: true)
+    }
+  }
+
+  /// An update that failed with nobody looking is kept until the owner opens the window: a later check replaces its line, and the reason with
+  /// it. A check that got no answer is no failed update (it has no `cause`). It ends once an update waits or is in.
+  /// The offer of Finish update is kept too, seen or not, until its run begins: the check the menu starts would take its button away.
+  private func noteUnseen(_ s: UpdateStatus) {
+    switch s {
+    case .failed(_, _, .some): unseen = windowOpen ? nil : s
+    case .finishUpdate: unseen = s
+    case .done: unseen = nil
+    case .preparing, .restarting, .downloading: if unseen?.offersFinishUpdate == true { unseen = nil }  // it runs, or a newer release takes over
+    default: if s.pendingVersion != nil { unseen = nil }
     }
   }
 
@@ -91,6 +108,12 @@ final class UpdateController: ObservableObject {
     // a failed update waiting for Try again: its line is shown first (the window's Try again does the repair), no new check starts
     if let u = updater, u.needsRepair() {
       u.showRepairLine()
+      return
+    }
+    // an update failed and nobody has seen it: that first, with Details and Try again (which checks); choosing it again checks as ever
+    if let missed = unseen, !status.isBusy {
+      if status != missed { apply(missed) }
+      if missed.offersFinishUpdate { checkNote = UpdateStatus.finishFirstNote } else { unseen = nil }
       return
     }
     if status.isBusy {
@@ -499,10 +522,14 @@ struct UpdateWindow: View {
     .frame(width: 440, height: 250, alignment: .topLeading)
     .background(UpdatePalette.cream)
     // when the folder the window names changes, the owner has not read the new one yet (`CloneConfirmCenter.windowShows`)
-    .onAppear { allow.windowShows(controller.status.allowClone) }
+    .onAppear {
+      controller.windowOpen = true
+      allow.windowShows(controller.status.allowClone)
+    }
     .onChange(of: controller.status) { showsMore = false }
     .onChange(of: controller.status.allowClone) { _, new in allow.windowShows(new) }
     .onDisappear {
+      controller.windowOpen = false
       allow.windowShows(nil)
       controller.notes.forget()
     }

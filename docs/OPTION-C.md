@@ -192,8 +192,8 @@ Rules as built:
   the screen, unchanged for 5 s. The worker's own question menu is not one. The shapes come from real Claude Code 2.1.318
   captures (`apps/desktop/Tests/Fixtures/real-2.1.318`). A start waiting on such a dialog does not run out the 90 s ready timer. The worker is flagged needs-you (memory only, `WorkerManager.needsYou()`; the Terminals window shows the
   badge), and its own thread gets one plain line through `talos-app post` (the same signed path main's notices use): which
-  prompt, and "open this thread in Terminals on the Mac to answer". The line is a system row, read as Talos speaking, so it says
-  "This thread's session" and never the thread's name (a name is something an agent's card or a hand edit can set). One line per dialog, and at most one per thread per kind of dialog in 10 minutes (kept in `workers/<id>/notice.json`, so a
+  question, and where on the Mac to answer it (`WorkerNotice.line`). The line is a system row, read as Talos speaking, so it says
+  "This thread" and never the thread's name (a name is something an agent's card or a hand edit can set). One line per dialog, and at most one per thread per kind of dialog in 10 minutes (kept in `workers/<id>/notice.json`, so a
   relaunch with the same dialog still open says nothing more; a record whose dialog is gone is closed at the first settled
   look after a relaunch and at every start). A clear failure of the post is tried three times and then shown
   in the Mac menu; a timeout is not retried, since `talos-app post` has no message key and it may have been sent. While starting, the pane is kept for the owner and the 90 s timer waits; a dialog nobody
@@ -1004,7 +1004,7 @@ Asked for by the owner on 2026-11-15; the rules below are the build lead's.
 A thread session's Claude Code pane can stop on a dialog only the owner may answer. For three known dialogs the owner now
 answers with a tap, on the iPhone, the web app or the Mac app, instead of in Terminals. **In scope:** folder trust (`trust`), MCP
 server consent (`mcp_consent`) and login (`login`), and on the Mac a plain numbered menu nobody names ("A menu nobody names" below).
-**Not in scope:** any other dialog Talos does not recognise; it keeps the thread line "This thread's session is waiting on a '<prompt>' prompt; open this thread in Terminals on the Mac to answer." (on Linux: "…; attach on <machine> to answer: talos-app supervise attach <id>") There is no
+**Not in scope:** any other dialog Talos does not recognise; it keeps the thread line "This thread is waiting for you to answer a question. Answer on your Mac: Mac Permissions & Startup → Advanced → Show my agent's screen, then pick this thread." (on Linux: "…; attach on <machine> to answer: talos-app supervise attach <id>") There is no
 Face ID or step-up: the tap is the approval. The first answer wins; every other face shows "Answered on <device>".
 
 **The tool permission and the agent's own question (Mac, pane-prompts rows 8 and 9).** When Claude Code asks its own permission question in

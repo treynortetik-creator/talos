@@ -295,7 +295,8 @@ struct AutoUpdaterCatchupTests {
   @Test func withAutomaticUpdatesOffItOffersFinishUpdateOnceAndAppliesOnlyOnThePress() throws {
     let r = try Rig()
     r.on.set(false)
-    let u = Self.launch(r, commit: r.b)
+    (r.healthyNow.set(false), r.mainCanRestart.set(false))  // the agent does not start: the press goes on all the same
+    let u = Self.launch(r, commit: r.b, hooks: { $0.relayBuild = { "unknown" } })
     Self.drive(r, u)
     #expect(r.head() == r.a && r.restartsOnto.get().isEmpty && r.spawns.get().isEmpty, "nothing applied")
     #expect(u.status == .finishUpdate(version: "1.5.0"))
@@ -307,6 +308,17 @@ struct AutoUpdaterCatchupTests {
     #expect(r.head() == r.b && r.restartsOnto.get() == [r.b], "the press ran the same catch-up")
     #expect(u.status == .done(version: "1.5.0"))
     #expect(r.posts.get().last == AutoUpdate.updatedLine("1.5.0", restarted: true))
+  }
+
+  @Test func aPressedFinishWhoseAgentStaysDownUsesUpNoTry() throws {
+    let r = try Rig()
+    (r.on.set(false), r.healthyNow.set(false))
+    let u = Self.launch(r, commit: r.b, proves: false, hooks: { $0.relayBuild = { "unknown" } })
+    u.tick()
+    u.finishCatchup()
+    Self.drive(r, u, max: 30)
+    #expect(r.head() == r.a && r.posts.get().last == AutoUpdate.agentStillDownFinishLine("1.5.0"), "\(r.posts.get())")
+    #expect(!FileManager.default.fileExists(atPath: u.catchupPath), "no try is counted")
   }
 
   /// A launch whose Main is never quiet: its wait runs out at the cap, and that counts as one try.
@@ -412,6 +424,17 @@ struct AutoUpdaterCatchupTests {
     #expect(r.posts.get() == [AutoUpdate.updatedLine("1.5.0", restarted: true)])
     #expect(!FileManager.default.fileExists(atPath: Self.pendingPath(r)))
     #expect(r.audit().contains("catchup_resumed"))
+  }
+
+  @Test func aRunCutOffInTheMiddleOfTheMoveIsPutBackAndThenFinished() throws {
+    let r = try Rig()
+    r.git(["fetch", "-q", "--tags", "origin"], in: r.checkout)
+    r.git(["checkout", "-q", r.b, "--", "."], in: r.checkout)  // git cut off: the app's files, HEAD still on the old commit
+    try Self.writePending(r, commit: r.b, old: r.a)
+    Self.drive(r, Self.launch(r, commit: r.b))
+    #expect(r.audit().contains("catchup_restore exit=0 ok=1"), "\(r.audit())")
+    #expect(r.head() == r.b && r.git(["status", "--porcelain"], in: r.checkout).isEmpty, "\(r.audit())")
+    #expect(r.posts.get() == [AutoUpdate.updatedLine("1.5.0", restarted: true)] && !FileManager.default.fileExists(atPath: Self.pendingPath(r)))
   }
 
   @Test func aResumedRunWhoseProofMissesPutsTheCheckoutBack() throws {

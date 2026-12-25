@@ -214,6 +214,32 @@ describe('a paired device signs in again', () => {
     expect(answers(dev)).toMatchObject([{ ok: false, reason: 'declined' }])
   })
 
+  test('a question closed or replaced is not a no: a paired device is sent nothing, a new one that the code is gone', async () => {
+    h = await startHarness()
+    const dev = await createDeviceKey()
+    const stranger = await createDeviceKey()
+    pin(dev)
+    for (const d of [dev, stranger]) {
+      const c = newCode()
+      await enroll(await frameFor(d, c, { signer: null }))
+      files().cancel(c.codeId)
+      await h.bridge.enrollment.poll()
+    }
+    // a cancelled file never pins, whatever else it says
+    const c = newCode()
+    await enroll(await frameFor(stranger, c, { signer: null }))
+    files().writeAnswer(c.codeId, { yes: true, device_id: stranger.deviceId, cancelled: true })
+    await h.bridge.enrollment.poll()
+    expect(files().codeIds()).toEqual([])
+    expect(answers(dev)).toEqual([])
+    expect(h.bridge.ctx.devices.pinnedKey(dev.deviceId)).toBeDefined()
+    expect(answers(stranger).map((a) => [a.ok, a.reason])).toEqual([
+      [false, 'code_unknown'],
+      [false, 'code_unknown'],
+    ])
+    expect(h.bridge.ctx.devices.pinnedKey(stranger.deviceId)).toBeUndefined()
+  })
+
   test('a stranger waiting on the same code is refused, and the paired device keeps its place', async () => {
     h = await startHarness()
     const dev = await createDeviceKey()

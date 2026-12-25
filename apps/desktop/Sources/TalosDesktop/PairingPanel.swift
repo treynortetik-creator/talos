@@ -53,7 +53,7 @@ final class PairingPanel: NSPanel, NSWindowDelegate {
   override func keyDown(with event: NSEvent) {}
   override func performKeyEquivalent(with event: NSEvent) -> Bool { false }
 
-  /// The title-bar X: before the owner confirmed it is "They don't match" (decline and end); after, it only hides the window.
+  /// The title-bar X: before the owner confirmed it cancels (nobody said no); after, it only hides the window.
   func windowShouldClose(_ sender: NSWindow) -> Bool {
     controller?.closeWindow()
     return false

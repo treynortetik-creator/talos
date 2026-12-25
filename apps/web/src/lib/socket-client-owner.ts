@@ -4,6 +4,7 @@ import { newUlid, ownValue, signOwnerFrame } from '@talos-app/protocol'
 import { newestSeq } from '../features/threads/readSeq.ts'
 import { type CardResolveInput, TalosClientError } from './client.ts'
 import { endNeedsYou } from './endNeedsYou.ts'
+import { createMovedHistory } from './movedHistory.ts'
 import { APP_REQUEST_SETTLE_MS, CONFIG_APPLY_MS, HISTORY_PAGE, REQUEST_TIMEOUT_MS } from './socket-constants.ts'
 import type { SocketCtx } from './socket-ctx.ts'
 import type { SocketClient } from './socket-types.ts'
@@ -30,6 +31,8 @@ export function createClientOwner(
 > {
   const { configWaiters, pending, set, settleConfig, signedTs, store } = c
   const paging: string[] = [] // the threads of the older pages asked for and not here yet
+  const window = createThreadWindow(store, c.cacheLimit, (id) => paging.includes(id))
+  const movedHistory = createMovedHistory(c)
   return {
     // CC-C3: session.control. Never queued (the bridge refuses a stale control anyway).
     async sendOwnerFrame(frame) {
@@ -184,7 +187,14 @@ export function createClientOwner(
       c.send({ type: 'thread.sleep', thread_ids: threadIds, asleep }) // the relay's answer changes the lists
       return true
     },
-    showThread: createThreadWindow(store, c.cacheLimit, (id) => paging.includes(id)),
+    showThread(id) {
+      const leave = window(id)
+      const hide = movedHistory.show(id)
+      return () => {
+        hide()
+        leave()
+      }
+    },
     async loadHistory(threadId, beforeSeq) {
       if (!c.canSend() || !store.getState().devicePinned) return { hasMore: false, unavailable: 'mac_offline' as const }
       const gen = c.resetGen
@@ -203,6 +213,7 @@ export function createClientOwner(
         )
         .finally(() => paging.splice(paging.indexOf(threadId), 1))
       if (gen !== c.resetGen) return { hasMore: true, stale: true as const }
+      movedHistory.paged(threadId)
       return { hasMore: page.has_more, ...(page.unavailable ? { unavailable: page.unavailable } : {}) }
     },
     uploadMedia: c.uploadMediaNow,

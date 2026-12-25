@@ -166,7 +166,7 @@ struct WorkerPromptRelayTests {
     #expect(r.wait(5) { log.all.count == 1 })
     usleep(1_200_000)  // timing-ok: a negative window, nothing may come in it
     #expect(log.all.count == 1, "\(log.all)")
-    #expect(log.all.first?.text == "This thread's session is waiting on a 'trust this folder' prompt; open this thread in Terminals on the Mac to answer.")
+    #expect(log.all.first?.text == "This thread is waiting for you: should it trust this folder? Answer on your Mac: \(MacWords.agentScreenPath), then pick this thread.")
     #expect(r.allEvents.filter { if case .needsYou = $0 { return true } else { return false } }.count == 1)
   }
 }

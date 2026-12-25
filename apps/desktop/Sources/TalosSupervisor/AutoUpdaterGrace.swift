@@ -45,11 +45,12 @@ extension AutoUpdater {
   func gateOK(_ ready: Ready) -> Bool {
     if !skipsMainGates {  // #1872: with setup never finished and no Main up there is none to be healthy or to restart: only the other gates apply
       let sdk = forced && hooks.sdkMainUp()
-      if !(sdk || hooks.healthy()) {
+      let pressed = ownerSkipsHealth(forced && forcedThreads.byOwner)
+      if !(sdk || pressed || hooks.healthy()) {
         gateBackoff(ready, notHealthy: true)
         return false
       }
-      if !hooks.mainCanRestart() {
+      if !(pressed && !hooks.mainIsUp()), !hooks.mainCanRestart() {
         gateBackoff(ready, notHealthy: false)
         return false
       }
@@ -60,20 +61,31 @@ extension AutoUpdater {
     return true
   }
 
+  /// The owner pressed Update now or Finish update (`pressed`) on a Mac whose agent does not run: the update may be what repairs it, so this
+  /// app's own health is not asked before the swap. The proof after it is, and puts the old version back. That proof needs the Talos server,
+  /// so with no answer from it nothing is begun: every release would fail it and be paused for a week.
+  func ownerSkipsHealth(_ pressed: Bool) -> Bool { pressed && !hooks.healthy() && hooks.relayBuild() != nil }
+
+  /// The owner pressed and the agent is down right now: when it is down afterwards too, that is not held against the release.
+  func agentDownAtPress(_ pressed: Bool) -> Bool { pressed && !skipsMainGates && !hooks.healthy() && !hooks.mainIsUp() }
+
   /// The wait doubles from `postponeFor` up to `gateBackoffCap`; the owner is told once, in plain words. Nothing was moved, so nothing is put back.
   func gateBackoff(_ ready: Ready, notHealthy: Bool) {
     let now = hooks.awake()
     gateFails += 1
     let wait = min(options.postponeFor * pow(2, Double(gateFails - 1)), AutoUpdate.gateBackoffCap)
-    if forced { fail(notHealthy ? AutoUpdate.notHealthyLine : AutoUpdate.cannotRestartLine) }
+    // #1618: then only the connection is down; it is also all that stops the owner's own press (`ownerSkipsHealth`)
+    let agentUp = notHealthy && (hooks.mainIsUp() || (forced && forcedThreads.byOwner))
+    if forced { fail(!notHealthy ? AutoUpdate.cannotRestartLine : agentUp ? AutoUpdate.notConnectedLine : AutoUpdate.notHealthyLine) }
     audit("postponed", ["version": ready.manifest.version, "why": (notHealthy ? UpdateWaitReason.appNotHealthy : .mainWouldNotRestart).logToken, "retry_s": "\(Int(wait))"])
     if !gateTold {
       gateTold = true
-      hooks.post(AutoUpdate.gateLine(ready.manifest.version, notHealthy: notHealthy))
+      hooks.post(AutoUpdate.gateLine(ready.manifest.version, notHealthy: notHealthy, agentUp: agentUp))
     }
     forced = false
-    gateWhy = AutoUpdate.postponedWhy(notHealthy: notHealthy)
-    sayPostponed(ready, why: AutoUpdate.postponedWhy(notHealthy: notHealthy))
+    let why = AutoUpdate.postponedWhy(notHealthy: notHealthy, agentUp: agentUp)
+    gateWhy = why
+    sayPostponed(ready, why: why)
     phase = .waiting(ready, QuietWait(since: ready.readyAt), notBefore: now + wait)
   }
 

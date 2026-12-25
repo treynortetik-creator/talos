@@ -50,7 +50,7 @@ export const isRunNowRow = (row: Pick<LedgerRow, 'actor' | 'binding'>): boolean 
 async function runnable(
   this: ScheduleService,
   jobId: string,
-): Promise<{ why: string } | { job: ScheduleT; d: Discovered }> {
+): Promise<{ why: string; held?: boolean } | { job: ScheduleT; d: Discovered }> {
   const d = await this.ensure()
   if (d.state !== 'ready') return { why: (d.adapter as ClosedAdapter).agentText() }
   const snap = await this.safeSnapshot()
@@ -61,7 +61,9 @@ async function runnable(
   const no = runNowRefusal.call(this, job, 'default')
   if (no.ok) return { job, d }
   return {
-    why: no.code === 'held' ? `Not started. ${no.message} The owner has to approve it in Schedules first.` : no.message,
+    why:
+      no.code === 'held' ? `Not started. ${no.message} Open the job in Schedules and press Review change.` : no.message,
+    held: no.code === 'held',
   }
 }
 
@@ -131,7 +133,8 @@ export function askRunNow(this: ScheduleService, jobId: string): Promise<ToolOut
     if (Number(ctx.store.kvGet(NOT_NOW_KEY(jobId)) ?? 0) > ctx.clock.now())
       return fail("Not asked: the owner said not now to running that job. Don't ask again for ten minutes.")
     const r = await runnable.call(this, jobId)
-    if ('why' in r) return fail(r.why)
+    if ('why' in r)
+      return fail(r.held ? `${r.why} Tell the owner this in one plain sentence. Asking again won't help.` : r.why)
     if (!this.relayTakesConfigCards()) return fail('Not asked: the relay has to be updated first.')
     const asked = yes('The owner has a card. The job runs only if they tap Run.')
     const open = ctx.store.kvGet(CARD_KEY(jobId))

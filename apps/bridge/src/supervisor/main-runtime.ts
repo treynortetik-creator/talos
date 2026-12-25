@@ -369,6 +369,54 @@ export class MainRuntime {
       await this.active.stop(opts)
     }).finally(applied)
   }
+  /** The start of SDK Main that a sign-in found running: its child may hold the old login. Any other start has the new one. */
+  private oldLogin?: { startId: string | undefined; failed: boolean }
+  /** SDK Main runs on the login from before a sign-in, and is started again once it is idle. */
+  private waitsForSignInRestart() {
+    const { phase, startId } = this.sdk.status()
+    return (
+      this.active === this.sdk &&
+      phase === 'running' &&
+      this.oldLogin !== undefined &&
+      this.oldLogin.startId === startId
+    )
+  }
+  /** Main failed to sign in. True: it did so on the old login, and is about to start with the new one, so nobody needs to sign in. */
+  oldLoginFailed(): boolean {
+    if (!this.oldLogin || !this.waitsForSignInRestart()) return false
+    this.oldLogin.failed = true
+    return true
+  }
+  /**
+   * Claude is signed in again. True: SDK Main sees to its own restart, and must not be stopped (a stop cuts its turn and removes the
+   * cut-turn marker): `renewSignIn` restarts a running one, now or once it is idle, and one that crashed or waits to start does so by itself.
+   */
+  async restartAfterSignIn(): Promise<boolean> {
+    if (this.active !== this.sdk) return false
+    const { phase, startId } = this.sdk.status()
+    if (phase === 'cleaning_up' || phase === 'waiting_to_restart' || this.sdk.startsLater()) return true
+    if (phase !== 'running') return false
+    this.oldLogin = { startId, failed: false }
+    await this.renewSignIn()
+    return true
+  }
+  /** One step in the queue, so no Stop, Restart or turn comes between the look and the start. It never starts a Main that is down. */
+  async renewSignIn() {
+    if (!this.waitsForSignInRestart()) return
+    await this.serial(async () => {
+      if (!this.oldLogin || !this.waitsForSignInRestart() || this.switching) return // a runtime switch starts Main itself
+      // a background agent is waited for too, but not once the old login has failed: it can't go on either
+      if (!(this.oldLogin.failed ? this.sdk.turnIdle() : this.sdk.restIdle())) return
+      this.starts++ // `startRuns`: a Restart from the phone must see this start, as any other
+      try {
+        await this.sdk.stop({ quiet: true })
+        await this.sdk.start()
+        await this.settleGaveUp()
+      } finally {
+        this.starts--
+      }
+    })
+  }
   /**
    * Ends the bridge this supervisor hosts for the SDK (the owner's restart of a hung or disconnected one): the next start launches a
    * new one. It runs in the queue, so it lands between a stop and the start after it. A pane's Main hosts none: nothing to close.

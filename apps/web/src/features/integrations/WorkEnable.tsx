@@ -2,6 +2,7 @@
 // dialog lists what leaves the work system and how long it is kept.
 import { useState } from 'react'
 import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
+import { macWords } from '../../lib/hostWords.ts'
 import { Button, Dialog, DialogContent, DialogDescription, DialogTitle } from '../../ui/index.ts'
 import { daysWord, useRelayLimits } from '../health/limits.ts'
 import { NOT_CONNECTED_LINE, useWriteBlock } from '../settings/offline.ts'
@@ -97,7 +98,7 @@ export function WorkEnableDialog({
             Cancel
           </Button>
           <Button disabled={busy || readOnly} onClick={confirm}>
-            {readOnly && block !== 'link' ? 'Mac is offline' : mode === 'enable' ? 'Turn on' : 'Turn off'}
+            {readOnly && block !== 'link' ? macWords('Mac is offline') : mode === 'enable' ? 'Turn on' : 'Turn off'}
           </Button>
         </div>
       </DialogContent>

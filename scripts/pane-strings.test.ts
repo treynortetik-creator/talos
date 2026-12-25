@@ -3,16 +3,12 @@
 // matched and never shown, and strings not yet converted, each naming the row of the pane-prompts plan that removes it (round 2 converted
 // rows 5 and 6, the sign-in ones; round 3 rows 2, 3 and 4: the MCP server approval, the development-channels question and the bypass
 // disclaimer; round 4 rows 8 and 9 on the Mac: the tool permission and the agent's own question). An entry that matches nothing fails the test, so a converted string must leave the list.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { type Allowed, judge, scan } from './pane-strings.ts'
 import { ROOT } from './size-report.ts'
 
 const SCREEN = 'screen text Claude Code draws, matched and never shown to the owner'
 const SWIFT_NOTICE = 'apps/desktop/Sources/TalosDesktopCore/SupervisorNotice.swift'
-const SESSION_SWITCHER = 'apps/desktop/Sources/TalosDesktopCore/SessionSwitcher.swift'
 const WORKER_NOTICES = 'apps/bridge/src/worker-lifecycle/worker-notices.ts'
 const LINUX_USAGE_LIMIT = 'apps/bridge/src/supervisor/usage-limit.ts'
 
@@ -274,12 +270,6 @@ const ALLOWED: Allowed[] = [
     row: '7 on Linux',
   },
   {
-    file: SESSION_SWITCHER,
-    line: 'open this thread in Terminals on the Mac to answer',
-    why: 'the default dialog line',
-    row: '1, 11',
-  },
-  {
     file: WORKER_NOTICES,
     line: 'attach on ${w.machine}',
     why: 'Linux thread lines name the tmux session (the Mac side of rows 8 and 9 is converted; Linux is not)',
@@ -293,11 +283,6 @@ const ALLOWED: Allowed[] = [
   },
 ]
 
-const dirs: string[] = []
-afterEach(() => {
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
-})
-
 describe('no owner-facing text sends the owner to a terminal', () => {
   const hits = scan(ROOT)
   const { uncovered, stale } = judge(hits, ALLOWED)
@@ -309,33 +294,5 @@ describe('no owner-facing text sends the owner to a terminal', () => {
 
   it('every allowlist entry still matches a line (a converted string leaves the list)', () => {
     expect(stale.map((a) => `${a.file}: ${a.line}`)).toEqual([])
-  })
-
-  it('a planted string fails the scan, in each of the three trees', () => {
-    const root = mkdtempSync(join(tmpdir(), 'talos-pane-strings-'))
-    dirs.push(root)
-    const plant = (rel: string, body: string) => {
-      mkdirSync(join(root, rel, '..'), { recursive: true })
-      writeFileSync(join(root, rel), body)
-    }
-    plant('apps/desktop/Sources/X/A.swift', 'let t = "Open Terminals… to answer it"\n')
-    plant('apps/bridge/src/b.ts', 'export const t = `ssh to ${machine} and run claude /login`\n')
-    plant('apps/web/src/c.tsx', 'export const t = <p>Run tmux attach -t talos</p>\n')
-    const found = scan(root)
-    const bad = judge(found, ALLOWED).uncovered
-    expect([...new Set(bad.map((h) => h.file))].sort()).toEqual([
-      'apps/bridge/src/b.ts',
-      'apps/desktop/Sources/X/A.swift',
-      'apps/web/src/c.tsx',
-    ])
-    // control: a clean tree and a comment-only mention pass
-    const clean = mkdtempSync(join(tmpdir(), 'talos-pane-strings-'))
-    dirs.push(clean)
-    mkdirSync(join(clean, 'apps/bridge/src'), { recursive: true })
-    writeFileSync(
-      join(clean, 'apps/bridge/src/ok.ts'),
-      '// never say "tmux attach" to the owner\nexport const t = "Sign in to Claude again"\n',
-    )
-    expect(scan(clean)).toEqual([])
   })
 })

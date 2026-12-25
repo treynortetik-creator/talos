@@ -26,7 +26,7 @@ const placeable = (m: MessageT) => m.seq === undefined && m.kind !== 'card'
 /** A history page (oldest first) with each unnumbered row placed after the numbered row it follows. */
 export function placePage(page: readonly MessageT[]): MessageT[] {
   // A page cut by size can open on rows whose numbered row was left out: they go just before the page's first number.
-  let last = Math.max(0, (page.find((m) => m.seq !== undefined)?.seq ?? 0) - 1)
+  let last = (page.find((m) => m.seq !== undefined)?.seq ?? 1) - 1
   return page.map((m) => {
     if (m.seq !== undefined) last = m.seq
     return placeable(m) ? { ...m, placeSeq: last } : m

@@ -1,10 +1,12 @@
 // The one truthful status line for a media file that is coming back from the Mac or did not.
 import { RELAY_STORAGE_LOW } from '@talos-app/protocol'
+import { macWords } from '../../lib/hostWords.ts'
 /** `unopened`: the relay did not answer or this browser cannot draw the file, so the line blames neither the file nor the Mac. */
 export const unopenedText = (what: string) => `Couldn't open ${what} here. Try again, or open it on another device.`
 /** The relay has no room for the file (#2327): said as that, not as a Mac that is offline. */
 export const relayFullText = (what: string) => `Couldn't load ${what}. ${RELAY_STORAGE_LOW.message}`
-export const failedText = (what: string) => `Couldn't load ${what}. Your Mac may be offline, or the file is gone.`
+export const failedText = (what: string) =>
+  macWords(`Couldn't load ${what}. Your Mac may be offline, or the file is gone.`)
 
 /** One truthful line for a file that is coming back from the Mac or did not: never "Loading" forever. */
 export function MediaStatus({

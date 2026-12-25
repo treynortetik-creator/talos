@@ -558,6 +558,12 @@ export class MainSdkHost {
   held() {
     return this.heldWhy !== ''
   }
+  /** No child runs and a later tick starts one: the start waits for the Mac app, or for another process to let go. */
+  startsLater() {
+    if (this.child) return false // `heldWhy` stays set until the child runs, and this one may have read the old login
+    if (this.state.phase === 'starting') return this.heldWhy !== ''
+    return this.state.phase === 'blocked' && !this.blockedStop && this.due <= this.recheckUntil
+  }
   private newTurnState() {
     this.epoch = randomUUID()
     this.putInventory()

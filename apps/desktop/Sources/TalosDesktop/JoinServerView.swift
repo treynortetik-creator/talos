@@ -8,6 +8,8 @@ struct JoinServerButtons {
   var primary: () -> Void
   /// A line under the joined host (settings says whether the agent must be started or restarted).
   var note: String?
+  /// After going back to an earlier server the same button: the agent has to connect there too. Setup has only Close: its own steps start it.
+  var alsoAfterUndo = false
 }
 
 /// The screen: one field, then the host to confirm, the answer, and what to do about it. The look is the setup's (`OB`), in both places.
@@ -39,6 +41,8 @@ struct JoinServerContent: View {
       case .stuck(let why): stuck(why)
       case .askReplace(let why, _): replace(why)
       case .joined(let host): done(nil, host: host, button: joined.primaryLabel, action: joined.primary, note: joined.note)
+      case .undone(let host) where joined.alsoAfterUndo:
+        done(JoinCopy.undone(host: host), button: joined.primaryLabel, action: joined.primary, note: joined.note)
       case .undone(let host): done(JoinCopy.undone(host: host), button: JoinCopy.closeButton, action: { back?() }, note: nil)
       case .refused(let why): refused(why)
       case .trouble(let t): trouble(JoinCopy.trouble(t))

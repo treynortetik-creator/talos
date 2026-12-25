@@ -118,6 +118,7 @@ final class JoinServerModel: ObservableObject {
           self?.finished(r, kind: .join)
         }
       case .runUndo:
+        bridgeWillConnect = false  // only a first join connects by itself
         deps.log("join: going back started")
         let run = deps.undo
         Task { [weak self] in

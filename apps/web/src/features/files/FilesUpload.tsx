@@ -5,7 +5,7 @@
 import { FILES_PUT_FEATURE, FILES_PUT_MAX_BYTES, type Host } from '@talos-app/protocol'
 import { type DragEvent, useEffect, useRef, useState } from 'react'
 import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
-import { hostFrom } from '../../lib/hostWords.ts'
+import { hostFrom, macWords } from '../../lib/hostWords.ts'
 import { UploadStalledError, uploadWithStallLimit } from '../../lib/uploadStall.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { cn } from '../../ui/cn.ts'
@@ -29,7 +29,9 @@ export const UPLOAD_TEXT = {
   nameTooLong: (name: string) => `${name} has a name over ${NAME_MAX} characters. Shorten the name and try again.`,
   tooLarge: (name: string) => `${name} is larger than 50 MB.`,
   failed: "Your Mac didn't take that file. Try again.",
-  offline: "Your Mac is offline, so files can't be put in its folders.",
+  get offline() {
+    return macWords("Your Mac is offline, so files can't be put in its folders.")
+  },
 } as const
 
 /** Why the bytes did not go up: the client's or the relay's reason (no room, a limit, too big), else that they never got there. */

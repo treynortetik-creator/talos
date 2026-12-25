@@ -208,7 +208,7 @@ public enum SupervisorNotice {
     if text.hasPrefix(needsYou) { return !(waiting && (phase == .running || phase == .starting || onSdk)) }
     if text == configUnreadable { return false }  // it stands for the whole run: no start can follow it
     let failures = [stoppedRestarting, resumeFailed, confirmFailed, blocked, couldNotStart, crashedNoRestart, cleanExitLoop]
-    if failures.contains(where: { text.hasPrefix($0) }) { return phase == .running || phase == .starting }
+    if failures.contains(where: { text.hasPrefix($0) }) { return phase == .running || phase == .starting || agentBack }
     return false
   }
 

@@ -3,6 +3,7 @@ import type { InboxItemT } from '@talos-app/protocol'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { shortAge } from '../../lib/format.ts'
+import { isDeletedThread } from '../../lib/unreadUpdate.ts'
 import { Button } from '../../ui/index.ts'
 import { useNow } from '../cards/util.ts'
 import { fetchDone, restoreInboxItem } from './done.ts'
@@ -14,6 +15,7 @@ export function DoneList() {
   const client = useTalosClient()
   const stored = useTalos((s) => s.inbox)
   const states = useTalos((s) => s.inboxStates)
+  const config = useTalos((s) => s.config)
   const now = useNow(60_000)
   const [fetched, setFetched] = useState<InboxItemT[] | null>(null)
   const [cut, setCut] = useState(false)
@@ -42,7 +44,9 @@ export function DoneList() {
   // The relay's list plus what this session finished (not yet on the relay); an item the store now holds as anything else
   // (just restored) is off the list at once.
   const items = useMemo(() => {
-    const byId = new Map<string, InboxItemT>((fetched ?? []).map((i) => [i.id, i]))
+    const byId = new Map<string, InboxItemT>()
+    // the relay still lists what came into a thread that was deleted since
+    for (const i of fetched ?? []) if (!isDeletedThread(config, i.thread)) byId.set(i.id, i)
     // Another tab restored an item this list still holds: the store has no row for it, but the relay's update said so.
     for (const [id, state] of Object.entries(states ?? {})) if (state !== 'done') byId.delete(id)
     for (const s of stored) {
@@ -50,7 +54,7 @@ export function DoneList() {
       else byId.delete(s.id)
     }
     return [...byId.values()].sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts))
-  }, [fetched, stored, states])
+  }, [fetched, stored, states, config])
 
   const restore = async (it: InboxItemT) => {
     setNote(`Restored to ${it.priority === 'low' ? 'Other' : 'Priority'}.`)

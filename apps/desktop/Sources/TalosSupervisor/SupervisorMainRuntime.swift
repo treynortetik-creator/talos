@@ -43,6 +43,8 @@ struct MainRuntimeState {
   var relayTold = false
   /// When (the supervisor's clock) `heldByLiveServer` last looked for a tmux server of ours.
   var heldLookAt: Double = -.infinity
+  /// Since when those looks have got no answer (nil: the last one did).
+  var heldUnansweredSince: Double?
   /// The reason the last switch to the SDK was refused before its pane stopped (told once per reason; `SupervisorMainFallback.swift`).
   var switchRefusal: String?
   /// #1806: where the helper check before a switch stands (`idle`: not asked or asked and not ready; `asking`: on its thread; `ready`), when it was
@@ -85,6 +87,8 @@ extension Supervisor {
   static let switchFile = "run/main-sdk-switch"
   /// How often the hold is written again while Main waits for its idle (seconds): the bridge lets the file lapse at 120 s (`MAIN_SWITCH_STALE_MS`).
   static let switchHoldRewriteEvery: Double = 30
+  /// How long the look for an older tmux server may go unanswered before the start is said to have failed (seconds).
+  static let heldUnansweredFor: Double = 60
 
   /// The epoch ms of the hold's first write, in a file of its own so `run/main-sdk-switch` stays the bare word. Written with every refresh (so its
   /// time stays fresh) and removed with the hold. The bridge measures its 15-minute cap from it (`MAIN_SWITCH_FIRST_FILE`).
@@ -143,7 +147,7 @@ extension Supervisor {
   /// attach to, and asking would run tmux on every launch (a tmux that crashes, like the bundled 3.8, then left "can't reach its background
   /// window"). True when it settled on the SDK. A server that runs keeps today's attach, so two Mains never share one conversation.
   func settledOnSdkBeforeAttach() -> Bool {
-    let serverRuns = options.ownTmuxSocket.map { options.serverCheck($0) } ?? host.tmuxServerRuns
+    let serverRuns = options.ownTmuxSocket.map { options.serverCheck($0) ?? true } ?? host.tmuxServerRuns
     guard options.readsMainRuntime, !configUnreadable, !serverRuns else { return false }
     readMainRuntime()
     return mainRuntime.desired == .sdk && mainRuntimeBlocksPane()
@@ -198,14 +202,23 @@ extension Supervisor {
   /// The one place Main settles on the SDK, so every way there (a relaunch's attach, a cold start, a restart, the tick's switch) passes it. A host
   /// that is not tmux answers "nothing runs" without asking anything, which is no proof when a tmux server of ours is alive: a pane Main from
   /// before may still run on it, and an SDK Main beside it would be two Mains on one conversation. Then Main is held, plainly, with no SDK
-  /// pane file, and the look is repeated (every 10 s from the tick, at once from a start) until the server is gone.
+  /// pane file, and the look is repeated (every 10 s from the tick, at once from a start) until the server is gone. A look with no answer holds
+  /// Main just the same, but is said to be a failed start only after `heldUnansweredFor` (#2393: right after a restart `ps` can be slow).
   private func heldByLiveServer() -> Bool {
     guard host.kind != .tmux, let socket = options.ownTmuxSocket else { return false }
     let now = clock.now()
     let held = phase == .stopped(.startFailed(MainRuntimeChoice.earlierAgentLine))
-    if held, now >= mainRuntime.heldLookAt, now - mainRuntime.heldLookAt < 10 { return true }
+    let unanswered = mainRuntime.heldUnansweredSince
+    if held || unanswered != nil, now >= mainRuntime.heldLookAt, now - mainRuntime.heldLookAt < 10 { return true }
     mainRuntime.heldLookAt = now
-    guard options.serverCheck(socket) else { return false }
+    let runs = options.serverCheck(socket)
+    mainRuntime.heldUnansweredSince = runs == nil ? unanswered ?? now : nil
+    guard runs != false else { return false }
+    // a switch whose pane was just stopped is not looked at again by the tick, so it is said at once
+    if runs == nil, !held, !mainRuntime.switching, now - (unanswered ?? now) < Self.heldUnansweredFor {
+      if unanswered == nil { audit("sdk_held_no_answer", [:]) }
+      return true
+    }
     if !held {
       audit("sdk_held_server_alive", [:])
       fail(.startFailed(MainRuntimeChoice.earlierAgentLine))

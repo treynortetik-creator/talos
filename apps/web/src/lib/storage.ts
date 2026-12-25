@@ -17,7 +17,16 @@ export interface Storage {
   /** Every value in the store, in key order. */
   all<T>(store: StoreName): Promise<T[]>
   clear(store: StoreName): Promise<void>
+  /**
+   * Deletes everything the message boxes of these (deleted) threads kept in `drafts`, and refuses later writes for them: a box still
+   * open on one saves its words as it closes. The list given last is the one that counts. Optional, like `putSync`.
+   */
+  forgetDrafts?(threads: ReadonlySet<string>): Promise<void>
 }
+
+/** A key in `drafts` is a thread's id, or `<what>:<thread id>` (a thread id never holds a colon). */
+const isDraftOf = (threads: ReadonlySet<string>, key: string): boolean =>
+  threads.has(key.slice(key.lastIndexOf(':') + 1))
 
 export const DB_NAME = 'talos-app'
 const DB_VERSION = 2 // 2: the `schedules` store (docs/SCHEDULES.md S5.2)
@@ -167,8 +176,11 @@ export function createIdbStorage(): Storage {
       }
     }
   }
+  let gone: ReadonlySet<string> = new Set()
+  const refused = (store: StoreName, key: string) => store === 'drafts' && isDraftOf(gone, key)
   return {
     async get<T>(store: StoreName, key: string) {
+      if (refused(store, key)) return undefined
       try {
         const raw = ls()?.getItem(pendingKey(store, key))
         if (raw) {
@@ -182,10 +194,12 @@ export function createIdbStorage(): Storage {
       return (await run(store, (d) => d.get(store, key))) as T | undefined
     },
     async put(store, key, value) {
+      if (refused(store, key)) return
       dropPending(store, key)
       await run(store, (d) => d.put(store, value, key), key)
     },
     putSync(store, key, value) {
+      if (refused(store, key)) return
       let raw: string | undefined
       try {
         raw = JSON.stringify(value)
@@ -216,6 +230,20 @@ export function createIdbStorage(): Storage {
       } catch {}
       await run(store, (d) => d.clear(store), { clear: true })
     },
+    async forgetDrafts(threads) {
+      gone = threads
+      if (threads.size === 0) return
+      try {
+        const l = ls()
+        const prefix = pendingKey('drafts', '')
+        for (const k of l ? Object.keys(l) : [])
+          if (k.startsWith(prefix) && isDraftOf(threads, k.slice(prefix.length))) l?.removeItem(k)
+      } catch {}
+      const keys = (await run('drafts', (d) => d.getAllKeys('drafts'))) ?? []
+      await Promise.all(
+        keys.filter((k) => isDraftOf(threads, k)).map((k) => run('drafts', (d) => d.delete('drafts', k), k)),
+      )
+    },
   }
 }
 
@@ -228,24 +256,30 @@ export function createMemoryStorage(): Storage {
     stores.set(n, m)
     return m
   }
+  let gone: ReadonlySet<string> = new Set()
+  const refused = (store: StoreName, key: string) => store === 'drafts' && isDraftOf(gone, key)
   return {
     async get<T>(store: StoreName, key: string) {
       return s(store).get(key) as T | undefined
     },
     async put(store, key, value) {
-      s(store).set(key, value)
+      if (!refused(store, key)) s(store).set(key, value)
     },
     async del(store, key) {
       s(store).delete(key)
     },
     putSync(store, key, value) {
-      s(store).set(key, value)
+      if (!refused(store, key)) s(store).set(key, value)
     },
     async all<T>(store: StoreName) {
       return [...s(store).entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, v]) => v as T)
     },
     async clear(store) {
       s(store).clear()
+    },
+    async forgetDrafts(threads) {
+      gone = threads
+      for (const k of [...s('drafts').keys()]) if (isDraftOf(threads, k)) s('drafts').delete(k)
     },
   }
 }

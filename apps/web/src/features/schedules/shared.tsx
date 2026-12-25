@@ -4,7 +4,7 @@ import type { Host, SchedulerHealthT, ScheduleT } from '@talos-app/protocol'
 import { type ReactNode, useId } from 'react'
 import { useTalos } from '../../lib/client.ts'
 import { type Failure, failure, type Said } from '../../lib/failure.ts'
-import { placeWords } from '../../lib/hostWords.ts'
+import { macWords, placeWords } from '../../lib/hostWords.ts'
 import { isPlainReason } from '../../lib/plainReason.ts'
 import { cn } from '../../ui/cn.ts'
 import { FailureNote } from '../../ui/FailureNote.tsx'
@@ -112,7 +112,7 @@ export function refusalWords(e: unknown): string {
     case 'held':
       return 'On hold: review the change first'
     case 'mac_offline':
-      return 'Your Mac is offline. Try again when it is back.'
+      return macWords('Your Mac is offline. Try again when it is back.')
     case 'schedule_not_found':
       return 'That job is gone.'
     case 'internal':

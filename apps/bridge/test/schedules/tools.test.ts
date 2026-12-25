@@ -159,6 +159,11 @@ describe('schedule_run_now', () => {
     expect(runs(h)).toBe(0)
   })
 
+  test('a changed job that is off or not due today is refused before any card', () => {
+    const changed = { today: 'not_due', changed_outside: true, permissions: 'auto', kind: 'claude', meta: {} }
+    expect(runNowRefusal.call({} as never, changed as never, 'default')).toMatchObject({ ok: false, code: 'held' })
+  })
+
   test("the agent's card call with run_now is refused", async () => {
     h = await startSched({ jobs: [draft()], relay: CARD_RELAY })
     const res = await h.bridge.callTool('card', {

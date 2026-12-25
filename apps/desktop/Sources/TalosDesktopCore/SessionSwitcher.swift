@@ -367,7 +367,9 @@ public enum WorkerNotice {
     // the questions that have a card and a popup (MCP server, bypass disclaimer, development channel): this line is what the owner gets when
     // no card could be made for it, and it names no terminal. The Linux supervisor's `lines.dialog` says the same
     case .mcpConsent, .bypassDisclaimer, .devChannels: return noCardLine(screen)
-    default: return "This thread's session is waiting on a '\(promptName(screen))' prompt; open this thread in Terminals on the Mac to answer."
+    // the words of the phone's line for the same question (`dialogFallbackLine` in the protocol's dialog-card.ts)
+    case .trust: return "This thread is waiting for you: should it trust this folder? Answer on your Mac: \(MacWords.agentScreenPath), then pick this thread."
+    default: return "This thread is waiting for you to answer a question. Answer on your Mac: \(MacWords.agentScreenPath), then pick this thread."
     }
   }
 }

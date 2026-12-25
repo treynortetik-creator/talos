@@ -283,7 +283,7 @@ describe('deleted thread unread', () => {
     expect(st().unread).toEqual({ old: 2 })
   })
 
-  it('search on this device no longer finds a deleted thread`s messages, live or after it was off during the delete', async () => {
+  it('a deleted thread`s messages, cards, Inbox items and drafts leave this device, live or after it was off during the delete', async () => {
     const found = () => {
       const all = filtersFor({ threadId: '', from: 'any', hasFile: false, range: 'any' }, 0)
       return searchCached(st().messages, 'words', all, 'newest').map((h) => h.thread_id)
@@ -301,7 +301,11 @@ describe('deleted thread unread', () => {
     // a device that was off holds the old copy, and hears of the delete from `ready`
     client.close()
     const storage = createMemoryStorage()
-    await storage.put('cache', 'snapshot', { messages: saved, threads: [...cfg.threads, old, archived], config: cfg })
+    const cards = ['old', 'general'].map((thread_id) => ({ id: thread_id, thread_id, state: 'done' }))
+    const inbox = ['old', 'general'].map((thread) => ({ id: thread, thread, state: 'read' }))
+    const threads = [...cfg.threads, old, archived]
+    await storage.put('cache', 'snapshot', { messages: saved, threads, config: cfg, cards, inbox })
+    for (const key of ['old', 'aside:old', 'general']) await storage.put('drafts', key, key)
     client = createSocketClient({
       storage,
       wsUrl: 'ws://relay.test/ws',
@@ -315,6 +319,9 @@ describe('deleted thread unread', () => {
     ws.open()
     readyWith({ agent_config: gone.config, threads: gone.config.threads })
     expect(found().sort()).toEqual(['archived', 'general'])
+    expect([...st().cards, ...st().inbox].map((x) => x.id)).toEqual(['general', 'general'])
+    await storage.put('drafts', 'old', 'a box that closes late')
+    expect(await storage.all('drafts')).toEqual(['general'])
     await vi.waitFor(async () => {
       const snap = await storage.get<{ messages: object }>('cache', 'snapshot')
       expect(Object.keys(snap?.messages ?? {}).sort()).toEqual(['archived', 'general'])

@@ -11,6 +11,7 @@ import {
 import { useEffect, useRef, useState } from 'react'
 import { TalosClientError, useTalosClient } from '../../lib/client.ts'
 import { type Failure, failure, type Said } from '../../lib/failure.ts'
+import { macWords } from '../../lib/hostWords.ts'
 import { isPlainReason } from '../../lib/plainReason.ts'
 import type { MemoryFolders } from '../../lib/v2Client.ts'
 import { useFeature } from '../../lib/v2Client.ts'
@@ -30,7 +31,9 @@ export const MEMORY_FOLDERS_TEXT = {
   intro:
     'Pick the folders of your agent folder where thread sessions may look up notes. Nothing else in the agent folder is opened to that lookup.',
   loading: 'Asking your Mac…',
-  offline: "Your Mac is offline, so the folders can't be listed or saved now.",
+  get offline() {
+    return macWords("Your Mac is offline, so the folders can't be listed or saved now.")
+  },
   notSaved: "Your Mac didn't get this, so nothing was saved. Try again when it's online.",
   updateMac: 'Update Talos on your Mac to pick Memory folders here.',
   changedElsewhere: 'Your folder choice was changed on another device or tab. Review the ticks, then Save again.',

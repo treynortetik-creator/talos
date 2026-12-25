@@ -95,9 +95,9 @@ stub_install() {
 # the kit: every tree carries a stand-in plugin-release.py (logs its arguments, exits ENSURE_RC when set) and the real _talos_py.sh; commit K swaps in the real one
 ENSURE_STUB="$T/ensure-stub.py"; mkdir -p "$SRC/kit/scripts"; cp "$HERE/../../kit/scripts/_talos_py.sh" "$SRC/kit/scripts/"
 printf 'import os, sys\nif sys.argv[1:2] == ["paths"]:\n    print("vendor=" + os.environ.get("STUB_VENDOR", "")); sys.exit(0)\nif os.environ.get("STUBLOG"): open(os.environ["STUBLOG"], "a").write("kit-ensure " + " ".join(sys.argv[1:]) + "\\n")\nif os.environ.get("ENSURE_RC"): print(os.environ.get("ENSURE_MSG") or "stand-in ensure refused"); sys.exit(int(os.environ["ENSURE_RC"]))\n' > "$ENSURE_STUB"; cp "$ENSURE_STUB" "$SRC/kit/scripts/plugin-release.py"
-stub_install A; echo '{}' > "$SRC/package.json"; printf 'node_modules/\ndist/\n__pycache__/\n.env.*\nplugins/talos-app-mod/.claude-plugin/types/\n' > "$SRC/.gitignore"
+stub_install A; echo old | tee "$SRC/gone.txt" > "$SRC/gone-too.txt"; echo '{}' > "$SRC/package.json"; printf 'node_modules/\ndist/\n__pycache__/\n.env.*\nplugins/talos-app-mod/.claude-plugin/types/\n' > "$SRC/.gitignore"
 git -C "$SRC" add -A; git -C "$SRC" commit -qm A; A="$(git -C "$SRC" rev-parse HEAD)"
-stub_install B; echo '{"v":2}' > "$SRC/package.json"
+stub_install B; rm "$SRC/gone.txt" "$SRC/gone-too.txt"; echo '{"v":2}' > "$SRC/package.json"   # two files the release no longer has
 git -C "$SRC" add -A; git -C "$SRC" commit -qm B; B="$(git -C "$SRC" rev-parse HEAD)"
 # commit R: the REAL install.sh answers --rollback (an install is a stub that logs and succeeds)
 cp "$INSTALL" "$SRC/apps/desktop/scripts/install-real.sh"
@@ -242,6 +242,9 @@ else bad "dirty at swap: exit $rc, result $(res), log: $(cat "$STUBLOG")"; fi
 # --restore after a way back that was cut off: HEAD on the release, a file missing, git's lock left, and a file somebody edited
 fresh; prepare; rm "$T/co/package.json"; echo mine > "$T/co/.gitignore"; : > "$T/co/.git/index.lock"; bash "$APPLY" --restore --checkout "$T/co" --to main --commit "$B" --result "$T/r.json" >/dev/null 2>&1; rc=$?
 if [ "$rc" = 0 ] && on_main && head_is "$A" && [ -z "$(git -C "$T/co" status --porcelain)" ] && [ "$(cat "$T"/changed-files-*/.gitignore)" = mine ] && [ "$(cat "$T/r.json")" = '{"v":1,"ok":true,"step":"restore"}' ]; then ok "--restore finishes a way back that was cut off, and keeps a copy of an edited file"; else bad "--restore: exit $rc"; fi
+# ... and cut off before HEAD moved, with an edit in a file the release no longer has: that one is copied, the unchanged one is not
+fresh; rm -rf "$T"/changed-files-*; echo mine > "$T/co/gone.txt"; bash "$APPLY" --restore --checkout "$T/co" --to main --commit "$B" --result "$T/r.json" >/dev/null 2>&1; rc=$?
+if [ "$rc" = 0 ] && head_is "$A" && [ "$(cat "$T/co/gone.txt")" = old ] && [ "$(cat "$T"/changed-files-*/*)" = mine ]; then ok "--restore keeps a copy of an edited file that the release no longer has"; else bad "--restore, a file the release no longer has: exit $rc"; fi
 
 fi
 

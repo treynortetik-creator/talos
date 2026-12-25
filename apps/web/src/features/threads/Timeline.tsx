@@ -21,6 +21,8 @@ import { shownChoicesIds } from './ChoiceButtons.tsx'
 import { FoldedCards, freePlace, useCardsFold, useFoldOpener } from './cardsFold.tsx'
 import { DayLine, UnreadLine } from './DividerLines.tsx'
 import { EmptyThread } from './EmptyThread.tsx'
+import { typeLook, useFarRows } from './farRows.ts'
+import { type HeldPlace, heldPlace } from './holdPlace.ts'
 import { JumpCorner } from './JumpCorner.tsx'
 import {
   FOLLOW_NEW_TEXT,
@@ -47,6 +49,7 @@ import { dropLine, keepLine, lineWaits, noteLine } from './readerLine.ts'
 import { ReadAlongProvider, useThreadReading } from './readMark.ts'
 import { TurnOutline } from './TurnOutline.tsx'
 import { oldestStoredKey, rewoundMessages } from './timelineRows.ts'
+import { carryOn } from './timelineScroll.tsx'
 import { useImageViewer } from './useImageViewer.ts'
 import { useReplySound } from './useReplySound.ts'
 import { useAgentName, useThreadName } from './useThreads.ts'
@@ -60,6 +63,9 @@ const NO_INBOX: InboxItemT[] = []
 
 // scrollTop can have fractional pixels while the heights are rounded.
 const atBottom = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight <= 1
+
+/** No scroll by hand for this long: the flick is over. */
+const AT_REST_MS = 150
 
 export function Timeline({
   threadId,
@@ -130,6 +136,7 @@ export function Timeline({
   const [olderError, setOlderError] = useState<string | null>(null)
   const stick = useRef(true)
   const content = useRef<HTMLDivElement>(null)
+  useFarRows(content, rows.length)
   const footerBox = useRef<HTMLDivElement>(null)
   /**
    * The owner scrolled up away from the end and has not come back: growth inside the thread does not follow. Set from the
@@ -291,6 +298,8 @@ export function Timeline({
   const above = [oldestStoredKey(rows), firstMessage, hasMore, older === 'mac_offline', macOnline, olderError].join(' ')
   const aboveDrawn = useRef(above)
   const readFrom = useRef<Places | null>(null)
+  /** The line a reader has at the top of the view (holdPlace.ts). */
+  const place = useRef<HeldPlace | null>(null)
   if (above !== aboveDrawn.current && scrollRef.current)
     readFrom.current = leftEnd.current ? placesInView(scrollRef.current) : null
   useLayoutEffect(() => {
@@ -303,6 +312,7 @@ export function Timeline({
     if (!backToPlace(el, from)) return
     dropLine()
     lastTop.current = el.scrollTop // our own scroll: it says nothing about the owner
+    place.current?.note(el) // the new rows take some of their height only after this
     sweepPlaces(true)
   }, [above, scrollRef])
 
@@ -374,11 +384,22 @@ export function Timeline({
     sweepPlaces(true)
     return true
   }, [])
+  /** When a scroll by hand last moved the thread. A flick runs on long after the finger went: each step belongs to the one before. */
+  const handAt = useRef(Number.NEGATIVE_INFINITY)
+  /** A finger that scrolled and now rests may go on: the scroll ends when it lifts. One that only presses is no scroll. */
+  const handMoves = useCallback(
+    () =>
+      performance.now() - handAt.current < AT_REST_MS || (finger.current && handAt.current > Number.NEGATIVE_INFINITY),
+    [],
+  )
+  const atRest = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useEffect(() => () => clearTimeout(atRest.current), [])
   const lifted = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEffect(() => () => clearTimeout(lifted.current), [])
   const fingerDown = () => {
     clearTimeout(lifted.current)
     finger.current = true
+    handAt.current = Number.NEGATIVE_INFINITY // a touch stops the flick
     untouched.current = false // the owner is aiming at something here
   }
   const fingerUp = () => {
@@ -556,6 +577,9 @@ export function Timeline({
       line: footerBox.current?.offsetHeight ?? 0,
     })
     let last = measure()
+    let look = `${el.clientWidth} ${typeLook()}`
+    const here = heldPlace(body)
+    place.current = here
     /**
      * The status line under the last row grew ("Waiting for..." became the two-row "Can't reach Claude...", #2083) and it was
      * whole in view before, by the sizes from before the growth. A view a few pixels short of the end counts: nothing looked
@@ -571,41 +595,80 @@ export function Timeline({
         was.height - el.scrollTop - was.view <= (LINE_IN_VIEW_PX * TEXT_SIZE_PERCENT[getTextSize()]) / 100
       )
     }
-    const ro = new ResizeObserver(() => {
+    /** Puts the line a reader has at the top back where it was. False: there is none to keep. */
+    const holdLine = (atOnce = false): boolean => {
+      if (reading.glideRunsOn()) return false
+      if (!atOnce && handMoves()) {
+        // iOS up to 26 stops a flick for a scroll of ours: the line goes along with the hand (holdPlace.ts), and is put right at rest.
+        // Not for another width or text size (`atOnce`): that moves the line by whole screens
+        clearTimeout(atRest.current)
+        atRest.current = setTimeout(() => {
+          if (!holdLine()) here.note(el)
+        }, AT_REST_MS)
+        return true
+      }
+      const from = el.scrollTop
+      if (!here.hold(el, lastTop.current)) return false
+      if (el.scrollTop === from) return true
+      carryOn(el, el.scrollTop - from)
+      turnScrollTop.current = el.scrollTop // our own scroll, as in follow()
+      lastTop.current = el.scrollTop
+      sweepPlaces(true)
+      return true
+    }
+    /** The thread or its view has another size. True: the line at the top was kept. */
+    const settle = (): boolean => {
       const lineGrew = visibleLineGrew() // first: it also takes the sizes the next change is compared with
-      if (viewerOpen.current || editingInside(el)) return
+      const end = endBox.current
+      const now = `${el.clientWidth} ${typeLook()}`
+      const turned = look !== now // another width or text size
+      look = now
+      /** The view itself changed, at the end: the window, a turned phone, the keyboard. */
+      const atEnd = end !== null && !leftEnd.current && (turned || end.clientHeight !== el.clientHeight)
+      if (editingInside(el)) return holdLine(turned)
+      if (viewerOpen.current) {
+        if (!atEnd) return holdLine(turned)
+        pinToBottom(el) // the phone was turned to look at a picture
+        return false
+      }
       if (cardLink.current === 'open' && linked.current?.isConnected) {
         // the card and what is above it take their height after the jump
         linked.current.scrollIntoView({ block: 'center' })
         sweepPlaces(true)
-        return
+        return false
       }
       if (lineGrew) {
         follow(el) // to the end, unless an answer button the owner has in view (or a finger down) holds the thread where it is
-        return
+        return false
       }
       if (leftEnd.current) {
-        if (stayOnLine(el)) return
+        if (stayOnLine(el)) return false
+        const kept = holdLine(turned)
         // The thread can fit again after a resize without firing a scroll event.
-        if (atBottom(el) && !reading.gliding()) pinToBottom(el)
-        return
+        if (!atBottom(el) || reading.gliding()) return kept
+        pinToBottom(el)
+        return false
       }
       // Leave an expanded row where the owner opened it.
-      if (Date.now() - expandedAt.current < OWN_CHANGE_MS) return
+      if (Date.now() - expandedAt.current < OWN_CHANGE_MS) return holdLine(turned)
       // The view itself got shorter or taller (the message box, the window) while it was at the end: the end stays in it, and its
       // buttons with it. Only what comes into the thread is held off a button.
-      const end = endBox.current
-      if (end && end.clientHeight !== el.clientHeight && end.scrollHeight === el.scrollHeight && !finger.current) {
+      if (atEnd && (turned || end.scrollHeight === el.scrollHeight) && !finger.current) {
         pinToBottom(el)
         restartWaits()
-        return
+        return false
       }
+      if (finger.current) holdLine(turned)
       follow(el)
+      return false
+    }
+    const ro = new ResizeObserver(() => {
+      if (!settle()) here.note(el)
     })
     ro.observe(el)
     ro.observe(body)
     return () => ro.disconnect()
-  }, [scrollRef, pinToBottom, follow, stayOnLine, reading])
+  }, [scrollRef, pinToBottom, follow, stayOnLine, reading, handMoves])
 
   // A new open restarts history paging. The unread line marks a row without moving the viewport.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the open starts over with `generation`
@@ -658,10 +721,16 @@ export function Timeline({
   const onScroll = () => {
     const el = scrollRef.current
     if (!el) return
+    if (leftEnd.current && place.current?.cutOff(el)) {
+      lastTop.current = el.scrollTop // still a reader: their line is put back in this very frame
+      return
+    }
     if (el.scrollTop !== turnScrollTop.current) {
       turnScrollTop.current = null
       stick.current = isFollowing(el)
     }
+    // Nobody scrolls the thread under an open picture: a phone turned there made the browser cut the view off.
+    if (viewerOpen.current && !leftEnd.current && movedByLayout(endBox.current, el)) return pinToBottom(el)
     // The page moved the view while it settled, not the owner (landing.ts). At an unchanged height no ResizeObserver comes with
     // that, so the view goes back here. Any other move without input is a reader's too (VoiceOver, find on page).
     const moved = lastTop.current - el.scrollTop
@@ -879,7 +948,14 @@ export function Timeline({
           label="Messages"
           ref={scrollRef}
           tabIndex={bare && !hasMore ? -1 : 0} // empty: no stop for the Tab key
-          onScroll={onScroll}
+          onScroll={(e) => {
+            const el = e.currentTarget
+            const ours = lastTop.current === el.scrollTop
+            const byHand = !ours && (ownerMayScroll(el) || handMoves())
+            if (byHand) handAt.current = performance.now()
+            onScroll()
+            place.current?.scrolled(el, ours ? 'page' : byHand ? 'hand' : 'browser')
+          }}
           onTouchStart={(e) => {
             fingerDown()
             liftOf(e.target)
@@ -899,7 +975,8 @@ export function Timeline({
           // A fixed 16 px under the last row. Jump-to-latest, the one corner button left, shows only away from the end, so no
           // room is kept for it: room that grew when it appeared fed back into the follow logic and a streaming reply
           // stopped being followed (red at e0b0d36 on WebKit).
-          className={`relative flex-1 overflow-y-auto overscroll-contain ${bare ? '' : 'pt-2 pb-4'} ${turns.length >= 2 ? 'md:pl-7' : ''}`}
+          // The browser's own scroll anchor is off: it moves the view a second time for what holdPlace.ts has put right already.
+          className={`relative flex-1 overflow-y-auto overscroll-contain [overflow-anchor:none] ${bare ? '' : 'pt-2 pb-4'} ${turns.length >= 2 ? 'md:pl-7' : ''}`}
           data-testid="timeline"
         >
           <div ref={content} onLoadCapture={browserMoves.loaded}>

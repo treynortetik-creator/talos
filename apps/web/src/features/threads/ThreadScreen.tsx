@@ -12,7 +12,7 @@ import { Link } from '../../ui/link.tsx'
 import { ScrollRegion } from '../../ui/ScrollRegion.tsx'
 import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
 import { BugCornerButton } from '../bugreport/BugButton.tsx'
-import { useAwaitingOwner } from '../cards/useAwaitingOwner.ts'
+import { useAwaitingOwner, useNeedsYouCards } from '../cards/useAwaitingOwner.ts'
 import { Composer } from '../composer/Composer.tsx'
 import { DropZone } from '../composer/DropZone.tsx'
 import { FilesSheet } from '../files/FilesSheet.tsx'
@@ -96,8 +96,7 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
   // status, the cards, the text size or its width change, and an open sheet must not close with them.
   const details = useSessionDetails(sessionWords)
   const [libraryOpen, setLibraryOpen] = useState(false)
-  const awaiting = useAwaitingOwner(threadId)
-  const firstCard = awaiting.find((c) => c.kind === 'permission')
+  const firstCard = useAwaitingOwner(threadId).find((c) => c.kind === 'permission')
   // nothing in the conversation yet, not even a card: the Inbox gives its list the room
   const chatEmpty = useTalos(
     (s) => (ownValue(s.messages, threadId)?.length ?? 0) === 0 && !s.cards.some((c) => c.thread_id === threadId),
@@ -120,7 +119,7 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
   const onTurnsOpener = useCallback((open: (() => void) | null) => setBrowse(() => open), [])
   const paneCount = useAvailablePanes().length
   // the Inbox shows its cards above the conversation, so its header has no count (NeedsYouChip)
-  const hasCount = awaiting.length > 0 && threadId !== 'inbox'
+  const hasCount = useNeedsYouCards(threadId).length > 0 && threadId !== 'inbox'
   const statusWord = useStatusMark(state).word
   const fold = useHeaderFold(headerEl, session ? session.tone : statusWord, {
     panes: panesWide ? paneCount : null,

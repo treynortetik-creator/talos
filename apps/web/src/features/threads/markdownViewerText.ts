@@ -1,4 +1,6 @@
 // Every string the Markdown file viewer shows (the viewer's text table). Components read from here and hold no literals.
+import { macWords } from '../../lib/hostWords.ts'
+
 export const MD_TEXT = {
   loading: (name: string) => `Loading ${name}…`,
   expand: (name: string) => `Expand ${name} to full screen`,
@@ -23,6 +25,6 @@ export const MD_TEXT = {
   loadMore: (shown: number, total: number) => `Showing part ${shown} of ${total}. Show more`,
   showAll: 'Show all',
   largeNote: (parts: number) => `Large file. It is drawn in ${parts} parts as you scroll.`,
-  failed: (name: string) => `Couldn't read ${name}. Your Mac may be offline, or the file is gone.`,
+  failed: (name: string) => macWords(`Couldn't read ${name}. Your Mac may be offline, or the file is gone.`),
   retry: 'Retry',
 } as const

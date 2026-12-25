@@ -1,5 +1,6 @@
 // Ported from t3code apps/web/src/components/chat/ThreadFindBar.tsx, commit a154aa71, MIT, Copyright (c) 2026 T3 Tools Inc., see THIRD_PARTY_NOTICES.md
 // What the find bar says: the count beside the box, the line under it, and the word on its second button. Split from ThreadFind.tsx.
+import { macWords } from '../../lib/hostWords.ts'
 import type { SearchHitsState } from '../search/useSearchHits.ts'
 import { macQuery } from './matches.ts'
 
@@ -45,7 +46,7 @@ export function findWords({
           ? "You're offline."
           : macOnline
             ? 'Your Mac is catching up.'
-            : 'Your Mac is offline.'
+            : macWords('Your Mac is offline.')
     } Only messages already on this device were searched.`
   else if (enough && hasMore && found.kind === 'idle' && !macQuery(q))
     note = 'Only the newer messages were searched.' // signs alone are nothing the Mac can look up

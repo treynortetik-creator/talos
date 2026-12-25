@@ -3,7 +3,7 @@
 // the header never grows.
 
 import { StatusDot } from '../../ui/StatusDot.tsx'
-import { useAwaitingOwner } from '../cards/useAwaitingOwner.ts'
+import { useNeedsYouCards } from '../cards/useAwaitingOwner.ts'
 import { showFolded } from './cardsFold.tsx'
 import { markOwnerScroll } from './ownerScroll.ts'
 
@@ -23,7 +23,7 @@ export function scrollToCard(cardId: string | undefined) {
 }
 
 export function NeedsYouChip({ threadId }: { threadId: string }) {
-  const pending = useAwaitingOwner(threadId)
+  const pending = useNeedsYouCards(threadId)
   // the Inbox shows its cards above the conversation, so it has nothing to scroll to
   if (pending.length === 0 || threadId === 'inbox') return null
   const n = pending.length

@@ -173,6 +173,25 @@ struct AutoUpdaterRepairTests {
     #expect(!newer.needsRepair())
   }
 
+  /// Another app was put in place while the folder holds files of both versions: they go back first, and the record stays until they did.
+  @Test func anAppReplacedOverAMixedFolderPutsTheFilesBackFirst() throws {
+    let r = try Rig()
+    try stoppedSwap(r, oldRef: "gone")
+    r.git(["checkout", "-q", "main"], in: r.checkout)
+    r.git(["checkout", "-q", r.b, "--", "."], in: r.checkout)  // git cut off: the release's files, HEAD on the old commit
+    r.updater(version: "1.4.0").tick()
+    let newer = r.updater(version: "1.6.0")
+    let n = restores(r)
+    for _ in 0..<3 { newer.tick() }
+    #expect(record(r)?.repair == true && restores(r) == n + 1, "tried once, and kept: \(r.audit())")
+    r.git(["branch", "gone", r.a], in: r.checkout)
+    let ok = Box<Bool?>(nil)
+    newer.retryRepair { ok.set($0) }
+    newer.queue.sync {}
+    #expect(ok.get() == true && record(r) == nil && r.audit().contains("why=app_replaced"), "\(r.audit())")
+    #expect(r.head() == r.a && r.git(["status", "--porcelain"], in: r.checkout).isEmpty)
+  }
+
   /// Someone moved the clean folder to a commit that is neither the release's nor the old one: not ours to put back.
   @Test func aRepairClearsItselfWhenTheFolderWasMovedByHand() throws {
     let r = try Rig()

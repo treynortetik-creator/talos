@@ -14,7 +14,7 @@ import { ScrollRegion } from '../../ui/ScrollRegion.tsx'
 import { StatusDot } from '../../ui/StatusDot.tsx'
 import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
 import { BugHeaderButton } from '../bugreport/BugButton.tsx'
-import { useAwaitingOwner } from '../cards/useAwaitingOwner.ts'
+import { useNeedsYouCards } from '../cards/useAwaitingOwner.ts'
 import { CardGoneNotice } from '../home/CardGoneNotice.tsx'
 import { SessionLine } from '../thread-sessions/SessionStatus.tsx'
 import { rowShowsSession, useSessionWords } from '../thread-sessions/useSessionWords.ts'
@@ -50,8 +50,8 @@ function Row({ t, by, sub = false }: { t: ThreadT; by?: string | undefined; sub?
   const unread = useTalos((s) => ownValue(s.unread, t.id) ?? 0)
   const status = useThreadStatus(t.id)
   const last = useTalos((s) => newestMessage(ownValue(s.messages, t.id)))
-  // the one "Needs you" rule (pending, not expired, hash checks): the dot agrees with the tab badge and Home
-  const attention = useAwaitingOwner(t.id).length > 0
+  // the one "Needs you" rule (pending, not expired, hash checks, not snoozed): the dot agrees with the bell
+  const attention = useNeedsYouCards(t.id).length > 0
   // at a larger text size the status drops below the name when both don't fit; else the name shrinks to a letter
   const bigText = TEXT_SIZE_PERCENT[useTextSize()] > 100
   return (

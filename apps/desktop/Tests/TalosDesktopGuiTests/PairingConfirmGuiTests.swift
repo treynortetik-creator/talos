@@ -120,7 +120,7 @@ struct PairingConfirmGuiTests {
     p.cancel()
   }
 
-  /// The page's Start again: the try that still waits is answered no and ended, and a second run makes a fresh code with its own words. (A no is written and the child ended at once, as for "They don't match": what it read is a race, so only "never yes" is checked.)
+  /// The page's Start again: the try that still waits is cancelled, and a second run makes a fresh code with its own words.
   @Test func startAgainEndsTheWaitingTryAndMakesAFreshCode() async throws {
     let w = try await world(prompt: whole)
     defer { w.relay.stop() }

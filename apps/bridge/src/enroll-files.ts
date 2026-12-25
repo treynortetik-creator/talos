@@ -3,7 +3,8 @@
 //   <code_id>.json          {code, label, created_at, expires_at}     written by `talos-app enroll`
 //                           {own_window_code, created_at, expires_at}  written by own-window.ts
 //   <code_id>.confirm.json  {device_id, name, fingerprint, ...}       written by the live bridge on device.enrolled
-//   <code_id>.answer.json   {yes, device_id}                                   written by the CLI after the y/N prompt
+//   <code_id>.answer.json   {yes, device_id}   written by the CLI after the y/N prompt; with `cancelled: true` when nobody answered
+//                                             and the question was closed or replaced
 //   <code_id>.again.json    {device_id, at}   written by the live bridge when a device it already pinned used the code, or when a
 //                                             question is closed because its device got paired by another code: a waiting CLI
 //                                             says so. It only picks words; it pins nothing.
@@ -33,8 +34,9 @@ export type ConfirmFile = {
 export type AgainFile = { device_id: string; at: string }
 /** The CLI binds the answer to the device whose fingerprint the owner saw; the bridge pins only a matching `device_id`
  * (an answer without one is accepted only because a second enrollment on a code withdraws the confirm and answer).
- * An own-window yes also names the key it was given for, `pubkey_jwk`; no other answer has it. */
-export type AnswerFile = { yes: boolean; device_id?: string; pubkey_jwk?: JwkP256T }
+ * An own-window yes also names the key it was given for, `pubkey_jwk`; no other answer has it.
+ * `cancelled`: the question was closed, not answered. It pins nothing, and it is not the owner's no either. */
+export type AnswerFile = { yes: boolean; device_id?: string; pubkey_jwk?: JwkP256T; cancelled?: true }
 
 const CODE_ID = /^[0-9a-f]{16}$/
 export const validCodeId = (id: string) => CODE_ID.test(id)
@@ -86,16 +88,17 @@ export class EnrollFiles {
 
   /**
    * The program that made this code was cancelled or ended, or its time ran out. An answer already given stands. An open question is
-   * answered no, so the live bridge tells the device. Otherwise only the code's own file goes: the bridge may be writing the question
-   * for a device that came this very moment, and a question left without its code (`orphans`) is how the bridge knows to refuse it.
+   * marked cancelled, so the live bridge closes it (a paired device keeps its place: nobody said no to it). Otherwise only the code's
+   * own file goes: the bridge may be writing the question for a device that came this very moment, and a question left without its code
+   * (`orphans`) is how the bridge knows to refuse it.
    */
   cancel(codeId: string) {
     if (this.readAnswer(codeId)) return
     const c = this.readConfirm(codeId)
     try {
-      if (c) return this.writeAnswer(codeId, { yes: false, device_id: c.device_id })
+      if (c) return this.writeAnswer(codeId, { yes: false, device_id: c.device_id, cancelled: true })
     } catch {
-      // a no that cannot be written (a full disk): without its code the question is refused just the same
+      // a cancel that cannot be written (a full disk): without its code the question is refused just the same
     }
     removeFile(this.file(codeId))
   }

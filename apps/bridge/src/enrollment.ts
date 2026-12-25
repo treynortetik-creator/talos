@@ -306,8 +306,13 @@ export class Enrollment {
     for (const codeId of this.files.orphans()) {
       const device = this.files.readConfirm(codeId)?.device_id
       this.files.removeAll(codeId)
-      if (device !== undefined && !this.ctx.devices.pinnedKey(device)) await this.pinned(device, false, 'code_unknown')
+      if (device !== undefined) await this.refuseUnlessPinned(device)
     }
+  }
+
+  /** A question ended with no answer from the owner. Any no unpins at the relay, whatever its reason, so a pinned device is sent nothing. */
+  private async refuseUnlessPinned(deviceId: string): Promise<void> {
+    if (!this.ctx.devices.pinnedKey(deviceId)) await this.pinned(deviceId, false, 'code_unknown')
   }
 
   /** Acts on answers, times out unanswered prompts and removes stale pending codes. Called on file changes and every 10 s. */
@@ -338,6 +343,13 @@ export class Enrollment {
         ctx.log.security('answer does not match the pending device', { device_id: confirm.device_id })
         this.files.removeAll(codeId)
         await this.pinned(confirm.device_id, false, 'declined')
+        continue
+      }
+      if (answer?.cancelled) {
+        // closed or replaced, not answered: before the yes, so such a file never pins
+        this.files.removeAll(codeId)
+        await this.refuseUnlessPinned(confirm.device_id)
+        ctx.log.info('pairing question cancelled', { device_id: confirm.device_id })
         continue
       }
       if (answer?.yes) {

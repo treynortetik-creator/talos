@@ -10,6 +10,7 @@ import { claudeConfigDir } from '../claude-dir.ts'
 import { appSupportDir } from '../guards/rules.ts'
 import { probeAccount } from '../readiness-account.ts'
 import type { MainSupervisor } from './main.ts'
+import type { MainRuntime } from './main-runtime.ts'
 import type { MainSignInLook } from './main-sign-in-need.ts'
 import { bunLoginPty, claudeAuthStatus, type LoginPty, SignInDriver } from './signin.ts'
 import { appTakesSignInCode, ownerActiveAt } from './signin-desk.ts'
@@ -112,7 +113,8 @@ export function macInSetup(userHome: string): boolean {
 export function signInDriverFor(a: {
   env: () => Record<string, string>
   claude: (env: Record<string, string>) => string | null
-  main: Pick<MainSupervisor, 'signedOut' | 'status' | 'stop' | 'start'>
+  main: Pick<MainSupervisor, 'signedOut' | 'status' | 'stop' | 'start'> &
+    Partial<Pick<MainRuntime, 'restartAfterSignIn' | 'renewSignIn' | 'oldLoginFailed'>>
   stoppedFlag: string
   /** Main's runtime, read each time. On 'sdk' the account probe says who is signed out; on 'cli' the pane's screen does. */
   runtime?: () => 'cli' | 'sdk' | null
@@ -173,8 +175,11 @@ export function signInDriverFor(a: {
       (a.threads() ?? []).filter((t) => a.workers.entry(t.id)?.needs_you?.kind === 'sign in').map((t) => t.id),
     ownerStopped: () => existsSync(a.stoppedFlag),
     ownerActiveAt: () => ownerActiveAt(a.home),
+    oldLoginFailed: () => a.main.oldLoginFailed?.() === true,
+    renewMain: async () => a.main.renewSignIn?.(),
     // Main starts again quietly (the owner is not told it stopped)
     restartMain: async () => {
+      if (await a.main.restartAfterSignIn?.()) return
       if (a.main.status().phase !== 'stopped') await a.main.stop({ quiet: true })
       if (!existsSync(a.stoppedFlag)) await a.main.start()
     },

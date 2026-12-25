@@ -28,8 +28,10 @@ function toolWords(name: string): string {
   return words === '' ? name : words.charAt(0).toUpperCase() + words.slice(1)
 }
 
-/** The first destination line of a card, which on an app's card is the tool it will run. */
+/** The first destination line of a card, which on an app's card is the tool it will run. A schedule's says where it runs: what it does is said instead, where the card has that line. */
 function firstLine(card: CardT): string | undefined {
+  const does = card.kind === 'schedule' ? card.destination.find((d) => d.label === 'Does') : undefined
+  if (does) return does.value
   const first = card.destination[0]
   if (!first) return undefined
   return card.kind === 'app_action' && first.label === 'Tool' ? toolWords(first.value) : first.value

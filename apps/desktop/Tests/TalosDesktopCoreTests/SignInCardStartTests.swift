@@ -24,6 +24,14 @@ struct SignInCardStartTests {
     #expect(ClaudeSignInPlan.cardStart(claudePath: "/opt/tools/claude", signedIn: true, running: false) == .drop)
   }
 
+  /// #1818: the window never says "signed out" beside "Claude is signed in.", and says nothing while it can't tell.
+  @Test func theWindowSaysSignedOutOnlyWhenClaudeIs() {
+    #expect(ClaudeSignInPlan.cardSentence(authSignedIn: true, needed: false) == OnboardingText.signInNotNeededSentence)
+    #expect(ClaudeSignInPlan.cardSentence(authSignedIn: false, needed: false) == OnboardingText.signInAgainSentence)
+    #expect(ClaudeSignInPlan.cardSentence(authSignedIn: true, needed: true) == OnboardingText.signInAgainSentence)
+    #expect(ClaudeSignInPlan.cardSentence(authSignedIn: nil, needed: false) == nil)
+  }
+
   @Test func noClaudeFoundYetKeepsTheClickWaitingForTheNextRefresh() {
     #expect(ClaudeSignInPlan.cardStart(claudePath: nil, signedIn: false, running: false) == .keepWaiting)
     #expect(ClaudeSignInPlan.cardStart(claudePath: nil, signedIn: nil, running: false) == .keepWaiting)

@@ -57,7 +57,10 @@ struct SignInCardView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
-      Text(OnboardingText.signInAgainSentence).fixedSize(horizontal: false, vertical: true)
+      // while a check runs, the last answer may be old
+      if let sentence = ClaudeSignInPlan.cardSentence(authSignedIn: ob.checking ? nil : ob.auth, needed: ob.signInNeeded) {
+        Text(sentence).fixedSize(horizontal: false, vertical: true)
+      }
       SignInClaudePanel(ob: ob)
       Spacer(minLength: 0)
     }

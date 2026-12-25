@@ -8,7 +8,7 @@ import { SNAPSHOT, UNREAD_SEQ_THREADS, UNREAD_SEQS_PER_THREAD } from './socket-c
 import type { SocketCtx } from './socket-ctx.ts'
 import type { OutboxEntry } from './socket-types.ts'
 import { isUpdateNote } from './unknownFrames.ts'
-import { isDeletedThread, quietUnread } from './unreadUpdate.ts'
+import { deletedIds, isDeletedThread, quietUnread } from './unreadUpdate.ts'
 
 /** The first change after a quiet spell is saved after this long. */
 const SAVE_DEBOUNCE_MS = 250
@@ -166,6 +166,14 @@ export function createSocketState(c: SocketCtx) {
     if (document.visibilityState === 'hidden') flushSave()
   }
   store.subscribe(scheduleSave)
+
+  // Told of every config, one with nothing deleted too: an id that is a thread again must keep its drafts.
+  let draftsFor: AgentConfigT | null = null
+  store.subscribe(({ config }) => {
+    if (config === draftsFor) return
+    draftsFor = config
+    storage.forgetDrafts?.(deletedIds(config)).catch(() => {}) // tried again with the next config, or at the next start
+  })
 
   // ---- state helpers -------------------------------------------------------------------------------------------
   const emit = (type: string, frame: Record<string, unknown>, meta?: { catchup?: boolean }) => {

@@ -276,9 +276,13 @@ clear_locks() {
 }
 # The way back overwrites changed files. One that is neither the release's nor REF's (somebody's edit, or half written by the cut) is first
 # copied beside the result, in changed-files-<time>. The index is the release's here; without the release every file that is not REF's is copied.
+# A file only REF has is in one of the two lists, so it is compared with REF's by its content.
 set_aside() {  # set_aside <ref> [<ref> again, when the release is not here]
   local d f; d="$("$DIRNAME" "$RESULT")/changed-files-$("$(tool date)" +%Y%m%d-%H%M%S)"
-  { g diff --name-only -z ${2:+"$2"} -- && g diff --name-only -z "$1" --; } | "$TR" '\0' '\n' | "$AWK" 'seen[$0]++' | while IFS= read -r f; do
+  { { g diff --name-only -z ${2:+"$2"} -- && g diff --name-only -z "$1" --; } | "$TR" '\0' '\n' | "$AWK" 'seen[$0]++' && { [ -n "${2:-}" ] ||
+    g diff --name-only --no-renames --diff-filter=D -z "$1" "$COMMIT" -- | "$TR" '\0' '\n' | while IFS= read -r f; do
+      [ ! -f "$CHECKOUT/$f" ] || [ "$(g hash-object -- "$f")" = "$(g rev-parse "$1:$f")" ] || "$PRINTF" '%s\n' "$f"
+    done; }; } | while IFS= read -r f; do
     [ -f "$CHECKOUT/$f" ] || continue
     ( umask 077; "$MKDIR" -p "$d/$("$DIRNAME" "$f")" && "$CP" -pP "$CHECKOUT/$f" "$d/$f" ) || exit 1
   done

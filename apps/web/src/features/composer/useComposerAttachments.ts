@@ -1,4 +1,4 @@
-// Attachments: the + menu and its file inputs, files dropped on the chat, pasted images, and the over-the-cap text sent as
+// Attachments: the + menu and its file inputs, files dropped on the chat, pasted files, and the over-the-cap text sent as
 // a .txt file.
 
 import { MAX_MESSAGE_ATTACHMENTS, ownValue } from '@talos-app/protocol'
@@ -29,7 +29,16 @@ import {
   useComposerStore,
 } from './composerStore.ts'
 import { dropKept, keepWords } from './fileWords.ts'
-import { COULDNT_SAVE_WORDS, FOLDER_WORDS, isFilesLine, notAddedWords } from './uploadError.ts'
+import {
+  COULDNT_SAVE_WORDS,
+  droppedFiles,
+  FOLDER_PASTE_WORDS,
+  FOLDER_WORDS,
+  isFilesLine,
+  notAddedWords,
+  onlyFileNames,
+  pastedFolderNote,
+} from './uploadError.ts'
 import { useNativePick } from './useNativePick.ts'
 
 /** The first text file is message.txt, the next message-2.txt, and so on: the lowest name no chip has. */
@@ -72,7 +81,7 @@ export function useComposerAttachments(o: {
     const shrink = photos && !originalPhotos()
     const list = Array.from(files)
     // The line about an earlier folder is stale once files are added; a folder in this same drop is said right after.
-    if (list.length > 0) setError((e) => (e === FOLDER_WORDS ? null : e))
+    if (list.length > 0) setError((e) => (e === FOLDER_WORDS || e === FOLDER_PASTE_WORDS ? null : e))
     // Only what fits is uploaded; the rest is said, in numbers, before anything goes up. The count and the chips are made with
     // no await between them, so another attach can not take the same slots.
     const room = Math.max(0, MAX_MESSAGE_ATTACHMENTS - slotsTaken())
@@ -151,15 +160,17 @@ export function useComposerAttachments(o: {
     if (focus) setTimeout(() => taRef.current?.focus(), 0) // a screenshot from the Mac app: ready for a line of text
   }, [dropped, takeDropped, threadId])
   const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
-    let imgs: File[] = []
+    let copied: File[] = [] // folders among them, by name only
     try {
-      imgs = Array.from(e.clipboardData.files).filter((f) => f.type.startsWith('image/'))
+      copied = Array.from(e.clipboardData.files)
+      if (copied.length > 0) {
+        const { files, folders } = droppedFiles(e.clipboardData)
+        e.preventDefault() // else the browser pastes the files' names
+        void attach(files)
+        if (folders > 0) useComposerStore.getState().setNotice(threadId, pastedFolderNote())
+      }
     } catch {
       // A lazily rendered clipboard (dictation tools) can refuse the file list: it is plain text, let the box take it.
-    }
-    if (imgs.length > 0) {
-      e.preventDefault()
-      void attach(imgs)
     }
     // Insert plain text ourselves, synchronously. Chrome's default paste re-reads the system clipboard and silently
     // drops the insert if it changed meanwhile, which dictation tools do (they restore the old clipboard right after).
@@ -169,7 +180,7 @@ export function useComposerAttachments(o: {
     } catch {
       // Unreadable clipboard: leave it to the browser's default paste.
     }
-    if (pasted === '') return
+    if (pasted === '' || (copied.length > 0 && onlyFileNames(pasted, copied))) return
     e.preventDefault()
     if (!holdKey(pasted)) insert(e.currentTarget, pasted)
   }

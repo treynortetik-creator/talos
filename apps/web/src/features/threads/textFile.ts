@@ -1,4 +1,5 @@
 // The text-file card's data side: the preview cut (first lines, byte cap), the simple CSV reader and every string the card shows.
+import { macWords } from '../../lib/hostWords.ts'
 
 export const TEXT_PREVIEW_LINES = 200
 /** A one-line 5 MB file is cut too. */
@@ -16,7 +17,7 @@ export const TEXT_LARGE_BYTES = 1024 * 1024
 
 export const TEXT = {
   loading: (name: string) => `Loading ${name}…`,
-  failed: (name: string) => `Couldn't read ${name}. Your Mac may be offline, or the file is gone.`,
+  failed: (name: string) => macWords(`Couldn't read ${name}. Your Mac may be offline, or the file is gone.`),
   retry: 'Retry',
   expandLabel: 'Expand',
   expand: (name: string) => `Expand ${name} to full screen`,

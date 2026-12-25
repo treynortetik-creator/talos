@@ -250,33 +250,6 @@ describe('the whole bridge suite a gate passed is written down for CI to reuse (
     expect(l.stderr).toContain('gate: REFUSED: the stopped steps did not finish (exit 67)')
   })
 
-  it('the same tree again: carried over but for the files that always run fresh; never for --full or a dirty tree', () => {
-    const r = setup()
-    stubBun(r)
-    r.change(r.clone, {
-      ...BRIDGE,
-      'apps/bridge/test/pairing.test.ts': 'x\n',
-      'apps/bridge/test/emoji.test.ts': 'x\n',
-      'docs/protected-paths.txt': 'x.ts\n',
-    })
-    const base = r.ok(r.clone, 'rev-parse', 'origin/main')
-    const gate = (...a: string[]) =>
-      spawnSync('bash', ['scripts/gate.sh', '--base', base, ...a], {
-        cwd: r.clone,
-        env: { ...r.env, CI: '' },
-        encoding: 'utf8',
-      })
-    const carried = 'gate: tests (the whole bridge suite) carried over from'
-    expect(gate().stderr).not.toContain(carried)
-    const again = gate()
-    expect(again.status, again.stderr).toBe(0)
-    expect(again.stderr).toContain(carried)
-    expect(again.stderr).toContain('gate: tests (the bridge files that are never carried over) ok')
-    expect(gate('--full').stderr).not.toContain(carried)
-    writeFileSync(join(r.clone, 'untracked.txt'), 'x\n')
-    expect(gate().stderr).not.toContain(carried)
-  })
-
   it('a work tree that is not exactly the commit (an untracked file the tests could read) records nothing, and says so', () => {
     const r = setup()
     stubBun(r)

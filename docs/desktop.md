@@ -173,6 +173,8 @@ owner switches it on.
   Applications and reopen it, then updates can install." (`AutoUpdaterTests.aTranslocatedAppRefusesToUpdateAndSaysSoOnce`).
 - Right before the swap the running app must pass the same health check itself (Main running, the bridge live on the relay). "Update now"
   checks less: with the agent inside Talos it asks only that the agent is up, and a Mac whose setup never finished skips the check.
+  Pressed on this Mac while the agent does not run, "Update now" and "Finish update" ask only that the Talos server answers: the new
+  version may be the repair, and the health gate below still decides whether it stays.
   If the check fails, the checkout goes back, the default thread gets one line, and the update is tried again after 30 minutes, then less often, up to every 6 hours.
 - The health gate: the swap then waits, in its own session, up to 5 minutes for the NEW app's own report that it came up healthy
   (`$TALOS_APP_HOME/auto-update/healthy-<version>.json`, which only the app of that version writes). Healthy there means Main
@@ -182,7 +184,8 @@ owner switches it on.
   whether the new app never started, hangs or never got ready: the new app is stopped (TERM, then KILL, only the process running
   from `Talos.app`'s own executable), `install.sh --rollback` puts the previous app back, the code folder goes back to the previous
   commit, and the previous app opens and posts "Talos 1.5.0 didn't start properly, so it went back to 1.4.0. The update is paused
-  for a week." If the rollback itself fails, the line says so and the kept copy stays as `.Talos.app.previous`. Only after the
+  for a week." When the owner pressed Install while the agent was already down, the version is not paused and the line says so.
+  If the rollback itself fails, the line says so and the kept copy stays as `.Talos.app.previous`. Only after the
   report does the new app post that it updated.
 - The guard (`AutoUpdaterGuard.swift`): a power cut also ends the process that waits. So right before the swap, the app writes the
   swap's command with `--resume` to `$TALOS_APP_HOME/auto-update/swap-guard.sh`. The scheduler's timer (`chronos-tick.sh`, at login and every

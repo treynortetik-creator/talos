@@ -3,6 +3,7 @@ import { jcs, THREADS_FEATURE } from '@talos-app/protocol'
 import { useState } from 'react'
 import { NoAnswerError, NotSentError, TalosClientError, useTalos, useTalosClient } from '../../../lib/client.ts'
 import { type Failure, failure, type Said } from '../../../lib/failure.ts'
+import { macWords } from '../../../lib/hostWords.ts'
 import { isPlainReason } from '../../../lib/plainReason.ts'
 import { useFeature } from '../../../lib/v2Client.ts'
 import { renumber } from '../../agent-config/patch.ts'
@@ -196,7 +197,7 @@ export function friendlyPatchError(e: unknown, what: 'settings' | 'threads' = 's
       return /folder/i.test(said) ? BAD_FOLDER : REFUSED
     }
     case 'mac_offline':
-      return said || "Your Mac is offline. Try again when it's back."
+      return macWords(said || "Your Mac is offline. Try again when it's back.")
     default:
       return plainSaid(said) ?? 'That may not have been saved. Check it before you try again.'
   }

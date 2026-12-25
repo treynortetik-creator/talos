@@ -60,8 +60,8 @@ public enum JoinCopy {
   public static let rejoinButton = "Paste a new invite"
   public static let copyDetails = "Copy details"
   public static let copied = "Copied"
-  public static let startedNote = "Your agent is stopped. Start it to connect to the new server."
-  public static let restartNote = "Restart your agent so it connects to the new server."
+  public static let startedNote = "Your agent is stopped. Start it to connect to this server."
+  public static let restartNote = "Restart your agent so it connects to this server."
   public static let restartButton = "Restart your agent"
   public static let settingsButton = "Join a server\u{2026}"
 

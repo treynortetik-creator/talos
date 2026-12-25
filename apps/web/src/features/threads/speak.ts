@@ -15,6 +15,7 @@ import {
 } from '@talos-app/protocol'
 import { useSyncExternalStore } from 'react'
 import { type TalosClient, TalosClientError } from '../../lib/client.ts'
+import { macWords } from '../../lib/hostWords.ts'
 import type { SocketClient } from '../../lib/socketClient.ts'
 import { type AudioPart, audioPlayer, mediaControlsAvailable, screenOf, subscribeAudio } from './audioPlayer.ts'
 import { mediaUrl } from './media.ts'
@@ -77,7 +78,7 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 export function speakErrorText(e: unknown): string {
   if (e instanceof TalosClientError) {
     if (e.code === 'mac_offline')
-      return "Your Mac is offline or didn't answer, so the audio couldn't be made. Try again when it's back."
+      return macWords("Your Mac is offline or didn't answer, so the audio couldn't be made. Try again when it's back.")
     if (e.code === 'rate_limited') return 'Too many requests just now. Wait a few seconds and tap again.'
     if (e.code === 'device_not_pinned') return 'Waiting for your Mac to confirm this device. Try again in a moment.'
     return e.message || "Couldn't ask your Mac to read this."
@@ -94,7 +95,7 @@ function countNote(chars?: number, total?: number, truncated?: boolean): string 
 function refusal(client: TalosClient): string | null {
   if (!client.speak) return "This version of the app can't read messages aloud."
   const p = client.store.getState().presence
-  if (!p.bridge_online) return "Your Mac is offline, so it can't make the audio. Try again when it's back."
+  if (!p.bridge_online) return macWords("Your Mac is offline, so it can't make the audio. Try again when it's back.")
   if (p.features && p.features.length > 0 && !p.features.includes(SPEAK_FEATURE))
     return "Your Mac's Talos is too old to read messages aloud. Update it, then try again."
   return null

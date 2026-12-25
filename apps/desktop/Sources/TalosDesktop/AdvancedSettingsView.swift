@@ -193,7 +193,7 @@ extension SettingsView {
           if automatic { return }
           if up { model.restartToApply() } else { _ = model.start() }
         },
-        note: automatic ? nil : (up ? JoinCopy.restartNote : JoinCopy.startedNote)),
+        note: automatic ? nil : (up ? JoinCopy.restartNote : JoinCopy.startedNote), alsoAfterUndo: true),
       close: { joinOpen = false })
   }
 

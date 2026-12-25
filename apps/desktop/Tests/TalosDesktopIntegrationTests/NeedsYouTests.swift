@@ -899,7 +899,7 @@ struct NeedsYouTests {
     // gone (synthetic/bypass-disclaimer-partial.txt): not read either, so no card, and its line names no terminal.
     for (scenario, env, text, line) in [
       ("worker-trust.sh", [String: String](), "trust this folder",
-       "This thread's session is waiting on a 'trust this folder' prompt; open this thread in Terminals on the Mac to answer."),
+       "This thread is waiting for you: should it trust this folder? Answer on your Mac: \(MacWords.agentScreenPath), then pick this thread."),
       ("worker-real.sh", ["FAKE_REAL_START": "screen:bypass-disclaimer-partial"], "bypass permissions",
        "This thread's session is waiting on a 'bypass permissions' prompt. Talos could not put it on a card, so nothing was pressed and it still waits for your answer."),
     ] {
@@ -923,7 +923,7 @@ struct NeedsYouTests {
     _ = try offered(r)
     #expect(log.all.isEmpty, "inside the window")
     #expect(r.wait(10) { log.all.count == 1 }, "\(r.mgr.needsYou())")
-    #expect(log.all.first?.text.contains("waiting on a 'trust this folder' prompt") == true)
+    #expect(log.all.first?.text.contains("should it trust this folder?") == true)
     for _ in 0..<4 { r.mgr.tickOnce() }
     #expect(log.all.count == 1)
     #expect(r.offer != nil, "the offer stays while the dialog does")

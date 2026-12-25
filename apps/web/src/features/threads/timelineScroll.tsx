@@ -48,6 +48,14 @@ function watch(el: HTMLElement): void {
   for (const ev of HAND_EVENTS) el.addEventListener(ev, drop, { passive: true })
 }
 
+/** The thread was moved by `by` px under a smooth scroll, which stops for that: it goes on to where it was headed. */
+export function carryOn(el: HTMLElement, by: number): void {
+  const p = pending.get(el)
+  if (!p || Date.now() - p.at > PENDING_MAX_AGE_MS) return
+  p.top += by
+  el.scrollTo({ top: p.top, behavior: 'smooth' })
+}
+
 /** Scrolls the conversation a page (smoothly; instantly with reduced motion). Quick repeats add up from the pending target. */
 export function scrollTimeline(el: HTMLElement, key: PageKey): void {
   const max = Math.max(0, el.scrollHeight - el.clientHeight)

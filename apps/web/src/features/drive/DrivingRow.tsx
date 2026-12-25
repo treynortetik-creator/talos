@@ -1,6 +1,7 @@
 // Settings -> Voice: the driving mode toggle and its preferences (docs/V2-FEATURES.md V4.1).
 import { useEffect, useState } from 'react'
 import { useInRouterContext } from 'react-router'
+import { macWords } from '../../lib/hostWords.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { Switch } from '../../ui/index.ts'
 import { Link } from '../../ui/link.tsx'
@@ -34,7 +35,7 @@ export function DrivingRow({ readOnly }: { readOnly: boolean }) {
         {off
           ? 'Your Mac needs the latest Talos update for driving mode.'
           : block === 'mac' // not connected: the settings screen says so once, above the section
-            ? 'Your Mac is offline, so this can’t be changed right now.'
+            ? macWords('Your Mac is offline, so this can’t be changed right now.')
             : active && until
               ? `On until ${new Date(until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}. Every reply is sent as text and read to you. Keep Talos open on screen.`
               : 'Every reply comes as text at once and is read to you a moment later. Turns itself off after 2 hours.'}

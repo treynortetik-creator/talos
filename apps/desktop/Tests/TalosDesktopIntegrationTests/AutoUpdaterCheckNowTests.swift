@@ -296,17 +296,26 @@ struct AutoUpdaterCheckNowTests {
     if case .failed = u.status { Issue.record("failed: \(u.status)") }
   }
 
-  @Test func updateNowStillStopsOnTheSdkWhenItsMainIsDown() throws {
+  /// A new version may be what repairs an agent that does not start: the owner's press goes on, the proof after the swap stays.
+  @Test func updateNowGoesOnWhenTheAgentDoesNotRunAndTheServerAnswers() throws {
     let r = try Rig()
     try r.publish()
     r.healthyNow.set(false)
-    let u = r.updater(realSwap: true, hooks: { $0.sdkMainUp = { false } })
+    r.mainCanRestart.set(false)
+    try r.write(r.home + "/start-failed.json", #"{"commit":"\#(r.b)","at_ms":9999999999999,"reason":"no such column: cut"}"#)  // the new version's agent
+    let u = r.updater(hooks: { $0.relayBuild = { "unknown" } })
     u.tick()
     u.updateNow()
     u.queue.sync {}
     for _ in 0..<6 { Self.step(r, u) }
-    #expect(r.spawns.get().isEmpty)
-    #expect(u.status == .failed(line: AutoUpdate.notHealthyLine, logPath: u.logPathForOwner))
+    #expect(r.spawns.get().count == 1 && r.spawns.get().first?.contains("--health-wait") == true, "\(r.audit())")
+    // the agent is still down with the new version: the way back, and the release is not paused for it
+    let line = AutoUpdate.agentStillDownLine("1.5.0", old: "1.4.0")
+    #expect(r.posts.get().last == line)
+    #expect(u.status == .failed(line: line, logPath: u.logPathForOwner, cause: AutoUpdate.cause(.unhealthy, detail: "no such column: cut")))
+    u.checkNow()
+    u.queue.sync {}
+    #expect(u.status.pendingVersion == "1.5.0", "offered again at once: \(u.status)")
   }
 
   // Pantheon 12-12: SDK Macs must auto-update; the helper check (mainCanRestart) and SdkProof after the swap keep it safe.
@@ -339,7 +348,7 @@ struct AutoUpdaterCheckNowTests {
     #expect(r.audit().contains("postponed retry_s=1800 version=1.5.0 why=this app is not healthy itself"), "\(r.audit())")
   }
 
-  @Test func updateNowStillStopsWhenThisAppIsNotHealthy() throws {
+  @Test func updateNowStillStopsWhenThisAppIsNotHealthyAndTheServerDoesNotAnswer() throws {
     let r = try Rig()
     try r.publish()
     r.healthyNow.set(false)
@@ -350,7 +359,7 @@ struct AutoUpdaterCheckNowTests {
     for _ in 0..<6 { Self.step(r, u) }
     #expect(r.spawns.get().isEmpty, "the health gate is not skipped")
     #expect(r.head() == r.a && r.branch() == "main", "the code folder is back where it was")
-    #expect(u.status == .failed(line: AutoUpdate.notHealthyLine, logPath: u.logPathForOwner))
+    #expect(u.status == .failed(line: AutoUpdate.notConnectedLine, logPath: u.logPathForOwner))
     // "Check again" clears the failure and looks again (the update is still ready)
     r.healthyNow.set(true)
     u.checkNow()

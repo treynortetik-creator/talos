@@ -23,12 +23,28 @@ export function withoutDeleted(unread: UnreadCounts, config: AgentConfigT | null
   return kept.length === Object.keys(unread).length ? unread : quietUnread(Object.fromEntries(kept))
 }
 
+/** The ids `isDeletedThread` is true for. */
+export function deletedIds(config: AgentConfigT | null | undefined): ReadonlySet<string> {
+  const listed = new Set(config?.threads.map((t) => t.id))
+  return new Set(config?.deleted_threads?.filter((id) => !listed.has(id)))
+}
+
 /**
- * The state without the messages of deleted threads: search on this device, and the copy it saves, must not hold them (#2247).
- * Every state change passes here, so neither the saved copy of a device that was off nor a late frame brings them back.
+ * The state without the messages, cards and Inbox items of deleted threads: search on this device, the screens and the copy it
+ * saves must not hold them (#2247). Every state change passes here, so neither the saved copy of a device that was off nor a late
+ * frame brings them back. No open question is lost: the Mac deletes no thread that has a card waiting.
  */
-export function withoutDeletedMessages(s: ClientState): ClientState {
+export function withoutDeletedThreads(s: ClientState): ClientState {
   if (!s.config?.deleted_threads?.length) return s
-  const kept = Object.entries(s.messages).filter(([id]) => !isDeletedThread(s.config, id))
-  return kept.length === Object.keys(s.messages).length ? s : { ...s, messages: Object.fromEntries(kept) }
+  const gone = deletedIds(s.config)
+  const messages = Object.entries(s.messages).filter(([id]) => !gone.has(id))
+  const cards = s.cards.filter((c) => !gone.has(c.thread_id))
+  const inbox = s.inbox.filter((i) => !gone.has(i.thread))
+  // a part with nothing to drop stays the same object: nobody is told of it
+  return {
+    ...s,
+    ...(messages.length < Object.keys(s.messages).length ? { messages: Object.fromEntries(messages) } : {}),
+    ...(cards.length < s.cards.length ? { cards } : {}),
+    ...(inbox.length < s.inbox.length ? { inbox } : {}),
+  }
 }

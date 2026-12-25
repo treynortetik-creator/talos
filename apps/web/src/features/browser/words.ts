@@ -1,5 +1,6 @@
 // Every word the Browser panel shows, in one place. The panel is fixed app UI: nothing an agent writes can open it or fill it in.
 import type { BrowserClosedWhy } from '@talos-app/protocol'
+import { macWords } from '../../lib/hostWords.ts'
 
 export const BROWSER_WORDS = {
   title: 'Browser',
@@ -29,7 +30,9 @@ export const BROWSER_WORDS = {
   notInstalled: "The browser isn't installed on this Mac yet.",
   installing: (pct: number) => `Installing the browser… ${pct}%`,
   installButton: (mb: number) => `Install browser (about ${mb} MB)`,
-  macAway: 'Your Mac is offline.',
+  get macAway() {
+    return macWords('Your Mac is offline.')
+  },
   needsUpdate: 'Update Talos on your Mac to see its browser.',
   relayNeedsUpdate: 'This relay needs an update before it can show the browser.',
   unpinned: 'Waiting for your Mac to confirm this device.',

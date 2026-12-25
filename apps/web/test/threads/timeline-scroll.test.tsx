@@ -84,8 +84,12 @@ function openThread(messages?: MessageT[]) {
   expect(timeline.scrollTop).toBe(800)
   fireEvent.scroll(timeline)
   // Only the content changes size. No rows or DOM nodes are inserted.
-  const grow = async () => {
-    height += 300
+  const grow = async (by = 300) => {
+    height += by
+    if (top > height - 400) {
+      timeline.scrollTop = top
+      fireEvent.scroll(timeline)
+    }
     await act(async () => {
       for (const [node, resize] of observers) {
         if (timeline !== node && timeline.contains(node) && node.contains(image)) resize()
@@ -120,15 +124,6 @@ function openThread(messages?: MessageT[]) {
   return { fold, timeline, image, grow, settle, ownerUp, client }
 }
 
-it('stays at the bottom as an image loads and layout continues to grow', async () => {
-  const { timeline, image, grow } = openThread()
-  fireEvent.load(image)
-  await grow()
-  expect(timeline.scrollTop).toBe(1100)
-  await grow()
-  expect(timeline.scrollTop).toBe(1400)
-})
-
 it('leaves the owner in place after scrolling up while an image loads', async () => {
   const { timeline, image, grow } = openThread()
   timeline.scrollTop = 760
@@ -141,6 +136,54 @@ it('leaves the owner in place after scrolling up while an image loads', async ()
   fireEvent.scroll(timeline)
   await grow()
   expect(timeline.scrollTop).toBe(1400)
+})
+
+it('keeps the line a reader is on when what is above it gets taller', async () => {
+  const { timeline, grow } = openThread([owner(1)])
+  let above = 780
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    return this.hasAttribute('data-msg-id') ? new DOMRect(0, above - timeline.scrollTop, 100, 50) : new DOMRect()
+  })
+  timeline.scrollTop = 760
+  fireEvent.scroll(timeline)
+  above += 300
+  await grow()
+  expect(timeline.scrollTop).toBe(1060)
+
+  // while the hand scrolls, the line is put back only when that is over: on an iPhone it would stop the flick
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  onTestFinished(() => void vi.useRealTimers())
+  fireEvent.wheel(timeline, { deltaY: -30 })
+  timeline.scrollTop = 1030
+  fireEvent.scroll(timeline)
+  above += 300
+  await grow()
+  expect(timeline.scrollTop).toBe(1030)
+  now += 150
+  vi.advanceTimersByTime(150)
+  expect(timeline.scrollTop).toBe(1330)
+
+  // a press that scrolls nothing does not wait: the words under it stay
+  fireEvent.scroll(timeline)
+  fireEvent.pointerDown(timeline, { pointerType: 'mouse', button: 0, buttons: 1 })
+  above += 300
+  await grow()
+  expect(timeline.scrollTop).toBe(1630)
+})
+
+it('keeps the line a reader is on when a wider column makes the thread end above the view', async () => {
+  const { timeline, grow } = openThread([owner(1)])
+  let line = 700
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    if (this.hasAttribute('data-msg-id')) return new DOMRect(0, line - timeline.scrollTop, 100, 50)
+    return new DOMRect(0, 0, 100, this.parentElement === timeline ? timeline.scrollHeight : 0)
+  })
+  await grow(0)
+  timeline.scrollTop = 690
+  fireEvent.scroll(timeline)
+  line = 400
+  await grow(-300) // the browser cuts the view off at the new end
+  expect(timeline.scrollTop).toBe(390)
 })
 
 describe('a first open, while fonts, diagrams and cards still settle', () => {

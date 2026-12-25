@@ -148,6 +148,10 @@ public enum UpdateStatus: Equatable, Sendable {
     }
   }
 
+  /// What an update does to the agents: a thread in the background helper stops with it and is woken afterwards, one in a terminal goes on.
+  static let whatRestarts =
+    "Your main agent and threads without a terminal window stop and start again; threads in a terminal window keep working."
+
   public struct Words: Equatable, Sendable {
     public var headline: String
     public var detail: String
@@ -177,12 +181,12 @@ public enum UpdateStatus: Equatable, Sendable {
     case .ready(let v):
       return Words(
         headline: "Talos \(UpdateStatus.one(v)) is ready",
-        detail: "Install it now, or Talos installs it by itself. Your main agent restarts; threads keep working.")
+        detail: "Install it now, or Talos installs it by itself. \(UpdateStatus.whatRestarts)")
     case .waitingForQuiet(let v, let why):
       return Words(
         headline: "Waiting for a quiet moment",
         detail:
-          "Talos \(UpdateStatus.one(v)) is ready, but \(UpdateStatus.quietReason(why)). Talos updates when nothing is going on, and if your agents are still working after \(Int(AutoUpdate.graceWindow / 60)) minutes it installs anyway. Your main agent restarts; threads keep working, except one in the background helper, whose current turn is cut off. Install does not wait.")
+          "Talos \(UpdateStatus.one(v)) is ready, but \(UpdateStatus.quietReason(why)). Talos updates when nothing is going on, and if your agents are still working after \(Int(AutoUpdate.graceWindow / 60)) minutes it installs anyway. \(UpdateStatus.whatRestarts) Install does not wait.")
     case .postponed(let v, let why):
       return Words(
         headline: "Update to Talos \(UpdateStatus.one(v)) is waiting",

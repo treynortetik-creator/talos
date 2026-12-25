@@ -116,7 +116,7 @@ describe('enroll cancelled with SIGTERM', () => {
     }
   })
 
-  test('with the four words on screen: answered no, so the bridge tells the phone and removes the code', async () => {
+  test('with the four words on screen: cancelled, so the bridge tells the phone and removes the code', async () => {
     h = await startHarness()
     const r = await linkShown(['--no-qr'])
     const { dev, frame } = await deviceFor(r.code, r.codeId)
@@ -128,7 +128,7 @@ describe('enroll cancelled with SIGTERM', () => {
     const f = await h.relay.expectFrame('device.pinned', (x) => x.device_id === dev.deviceId, {
       direction: 'from_bridge',
     })
-    expect(f).toMatchObject({ ok: false, reason: 'declined' })
+    expect(f).toMatchObject({ ok: false, reason: 'code_unknown' })
     expect(left()).toEqual([])
     expect(h.bridge.ctx.devices.pinnedKey(dev.deviceId)).toBeUndefined()
   })

@@ -2,6 +2,7 @@
 // goes back there, so this hangs on the bar being gone and not on a button. Jump to latest, a sent message and opening the
 // thread again are the owner choosing the end: Timeline.tsx then sets the place to 'end'.
 import { type RefObject, useLayoutEffect } from 'react'
+import { placeBox } from '../threads/farRows.ts'
 import { clearOwnerScroll } from '../threads/ownerScroll.ts'
 
 type Spot = { key: string; top: number }
@@ -39,7 +40,7 @@ export function useReadingPlace(
       place.current =
         (view.stick.current && !view.leftEnd.current) || view.awayForIt()
           ? 'end'
-          : rowAt(el, (row) => row.getBoundingClientRect().bottom > el.getBoundingClientRect().top)
+          : rowAt(el, (row) => placeBox(row).getBoundingClientRect().bottom > el.getBoundingClientRect().top)
       view.untouched.current = false
       return
     }

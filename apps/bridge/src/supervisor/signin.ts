@@ -439,6 +439,10 @@ export interface SignInDriverDeps {
   /** The owner stopped Main: nothing here starts it again. */
   ownerStopped: () => boolean
   restartMain: () => Promise<void>
+  /** Main failed to sign in: was that on the login from before the last sign-in, with its restart still to come (MainRuntime)? */
+  oldLoginFailed?: () => boolean
+  /** The restart of a Main that was at work at the last sign-in, if it is idle now: asked at each tick. */
+  renewMain?: () => Promise<void>
   /** 'busy': the session is mid-turn or starting, so it was left alone and is asked again later (SignInDriver.restartLater). */
   restartThread: (id: string) => Promise<void | 'busy'>
   /** The owner closed or stopped this thread: it is owed no card and is never started by a sign-in. Absent: none is known to be. */
@@ -566,6 +570,7 @@ export class SignInDriver {
   async tick(): Promise<void> {
     if (this.quitting) return
     try {
+      await this.d.renewMain?.()
       await this.retryPending()
       await this.look()
     } catch (e) {
@@ -825,6 +830,7 @@ export class SignInDriver {
 
   /** A session (a thread; none: Main) read `authentication_failed`: the line the owner is told, or null when another report already told. */
   expired(thread?: string): ExpiryLine | null {
+    if (thread === undefined && this.d.oldLoginFailed?.()) return null // no second card for a sign-in that is already done
     // held for a later login only when a card can follow, now or once the owner is heard from: a 'computer' answer tells the owner to
     // sign in there
     this.beforeStale = true

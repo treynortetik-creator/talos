@@ -1716,14 +1716,17 @@ export async function runCli(
   }
 }
 
-export function terminalIO(): CliIO {
+export function terminalIO(): CliIO & { inputEnded(): boolean } {
+  let ended = false
   return {
+    inputEnded: () => ended,
     isTerminal: Boolean(process.stdin.isTTY && process.stdout.isTTY),
     out: (l) => process.stdout.write(`${l}\n`),
     err: (l) => process.stderr.write(`${l}\n`),
     async prompt(q) {
       process.stdout.write(q)
       for await (const line of console) return String(line)
+      ended = true
       return ''
     },
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),

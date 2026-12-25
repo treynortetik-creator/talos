@@ -156,13 +156,17 @@ export function threadStatus(ctx: BridgeContext, id: string, file: WorkersReadT 
   }
 }
 
+// The Mac app writes workers.json only while it can run thread sessions, so no file, or an old one, does not say the app is closed.
+const NOT_KEEPING = () =>
+  `${TALOS_THERE()} isn’t running thread sessions now. Either it isn’t open, or it is open and can’t run them there; this can’t tell which.`
+
 export function supervisorStatus(ctx: BridgeContext, file: WorkersReadT | null) {
   const now = ctx.clock.now()
   if (!file)
     return {
       running: false,
       heartbeat_at: null,
-      note: `${TALOS_THERE()} isn’t running (no workers.json it wrote could be read), so nothing can be woken.`,
+      note: `${NOT_KEEPING()} No workers.json it wrote could be read, so nothing can be woken.`,
     }
   const fresh = supervisorFresh(file, now)
   if (fresh && file.supervisor.workers_supported) return { running: true, heartbeat_at: file.supervisor.heartbeat_at }
@@ -171,6 +175,6 @@ export function supervisorStatus(ctx: BridgeContext, file: WorkersReadT | null) 
     heartbeat_at: file.supervisor.heartbeat_at,
     note: fresh
       ? `${TALOS_THERE()} doesn’t host thread sessions, so nothing can be woken.`
-      : `${TALOS_THERE()} isn’t running (last heartbeat ${minutesText(now - Date.parse(file.supervisor.heartbeat_at))} ago), so these states may be out of date and nothing can be woken.`,
+      : `${NOT_KEEPING()} Its last heartbeat was ${minutesText(now - Date.parse(file.supervisor.heartbeat_at))} ago, so these states may be out of date and nothing can be woken.`,
   }
 }

@@ -200,6 +200,7 @@ extension SupervisorController {
     let hold = SuperviseAgentHost.shared.launchInstall  // #2428: no kickstart while this launch's install may be moving the job
     helper.installing = { hold.holds }
     hooks.restartMainOnto = { head in sup.status.mainRuntime == .sdk ? helper.restart(for: head) : sup.restartMain(onto: head) }
+    hooks.startFailedMain = { sup.startFailedMain() }
     // CLI mode: the launchd helper (thread sessions) is kickstarted too and proved by its own start time; on the SDK restartMainOnto is that kickstart
     hooks.restartHelperOnto = { head in sup.status.mainRuntime == .sdk ? .notNeeded : helper.restartIfRunning(for: head) }
     // #1806: a kit put in place by hand leaves the SDK helper on the code it started with; at launch it is kicked onto the kit's head

@@ -106,6 +106,23 @@ struct UpdateAnswerTests {
     }
   }
 
+  @Test func aFailedUpdateNobodySawIsShownBeforeTheNextCheck() {
+    let uc = controller()
+    let failed = UpdateStatus.failed(line: "It couldn't be installed.", logPath: "/log", cause: "the packages")
+    for s in [failed, .checking, .failed(line: "Tried a short while ago.", logPath: "/log")] { uc.apply(s) }
+    uc.checkFromMenu()
+    #expect(uc.status == failed && uc.checksStarted == 0, "\(uc.status)")
+    uc.checkFromMenu()
+    #expect(uc.checksStarted == 1, "seen: the next choice checks")
+    // the offer of Finish update stays, also once seen, until it is pressed
+    uc.windowOpen = true
+    let offer = UpdateStatus.finishUpdate(version: "1.5.0")
+    uc.apply(offer)
+    uc.windowOpen = false
+    for _ in 0..<2 { uc.checkFromMenu() }
+    #expect(uc.status == offer && uc.checksStarted == 1, "\(uc.status)")
+  }
+
   // MARK: the hand-off after a newer version is found (R1-5, R1-6)
 
   final class Count: @unchecked Sendable {

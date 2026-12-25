@@ -1,21 +1,14 @@
-// ci-runner.sh alert: when main goes red, one message for the lead (the red jobs, the failing tests from the runner's own logs,
-// the first red commit and how long main has been red, the commits since the last green), and one "green again" when it clears;
-// within a streak, one "still RED" when the set of failing tests changes. The step only writes the message to ~/.cache/talos-ci/alerts; scripts/ci-alerts.sh is how a session
-// on this Mac picks it up (its Monitor) and passes it on.
+// ci-runner.sh alert only writes a message when main goes red or green again; the inbox job posts it, without the names of the authors.
 import { spawnSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterAll, afterEach, describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it } from 'vitest'
 import { comments, fakeGh } from './lead-inbox-fixture.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const dirs: string[] = []
-const kills: (() => void)[] = [] // every long-running watcher a test started, killed even when the test fails
-afterEach(() => {
-  for (const k of kills.splice(0)) k()
-})
 afterAll(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
 })
@@ -81,11 +74,6 @@ function setup() {
   const green = (sha: string, at?: string) => status(sha, Object.fromEntries(FIVE.map((j) => [j, 'success'])), at)
   const red = (sha: string, jobs: string[]) =>
     status(sha, Object.fromEntries(FIVE.map((j) => [j, jobs.includes(j) ? 'failure' : 'success'])))
-  // dir: the log folder of the kind of run (a push run's is logs/; the hostile nightly's logs/hostile/, the nightly's logs/nightly/)
-  const log = (sha: string, job: string, text: string, dir = 'logs') => {
-    mkdirSync(join(cache, dir), { recursive: true })
-    writeFileSync(join(cache, dir, `${sha.slice(0, 7)}-${job}.log`), text)
-  }
   const alert = (sha: string, extra: Record<string, string> = {}) => {
     if (!existsSync(r)) {
       git(T, 'clone', '-q', origin, r)
@@ -117,11 +105,6 @@ function setup() {
   const alerts = () =>
     existsSync(join(cache, 'alerts')) ? readdirSync(join(cache, 'alerts')).filter((f) => f.endsWith('.txt')) : []
   const read = (f: string) => readFileSync(join(cache, 'alerts', f), 'utf8')
-  const watch = (...a: string[]) =>
-    spawnSync('bash', [join(here, 'ci-alerts.sh'), ...a], {
-      env: { ...gitEnv, TALOS_CI_CACHE: cache },
-      encoding: 'utf8',
-    })
   return {
     T,
     r,
@@ -130,121 +113,11 @@ function setup() {
     commit,
     green,
     red,
-    status,
-    log,
     alert,
     alerts,
     read,
-    watch,
   }
 }
-
-describe('ci-runner.sh alert: one message when main goes red, one when it is green again', () => {
-  it('red once per streak, with the jobs, the failing tests, the first red commit and the commits since the last green', () => {
-    const s = setup()
-    const c1 = s.commit('base: all good')
-    s.green(c1)
-    expect(s.alert(c1).status).toBe(0)
-    expect(s.alerts()).toEqual([]) // green to start with: nothing to say
-
-    const c2 = s.commit('scripts: a change that breaks two jobs')
-    s.red(c2, ['check', 'mod'])
-    s.log(
-      c2,
-      'check',
-      [
-        ' FAIL  |scripts| ci-local.test.ts > slots > one holder at a time',
-        '(fail) the tmux host > signal reaches the group [12.00ms]',
-        ' FAIL  |scripts| ci-local.test.ts > slots > one holder at a time',
-        '(pass) something else [1.00ms]',
-      ].join('\n'),
-    )
-    s.log(
-      c2,
-      'mod',
-      [
-        '  ✘   12 [iphone] › test/shell/phone-chat.spec.ts:378:5 › header keeps its menu (570ms)',
-        '  ✘   19 [iphone] › test/shell/phone-chat.spec.ts:378:5 › header keeps its menu (retry #1) (792ms)',
-        '  ✓   20 [iphone] › test/shell/other.spec.ts:1:1 › fine (10ms)',
-      ].join('\n'),
-    )
-    const r2 = s.alert(c2)
-    expect(r2.status).toBe(0)
-    expect(s.alerts(), r2.stdout + r2.stderr).toHaveLength(1)
-    const m = s.read(s.alerts()[0] as string)
-    expect(m).toContain(`main is RED at ${c2.slice(0, 7)}: check mod`)
-    expect(m).toMatch(new RegExp(`first red ${c2.slice(0, 7)}, red for \\d+m`))
-    expect(m).toContain('|scripts| ci-local.test.ts > slots > one holder at a time')
-    expect(m.match(/one holder at a time/g)).toHaveLength(1) // deduped
-    expect(m).toContain('the tmux host > signal reaches the group')
-    expect(m).toContain('test/shell/phone-chat.spec.ts:378:5 › header keeps its menu')
-    expect(m).not.toContain('retry #1')
-    expect(m).not.toContain('something else')
-    expect(m).toContain(`commits since the last green ${c1.slice(0, 7)}:`)
-    expect(m).toContain(`${c2.slice(0, 7)} Builder One scripts: a change that breaks two jobs`)
-    expect(m).not.toContain('base: all good')
-    expect(m).toContain('https://github.com/owner/talos-app/actions/runs/77')
-
-    // still red on the next commit: silent
-    const c3 = s.commit('web: unrelated')
-    s.red(c3, ['check'])
-    expect(s.alert(c3).status).toBe(0)
-    expect(s.alerts()).toHaveLength(1)
-
-    // green again: one line, then silent while it stays green
-    const c4 = s.commit('scripts: the fix')
-    s.green(c4)
-    // the new file, not "the one that is not first": names start with the epoch second, so two alerts of one second sort by
-    // their random sha, and the green one could come first (it did, on Titan's WSL, about one run in three)
-    const before = s.alerts()
-    expect(s.alert(c4).status).toBe(0)
-    const again = s.alerts().filter((f) => !before.includes(f))
-    expect(again).toHaveLength(1)
-    expect(s.read(again[0] as string)).toContain(
-      `main is green again at ${c4.slice(0, 7)} (red since ${c2.slice(0, 7)}, for `,
-    )
-    const c5 = s.commit('docs')
-    s.green(c5)
-    s.alert(c5)
-    expect(s.alerts()).toHaveLength(2)
-  })
-})
-
-describe('scripts/ci-alerts.sh: how a session on this Mac picks the messages up', () => {
-  it('watch prints a message with its id and leaves it waiting; only ack moves it to sent/; list shows the unacked', () => {
-    const s = setup()
-    const c1 = s.commit('base')
-    s.green(c1)
-    s.alert(c1)
-    const c2 = s.commit('breaks')
-    s.red(c2, ['mod'])
-    s.alert(c2)
-    const name = s.alerts()[0] as string
-    const id = name.replace(/\.txt$/, '')
-    expect(s.watch('list').stdout).toContain(name)
-    const w = s.watch('watch', '--once')
-    expect(w.status).toBe(0)
-    const lines = w.stdout.trim().split('\n')
-    expect(lines).toHaveLength(1)
-    expect(lines[0]).toMatch(
-      new RegExp(`^CI ALERT ${id}: main is RED at ${c2.slice(0, 7)}: mod .*ci-alerts\\.sh ack ${id}\\)$`),
-    )
-    // printed is not delivered: still waiting, still listed, and the next watcher offers it again
-    expect(s.alerts()).toEqual([name])
-    expect(s.watch('list').stdout).toContain(name)
-    expect(s.watch('watch', '--once').stdout).toContain(`CI ALERT ${id}:`)
-    // ack is what marks it sent
-    const a = s.watch('ack', id)
-    expect(a.status, a.stderr).toBe(0)
-    expect(s.alerts()).toEqual([])
-    expect(existsSync(join(s.cache, 'alerts', 'sent', name))).toBe(true)
-    expect(s.watch('watch', '--once').stdout).toBe('')
-    expect(s.watch('list').stdout).toContain('nothing waiting')
-    expect(s.watch('ack', id).status).toBe(0) // twice is fine
-    expect(s.watch('ack', 'no-such-alert').status).toBe(1)
-    expect(s.watch('ack', '../x').status).toBe(64)
-  })
-})
 
 describe.skipIf(spawnSync('jq', ['--version']).status !== 0)(
   "the lead's inbox: the runner posts nothing; the inbox job's flush posts each alert (scripts/lead-inbox.sh)",

@@ -64,6 +64,13 @@ public enum ClaudeSignInPlan {
     return true
   }
 
+  /// The first sentence of the sign-in card. It says "signed out" only when the check says so or the agent was seen signed out
+  /// (`needed`), and nothing while that isn't known (#1818).
+  public static func cardSentence(authSignedIn: Bool?, needed: Bool) -> String? {
+    if needed || authSignedIn == false { return OnboardingText.signInAgainSentence }
+    return authSignedIn == true ? OnboardingText.signInNotNeededSentence : nil
+  }
+
   /// A kept outcome the latest definite check contradicts (a success, then signed out; a failure, then signed in): it is dropped so
   /// the panel shows what the check says.
   public static func isStale(outcome: Outcome?, authSignedIn: Bool?) -> Bool {

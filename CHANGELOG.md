@@ -1,5 +1,94 @@
 # Changelog
 
+## The Mac app says version 0.1.54
+
+- The entries below, down to version 0.1.53, are new in this version.
+
+## The Talos window keeps a readable size
+
+- On your Mac, you can no longer drag the Talos window so narrow that only one letter fits on a line.
+
+## Going back to an earlier server offers the restart
+
+- After "Go back to" an earlier server in Mac Permissions & Startup, Talos now offers "Restart your agent", which it needs to connect there. Before, it only offered Close.
+
+## The update window says what happens to your threads
+
+- When an update is ready, the window now says that threads without a terminal window stop and start again too. Before, it said that all threads keep working.
+
+## Chats are in the right order after a move between servers
+
+- After you move Talos to another server, a chat you had open before shows today's messages at the bottom right away. Before, they stood at the top until you scrolled up once.
+- After you go back to an earlier server, your chats also show what was written on the other server in between.
+
+## A job on hold says so before you press Run
+
+- When you ask your agent to run a job that is on hold, you no longer get a Run card that can't work. Your agent tells you to open the job in Schedules and review the change.
+
+## The line you are reading stays put
+
+- When you read further up in a thread, your line stays where it is when you resize the window, turn your phone, open the keyboard or change the text size. The same goes when older messages or a picture come in above it.
+
+## Reading far back stays quick
+
+- When you scroll far back in a long thread, scrolling and typing no longer get slow.
+
+## A new version you installed yourself is finished after a cut
+
+- If Talos is cut off while it brings your agent up to date with a version you installed yourself, it puts the files back the next time it opens and then finishes. With automatic updates off, it then shows "Finish update" for you to press.
+- Installing another version yourself after an update failed no longer leaves a mix of old and new files behind.
+
+## Updates and starting say what is really wrong
+
+- When an update can't install because this Mac isn't connected to your Talos server, Talos says so. It used to blame your agent, which was running fine.
+- After a slow restart of your Mac, Talos no longer says it couldn't start your agent when the agent starts a moment later.
+- If an update failed while the update window was closed, Check for Updates now shows that first, with the reason and Try again.
+- Installing an update yourself, or pressing "Finish update", now also works when your agent doesn't start, so a new version can repair it. If your agent doesn't start with the new version either, it goes back to the old one, and Talos tells you what to do next.
+
+## macOS names Talos during setup
+
+- When you set up Talos on a Mac, the macOS notice about its background helper says "Talos" instead of the name of a person you don't know.
+
+## The sign-in window no longer says Claude is signed out when it isn't
+
+- On the Mac, the "Sign in to Claude" window always said that Claude was signed out, even right above "Claude is signed in." Now it says so only when it's true.
+
+## Signing in no longer stops your agent mid-job
+
+- If you finish a sign-in card while your agent is working again, it now finishes its job first and restarts afterwards. Before, it was stopped at once and did not go on. An agent that runs in a terminal is still stopped at once.
+
+## A deleted thread is gone from all your devices
+
+- When you delete a thread, its unsent draft, its cards and its Inbox items now disappear from every phone, browser and Mac too. A device that was off does it the next time it connects.
+
+## Closing the pairing window keeps your phone connected
+
+- If you close the pairing window on your Mac, or start again, while it shows the four words, a phone that was already connected stays connected. Before, it was told your computer said no and had to be connected again. "They don't match" still says no.
+
+## Your agent no longer says Talos is closed when it isn't
+
+- On a Mac where Talos can't run agents for single threads, your agent could say that the Talos app isn't running. It now says that the app is either closed or can't run them there (#1627).
+
+## A schedule card in the bell says what the job does
+
+- When a thread's agent asks for a schedule without giving a reason, the bell now shows what the job does instead of only where it runs (#2377).
+
+## The Mac window no longer calls its own Mac offline
+
+- Messages about files, search, the browser, added tools, Nyx, schedules and voice said "Your Mac is offline" while you were sitting at it. In the Mac window they now say that Talos on this Mac isn't connected. Your phone keeps its words (#1875).
+
+## Plainer words when a thread asks about a folder
+
+- When a thread's agent stops to ask whether to trust a folder, the line in the thread now says so in plain words, and where on your Mac to answer (#2483).
+
+## A snoozed card stops saying it needs you
+
+- The thread list and the number at the top of a thread no longer count a card you snoozed. The mark comes back when the card does (#2378).
+
+## Paste a file you copied in Finder
+
+- Copy one or more files in Finder and paste them into the message box: they are attached, as when you drag them in. Before, only the name was pasted. A folder can't be pasted; in the Mac app you can drag it in instead.
+
 ## The Mac app says version 0.1.53
 
 - The entries below, down to version 0.1.52, are new in this version.

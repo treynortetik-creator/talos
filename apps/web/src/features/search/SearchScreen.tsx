@@ -6,6 +6,7 @@ import { type ReactNode, type SelectHTMLAttributes, useCallback, useEffect, useM
 import { useLocation, useNavigate, useNavigationType } from 'react-router'
 import { SearchFallbackError, TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
 import { clockTime, dayLabel } from '../../lib/format.ts'
+import { macWords } from '../../lib/hostWords.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { IconChevron, IconClose, IconSearch } from '../../ui/icons.tsx'
 import { Button, Input } from '../../ui/index.ts'
@@ -430,7 +431,7 @@ function SearchNotice({
     case 'mac_offline':
       return (
         <Note>
-          {!macOnline && 'Your Mac is offline. '}
+          {!macOnline && macWords('Your Mac is offline. ')}
           {macOnline && catchingUp && 'Your Mac is catching up. '}
           Showing matches from messages on this device.
         </Note>

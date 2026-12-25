@@ -55,6 +55,8 @@ export const NAME_LABEL = 'Mac name for the Talos phone app: '
 export type EnrollIO = {
   out(line: string): void
   prompt(question: string): Promise<string>
+  /** True once `prompt` gave up because the input closed, not because somebody pressed Return. */
+  inputEnded?(): boolean
   sleep(ms: number): Promise<void>
   now(): number
   /** One JSON event line, written at once (a program reads it through a pipe). Default: a synchronous write to stdout. */
@@ -132,21 +134,27 @@ async function answerFor(
   question: string,
   io: EnrollIO,
   isYes: (a: string) => boolean,
+  closedCancels = false,
 ) {
   const askedAt = io.now()
   const line = await io.prompt(question)
   const ok = isYes(line) && io.now() - askedAt >= READ_MS
   // a second device enrolling meanwhile takes the question back (the bridge removes the code's files): nothing to answer
   if (files.readConfirm(codeId)?.device_id !== deviceId) return null
+  if (closedCancels && io.inputEnded?.()) {
+    files.cancel(codeId)
+    return false
+  }
   files.writeAnswer(codeId, { yes: ok, device_id: deviceId })
   return ok
 }
 
-async function promptPending(files: EnrollFiles, codeId: string, io: EnrollIO) {
+/** `closedCancels`: the Mac app's own terminal (`--no-qr`). The app ends it by closing it, which can be heard before the signal; its no is an `n`. */
+async function promptPending(files: EnrollFiles, codeId: string, io: EnrollIO, closedCancels = false) {
   const c = files.readConfirm(codeId)
   if (!c) return
   const q = `Pin ${JSON.stringify(cleanDeviceName(c.name))} [${wordsOf(c).join(' ')}]? [y/N] `
-  const ok = await answerFor(files, codeId, c.device_id, q, io, yes)
+  const ok = await answerFor(files, codeId, c.device_id, q, io, yes, closedCancels)
   if (ok === null && files.readAgain(codeId)) io.out(SIGNED_IN_AGAIN_TEXT)
   else if (ok === null)
     io.out('This question was withdrawn (another device used the code, or it timed out). Nothing was pinned.')
@@ -358,7 +366,7 @@ async function showCode(
   io.out('Waiting for the device… (Ctrl-C to stop; `talos-app enroll --confirm` answers later)')
   while (io.now() - now < CODE_MS) {
     if (files.readConfirm(codeId)) {
-      await promptPending(files, codeId, io)
+      await promptPending(files, codeId, io, noQr)
       return 0
     }
     if (!files.readPending(codeId)) {
@@ -369,7 +377,7 @@ async function showCode(
   }
   // a device that used the code in the last moment, while this slept, is still asked about
   if (files.readConfirm(codeId)) {
-    await promptPending(files, codeId, io)
+    await promptPending(files, codeId, io, noQr)
     return 0
   }
   if (noQr) files.cancel(codeId) // the Mac app makes a new code; this one is dead

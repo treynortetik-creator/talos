@@ -17,6 +17,7 @@ import {
   uiMessageText,
   type ViewMessageResult,
 } from '@talos-app/protocol'
+import { macWords } from '../../lib/hostWords.ts'
 import {
   CLIENT_CEILING_MS,
   LOG_ENTRIES,
@@ -553,7 +554,9 @@ export class AppHost {
 const REFUSALS: Partial<Record<AppErrorCodeT, string>> = {
   rate_limited: 'Too many requests from this app. Try again in a minute.',
   view_closed: 'This app can no longer make requests.',
-  mac_offline: 'Your Mac is offline.',
+  get mac_offline() {
+    return macWords('Your Mac is offline.')
+  },
   timeout: 'No answer arrived in time.',
   tool_failed: 'The request could not be sent.',
   needs_confirm: 'Tap Send on the card.',

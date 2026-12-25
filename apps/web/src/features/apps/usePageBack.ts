@@ -3,6 +3,7 @@
 import { type AppViewT, RELAY_STORAGE_LOW } from '@talos-app/protocol'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTalosClient } from '../../lib/client.ts'
+import { macWords } from '../../lib/hostWords.ts'
 import { type AskMiss, askMacForFile, canAskMac } from '../threads/askMac.ts'
 import { mediaAppUrl } from '../threads/media.ts'
 
@@ -11,7 +12,7 @@ export type PageBack = 'idle' | 'fetching' | AskMiss
 export const pageMissText = (miss: AskMiss, agent: string): string =>
   ({
     silent: "Your Mac didn't answer. Try again.",
-    offline: 'Your Mac is offline. Try again when it is back.',
+    offline: macWords('Your Mac is offline. Try again when it is back.'),
     removed: `This app's page was removed from your Mac. Ask ${agent} to show the app again.`,
     full: `Couldn't load this app's page. ${RELAY_STORAGE_LOW.message}`,
     refused: `Couldn't get this app's page from your Mac. Try again, or ask ${agent} to show the app again.`,

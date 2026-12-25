@@ -83,6 +83,14 @@ export function agentPath(userHome: string, bun: string): string {
 /** Set in the plist an `--app` install writes: this helper was put there for the Mac app's home, and stops itself if that home moves. */
 export const APP_MARK = 'TALOS_SUPERVISE_APP'
 
+/**
+ * The Mac app's bundle id (Info.plist.template). Without it macOS names this login item after the person on the app's signing
+ * certificate (#1388). It counts only while the bun started here is signed by the same team as the app: the bundled one is.
+ */
+const APP_BUNDLE_KEY = `
+  <key>AssociatedBundleIdentifiers</key>
+  <string>app.talos.desktop</string>`
+
 export type SuperviseUnitInput = {
   bun: string
   cli: string
@@ -104,7 +112,7 @@ export function supervisePlist(i: SuperviseUnitInput): string {
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>${SUPERVISE_LABEL}</string>
+  <string>${SUPERVISE_LABEL}</string>${i.app ? APP_BUNDLE_KEY : ''}
   <!-- Only paths live in this file: the supervisor reads its settings from supervisor.json in the Talos home. -->
   <key>ProgramArguments</key>
   <array>
@@ -497,6 +505,8 @@ export async function cmdSuperviseLaunchd(
     refuseForeign(foreignFrom, 'this install would replace the helper that is not this home’s;')
     return 1
   }
+  // a helper that runs from the plist of before that key is left as it is: a new plist would restart it, and cut off what it is doing
+  if (isLoaded && foreignFrom === undefined && oldPlist === text.replace(APP_BUNDLE_KEY, '')) text = oldPlist
   const same = readOr(path) === text
   mkdirSync(unitDir, { recursive: true })
   mkdirSync(logs, { recursive: true })

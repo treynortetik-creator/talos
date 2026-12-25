@@ -129,11 +129,11 @@ describe('a code whose program ended is dropped', () => {
     expect(r.off).toBe(true)
   })
 
-  test('ended while the question is open: answered no, so the bridge tells the device', async () => {
+  test('ended while the question is open: cancelled, so the bridge tells the device', async () => {
     await run(({ id, files, stop }) => {
       files.writeConfirm(id, confirm('iPhone (Home Screen)'))
       stop()
-      expect(files.readAnswer(id)).toEqual({ yes: false, device_id: dev.deviceId })
+      expect(files.readAnswer(id)).toEqual({ yes: false, device_id: dev.deviceId, cancelled: true })
       expect(files.readPending(id)).toBeDefined()
     })
   })

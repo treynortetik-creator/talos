@@ -439,7 +439,7 @@ describe('drop upload', () => {
       expect(await screen.findByText("Couldn't upload: the server is out of storage space")).toBeTruthy()
     })
 
-    it('attaches a pasted image and inserts its caption', async () => {
+    it('attaches a pasted image with its caption, and files copied in Finder without their names', async () => {
       const { client } = mount()
       const up = vi.spyOn(client, 'uploadMedia')
       const message = screen.getByLabelText('Message') as HTMLTextAreaElement
@@ -451,6 +451,12 @@ describe('drop upload', () => {
         },
       })
       await waitFor(() => expect(up).toHaveBeenCalledTimes(1))
+      expect(message.value).toBe(caption)
+      const copied = [file('a.txt'), file('b.pdf', 'application/pdf')]
+      const paste = createEvent.paste(message, { clipboardData: { files: copied, getData: () => 'a.txt\nb.pdf' } })
+      fireEvent(message, paste)
+      await waitFor(() => expect(up).toHaveBeenCalledTimes(3))
+      expect(paste.defaultPrevented).toBe(true) // else the browser pastes the names
       expect(message.value).toBe(caption)
     })
   })

@@ -9,6 +9,7 @@ import {
 } from '@talos-app/protocol'
 import { useState } from 'react'
 import { useTalos } from '../../../lib/client.ts'
+import { macWords } from '../../../lib/hostWords.ts'
 import { cn } from '../../../ui/cn.ts'
 import { Button, Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle } from '../../../ui/index.ts'
 import { ShowDetails } from '../../../ui/ShowDetails.tsx'
@@ -227,7 +228,9 @@ export function TestSheet({
             </Button>
           )}
         </div>
-        {!macOnline ? <p className="mt-2 text-sm text-text-2">Your Mac is offline. A test needs it.</p> : null}
+        {!macOnline ? (
+          <p className="mt-2 text-sm text-text-2">{macWords('Your Mac is offline. A test needs it.')}</p>
+        ) : null}
         <SheetClose className="mt-3 min-h-11 text-sm text-text-2 underline">Close</SheetClose>
       </SheetContent>
     </Sheet>

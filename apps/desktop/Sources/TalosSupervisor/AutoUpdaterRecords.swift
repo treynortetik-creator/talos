@@ -49,10 +49,14 @@ extension AutoUpdater {
     (why == .unhealthy ? startFailure(p).map { "bridge_start: " + $0 } : nil) ?? why.rawValue
   }
 
-  /// The line for a version the health gate rolled back, with the bridge's reason behind Details.
+  /// The line for a version the health gate rolled back, with the cause behind Details, and the bridge's own reason when it left one.
+  /// With none, an agent that was down before the update is the cause.
   func failUnhealthy(_ line: String, _ p: AutoUpdate.Pending) {
     let reason = startFailure(p)
-    fail(line, why: reason == nil ? nil : .unhealthy, detail: reason)
+    if p.agent_was_down == true, reason == nil {
+      return setStatus(.failed(line: line, logPath: logPathForOwner, cause: AutoUpdate.agentWasDownCause))
+    }
+    fail(line, why: .unhealthy, detail: reason)
   }
 
   /// Version to when it last failed (wall seconds).
@@ -89,5 +93,17 @@ extension AutoUpdater {
       try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
       try? AtomicFile.write(d, to: skippedPath, mode: 0o600)
     }
+  }
+
+  /// A line said once per key (a check runs about every hour); the log has every one.
+  func sayOnce(_ key: String, _ line: String) {
+    var said = (FileManager.default.contents(atPath: saidPath).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]) ?? [:]
+    if said[key] != nil { return }
+    said[key] = ISOTime.string(hooks.wall())
+    if said.count > 50 { said = [key: said[key]!] }
+    if let d = try? JSONSerialization.data(withJSONObject: said, options: [.sortedKeys]) {
+      try? AtomicFile.write(d, to: saidPath, mode: 0o600)
+    }
+    (hooks.postKept ?? hooks.post)(line)
   }
 }

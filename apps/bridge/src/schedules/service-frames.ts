@@ -267,7 +267,11 @@ export function runNowRefusal(
     message: string,
     fields?: Array<{ path: string; message: string }>,
   ): Extract<RunNowOutcome, { ok: false }> => ({ ok: false, code, message, ...(fields ? { fields } : {}) })
-  if (job.today === 'held') return refuse('held', 'The job is on hold because its files changed outside the app.')
+  // Chronos says `held` only on a day the job is due; on others (also a job that is off) only `changed_outside` tells, and it refuses
+  // the run all the same while it requires approval (the app's rule: apps/web/src/features/schedules/logic.ts onHold)
+  const has = (code: string) => this.lastGood?.health.issues.some((i) => i.code === code) ?? false
+  if (job.today === 'held' || (job.changed_outside && (has('held_jobs') || !has('session_runner_conflict'))))
+    return refuse('held', 'The job is on hold because its files changed outside the app.')
   if (job.today === 'running') return refuse('already_running', 'That job is already running.')
   // A heartbeat is never an agent run: Run now always means "check now", in this bridge, whatever the job's runner says.
   const isHeartbeat = heartbeatConfigFromMeta(job.meta) !== null

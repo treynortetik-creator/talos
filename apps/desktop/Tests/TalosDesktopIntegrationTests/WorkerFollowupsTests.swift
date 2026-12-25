@@ -50,7 +50,7 @@ struct WorkerFollowupsTests {
     let n = try #require(log.all.first)
     #expect(n.thread == "trip", "a session's notice goes to its own thread")
     #expect(!n.text.contains("approve the payment"), "the thread's name is in a system row: \(n.text)")
-    #expect(n.text == "This thread's session is waiting on a 'trust this folder' prompt; open this thread in Terminals on the Mac to answer.")
+    #expect(n.text == "This thread is waiting for you: should it trust this folder? Answer on your Mac: \(MacWords.agentScreenPath), then pick this thread.")
   }
 
   // MARK: 2. the wall clock jumps

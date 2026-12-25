@@ -3,7 +3,7 @@ import TalosDesktopCore
 
 /// Needs-you prompts, the Mac side. A known dialog the pane shows (folder trust, MCP server consent, login) that `DialogReader` can read
 /// exactly is put in the worker's `workers.json` entry as `dialog`, so the bridge can make a card the owner answers with a tap. The line
-/// the thread has always got ("This thread's session is waiting on …; open this thread in Terminals on the Mac to answer.") is the
+/// the thread has always got ("This thread is waiting for you …") is the
 /// fallback, not the first thing: it waits `cardAckWait` (15 s) for the bridge's card file (`workers/<id>/dialog-card.json`, naming
 /// the dialog, in any status), and a dialog the bridge has a card for never gets it from the Mac. A dialog
 /// the reader refuses and every unknown question keep the line at once. So does a dialog whose subject cannot be read

@@ -3,6 +3,7 @@
 import { useId, useState } from 'react'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import type { Said } from '../../lib/failure.ts'
+import { macWords } from '../../lib/hostWords.ts'
 import { FailureNote } from '../../ui/FailureNote.tsx'
 import { Badge, Button } from '../../ui/index.ts'
 import { Link } from '../../ui/link.tsx'
@@ -74,7 +75,7 @@ export function IntegrationsHub({ readOnly: readOnlyProp }: { readOnly?: boolean
         <p role="status" className="rounded-card border border-line p-2 text-sm text-text-2">
           {block === 'link'
             ? NOT_CONNECTED_LINE
-            : "Your Mac is offline, so work systems can't be switched on or off right now."}
+            : macWords("Your Mac is offline, so work systems can't be switched on or off right now.")}
         </p>
       ) : null}
       {conns.data && conns.data.length > 0 ? (

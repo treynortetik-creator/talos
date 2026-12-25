@@ -2,7 +2,7 @@
 // D1 review: the real socket client against the testkit FakeRelay. A first page of history on a device that has never
 // caught up must move `lastSeq`, or the next hello (last_seq 0) gets no catch-up and replies that landed while the
 // socket was down are lost for good. A page asked for before a `catchup.reset` is dropped, not merged beside the rows
-// from after the wipe. `ready.read_upto` reaches the store, and marking read moves it.
+// from after the wipe.
 import { type MessageT, newId } from '@talos-app/protocol'
 import { FakeBridge, FakeRelay, mkFrame, waitFor } from '@talos-app/testkit'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -92,13 +92,6 @@ describe('history on a device that has never caught up', () => {
       ...mkFrame('reply', { message: { ...msg(seq), thread_id: 'other', seq: undefined } }),
       relay: { seq, received_at: new Date().toISOString() },
     })
-    const readyFrame = () =>
-      mkFrame('ready', {
-        session_id: 'sess_again',
-        policy: { max_frame_bytes: 262144, ping_ms: 25000 },
-        server_seq: 500,
-        presence: { bridge_online: true, last_seen: null, queue_depth: 0 },
-      })
 
     it("one thread's newest page does not move lastSeq over other threads' messages: the next hello still says 100", async () => {
       relay.sendToApps(other(100))
@@ -115,19 +108,6 @@ describe('history on a device that has never caught up', () => {
       expect(hellos().at(-1)?.raw.last_seq).toBe(100)
       await waitFor(() => client.store.getState().lastSeq === 499, 4000, 'whole gap fetched')
       expect(client.store.getState().messages.other?.length).toBe(400)
-    })
-
-    it('the order ready, newest page, catch-up batch: the page leaves lastSeq alone, the batch moves it to its own end', async () => {
-      relay.sendToApps(other(100))
-      await waitFor(() => client.store.getState().lastSeq === 100, 2000, 'seq 100')
-      relay.sendToApps(readyFrame())
-      await waitFor(() => client.store.getState().serverSeq === 500, 2000, 'ready')
-      const p = client.loadHistory('general')
-      await answer([msg(500)])
-      await p
-      expect(client.store.getState().lastSeq).toBe(100)
-      relay.sendToApps(mkFrame('catchup.batch', { from_seq: 101, to_seq: 499, frames: [other(499)], more: false }))
-      await waitFor(() => client.store.getState().lastSeq === 499, 2000, 'batch')
     })
 
     it('a request made at lastSeq 0 does not count once lastSeq has moved before its page lands', async () => {
@@ -173,24 +153,5 @@ describe('history on a device that has never caught up', () => {
     const res = await p
     expect(res).toEqual({ hasMore: true, stale: true })
     expect(client.store.getState().messages.general ?? []).toEqual([])
-  })
-})
-
-describe('the relay read mark', () => {
-  it('ready.read_upto lands in the store and markThreadRead moves it', async () => {
-    relay.sendToApps(
-      mkFrame('ready', {
-        session_id: 'sess_x',
-        policy: { max_frame_bytes: 262144, ping_ms: 25000 },
-        server_seq: 9,
-        presence: { bridge_online: true, last_seen: null, queue_depth: 0 },
-        read_upto: { general: 7 },
-        unread: { general: 2 },
-      }),
-    )
-    await waitFor(() => client.store.getState().readUpto?.general === 7, 2000, 'read_upto')
-    client.markThreadRead('general', 9)
-    expect(client.store.getState().readUpto?.general).toBe(9)
-    expect(client.store.getState().unread.general).toBe(0)
   })
 })

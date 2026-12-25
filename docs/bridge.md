@@ -1169,7 +1169,8 @@ closing, is no, and there is no second question. The four words are computed fro
 recorded, as the phone computes them, never taken from the program or the record's own copy. Exit code 0 after
 `pinned`, or after `answered` with `yes: false`; 1 otherwise. Killed by a signal, the process may end with no last
 event. SIGTERM cancels, in text mode too (the Mac app's Cancel): the code is removed from `enroll-pending/`, an open question
-is answered no, an answer already given stands, and the exit code is 143.
+is closed as cancelled (a device paired before stays paired and is told nothing; any other gets `code_unknown`), an answer already
+given stands, and the exit code is 143.
 
 ### Rotating the bridge key
 

@@ -115,6 +115,16 @@ export function droppedFiles(dt: DataTransfer): { files: File[]; folders: number
 /** A dropped folder was left out; files dropped with it are added. */
 export const FOLDER_WORDS = "Folders can't be added yet, but the files inside can."
 
+/** A pasted folder: the Mac app only learns where a folder is from a drop, so there the line says to drag it. */
+export const FOLDER_PASTE_WORDS = "A folder can't be pasted. Drag it here instead."
+export const pastedFolderNote = (): string => (canDropFolder() ? FOLDER_PASTE_WORDS : FOLDER_WORDS)
+
+/** Copying files in Finder also puts their names on the clipboard as text, one a line: true when the text is only that. */
+export const onlyFileNames = (text: string, files: File[]): boolean => {
+  const names = new Set(files.map((f) => f.name.normalize('NFC')))
+  return text.split(/[\r\n]+/).every((line) => line === '' || names.has(line.normalize('NFC')))
+}
+
 /** Files past what one message carries were not added (picked, pasted, dropped, or the text file). */
 export const notAddedWords = (left: number): string =>
   `Only ${MAX_MESSAGE_ATTACHMENTS} files fit in one message. ${left} ${left === 1 ? 'was' : 'were'} not added.`
@@ -128,4 +138,6 @@ export const COULDNT_SAVE_WORDS = "Couldn't save your message. Try again."
 
 /** True for the lines about a folder or how many files fit: they are about this box's files, so they go when a file is removed. */
 export const isFilesLine = (e: string): boolean =>
-  e === FOLDER_WORDS || e.startsWith(`Only ${MAX_MESSAGE_ATTACHMENTS} files fit in one message.`)
+  e === FOLDER_WORDS ||
+  e === FOLDER_PASTE_WORDS ||
+  e.startsWith(`Only ${MAX_MESSAGE_ATTACHMENTS} files fit in one message.`)

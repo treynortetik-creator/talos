@@ -9,6 +9,7 @@ import {
 } from '@talos-app/protocol'
 import { useSyncExternalStore } from 'react'
 import { type TalosClient, TalosClientError, useTalosClient } from '../../../lib/client.ts'
+import { macWords } from '../../../lib/hostWords.ts'
 
 /**
  * What is known for one config hash. `result` is the last REAL result the Mac sent for it; a test that could not run or came
@@ -64,7 +65,7 @@ const storeOf = (c: TalosClient) => {
 export function testFailureWords(e: unknown): string {
   const code = (e as { code?: string } | null)?.code
   const msg = (e as Error | null)?.message
-  if (code === 'mac_offline') return 'Your Mac is offline. Try again when it is back.'
+  if (code === 'mac_offline') return macWords('Your Mac is offline. Try again when it is back.')
   if (code === 'rate_limited') return msg || 'Too many tests. Try again later.'
   if (code === 'internal' || msg === 'no_answer')
     return "Your Mac didn't answer. The test may still be running; try again in a minute."

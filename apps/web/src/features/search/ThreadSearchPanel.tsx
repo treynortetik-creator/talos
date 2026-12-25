@@ -6,6 +6,7 @@ import { type KeyboardEvent, type ReactNode, type RefObject, useEffect, useId, u
 import { Link, useLocation, useNavigate } from 'react-router'
 import { useTalos } from '../../lib/client.ts'
 import { clockTime, dayLabel } from '../../lib/format.ts'
+import { macWords } from '../../lib/hostWords.ts'
 import { opensHere } from '../../lib/threadOpens.ts'
 import { IconBack, IconChevron, IconClose, IconSearch } from '../../ui/icons.tsx'
 import { reactEscapeIntent, searchBoxKeys } from '../../ui/keys.ts'
@@ -411,7 +412,7 @@ export function ThreadSearchPanel({
             ? "Your Mac didn't answer in time."
             : macOnline && state.reason !== 'socket_offline'
               ? 'Your Mac is catching up.'
-              : 'Your Mac is offline.'
+              : macWords('Your Mac is offline.')
         } Showing matches from messages on this device.`
       : count
   }
