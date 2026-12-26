@@ -225,6 +225,7 @@ export function ShareTokensPanel({
               Use the iPhone share sheet
             </span>
             <Switch
+              id="share-sheet"
               aria-labelledby="share-sheet-l"
               checked={sheetOn}
               disabled={busy || tokens === null}
@@ -303,6 +304,7 @@ export function ShareTokensPanel({
         <label className="flex flex-col gap-1 text-sm font-medium">
           Name
           <input
+            id="share-name"
             value={label}
             maxLength={40}
             onChange={(e) => setLabel(e.target.value)}

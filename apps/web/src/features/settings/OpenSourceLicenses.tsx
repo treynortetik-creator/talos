@@ -54,7 +54,7 @@ export function OpenSourceLicenses() {
             : 'Loading…'}
       </p>
       <div>
-        <Button variant="ghost" disabled={!notices} onClick={() => setOpen(true)}>
+        <Button id="open-source-licenses" variant="ghost" disabled={!notices} onClick={() => setOpen(true)}>
           Open-source licenses
         </Button>
       </div>

@@ -3,7 +3,6 @@
 import { STOCK_THEME_IDS, type StockThemeId } from '@talos-app/protocol'
 import { CODE_FONTS, CODE_SIZES, type CodeFont, type TextSize, type ThemeChoice } from '../../lib/theme.ts'
 import type { PalettePage } from './store.ts'
-import { PALETTE_TEXT } from './text.ts'
 
 export type AppearanceSet =
   | { what: 'theme'; value: ThemeChoice }
@@ -97,5 +96,3 @@ export function appearanceChoices(now: AppearanceNow): AppearanceChoice[] {
     })),
   ]
 }
-
-export const CURRENT_HINT = PALETTE_TEXT.current

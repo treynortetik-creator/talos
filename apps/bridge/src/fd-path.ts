@@ -53,11 +53,6 @@ export function fdRealPathBytes(fd: number): Buffer | undefined {
   return fdPathFromLsof(r.stdout.toString('latin1'))
 }
 
-/** The real path of an open descriptor as text (UTF-8 of the bytes), or undefined. For messages and the roots check. */
-export function fdRealPath(fd: number): string | undefined {
-  return fdRealPathBytes(fd)?.toString('utf8')
-}
-
 /** Where the descriptor is, and whether that is exactly `expected`, compared as bytes. */
 export function fdPathIs(fd: number, expected: string): { actual: string | undefined; same: boolean } {
   const bytes = fdRealPathBytes(fd)

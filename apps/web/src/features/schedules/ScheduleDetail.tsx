@@ -39,7 +39,7 @@ import { bothTimes, nextFire } from './clocks.ts'
 import { COPY, PROMPT_PREVIEW_LINES, RECENT_RUNS } from './constants.ts'
 import { HeartbeatDetailBody, HeartbeatStatus } from './heartbeat/HeartbeatDetail.tsx'
 import { isHeartbeat } from './heartbeat/logic.ts'
-import { onHold, permissionWords, runKeyLabel, runNowAsk, runnerWords } from './logic.ts'
+import { failedRun, onHold, permissionWords, runKeyLabel, runNowAsk, runnerWords } from './logic.ts'
 import { ProposalSheet } from './Proposal.tsx'
 import { ScheduleForm } from './ScheduleForm.tsx'
 import { SchedulesScreen, useTellAgent } from './SchedulesScreen.tsx'
@@ -210,6 +210,9 @@ function Detail({ s, embedded = false }: { s: ScheduleT; embedded?: boolean }) {
   // the banner shows for any outside change; the scheduler may still run one (approval off), so the rest follows onHold
   const held = onHold(s, health)
   const changed = held || s.changed_outside
+  // why it failed, from the very run the status speaks of (its time is last_run's too); the whole text is in Recent runs
+  const last = s.last_run
+  const why = s.enabled && !held && st.word === 'Failed' && last && failedRun(last.status) ? last.summary : undefined
   const nextShown = !held && !s.paused && detail.next_runs.length > 0
   // `when_text` is on the Mac's clock: with no "Next:" line under it to say so, this one does
   const clocks = nextShown || !health ? null : bothTimes(nextFire(s.when, t.now, t.tz), t.tz, t.hereTz)
@@ -328,9 +331,12 @@ function Detail({ s, embedded = false }: { s: ScheduleT; embedded?: boolean }) {
           // a heartbeat's status is how its last CHECK went ("Couldn't check github"), not whether the run process finished
           <HeartbeatStatus s={s} pausedAll={health?.paused_all ?? false} />
         ) : (
-          <StatusText
-            st={off && !s.enabled ? { glyph: '', word: 'Off', time: null, tone: 'muted', running: false } : st}
-          />
+          <>
+            <StatusText
+              st={off && !s.enabled ? { glyph: '', word: 'Off', time: null, tone: 'muted', running: false } : st}
+            />
+            {why ? <p className="m-0 line-clamp-3 text-sm text-text-2 [overflow-wrap:anywhere]">{why}</p> : null}
+          </>
         )}
       </div>
 

@@ -1,6 +1,6 @@
 // The Integrations list: connected apps, the "Connect an app" tiles (Personal and the work group with its lock), and the
 // views a tap opens (wizard, connection page). Self-contained so it works under any route WP6 mounts it on.
-import { useId, useState } from 'react'
+import { useState } from 'react'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import type { Said } from '../../lib/failure.ts'
 import { macWords } from '../../lib/hostWords.ts'
@@ -58,7 +58,7 @@ export function IntegrationsHub({ readOnly: readOnlyProp }: { readOnly?: boolean
     <section aria-label="Integrations" className="mx-auto flex w-full max-w-2xl flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="font-display text-xl font-semibold text-text">Integrations</h2>
-        <Button className="shrink-0" onClick={() => setView({ kind: 'wizard' })}>
+        <Button id="add-integration" className="shrink-0" onClick={() => setView({ kind: 'wizard' })}>
           Add an integration
         </Button>
       </div>
@@ -154,7 +154,6 @@ function WorkThread({ readOnly }: { readOnly: boolean }) {
   const config = useTalos((s) => s.config)
   const threads = useTalos((s) => s.threads)
   const [err, setErr] = useState<Said | null>(null)
-  const id = useId()
   if (!config) return null
   const set = async (v: string) => {
     setErr(null)
@@ -166,11 +165,11 @@ function WorkThread({ readOnly }: { readOnly: boolean }) {
   }
   return (
     <div className="flex flex-col gap-1" data-testid="work-thread">
-      <label htmlFor={id} className="text-sm font-medium">
+      <label htmlFor="work-thread" className="text-sm font-medium">
         {config.work.label} thread
       </label>
       <select
-        id={id}
+        id="work-thread"
         value={config.work.thread ?? ''}
         disabled={readOnly}
         onChange={(e) => void set(e.target.value)}

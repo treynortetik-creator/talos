@@ -505,7 +505,14 @@ export function PluginsTab({ inventory }: { inventory: SessionInventoryT | undef
  */
 export function SessionPanel({ threadId, inline }: { threadId: string; inline?: boolean }) {
   const host = useHost()
-  const toolsFirst = useLocation().hash === `#${AGENT_TOOLS_ANCHOR}`
+  const { hash, key: visit } = useLocation()
+  const toolsFirst = hash === `#${AGENT_TOOLS_ANCHOR}`
+  const [tab, setTab] = useState(toolsFirst ? 'mcp' : 'commands')
+  // Add a tool can be picked in the search while this page is open, more than once: `visit` changes with every opening.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs at every opening
+  useEffect(() => {
+    if (toolsFirst) setTab('mcp')
+  }, [toolsFirst, visit])
   const ctl = useSessionController()
   const state = useStore(ctl.store, (s) => s.state)
   const inventory = useStore(ctl.store, (s) => s.inventory)
@@ -569,7 +576,7 @@ export function SessionPanel({ threadId, inline }: { threadId: string; inline?: 
       <OutcomeLine outcome={last} waiting={waiting} />
 
       {inline && (
-        <Tabs defaultValue={toolsFirst ? 'mcp' : 'commands'}>
+        <Tabs value={tab} onValueChange={setTab}>
           <TabsList className="flex w-full flex-wrap">
             <TabsTrigger value="commands">Commands</TabsTrigger>
             <TabsTrigger value="mcp">Tools</TabsTrigger>

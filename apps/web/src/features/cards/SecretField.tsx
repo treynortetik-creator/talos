@@ -5,6 +5,7 @@
 import { SECRET_FIELD_IDLE_MS, SECRET_VALUE_MAX_BYTES, SECRET_WORDING, trimPastedLineEnd } from '@talos-app/protocol'
 import { type ClipboardEvent, type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { TalosClientError, useTalosClient } from '../../lib/client.ts'
+import { macWords } from '../../lib/hostWords.ts'
 import type { SecretAnswer, SecretTarget } from '../../lib/secretClient.ts'
 import { AnswerButton } from '../../ui/AnswerButton.tsx'
 import { Button } from '../../ui/index.ts'
@@ -186,7 +187,7 @@ export function SecretField({ target, onAnswer, secondLabel, onSecond, secondBus
       ) : null}
       {error ? (
         <p role="alert" data-testid="secret-error" className="m-0 text-sm text-danger">
-          {error}
+          {macWords(error)}
         </p>
       ) : null}
       {notice}

@@ -133,5 +133,3 @@ export function parseDelimited(src: string, delim: ',' | '\t', partial = false):
   if (!width || rows.some((r) => r.length !== width)) return null
   return rows
 }
-
-export const parseCsv = (src: string): string[][] | null => parseDelimited(src, ',')

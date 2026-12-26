@@ -383,8 +383,6 @@ export class TermSession {
 export const secondsLeft = (v: Extract<TermView, { phase: 'watching' }>, now: number): number =>
   Math.max(0, Math.min(v.maxS, TERM_MAX_S) - Math.max(0, Math.floor((now - v.openedAt) / 1000)))
 
-export const IDLE_MINUTES = TERM_IDLE_S / 60
-
 function openErrorWords(e: unknown, shell: boolean): string {
   if (e instanceof TalosClientError) {
     if (e.code === 'mac_offline') return shell ? TERM_WORDS.shellMacAway : TERM_WORDS.macAway

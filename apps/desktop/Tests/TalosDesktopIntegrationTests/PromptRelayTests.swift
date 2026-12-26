@@ -56,7 +56,7 @@ struct WorkerPromptRelayTests {
   static let named = """
     {"default_thread":"general","dedicated":{"enabled":true,"max_live":3},"threads":[{"id":"general","kind":"fixed"},{"id":"trip","name":"OC Test","kind":"fixed","session":"dedicated"}]}
     """
-  static let bashLine = "This thread's session is waiting on a 'Bash command' prompt; Talos could not put it on a card, so nothing was pressed and it still waits for your answer."
+  static let bashLine = "This thread is waiting for your answer to a question from Claude. Talos could not put it on a card, so nothing was pressed and it still waits for your answer."
 
   private func rig(_ extra: [String: String]) throws -> (WorkerRig, NoticeLog) {
     let r = try WorkerRig(scenario: "worker-real.sh", extraEnv: extra)
@@ -111,7 +111,7 @@ struct WorkerPromptRelayTests {
     usleep(UInt32((readyTimeout + 0.8) * 1_000_000))  // past the ready timeout
     #expect(r.state("trip") == "starting", "\(r.why("trip"))")
     #expect(log.all.count == 1)
-    #expect(log.all.first?.text == "This thread's session is waiting on a 'question' prompt; Talos could not put it on a card, so nothing was pressed and it still waits for your answer.")
+    #expect(log.all.first?.text == "This thread is waiting for your answer to a question from Claude. Talos could not put it on a card, so nothing was pressed and it still waits for your answer.")
     #expect(r.typedLines.isEmpty, "\(r.typedLines)")
   }
 

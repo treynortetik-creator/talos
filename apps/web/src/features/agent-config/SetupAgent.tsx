@@ -50,7 +50,7 @@ export function SetupAgent() {
         Optional. Your agent already works. It asks a few short questions in the Setup thread, one wave at a time, and
         you can stop after any of them. Tap again later to pick up where you left off.
       </p>
-      <Button onClick={start} aria-busy={busy} data-testid="set-up-my-agent">
+      <Button onClick={start} aria-busy={busy} id="set-up-my-agent" data-testid="set-up-my-agent">
         Set up my agent
       </Button>
       {error ? <FailureNote said={error} className="m-0 text-sm text-danger" /> : null}

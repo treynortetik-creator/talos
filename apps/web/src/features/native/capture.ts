@@ -36,10 +36,6 @@ export function noteViewedThread(thread: string | null): void {
     // private window or blocked storage: memory only
   }
 }
-/** Tests only: a fresh page (memory gone, storage kept). */
-export function reloadCaptureState(): void {
-  lastViewed = null
-}
 /** Tests only. */
 export function resetCaptureState(): void {
   lastViewed = null

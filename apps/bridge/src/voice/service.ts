@@ -1,7 +1,7 @@
 // Settings, Voice on the Mac (frames `voice.local` -> `voice.local_result`): status (polled during a download), install, remove,
 // a short sample, and the owner's pick of engine and voice. The download itself is src/voice/local-voice.ts; read aloud and
 // driving mode go through the route (src/voice/route.ts) and so pick up a change at once.
-import { type FrameOf, newId, VOICE_LOCAL_VOICES } from '@talos-app/protocol'
+import { type FrameOf, newId } from '@talos-app/protocol'
 import type { BridgeEnv, BridgePaths } from '../config.ts'
 import type { Logger } from '../log.ts'
 import type { MediaStore } from '../media.ts'
@@ -117,5 +117,3 @@ export class VoiceLocalService {
     }
   }
 }
-
-export const VOICE_IDS: readonly string[] = VOICE_LOCAL_VOICES.map((v) => v.id)

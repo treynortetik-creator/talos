@@ -41,8 +41,9 @@ runs long. That is why a hook carries it.
 
 1. Write an **ear-optimised narration**: conversational, answer first, no markdown, no URLs, no tables, no `[[wikilinks]]`,
    dashes turned into commas. **Never read a markdown file aloud verbatim**; a raw read is unlistenable.
-2. Render it: `bash scripts/tts.sh file narration.m4a "<the narration>"` (or pipe a file in with `-` as the text).
-3. Send the audio with the channel reply tool's `files` argument, **and send the full narration text** as chat message(s)
+2. In the Talos app, give it as `voice_text` with the reply (up to 1,500 characters), the full text as `text`, and you are
+   done. If the reply says that made no audio, or on another channel, render it: `bash scripts/tts.sh file narration.m4a "<the narration>"` (or pipe a file in with `-` as the text).
+3. Send that audio with the channel reply tool's `files` argument, **and send the full narration text** as chat message(s)
    with it: word for word what the audio says, split near 1,500 characters on paragraph breaks, plain text (chat
    clients show markdown as raw characters).
 4. If a render matters, play it back through `scripts/stt.sh` once. A transcription that drops a sentence means "transcribe

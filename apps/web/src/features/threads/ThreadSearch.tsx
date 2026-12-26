@@ -11,6 +11,7 @@ import { ESCAPE_BOX, searchBoxKeys } from '../../ui/keys.ts'
 import { Link } from '../../ui/link.tsx'
 import { type ListSearchRun, type ParkedListSearch, useParkListSearch } from '../search/listSearch.ts'
 import { MIN_CHARS, segments } from '../search/logic.ts'
+import { ThreadNames, useThreadsNamed } from '../search/ThreadNames.tsx'
 import { useSearchHits } from '../search/useSearchHits.ts'
 import { NewThread } from './ThreadSettings.tsx'
 import { useAgentName } from './useThreads.ts'
@@ -156,8 +157,8 @@ export function ThreadTools({
   )
 }
 
-/** The hits for what was typed, in the place of the thread list. `onPick` runs when one is opened, or the full search;
- *  `onHit` runs before it, for a hit only. */
+/** The threads by name and the hits for what was typed, in the place of the thread list. `onPick` runs when one is opened, or
+ *  the full search; `onHit` runs before it, for a thread or a hit only. */
 export function ThreadSearchResults({
   query,
   onHit,
@@ -168,6 +169,7 @@ export function ThreadSearchResults({
   onPick: () => void
 }) {
   const state = useSearchHits(query)
+  const named = useThreadsNamed(query)
   const nav = useNavigate()
   const agent = useAgentName()
   const names = useTalos((s) => s.threads)
@@ -188,10 +190,25 @@ export function ThreadSearchResults({
   )
   return (
     <div data-testid="thread-search-results" className="flex flex-col gap-1 pt-1">
-      {state.kind === 'idle' && note(`Type at least ${MIN_CHARS} letters. Esc puts the thread list back.`)}
+      <ThreadNames
+        key={query}
+        named={named}
+        word={query.trim()}
+        chrome
+        onOpen={() => {
+          onHit?.()
+          onPick()
+        }}
+      />
+      {state.kind === 'idle' &&
+        named.length === 0 &&
+        note(`Type at least ${MIN_CHARS} letters. Esc puts the thread list back.`)}
       {state.kind === 'loading' && note('Searching…')}
       {state.kind === 'error' && note(state.message, 'alert')}
-      {state.kind === 'done' && state.hits.length === 0 && note(`Nothing found for “${query.trim()}”.`)}
+      {state.kind === 'done' &&
+        state.hits.length === 0 &&
+        named.length === 0 &&
+        note(`Nothing found for “${query.trim()}”.`)}
       {state.kind === 'done' && state.hits.length > 0 && (
         <>
           <p

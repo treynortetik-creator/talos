@@ -4,6 +4,7 @@
 import { SECRET_CARD_FEATURE, SECRET_WORDING, type SecretKeyRowT } from '@talos-app/protocol'
 import { useCallback, useEffect, useState } from 'react'
 import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
+import { macWords } from '../../lib/hostWords.ts'
 import type { SecretPrepared } from '../../lib/secretClient.ts'
 import { Button } from '../../ui/index.ts'
 import { dayWords } from '../cards/SecretCard.tsx'
@@ -38,7 +39,7 @@ export function SavedKeysSection() {
       setRows(await secret.list())
       setErr(null)
     } catch (e) {
-      setErr(e instanceof TalosClientError && e.message ? e.message : 'Your Mac did not answer.')
+      setErr(macWords(e instanceof TalosClientError && e.message ? e.message : 'Your Mac did not answer.'))
     }
   }, [secret])
   useEffect(() => {
@@ -51,7 +52,7 @@ export function SavedKeysSection() {
     try {
       setReplacing({ id: rowId(r), target: await secret.prepare(r) })
     } catch (e) {
-      setErr(e instanceof Error && e.message ? e.message : 'Your Mac did not answer.')
+      setErr(macWords(e instanceof Error && e.message ? e.message : 'Your Mac did not answer.'))
     }
   }
   const remove = async (r: SecretKeyRowT) => {
@@ -61,15 +62,15 @@ export function SavedKeysSection() {
       setReplacing(null)
       await load()
     } catch (e) {
-      setErr(e instanceof Error && e.message ? e.message : 'Your Mac did not answer.')
+      setErr(macWords(e instanceof Error && e.message ? e.message : 'Your Mac did not answer.'))
     }
   }
   return (
-    <div className="flex flex-col gap-1" data-testid="saved-keys">
+    <div className="flex flex-col gap-1" id="saved-keys" data-testid="saved-keys">
       <h3 className="m-0 mb-1 text-base font-medium">{SAVED_KEYS_TITLE}</h3>
       {rows === null ? (
         <p className="m-0 text-text-2">
-          {macOnline ? 'Loading…' : 'Your Mac is away. Saved keys show when it is back.'}
+          {macOnline ? 'Loading…' : macWords('Your Mac is offline. Saved keys show when it is back.')}
         </p>
       ) : rows.length === 0 ? (
         <p className="m-0 text-text-2">{SAVED_KEYS_EMPTY}</p>

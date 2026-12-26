@@ -1019,9 +1019,8 @@ Meta: `share_id`, `share_source`, files as `file_path*` (never `file_name`: a sh
 in the PR. The real seams are:
 - **Bridge:** the real process with FakeRelay and FakeClaude.
 - **Relay:** the real hub with FakeBridge and FakeApp.
-- **Web:** Playwright against captured frames, with per-feature capture folders
-  (`packages/testkit/fixtures/captured/search/` and `captured/memory/`, each with its own `index.json`), re-checked in
-  CI with `--check`.
+- **Web:** Playwright against captured frames, search in its own capture folder
+  (`packages/testkit/fixtures/captured/search/`, with its own `index.json`), re-checked in CI with `--check`.
 
 ### WP-V0: protocol, seams, every hot-file edit (architect, ~2 days)
 
@@ -1091,7 +1090,7 @@ in the PR. The real seams are:
 
 ### WP-V5: memory browser (~3 days)
 
-- **Owns:** bridge `src/memory/**`, `memory init|on|off|show|reindex`; web `features/memory/**`; `captured/memory/`;
+- **Owns:** bridge `src/memory/**`, `memory init|on|off|show|reindex`; web `features/memory/**`;
   `docs/MEMORY.md`.
 - **P0:** V5 without the offline cache.
 - **P1:** the offline cache.

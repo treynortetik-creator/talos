@@ -10,6 +10,7 @@ import {
   type SearchFiltersT,
   type SearchHitT,
 } from '@talos-app/protocol'
+import { foldQueryWords, foldWords } from '../../lib/paletteSearch.ts'
 
 export const MIN_CHARS = 2
 export const DEBOUNCE_MS = 300
@@ -259,3 +260,9 @@ export function clearRecent(): void {
 
 /** Where words match (the same line on /search and in a thread's search). The Mac still indexes old voice notes' transcripts. */
 export const SEARCH_WORDS = 'Words match anywhere in a message, an old voice note or a file name.'
+
+/** The threads whose name holds `word`, upper case and accents aside; archived ones stay out. */
+export function threadsNamed<T extends { name: string; archived: boolean }>(threads: readonly T[], word: string): T[] {
+  const want = foldQueryWords(word)
+  return want ? threads.filter((t) => !t.archived && foldWords(t.name).includes(want)) : []
+}

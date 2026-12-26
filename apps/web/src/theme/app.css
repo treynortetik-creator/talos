@@ -818,3 +818,22 @@ html.talos-shot [data-private] {
 html.talos-shot [data-private-placeholder]::placeholder {
   color: transparent;
 }
+
+/* a setting just opened from the search or the palette: marked for a moment (features/settings/useFocusAnchor.ts) */
+[data-setting-row]:focus-visible {
+  outline: none;
+}
+[data-setting-mark],
+[data-setting-mark]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+  animation: setting-mark 2.4s ease-in;
+}
+@keyframes setting-mark {
+  70% {
+    outline-color: var(--accent);
+  }
+  to {
+    outline-color: transparent;
+  }
+}

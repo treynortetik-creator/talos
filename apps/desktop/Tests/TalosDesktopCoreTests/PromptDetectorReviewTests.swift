@@ -40,7 +40,7 @@ struct PromptDetectorReviewTests {
     for chrome in ["\u{273B} Worked for 2s", "\u{23FA} Ran 1 command", "\u{23BF}  Interrupted"] {
       let p = try #require(PromptDetector.detect([rule, " " + chrome, " \u{276F} 1. A", "   2. B"]), "\(chrome)")
       #expect(p.question == nil, "\(chrome)")
-      #expect(SupervisorNotice.workerPromptLine(prompt: p) == "This thread's session is waiting on a prompt; Talos could not put it on a card, so nothing was pressed and it still waits for your answer.")
+      #expect(SupervisorNotice.workerPromptLine(prompt: p) == "This thread is waiting for your answer to a question from Claude. Talos could not put it on a card, so nothing was pressed and it still waits for your answer.")
     }
   }
 
@@ -145,7 +145,7 @@ struct PermissionFixtureTests {
     let rule = String(repeating: "\u{2500}", count: 60)
     let p = try #require(PromptDetector.detect([rule, " Do you want to proceed?", row, " \u{276F} 1. Yes", "   2. No", " Esc to cancel"]), "\(n)")
     let line = SupervisorNotice.workerPromptLine(prompt: p)
-    #expect(line.hasPrefix("This thread's session is waiting on a") && line.contains("automatically in about 1440 min"), "\(line)")
+    #expect(line.hasPrefix("This thread is waiting for your answer") && line.contains("Claude says no by itself in about 1440 min"), "\(line)")
   }
 
 }

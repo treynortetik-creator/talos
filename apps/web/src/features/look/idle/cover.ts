@@ -11,9 +11,6 @@ const listeners = new Set<(thread: string) => void>()
 /** True while the idle scene is up over this thread (set before the layer shows, cleared after it has gone). */
 export const isCovered = (threadId: string): boolean => covered === threadId
 
-/** The thread the scene covers now, or null. */
-export const coveredThread = (): string | null => covered
-
 /** Sets (a thread id) or clears (null) the covered thread. Clearing tells every listener which thread it was. */
 export function setCovered(threadId: string | null): void {
   const was = covered

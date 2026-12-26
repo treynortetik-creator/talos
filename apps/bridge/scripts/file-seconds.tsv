@@ -343,7 +343,6 @@ test/sdk-thread/owner-card.test.ts	4.0
 test/sdk-thread/owner-stop.test.ts	2.7
 test/sdk-thread/parity/stop.test.ts	0.9
 test/sdk-thread/permissions.test.ts	0.0
-test/sdk-thread/query-policy.test.ts	0.0
 test/sdk-thread/record-sdk-fixture.test.ts	0.0
 test/sdk-thread/resume-at.test.ts	0.0
 test/sdk-thread/runner.test.ts	27.4

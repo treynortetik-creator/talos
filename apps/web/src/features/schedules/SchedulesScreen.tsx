@@ -44,6 +44,8 @@ export function useTellAgent() {
     nav(`/t/${t}`)
   }
 }
+/** A choice in the New sheet: its name, and under it one line that says what it is. */
+const CHOICE = 'flex-col items-start gap-0.5 py-2 text-left'
 /** What the owner set on the list (groups opened or shut, chips, search), per app session: see SchedulesScreen. */
 type View = { openBy: Record<string, boolean>; filters: ReadonlySet<JobFilter>; query: string }
 const SESSION = new WeakMap<object, View>()
@@ -343,31 +345,39 @@ export function SchedulesScreen() {
           <SheetTitle className="font-display text-lg font-semibold">New scheduled job</SheetTitle>
           <div className="mt-3 flex flex-col gap-2">
             <Button
+              className={CHOICE}
               onClick={() => {
                 setNewOpen(false)
                 tell('Set up a scheduled job: ')
               }}
             >
-              Tell {agent}
+              <span>Tell {agent}</span>
+              <span className="font-normal">Say it in your own words, like: weekdays at 8, tell me the weather.</span>
             </Button>
             <Button
               variant="outline"
+              className={CHOICE}
               onClick={() => {
                 setNewOpen(false)
                 nav('/schedules/new')
               }}
             >
-              Fill in a form
+              <span>Fill in a form</span>
+              <span className="font-normal text-text-2">Pick the days and the time yourself.</span>
             </Button>
             {canNewHeartbeat ? (
               <Button
                 variant="outline"
+                className={CHOICE}
                 onClick={() => {
                   setNewOpen(false)
                   nav('/schedules/heartbeat/new')
                 }}
               >
-                Heartbeat
+                <span>Heartbeat</span>
+                <span className="font-normal text-text-2">
+                  Checks several times a day and wakes your agent only when something needs it.
+                </span>
               </Button>
             ) : null}
           </div>

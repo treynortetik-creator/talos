@@ -40,7 +40,6 @@ export function DeveloperSection({ readOnly }: SectionProps) {
   const config = useTalos((s) => s.config)
   const block = useWriteBlock()
   const host = useHost()
-  const modeId = useId()
   const modeDescId = useId()
   const [busy, setBusy] = useState(false)
   const saving = useRef(false) // state lags a same-tick second tap
@@ -76,11 +75,11 @@ export function DeveloperSection({ readOnly }: SectionProps) {
       {MODE_ROWS.length > 0 && ( // with no row to open, a master switch would show on and do nothing
         <div className="flex flex-col gap-1" data-testid="dev-mode">
           <div className="flex min-h-11 items-center justify-between gap-3">
-            <label htmlFor={modeId} className="text-base font-medium">
+            <label htmlFor="dev-mode" className="text-base font-medium">
               {DEVELOPER_TEXT.modeLabel}
             </label>
             <Switch
-              id={modeId}
+              id="dev-mode"
               checked={open}
               disabled={block !== null}
               aria-busy={busy}
@@ -113,7 +112,7 @@ export function DeveloperSection({ readOnly }: SectionProps) {
 }
 
 function DevRowSwitch(p: { row: DevRow; on: boolean; busy: boolean; disabled: boolean; onSet: (v: boolean) => void }) {
-  const id = useId()
+  const id = `dev-${p.row.key}`
   const descId = useId()
   const host = useHost()
   return (

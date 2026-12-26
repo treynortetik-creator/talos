@@ -9,7 +9,7 @@ import {
   threadSessionsAllowed,
   trustOn,
 } from '@talos-app/protocol'
-import { useId, useState } from 'react'
+import { useState } from 'react'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import type { Said } from '../../lib/failure.ts'
 import { placeWords, useHost } from '../../lib/hostWords.ts'
@@ -126,7 +126,6 @@ function Limits({ readOnly }: { readOnly: boolean }) {
   const config = useTalos((s) => s.config)
   const [typed, setTyped] = useState<string>()
   const [err, setErr] = useState<Said | null>(null)
-  const id = useId()
   if (!config) return null
   const cur = dedicatedSettings(config)
 
@@ -157,9 +156,9 @@ function Limits({ readOnly }: { readOnly: boolean }) {
     <div className="flex flex-col gap-2" data-testid="session-limits">
       <h3 className="m-0 text-base font-medium">Thread agent limit</h3>
       <div className="flex flex-col gap-1 text-sm">
-        <label htmlFor={id}>{MAX_LIVE_LABEL}</label>
+        <label htmlFor="agents-at-once">{MAX_LIVE_LABEL}</label>
         <Input
-          id={id}
+          id="agents-at-once"
           type="number"
           inputMode="numeric"
           min={1}

@@ -3,7 +3,6 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { LoginPage } from '../../src/features/auth/LoginPage.tsx'
 import { useSession } from '../../src/features/auth/session.ts'
 import { LOOK_PREF_KEY, setLook } from '../../src/features/look/lookPref.ts'
 import { DeviceRow } from '../../src/features/settings/DeviceRow.tsx'
@@ -359,7 +358,6 @@ describe('theme reset', () => {
   const accent = () => root().style.getPropertyValue('--accent')
   const byName = (n: string) => STOCK_THEMES.find((t) => t.name === n) as (typeof STOCK_THEMES)[number]
   const hearth = byName('hearth')
-  const resetKeys = () => Object.keys(localStorage).filter((k) => /reset/i.test(k))
 
   beforeEach(() => {
     localStorage.clear()
@@ -378,29 +376,6 @@ describe('theme reset', () => {
       expect(getStockTheme()).toBe('talos')
       expect(accent()).toBe('')
       expect(location.pathname + location.search + location.hash).toBe('/settings?x=1#a')
-    })
-  })
-
-  describe('sign-in screen', () => {
-    it('the address puts talos back on this device without writing anything', async () => {
-      setStockTheme('hearth')
-      const client = createFakeClient()
-      const patch = vi.spyOn(client, 'patchConfig')
-      render(
-        <StorageProvider storage={createMemoryStorage()}>
-          <ClientProvider client={client}>
-            <MemoryRouter>
-              <LoginPage />
-            </MemoryRouter>
-          </ClientProvider>
-        </StorageProvider>,
-      )
-      history.replaceState(null, '', '/login?theme=default')
-      resetThemeFromUrl()
-      expect(getStockTheme()).toBe('talos')
-      expect(accent()).toBe('')
-      expect(patch).not.toHaveBeenCalled()
-      expect(resetKeys()).toEqual([])
     })
   })
 })

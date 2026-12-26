@@ -2,7 +2,7 @@
 // Mac refuses a `/model` value outside it). Add and remove save at once. The list is read from the store at the click, so
 // two quick edits never write over each other from a stale copy.
 import { MAX_SESSION_MODELS, ModelValue } from '@talos-app/protocol'
-import { useId, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import type { Said } from '../../lib/failure.ts'
 import { FailureNote } from '../../ui/FailureNote.tsx'
@@ -18,7 +18,6 @@ export function OfferedModels({ readOnly }: { readOnly: boolean }) {
   const [text, setText] = useState('')
   const [err, setErr] = useState<Said | null>(null)
   const [busy, setBusy] = useState(false)
-  const id = useId()
   const typed = useRef('')
 
   const save = async (change: (latest: string[]) => string[] | string) => {
@@ -82,11 +81,11 @@ export function OfferedModels({ readOnly }: { readOnly: boolean }) {
           void add()
         }}
       >
-        <label htmlFor={id} className="sr-only">
+        <label htmlFor="offered-model-add" className="sr-only">
           Add a model
         </label>
         <Input
-          id={id}
+          id="offered-model-add"
           value={text}
           placeholder="Add a model, like opus[1m]"
           disabled={readOnly || !ready}

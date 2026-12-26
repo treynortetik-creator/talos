@@ -68,7 +68,6 @@ export const IconImage = (p: P) => <Icon d={'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M
 export const IconFile = (p: P) => <Icon d={'M7 3h7l5 5v13H7zM14 3v5h5'} {...p} />
 export const IconFolder = (p: P) => <Icon d={'M3 5h6l2 3h10v11H3z'} {...p} />
 export const IconCamera = (p: P) => <Icon d={'M4 8h3l2-3h6l2 3h3v11H4zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z'} {...p} />
-export const IconTrash = (p: P) => <Icon d={'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13'} {...p} />
 /** A keyboard: a key is pressed for you at the Mac (the needs-you dialog card). */
 export const IconKeyboard = (p: P) => <Icon d={'M3 7h18v10H3zM7 11h.01M11 11h.01M15 11h.01M18 11h.01M8 14h8'} {...p} />
 export const IconAlert = (p: P) => <Icon d={'M12 4l9 16H3zM12 10v4M12 17h.01'} {...p} />
@@ -92,7 +91,6 @@ export const IconClip = (p: P) => (
   <Icon d={'M20 11l-8 8a5 5 0 0 1-7-7l8-8a3.5 3.5 0 0 1 5 5l-8 8a2 2 0 0 1-3-3l7-7'} {...p} />
 )
 export const IconUser = (p: P) => <Icon d={'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0'} {...p} />
-export const IconPlug = (p: P) => <Icon d={'M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4'} {...p} />
 export const IconLink = (p: P) => (
   <Icon d={'M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1'} {...p} />
 )

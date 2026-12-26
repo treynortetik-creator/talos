@@ -341,7 +341,7 @@ public enum WorkerNotice {
 
   /// Signed out: the app signs in itself (the Sign in to Claude again window), so no terminal and no command.
   public static let loginLine =
-    "This thread's session is waiting on a 'sign in' prompt: Claude Code is signed out. Choose Sign in to Claude in the Talos menu on the Mac."
+    "This thread is waiting for you to sign in. Choose Sign in to Claude in the Talos menu on your Mac."
 
   /// The `needs you` reason of a signed-out session (`promptName(.loginExpired)`).
   public static let signInKind = "sign in"
@@ -354,9 +354,17 @@ public enum WorkerNotice {
       : "Sign in to Claude again: Claude Code is signed out for this thread's session. Sign in to Claude on your Mac, the computer that runs Talos; this thread's session starts again on your next message after that."
   }
 
-  /// The line for a card-able question that got no card (the screen could not be read whole, or no bridge made one).
+  /// The line for a card-able question that got no card (the screen could not be read whole, or no bridge made one), in the words of
+  /// `lines.dialog` in worker-notices.ts.
   public static func noCardLine(_ screen: DialogMatcher.Screen) -> String {
-    "This thread's session is waiting on a '\(promptName(screen))' prompt. Talos could not put it on a card, so nothing was pressed and it still waits for your answer."
+    let asks: String
+    switch screen {
+    case .mcpConsent: asks = "to approve a connected app"
+    case .bypassDisclaimer: asks = "to say whether Claude may work without asking you first"
+    case .devChannels: asks = "to confirm a warning at start-up"
+    default: asks = "to answer a question"
+    }
+    return "This thread is waiting for you \(asks). Talos could not put it on a card, so nothing was pressed and it still waits for your answer."
   }
 
   public static func line(screen: DialogMatcher.Screen) -> String {

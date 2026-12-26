@@ -162,7 +162,7 @@ struct PromptNoticeTests {
     ] {
       #expect(!line.contains("approved") && !line.contains("notes.txt") && !line.contains("\""), "\(line)")
     }
-    #expect(SupervisorNotice.workerPromptLine(prompt: p) == "This thread's session is waiting on a prompt; Talos could not put it on a card, so nothing was pressed and it still waits for your answer.")
+    #expect(SupervisorNotice.workerPromptLine(prompt: p) == "This thread is waiting for your answer to a question from Claude. Talos could not put it on a card, so nothing was pressed and it still waits for your answer.")
     for name in ["bash-permission", "write-permission", "askuser-select", "onboarding-theme"] {
       let real = try prompt(name)
       let q = try #require(real.question)

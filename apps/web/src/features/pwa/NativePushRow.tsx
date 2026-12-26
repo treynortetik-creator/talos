@@ -71,7 +71,7 @@ export function NativePushRow({
   if (view.kind === 'hidden') return null
   const test = onTest ?? (() => sendNativeTest(http))
   return (
-    <section className="flex flex-col gap-2" data-testid="native-push" aria-labelledby="native-push-h">
+    <section className="flex flex-col gap-2" id="iphone-push" data-testid="native-push" aria-labelledby="native-push-h">
       <h3 id="native-push-h" className="m-0 text-base font-medium">
         iPhone notifications
       </h3>

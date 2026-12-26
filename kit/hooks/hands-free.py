@@ -3,14 +3,15 @@
 
 WHY. "Send me audio for the next hour" is a preference an agent honours while it is thinking about it and drops when a
 turn runs long, and the person finds out mid-run. The trigger is decidable (a mode file with an expiry), the
-discharge is observable (did the reply carry an audio file, yes or no) and the correct action is constant (attach
+discharge is observable (did the reply carry audio, yes or no) and the correct action is constant (attach
 audio), which is exactly when a hook fits better than a rule.
 
 ROLES (argv[1]):
   on [minutes]   start or extend the window (default 60, at most 480). The agent runs this when the user asks.
   off            end it now
   status         print the minutes left (exit 0 while active, 1 when not)
-  note           PostToolUse (the channel reply tools): record whether that reply carried an audio file
+  note           PostToolUse (the channel reply tools): record whether that reply carried audio: a file, or a `voice_text`
+                 (the Talos app speaks it) unless the tool answered that it made no sound
   check          Stop: while the window is open, block a turn whose chat replies were substantive text with no audio
 
 Only replies of MIN_CHARS or more are required to be audio: a four-second clip saying "on it" is worse than reading
@@ -40,6 +41,8 @@ MIN_TEXT_WITH_AUDIO = 200       # audio must travel with at least this much text
 MAX_BLOCKS = 2
 AUDIO_EXT = (".mp3", ".m4a", ".wav", ".ogg", ".opus", ".aiff")
 REPLY_TOOLS = ("plugin_imessage_imessage__reply", "mcp__talos-app__reply")
+VOICE_TOOL = "mcp__talos-app__reply"            # the one reply tool that turns `voice_text` into audio
+NO_VOICE = "voice_text made no audio"           # its answer when no voice is set up (apps/bridge/src/tools/send.ts)
 
 
 def mode_path():
@@ -73,7 +76,8 @@ def role_on(argv):
         except ValueError:
             pass
     C.save_json(mode_path(), {"until": time.time() + mins * 60, "minutes": mins})
-    print("hands-free ON for %d minutes: long chat replies must carry audio (scripts/tts.sh file out.m4a \"...\")." % mins)
+    print("hands-free ON for %d minutes: long chat replies must carry audio (`voice_text` in the Talos app, "
+          "or scripts/tts.sh file out.m4a \"...\")." % mins)
 
 
 def role_status():
@@ -93,15 +97,22 @@ def role_note(data):
     ti = data.get("tool_input") or {}
     text = str(ti.get("text") or "")
     files = ti.get("files") or []
-    has_audio = any(str(f).lower().endswith(AUDIO_EXT) for f in files if isinstance(f, (str, os.PathLike)))
+    has_file = any(str(f).lower().endswith(AUDIO_EXT) for f in files if isinstance(f, (str, os.PathLike)))
+    voice = str(ti.get("voice_text") or "").strip() if VOICE_TOOL in name else ""
+    if NO_VOICE in json.dumps(data.get("tool_response"), default=str):
+        voice = ""
     turn = C.load_json(turn_path()) or {}
-    turn["audio"] = bool(turn.get("audio")) or has_audio
+    turn["audio"] = bool(turn.get("audio")) or has_file
+    # a short spoken line may go with a short text; a longer one, like a file, needs its full text
+    turn["full_text"] = bool(turn.get("full_text")) or has_file or len(voice) >= MIN_TEXT_WITH_AUDIO
     turn["text"] = int(turn.get("text", 0)) + len(text)
     turn["blocks"] = int(turn.get("blocks", 0))
     C.save_json(turn_path(), turn)
     debt = C.load_json(debt_path())
-    if turn["audio"]:
-        C.drop(debt_path())              # audio met this turn; the full text may follow it
+    if turn["audio"] or voice or turn["blocks"]:
+        # a file meets the whole turn, its full text may follow; a spoken line meets its own reply and what came before,
+        # and after `check` asked for its full text (blocks), that text too
+        C.drop(debt_path())
     elif len(text) >= MIN_CHARS:
         # keep the block count: re-saving a fresh debt every call would reset it and defeat the give-up guard
         C.save_json(debt_path(), {"ts": time.time(), "blocks": int(debt.get("blocks", 0)), "chars": len(text)})
@@ -109,7 +120,7 @@ def role_note(data):
 
 def role_check(data):
     turn = C.load_json(turn_path())
-    if turn and active() and turn.get("audio") and int(turn.get("text", 0)) < MIN_TEXT_WITH_AUDIO:
+    if turn and active() and turn.get("full_text") and int(turn.get("text", 0)) < MIN_TEXT_WITH_AUDIO:
         if int(turn.get("blocks", 0)) >= 1:
             C.drop(turn_path())          # blocked once already: give up rather than trap the session
             return
@@ -140,7 +151,9 @@ def role_check(data):
     print(json.dumps({"decision": "block", "reason": (
         "HANDS-FREE MODE is on: the user asked for listenable replies. Your last chat reply was %d characters of text "
         "with no audio attached. Write a short spoken version (what you would say out loud, not a raw read of the "
-        "text), render it with `bash scripts/tts.sh file <name>.m4a \"<narration>\"`, and send it with the reply tool's "
+        "text). In the Talos app, give it as the reply tool's `voice_text` (up to 1,500 characters). If that made no "
+        "audio, or on another channel, render it with `bash scripts/tts.sh file <name>.m4a \"<narration>\"`, and send it "
+        "with the reply tool's "
         "`files` argument, THEN send the full narration text as chat message(s) too. This blocks at most once more, "
         "then gives up." % int(d.get("chars", 0)))}))
 

@@ -107,7 +107,7 @@ export function timeOnDay(iso: string, nowMs: number, tz: string): string {
 }
 
 /** A last run the row shows as "Failed": every finished status but ok and skipped (timed_out, launch_stalled, …). */
-const failedRun = (status: string) => status !== 'ok' && status !== 'running' && status !== 'skipped'
+export const failedRun = (status: string) => status !== 'ok' && status !== 'running' && status !== 'skipped'
 
 /** "Tue Oct 6, 7:30 AM" in `tz`, with the zone only when the device's clock shows another time. */
 export function dateTimeLabel(iso: string, tz: string, deviceTz: string | null | undefined): string {
@@ -539,11 +539,6 @@ export function fixParts(fix: string | null): { intro: string | null; steps: str
     .map((l) => l.replace(/^\s*[-*]\s*/, '').trim())
     .filter(Boolean)
   return { intro: null, steps: lines.length ? lines : [text] }
-}
-/** Just the steps (a lead-in counts as the first). */
-export function fixSteps(fix: string | null): string[] {
-  const p = fixParts(fix)
-  return p.intro ? [p.intro, ...p.steps] : p.steps
 }
 
 const noSessionFix = (agent: string) => [

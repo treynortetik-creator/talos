@@ -16,7 +16,7 @@ import { DATE_LABEL, type KeptFilters, KIND_CHIPS, keptWords, NOTHING_KEPT, TYPE
 import { threadFilesPath, useThreadFilesOn } from '../files/threadFilesLink.ts'
 import { useAgentName } from '../threads/useThreads.ts'
 import { HitRow } from './HitRow.tsx'
-import { MIN_CHARS, plainHit, SEARCH_WORDS } from './logic.ts'
+import { MIN_CHARS, plainHit, SEARCH_WORDS, threadsNamed } from './logic.ts'
 import { Marked } from './Marked.tsx'
 import { useSearchHits } from './useSearchHits.ts'
 
@@ -394,8 +394,7 @@ export function ThreadSearchPanel({
     return true
   }
   const set = keptWords(kept, agent)
-  const word = q.toLocaleLowerCase()
-  const named = threads.filter((t) => t.id !== threadId && !t.archived && t.name.toLocaleLowerCase().includes(word))
+  const named = threadsNamed(threads, q).filter((t) => t.id !== threadId)
 
   let statusText = ''
   if (state.kind === 'loading') statusText = 'Searching…'

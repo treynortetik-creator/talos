@@ -2,7 +2,7 @@
 import type { CardT, InventoryCommandT } from '@talos-app/protocol'
 import { type ActionSpec, chordLabel, isActive, type KeyEntry } from '../../lib/keymap.ts'
 import { foldSearchQuery, rankSearchGroups, scoreSearchTerms } from '../../lib/paletteSearch.ts'
-import { SETTINGS_INDEX, settingsLink } from '../settings/settingsIndex.ts'
+import { type SettingEntry, settingKey, settingsLink } from '../settings/settingsIndex.ts'
 import { type AppearanceNow, type AppearanceSet, appearanceChoices, PAGE_ENTRIES } from './appearance.ts'
 import { scoreThreadSearch, type ThreadOpenStats, type ThreadSearchSubject } from './frecency.ts'
 import type { PalettePage } from './store.ts'
@@ -75,8 +75,8 @@ export type ItemInput = {
   hasSession: boolean
   /** Whether the sidebar exists at this width. */
   hasSidebar: boolean
-  /** A phone: settings that are for a computer are left out. */
-  phone?: boolean
+  /** The settings this device has (useSettingsHere). */
+  settings: readonly SettingEntry[]
   /** The page on screen (default: the root list) and what the looks are set to now. */
   page?: PalettePage
   look?: AppearanceNow
@@ -169,8 +169,8 @@ export function buildItems(i: ItemInput): PaletteItem[] {
       : []
   // Single settings are listed only for a typed query: a blank palette stays short.
   const settings: PaletteItem[] = q
-    ? SETTINGS_INDEX.filter((e) => !(e.computerOnly && i.phone) && (e.offered?.() ?? true)).map((e) => ({
-        id: `setting-${e.anchor}`,
+    ? i.settings.map((e) => ({
+        id: `setting-${settingKey(e)}`,
         label: e.label,
         hint: `Settings · ${e.where}`,
         // not "Settings", which every one of them says

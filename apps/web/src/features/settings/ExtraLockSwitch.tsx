@@ -22,7 +22,6 @@ import { NOT_CONNECTED_LINE, useWriteBlock } from './offline.ts'
 
 /** "Extra lock on protected files (experimental)": off by default; what it does not stop is said right under it, in short plain lines. */
 export function ExtraLockSwitch() {
-  const id = useId()
   const descId = useId()
   const client = useTalosClient()
   const config = useTalos((s) => s.config)
@@ -54,11 +53,11 @@ export function ExtraLockSwitch() {
   return (
     <div className="flex flex-col gap-1" data-testid="dev-row-os_sandbox">
       <div className="flex min-h-11 items-center justify-between gap-3">
-        <label htmlFor={id} className="text-base font-medium">
+        <label htmlFor="os-sandbox" className="text-base font-medium">
           {OS_SANDBOX_TITLE}
         </label>
         <Switch
-          id={id}
+          id="os-sandbox"
           checked={on}
           disabled={block !== null}
           aria-busy={busy}

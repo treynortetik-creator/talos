@@ -8,4 +8,3 @@ export const WEB_DIST = process.env.E2E_WEB_DIST ? resolve(process.env.E2E_WEB_D
 export const BRIDGE_DIR = join(ROOT, 'apps', 'bridge')
 export const BRIDGE_SERVER = join(BRIDGE_DIR, 'src', 'server.ts')
 export const BRIDGE_CLI = join(BRIDGE_DIR, 'src', 'cli.ts')
-export const STUBS_DIR = join(ROOT, 'e2e', 'harness', 'stubs')

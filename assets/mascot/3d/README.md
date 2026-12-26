@@ -68,7 +68,8 @@ The pipeline is a 3D-to-sprite pipeline: a rigged model, one fixed camera, flat 
   All clips share one crop, so clips can be swapped in place.
 - `../web/talos-<clip>.webm` (VP9 + alpha, Chrome/Edge/Firefox) and `../web/talos-<clip>.mov` (HEVC + alpha, Safari): the lightest way to play a clip.
   Use `<video autoplay muted playsinline loop>` with both as `<source>`s, `.mov` first (`type="video/mp4; codecs=hvc1"`).
-- `../web/talos-<clip>.webp`: animated WebP at 192 px, a fallback for `<img>`. `../web/sizes.json`: the size of every web asset.
+  `rounds`, `thinking`, `wave` and `talking-glow` are build output, not committed: the app does not play them.
+- `../web/talos-<clip>.webp` (build output, not committed): animated WebP at 192 px, a fallback for `<img>`. `../web/sizes.json`: the size of every web asset.
 - `../preview/talos-<clip>-preview.mp4`: each clip on terracotta, labelled.
 - `../contact-sheet.png`: every clip, six frames each.
 

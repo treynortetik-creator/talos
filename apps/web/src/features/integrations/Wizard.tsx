@@ -112,6 +112,9 @@ export function IntegrationWizard({ integrationId, onDone }: IntegrationWizardPr
 
 // ---- screen 1 ---------------------------------------------------------------------------------------------------
 
+// Apps people know by name come first, then the tools that link apps, then the one for people who build their own.
+const LAST_TILES = ['zapier', 'make', 'n8n', 'generic']
+
 export function PickScreen({ specs, onPick }: { specs: Spec[]; onPick: (id: string) => void }) {
   const agent = useTalos((s) => s.config?.agent.name ?? 'Talos')
   const gate = useWorkGate()
@@ -119,7 +122,9 @@ export function PickScreen({ specs, onPick }: { specs: Spec[]; onPick: (id: stri
   const [unlocking, setUnlocking] = useState<Spec | null>(null)
   const [turningOff, setTurningOff] = useState<Spec | null>(null)
   const offered = specs.filter((s) => !s.retired) // a retired one is in the catalog only for the connections that exist
-  const personal = offered.filter((s) => s.category === 'personal')
+  const personal = offered
+    .filter((s) => s.category === 'personal')
+    .sort((a, b) => LAST_TILES.indexOf(a.id) - LAST_TILES.indexOf(b.id)) // -1, so first, for every other app
   const work = offered.filter((s) => s.category === 'work')
   return (
     <div className="space-y-4">
@@ -490,6 +495,12 @@ function ConnectScreen({
   // The bot's own steps: what both ways share, then the two ways (an app the owner already has first), then the paste.
   const steps = bot ? [...slackBot.intro, ...slackBot.after] : spec.connect
   const fields = steps.filter((s): s is Extract<Spec['connect'][number], { type: 'field' }> => s.type === 'field')
+  // The fields marked optional that end the form wait behind "More options", open when one was already filled in.
+  const lastNeeded = spec.connect.findLastIndex(
+    (s) => s.type !== 'field' || s.secret || !s.label.endsWith('(optional)'),
+  )
+  const optional = bot ? [] : spec.connect.slice(lastNeeded + 1)
+  const [moreOpen, setMoreOpen] = useState(() => optional.some((s) => s.type === 'field' && plainValues[s.key]))
   const [secrets, setSecrets] = useState<Record<string, string>>({})
   const values = { ...plainValues, ...secrets }
   const [errors, setErrors] = useState<Record<string, string>>({})
@@ -515,6 +526,7 @@ function ConnectScreen({
       }
     }
     setErrors(next)
+    if (optional.some((s) => s.type === 'field' && next[s.key])) setMoreOpen(true)
     return Object.keys(next).length === 0
   }
 
@@ -590,7 +602,19 @@ function ConnectScreen({
 
   return (
     <div className="space-y-4">
-      <ol className="space-y-3">{(bot ? slackBot.intro : spec.connect).map((step, i) => renderStep(step, `s${i}`))}</ol>
+      <ol className="space-y-3">
+        {(bot ? slackBot.intro : spec.connect.slice(0, lastNeeded + 1)).map((step, i) => renderStep(step, `s${i}`))}
+      </ol>
+      {optional.length > 0 ? (
+        <details
+          open={moreOpen}
+          onToggle={(e) => setMoreOpen(e.currentTarget.open)}
+          className="rounded-card border border-line p-3"
+        >
+          <summary className="min-h-11 cursor-pointer content-center font-medium text-text">More options</summary>
+          <ol className="mt-2 space-y-3">{optional.map((step, i) => renderStep(step, `o${i}`))}</ol>
+        </details>
+      ) : null}
       {bot
         ? slackBot.ways.map((way) => (
             <details key={way.title} className="rounded-card border border-line p-3">

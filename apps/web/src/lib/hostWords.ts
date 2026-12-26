@@ -93,6 +93,8 @@ const ownMacWindowWords = (text: string) =>
     .replace(/\b(?:[Yy]our Mac|The Mac|Your computer) is offline\b/g, "Talos on this Mac isn't connected")
     .replace(/\bYour Mac may be offline\b/g, 'Talos on this Mac may not be connected')
     .replace(/\byour Mac, which is offline\b/g, "this Mac, which isn't connected")
+    .replace(/\bYour Mac isn't reachable\b/g, "Talos on this Mac isn't connected")
+    .replace(/\bwait for your Mac to be reachable\b/g, 'wait until Talos on this Mac is connected')
     .replace(/^.+'s Mac is offline\b/, "Talos on this Mac isn't connected") // named after the agent, on a card
     .replace(/\bMac (?:is )?offline\b/g, 'Not connected')
 

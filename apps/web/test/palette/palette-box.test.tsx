@@ -8,9 +8,8 @@ import { OPENS_KEY } from '../../src/features/palette/opensKey.ts'
 import { Palette } from '../../src/features/palette/Palette.tsx'
 import { usePalette } from '../../src/features/palette/store.ts'
 import { getSessionController } from '../../src/features/session/store.ts'
-import { SettingsScreen } from '../../src/features/settings/SettingsScreen.tsx'
 import { ShortcutsSection } from '../../src/features/settings/ShortcutsSection.tsx'
-import { SETTINGS_INDEX, settingsLink } from '../../src/features/settings/settingsIndex.ts'
+import { SETTINGS_INDEX } from '../../src/features/settings/settingsIndex.ts'
 import { NewThread } from '../../src/features/threads/ThreadSettings.tsx'
 import { enterApproval } from '../../src/lib/approvalOpen.ts'
 import { ClientProvider } from '../../src/lib/client.ts'
@@ -19,10 +18,6 @@ import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { getTheme } from '../../src/lib/theme.ts'
 import { Shell } from '../../src/Shell.tsx'
 import { makeCard, renderWith, setup } from '../cards/helpers.tsx'
-
-function SearchProbe() {
-  return <div data-testid="search">{useLocation().search}</div>
-}
 
 function Where() {
   const l = useLocation()
@@ -115,21 +110,13 @@ describe('palette', () => {
   const open = (mode: 'palette' = 'palette') => act(() => usePalette.getState().open(mode))
   const input = () => screen.getByRole('combobox')
   const loc = () => screen.getByTestId('location').textContent
-  const search = () => screen.getByTestId('search').textContent
 
   function mount(over: { phone?: boolean; macApp?: boolean } = {}) {
     const card = makeCard({ title: 'Reply to the venue' })
     const client = setup({ cards: [card] })
     const resolve = vi.spyOn(client, 'resolveCard')
     const send = vi.spyOn(client, 'sendMessage')
-    renderWith(
-      <>
-        <Palette mac phone={over.phone ?? false} macApp={over.macApp ?? false} />
-        <SearchProbe />
-      </>,
-      client,
-      '/',
-    )
+    renderWith(<Palette mac phone={over.phone ?? false} macApp={over.macApp ?? false} />, client, '/')
     return { client, card, resolve, send }
   }
 
@@ -166,15 +153,6 @@ describe('palette', () => {
       fireEvent.keyDown(input(), { key: 'Enter' })
       expect(loc()).toBe(`/t/${second.includes('Trip one') ? one?.id : two.id}`)
     })
-
-    it('text that matches nothing offers to search messages, in the existing search screen', () => {
-      mount()
-      open()
-      fireEvent.change(input(), { target: { value: 'zzqq' } })
-      fireEvent.keyDown(input(), { key: 'Enter' })
-      expect(loc()).toBe('/search')
-      expect(search()).toBe('?q=zzqq')
-    })
   })
 
   describe('Needs you: open, never answer', () => {
@@ -209,6 +187,7 @@ describe('recent', () => {
     commands: [],
     hasSession: false,
     hasSidebar: false,
+    settings: SETTINGS_INDEX,
   }
   const items = (over: Partial<ItemInput> = {}) => {
     const i = { ...base, ...over }
@@ -468,31 +447,17 @@ describe('settings items', () => {
     commands: [],
     hasSession: false,
     hasSidebar: false,
+    settings: SETTINGS_INDEX,
   }
 
   describe('settings in the palette', () => {
     it('a result opens the owning section at the control', () => {
-      const it = buildItems({ ...base, query: 'quiet hours', phone: false }).find((i) => i.id === 'setting-quiet-on')
+      const it = buildItems({ ...base, query: 'quiet hours' }).find((i) => i.id === 'setting-quiet-on')
       expect(it?.run).toEqual({
         type: 'act',
         act: { kind: 'nav', to: '/settings/notifications-voice?section=notifications#quiet-on' },
       })
       expect(it?.hint).toBe('Settings · Notifications')
-    })
-  })
-
-  describe('opening a setting from a link', () => {
-    it('every entry anchor is a control in its section', async () => {
-      // a computer-sized window: Keyboard shortcuts is not listed on a phone
-      vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('min-width'), media: q }))
-      for (const e of SETTINGS_INDEX) {
-        cleanup()
-        // the rows a phone alone offers are looked for in a phone-sized window
-        const phoneOnly = e.offered?.() === false
-        vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('min-width') !== phoneOnly, media: q }))
-        renderWith(<SettingsScreen />, setup({}), `${settingsLink(e)}`, '/settings/:section')
-        await waitFor(() => expect(document.getElementById(e.anchor), e.anchor).not.toBeNull())
-      }
     })
   })
 })

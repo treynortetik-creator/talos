@@ -167,7 +167,6 @@ export function chunkLines(text: string, max: number): string[] {
 }
 
 /** Chronos sends a detail's prompt up to 64 KiB and its guard up to 16 KiB, then trims it. */
-export const PROMPT_LIMIT_BYTES = 64 * 1024
 export const GUARD_LIMIT_BYTES = 16 * 1024
 /**
  * Whether the base's prompt or guard was cut before it reached the card (#1763). Both carry Chronos's own flag; an older
@@ -236,8 +235,6 @@ export function toolListCut(s: { permissions: ScheduleT['permissions']; allowed_
 export const TOOL_CUT_LINE =
   'Tool list cut: only the first 200 tools (200 characters each) are shown. Tools past the cut are not on this card; check them at the Mac.'
 
-/** The most fields a card may carry (the Card schema). */
-export const CARD_FIELDS_MAX = 12
 /** All Details fields together are held to this many JSON-encoded UTF-8 bytes, so the whole card passes the 256 KiB frame limit. */
 export const DETAILS_JSON_BYTES_MAX = 180_000
 /** Fields each part may use at most; the prompt gets whatever the others leave (1 + 4 + 2 + 5 = 12). */

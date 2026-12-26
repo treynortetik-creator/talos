@@ -37,7 +37,7 @@ struct WorkerPrompt322Tests {
     return client
   }
 
-  /// Nobody at the keys: the ask is announced once, named as a Bash command, and the log has the two lines Linux writes.
+  /// Nobody at the keys: the ask is announced once, and the log has the two lines Linux writes.
   @Test func theSubAgentsAskGetsItsLineAndItsAuditLines() throws {
     let (r, log) = try rig(["FAKE_REAL_START": "screen:\(Self.ask)"])
     defer { r.teardown() }
@@ -45,7 +45,7 @@ struct WorkerPrompt322Tests {
     try r.wake("trip")
     #expect(r.wait(15) { log.all.count == 1 }, "\(r.why("trip")) \(r.mgr.needsYou())")
     #expect(r.mgr.needsYou()["trip"] == "Bash command")
-    #expect(log.all.first?.text.contains("Bash command") == true, "\(log.all)")
+    #expect(log.all.first?.text == "This thread is waiting for your answer to a question from Claude. Talos could not put it on a card, so nothing was pressed and it still waits for your answer.", "\(log.all)")
     #expect(r.wait(5) { audit(r).contains { $0.contains("worker_notice thread=trip kind=\"prompt: ") && $0.hasSuffix("outcome=sent") } }, "\(audit(r))")
     #expect(audit(r).contains { $0.hasSuffix("worker_needs_you thread=trip prompt=\"Bash command\"") }, "\(audit(r))")
     usleep(1_000_000)  // timing-ok: a negative window, nothing may come in it
@@ -141,7 +141,7 @@ struct WorkerPrompt322Tests {
     }
     /// The lines about the ask. The wake's pointer goes into the idle box when that is the other screen, and its Enter check may post a
     /// line of its own as the ask comes back.
-    var askLines: [String] { log.all.map(\.text).filter { $0.contains("Bash command") } }
+    var askLines: [String] { log.all.map(\.text).filter { $0.contains("a question from Claude") } }
     /// `n` looks, a second apart, the first one now.
     func look(_ n: Int) {
       for i in 0..<n {

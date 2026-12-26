@@ -14,7 +14,7 @@ export function LookRow() {
   return (
     <>
       <h3 className="m-0 mt-2 text-base font-medium">{LOOK_WORDS.heading}</h3>
-      <div role="radiogroup" aria-label={LOOK_WORDS.heading} className="flex gap-2">
+      <div id="mascot-look" role="radiogroup" aria-label={LOOK_WORDS.heading} className="flex gap-2">
         {CHOICES.map((c) => (
           <Button
             key={c.id}

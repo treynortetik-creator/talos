@@ -34,13 +34,12 @@ let scrollTop = 0
 let strip = 0
 /** How tall a waiting card is. Cards that wait stand after the last message, and above a reply being written. */
 let cardHeight = 300
-/** How tall what stands under the last row is. */
-let under = 0
 const observers = new Set<() => void>()
 const grew = () => act(() => [...observers].forEach((run) => void run()))
 const isBox = (el: Element) => (el as HTMLElement).dataset.testid === 'timeline'
 type Piece = { el: Element; top: number; height: number }
-function layout(): { pieces: Piece[]; height: number } {
+type Page = { pieces: Piece[]; height: number }
+function measure(): Page {
   const pieces: Piece[] = []
   let y = 0
   for (const row of document.querySelectorAll(
@@ -57,7 +56,17 @@ function layout(): { pieces: Piece[]; height: number } {
     if (paragraphs.length === 0) y += row.id.startsWith('card-') ? cardHeight : 100
     pieces.push({ el: row, top, height: y - top })
   }
-  return { pieces, height: y + under }
+  return { pieces, height: y }
+}
+/** The page as last measured, by the two heights above, until something in the document changes. */
+const known = new Map<string, Page>()
+const changes = new MutationObserver(() => known.clear())
+changes.observe(document, { subtree: true, childList: true, attributes: true, characterData: true })
+function layout(): Page {
+  if (changes.takeRecords().length > 0) known.clear()
+  const heights = `${strip} ${cardHeight}`
+  if (!known.has(heights)) known.set(heights, measure())
+  return known.get(heights) as Page
 }
 const cut = (v: number) => Math.max(0, Math.min(v, layout().height - VIEW))
 const originalRect = Element.prototype.getBoundingClientRect
@@ -66,7 +75,6 @@ beforeEach(() => {
   scrollTop = 0
   strip = 0
   cardHeight = 300
-  under = 0
   observers.clear()
   dropLine()
   useLiveReply.getState().clear()

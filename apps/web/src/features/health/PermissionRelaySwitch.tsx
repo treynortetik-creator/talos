@@ -2,7 +2,7 @@
 // approval cards. The Mac reads it when the agent starts, so the line says a restart is needed. Saved On while the running
 // session did not declare it (the Mac's health beat says so) reads "On after restart"; the restart itself is the Mac menu bar's.
 // An ordinary owner-signed config.patch.
-import { useId, useState } from 'react'
+import { useState } from 'react'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import type { Said } from '../../lib/failure.ts'
 import { useHostWords, usePlaceWords } from '../../lib/hostWords.ts'
@@ -23,7 +23,6 @@ export function PermissionRelaySwitch({ declared }: { declared?: boolean | undef
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<Said | null>(null)
   const [saved, setSaved] = useState(false)
-  const id = useId()
   if (relay === undefined) return null
   const set = async (on: boolean) => {
     if (busy) return // never disabled while saving: a disabled control drops keyboard focus on some phones
@@ -42,11 +41,11 @@ export function PermissionRelaySwitch({ declared }: { declared?: boolean | undef
   return (
     <div className="flex flex-col gap-1" data-testid="permission-relay-state">
       <div className="flex min-h-11 items-center justify-between gap-3">
-        <label htmlFor={id} className="text-sm font-medium">
+        <label htmlFor="permission-relay" className="text-sm font-medium">
           Show questions as cards: {relay ? (afterRestart ? 'On after restart' : 'On') : 'Off'}
         </label>
         <Switch
-          id={id}
+          id="permission-relay"
           checked={relay}
           disabled={block !== null}
           aria-busy={busy}

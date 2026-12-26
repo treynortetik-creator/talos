@@ -32,10 +32,6 @@ interface ClaudeHistoryMessage {
 }
 
 // The placeholder reply the CLI records for a failed request.
-export function claudeHistoryEndsOnFailedRequest(messages: ReadonlyArray<ClaudeHistoryMessage>): boolean {
-  return isFailedRequest(messages.at(-1))
-}
-
 function isFailedRequest(last: ClaudeHistoryMessage | undefined): boolean {
   return last?.type === 'assistant' && last.message.model === '<synthetic>'
 }
@@ -151,42 +147,8 @@ export async function savedResumeBoundary(
   return claudeResumeSessionAt(history.flatMap((row) => (isClaudeTranscriptConversationLine(row) ? [row] : [])))
 }
 
-// Transcript lines can exceed 100 KB; the tail only has to reach this process's last message.
-const CLAUDE_TRANSCRIPT_TAIL_BYTES = 2 * 1024 * 1024
-// A long terminal exchange pushes that message out of the tail; one wider read looks for it.
+// A rewind reads more of a long history than a resume does.
 const CLAUDE_TRANSCRIPT_WIDE_TAIL_BYTES = 32 * 1024 * 1024
-
-/** Whether a live process missed messages a terminal `claude --resume` appended to its session.
- * Anchors on the last message the process emitted; Claude flushes the file after streaming, so
- * an emitted message can be missing from it. Lines with no anchor before them prove nothing:
- * they can all predate the process, so the answer is undefined. */
-function claudeTranscriptHasUnseenMessages(
-  lines: ReadonlyArray<string>,
-  emittedUuids: ReadonlySet<string>,
-): boolean | undefined {
-  let anchored = false
-  let unseen: Array<ClaudeHistoryMessage> = []
-  for (const line of lines) {
-    let entry: unknown
-    try {
-      entry = JSON.parse(line)
-    } catch {
-      continue
-    }
-    if (!isClaudeTranscriptConversationLine(entry)) continue
-    const uuid = entry.uuid
-    if (emittedUuids.has(uuid)) {
-      anchored = true
-      unseen = []
-      continue
-    }
-    if (entry.isSidechain === true || entry.isMeta === true || entry.isCompactSummary === true) {
-      continue
-    }
-    if (anchored) unseen.push({ type: entry.type, uuid, message: { content: entry.message.content } })
-  }
-  return anchored ? claudeMessagesBeforeTrailingAborts(unseen) > 0 : undefined
-}
 
 // The inbox tool saves the original Talos message IDs in Claude's transcript. A batch is
 // one native message, so only its last item has a point that keeps no later inbox item.
@@ -243,30 +205,6 @@ export async function forkAtOwnerMessage(
   const boundary = ownerMessageBoundary(history, thread, messageId) ?? ownerMessageBoundary(entries, thread, messageId)
   if (!boundary) return undefined
   return (await forkSession(sessionId, { ...options, upToMessageId: boundary })).sessionId
-}
-
-export async function transcriptHasUnseenMessages(path: string, emittedUuids: ReadonlySet<string>): Promise<boolean> {
-  if (emittedUuids.size === 0) return false
-  try {
-    const file = await open(path, 'r')
-    try {
-      const { size } = await file.stat()
-      for (const limit of [CLAUDE_TRANSCRIPT_TAIL_BYTES, CLAUDE_TRANSCRIPT_WIDE_TAIL_BYTES]) {
-        const start = Math.max(0, size - limit)
-        const lines = (await readRange(file, start, size - start)).split('\n')
-        lines.pop() // Claude may still be writing the last line.
-        if (start > 0) lines.shift()
-        const missed = claudeTranscriptHasUnseenMessages(lines, emittedUuids)
-        if (missed !== undefined) return missed
-        if (start === 0) break
-      }
-    } finally {
-      await file.close()
-    }
-  } catch {
-    // A missing or unreadable transcript cannot establish that another process wrote to it.
-  }
-  return false
 }
 
 const CONVERSATION_NOT_FOUND = 'No conversation found with session ID:'

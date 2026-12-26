@@ -1,7 +1,7 @@
 // Settings -> Work systems: the words the app uses for them (`work.label`, `work.ask_note`) and whether their events are
 // kept on the relay (`work.retention`). Wording saves with the button; retention saves as soon as it is
 // picked. Both are ordinary owner-signed config.patch changes.
-import { useId, useState } from 'react'
+import { useState } from 'react'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import type { Said } from '../../lib/failure.ts'
 import { FailureNote } from '../../ui/FailureNote.tsx'
@@ -16,7 +16,6 @@ export function WorkWording({ readOnly }: { readOnly: boolean }) {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<Said | null>(null)
   const [saved, setSaved] = useState(false)
-  const ids = { label: useId(), note: useId(), keep: useId() }
   if (!work) return null
   const shownLabel = label ?? work.label
   const shownNote = note ?? work.ask_note
@@ -57,21 +56,21 @@ export function WorkWording({ readOnly }: { readOnly: boolean }) {
           void saveWords()
         }}
       >
-        <label htmlFor={ids.label} className="text-sm font-medium">
+        <label htmlFor="work-label" className="text-sm font-medium">
           What to call work systems
         </label>
         <Input
-          id={ids.label}
+          id="work-label"
           value={shownLabel}
           maxLength={40}
           disabled={readOnly}
           onChange={(e) => setLabel(e.target.value)}
         />
-        <label htmlFor={ids.note} className="text-sm font-medium">
+        <label htmlFor="work-note" className="text-sm font-medium">
           Note shown before connecting one
         </label>
         <Input
-          id={ids.note}
+          id="work-note"
           value={shownNote}
           maxLength={120}
           disabled={readOnly}
@@ -81,13 +80,13 @@ export function WorkWording({ readOnly }: { readOnly: boolean }) {
           Save wording
         </Button>
       </form>
-      <label htmlFor={ids.keep} className="text-sm font-medium">
+      <label htmlFor="work-retention" className="text-sm font-medium">
         Events from work systems
       </label>
       {/* The words stop growing with the text size before they reach the edge of the box, but stay readable in a narrow one. */}
       <div className="@container">
         <select
-          id={ids.keep}
+          id="work-retention"
           value={work.retention}
           disabled={readOnly}
           onChange={(e) => void run({ retention: e.target.value })}

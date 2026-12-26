@@ -44,15 +44,6 @@ export const MONO = "'JetBrains Mono Variable', ui-monospace, monospace"
 /** The name-only panels' face (Cinzel Black, a weight of the variable font the app ships). */
 export const NAME_FONT = '900 64px "Cinzel Variable", Georgia, serif'
 
-/**
- * The texture for a drawing of a whole screen: the screen's own shape, at up to twice its size in CSS pixels (a phone's panel
- * is shown at about that), and never more than 2048 on a side. A screen that is much taller than wide keeps its text sharp.
- */
-export function textureSizeFor(d: { w: number; h: number }): { w: number; h: number } {
-  const scale = Math.min(2, 2048 / Math.max(d.w, d.h))
-  return { w: Math.round(d.w * scale), h: Math.round(d.h * scale) }
-}
-
 /** The size of a panel's texture: the real screens are drawn big, the name-only ones small. */
 export const FULL_TEXTURE = { w: 1024, h: 576 }
 export const SMALL_TEXTURE = { w: 512, h: 288 }

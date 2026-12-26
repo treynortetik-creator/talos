@@ -1,5 +1,49 @@
 # Changelog
 
+## The Mac app says version 0.1.57
+
+- The entries below, down to version 0.1.56, are new in this version.
+
+## Search in Settings
+
+- Settings now has a search field at the top. Type what you want to change, such as "sound", "dark" or "sign out", tap what you find, and Talos takes you there and marks it for a moment. If nothing matches, you can ask your agent.
+
+## Removing a phone also deletes its notification keys
+
+- When you remove a phone from Talos, its notification address and keys are now deleted too. They were no longer used. Phones you removed earlier are cleaned up with this update. If a Talos box is still on the phone's Lock Screen, Talos keeps what it needs to close that box for up to 12 hours.
+
+## Hands-free: one spoken answer is enough
+
+- When you ask your agent for spoken answers, it no longer has to answer a second time after it already sent a spoken version.
+
+## Saved keys no longer says your Mac is away while you sit at it
+
+- In the Talos window on your Mac, Saved keys in Settings now says that Talos on this Mac isn't connected. Before, it said "Your Mac is away".
+
+## The apps you know come first in Integrations
+
+- When you add an app in Integrations, apps such as GitHub and Stripe now come first. Zapier, Make and n8n follow, and "Any app" is last. In those four, the boxes you can leave empty now wait behind "More options".
+
+## Search finds a thread by its name
+
+- Type "Garden" in the search above your threads, or on the Search page, and the thread Garden is the first thing you see. The messages that hold the word follow below it.
+
+## Connection details says what to do
+
+- In Settings, Connection details, the red and orange lines now say in plain words what is wrong and what to do about it. Before, some only said "Nobody can be alerted", "nearly full" or "not installed".
+
+## New scheduled job: each choice says what it is
+
+- When you press New in Schedules, each choice now has a short line under its name that says what it does, so you no longer have to guess what "Heartbeat" means.
+
+## A failed job says why at the top
+
+- When a scheduled job failed, its page now says why right under "Failed". Before, you had to scroll down to Recent runs.
+
+## Threads say in plain words what they wait for
+
+- When a thread on your Mac waits for you to sign in, or for an answer Talos could not put on a card, the line in the thread now says so in plain words, for example "This thread is waiting for you to sign in."
+
 ## The Mac app says version 0.1.56
 
 - The entries below, down to version 0.1.54, are new in this version. Version 0.1.55 was never released; everything in it came with this one.

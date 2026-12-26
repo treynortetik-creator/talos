@@ -1,6 +1,6 @@
 // Settings -> Voice: whether replies are spoken, and Driving mode. (Voice input, the live-call voice, the microphone mode and
 // the persona were archived on 2026-11-19: tag archive/voice-2026-11-19, docs/archived/voice.md.)
-import { useId, useState } from 'react'
+import { useState } from 'react'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import type { Said } from '../../lib/failure.ts'
 import { FailureNote } from '../../ui/FailureNote.tsx'
@@ -39,7 +39,6 @@ function SpokenReplies({ readOnly }: { readOnly: boolean }) {
   const saved = useTalos((s) => spokenRepliesChoice(s.config?.voice_notes.reply_with_voice))
   const ready = useTalos((s) => s.config !== null)
   const [error, setError] = useState<Said | null>(null)
-  const id = useId()
   const pick = async (next: string) => {
     setError(null)
     try {
@@ -50,11 +49,11 @@ function SpokenReplies({ readOnly }: { readOnly: boolean }) {
   }
   return (
     <div className="flex flex-col gap-1" data-testid="spoken-replies">
-      <label htmlFor={id} className="text-sm font-medium">
+      <label htmlFor="spoken-replies" className="text-sm font-medium">
         Spoken replies
       </label>
       <select
-        id={id}
+        id="spoken-replies"
         value={saved}
         disabled={readOnly || !ready}
         onChange={(e) => void pick(e.target.value)}

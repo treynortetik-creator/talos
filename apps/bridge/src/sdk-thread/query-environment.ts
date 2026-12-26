@@ -58,22 +58,3 @@ function parseClaudeInteger(text: string): number {
   }
   return Number.parseInt(value, 10)
 }
-
-const CLAUDE_CAN_USE_TOOL_SHADOWED_WARNING = 'CLAUDE_SDK_CAN_USE_TOOL_SHADOWED'
-
-// Suppress this synchronous warning only while constructing a query with canUseTool.
-export function withoutClaudeCanUseToolShadowedWarning<A>(run: () => A): A {
-  const emitWarning = process.emitWarning
-  process.emitWarning = function (this: NodeJS.Process, ...args: Parameters<typeof emitWarning>) {
-    const [, options] = args
-    if (typeof options === 'object' && options !== null && options.code === CLAUDE_CAN_USE_TOOL_SHADOWED_WARNING) {
-      return
-    }
-    return Reflect.apply(emitWarning, this, args)
-  } as typeof emitWarning
-  try {
-    return run()
-  } finally {
-    process.emitWarning = emitWarning
-  }
-}

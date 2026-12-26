@@ -234,6 +234,14 @@ rp "$LONG" '[]' | HF note; printf '{}' | HF check >/dev/null; printf '{}' | HF c
 [ -z "$out" ] && ok "hands-free: blocks at most twice, then gives up" || no "hands-free trapped the session" "$out"
 printf '{"tool_name":"mcp__talos-app__reply","tool_input":{"thread_id":"t","text":%s,"files":[]}}' "$(js "$LONG")" | HF note; out="$(printf '{}' | HF check)"
 <<<"$out" grep -q 'HANDS-FREE MODE' && ok "hands-free: a long text-only reply through mcp__talos-app__reply is counted and blocked like an iMessage reply" || no "talos-app reply not recognised as a reply tool" "$out"
+vt() { printf '{"tool_name":"mcp__talos-app__reply","tool_input":{"text":%s,"voice_text":"The short of it."},"tool_response":[{"type":"text","text":"%s"}]}' "$(js "$LONG")" "$1" | HF note; printf '{}' | HF check; }
+[ -z "$(vt 'sent (id: m_1)')" ] && vt 'sent (id: m_1)\nvoice_text made no audio: not set up.' | grep -q 'HANDS-FREE MODE' && ok "hands-free: a spoken version counts as audio, unless no voice is set up" || no "voice_text judged wrong"
+printf '{"tool_name":"mcp__talos-app__reply","tool_input":{"text":"On it.","voice_text":"On it."},"tool_response":[]}' | HF note; rp "$LONG" '[]' | HF note
+printf '{}' | HF check | grep -q 'HANDS-FREE MODE' && ok "hands-free: a short spoken line does not cover a long text after it" || no "a spoken line covered a later long text"
+sp() { printf '{"tool_name":"mcp__talos-app__reply","tool_input":{"text":"Here it is.","voice_text":%s},"tool_response":[]}' "$(js "$LONG")" | HF note; }
+rp "$LONG" '[]' | HF note; printf '{}' | HF check >/dev/null; sp; out="$(printf '{"stop_hook_active":true}' | HF check)"; rp "$LONG" '[]' | HF note
+<<<"$out" grep -q 'only a caption' && [ -z "$(printf '{"stop_hook_active":true}' | HF check)" ] && ok "hands-free: a long spoken line with little text is asked for its text once; that text is not asked for audio, so two asks at most" || no "the text the hook asked for was sent back for audio" "$out"
+rp "$LONG" '[]' | HF note; sp; [ -z "$(printf '{}' | HF check)" ] && ok "hands-free: a spoken line after a long text covers that text" || no "a long text spoken afterwards was asked for again"
 rp "$LONG" '[]' | HF note; printf '{"tool_name":"Bash","tool_input":{"command":"x"}}' | HF note; out="$(printf '{}' | HF check)"
 <<<"$out" grep -q 'HANDS-FREE' && ok "hands-free: only the channel reply tools count; other tool calls do not clear or add debt" || no "other tool changed debt" "$out"
 HF off | grep -q off; out="$(printf '{}' | HF check)"; [ -z "$out" ] && ok "hands-free off ends the window and drops any debt" || no "off did not clear" "$out"
@@ -625,9 +633,12 @@ leaks="$(grep -nE "/${_u}/|/home/[a-z]|${_a}/|\b${_m}\b|8537|parse_mode" "$KIT"/
 [ -z "$leaks" ] && ok "no hook contains an absolute user path, a timezone, a chat id or a parse_mode" || no "hook content leaks something machine-specific" "$leaks"
 
 # ================================================================ timeline guard (its own suite, run here so "all hook tests" is one command)
+# TALOS_SELF_TEST_SUITES=skip leaves it out, for a caller that runs every suite on its own (the repo's scripts/kit-tests.test.ts)
+if [ "${TALOS_SELF_TEST_SUITES:-run}" = skip ]; then ok "skipped, run on its own by the caller: test-timeline-guard.sh"; else
 tg="$(bash "$KIT/scripts/test-timeline-guard.sh" 2>&1)"; tg_rc=$?
 tg_sum="$(printf '%s' "$tg" | grep -E 'PASS [0-9]+ +FAIL [0-9]+' | tail -1 | sed 's/^ *//')"
 [ "$tg_rc" -eq 0 ] && ok "timeline guard: scripts/test-timeline-guard.sh passes ($tg_sum)" || no "timeline guard suite failed" "$(printf '%s' "$tg" | grep FAIL | head -5)"
+fi
 
 # ---- mod-fallback.py: what the Talos mod needs when Claude Code passes its Stop and PreModelSwitch hooks by (a Team or
 # Enterprise organization's security plugin, cc-plugin-sec-default, seats itself outermost and sends them on past user plugins)

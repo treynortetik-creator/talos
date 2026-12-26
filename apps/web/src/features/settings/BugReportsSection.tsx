@@ -102,7 +102,6 @@ export function BugReportsSection({ readOnly }: SectionProps) {
   const [url, setUrl] = useState('')
   const [note, setNote] = useState<({ ok: boolean } & Failure) | null>(null)
   const [busy, setBusy] = useState(false)
-  const id = useId()
   const hint = useId()
   const save = async (value: string | null) => {
     if (busy) return
@@ -134,7 +133,7 @@ export function BugReportsSection({ readOnly }: SectionProps) {
           void save(url)
         }}
       >
-        <label htmlFor={id} className="block">
+        <label htmlFor="bug-webhook" className="block">
           {BUG_SETTINGS_TEXT.webhook}
         </label>
         <span id={hint} className="block text-xs text-text-2">
@@ -144,7 +143,7 @@ export function BugReportsSection({ readOnly }: SectionProps) {
           {stateText(dest, host)}
         </p>
         <input
-          id={id}
+          id="bug-webhook"
           type="url"
           inputMode="url"
           autoComplete="off"

@@ -27,6 +27,7 @@ import {
   type TimeRange,
 } from './logic.ts'
 import { useSearchEntry } from './searchEntry.ts'
+import { ThreadNames, useThreadsNamed } from './ThreadNames.tsx'
 
 const PAGE_SIZE = 50
 
@@ -116,6 +117,8 @@ function SearchEntry() {
   const inputRef = useRef<HTMLInputElement>(null)
   const q = text.trim()
   const ready = q.length >= MIN_CHARS
+  // a filter asks for messages: names only without one
+  const named = useThreadsNamed(threadId || from !== 'any' || hasFile || range !== 'any' ? '' : q)
   const fallback = !socketOnline ? 'socket_offline' : !macOnline || feature === 'needs_mac' ? 'mac_offline' : null
 
   useEffect(() => inputRef.current?.focus(), [])
@@ -299,6 +302,7 @@ function SearchEntry() {
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto" data-testid="search-results">
+        <ThreadNames key={q} named={named} word={q} />
         <SearchNotice
           status={status}
           offline={fallback !== null}
@@ -311,7 +315,7 @@ function SearchEntry() {
             {status.message}
           </p>
         )}
-        {status.kind === 'idle' && (
+        {status.kind === 'idle' && named.length === 0 && (
           <div className="px-4 py-4">
             <p className="m-0 text-sm text-text-2">
               Type at least {MIN_CHARS} letters. {SEARCH_WORDS} Put "quotes" around a phrase and a - before a word to
@@ -353,7 +357,7 @@ function SearchEntry() {
             Searching…
           </p>
         )}
-        {status.kind === 'done' && hits.length === 0 && (
+        {status.kind === 'done' && hits.length === 0 && named.length === 0 && (
           <div role="status" className="m-0 px-4 py-6 text-text-2" data-testid="search-empty">
             <p className="m-0 [overflow-wrap:anywhere]">Nothing found for “{q}”.</p>
             <p className="m-0 mt-1 text-sm" data-testid="search-empty-hint">

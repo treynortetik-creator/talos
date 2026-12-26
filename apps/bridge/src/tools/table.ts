@@ -113,12 +113,6 @@ export const APP_BRIDGE_TOOLS = inGroup('apps')
 export const MOD_BRIDGE_TOOLS = inGroup('mod')
 /** Org pages (docs/ORG-PAGES-SPEC.md): publish only; sharing is the owner's. */
 export const PAGE_BRIDGE_TOOLS = inGroup('pages')
-/** The screen tools: Talos.app's screen helper on the Mac (main and thread sessions, never headless). */
-export const SCREEN_BRIDGE_TOOLS = inGroup('screen')
-/** The offer to import the owner's Chrome logins into the browser panel (main session of a live bridge). */
-export const BROWSER_BRIDGE_TOOLS = inGroup('browser')
-/** What the owner pinned in the app's Library (`library_pinned`): read only. */
-export const LIBRARY_BRIDGE_TOOLS = inGroup('library')
 /** Tools a scheduled headless job may call. */
 export const HEADLESS_BRIDGE_TOOLS = where((t) => t.headless)
 /** Tools a worker-mode `talos-app` server lists. */

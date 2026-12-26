@@ -30,9 +30,6 @@ export const MANIFEST: TextureManifest = {
 
 export const IDLE_ART = { atlas: 'idle_atlas.webp', patch: 'idle_patch.webp' } as const
 
-/** The most one set of textures may weigh on the wire, for any one device: 1.2 MB. */
-export const TEXTURE_BUDGET_BYTES = 1_200_000
-
 export interface Device {
   /** navigator.deviceMemory in GB; undefined where the browser hides it (Safari) */
   deviceMemory: number | undefined

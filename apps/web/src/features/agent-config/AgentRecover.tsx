@@ -62,6 +62,7 @@ export function AgentRecover() {
           </>
         ) : macAway && !pending && !restarting ? null : (
           <Button
+            id="agent-restart"
             variant="outline"
             className="min-h-11 w-full"
             aria-busy={pending === 'restart' || restarting}

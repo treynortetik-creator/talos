@@ -148,7 +148,12 @@ export function VoiceOnThisMac({ readOnly, pollMs = 2000 }: { readOnly: boolean;
 
   if (feature === 'off' || !vl) {
     return (
-      <section className="flex flex-col gap-1" data-testid="voice-local" aria-label={VOICE_LOCAL_TEXT.title}>
+      <section
+        className="flex flex-col gap-1"
+        id="voice-on-mac"
+        data-testid="voice-local"
+        aria-label={VOICE_LOCAL_TEXT.title}
+      >
         <h3 className="m-0 text-base font-semibold">{VOICE_LOCAL_TEXT.title}</h3>
         <p className="m-0 text-sm text-text-2">{VOICE_LOCAL_TEXT.updateMac}</p>
       </section>
@@ -213,7 +218,12 @@ export function VoiceOnThisMac({ readOnly, pollMs = 2000 }: { readOnly: boolean;
   }
 
   return (
-    <section className="flex flex-col gap-3" data-testid="voice-local" aria-label={VOICE_LOCAL_TEXT.title}>
+    <section
+      className="flex flex-col gap-3"
+      id="voice-on-mac"
+      data-testid="voice-local"
+      aria-label={VOICE_LOCAL_TEXT.title}
+    >
       <h3 className="m-0 text-base font-semibold">{VOICE_LOCAL_TEXT.title}</h3>
       <p className="m-0 text-sm text-text-2">{VOICE_LOCAL_TEXT.intro}</p>
 

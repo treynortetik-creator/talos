@@ -1,7 +1,7 @@
 // Settings → Agent (spec 8.5 #3). Edits are a draft; Save sends one signed `config.patch` that touches only the
 // allowlisted fields that changed. Read-only while the Mac is offline.
 import type { AgentConfigT } from '@talos-app/protocol'
-import { type ReactNode, useEffect, useId, useMemo, useState } from 'react'
+import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
 import { type Failure, failure } from '../../lib/failure.ts'
 import { hostWords, useHost } from '../../lib/hostWords.ts'
@@ -117,7 +117,7 @@ export function AgentSettingsSection({
 
       {(page !== 'agent' || Boolean(patch.agent || patch.owner)) && (
         <Group title="Names">
-          <Field label="Agent name" error={issues.agentName}>
+          <Field id="agent-name" label="Agent name" error={issues.agentName}>
             {(id) => (
               <Input
                 id={id}
@@ -128,7 +128,7 @@ export function AgentSettingsSection({
               />
             )}
           </Field>
-          <Field label="Your name" error={issues.ownerName}>
+          <Field id="owner-name" label="Your name" error={issues.ownerName}>
             {(id) => (
               <Input
                 id={id}
@@ -164,6 +164,7 @@ export function AgentSettingsSection({
             </p>
             <Link
               to="/threads?manage=1"
+              id="manage-threads"
               data-testid="manage-threads-link"
               className="inline-flex min-h-11 items-center font-medium text-accent-text underline"
             >
@@ -172,7 +173,7 @@ export function AgentSettingsSection({
           </Group>
 
           <Group title="Where things go">
-            <Field label="Default thread">
+            <Field id="default-thread" label="Default thread">
               {(id) => (
                 <Select
                   id={id}
@@ -186,7 +187,7 @@ export function AgentSettingsSection({
           </Group>
 
           <Group title="Time">
-            <Field label="Timezone" error={issues.timezone}>
+            <Field id="timezone" label="Timezone" error={issues.timezone}>
               {(id) => (
                 <>
                   <Input
@@ -261,15 +262,16 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
 }
 
 function Field({
+  id,
   label,
   error,
   children,
 }: {
+  id: string
   label: string
   error?: string | undefined
   children: (id: string) => ReactNode
 }) {
-  const id = useId()
   return (
     <div className="flex min-w-0 flex-col gap-1 text-sm text-text-2">
       <label htmlFor={id}>{label}</label>

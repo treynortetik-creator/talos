@@ -207,7 +207,7 @@ export function HealthScreen() {
         <h2 id="health-h" className="m-0 flex-1 font-display text-xl font-semibold">
           Connection details
         </h2>
-        <Button variant="outline" onClick={sendTest} disabled={test.kind === 'sending'}>
+        <Button id="send-test-alert" variant="outline" onClick={sendTest} disabled={test.kind === 'sending'}>
           Send test alert
         </Button>
       </div>
@@ -282,7 +282,7 @@ export function HealthScreen() {
       ))}
 
       <div className="flex flex-wrap items-center gap-3">
-        <Button variant="outline" onClick={() => void copyDiagnostics()}>
+        <Button id="copy-diagnostics" variant="outline" onClick={() => void copyDiagnostics()}>
           Copy diagnostics
         </Button>
         {copied === 'copied' && (

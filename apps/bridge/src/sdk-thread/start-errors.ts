@@ -29,47 +29,6 @@ export class ClaudeCodeStartupExitError extends ClaudeStartError {
   }
 }
 
-export class ClaudeAppendSystemPromptFileError extends ClaudeStartError {
-  readonly retry = false
-  constructor(
-    readonly path: string,
-    cause?: unknown,
-  ) {
-    super(`Claude could not read the prompt file at ${path}. Fix the path, then send the message again.`, cause)
-  }
-}
-
-export class ClaudeAppendSystemPromptMissingValueError extends ClaudeStartError {
-  readonly retry = false
-  constructor(readonly flag: '--append-system-prompt' | '--append-system-prompt-file') {
-    super(
-      `Add the missing ${flag === '--append-system-prompt' ? 'text' : 'file path'} after ${flag}, then send the message again.`,
-    )
-  }
-}
-
-export class ClaudeSettingsLaunchArgError extends ClaudeStartError {
-  readonly retry = false
-  constructor(
-    readonly path?: string,
-    cause?: unknown,
-  ) {
-    super(
-      `Claude could not read the settings${path === undefined ? '' : ` at ${path}`} as a JSON object. Fix the settings, then send the message again.`,
-      cause,
-    )
-  }
-}
-
-export class ClaudeMcpRegistrationTimeoutError extends ClaudeStartError {
-  readonly retry = true
-  constructor(readonly phase: 'initialize' | 'setMcpServers') {
-    super(
-      phase === 'initialize' ? 'Claude timed out while starting up.' : 'Claude timed out while connecting its tools.',
-    )
-  }
-}
-
 /** `--resume` of a session the child's config folder does not hold: retrying cannot change that (#1811). */
 export class ClaudeResumeMissingError extends ClaudeStartError {
   readonly retry = false
@@ -85,8 +44,7 @@ const NO_CONVERSATION = 'No conversation found with session ID'
 const ROOT_REFUSAL = '--dangerously-skip-permissions cannot be used with root/sudo privileges for security reasons'
 const EXIT_CLASSES: ReadonlySet<unknown> = new Set(['process_killed_by_signal', 'process_exited_nonzero'])
 
-// TODO(#171): When the runner installs canUseTool, wrap query creation with withoutClaudeCanUseToolShadowedWarning.
-// Feed startup failures here before the first answer. Post one needs-you line for permanent errors and use crash backoff for retryable ones.
+// TODO: Feed startup failures here before the first answer. Post one needs-you line for permanent errors and use crash backoff for retryable ones.
 export function classifyClaudeStartError(
   cause: unknown,
   stderrTail: string,

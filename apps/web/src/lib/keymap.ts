@@ -205,8 +205,3 @@ export function resolveKeymapChecked(
   const keymap = resolveKeymap(defaults, overrides)
   return { keymap, conflicts: keymapConflicts(keymap) }
 }
-
-/** The chord that opens thread number `n` (1 to 9), written for a person; '' past nine. */
-export function threadChordLabel(n: number, mac: boolean): string {
-  return chordLabel(DEFAULT_KEYMAP.find((x) => x.id === `thread${n}`)?.chord ?? null, mac)
-}

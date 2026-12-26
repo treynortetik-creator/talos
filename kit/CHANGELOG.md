@@ -1,8 +1,10 @@
 # Changelog
 
 ## Unreleased
+- Hands-free: a reply in the Talos app with a spoken version (`voice_text`) counts as audio, so `hooks/hands-free.py` no longer asks for it a second time. When the app answers that no audio was made, it still asks. The full text it asks for after a long spoken line is not asked for audio.
 - `hooks/claim-gate.py` is gone, with its `Stop` and `UserPromptSubmit` entries and its records. `talos update` removes them, whatever path the entry names and also when you changed it; it prints the old line, and the `.bak` keeps it. An entry in `settings.local.json` is named, not changed. A folder upgraded by copying files: `UPGRADE.md`, step 6.
 - A new agent's `CLAUDE.md` holds only what is about you and your agent; Talos's rules are two short files in `.claude/rules/` that updates replace. Setup no longer asks what the agent should never do, and an agent whose `CLAUDE.md` already has the memory rules does not get them a second time.
+- 1.2.21-cli: the version is raised so an install that sealed 1.2.20-cli takes the hands-free change above: `hooks/hands-free.py` and the `talos-hands-free` skill.
 - 1.2.20-cli: the version is raised so an install that sealed 1.2.19-cli takes this change: on a Mac without Apple's developer tools, `git` for everything the Talos app starts is a small stand-in beside its Python. It hands over to a real git, or says in one line that git isn't installed; Apple's install window stays closed. The kit's scripts and hooks pass over it when they look for a real git, and `talos update` never runs Apple's placeholder.
 - 1.2.20-cli: on such a Mac, setting up memory search or a voice no longer opens Apple's install window either. `scripts/uv.sh` runs `uv` for every script, there with `scripts/uv-stand-ins` first on its PATH. A Mac with the tools is not changed.
 - 1.2.19-cli: the version is raised so an install that sealed 1.2.18-cli takes this change: `hooks/memory-reflex.py` names no notes for a message the Talos bridge puts into the session itself, because the bridge has already named them in it.

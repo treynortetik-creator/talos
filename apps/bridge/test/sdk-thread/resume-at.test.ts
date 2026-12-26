@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import * as resume from '../../src/sdk-thread/resume-at.ts'
-import { claudeResumeSessionAt, transcriptHasUnseenMessages } from '../../src/sdk-thread/resume-at.ts'
+import { claudeResumeSessionAt } from '../../src/sdk-thread/resume-at.ts'
 import { compactedChat, SID } from './rig.ts'
 
 describe('ClaudeAdapterV2 native resume history', () => {
@@ -69,42 +69,6 @@ describe('ClaudeAdapterV2 native resume history', () => {
   })
 })
 
-describe('saved transcript tail', () => {
-  const line = (uuid: string, content: unknown, extra = {}) =>
-    `${JSON.stringify({ type: 'user', uuid, message: { content }, ...extra })}\n`
-  const anchor = line('own', 'Request')
-  const large =
-    line('later', 'x'.repeat(1_200_000)) +
-    line('reply', [{ type: 'text', text: 'y'.repeat(1_200_000) }], { type: 'assistant' })
-  it.each([
-    { name: 'later message', data: anchor + line('later', 'Hello'), missed: true },
-    { name: 'later exchange larger than the first read', data: anchor + large, missed: true },
-    { name: 'no anchor in a long transcript', data: large, missed: false },
-    { name: 'latest anchor', data: anchor + line('other', 'older') + line('own-2', 'Latest'), missed: false },
-    {
-      name: 'bookkeeping, abort and unfinished line',
-      data:
-        anchor +
-        line('side', 'text', { isSidechain: true }) +
-        line('meta', 'text', { isMeta: true }) +
-        line('summary', 'text', { isCompactSummary: true }) +
-        'bad json\n' +
-        line('stop', '[Request interrupted by user]') +
-        line('partial', 'unfinished').trimEnd(),
-      missed: false,
-    },
-    { name: 'missing file', data: null, missed: false },
-  ])('$name', async ({ data, missed }) => {
-    const dir = await mkdtemp(join(tmpdir(), 'resume-at-'))
-    try {
-      const path = join(dir, 'session.jsonl')
-      if (data !== null) await writeFile(path, data)
-      expect(await transcriptHasUnseenMessages(path, new Set(['own', 'own-2']))).toBe(missed)
-    } finally {
-      await rm(dir, { recursive: true, force: true })
-    }
-  })
-})
 it('a compacted chat can still be rewound to a message from before the compaction or after it', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'rewind-compacted-'))
   await mkdir(join(dir, 'projects', 'p'), { recursive: true })

@@ -12,9 +12,6 @@ export type PickResult = { path: string | null; why?: 'not_now' | 'bad_name' }
 
 const waiting = new Map<string, (r: PickResult) => void>()
 
-/** Requests still waiting for an answer (tests). */
-export const pendingPickCount = (): number => waiting.size
-
 /** True inside a Mac app that can show its open panel (an older Mac app does not list `pick-folder`, and gets the in-app browser). */
 export function canPickNative(): boolean {
   return getShell()?.features?.includes(SHELL_FEATURE_PICK_FOLDER) === true

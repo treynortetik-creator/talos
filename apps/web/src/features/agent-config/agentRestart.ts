@@ -266,8 +266,6 @@ function controllerFor(client: TalosClient): AgentRestart {
   return c
 }
 
-export const controllerForTests = controllerFor
-
 /** ClientProvider's binding: the restart (made when a place first asks for it) lives as long as the client does. */
 export function bindAgentRestart(client: TalosClient): () => void {
   return () => {

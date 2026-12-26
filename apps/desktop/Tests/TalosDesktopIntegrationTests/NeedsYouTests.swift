@@ -685,7 +685,7 @@ struct NeedsYouTests {
     r.mgr.startTicking()
     try r.wake("trip")
     #expect(r.wait(15) { log.all.count == 1 }, "no line: \(r.mgr.needsYou()) offer \(String(describing: r.offer)) \(r.why("trip"))")
-    #expect(log.all.first?.text.contains("approve a project MCP server") == true && log.all.first?.text.contains("could not put it on a card") == true, "\(log.all)")
+    #expect(log.all.first?.text.contains("to approve a connected app") == true && log.all.first?.text.contains("could not put it on a card") == true, "\(log.all)")
     #expect(r.mgr.needsYou()["trip"] == "approve a project MCP server")
     #expect(r.offer == nil && r.mgr.popupOffers().isEmpty, "offered with no subject: \(String(describing: r.offer))")
     let rows = r.tmuxCmd(["capture-pane", "-p", "-J", "-t", "=t-trip:"]).out.components(separatedBy: "\n")
@@ -901,7 +901,7 @@ struct NeedsYouTests {
       ("worker-trust.sh", [String: String](), "trust this folder",
        "This thread is waiting for you: should it trust this folder? Answer on your Mac: \(MacWords.agentScreenPath), then pick this thread."),
       ("worker-real.sh", ["FAKE_REAL_START": "screen:bypass-disclaimer-partial"], "bypass permissions",
-       "This thread's session is waiting on a 'bypass permissions' prompt. Talos could not put it on a card, so nothing was pressed and it still waits for your answer."),
+       "This thread is waiting for you to say whether Claude may work without asking you first. Talos could not put it on a card, so nothing was pressed and it still waits for your answer."),
     ] {
       let r = try WorkerRig(scenario: scenario, extraEnv: env)
       defer { r.teardown() }

@@ -99,7 +99,7 @@ export function AlwaysAllowedSection() {
     }
   }
   return (
-    <div className="flex flex-col gap-1" data-testid="always-allowed">
+    <div className="flex flex-col gap-1" id="always-allowed" data-testid="always-allowed">
       <h3 className="m-0 mb-1 text-base font-medium">{ALWAYS_ALLOWED_TITLE}</h3>
       {list.length === 0 && tools.length === 0 ? (
         <p className="m-0 text-text-2">{ALWAYS_ALLOWED_EMPTY}</p>

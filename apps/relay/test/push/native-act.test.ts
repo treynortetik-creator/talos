@@ -288,8 +288,8 @@ describe('a sealed push, through real APNs framing', () => {
   )
 })
 
-describe('sign-out through the real routes (real auth, real session cookie)', () => {
-  it.each([['/api/auth/logout'], ['/api/auth/logout-all']])(
+describe('sign-out and removal through the real routes (real auth, real session cookie)', () => {
+  it.each([['/api/auth/logout'], ['/api/auth/logout-all'], ['/api/devices/:id/revoke']])(
     '%s deletes the grant, and the same signed tap that worked a moment ago is refused',
     async (path) => {
       const real = await startRealRelay({ env: APNS_ENV })
@@ -319,7 +319,7 @@ describe('sign-out through the real routes (real auth, real session cookie)', ()
         store.putPushDevice({ deviceId: o.device.deviceId, token: TOKEN, env: 'sandbox' })
         const keys = { p256dh: 'a', auth: 'b' }
         store.putSub({ endpoint: 'https://fcm.googleapis.com/send/x', keys }, o.device.deviceId)
-        expect((await real.post(path, {}, o)).status).toBe(204)
+        expect((await real.post(path.replace(':id', o.device.deviceId), {}, o)).status).toBe(204)
         const after = await post(await tapOf('after'))
         expect(after.status).toBe(401)
         expect(((await after.json()) as { error: string }).error).toBe('bad_signature')
@@ -851,7 +851,7 @@ describe('approving any card with the act-device key', () => {
   })
 
   it.each(['the app', 'the Mac'] as const)(
-    'revoking the device from %s turns its held certificate off, though the row stays',
+    'revoking the device from %s turns its held certificate off and deletes it',
     async (from) => {
       const real = await startRealRelay({ env: APNS_ENV })
       try {
@@ -872,7 +872,7 @@ describe('approving any card with the act-device key', () => {
           from === 'the app' ? await real.post(`/api${path}`, {}, o) : await real.bridgePost(`/bridge${path}`, {})
         expect(res.ok).toBe(true)
         expect(held()).toBeNull()
-        expect(real.relay.services.db.prepare('select count(*) n from core_native_act_devices').get()).toEqual({ n: 1 })
+        expect(real.relay.services.db.prepare('select count(*) n from core_native_act_devices').get()).toEqual({ n: 0 })
         await bridge.close()
       } finally {
         await real.stop()

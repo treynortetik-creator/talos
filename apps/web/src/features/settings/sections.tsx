@@ -278,7 +278,7 @@ export function AccountSection(_props: SectionProps) {
           ))}
         </ul>
       </div>
-      <div>
+      <div id="connect-phone">
         <h3 className="m-0 mb-1 text-base font-medium">Connect a phone</h3>
         <p className="m-0 text-text-2">
           {capital(PHONE_LINK_STEP)}, then open the setup link it shows on the new device. {agent} asks you to confirm
@@ -287,6 +287,7 @@ export function AccountSection(_props: SectionProps) {
       </div>
       <div className="flex flex-wrap gap-2">
         <Button
+          id="sign-out-device"
           variant="outline"
           // On the iPhone app a signed-out phone can only come back through a new setup link from the Mac, so it asks first (U10)
           onClick={(e) => {
@@ -298,6 +299,7 @@ export function AccountSection(_props: SectionProps) {
           Sign out of this device
         </Button>
         <Button
+          id="sign-out-all"
           variant="outline"
           onClick={(e) => {
             opener.current = e.currentTarget
@@ -587,7 +589,7 @@ export function NotificationsSection({ readOnly }: SectionProps) {
       ) : onMac ? (
         <MacBannersRow permission={macPermission} />
       ) : (
-        <div className="flex flex-col gap-2">
+        <div id="push-device" className="flex flex-col gap-2">
           <h3 className="m-0 text-base font-medium">Push on this device</h3>
           <p className="m-0 text-text-2" data-testid="push-status">
             {push.permission === 'granted'
@@ -781,7 +783,7 @@ const MAC_PERMISSION_TEXT: Record<MacNotifyPermission, string> = {
 /** The Mac app shows its own banners (the web view has no push). Shown only while the Talos window isn't in front. */
 function MacBannersRow({ permission }: { permission: MacNotifyPermission }) {
   return (
-    <div className="flex flex-col gap-2" data-testid="mac-banners">
+    <div className="flex flex-col gap-2" id="mac-banners" data-testid="mac-banners">
       <h3 className="m-0 text-base font-medium">Banners on this Mac</h3>
       <p className="m-0 text-text-2">Talos shows a banner when something needs you and its window isn't in front.</p>
       <p

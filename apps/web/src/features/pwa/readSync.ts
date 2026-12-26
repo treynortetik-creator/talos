@@ -34,24 +34,6 @@ type Scope = {
   }
 }
 
-/** Closes every shown web-push notification whose tag is in `tags`. Never throws: no service worker is a normal answer. */
-export async function closeWebNotifications(tags: readonly string[], scope: unknown = globalThis): Promise<number> {
-  if (tags.length === 0) return 0
-  try {
-    const reg = await (scope as Scope).navigator?.serviceWorker?.getRegistration?.()
-    const shown = (await reg?.getNotifications?.()) ?? []
-    let closed = 0
-    for (const n of shown)
-      if (n.tag && tags.includes(n.tag)) {
-        n.close()
-        closed++
-      }
-    return closed
-  } catch {
-    return 0
-  }
-}
-
 /** Closes every shown web-push notification for which `stale(tag)` says so. Never throws. */
 export async function closeWebWhere(
   stale: (tag: string, kind: string | undefined) => boolean,

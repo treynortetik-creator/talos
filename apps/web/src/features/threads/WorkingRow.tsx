@@ -56,8 +56,6 @@ export function useWorkingStop(threadId: string) {
   return { working, showStop, busy, stop }
 }
 
-export type WorkingStop = ReturnType<typeof useWorkingStop>
-
 /**
  * The bar: no height, margin, padding or border of its own, so it costs the screen nothing. Its line is drawn over the
  * message box's top edge (3 px, never takes a tap). Purely visual: the working line is the live status for screen readers.

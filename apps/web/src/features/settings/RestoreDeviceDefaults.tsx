@@ -34,6 +34,7 @@ export function RestoreDeviceDefaults() {
       <div>
         <Button
           ref={button}
+          id="restore-defaults"
           variant="outline"
           className="aria-disabled:opacity-50"
           aria-disabled={changed.length === 0 ? true : undefined} // not `disabled`: it stays focusable and keeps its place

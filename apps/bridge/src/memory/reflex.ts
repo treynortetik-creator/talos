@@ -620,7 +620,6 @@ export function forgetPointers(ctx: BridgeContext): void {
 export const INDEX_RECHECK_MS = 60_000
 const checks = new Map<string, { at: number; sig: string }>()
 const inMemory = new Map<string, Gazetteer>()
-export type IndexProblem = { path: string; reason: string }
 const problems = new Map<string, string>()
 const logged = new Set<string>()
 

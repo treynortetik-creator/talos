@@ -20,6 +20,7 @@ import { openBugReport } from '../bugreport/store.ts'
 import { useAwaitingOwner } from '../cards/useAwaitingOwner.ts'
 import { isSdkMain, sdkMainControls } from '../session/logic.ts'
 import { useSessionController } from '../session/store.ts'
+import { useSettingsHere } from '../settings/useSettingsHere.ts'
 import { useVisibleThreads } from '../threads/useThreads.ts'
 import { type ActionCtx, runAction } from './actions.ts'
 import { paletteAllowed } from './allowed.ts'
@@ -87,6 +88,7 @@ export function Palette({
   const threadInv = useStore(ctl.store, () => (onThread !== null ? ctl.threadInventory(onThread) : undefined))
   const mainControls = useStore(ctl.store, (s) => sdkMainControls(s.state)) && !ownSession
   const sdkHost = useStore(ctl.store, (s) => (onThread !== null ? ctl.sdkHost(onThread) : isSdkMain(s.state)))
+  const { settings } = useSettingsHere()
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
   const [note, setNote] = useState('')
@@ -144,12 +146,28 @@ export function Palette({
             commands,
             hasSession,
             hasSidebar,
-            phone,
+            settings,
             page: view.page,
             look,
           })
         : [],
-    [mode, query, keymap, macApp, mac, phone, listed, cards, onThread, commands, hasSession, hasSidebar, view, look],
+    [
+      mode,
+      query,
+      keymap,
+      macApp,
+      mac,
+      phone,
+      settings,
+      listed,
+      cards,
+      onThread,
+      commands,
+      hasSession,
+      hasSidebar,
+      view,
+      look,
+    ],
   )
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new query starts at the top
   useEffect(() => setActive(0), [query])

@@ -723,6 +723,10 @@ export class AuthCore {
       this.db.prepare('delete from core_push_subs where device_id = ?').run(id)
       // ...and so does the readout of how its last push left ("Why was that push plain?").
       this.db.prepare('delete from core_push_last where device_id = ?').run(id)
+      // ...and the iPhone app's Apple token and notification keys.
+      this.db.prepare('delete from core_push_devices where device_id = ?').run(id)
+      this.db.prepare('delete from core_native_grants where device_id = ?').run(id)
+      this.db.prepare('delete from core_native_act_devices where device_id = ?').run(id)
       // ...including a session of this device that ended earlier in a way that keeps the queue ('expired', 'signed_in_again').
       this.db
         .prepare(

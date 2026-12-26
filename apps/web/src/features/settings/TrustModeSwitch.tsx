@@ -20,7 +20,6 @@ export function TrustModeSwitch() {
   const block = useWriteBlock()
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<Said | null>(null)
-  const id = useId()
   const descId = useId()
   if (!config) return null
   const on = trustOn(config)
@@ -40,11 +39,11 @@ export function TrustModeSwitch() {
   return (
     <div className="flex flex-col gap-1" data-testid="trust-mode-state">
       <div className="flex min-h-11 items-center justify-between gap-3">
-        <label htmlFor={id} className="text-base font-medium">
+        <label htmlFor="trust-mode" className="text-base font-medium">
           Fewer questions: {on ? 'On' : 'Off'}
         </label>
         <Switch
-          id={id}
+          id="trust-mode"
           checked={on}
           disabled={block !== null}
           aria-busy={busy}

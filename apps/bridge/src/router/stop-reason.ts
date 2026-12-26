@@ -96,7 +96,6 @@ type Row = Record<string, unknown>
 const isObj = (v: unknown): v is Row => typeof v === 'object' && v !== null && !Array.isArray(v)
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
 
-export type StopKind = 'refused' | 'error' | 'question' | 'stuck' | 'none'
 export type StuckHow =
   | 'repeat'
   | 'tool'

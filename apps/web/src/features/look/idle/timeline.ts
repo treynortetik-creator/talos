@@ -135,8 +135,3 @@ export function figuresAt(t: number): number {
   if (t < PLAY_START_S || t >= PULL_START_S) return 0
   return t - PLAY_START_S
 }
-
-/** The old view's picture: how opaque it is at time t (it fades once it has landed). */
-export function pictureOpacity(t: number): number {
-  return 1 - clamp01((t - SHRINK_S) / FADE_S)
-}

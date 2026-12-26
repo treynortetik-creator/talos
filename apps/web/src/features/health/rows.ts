@@ -10,6 +10,7 @@ import {
 } from '@talos-app/protocol'
 import { relativeTime, timeLabel } from '../../lib/format.ts'
 import { computerLabel, hostSteps, placeWords, startStep } from '../../lib/hostWords.ts'
+import { COPY } from '../schedules/constants.ts'
 
 export type Tone = 'ok' | 'warn' | 'bad' | 'idle'
 export type HealthRow = {
@@ -68,12 +69,36 @@ export function healthRows(
   // the Mac's words (the default) or another host's (lib/hostWords.ts)
   const host = extra.host === undefined ? 'mac' : extra.host
   return host === 'mac'
-    ? macHealthRows(s, extra)
-    : macHealthRows(s, extra).map((r) => ({
+    ? macHealthRows(s, extra, host)
+    : macHealthRows(s, extra, host).map((r) => ({
         ...r,
         label: r.id === 'bridge' ? 'Talos on your computer' : r.id === 'disk' ? `${computerLabel(host)} disk` : r.label,
         detail: placeWords(r.detail, host),
       }))
+}
+
+/** The next step for a Mac that is not connected. None for a refused key: that has its own message (macMessage). */
+function bridgeStep(s: HealthStatusT, away: { agentAway?: boolean; ownMac?: boolean }, host: Host | null): string {
+  if (s.bridge.auth_refused_at) return ''
+  const since = s.bridge.down_since ?? s.bridge.last_seen
+  if (since === null) return ` · ${startStep(host)}`
+  if (away.agentAway) return ' · If it does not come back in a minute, restart it.'
+  if (s.bridge.superseded)
+    return ' · Talos on another computer took its place. Your Mac usually comes back on its own within a minute or two. If not, tell the person who helps you with Talos.'
+  if (Date.parse(s.at) - Date.parse(since) <= MAC_GONE_MS)
+    return ' · It usually comes back on its own within a few minutes.'
+  return ` · ${away.ownMac ? startStep(host) : 'Wake the Mac and open Talos on it.'}`
+}
+
+/** The scheduler's state in plain words, with what to do. The Schedules screen has the steps for each problem. */
+const SCHEDULER_WORDS: Record<string, string> = {
+  degraded: 'Something needs a look. Open Schedules to see what to do.',
+  stuck: 'Your jobs may not run. Open Schedules to see what to do.',
+  paused: 'Paused, so no job runs on its own. Open Schedules and press Resume.',
+  not_installed: COPY.schedulerNotFinished,
+  unsupported: COPY.schedulerOld,
+  off: `${COPY.turnedOff} Open Schedules to see how to turn them back on.`,
+  error: "It didn't answer in time. Open Schedules to try again.",
 }
 
 /** `agentAway`: the Mac is on and only the agent is disconnected (agentAway.tsx), so no row calls the Mac offline. */
@@ -84,6 +109,7 @@ function macHealthRows(
     agentAway?: boolean
     ownMac?: boolean
   },
+  host: Host | null,
 ): HealthRow[] {
   const now = Date.parse(s.at)
   const rows: HealthRow[] = []
@@ -111,9 +137,11 @@ function macHealthRows(
       id: 'bridge',
       label: 'Talos on your Mac',
       tone: red ? 'bad' : 'warn',
-      detail: since
-        ? `${extra.agentAway ? 'agent disconnected' : 'offline'} since ${timeLabel(since, now)}`
-        : 'not connected yet',
+      detail: `${
+        since
+          ? `${extra.agentAway ? 'agent disconnected' : extra.ownMac ? 'not connected' : 'offline'} since ${timeLabel(since, now)}`
+          : 'not connected yet'
+      }${bridgeStep(s, extra, host)}`,
     })
   }
 
@@ -132,7 +160,7 @@ function macHealthRows(
         id: 'mod',
         label: 'Link to your agent',
         tone: 'warn',
-        detail: s.mod.last_seen ? `no answer lately · last heard ${agoAt(s.mod.last_seen, now)}` : 'no answer lately',
+        detail: `no answer lately${s.mod.last_seen ? ` · last heard ${agoAt(s.mod.last_seen, now)}` : ''} · ${hostSteps(host).modQuiet}`,
       })
       break
     case 'absent':
@@ -156,11 +184,14 @@ function macHealthRows(
   const free = s.beat?.disk_free_bytes
   if (s.bridge.online && free !== undefined) {
     const low = free < DISK_LOW_BYTES
+    const tight = free < DISK_RECOVERED_BYTES
     rows.push({
       id: 'disk',
       label: 'Mac disk',
-      tone: low ? 'bad' : free < DISK_RECOVERED_BYTES ? 'warn' : 'ok',
-      detail: low ? `nearly full · ${formatFree(free)} free` : `${formatFree(free)} free`,
+      tone: low ? 'bad' : tight ? 'warn' : 'ok',
+      detail: tight
+        ? `${low ? 'nearly full' : 'getting full'} · ${formatFree(free)} free · Delete files you don't need on your Mac, then empty its Trash.`
+        : `${formatFree(free)} free`,
     })
   }
 
@@ -184,27 +215,39 @@ function macHealthRows(
   const install = s.beat?.claude_install
   if (s.bridge.online && install) {
     if (install.phase === 'failed')
-      rows.push({ id: 'claude', label: 'Claude', tone: 'bad', detail: install.reason ?? 'The install did not finish.' })
+      rows.push({
+        id: 'claude',
+        label: 'Claude',
+        tone: 'bad',
+        detail: `${install.reason ?? 'The install did not finish.'} Open Talos on your Mac and try the install again.`,
+      })
     else if (install.phase !== 'done')
-      rows.push({ id: 'claude', label: 'Claude', tone: 'warn', detail: 'Installing Claude on your Mac…' })
+      rows.push({
+        id: 'claude',
+        label: 'Claude',
+        tone: 'warn',
+        detail: 'Installing Claude on your Mac… This can take a few minutes. You only need to wait.',
+      })
   }
 
   // Scheduler (the cached schedule.status, when schedules/1 is on)
   if (extra.scheduler) {
     const st = extra.scheduler.state
     const tone: Tone = st === null ? 'idle' : st === 'ok' ? 'ok' : st === 'paused' || st === 'off' ? 'warn' : 'bad'
-    const word = st === null ? 'not checked yet' : st.replace('_', ' ')
+    const word = st === null ? 'not checked yet' : (SCHEDULER_WORDS[st] ?? st)
+    // a scheduler that is only behind says that, and its Update button or steps stand under the list (HealthScreen)
+    const behind = extra.scheduler.behind
     rows.push({
       id: 'scheduler',
       label: 'Scheduler',
       tone,
-      detail: extra.scheduler.behind ? `${word} · ${extra.scheduler.behind}` : word,
+      detail: !behind ? word : `${st === 'degraded' ? '' : `${word} · `}${behind} What to do is below this list.`,
     })
   }
 
   // Phone alerts
   if (s.relay_problems.includes('no_alert_path')) {
-    rows.push({ id: 'alerts', label: 'Phone alerts', tone: 'bad', detail: 'Nobody can be alerted' })
+    rows.push({ id: 'alerts', label: 'Phone alerts', tone: 'bad', detail: NOBODY })
   } else {
     const parts: string[] = []
     if (s.push.subscriptions > 0) parts.push('push on this device')
@@ -212,8 +255,14 @@ function macHealthRows(
     const failed =
       s.push.last_error_at !== null &&
       (s.push.last_ok_at === null || Date.parse(s.push.last_error_at) > Date.parse(s.push.last_ok_at))
-    if (failed) parts.push(`last push failed ${agoAt(s.push.last_error_at, now)}`)
-    rows.push({ id: 'alerts', label: 'Phone alerts', tone: failed ? 'warn' : 'ok', detail: parts.join(' · ') })
+    rows.push({
+      id: 'alerts',
+      label: 'Phone alerts',
+      tone: failed ? 'warn' : 'ok',
+      detail: failed
+        ? `The last alert didn't go through (${agoAt(s.push.last_error_at, now)}). On your phone, turn notifications off and on again, then send a test alert.`
+        : parts.join(' · '),
+    })
   }
   return rows
 }

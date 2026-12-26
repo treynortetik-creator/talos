@@ -87,10 +87,6 @@ export function splitCommand(text: string): string[] | null {
   return out
 }
 
-/** The reverse of splitCommand, for showing a command Claude's setup already has. */
-export const joinCommand = (words: readonly string[]): string =>
-  words.map((w) => (w === '' || /[\s"']/.test(w) ? `"${w.replace(/"/g, "'")}"` : w)).join(' ')
-
 /** The name a draft would get on its own: from its web address, else from its command. */
 export const derivedName = (d: Pick<Draft, 'address' | 'command'>): string =>
   suggestMcpAddedName(d.address.trim() || d.command)

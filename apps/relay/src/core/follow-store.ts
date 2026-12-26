@@ -106,10 +106,6 @@ export function putFollowTokens(
   })()
 }
 
-export function deleteFollowDevice(c: Pick<Ctx, 'db'>, deviceId: string): void {
-  c.db.prepare('delete from core_follow_activity where device_id = ?').run(deviceId)
-}
-
 const endAad = (id: string) => `core_follow_ending:${id}`
 /** How long an end is kept and tried for once the box's token is known: Apple holds an end that long for a phone that is offline. */
 export const FOLLOW_ENDING_KEEP_MS = 12 * 3_600_000

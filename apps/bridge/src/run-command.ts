@@ -37,13 +37,6 @@ export type AsyncRunOpts = {
   /** Stop the command once stdout holds more than `nuls` NUL bytes or more than `bytes` characters (a long -z list). */
   stopAt?: { nuls: number; bytes: number }
 }
-export type RunAsync = (cmd: string[], cwd: string, opts?: AsyncRunOpts) => Promise<AsyncRunResult>
-
-/** The same runner with stdout read as bytes (`bytes`): for a command that lists file names. */
-export const withBytes =
-  (run: RunAsync): RunAsync =>
-  (cmd, cwd, opts) =>
-    run(cmd, cwd, { ...opts, bytes: true })
 
 /**
  * runCommand without blocking the event loop, with its own environment and an abort signal that kills the command.

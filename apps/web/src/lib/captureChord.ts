@@ -25,8 +25,6 @@ export function macTakenBy(code: string, shift: boolean, mac: boolean): string |
   return hit.label.startsWith('macOS') ? `Used by macOS: ${hit.label.slice(6)}` : `Used by the Mac app: ${hit.label}`
 }
 
-export const MAC_TAKEN_CHORDS = MAC_TAKEN
-
 export function isReservedShortcutKey(key: string, shift: boolean, scope: KeyEntry['scope']): boolean {
   return RESERVED_LETTERS.has(key.toLowerCase()) || (scope === 'web' && !shift && (key === '[' || key === ']'))
 }

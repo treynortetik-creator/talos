@@ -629,9 +629,6 @@ export { HELP_PATH } from './path.ts'
 /** A message the Ask button puts in the box. The owner reads and sends it; Talos never sends it for them. */
 export const ASK_DRAFT = 'I need help with Talos. '
 
-/** Names this page says do not exist. A test checks none of them has appeared in the app, so these lines cannot go stale. */
-export const ABSENT_LABELS = ['Uninstall Talos']
-
 /** Every sentence as plain text, markers removed: for the search box, the tests, and any other reader of this page. */
 export function stripMarkers(text: string): string {
   return text

@@ -31,7 +31,6 @@ const LABEL: Record<MascotState, string> = {
 
 const ONCE = new Set(['beaming', 'worried', 'lie_down', 'get_up'])
 const BASE = '/brand/mascot/talos'
-export const mascotStill = (state: MascotState) => `${BASE}-${pickClip(statePose[state], new Date(), false).asset}.png`
 
 /** Apple WebKit (Safari, every iOS browser) plays HEVC with alpha but not VP9 alpha; everyone else the reverse. */
 function appleWebKit(): boolean {
@@ -40,9 +39,6 @@ function appleWebKit(): boolean {
   } catch {
     return false
   }
-}
-export function mascotSource(state: MascotState, apple = appleWebKit()): { src: string; type: string } {
-  return clipSource(pickClip(statePose[state], new Date(), false).asset, apple)
 }
 function clipSource(clip: string, apple = appleWebKit()) {
   return apple

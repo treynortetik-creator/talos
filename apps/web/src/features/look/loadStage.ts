@@ -54,8 +54,6 @@ function quietWatch(): QuietWatch {
   return quiet
 }
 
-/** How many hold or wait on the page's activity listeners now (0 once no build is waiting; for tests). */
-export const quietListening = (): number => quiet?.listening() ?? 0
 /** Whether the kept stage is built and usable now. */
 export const stageReady = (): boolean => warm !== null
 /** How long the last build of the kept stage took, in ms, its waits for a quiet page included (-1: none yet). */

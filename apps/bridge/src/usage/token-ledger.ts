@@ -70,7 +70,6 @@ const samePosition = (a: TranscriptPosition | undefined, b: TranscriptPosition):
   a.guardLength === b.guardLength &&
   a.guardHash === b.guardHash &&
   a.state?.entrypoint === b.state.entrypoint
-export const channelTotal = (c: Channels): number => c.input + c.cacheNew + c.cacheRead + c.output
 
 /** The ledger's day files of this home, oldest first. Throws when the folder is not there or can't be read. */
 export function ledgerDays(home: string): string[] {

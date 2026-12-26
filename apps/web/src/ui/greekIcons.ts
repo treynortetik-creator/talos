@@ -8,10 +8,6 @@
 import { GREEK_TILES, type GreekTile, greekThreadIcon } from '@talos-app/protocol'
 import { useSyncExternalStore } from 'react'
 
-/** The nav icons, one per place. */
-export const GREEK_NAV_ICONS = ['mascot', 'needs', 'terminal', 'files', 'settings', 'bug', 'nyx'] as const
-export type GreekNavIcon = (typeof GREEK_NAV_ICONS)[number]
-
 /** Every name that has art on disk: the nav icons, the gallery figures. */
 export const GREEK_ART_NAMES: readonly string[] = [
   'apollo',

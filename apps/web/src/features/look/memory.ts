@@ -14,14 +14,3 @@ export interface LookMemory {
 export const MAX_LOSSES = 3
 
 export const lookMemory: LookMemory = { broken: false, why: null, slowStrikes: 0, losses: 0 }
-
-export function resetLookMemory() {
-  lookMemory.broken = false
-  lookMemory.why = null
-  lookMemory.slowStrikes = 0
-  lookMemory.losses = 0
-}
-
-export function createLookMemory(): LookMemory {
-  return { broken: false, why: null, slowStrikes: 0, losses: 0 }
-}

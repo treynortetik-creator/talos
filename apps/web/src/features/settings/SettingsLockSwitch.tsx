@@ -18,7 +18,6 @@ export const SETTINGS_LOCK_HELP =
   'Off: when you ask your agent to change a setting, it makes the change and tells you how to undo it. On: it only proposes, and you approve each change on a card. It also covers linking another Talos and removing devices: with the lock on, your agent leaves those to you.'
 
 export function SettingsLockSwitch() {
-  const id = useId()
   const descId = useId()
   const client = useTalosClient()
   const offered = useTalos((s) => s.presence.features?.includes(SETTINGS_LOCK_FEATURE) ?? false)
@@ -47,11 +46,11 @@ export function SettingsLockSwitch() {
     <div className="flex flex-col gap-1" data-testid="settings-lock">
       <h3 className="m-0 mb-1 text-base font-medium">Settings changes</h3>
       <div className="flex min-h-11 items-center justify-between gap-3">
-        <label htmlFor={id} className="text-base font-medium">
+        <label htmlFor="settings-lock" className="text-base font-medium">
           {SETTINGS_LOCK_LABEL}
         </label>
         <Switch
-          id={id}
+          id="settings-lock"
           checked={locked}
           disabled={block !== null}
           aria-busy={busy}

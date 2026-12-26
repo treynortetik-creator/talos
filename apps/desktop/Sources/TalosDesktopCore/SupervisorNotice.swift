@@ -262,11 +262,15 @@ public enum SupervisorNotice {
   }
 
   /// A thread session waits on a prompt of the CLI's that has no card (or whose card never came): the line for its own thread (the wording of
-  /// `WorkerNotice.line`, and like it without the thread's name).
+  /// `lines.prompt` in worker-notices.ts, without the thread's name and without the question, which is screen text).
   public static func workerPromptLine(prompt: PromptDetector.Prompt) -> String {
-    PaneSelect.isMultiQuestion(prompt.region)
-      ? "This thread's session is \(noCard(prompt))"
-      : "This thread's session is waiting on \(promptWhat(prompt)); \(noCard(prompt))"
+    if PaneSelect.isMultiQuestion(prompt.region) { return "This thread's session is \(noCard(prompt))" }
+    var line = "This thread is waiting for your answer to a question from Claude."
+    // Claude Code's own countdown: it refuses the call itself when it runs out
+    if let s = prompt.autoBlockSeconds {
+      line += " If you don't answer, Claude says no by itself \(s < 60 ? "in under a minute" : "in about \((s + 30) / 60) min")."
+    }
+    return "\(line) \(noCard(prompt))"
   }
 }
 

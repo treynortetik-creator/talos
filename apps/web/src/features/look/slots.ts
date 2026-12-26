@@ -5,8 +5,6 @@
 export const BAND_COUNT = 3
 export const ANGLES_PER_BAND = 4
 export const SLOT_COUNT = BAND_COUNT * ANGLES_PER_BAND
-/** Where the jar's handles are, in degrees around its axis. */
-export const HANDLE_ANGLES_DEG: readonly number[] = [0, 180]
 /** The panel angles of one band, in degrees around the axis: the middle of each quarter, away from the handles. */
 export const SLOT_ANGLES_DEG: readonly number[] = [45, 135, 225, 315]
 
@@ -49,15 +47,4 @@ export function slotAt(index: number): Slot {
 
 export function slotFor(threadId: string): Slot {
   return slotAt(fnv1a(threadId) % SLOT_COUNT)
-}
-
-/** The smallest angle between two directions around the axis, in degrees (0..180). */
-export function angleBetweenDeg(a: number, b: number): number {
-  const d = Math.abs(((((a - b) % 360) + 540) % 360) - 180)
-  return d
-}
-
-/** True when a panel centred at `angleDeg` and `halfWidthDeg` wide on each side would overlap a handle. */
-export function underHandle(angleDeg: number, halfWidthDeg: number): boolean {
-  return HANDLE_ANGLES_DEG.some((h) => angleBetweenDeg(angleDeg, h) < halfWidthDeg)
 }

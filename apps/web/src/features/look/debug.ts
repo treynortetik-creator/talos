@@ -73,14 +73,6 @@ export function applyUrlFlag(search: string): void {
 const lines: string[] = []
 let badge: HTMLElement | null = null
 
-export const recentLookLines = (): string[] => [...lines]
-export function resetLookLines(): void {
-  lines.length = 0
-  badge?.remove()
-  badge = null
-  ;(globalThis as { __talosLookLines?: string[] }).__talosLookLines = lines
-}
-
 function show(text: string) {
   if (typeof document === 'undefined') return
   if (!badge || !badge.isConnected) {
