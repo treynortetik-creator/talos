@@ -27,6 +27,7 @@ extension Supervisor.StopReason {
     guard case .startFailed = self else { return nil }
     let d = startDetail
     if d.hasPrefix("claude was not found") { return "Talos can\u{2019}t find Claude on this Mac. Install it, then try again." }
+    if d.hasPrefix(BundledPython.heldPrefix) { return SetupFailure.python(log: d).line }
     if d.hasPrefix("the agent folder ") { return "Your agent\u{2019}s folder is missing. Put it back or choose another." }
     if d.hasPrefix("Talos could not end the other agent") { return "Another agent is still running and Talos couldn\u{2019}t end it. Quit it yourself, then try again." }
     if SupervisorNotice.sessionIdInvalid.hasPrefix(d.replacingOccurrences(of: "\u{2026}", with: "")), !d.isEmpty {

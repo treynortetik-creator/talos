@@ -163,7 +163,8 @@ lap "2b popup source checks"
 #    .test, .localhost), a few project hosts and the official sign-in and install pages the setup screen offers are
 #    allowed. Test fixtures that are not hostnames at all ("https://.") don't count.
 if grep -rIn --exclude-dir=.build --exclude-dir=.git --exclude=guards-test.sh -E '/Users/[A-Za-z]' . ; then warn "absolute /Users/ path in apps/desktop"; else ok "no absolute /Users/ paths"; fi
-HOSTS="$(grep -rIhoE --exclude-dir=.build --exclude-dir=.git --exclude=guards-test.sh 'https?://[A-Za-z0-9._-]+' . | sed -E 's#https?://##' | sort -u \
+# the licence texts shipped with the python are other people's words, copied as they are: their addresses are not ones Talos uses
+HOSTS="$(grep -rIhoE --exclude-dir=.build --exclude-dir=.git --exclude=guards-test.sh --exclude=python-libraries.txt 'https?://[A-Za-z0-9._-]+' . | sed -E 's#https?://##' | sort -u \
   | grep -E '^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+\.?[A-Za-z]{2,}$|^[A-Za-z0-9-]+\.[A-Za-z]{2,}$' \
   | grep -Ev '^(localhost|127\.0\.0\.1|github\.com|www\.apple\.com|swift\.org|www\.w3\.org|code\.claude\.com|claude\.ai|claude\.com|console\.anthropic\.com|bun\.sh|brew\.sh)$' \
   | grep -Eiv '(^|\.)example\.(com|net|org)$|\.(example|invalid|test|localhost)$' || true)"
@@ -240,7 +241,7 @@ lap "8 CI path gating"
 # else; none opens a keychain, tmux socket, port, lock or this script's $OUT. keychain-acl-check-test.sh is about the keychain but only
 # greps tracked files and temp git repos (it never calls `security`), so it collides with nothing. A script that did would go after `--`,
 # which runs it alone, once the others are done.
-if bash scripts/sub-tests-run.sh "$HERE/scripts" auto-update-apply-test.sh keychain-acl-check-test.sh release-publish-test.sh path-leak-test.sh nested-code-test.sh bundle-modes-check-test.sh rpath-scrub-test.sh --; then :; else FAIL=1; fi
+if bash scripts/sub-tests-run.sh "$HERE/scripts" auto-update-apply-test.sh keychain-acl-check-test.sh release-publish-test.sh path-leak-test.sh nested-code-test.sh python-signature-check-test.sh python-agent-test.sh bundle-modes-check-test.sh rpath-scrub-test.sh --; then :; else FAIL=1; fi
 lap "sub-tests"
 
 exit $FAIL

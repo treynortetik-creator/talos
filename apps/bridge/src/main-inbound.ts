@@ -1,8 +1,9 @@
 import { Database } from 'bun:sqlite'
 import { randomUUID } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { neutralizeControlTags } from '@talos-app/protocol'
+import { EXTERNAL_START, neutralizeControlTags } from '@talos-app/protocol'
 import { agentLockPath, lockHeld } from './app-managed.ts'
 import { callMainSession } from './call-note.ts'
 import { type BridgeContext, postSystemNotice } from './context.ts'
@@ -14,6 +15,7 @@ import { notePeerTaint } from './peer/service.ts'
 import { owesAnswer } from './reply-debt.ts'
 import { askIfArrived, ownerDecides, settled } from './router/handover-retry.ts'
 import { readSmallFile } from './small-file.ts'
+import { applyDurableSync } from './sqlite-sync.ts'
 import { BridgeStopping } from './stopping.ts'
 import { isMacAppHome } from './supervisor/main-config.ts'
 
@@ -41,6 +43,8 @@ function prepare(db: Database, now = Date.now()) {
     if (!fields.some((f) => f.name === 'landed')) db.run('ALTER TABLE main_inbound ADD COLUMN landed INTEGER')
     // batch ids of later rows that an answer confirmed: they still name everything up to here
     if (!fields.some((f) => f.name === 'also')) db.run('ALTER TABLE main_inbound ADD COLUMN also TEXT')
+    // the uuid of the turn a row was put into by the supervisor (claimFirst), until it is known whether that turn's message arrived
+    if (!fields.some((f) => f.name === 'direct')) db.run('ALTER TABLE main_inbound ADD COLUMN direct TEXT')
     db.run('CREATE INDEX IF NOT EXISTS main_inbound_owner_at ON main_inbound(owner_at) WHERE owner_at IS NOT NULL')
   }).immediate()
   prepared.add(db)
@@ -59,6 +63,14 @@ export class MainQueueAge {
       return hasUnreadMain(this.connection())
     } catch {
       return false // a new bridge may not have created its inbox yet
+    }
+  }
+  /** Surely nothing in the inbox, neither to read nor to confirm: one that cannot be read does not count as empty. */
+  isEmpty(): boolean {
+    try {
+      return !hasUnreadMain(this.connection())
+    } catch {
+      return false
     }
   }
   /** Is there a message no `read_inbound` has handed out yet? One that was handed out and not acknowledged does not count. */
@@ -166,11 +178,115 @@ export function claimMainInbound(db: Database, acknowledged?: string, session?: 
     .immediate()
 }
 
+/** More than this (a long paste) is read by Main itself. */
+const FIRST_REQUEST_MAX_CHARS = 20_000
+/** The owner's own words or files and nothing of anybody else's in them: no shared page, no quote of a message the owner did not write. */
+function onlyOwnersWords({ content, meta }: Notification): boolean {
+  const quoted = meta.reply_quote !== undefined && meta.reply_author !== 'owner'
+  return owesAnswer(meta) && !quoted && !meta.share_source && !meta.redelivered && !content.includes(EXTERNAL_START)
+}
+/**
+ * The supervisor starts the turn `uuid` with what waits: everything is handed out as by a read of `session`, or nothing at all. Nothing,
+ * when anything else than the owner's own words waits, when something was handed out before, or when it is too long.
+ * The rows keep the uuid until it is known that they arrived (`settleFirst`), and count as seen only once the message went in
+ * (`firstWentIn`): a read that ends too late to start a turn must not let another turn's post confirm them.
+ */
+export function claimFirst(db: Database, uuid: string, session: string) {
+  prepare(db)
+  return db
+    .transaction(() => {
+      const rows = db
+        .query<{ id: number; notification: string; claimed: number }, []>(
+          'SELECT id,notification,(batch_id IS NOT NULL OR was_claimed IS NOT NULL) AS claimed FROM main_inbound ORDER BY id',
+        )
+        .all()
+      let chars = 0
+      const messages: Array<Notification & { delivery_id: string }> = []
+      for (const row of rows) {
+        const n = row.claimed ? undefined : decodeNotification(row.notification)
+        chars += row.notification.length
+        if (!n || !onlyOwnersWords(n) || chars > FIRST_REQUEST_MAX_CHARS) return undefined
+        messages.push({ ...n, delivery_id: String(row.id) })
+      }
+      if (!messages.length) return undefined
+      db.query('UPDATE main_inbound SET batch_id=?1, handed_to=?2, landed=NULL, also=NULL, direct=?1').run(
+        uuid,
+        session,
+      )
+      return { messages, batch_id: uuid }
+    })
+    .immediate()
+}
+/** The supervisor's own connection to the inbox. */
+function openInbox(file: string): Database {
+  const db = new Database(file, { readwrite: true })
+  db.exec('PRAGMA busy_timeout = 5000')
+  applyDurableSync(db)
+  return db
+}
+/** The turn `uuid` was started with its rows: Main has them, so its post in their thread confirms them (`handedIn`). */
+export function firstWentIn(home: string, uuid: string): void {
+  const db = openInbox(join(home, 'history.sqlite'))
+  try {
+    db.query('UPDATE main_inbound SET landed=1 WHERE direct=?').run(uuid)
+  } finally {
+    db.close()
+  }
+}
+/**
+ * The supervisor's side of `claimFirst`: every turn that rows were put into and nobody has settled yet. `arrived` says whether the
+ * conversation holds that turn's message; undefined: not known here, so its rows stay as they are. If not, no session ever saw the rows:
+ * they wait again as if never handed out. Returns how many.
+ */
+export async function settleFirst(
+  home: string,
+  arrived: (uuid: string) => boolean | undefined | Promise<boolean>,
+): Promise<number> {
+  const file = join(home, 'history.sqlite')
+  if (!existsSync(file)) return 0 // the first start: the bridge has not made it yet
+  let db: Database | undefined
+  let back = 0
+  try {
+    db = openInbox(file)
+    if (!db.query("SELECT 1 FROM pragma_table_info('main_inbound') WHERE name='direct'").get()) return 0
+    const turns = db
+      .query<{ direct: string }, []>('SELECT DISTINCT direct FROM main_inbound WHERE direct IS NOT NULL')
+      .all()
+    for (const { direct } of turns) {
+      const there = await arrived(direct)
+      if (there) db.query('UPDATE main_inbound SET landed=1, direct=NULL WHERE direct=?').run(direct)
+      else if (there === false) back += takeBack(db, direct)
+    }
+    return back
+  } finally {
+    db?.close()
+  }
+}
+function takeBack(db: Database, uuid: string): number {
+  return db
+    .transaction(() => {
+      // not read after all, so no answer is owed for it yet: the next read records it anew
+      if (db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='reply_debt'").get())
+        db.query(
+          `DELETE FROM reply_debt WHERE session='main' AND message_id IN
+           (SELECT json_extract(notification,'$.meta.message_id') FROM main_inbound WHERE direct=?)`,
+        ).run(uuid)
+      return db
+        .query(
+          'UPDATE main_inbound SET batch_id=NULL, handed_to=NULL, landed=NULL, also=NULL, direct=NULL WHERE direct=?',
+        )
+        .run(uuid).changes
+    })
+    .immediate()
+}
+
 /** The read's result with these rows was written to Main. Never throws; a row that could not be marked waits for `ack_batch`. */
 export function markLanded(ctx: BridgeContext, ids: readonly number[]) {
   try {
     ctx.store.db
-      .query('UPDATE main_inbound SET landed=1 WHERE batch_id IS NOT NULL AND id IN (SELECT value FROM json_each(?))')
+      .query(
+        'UPDATE main_inbound SET landed=1, direct=NULL WHERE batch_id IS NOT NULL AND id IN (SELECT value FROM json_each(?))',
+      )
       .run(JSON.stringify(ids))
   } catch (e) {
     ctx.log.warn('read messages not marked', { error: (e as Error).message })

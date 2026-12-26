@@ -196,14 +196,15 @@ public enum AgentFolderSetup {
 
   // MARK: an old install's record, checked before it is used
 
-  /// The commit a clone is at, read without running anything: the archive route's `.talos-commit` marker, else git's own HEAD (a detached
-  /// commit, or a branch read from its ref file or `packed-refs`). nil when neither can be read.
+  /// The commit a clone is at, read without running anything: the archive route's `.talos-commit` marker or the stamp of an unpacked
+  /// release (`.talos-source.json`), else git's own HEAD (a detached commit, or a branch read from its ref file or `packed-refs`). nil
+  /// when none can be read.
   public static func cloneCommit(_ clone: String) -> String? {
     func read(_ p: String) -> String? {
       (try? String(contentsOfFile: p, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
     }
     func isSha(_ t: String) -> Bool { t.range(of: "^[0-9a-f]{40}$", options: .regularExpression) != nil }
-    if let m = read(clone + "/.talos-commit"), isSha(m) { return m }
+    if let m = downloadCommit(clone) { return m }
     guard let head = read(clone + "/.git/HEAD") else { return nil }
     if isSha(head) { return head }
     guard head.hasPrefix("ref: ") else { return nil }
@@ -214,6 +215,24 @@ public enum AgentFolderSetup {
       if isSha(sha) { return sha }
     }
     return nil
+  }
+
+  /// The commit an unpacked download says it holds: the updater's stamp (`.talos-source.json`), else first setup's `.talos-commit`.
+  /// Only regular files count (a link is never followed). nil when it has neither.
+  public static func downloadCommit(_ clone: String) -> String? {
+    func read(_ name: String) -> String? {
+      var st = stat()
+      let p = clone + "/" + name
+      guard lstat(p, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_size <= 4096 else { return nil }
+      return (try? String(contentsOfFile: p, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    func isSha(_ t: String) -> Bool { t.range(of: "^[0-9a-f]{40}$", options: .regularExpression) != nil }
+    if let d = read(".talos-source.json")?.data(using: .utf8),
+      let sha = (try? JSONSerialization.jsonObject(with: d) as? [String: Any])?["gitSha"] as? String, isSha(sha)
+    {
+      return sha
+    }
+    return read(".talos-commit").flatMap { isSha($0) ? $0 : nil }
   }
 
   /// Why a clone that an earlier install recorded (or this app was built from) can't be used as it is; nil when it can. It must be there,

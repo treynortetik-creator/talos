@@ -15,6 +15,7 @@ import {
 import { type Clock, realClock } from '../clock.ts'
 import { keepLocalLine, noServer, SIGN_IN_HERE_LINE } from '../local-lines.ts'
 import { postSystemFrame, systemRowFrame } from '../system-post.ts'
+import { superviseHost } from './host-platform.ts'
 import { processEnv } from './launch-env.ts'
 import { SUPERVISOR_FILES } from './lock.ts'
 import { noticeOutbox } from './notice-outbox.ts'
@@ -164,7 +165,11 @@ export function noticeFor(e: MainEvent, agent: string | null, clock: string, vie
           notice: 'crash_loop',
           title: 'Talos stopped restarting',
           body: `${who} kept crashing, so Talos stopped restarting it. ${onTheComputer('To start it again,', 'talos-app supervise start')}`,
-          phone: `${who}'s session stopped restarting at ${clock}`,
+          // the Mac app says the same (CrashPost.stoppedInARow)
+          phone:
+            superviseHost.platform === 'darwin'
+              ? 'Your agent stopped several times in a row. Open Talos on your Mac to start it again.'
+              : `${who}'s session stopped restarting at ${clock}`,
         }
       case 'clean_exit_loop':
         return {

@@ -33,7 +33,7 @@ public enum ShellPane {
   /// protocol switch: an app started from a thread session holds those), and with none of `desktop.json` `env`, which is the
   /// agent's. The login shell then reads the owner's own profile on top, so what the owner exports there is back.
   public static func environment(from process: [String: String]) -> [String: String] {
-    var env = LoginShellEnv.build(shellEnv: process, overrides: [:])
+    var env = LoginShellEnv.build(shellEnv: process, overrides: [:], appPython: nil)
       .filter { !$0.key.hasPrefix("TALOS_") && $0.key != "MCP_PROTOCOL_NEGOTIATION" }
     if env["LC_ALL"] == nil, env["LC_CTYPE"] == nil, env["LANG"] == nil { env["LANG"] = "en_US.UTF-8" }
     return env

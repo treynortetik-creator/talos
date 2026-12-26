@@ -9,10 +9,10 @@ import {
   QUOTE_FORGERY_CHARS,
   threadSessionMode,
 } from '@talos-app/protocol'
-import { callMainSession, callWritten } from '../call-note.ts'
+import { callFirstRequest, callMainSession, callWritten } from '../call-note.ts'
 import type { BridgeContext } from '../context.ts'
 import { receiptFrame } from '../frames-out.ts'
-import { askAboutHeld, claimMainInbound, markLanded } from '../main-inbound.ts'
+import { askAboutHeld, claimFirst, claimMainInbound, markLanded } from '../main-inbound.ts'
 import { noteMainTurnThread, turnThreadOf } from '../main-wake.ts'
 import { lookupNotes, type NotePointer } from '../memory/reflex.ts'
 import type { Notification } from '../notify.ts'
@@ -198,21 +198,25 @@ export const readInboundTool: ToolRecord = {
     const thread = ctx.worker?.thread
     if (!thread && ctx.mode === 'live' && ctx.env.mainSdk && !ctx.closing) {
       const ack = typeof args.ack_batch === 'string' ? args.ack_batch : undefined
-      const claimed = claimMainInbound(ctx.store.db, ack, callMainSession())
+      const first = callFirstRequest()
+      const claimed = first
+        ? claimFirst(ctx.store.db, first, callMainSession() ?? '')
+        : claimMainInbound(ctx.store.db, ack, callMainSession())
+      if (!claimed) return ok('') // the supervisor then tells Main to read
       const ids = claimed.messages.map((m) => Number(m.delivery_id))
-      if (ids.length) callWritten(() => markLanded(ctx, ids))
-      askAboutHeld(ctx)
+      if (ids.length && !first) callWritten(() => markLanded(ctx, ids))
+      if (!first) askAboutHeld(ctx)
       for (const m of claimed.messages)
         ctx.seen?.debt?.arm('main', String(m.meta.thread_id ?? ''), m.meta.message_id ?? '', m.content, m.meta)
       mainReceipts(ctx, claimed.messages)
-      // the owner's words reach SDK Main only here (a fixed pointer line is what it is typed), so this is where it is pointed at
+      // the owner's words reach SDK Main only through here (it is typed a fixed pointer line, or this very result), so this is where it is pointed at
       // the notes they name, under its own sent list (reflex-sessions/thread-main.json)
       const messages = claimed.messages.map((m) => {
         const notes = pointersFor(ctx, m, MAIN_LANE)
         return notes.length ? { ...m, notes } : m
       })
       // the thread this turn answers, for the app's Stop (a batch can span threads: the newest owner text decides)
-      noteMainTurnThread(ctx.paths.home, turnThreadOf(messages))
+      if (!first) noteMainTurnThread(ctx.paths.home, turnThreadOf(messages)) // that turn has not begun: the supervisor notes it
       return inboundResult({ ...claimed, messages, already_handled_by_main: [], ...confirmWords(messages) })
     }
     if (!thread) return inboundResult({ messages: [], already_handled_by_main: [] })

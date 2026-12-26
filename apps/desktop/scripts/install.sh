@@ -28,6 +28,7 @@
 #     --check-only  with --from-release: run every check on the release (sha256, the zip's contents, codesign, Gatekeeper, the team)
 #             and stop there, exit 0 when it checks out; nothing is installed, quit, opened or recorded. The app's own updater runs
 #             this before it waits for a quiet moment, so a release that would be refused is never waited for.
+#             With --print-info FILE, the checked app's own Info.plist is copied to FILE.
 #     --new-identity  allow an app signed by another identity than the installed Talos (below)
 # Another identity: an app whose designated requirement (codesign -d -r-) differs from the installed Talos's is refused (exit
 # 10, nothing changed) unless --new-identity is given, because macOS keeps Screen Recording and Accessibility tied to the old
@@ -63,7 +64,7 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 APP="$HERE/.build/app/Talos.app" DEST="$HOME/Applications" OPEN=1 QUIT=1 MODE=install APP_GIVEN=0 RELAY_WAIT=1 USE_THIS_CLONE=0
-RELEASE="" PIN="" TEAM="${TALOS_RELEASE_TEAM:-}" NEW_IDENTITY=0 REL_TMP="" CHECK_ONLY=0
+RELEASE="" PIN="" TEAM="${TALOS_RELEASE_TEAM:-}" NEW_IDENTITY=0 REL_TMP="" CHECK_ONLY=0 PRINT_INFO=""
 WANT_ID="app.talos.desktop"
 # The tools that decide what is installed, by full path: a program of the same name earlier on PATH is never asked.
 CODESIGN=/usr/bin/codesign SPCTL=/usr/sbin/spctl SHASUM=/usr/bin/shasum DITTO=/usr/bin/ditto CURL=/usr/bin/curl
@@ -84,12 +85,14 @@ while [ $# -gt 0 ]; do
     --team) [ $# -ge 2 ] || { echo "install: --team needs a team id" >&2; exit 64; }; TEAM="$2"; shift 2 ;;
     --new-identity) NEW_IDENTITY=1; shift ;;
     --check-only) CHECK_ONLY=1; shift ;;
+    --print-info) [ $# -ge 2 ] || { echo "install: --print-info needs a file" >&2; exit 64; }; PRINT_INFO="$2"; shift 2 ;;
     *) echo "install: unknown argument $1" >&2; exit 64 ;;
   esac
 done
 if [ "$MODE" = rollback ] && [ "$APP_GIVEN" = 1 ]; then
   echo "install: --rollback puts the kept previous version back and takes no --app" >&2; exit 64
 fi
+[ -z "$PRINT_INFO" ] || [ "$CHECK_ONLY" = 1 ] || { echo "install: --print-info goes with --check-only" >&2; exit 64; }
 [ "$CHECK_ONLY" = 0 ] || [ -n "$RELEASE" ] || { echo "install: --check-only checks a release and needs --from-release" >&2; exit 64; }
 if [ -n "$RELEASE" ]; then
   [ "$MODE" = install ] || { echo "install: --rollback takes no --from-release" >&2; exit 64; }
@@ -237,6 +240,8 @@ fetch_release() {
 
 trap '[ -z "$REL_TMP" ] || rm -rf "$REL_TMP"' EXIT
 [ -z "$RELEASE" ] || fetch_release
+# The checked app's own Info.plist, from the very copy that passed: the updater of a copy without git reads the release's source hash there.
+[ -z "$PRINT_INFO" ] || cp "$APP/Contents/Info.plist" "$PRINT_INFO" || unpack_refuse "could not write $PRINT_INFO"
 if [ "$CHECK_ONLY" = 1 ]; then echo "install: --check-only: the release checks out; nothing was installed"; exit 0; fi
 
 if [ "$MODE" = install ]; then

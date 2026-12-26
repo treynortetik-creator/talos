@@ -73,6 +73,7 @@ const PREFLIGHT_NAMES = [
       n !== 'run/shell.sock' &&
       n !== 'run/chat.sock' &&
       n !== 'python' &&
+      n !== '.python-staging' && // whole copies of it, links and all
       n !== 'undo' &&
       n !== 'folder-drops',
   ),

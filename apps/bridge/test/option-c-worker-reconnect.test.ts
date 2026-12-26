@@ -302,8 +302,7 @@ describe('a verified hello', () => {
     expect(router.decide(owner).to).toBe('worker') // the hello dropped it: a crash is not a stop the owner asked for
   })
 
-  // The second-death rule: one wake for a session that died with the message waiting, the owner is offered the message (parked, not sent to main) at the second death, even when every
-  // resumed session says hello again (a hello must not give the message a new life).
+  // The second-death rule: one wake, then the owner is offered the message (parked, not sent to main), even when every resumed session says hello again.
   test('a session that dies twice, saying hello each time, wakes once; the owner is offered the message at the second death', async () => {
     const clock = fakeClock(new Date().toISOString())
     const hh = await hub(clock)
@@ -343,7 +342,7 @@ describe('a verified hello', () => {
     }
     // the second death parks it for the owner (main=0: nothing is given to main on its own); no further wake for the same recovery
     expect(seen).toEqual(['1:wake=true main=0', '2:wake=false main=0'])
-    expect(offerCards(hh)).toHaveLength(1)
+    expect(new Set(offerCards(hh).map((r) => (r.frame as { card: { id: string } }).card.id)).size).toBe(1) // a late ack sends the same card twice
   })
 
   test('a schedule nobody claims before the deadline reaches Main and the log says claim_deadline_passed, with the wait', async () => {

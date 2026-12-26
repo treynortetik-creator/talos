@@ -21,11 +21,15 @@ extension WorkerHook {
     /// Where the developer tools' real python3 is looked for when the PATH has only Apple's launcher. nil = this Mac's
     /// (`developerPythons`).
     public var developer: [String]?
+    /// The Talos home: the app's own python (`BundledPython`, `<Talos home>/python`) is the one python3 let in from inside `home`, and
+    /// only while every folder on its way is owner-only. Every other rule still applies to it. nil: none is.
+    public var appHome: String?
 
-    public init(folders: [String] = [], home: String? = NSHomeDirectory(), developer: [String]? = nil) {
+    public init(folders: [String] = [], home: String? = NSHomeDirectory(), developer: [String]? = nil, appHome: String? = nil) {
       self.folders = folders
       self.home = home
       self.developer = developer
+      self.appHome = appHome
     }
   }
 
@@ -45,10 +49,20 @@ extension WorkerHook {
   /// either. When the PATH's only python3 is Apple's launcher, the developer tools' real interpreter is returned in its place, or
   /// nothing when there is none (the launcher would only offer to install them).
   public static func findPython3(path: String?, fenced: [String] = [], rules: PythonRules = .init()) -> String? {
-    let walls = (fenced + rules.folders + (rules.home.map { [$0] } ?? [])).filter { $0.hasPrefix("/") }.compactMap { resolved($0)?.lowercased() }
+    let walls = (fenced + rules.folders).filter { $0.hasPrefix("/") }.compactMap { resolved($0)?.lowercased() }
+    let homeWall = rules.home.flatMap { $0.hasPrefix("/") ? resolved($0)?.lowercased() : nil }
     // compared without case, as the Mac's file system is: `/Home/Alex/x` and `/home/alex/x` are one folder
     func within(_ p: String, _ folder: String) -> Bool { p == folder || p.hasPrefix(folder.hasSuffix("/") ? folder : folder + "/") }
-    func walled(_ p: String) -> Bool { walls.contains { within(p.lowercased(), $0) } }
+    /// The app's own python, in a tree nobody else can write: the one exception to the home wall.
+    func appOwn(_ p: String) -> Bool {
+      BundledPython.isAppPython(p, appHome: rules.appHome)
+        && BundledPython.parentProblem(of: (p as NSString).deletingLastPathComponent, uid: getuid(), entry: BundledPython.lstatEntry) == nil
+    }
+    func walled(_ p: String) -> Bool {
+      if walls.contains(where: { within(p.lowercased(), $0) }) { return true }
+      guard let homeWall, within(p.lowercased(), homeWall) else { return false }
+      return !appOwn(p)
+    }
     var launcherSeen = false
     for d in (path ?? "").split(separator: ":", omittingEmptySubsequences: false) where d.hasPrefix("/") {
       let p = d.hasSuffix("/") ? "\(d)python3" : "\(d)/python3"

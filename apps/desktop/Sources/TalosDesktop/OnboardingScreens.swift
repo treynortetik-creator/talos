@@ -158,7 +158,10 @@ private struct WelcomeScreen: View {
         Robot(size: 200)
         VStack(alignment: .leading, spacing: 16) {
           setupHeading(OnboardingCopy.welcomeTitle, size: 36)  // one line beside the robot: 40 was wider than its column
-          muted(OnboardingCopy.welcomeBody, size: 17)
+          muted(
+            OnboardingCopy.welcome(
+              toolsRoute: SourceRoute.decide(expectedSourceSHA256: Bundle.main.object(forInfoDictionaryKey: "TalosSourceSHA256") as? String, safeGit: nil)
+                .needsDeveloperTools), size: 17)
           VStack(alignment: .leading, spacing: 10) {
             ForEach(Array(OnboardingCopy.welcomeSteps.enumerated()), id: \.offset) { i, t in
               HStack(spacing: 12) {

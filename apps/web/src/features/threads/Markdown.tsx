@@ -52,8 +52,6 @@ export function Markdown({
   }, [pieces, text, images, math, appLinks])
   const html = drawn.whole ?? (drawn.parts as string[]).join('')
   const box = useRef<HTMLDivElement>(null)
-  // Shell blocks get a Run button when the caller says where the message sits (a thread message, never a note or a caption).
-  const runSlots = useRunSlots(box, html, text, run)
   // Every code block gets a Copy button (added after render: the HTML comes from the sanitizer, which keeps no buttons).
   // biome-ignore lint/correctness/useExhaustiveDependencies: html is the trigger
   useEffect(() => {
@@ -67,6 +65,9 @@ export function Markdown({
     // A wide table scrolls sideways inside itself (app.css); it takes focus so the arrow keys can scroll it too.
     for (const table of Array.from(box.current?.querySelectorAll('table') ?? [])) table.tabIndex = 0
   }, [html])
+  // Shell blocks get a Run button when the caller says where the message sits (a thread message, never a note or a caption).
+  // After the strips: the button goes into the block's strip.
+  const runSlots = useRunSlots(box, html, text, run)
   useScrollFade(box, html)
   useReadMark(box, html, text, readId)
   const onClick = (e: MouseEvent<HTMLDivElement>) => {

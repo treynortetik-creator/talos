@@ -58,6 +58,13 @@ struct TalosApp: App {
         home: NSHomeDirectory(), configured: FileManager.default.fileExists(atPath: SupervisorController.configPath), door: door)
     }
     _ = SetupResume.load(home: NSHomeDirectory())  // an invite link past its time goes at launch, setup opened or not
+    // A Mac without Apple's developer tools has no python3 but their stub: the app's own is copied to <Talos home>/python in the
+    // background, and every launch's environment names it (`BundledPython.current`). With the tools, nothing changes.
+    if let tree = PythonInstaller.appTree(toolsInstalled: { CloneProvisioner.commandLineToolsInstalled() }) {
+      let python = PythonProvision(PythonInstaller(bundledTree: tree, appHome: appHome), log: { DesktopLog.setup($0) })
+      BundledPython.live = python.live(cltInstalled: { CloneProvisioner.commandLineToolsInstalled() })
+      python.start()
+    }
     WebController.shared.configure(relayUrl: cfg.relayUrl, configEnv: cfg.env)
     KeepAwake.shared.start(enabled: cfg.keepAwakeOnAC)
     WebController.shared.prepare()

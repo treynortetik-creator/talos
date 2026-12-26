@@ -190,6 +190,8 @@ talos-nostate-
 !stall-
 !pairing-
 talos-autoclone-
+talos-pyagent-test-
+talos-pybundle-
 # Auto-update tests: the Swift rig's folder (AutoUpdaterTests.swift, UpdaterGitHardeningTests.swift) and the shell test's (auto-update-apply-test.sh)
 talos-au-
 talos-au-apply-test-

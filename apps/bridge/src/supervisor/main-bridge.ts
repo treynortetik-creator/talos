@@ -7,7 +7,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import { bridgeIdentity } from '../bridge-identity.ts'
-import { MAIN_SESSION_META } from '../call-note.ts'
+import { FIRST_REQUEST_META, MAIN_SESSION_META } from '../call-note.ts'
 import { paths } from '../config.ts'
 import { processStartTime, sameStart } from '../proc-identity.ts'
 import { REPO_DIR, resolveVersion } from '../version.ts'
@@ -44,6 +44,9 @@ type Live = {
  * reach Main, so nobody else would bring it back while the owner is away (#2409).
  */
 export const BRIDGE_RESTART = { baseMs: 1000, maxMs: 60_000, stableMs: 60_000, giveUpAfter: 8, slowMs: 15 * 60_000 }
+
+/** The read is a look into a local file: a bridge that takes longer is stuck, and Main is told to read for itself. */
+const FIRST_READ_MS = 5_000
 
 export class Cancelled extends Error {
   constructor() {
@@ -127,6 +130,22 @@ export class MainBridge {
   /** A bridge runs now. */
   get up() {
     return !!this.live?.ready && !this.live.dead
+  }
+
+  /**
+   * What waits for Main, read here to start the turn `uuid` with it (main-first-request.ts): the text `read_inbound` would give, or ''
+   * when Main has to read it itself. Rejects when no bridge of ours runs or it did not answer in time: it may have been taken then.
+   */
+  async readFirst(uuid: string): Promise<string> {
+    const session = this.session
+    if (!session || !this.live || !this.up) throw new Error('no bridge')
+    const _meta = { [MAIN_SESSION_META]: this.mainSession, [FIRST_REQUEST_META]: uuid }
+    const r = await this.live.client.callTool({ name: 'read_inbound', arguments: {}, _meta }, undefined, {
+      signal: session.signal,
+      timeout: FIRST_READ_MS,
+    })
+    const [block] = Array.isArray(r.content) ? r.content : []
+    return r.isError !== true && block?.type === 'text' && typeof block.text === 'string' ? block.text : ''
   }
 
   endSession() {
@@ -375,7 +394,8 @@ export class MainBridge {
     instance.server.setRequestHandler(CallToolRequestSchema, (req, extra) => {
       session.signal.throwIfAborted()
       const token = req.params._meta?.progressToken
-      const params = { ...req.params, _meta: { ...req.params._meta, [MAIN_SESSION_META]: this.mainSession } }
+      const { [FIRST_REQUEST_META]: _, ...meta } = req.params._meta ?? {} // only this process says that, never a caller
+      const params = { ...req.params, _meta: { ...meta, [MAIN_SESSION_META]: this.mainSession } }
       return (this.live?.client ?? client).callTool(params, undefined, {
         signal: AbortSignal.any([session.signal, extra.signal]),
         timeout: 2_147_483_647, // caller cancellation and the query lifetime bound the call

@@ -36,6 +36,7 @@ import { stillRunning, waitChild } from '../child-wait.ts'
 import { killWhileLive } from '../heartbeat/leftovers.ts'
 import { say } from '../owner-words.ts'
 import { ownerHost } from '../platform.ts'
+import { appPythonLaunch } from '../talos-python.ts'
 import { identityEnv } from './chronos-identity.ts'
 import { doctorCommand, noteChronos, withTalosAppPath } from './doctor-command.ts'
 import { ISSUES, NAMES_JOBS } from './health-issues.ts'
@@ -268,9 +269,10 @@ export class ChronosAdapter implements SchedulerAdapter {
     return new Promise((resolve, reject) => {
       let child: ReturnType<typeof spawn>
       try {
-        child = spawn(this.o.bin, ['api', ...args], {
+        const run = appPythonLaunch(this.o.bin, ['api', ...args], this.env(), this.o.inherit ?? process.env)
+        child = spawn(run.cmd, run.args, {
           stdio: ['pipe', 'pipe', 'pipe'],
-          env: this.env(),
+          env: run.env,
           detached: true,
         })
       } catch (e) {

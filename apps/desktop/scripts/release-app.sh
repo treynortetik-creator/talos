@@ -129,6 +129,8 @@ fi
 [ -z "$PUB_COMMIT" ] || [ "$(/usr/libexec/PlistBuddy -c 'Print :TalosSourceCommit' "$APP/Contents/Info.plist" 2>/dev/null)" = "$PUB_COMMIT" ] || die "the build does not carry the public commit it was asked to pin (TalosSourceCommit)"
 [ -z "$SRC_SHA" ] || [ "$(/usr/libexec/PlistBuddy -c 'Print :TalosSourceSHA256' "$APP/Contents/Info.plist" 2>/dev/null)" = "$SRC_SHA" ] || die "the build does not carry the source tarball's sha256 (TalosSourceSHA256)"
 [ -s "$APP/Contents/Resources/claude-install.sh" ] || die "the build has no bundled Claude Code installer"
+[ -s "$APP/Contents/Resources/licenses/python.txt" ] || die "the build has no licence text for the bundled python"
+bash "$HERE/scripts/python-signature-check.sh" "$APP" --timestamped || die "the bundled python is not signed as notarization needs (see above)"
 for tool in bun tmux; do
   T="$APP/Contents/Helpers/$tool"
   [ -x "$T" ] || die "the build has no bundled $tool"

@@ -6,6 +6,8 @@ public enum UpdateProbeResult: Equatable, Sendable {
   case upToDate(String)
   /// A newer version is published (the running one is older, or too old to update in place: the full check says which).
   case newer(String)
+  /// Nothing newer is published, but the agent still runs the code of an older version than this app.
+  case agentBehind(String)
   case problem(UpdateStatus.CheckProblem)
 }
 
@@ -41,8 +43,9 @@ extension AutoUpdater {
         hooks.onRelease(ReleaseNotes(version: m.version, tag: m.tag))
         return .newer(m.version)
       case .upToDate, .downgrade, .unknownRunning:
-        audit("probe", ["result": "up_to_date"])
-        return .upToDate(running)
+        let behind = agentCodeBehind()
+        audit("probe", ["result": behind ? "agent_behind" : "up_to_date"])
+        return behind ? .agentBehind(running) : .upToDate(running)
       }
     }
   }

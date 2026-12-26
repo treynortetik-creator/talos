@@ -104,6 +104,27 @@ clean
 cmd="$("$REALPY" -c 'import json,sys; d=json.load(open(sys.argv[1])); print([h["command"] for g in d["hooks"]["SessionStart"] for h in g["hooks"] if "session-start" in h["command"]][0])' "$KIT/templates/dot-claude/settings.json")"
 out="$(CLAUDE_PROJECT_DIR="$A" sh -c "$cmd" </dev/null 2>&1)"
 { <<<"$out" grep -q 'Talos app' && ! <<<"$out" grep -q 'xcode-select'; } && ok "hooks: the session-start fallback says to open the Talos app, not xcode-select" || no "session-start fallback text" "$out"
+# the app's python3 in the agent's Bash commands: the shipped session-start command writes CLAUDE_ENV_FILE, then a shell runs the way
+# Claude Code's Bash tool does, its snapshot (with /usr/bin in front) and then that file
+APPH="$SB/app home/it's python"; mkdir -p "$APPH/bin" "$APPH/agent-bin"
+cp "$FAKE/app-python3" "$APPH/bin/python3.12"; printf '#!/bin/sh\nexit 0\n' > "$APPH/agent-bin/python3"; chmod +x "$APPH/bin/python3.12" "$APPH/agent-bin/python3"
+printf 'export PATH=/usr/bin:/bin:%q\n' "$APPH/agent-bin" > "$SB/snapshot.sh"
+EF="$SB/env file"
+AG="$SB/env-agent"; mkdir -p "$AG/memory"; cp -R "$KIT/hooks" "$AG/hooks"   # the shipped hooks, not the stand-ins in $A
+start(){ ( cd "$AG" && printf '{"source":"%s","session_id":"p1"}' "$1" | CLAUDE_PROJECT_DIR="$AG" TALOS_PYTHON="$2" CLAUDE_ENV_FILE="$3" sh -c "$cmd" 2>&1 ); }
+found(){ bash -c '. "$0"; [ -f "$1" ] && . "$1"; command -v python3' "$SB/snapshot.sh" "$1"; }
+printf 'export KEPT=1' > "$EF"   # another hook's line, with no newline at its end
+[ "$(found "$SB/no-such")" = /usr/bin/python3 ] && ok "env file: without it the snapshot's PATH finds Apple's python3" || no "control: snapshot" "$(found "$SB/no-such")"
+rcs=""; for s in startup resume compact; do start "$s" "$APPH/bin/python3.12" "$EF" >/dev/null; rcs="$rcs$?"; done
+[ "$rcs" = 000 ] && [ "$(found "$EF")" = "$APPH/agent-bin/python3" ] && ok "env file: python3 is the app's wrapper, in a path with spaces and a quote" || no "env file: python3 is not the wrapper ($rcs)" "$(cat "$EF")"
+[ "$(grep -c agent-bin "$EF")" = 1 ] && grep -qx 'export KEPT=1' "$EF" && ok "env file: one line after three starts, the other hook's line kept" || no "env file: lines" "$(cat "$EF")"
+out="$(start startup "$APPH/bin/python3.12" "")"; rc=$?
+{ [ "$rc" = 0 ] && <<<"$out" grep -q hookSpecificOutput; } && ok "env file: with no CLAUDE_ENV_FILE the session starts as before" || no "no variable: rc=$rc" "$out"
+out="$(start startup "$APPH/bin/python3.12" "$SB/no/such/folder/env")"; rc=$?
+{ [ "$rc" = 0 ] && <<<"$out" grep -q hookSpecificOutput; } && ok "env file: one that cannot be written never fails the start" || no "unwritable: rc=$rc" "$out"
+rm -f "$EF"; start startup "$FAKE/app-python3" "$EF" >/dev/null
+[ ! -e "$EF" ] && ok "env file: a TALOS_PYTHON with no agent-bin beside it (a Mac with the tools, or one's own) writes nothing" || no "env file written without agent-bin" "$(cat "$EF")"
+clean
 # the Chronos session hook command the jobs tool writes
 cmd="$(TALOS_JOBS="$KIT/scripts/talos-jobs.py" "$REALPY" -c 'import importlib.util,os; s=importlib.util.spec_from_file_location("tj", os.environ["TALOS_JOBS"]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); print(m.hook_command("/x/hooks/chronos-session-start.py"))')"
 sh -c "$cmd" </dev/null >/dev/null 2>&1; rc=$?
@@ -371,11 +392,16 @@ echo x > "$SN/memory/a.md"; echo "version: 1" > "$SN/.talos-version"; echo "# ag
 out="$( cd "$SN" && bash scripts/weekly-snapshot.sh 2>&1 )"; rc=$?
 { [ "$rc" = 0 ] && <<<"$out" grep -q 'no git on this computer' && [ ! -e "$SN/.git" ] && ! stub_ran; } && ok "snapshot: with no real git it says so, makes nothing and runs no stub" || no "snapshot without git (rc=$rc)" "$out"
 RG="$(PATH="$ORIGPATH" command -v git || true)"
+# on a Mac without Apple's tools the git found is their stub, not a real git (asked of this Mac, with the test's own stand-ins off)
+NO_RG="no real git on this machine"
+if [ -n "$RG" ] && ( unset DEVELOPER_DIR TALOS_TEST_SHIM_GIT TALOS_TEST_SHIM_PYTHON; PATH="$ORIGPATH"; . "$KIT/scripts/_talos_py.sh"; talos_is_shim "$RG" ); then
+  RG=""; NO_RG="the git found is Apple's stub and the developer tools are not installed"
+fi
 if [ -n "$RG" ]; then
   mkdir -p "$SB/realgit"; ln -s "$RG" "$SB/realgit/git"
   out="$( cd "$SN" && PATH="$SB/realgit:$FAKE:$ORIGPATH" bash scripts/weekly-snapshot.sh 2>&1 )"; rc=$?
   { [ "$rc" = 0 ] && [ -d "$SN/.git" ] && <<<"$out" grep -q 'committed' && ! stub_ran && "$RG" -C "$SN" ls-files | grep -q '^CLAUDE.md$' && "$RG" -C "$SN" ls-files | grep -q '^.claude/settings.json$'; } && ok "snapshot: with a real git the first repository and commit are made then, holding what day zero would have (CLAUDE.md, .claude)" || no "lazy first commit (rc=$rc)" "$out"
-else echo "  skip   no real git on this machine for the lazy first commit"; fi
+else echo "  skip   $NO_RG: the lazy first commit is not tried"; fi
 clean
 
 # ---- 5b. session start asks git only when it is real: a folder with a .git and a dirty memory/ must not run the stub

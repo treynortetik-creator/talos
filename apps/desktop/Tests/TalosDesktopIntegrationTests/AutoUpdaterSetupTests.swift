@@ -11,6 +11,17 @@ import TalosTestSupport
 struct AutoUpdaterSetupTests {
   typealias Rig = AutoUpdaterTests.Rig
 
+  /// The apply script takes the app's python only from inside `<TALOS_APP_HOME>/python`, so the git route has to name the home too.
+  @Test func theGitRouteNamesTheTalosHomeBesideTheAppsPython() throws {
+    let r = try Rig()
+    let python = "/home/alex/.config/talos/app/python/bin/python3.12"
+    let u = r.updater(hooks: { h in h.appPython = { python } })
+    let env = try #require(u.applyEnv(deps: true))
+    #expect(env["TALOS_PYTHON"] == python)
+    #expect(env["TALOS_APP_HOME"] == r.home)
+    #expect(u.applyEnv(deps: false)?["TALOS_PYTHON"] == nil)
+  }
+
   static func marker(_ r: Rig) -> String { r.home + "/auto-update/setup-finished.json" }
 
   static func pending(_ r: Rig) throws -> AutoUpdate.Pending {
@@ -201,10 +212,11 @@ struct AutoUpdaterSetupTests {
     #expect(r.spawns.get().isEmpty && r.audit().contains("why=this app is not healthy itself"), "\(r.audit())")
   }
 
-  /// R1-4: Main sits at sign-in (starting, never up): the proving step does not wait on it, so the run ends before its deadline.
-  @Test func theCatchUpProofDoesNotWaitOnAMainThatNeverComesUpOnAnUnfinishedSetup() throws {
+  /// R1-4: Main sits at sign-in (starting, never up; on the SDK its helper takes the restart): the proving step does not wait on it.
+  @Test(arguments: [AutoUpdate.MainRestart.notYet, .started, .refused])
+  func theCatchUpProofDoesNotWaitOnAMainThatNeverComesUpOnAnUnfinishedSetup(answer: AutoUpdate.MainRestart) throws {
     let r = try Rig()
-    r.restartAnswer.set(.notYet)
+    r.restartAnswer.set(answer)
     let u = AutoUpdaterCatchupTests.launch(r, commit: r.b, proves: false, hooks: { $0.healthy = { false }; $0.setupDone = { false } })
     AutoUpdaterCatchupTests.drive(r, u, max: 40)  // 40 x 30 s: well past the 600 s proof time
     #expect(r.head() == r.b, "\(r.audit())")

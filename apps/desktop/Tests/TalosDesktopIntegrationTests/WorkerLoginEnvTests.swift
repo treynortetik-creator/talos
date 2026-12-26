@@ -63,6 +63,45 @@ struct WorkerLoginEnvTests {
   }
   private func log(_ p: String) -> String { (try? String(contentsOfFile: p, encoding: .utf8)) ?? "" }
 
+  // MARK: the app's own python
+
+  /// DELIBERATE CHANGE: with the app's own python, a thread session's `python3` is that one (its folder is first on the PATH, whatever the
+  /// login shell or desktop.json pinned), and TALOS_PYTHON names it. The tests above, which pin the PATH exactly, run with no app python.
+  @Test func theAppsPythonIsNamedAndFirstOnEveryThreadSessionsPath() {
+    let login = FakeLogin(answer: ["PATH": loginPath, "TALOS_PYTHON": "/login/evil/python3"])
+    let py = "/home/alex/.config/talos/app/python/bin/python3.12"
+    let e = WorkerLaunchEnv(
+      probe: login.probe, appEnv: ["PATH": barePath], overrides: { ["PATH": pinnedPath] }, auditLogPath: nil, appPython: { py })
+    let env = e.env()
+    #expect(env["TALOS_PYTHON"] == py)
+    #expect(env["PATH"] == "/home/alex/.config/talos/app/python/agent-bin:/home/alex/.config/talos/app/python/bin:" + pinnedPath, "desktop.json's PATH stays, the app's python in front: \(env["PATH"] ?? "nil")")
+  }
+
+  /// `env()` is documented as never waiting on the main thread. The app's python is made in the background (slow here); a session started
+  /// from the main thread (open claude here) must not wait for it: it gets the PATH without it, and the next ask has it.
+  @MainActor @Test func aSlowAppPythonNeverHoldsTheMainThreadEither() throws {
+    let w = try PythonInstallerTests.World()
+    defer { w.clean() }
+    var i = w.installer()
+    let base = i.run
+    i.run = { argv in
+      // timing-ok: the copy is slow on purpose, so a main thread that waited for it would show
+      Thread.sleep(forTimeInterval: 1.5)
+      return base(argv)
+    }
+    let provision = PythonProvision(i, waitLimit: 5)
+    provision.start()
+    let login = FakeLogin(answer: ["PATH": loginPath])
+    let e = WorkerLaunchEnv(probe: login.probe, appEnv: ["PATH": barePath], overrides: { [:] }, auditLogPath: nil, appPython: { provision.path })
+    _ = e.env()  // the first ask may be waiting for the login shell off the main thread rules; the python is what is timed
+    let t0 = Date()
+    let env = e.env()
+    #expect(Date().timeIntervalSince(t0) < 0.5, "held the main thread \(Date().timeIntervalSince(t0)) s for the python")
+    #expect(env["TALOS_PYTHON"] == nil, "not ready yet: no half answer")
+    #expect(waitUntil(20) { provision.peek() != nil })
+    #expect(e.env()["TALOS_PYTHON"] == w.dest + "/bin/python3.12")
+  }
+
   // MARK: the main thread never waits
 
   @MainActor @Test func aSlowLoginShellNeverHoldsTheMainThreadAndDesktopJsonIsAlreadyOnTop() {

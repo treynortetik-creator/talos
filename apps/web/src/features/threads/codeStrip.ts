@@ -1,8 +1,9 @@
-// The strip above a code block: the language at the left, Wrap and Copy at the right. Plain DOM, because the block's HTML comes
-// from the sanitizer, which keeps no buttons.
+// The strip above a code block: the language at the left, Wrap and Copy at the right. A block that can be run has Run
+// in place of Wrap (RunButton.tsx); on others Wrap hides while every line fits (scrollFade.ts). Plain DOM, because the block's HTML
+// comes from the sanitizer, which keeps no buttons.
 
 // On touch each button fills the strip's 44 px and drops its border, so two tall boxes do not crowd the code.
-const BUTTON =
+export const STRIP_BUTTON =
   'min-h-8 min-w-11 shrink-0 cursor-pointer whitespace-nowrap rounded-button border border-line bg-surface px-2 text-xs text-text-2 pointer-coarse:min-h-11 pointer-coarse:border-transparent'
 
 /** The language a block was tagged with ("ts", "bash"), or '' for none, or for a tag that is not a plain word. */
@@ -18,7 +19,7 @@ function button(attr: string, label: string, text: string): HTMLButtonElement {
   b.setAttribute(attr, '')
   b.setAttribute('aria-label', label)
   b.textContent = text
-  b.className = BUTTON
+  b.className = STRIP_BUTTON
   return b
 }
 

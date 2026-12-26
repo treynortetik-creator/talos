@@ -3,6 +3,7 @@ import { describe, expect, it } from 'bun:test'
 import { mkdirSync } from 'node:fs'
 import { fakeClock } from '@talos-app/testkit'
 import { SIGN_IN_HERE_LINE } from '../../src/local-lines.ts'
+import { superviseHost } from '../../src/supervisor/host-platform.ts'
 import {
   cleanAgentName,
   type Notice,
@@ -20,7 +21,10 @@ const must = (n: Notice | null) => {
 
 describe('the notices', () => {
   it('a stop that needs the owner tells the phone too; the owner’s own stop tells nobody', () => {
+    const real = superviseHost.platform
+    superviseHost.platform = 'linux' // a Mac has the app's own words
     const loop = noticeFor({ kind: 'stopped', reason: 'crash_loop' }, 'Ada', '14:05', VIEW)
+    superviseHost.platform = real
     expect(loop).toMatchObject({ notice: 'crash_loop', phone: "Ada's session stopped restarting at 14:05" })
     const clean = noticeFor({ kind: 'stopped', reason: 'clean_exit_loop' }, null, '14:05', VIEW)
     expect(clean?.phone).toBe('Your agent keeps exiting cleanly, so Talos stopped it at 14:05')

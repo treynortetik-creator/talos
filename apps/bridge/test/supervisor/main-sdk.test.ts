@@ -22,7 +22,7 @@ import { runCli } from '../../src/cli.ts'
 import type { BridgeContext } from '../../src/context.ts'
 import { writeJsonAtomic } from '../../src/fsutil.ts'
 import { openHistory } from '../../src/history-store.ts'
-import { claimMainInbound, queueMainInbound } from '../../src/main-inbound.ts'
+import { claimFirst, claimMainInbound, queueMainInbound } from '../../src/main-inbound.ts'
 import { MAIN_CONTEXT_FILE, MAIN_POINTER, raiseMainWake } from '../../src/main-wake.ts'
 import { readMcpOff, setMcpOff } from '../../src/mcp-off.ts'
 import { withDebt } from '../../src/reply-debt.ts'
@@ -543,6 +543,7 @@ it('continues three cut turns and refuses the fourth while preserving crash back
   await w.host.start()
   raiseMainWake(w.home)
   await w.host.tick()
+  await flush()
   for (const [i, delay] of [2, 5, 15, 30, 60].entries()) {
     w.sdk.last().exit(1)
     await flush()
@@ -635,6 +636,7 @@ it('goes on with a message the cut turn had read, and does not call it a new one
   const history = openHistory(join(w.home, 'history.sqlite'))
   queueMainInbound(history.db, w.home, { content: 'Order the tickets', meta: { trust: 'owner', kind: 'text' } })
   await w.host.tick()
+  await flush()
   claimMainInbound(history.db, undefined, 'reader')
   history.db.run('UPDATE main_inbound SET landed=1')
   history.close()
@@ -1796,5 +1798,63 @@ it('the status file says Main needs a sign-in after authentication_failed, until
     expect(published.at(-1)).not.toHaveProperty('claudeSignInNeeded')
   } finally {
     await w.host.stop({ quiet: true })
+  }
+})
+
+it('fewer requests: the message opens the turn, the reply marked last ends it only when nothing waits, and off changes nothing', async () => {
+  for (const on of [false, true]) {
+    const w = world()
+    writeFileSync(join(w.home, 'bridge.env'), `TALOS_APP_MAIN_FEWER_REQUESTS=${on ? 'both' : 'off'}\n`)
+    const told: string[] = []
+    w.deps.tell = (e) => void told.push(e.kind)
+    const history = openHistory(join(w.home, 'history.sqlite'))
+    const say = (id: string) => {
+      const meta = { trust: 'owner', message_id: id, kind: 'text', thread_id: 'general' }
+      queueMainInbound(history.db, w.home, { content: `words of ${id}`, meta }, w.deps.wallMs())
+    }
+    w.host.bridge.readFirst = async (uuid) => JSON.stringify(claimFirst(history.db, uuid, 'main') ?? '')
+    try {
+      await w.host.start()
+      say('m_one')
+      await w.host.tick()
+      await flush()
+      const child = w.sdk.last()
+      const sent = () => JSON.stringify(child.inputs)
+      expect(sent().includes('words of m_one')).toBe(on)
+      expect(sent().includes(MAIN_POINTER)).toBe(!on)
+      const hook = (child.options as Options).hooks?.PostToolBatch?.[0]?.hooks[0]
+      expect(hook !== undefined).toBe(on)
+      if (!hook) continue
+      child.say({ type: 'system', subtype: 'init', session_id: w.id, claude_code_version: '2.1.355' })
+      await flush()
+      const step = (last: boolean, result = 'sent (id: m_x)', more: string[] = []) =>
+        hook(
+          {
+            hook_event_name: 'PostToolBatch',
+            tool_calls: [
+              { tool_name: 'mcp__talos-app__reply', tool_input: { last }, tool_use_id: 'a', tool_response: result },
+              ...more.map((tool_name) => ({ tool_name, tool_input: {}, tool_use_id: 'b', tool_response: 'ok' })),
+            ],
+          } as never,
+          undefined,
+          { signal: new AbortController().signal },
+        )
+      expect(await step(true)).toEqual({}) // its message is not confirmed yet
+      claimMainInbound(history.db, claimMainInbound(history.db).batch_id)
+      expect(await step(false)).toEqual({})
+      expect(await step(true, 'sent (id: m_x)\nvoice_text made no audio')).toEqual({})
+      expect(await step(true, 'sent (id: m_x)', ['Bash'])).toEqual({})
+      expect(await step(true)).toMatchObject({ continue: false })
+      say('m_two') // after the turn was ended: it waits for the result and is not put into the turn
+      await w.host.tick()
+      expect(child.inputs).toHaveLength(1)
+      child.say({ type: 'result', subtype: 'error_during_execution', is_error: true, terminal_reason: 'hook_stopped' })
+      await flush()
+      expect(child.inputs).toHaveLength(2)
+      expect(told).toEqual([]) // no "stopped" line for an end of our own
+    } finally {
+      history.close()
+      await w.host.stop()
+    }
   }
 })

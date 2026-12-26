@@ -365,7 +365,7 @@ struct AgentAutoRestoreIntegrationTests {
     #expect(r.starts.count == 7, "no loop")
     // the owner's phone is told about the loop once, not twice
     #expect(r.wait(5) { r.crashPosts.count == 1 }, "\(r.posts)")
-    #expect((r.crashPosts.first ?? "").hasPrefix("post general Testagent's session stopped restarting at "))
+    #expect(r.crashPosts.first == "post general " + CrashPost.stoppedInARow)
     #expect(r.allEvents.contains(.stoppedRestarting))
     #expect(r.crashes == 7, "seven starts, seven crashes, however each was audited: \(r.audit)")
   }

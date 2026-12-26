@@ -26,6 +26,10 @@ extension AutoUpdater {
   /// normal proof on both sides, so the old app never lets through an update the new app would roll back.
   var skipsMainGates: Bool { setupUnfinished && !hooks.mainIsUp() }
 
+  /// The proof after a move, for the new app and for the catch-up: no Main is asked for when setup was unfinished with no Main up before it
+  /// (`flagged`), and that is still so.
+  func provenWithoutMain(_ flagged: Bool) -> Bool { flagged && skipsMainGates }
+
   /// Keeps the pending record's flag in step with `skipsMainGates` as of the last look before the swap (the prepare wrote it earlier: setup may
   /// have finished, or Main come up, since). This process owns the record until the swap starts.
   func syncUnfinishedFlag(_ unfinished: Bool) {
@@ -61,7 +65,7 @@ extension AutoUpdater {
     // Main left running across the swap (tmux keeps it) still runs the old bridge: it restarts onto the release first
     if restarts { hooks.restartMainForUpdate(commit) }
     if restarts { _ = hooks.restartHelperOnto(commit) }  // #1827: the thread helper too, once per commit; it is kickstarted at once (a turn running in it is cut, as the design says); no proof waits on it
-    if p.setup_unfinished == true, skipsMainGates {
+    if provenWithoutMain(p.setup_unfinished == true) {
       audit("healthy_without_main", ["version": p.version])
       return true
     }
@@ -76,7 +80,9 @@ extension AutoUpdater {
   /// seconds until the update settles, for at most `healthWait` plus a minute. `start()` and `stop()` end it. Async: the main thread calls it.
   public func launchLook() {
     queue.async {
-      guard let v = self.options.appVersion, let p = self.readPending(), ReleaseManifest.compare(p.version, v) == 0 else { return }
+      // a download's update is also looked at when THIS app is the old one: cut between two renames, its code folder may be missing
+      guard let v = self.options.appVersion, let p = self.readPending(), p.archive == true || ReleaseManifest.compare(p.version, v) == 0
+      else { return }
       self.cancelLaunchLook()
       guard !self.ownsPending, !self.lookOnce() else { return }
       let t = DispatchSource.makeTimerSource(queue: self.queue)

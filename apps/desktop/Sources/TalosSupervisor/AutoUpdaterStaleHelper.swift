@@ -8,7 +8,7 @@ extension AutoUpdater {
   /// of the helper: never Main's tmux, Theia or a thread's session.
   func checkStaleHelper() {
     guard var wait = staleHelper, catchupTried, catchup == nil, catchupOffer == nil, catchupBackoff == nil,
-      let co = hooks.checkout(), let head = git(co, ["rev-parse", "HEAD"])?.lowercased()
+      let co = hooks.checkout(), let head = codeHead(co)
     else { return }
     switch wait.look(quiet: hooks.look().isEmpty && !hooks.helperBusy(), now: hooks.awake()) {
     case .wait: staleHelper = wait
@@ -24,7 +24,7 @@ extension AutoUpdater {
   /// restarted (a fresh attempt every time: a refusal for this head earlier is not remembered), unless SDK work is in a turn. Blocking (git and
   /// launchctl): call it off the main thread. No kit, or a helper that runs the kit's head: ready, and nothing is logged.
   public func prepareSdkSwitch() -> SdkSwitchPrep {
-    guard let co = hooks.checkout(), let head = git(co, ["rev-parse", "HEAD"])?.lowercased() else { return .ready }
+    guard let co = hooks.checkout(), let head = codeHead(co) else { return .ready }
     switch hooks.kickHelperForSwitch(head) {
     case .current: return .ready
     case .busy: return .busy

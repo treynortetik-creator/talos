@@ -24,6 +24,19 @@ struct SetupFailureTests {
     #expect(!SetupFailure.folderRefused(dir: "/h/a", log: "").mayBeNetwork && !SetupFailure.folderNeedsUpdate(FolderUpdate(dir: "/h/a"), log: "").mayBeNetwork)
   }
 
+  @Test func aPythonThatCouldNotBeSetUpIsSaidAsThatAndNotAsADownload() {
+    let f = SetupFailure.python(log: "x")
+    #expect(f.heading != SetupFailure.download(log: "").heading && f.sentence.contains("Python"), "\(f.allText)")
+    #expect(!f.allText.joined(separator: " ").contains("download"))
+    #expect(f.primary == .tryAgain && !f.offersAnotherFolder && !f.mayBeNetwork, "it is not the internet")
+  }
+
+  @Test func theWelcomePageSpeaksOfApplesToolsOnlyWhereTheRouteNeedsThem() {
+    #expect(OnboardingCopy.welcome(toolsRoute: true).contains("tools from Apple"))
+    #expect(!OnboardingCopy.welcome(toolsRoute: false).contains("Apple"))
+    #expect(OnboardingCopy.welcome(toolsRoute: false).contains("about 10 minutes."))
+  }
+
   // MARK: the installer's exit
 
   @Test func exitTenIsTheUpdateCardNeverAFailureOfTheFolder() {

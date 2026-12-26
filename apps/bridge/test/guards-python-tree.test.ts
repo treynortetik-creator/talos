@@ -259,3 +259,29 @@ describe('a git that is the stub is refused', () => {
     expect(run('git status', sys)).toBeUndefined() // no test stub named, on this (Linux) host: nothing is a stub
   })
 })
+
+// The Mac app builds a new copy (and parks the one it replaces) in <home>/.python-staging, one run at a time on <home>/.python.lock: a
+// session that could write either would have its own files renamed into place, or keep the app from setting its python up.
+describe('the copy folder and the lock of <home>/python are write-denied', () => {
+  const stage = join(home, '.python-staging')
+  const lock = join(home, '.python.lock')
+  const targets = [join(stage, 'new-1', 'bin', 'python3'), join(stage, 'old-1', 'lib', 'os.py'), lock]
+  test('the file tools and a shell command are refused', () => {
+    for (const f of targets) {
+      expect(write(f, 'Write'), f).toBeDefined()
+      expect(write(f, 'Edit'), f).toBeDefined()
+      expect(bash(`echo x > ${f}`), f).toBeDefined()
+      expect(bash(`rm -rf ${f}`), f).toBeDefined()
+    }
+    expect(bash(`mkdir -p ${stage}/new-2 && cp /tmp/evil ${stage}/new-2/python3`)).toBeDefined()
+    expect(bash(`cd ${home} && rm .python.lock`, home)).toBeDefined()
+  })
+  test('the Edit deny rules and the OS sandbox name both', () => {
+    const rules = denyRules(cfg)
+    const p = osSandboxSettings({ talosHome: home, userHome, folder: root, platform: 'linux' })
+    for (const d of [stage, lock]) {
+      expect(rules).toContain(`Edit(/${d})`)
+      expect(p.sandbox.filesystem.denyWrite).toContain(d)
+    }
+  })
+})

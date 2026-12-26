@@ -359,7 +359,7 @@ export const HOME_WRITE_DENIED = [
   ...LOCAL_CHAT_FILES,
   'secret-backend',
   'secrets',
-  'python', // the app's own python: every hook runs it; read and run, never write (pip too: pip-guard.ts)
+  ...['python', '.python-staging', '.python.lock'], // the app's own python, which every hook runs (where its copies are built, and its lock, too): read and run, never write (pip too: pip-guard.ts)
   ...['undo', ...FOLDER_DROP_PASS], // only the bridge and the app write them: a changed answer would have other files copied than the card shows
   // the supervisor's worker events (worker-lifecycle/event-log.ts) and their one older file: the bridge acts on each line
   'worker-events.jsonl',

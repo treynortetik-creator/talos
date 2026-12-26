@@ -524,6 +524,7 @@ describe('catchup snapshot', () => {
   it.each([
     ['moved before the update', { old: 900, today: 3 }, { old: -9, today: 3 }],
     ['went back to this server', { a1: 7, a2: 8 }, { a1: -9, a2: -8, there: -7, back: 12 }],
+    ['nothing written here yet', { a1: -9 }, { a1: -9, there: -7 }],
   ])('%s: a saved chat takes the order the Mac has, and keeps what is unsent', async (_name, saved, onMac) => {
     client.close()
     const m = (text: string, i: number, seq?: number) =>
@@ -550,11 +551,45 @@ describe('catchup snapshot', () => {
         const at = mac.findIndex((x) => x.id === (f.around_id ?? f.after_id))
         const messages =
           f.before_seq === 0 ? mac.filter((x) => x.seq < 0).slice(-1) : mac.slice(f.after_id ? at + 1 : at)
+        messages.push(row(50, 'other')) // never asked for
         rig.push(mkFrame('history.page', { request_id: f.request_id, thread_id: 'general', messages, has_more: false }))
       }
       const drawn = orderTimelineRows(state().messages.general ?? [], []).map((r) => r.message?.text)
       expect(drawn).toEqual([...Object.keys(onMac), 'unsent'])
     }, t(3000))
+    expect(state().messages.other).toBeUndefined()
+  })
+
+  it('a chat too long to read again is given up until it is opened anew, not started over with every older page', async () => {
+    const first = row(900)
+    live(first)
+    client.store.setState({ devicePinned: true, presence: { bridge_online: true, last_seen: AT, queue_depth: 0 } })
+    const pages = Array.from({ length: 40 }, () => Array.from({ length: 100 }, () => row(-5)))
+    const answered = new Set<unknown>()
+    const looks = (field: string, n: number) =>
+      vi.waitFor(
+        () => {
+          for (const f of rig.sent('history.request').filter((x) => !answered.has(x) && answered.add(x))) {
+            const messages = f.after_id ? pages.pop() : f.before_seq === 900 ? [] : [{ ...first, seq: -9 }]
+            const page = { request_id: f.request_id, thread_id: 'general', messages, has_more: false, has_newer: true }
+            rig.push(mkFrame('history.page', page))
+          }
+          expect(rig.sent('history.request').filter((f) => f[field] !== undefined)).toHaveLength(n)
+        },
+        { timeout: t(3000), interval: 1 },
+      )
+    const older = () => client.loadHistory('general', 900)
+    void older()
+    await looks('after_id', 40)
+    for (const n of [2, 3]) {
+      const page = older()
+      await looks('before_seq', n + 1) // each older page, and the one question for the newest
+      await page
+    }
+    expect(rig.sent('history.request').filter((f) => f.around_id)).toHaveLength(1)
+    client.showThread?.('general')
+    void older()
+    await looks('around_id', 2)
   })
 
   it('a thread that was left keeps its newest rows, what never went, what is unsent, and the waiting card', async () => {

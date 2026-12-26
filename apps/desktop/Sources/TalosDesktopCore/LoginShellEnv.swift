@@ -73,9 +73,10 @@ public enum LoginShellEnv {
   /// shell env − denylist − inherited Claude Code markers (`ClaudeEnvScrub`), USER and LOGNAME set to `processAccount`, then `overrides` (desktop.json `env`) on
   /// top, then TERM and COLORTERM. THE one place every launch path builds the agent's environment.
   /// `bundledTools`: the app's own bun and tmux folder, added to the end of the PATH (a Mac's own copies come first); the owner's `PATH` in
-  /// `overrides` still replaces the whole thing. `appBundle`: this app's folder, set as `TALOS_APP_BUNDLE` (nil: the key is removed).
+  /// `overrides` still replaces the whole thing. `appBundle`: this app's folder, set as `TALOS_APP_BUNDLE` (nil: the key is removed). `appPython`: the app's own python, see above.
   public static func build(
-    shellEnv: [String: String], overrides: [String: String], bundledTools: String? = BundledTools.dir, appBundle: String? = AppBundle.path
+    shellEnv: [String: String], overrides: [String: String], bundledTools: String? = BundledTools.dir, appBundle: String? = AppBundle.path,
+    appPython: String? = BundledPython.current
   ) -> [String: String] {
     var env = ClaudeEnvScrub.scrub(shellEnv.filter { !denylist.contains($0.key) && !isWorkerChannelSwitch($0.key, $0.value) })
     if let p = BundledTools.appending(toPath: env["PATH"], dir: bundledTools) { env["PATH"] = p }
@@ -84,6 +85,9 @@ public enum LoginShellEnv {
     for (k, v) in overrides where !ClaudeEnvScrub.isSessionMarker(k) { env[k] = v }
     // the app's own folder (`AppBundle`), never a value from the shell or desktop.json: with none (Linux, a dev build) the key is gone
     env[AppBundle.envKey] = appBundle
+    // the app's own python (`BundledPython`): TALOS_PYTHON and its folder first on PATH, after everything above so neither a login profile
+    // nor a PATH pinned in desktop.json takes it from the front. nil (a dev build): the owner's PATH and variables as they are.
+    env = BundledPython.apply(to: env, python: appPython)
     env["TERM"] = "xterm-256color"
     env["COLORTERM"] = "truecolor"
     return env

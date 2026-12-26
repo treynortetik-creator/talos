@@ -1,5 +1,40 @@
 # Changelog
 
+## The Mac app says version 0.1.55
+
+- The entries below, down to version 0.1.54, are new in this version.
+
+## A command only you can run comes with a button
+
+- When your agent needs you to run a command yourself, such as a sign-in, the Mac app now shows a play button on it that runs it in Terminal with one click. In a narrow Talos window, Terminal opens over the chat, and "Back to chat" brings the chat back.
+- The play button now sits in one row with Copy. It used to hang over the lower edge of the block. The Wrap button now shows only where it does something: on a block with a line too long to fit, and never on a command with a play button.
+
+## Nothing is missing after you come back to an earlier server
+
+- When you come back to an earlier server, a chat you had opened there but not written in now also shows what you wrote on the other server. Before, those messages were missing.
+
+## A new Mac no longer needs Apple's developer tools
+
+- Setting up Talos on a Mac without them no longer shows Apple's "command line developer tools" window. Talos brings its own Python and downloads itself without git.
+- A Mac that already has Apple's tools works as before. The app is about 60 MB bigger.
+
+## Macs without git update themselves
+
+- If your Mac has no developer tools and Talos was set up by downloading it, it now updates itself like every other install: it checks the download, waits for a healthy start, and goes back if the new version does not come up. If you changed files inside Talos's own folder, it leaves them alone and does not update. When you install a new version yourself, your agent moves to it too, at the next quiet moment; until then the update window shows "Finish update".
+
+## "Finish update" says what it waits for
+
+- If you press "Finish update" while setup is open, the window now says that it waits for setup, and that it goes on when you finish setup or close it. Before, it said "Getting ready" for minutes.
+- "Finish update" now also works when you closed setup before signing in to Claude. Before, it waited about five minutes for an agent that could not start yet, said it had failed and went back.
+
+## You hear at once when your agent keeps stopping
+
+- When your agent stops several times in a row, Talos says so in the chat right away, on your phone too, and says when it runs again. Before, the chat could stay silent while a question waited on your Mac.
+
+## Your main agent starts on your message sooner
+
+- When your main agent is free, your message now reaches it right away. Before, it was first told that there was a message and had to fetch it, so the answer took longer. Shared pages, very long messages, messages sent while it works and an agent that runs in a terminal still take the old way.
+
 ## The Mac app says version 0.1.54
 
 - The entries below, down to version 0.1.53, are new in this version.

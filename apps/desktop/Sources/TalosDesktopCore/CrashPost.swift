@@ -1,7 +1,6 @@
 import Foundation
 
-/// The crash-loop post (DESKTOP-SPEC 4.3 step 5): `talos-app post <default thread> "<agent>'s session stopped restarting
-/// at <time>"`. Reads only `agent.name` and `default_thread` from `$TALOS_APP_HOME/config.json`.
+/// The crash-loop line (DESKTOP-SPEC 4.3 step 5) and its neighbours. Reads only `agent.name` and `default_thread` from `$TALOS_APP_HOME/config.json`.
 public enum CrashPost {
   public struct AppConfig: Equatable, Sendable {
     public var agentName: String?
@@ -16,9 +15,10 @@ public enum CrashPost {
     return AppConfig(agentName: name, defaultThread: o["default_thread"] as? String)
   }
 
-  public static func text(agentName: String?, at time: String) -> String {
-    "\(agentName ?? "The agent")'s session stopped restarting at \(time)"
-  }
+  /// Main stopped several times in a row and is not started again by itself. The bridge says the same on a Mac (notices.ts).
+  public static let stoppedInARow = "Your agent stopped several times in a row. Open Talos on your Mac to start it again."
+  /// Follows it once Main runs again.
+  public static let runsAgain = "Your agent is running again."
 
   /// Why a restart after a crash could not launch at all.
   public enum RestartBlock: String, Sendable {

@@ -169,6 +169,9 @@ fi
 cp Resources/tmux.conf "$APP/Contents/Resources/tmux.conf"
 # The updater's last step (AutoUpdater), run from a copy so the checkout it moves never holds the script that is running.
 cp scripts/auto-update-apply.sh "$APP/Contents/Resources/auto-update-apply.sh"
+cp scripts/auto-update-apply-archive.sh "$APP/Contents/Resources/auto-update-apply-archive.sh"
+# A code folder without git has no release commit to read install.sh from: the app's own copy checks the next release.
+cp scripts/install.sh "$APP/Contents/Resources/install.sh"
 
 # The desktop companion's atlases. Copied before codesign so they are sealed into the bundle. They are committed, so absent is a
 # broken checkout and the build fails: shipping without them gave an app icon on an orange square where the character belongs.
@@ -253,6 +256,10 @@ if [ "$BUNDLE_TOOLS" = 1 ]; then
   mkdir -p "$APP/Contents/Helpers" "$APP/Contents/Resources/licenses"
   cp "$TOOLS_TMP/out/bin/bun" "$TOOLS_TMP/out/bin/tmux" "$APP/Contents/Helpers/"
   cp "$TOOLS_TMP/out/licenses/"* "$APP/Contents/Resources/licenses/"
+  # The relocatable python (no pip, EXTERNALLY-MANAGED): the app copies this tree to <Talos home>/python on first run (BundledPython.swift).
+  # It lies in Resources, not Helpers: it is mostly plain files, which codesign refuses among the programs. Links stay links (ditto);
+  # the nested-code pass below signs every Mach-O in it.
+  /usr/bin/ditto "$TOOLS_TMP/out/python" "$APP/Contents/Resources/python"
   # Claude Code's installer, exactly as pinned, read-only and sealed by the signature (ClaudeInstaller runs this copy)
   cp "$TOOLS_TMP/out/claude-install.sh" "$APP/Contents/Resources/claude-install.sh"; chmod 0444 "$APP/Contents/Resources/claude-install.sh"
   rm -rf "$TOOLS_TMP"
@@ -312,6 +319,9 @@ done
 # Signing (the identity was chosen at the top). Hardened: the runtime flag and a secure timestamp, which notarization requires.
 SIGN=(codesign --force --sign "$ID")
 [ "$HARDENED" = 1 ] && SIGN+=(--options runtime --timestamp)
+# Python's programs and libraries always run under the hardened runtime, in every build; only the timestamp needs a real identity.
+PYSIGN=(codesign --force --sign "$ID" --options runtime)
+[ "$HARDENED" = 1 ] && PYSIGN+=(--timestamp)
 # Any other Mach-O in the bundle is signed first, deepest first, so the outer signature seals signed code (inside-out). Today the
 # bundle holds one Mach-O (Contents/MacOS/Talos); this keeps a later helper or framework from shipping unsigned.
 while IFS= read -r nested; do
@@ -319,6 +329,7 @@ while IFS= read -r nested; do
   echo "build-app: signing nested code $nested"
   case "$nested" in
     */Contents/Helpers/bun) "${SIGN[@]}" --entitlements Resources/entitlements-bun.plist "$nested" ;;
+    */Contents/Resources/python/*) "${PYSIGN[@]}" "$nested" ;;  # no entitlements
     *) "${SIGN[@]}" "$nested" ;;
   esac
 done < <(bash scripts/nested-code.sh "$APP")  # the list is nested-code.sh, tested by nested-code-test.sh
@@ -327,6 +338,17 @@ ENTITLEMENTS=Resources/entitlements.plist
 [ "$HARDENED" = 1 ] && ENTITLEMENTS=Resources/entitlements-release.plist
 "${SIGN[@]}" --entitlements "$ENTITLEMENTS" "$APP"
 codesign --verify --strict --verbose=1 "$APP"
+# The bundled python is signed with the app's one identity and NO entitlements of its own. codesign does not treat programs in
+# Resources as nested code, so the outer signature and --strict --deep would let an unsigned one through: each is asked by itself.
+# Then the signed interpreter must start, load ssl, sqlite3 and ctypes, and make a ctypes callback (libffi closures need executable
+# memory), or the build fails.
+if [ -d "$APP/Contents/Resources/python" ]; then
+  PYCHECK=(bash scripts/python-signature-check.sh "$APP")
+  [ "$HARDENED" = 1 ] && PYCHECK+=(--timestamped)
+  "${PYCHECK[@]}" || exit 1
+  env -i "$APP/Contents/Resources/python/bin/python3" -I -B -c 'import ssl, sqlite3, ctypes; ctypes.CFUNCTYPE(None)(lambda: None)()' \
+    || { echo "build-app: the signed bundled python does not run under the hardened runtime (it may need an entitlement)" >&2; exit 1; }
+fi
 echo "signed: $([ "$ID" = "-" ] && echo 'ad hoc' || echo "$ID")$([ "$HARDENED" = 1 ] && echo ', hardened runtime')"
 
 # After signing: the hook is still in place and read-only, and the signature covers it (the selftest below asks the app itself,

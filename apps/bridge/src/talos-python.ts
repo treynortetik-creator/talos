@@ -2,7 +2,7 @@
 // /usr/bin/python3 and /usr/bin/git are stubs: running one opens the "install the developer tools?" dialog. So no candidate is
 // ever run to test it. TALOS_PYTHON is the Mac app's bundled python3. Twin of kit/scripts/_talos_py.sh: keep them the same.
 import { spawnSync } from 'node:child_process'
-import { accessSync, constants, lstatSync, statSync } from 'node:fs'
+import { accessSync, closeSync, constants, lstatSync, openSync, readSync, statSync } from 'node:fs'
 import { delimiter, dirname, isAbsolute, join } from 'node:path'
 
 type Env = Record<string, string | undefined>
@@ -73,6 +73,38 @@ export function talosPython(env: Env = process.env, platform: string = process.p
   if (t && isAbsolute(t) && isExecutableFile(t)) return t
   const p = onPath('python3', env)
   return p && !isShim(p, env, platform) ? p : undefined
+}
+
+const ENV_PYTHON = '#!/usr/bin/env python3\n'
+
+/** `script` starts with the env-python3 shebang (its first bytes are read, nothing is run). */
+function isEnvPythonScript(script: string): boolean {
+  let fd: number | undefined
+  try {
+    fd = openSync(script, 'r')
+    const head = Buffer.alloc(ENV_PYTHON.length)
+    return readSync(fd, head, 0, head.length, 0) === head.length && head.toString('latin1') === ENV_PYTHON
+  } catch {
+    return false
+  } finally {
+    if (fd !== undefined) closeSync(fd)
+  }
+}
+
+/**
+ * How to start `bin`. With TALOS_PYTHON set (the Mac app's python, on a Mac without the developer tools) an env-python3 script is run
+ * by that interpreter itself, not by whatever `python3` the child's PATH finds, and the child is told it too. Anything else: as given.
+ */
+export function appPythonLaunch(
+  bin: string,
+  args: string[],
+  childEnv: Record<string, string>,
+  source: Env = process.env,
+): { cmd: string; args: string[]; env: Record<string, string> } {
+  const python = source.TALOS_PYTHON
+  if (!python || !isAbsolute(python) || !isExecutableFile(python) || !isEnvPythonScript(bin))
+    return { cmd: bin, args, env: childEnv }
+  return { cmd: python, args: [bin, ...args], env: { ...childEnv, TALOS_PYTHON: python } }
 }
 
 /** The path of a real git (not the stub) on PATH, or undefined. Callers also look for a `.git` where they use it (`gitDirAbove`). */

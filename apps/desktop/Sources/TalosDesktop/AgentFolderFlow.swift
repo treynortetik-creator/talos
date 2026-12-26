@@ -353,12 +353,14 @@ final class AgentFolderFlow: ObservableObject {
     if !fetch.isRunning { fetchSteps = LinesBox() }
     let box = fetchSteps
     let make = deps.provision
+    let lists = SupervisorController.talosHome(cfg: model.supervisor.currentConfig(), env: model.launchEnv) + "/auto-update/code-files"
     let upgrader = deps.makeUpgrader
     let run = deps.runProvisioner
     let outcome = await fetch.run {
       await Task.detached { () -> Provisioned? in
         guard var config = make() else { return nil }
         config.claudeUpgrader = upgrader?()
+        config.fileLists = lists
         let report: @Sendable (CloneProvisioner.Step, CloneProvisioner.State) -> Void = { s, st in
           progress?(s, st)
           let snapshot = box.set(s, st)

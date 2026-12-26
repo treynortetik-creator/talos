@@ -59,8 +59,9 @@ public struct CloneProvisioner: Sendable {
     /// How often the tools are looked for while macOS installs them, and how long to wait (the download is the slow part).
     public var toolsPollInterval: Double = 3
     public var toolsTimeout: Double = 60 * 60
-    /// Where git is looked for once the tools are there; `git` below overrides it (a test).
-    public var findGit: @Sendable () -> String? = { CloneProvisioner.findGit(cltInstalled: true, isExecutable: FileManager.default.isExecutableFile) }
+    /// Where git is looked for, told whether the developer tools are installed (never Apple's stub); `git`
+    /// above overrides it (a test).
+    public var findGit: @Sendable (Bool) -> String? = { CloneProvisioner.findGit(cltInstalled: $0, isExecutable: FileManager.default.isExecutableFile) }
     /// The commit this release was made from on the public repository (the snapshot commit `mac-v<version>` names), stamped into the
     /// app's Info.plist (`TalosSourceCommit`) before it is signed. The tag GitHub answers with, and the clone's HEAD, must both be it:
     /// the code is pinned by the signed app, not by what GitHub says today. nil (a development build): auto-setup refuses.
@@ -74,6 +75,8 @@ public struct CloneProvisioner: Sendable {
     public var sourceBase = CloneProvisioner.publicReleases
     public var curl = "/usr/bin/curl"
     public var tar = "/usr/bin/tar"
+    /// The updater's folder of file lists (`<Talos home>/auto-update/code-files`), outside the code folder. nil: none is written.
+    public var fileLists: String?
     /// bun, for the packages when there is no pnpm (the app's own bundled one included).
     public var bun: String?
     /// Whether Claude Code is on this Mac; false runs `claudeInstaller`. nil: not checked (a test).
@@ -107,6 +110,10 @@ public struct CloneProvisioner: Sendable {
   public static let publicRepo = "https://github.com/treynortetik-creator/talos"
   public static let publicReleases = "https://github.com/treynortetik-creator/talos/releases/download"
   public static let tagPrefix = "mac-v"
+  /// The most the release's source tarball may be (first setup and the updater alike).
+  public static let sourceMaxBytes = 400_000_000
+  /// Where a release's own source tarball is. The one rule for first setup and for the updater of a copy without git.
+  public static func sourceArchiveURL(base: String, tag: String) -> String { base + "/" + tag + "/talos-source-" + tag + ".tar.gz" }
   /// The file the archive route leaves in the copy: the commit the app was released from.
   static let commitMarker = ".talos-commit"
 
@@ -221,11 +228,18 @@ public struct CloneProvisioner: Sendable {
     var dest = config.destination
     let fm = FileManager.default
 
-    // 0. Apple's developer tools: nothing below runs git or python3 until they are there
-    progress(.developerTools, .running)
-    if let why = ensureDeveloperTools(progress: progress) { return fail(.developerTools, why) }
-    progress(.developerTools, .done)
-    let git = config.git ?? config.findGit()
+    // 0. How the code is fetched decides whether Apple's developer tools are needed at all. With the release's tarball hash (the shipped
+    // app has it) the route is the verified tarball: no git runs unless a safe one is already there (never Apple's stub), so a Mac with
+    // no developer tools is never asked to install them. Only the git route (a build with no tarball hash) waits for the tools.
+    let archiveGit: String? = config.expectedSourceSHA256 == nil ? nil : (config.git ?? config.findGit(toolsPresent()))
+    let route = SourceRoute.decide(expectedSourceSHA256: config.expectedSourceSHA256, safeGit: archiveGit)
+    var git: String? = archiveGit
+    if route.needsDeveloperTools {
+      progress(.developerTools, .running)
+      if let why = ensureDeveloperTools(progress: progress) { return fail(.developerTools, why) }
+      progress(.developerTools, .done)
+      git = config.git ?? config.findGit(true)
+    }
 
     // 1. which tag, and which commit it names
     progress(.lookup, .running)
@@ -283,8 +297,7 @@ public struct CloneProvisioner: Sendable {
       let made: String?
       if let sha = config.expectedSourceSHA256 {
         fresh = staging + "/src"
-        made = git.map { downloadSource(tag: tag, sha256: sha, commit: want, staging: staging, git: $0) }
-          ?? "Apple's developer tools are installed, but Talos can't find git in them. Press Try again."
+        made = downloadSource(tag: tag, sha256: sha, commit: want, staging: staging, git: git)
       } else if let git {
         fresh = staging
         made = cloneWithGit(git, tag: tag, want: want, into: staging)
@@ -373,10 +386,10 @@ public struct CloneProvisioner: Sendable {
 
   // MARK: pieces
 
-  /// A folder already at the destination: fine when it is a whole copy of this commit (the archive route's marker, or git's HEAD);
+  /// A folder already at the destination: fine when it is a whole copy of this commit (a download's marker or stamp, or git's HEAD);
   /// otherwise it is the owner's to move.
   private func existingProblem(_ dest: String, git: String?, want: String, tag: String) -> String? {
-    var head = (try? String(contentsOfFile: dest + "/" + Self.commitMarker, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+    var head = AgentFolderSetup.downloadCommit(dest)  // a first setup's marker, or the stamp of an update since
     // a folder that was already there is read by git only after the apply script's --preflight (its config, hooks and refs are the
     // owner's or an agent's to write)
     if head == nil, let git, preflightPasses(dest, git: git) {
@@ -491,9 +504,9 @@ public struct CloneProvisioner: Sendable {
   /// nil: `talos-source-<tag>.tar.gz` was downloaded over https (curl and tar by full path, no .curlrc, https only, size and time
   /// capped), its sha256 equals the stamped one BEFORE anything was unpacked, and it is unpacked in `staging/src`, made read-only for
   /// everyone else, and marked with the commit. Else why not (nothing is kept by the caller).
-  private func downloadSource(tag: String, sha256: String, commit: String, staging: String, git: String) -> String? {
+  private func downloadSource(tag: String, sha256: String, commit: String, staging: String, git: String?) -> String? {
     let fm = FileManager.default
-    let url = config.sourceBase + "/" + tag + "/talos-source-" + tag + ".tar.gz"
+    let url = Self.sourceArchiveURL(base: config.sourceBase, tag: tag)
     guard let scheme = URLComponents(string: url)?.scheme?.lowercased(), config.allowedSchemes.contains(scheme) else {
       return "The Talos source address (\(url)) is not an https address, so Talos will not use it. Nothing was kept."
     }
@@ -501,7 +514,7 @@ public struct CloneProvisioner: Sendable {
       return "Talos couldn't make a folder to unpack into: \(error.localizedDescription). Nothing was kept."
     }
     let file = staging + "/source.tar.gz"
-    var args = [config.curl, "-q", "--proto", "=" + scheme, "-fsSL", "--max-time", String(Int(config.gitTimeout)), "--max-filesize", "400000000"]
+    var args = [config.curl, "-q", "--proto", "=" + scheme, "-fsSL", "--max-time", String(Int(config.gitTimeout)), "--max-filesize", String(Self.sourceMaxBytes)]
     if scheme == "https" { args += ["--proto-redir", "=https", "--tlsv1.2"] }
     let dl = ProcessRunner.run(args + ["-o", file, "--", url], env: ClaudeInstaller.minimalEnv(config.env), timeout: config.gitTimeout + 30)
     if dl.timedOut { return "The download took too long and was stopped. Nothing was kept. Check the network connection, then press Retry." }
@@ -518,10 +531,30 @@ public struct CloneProvisioner: Sendable {
     let m = ProcessRunner.run(["/bin/chmod", "-R", "go-w", staging + "/src"], timeout: 60)
     guard m.ok else { return "Talos couldn't lock the download's permissions.\n\(Self.said(m))\nNothing was kept." }
     try? fm.removeItem(atPath: file)
+    // the released files, listed before anything else writes into the tree (a list that can't be written does not stop setup)
+    if let lists = config.fileLists { CodeFileList.write(of: staging + "/src", commit: commit, into: lists) }
+    // No safe git on this Mac (no developer tools): nothing runs git. The copy is marked with the commit stamped in the signed app and the
+    // sha256 above is the proof; the bridge and the kit read `.talos-commit` and treat that alone as a release checkout.
+    guard let git else { return markWithCommit(at: staging + "/src", commit: commit) }
     // Make it a git checkout of the stamped commit, which the updater needs, and prove the tarball IS that commit's tree: the commit is
     // fetched from the public repository, the index set to it, and the working tree (the unpacked files) must show no difference
     // and no extra file. Any failure and nothing is kept.
     return makeCheckout(at: staging + "/src", commit: commit, git: git)
+  }
+
+  /// nil: `dir` holds `.talos-commit` (the commit and a newline, read-only) and no `.git` of its own: a repository that came out of the
+  /// tarball would be one git runs in, with its own config, so none is accepted.
+  private func markWithCommit(at dir: String, commit: String) -> String? {
+    let fm = FileManager.default
+    if fm.fileExists(atPath: dir + "/.git") || (try? fm.destinationOfSymbolicLink(atPath: dir + "/.git")) != nil {
+      return "The download holds a git folder of its own, so Talos did not use it. Nothing was kept."
+    }
+    let marker = dir + "/" + Self.commitMarker
+    unlink(marker)  // a stamp that came in the tarball (or a link) is replaced by the signed app's own
+    guard fm.createFile(atPath: marker, contents: Data((commit + "\n").utf8), attributes: [.posixPermissions: 0o444]) else {
+      return "Talos couldn't mark the download with its release. Nothing was kept."
+    }
+    return nil
   }
 
   /// Staging folders a killed run left behind: ours by name, a day old.

@@ -3,15 +3,23 @@
 // is kept per thread on this device (panesStore.ts). Library is the pages and files sent in Talos, every thread (features/files,
 // SentFiles). Terminal is the Mac app's own (only there; a remote shell over the relay is never offered). Browser is the agent's
 // own browser on the Mac, live (features/browser), once the Mac lists browser-view/1.
-import { lazy, type ReactNode, Suspense, useEffect } from 'react'
+import { lazy, type ReactNode, Suspense, useEffect, useRef } from 'react'
 import { getShell } from '../../lib/native/shell.ts'
 import { cn } from '../../ui/cn.ts'
-import { IconBook, IconBrowser, IconClose, IconTerminal } from '../../ui/icons.tsx'
+import { IconBack, IconBook, IconBrowser, IconClose, IconTerminal } from '../../ui/icons.tsx'
 import { useBrowserViewListed } from '../browser/listed.ts'
 import { SentFiles } from '../files/SentFiles.tsx'
 import { SENT_TEXT } from '../files/sentLogic.ts'
 import { useMediaQuery } from '../settings/useMedia.ts'
-import { closePane, type PaneId, setPaneCollapsed, togglePane, usePaneLayout } from './panesStore.ts'
+import {
+  closePane,
+  type PaneId,
+  setPaneCollapsed,
+  setTerminalOver,
+  togglePane,
+  usePaneLayout,
+  useTerminalOver,
+} from './panesStore.ts'
 import { closeShellPane, TerminalSlot } from './TerminalSlot.tsx'
 
 export const PANE_TEXT = {
@@ -23,6 +31,7 @@ export const PANE_TEXT = {
   close: (t: string) => `Close ${t}`,
   show: (t: string) => `Show ${t}`,
   hide: (t: string) => `Hide ${t}`,
+  back: 'Back to chat',
 } as const
 
 const TITLES: Record<PaneId, string> = { library: SENT_TEXT.title, terminal: 'Terminal', browser: 'Browser' }
@@ -158,6 +167,48 @@ export function PaneColumn({ threadId }: { threadId: string }) {
         />
       ))}
     </aside>
+  )
+}
+
+/**
+ * A window with no room for the column (half a screen): the terminal lies over the chat after Run in Terminal or Show Terminal,
+ * the same slot as in the column. Back to chat only hides it, its shells keep running. The place is forgotten when the thread
+ * leaves the screen or the window grows (the column shows the terminal then).
+ */
+export function TerminalOver({ threadId }: { threadId: string }) {
+  const on = useTerminalOver() === threadId
+  const box = useRef<HTMLElement>(null)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another thread on screen starts with its chat
+  useEffect(() => {
+    setTerminalOver(null)
+    return () => setTerminalOver(null)
+  }, [threadId])
+  // the chat under it is inert: the keyboard goes to this box, not to Back, so a key still held down does not press it
+  useEffect(() => {
+    if (on) box.current?.focus()
+  }, [on])
+  if (!on) return null
+  return (
+    <section
+      ref={box}
+      tabIndex={-1}
+      aria-label={TITLES.terminal}
+      className="absolute inset-0 z-20 flex flex-col bg-surface outline-none"
+    >
+      <div className="flex shrink-0 items-center gap-2 border-b border-line px-1">
+        <button
+          type="button"
+          onClick={() => setTerminalOver(null)}
+          className="inline-flex min-h-11 items-center gap-1.5 rounded-button px-2.5 text-sm font-semibold hover:bg-surface-2"
+        >
+          <IconBack width={18} height={18} aria-hidden="true" />
+          {PANE_TEXT.back}
+        </button>
+        <span className="flex-1" />
+        <h2 className="m-0 pr-3 text-sm font-semibold">{TITLES.terminal}</h2>
+      </div>
+      <TerminalSlot threadId={threadId} showing />
+    </section>
   )
 }
 

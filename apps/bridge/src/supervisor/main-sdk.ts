@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto'
 import { join, resolve } from 'node:path'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 import { MAIN_RESTART, type MainStatus, type SessionInventoryT } from '@talos-app/protocol'
+import { mainClaudeDir } from '../claude-dir.ts'
 import { type Clock, realClock } from '../clock.ts'
+import { loadEnv } from '../config.ts'
 import { removeFile, writeJsonAtomic } from '../fsutil.ts'
 import { MainQueueAge } from '../main-inbound.ts'
 import { MAIN_AGENTS_FILE, MAIN_LIVE_FILE, MAIN_LIVE_REFRESH_MS, MAIN_POINTER, mainWake } from '../main-wake.ts'
@@ -37,7 +39,9 @@ import { AppSpeaksWatch } from './main-app-speaks.ts'
 import { MainBridge } from './main-bridge.ts'
 import { cutMarkerFresh, MainContinuation } from './main-continuation.ts'
 import type { MainDeps } from './main-deps.ts'
+import { MainFirstRequest } from './main-first-request.ts'
 import { dropHelpersNote, readLostHelpers, restartWords } from './main-helpers-note.ts'
+import { MainLastReply } from './main-last-reply.ts'
 import { MainLiveStamp } from './main-live-stamp.ts'
 import { MAIN_HOLD_RETRY_S } from './main-mac-host.ts'
 import { MAIN_CONNECTION_WARNING } from './main-mcp-scope.ts'
@@ -100,6 +104,20 @@ export class MainSdkHost {
     cardOpen: (id) => this.asked.asks.pending().includes(id),
     live: (c) => c === this.child && !this.halted && this.state.phase === 'running',
   })
+  /** An idle turn that starts with the owner's message itself (main-first-request.ts), unless that is switched off. */
+  private readonly first = new MainFirstRequest({
+    audit: (e, f) => this.d.audit(e, f),
+    home: () => this.env?.TALOS_APP_HOME ?? this.home,
+    read: (uuid) => this.bridge.readFirst(uuid),
+    idle: () =>
+      this.busy || this.halted || this.pendingStops || this.state.phase !== 'running'
+        ? undefined
+        : (this.child ?? undefined),
+    start: (text, uuid) => this.sendOwed(text, uuid),
+    pointer: () => this.sendOwed(MAIN_POINTER),
+  })
+  /** Ends a turn at the reply marked as its last (main-last-reply.ts), when that is switched on. */
+  private readonly last = new MainLastReply((e, f) => this.d.audit(e, f))
   private epoch = randomUUID()
   private commandsSeq = 0
   private inventory: SessionInventoryT | undefined // the `/` list last shared: rewritten under each new epoch
@@ -379,6 +397,7 @@ export class MainSdkHost {
       stage = 'bridge'
       await this.bridge.attach(options, bridgeHome, this.pendingStops > 0) // a Stop may have come during the checks above
       stage = 'launch settings'
+      await this.first.settle(bridgeHome, cfg.agentDir, id, mainClaudeDir(env, env.HOME ?? this.home))
       if (this.halted) {
         await this.bridge.close()
         return
@@ -399,6 +418,8 @@ export class MainSdkHost {
         options,
         this.asked.callbacks(() => started !== undefined && started === this.child),
       )
+      const fewer = loadEnv({ ...env, TALOS_APP_HOME: bridgeHome }).fewerRequests
+      this.last.watch(options, fewer?.last === true, () => started === this.child && this.nothingWaits())
       const input = sdkInput()
       options.spawnClaudeCodeProcess = mainSpawn({
         active: () => !this.halted && this.input === input,
@@ -432,6 +453,7 @@ export class MainSdkHost {
       this.queueAge = new MainQueueAge(bridgeHome)
       this.watch = new MainStreamWatch()
       this.owed = this.queueAge.hasUnread()
+      this.first.begin(fewer?.first === true, this.owed)
       this.debt.begin(bridgeHome)
       this.startedWallMs = this.d.wallMs()
       stage = 'SDK initialization'
@@ -585,11 +607,21 @@ export class MainSdkHost {
       }
     })
   }
-  private send(text: string) {
+  /** The owner's turn runs, and no message waits, was queued behind it or is on its way: it may end at its last reply. */
+  private nothingWaits() {
+    if (!this.busy || !this.foreground || this.halted || this.owed || this.queuedPointer) return false
+    return this.queueAge?.isEmpty() === true && !this.debt.freshWake(this.env?.TALOS_APP_HOME ?? this.home)
+  }
+  /** Starts the turn a waiting message is owed: with the fixed line, or with the message itself. */
+  private sendOwed(text: string, uuid?: string) {
+    this.owed = false
+    return this.send(text, uuid)
+  }
+  private send(text: string, uuid?: string) {
     if (!this.input || !this.marker.ready) return false
     this.marker.mark()
     if (!this.busy) this.debt.turnStarts()
-    const message = userText(text)
+    const message = userText(text, uuid)
     if (this.input.push(message)) {
       this.busy = true
       this.foreground = true
@@ -659,6 +691,7 @@ export class MainSdkHost {
         this.mcp.onMessage(child, msg)
         if (this.asked.noting(() => this.agents?.message(msg, child))) this.writeLive() // the live file says whether a background task runs
         this.steerMove.message(msg, child)
+        this.last.message(msg)
         this.limitHit = limitFromEvent(msg) ?? this.limitHit
         this.lastLimit = rememberLimit(this.lastLimit, msg, this.d.wallMs())
         if (msg.type === 'system' && (msg.subtype === 'init' || msg.subtype === 'commands_changed'))
@@ -690,8 +723,9 @@ export class MainSdkHost {
           if (!background) this.agents?.turnEnded(this.debt.ownerStopped) // and a foreground subagent cannot outlive it
           const home = this.env?.TALOS_APP_HOME ?? this.home
           const limit = resultLimit(msg, this.limitHit, this.lastLimit, this.d.wallMs(), home)
+          const end = background ? msg : this.last.result(msg)
           const line = mainResultLine(
-            msg,
+            end,
             limit,
             !background && this.authTold, // a background result neither uses nor clears the foreground turn's mark
           )
@@ -705,6 +739,7 @@ export class MainSdkHost {
             if (this.queuedPointer && echoedUuids(msg).includes(this.queuedPointer)) this.queuedPointer = undefined
             continue
           }
+          void this.first.ended()
           this.busy = this.debt.stopEnded(!!this.queuedPointer && !echoedUuids(msg).includes(this.queuedPointer))
           this.foreground = this.busy
           this.sentUuid = this.busy ? this.queuedPointer : undefined
@@ -720,7 +755,7 @@ export class MainSdkHost {
           this.drained?.()
           this.drained = undefined
           if (this.steerMove.leftUnread(this.queueAge)) this.owed = true // before the gate, which then stays quiet
-          this.debt.end(msg, !!line)
+          this.debt.end(end, !!line)
           if (this.owed && !this.halted) {
             this.owed = false
             this.send(MAIN_POINTER)
@@ -810,12 +845,13 @@ export class MainSdkHost {
     if (this.state.phase !== 'running') return
     // the app reads the marker as "a turn is running" (MAIN_TURN_FILE): a long quiet tool call must not let it age out
     if (this.busy) this.marker.refresh()
-    if (this.debt.freshWake(this.env?.TALOS_APP_HOME ?? this.home, true)) this.owed = true
-    if (this.owed && !this.queuedPointer) {
+    // while the bridge is asked for a first message a newer wake stays untaken: it is one more message, for the next look
+    if (!this.first.asking && this.debt.freshWake(this.env?.TALOS_APP_HOME ?? this.home, true)) this.owed = true
+    if (this.owed && !this.queuedPointer && !this.first.asking) {
       if (!this.busy) {
-        this.owed = false
-        this.send(MAIN_POINTER)
-      } else {
+        // while Claude surely can't answer, the message stays unread: the owner can still change it or take it back
+        if (this.ownWaits.waiting || !this.first.open()) this.sendOwed(MAIN_POINTER)
+      } else if (!this.last.ending) {
         const pointer = userText(MAIN_POINTER)
         if (this.input?.push(pointer)) {
           this.queuedPointer = pointer.uuid

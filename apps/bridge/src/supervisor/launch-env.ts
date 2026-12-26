@@ -1,13 +1,15 @@
 // Main's environment: the port of the Mac's LoginShellEnv.build (apps/desktop/Sources/TalosDesktopCore/LoginShellEnv.swift),
 // the one place a Main launch builds it. Built again at every start (never captured once): an owner who changes a profile and
 // restarts gets the change.
-//   the login shell's environment, only the names in MAIN_LOGIN_ENV (and LC_*), minus the terminal's own variables, minus a
-//   thread session's channel switches, minus inherited Claude Code markers; then the settings' `env` on top (any of the
+//   the login shell's environment, only the names in MAIN_LOGIN_ENV (and LC_*) and the app's own python, minus the
+//   terminal's own variables, minus a thread session's channel switches, minus inherited Claude Code markers; then the settings' `env` on top (any of the
 //   owner's own, never a session marker); then TERM and COLORTERM; then MAIN_ENV, which Main always carries. A thread session
 //   still takes the whole login environment (buildLaunchEnv): it is never started with a warning answered for it.
 import { readFileSync } from 'node:fs'
+import { join, sep } from 'node:path'
 import { MAIN_ENV } from '@talos-app/protocol'
 import { ALWAYS_DROP, isInheritedClaudeVar, SESSION_MARKERS } from '../claude-env.ts'
+import { realFileOrNull } from '../real-file.ts'
 import { parseProcArgs2Environ, readProcArgs2 } from './proc-args.ts'
 
 /**
@@ -88,13 +90,25 @@ export const MAIN_LOGIN_ENV: ReadonlySet<string> = new Set([
   'TALOS_APP_OAUTH_TOKEN_FILE',
 ])
 
+/**
+ * The Mac app's own python (BundledPython.swift: only on a Mac without Apple's tools), for the kit's hooks and the PATH line they
+ * write for Bash commands. Taken only when it really lies in the Talos home's `python`, which no session may write: a login
+ * profile cannot name another.
+ */
+function appPythonEnv(shellEnv: Record<string, string>): Record<string, string> {
+  const { TALOS_PYTHON: python, TALOS_APP_HOME: home } = shellEnv
+  const tree = python && home ? realFileOrNull(join(home, 'python')) : null
+  if (!python || !tree || !realFileOrNull(python)?.startsWith(tree + sep)) return {}
+  return { TALOS_PYTHON: python, UV_PYTHON_PREFERENCE: shellEnv.UV_PYTHON_PREFERENCE || 'only-managed' }
+}
+
 export function buildMainEnv(
   shellEnv: Record<string, string>,
   overrides: Record<string, string>,
 ): Record<string, string> {
   const login: Record<string, string> = {}
   for (const [k, v] of Object.entries(shellEnv)) if (MAIN_LOGIN_ENV.has(k) || k.startsWith('LC_')) login[k] = v
-  return { ...buildLaunchEnv(login, overrides), ...MAIN_ENV }
+  return { ...buildLaunchEnv({ ...login, ...appPythonEnv(shellEnv) }, overrides), ...MAIN_ENV }
 }
 
 /**

@@ -91,5 +91,5 @@ export function inlineCommandNote(text: string): string | null {
   if (first === undefined) return null
   const shown = first.length > 60 ? `${[...first].slice(0, 60).join('')}…` : first
   const more = found.length > 1 ? ` and ${found.length - 1} more` : ''
-  return `Commands go in a \`\`\`sh block so Run appears: \`${shown}\`${more}`
+  return `Already sent, so do not send it again. Next time put a command in its own \`\`\`sh block so Run appears: \`${shown}\`${more}`
 }

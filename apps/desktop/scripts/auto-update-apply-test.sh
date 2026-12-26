@@ -63,6 +63,7 @@ APPLY_REAL="$APPLY"
 tool_dirs_copy() {  # tool_dirs_copy <name> <dirs>: the script with its TOOL_DIRS line rewritten (to <dirs>, escaped for sed)
   local esc; esc="$(printf '%s' "$2" | sed 's/[&|\\]/\\&/g')"
   sed "s|^TOOL_DIRS=.*|TOOL_DIRS=\"$esc\"|" "$APPLY_REAL" > "$T/$1.sh"
+  cp "${APPLY_REAL%.sh}-archive.sh" "$T/"   # the archive route's half, read from beside the script
   if grep -F -q -x "TOOL_DIRS=\"$2\"" "$T/$1.sh" && ! cmp -s "$APPLY_REAL" "$T/$1.sh"; then return 0; fi
   bad "the TOOL_DIRS line of the script was not rewritten for $1 (the test would run the real folders)"
 }
@@ -471,7 +472,7 @@ S
 chmod +x "$STUBA"/*; for f in "$STUBA"/*; do addenv "$f"; done
 export MVCOUNT="$T/mv-count" HASHLOG="$T/hash.log" HASHCOUNT="$T/hash-count"
 STUBB="$T/stubB"; mkdir -p "$STUBB"; cp "$STUBA/osascript" "$STUBA/open" "$STUBA/git" "$STUBB/"
-printf '#!/bin/bash\necho "bun $* (hooks=${TALOS_NO_HOOKS:-}, in $(basename "$PWD"))" >> "$STUBLOG"\nexit ${BUN_RC:-0}\n' > "$STUBB/bun"; chmod +x "$STUBB"/*; addenv "$STUBB/bun"
+printf '#!/bin/bash\necho "bun $* (hooks=${TALOS_NO_HOOKS:-}, in $(basename "$PWD"), home $(basename "$HOME"), $(ls -A "$HOME" | wc -l | tr -d " ") files)" >> "$STUBLOG"\nexit ${BUN_RC:-0}\n' > "$STUBB/bun"; chmod +x "$STUBB"/*; addenv "$STUBB/bun"
 STUBG="$T/stubG"; mkdir -p "$STUBG"; cp "$STUBA/git" "$STUBG/"
 APATH="$STUBA:$PATH"; BPATH="$STUBB:/usr/bin:/bin"
 # The archive modes take every tool from the one SAFE_PATH line of the script (never from the caller's PATH, and no override exists in
@@ -490,12 +491,13 @@ echo '{}' > "$AS/talos-9.9.9/package.json"; echo lock > "$AS/talos-9.9.9/pnpm-lo
 mkdir -p "$AS/talos-9.9.9/kit/scripts"; cp "$SRC/kit/scripts/_talos_py.sh" "$AS/talos-9.9.9/kit/scripts/"; cp "$ENSURE_STUB" "$AS/talos-9.9.9/kit/scripts/plugin-release.py"   # the stand-in ensure
 # its install.sh: logs (as "install T"), --rollback exits ROLLBACK_RC, an install exits INSTALL_RC (after INSTALL_SLEEP); a good one
 # writes the health report after HEALTH_AFTER seconds when that is set
-printf '#!/bin/bash\necho "install T $*" >> "$STUBLOG"\n[ -n "${FN_DUMP:-}" ] && { declare -F; type tar; echo "SHELLOPTS=$SHELLOPTS"; } > "$FN_DUMP.install"\n[ "$1" = --rollback ] && exit ${ROLLBACK_RC:-0}\nrc=${INSTALL_RC:-0}\nsleep "${INSTALL_SLEEP:-0}"\nif [ "$rc" = 0 ] && [ -n "${HEALTH_AFTER:-}" ]; then ( sleep "$HEALTH_AFTER"; echo "{\\"v\\":1}" > "$HEALTH_OUT" ) & fi\nexit $rc\n' > "$AS/talos-9.9.9/apps/desktop/scripts/install.sh"
+printf '#!/bin/bash\necho "install T $*" >> "$STUBLOG"\n[ -n "${FN_DUMP:-}" ] && { declare -F; type tar; echo "SHELLOPTS=$SHELLOPTS"; } > "$FN_DUMP.install"\nif [ "$1" = --rollback ]; then [ "${ROLLBACK_RC:-0}" = 0 ] && [ -f "$3/Talos.app/Contents/Info.plist" ] && /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 9.9.8" "$3/Talos.app/Contents/Info.plist"; exit ${ROLLBACK_RC:-0}; fi\nrc=${INSTALL_RC:-0}\nsleep "${INSTALL_SLEEP:-0}"\nif [ "$rc" = 0 ] && [ -n "${HEALTH_AFTER:-}" ]; then ( sleep "$HEALTH_AFTER"; echo "{\\"v\\":1}" > "$HEALTH_OUT" ) & fi\nexit $rc\n' > "$AS/talos-9.9.9/apps/desktop/scripts/install.sh"
 chmod +x "$AS/talos-9.9.9/apps/desktop/scripts/install.sh"; addenv "$AS/talos-9.9.9/apps/desktop/scripts/install.sh"
+echo accent > "$AS/talos-9.9.9/$(printf 'Caf\303\251 notes.md')"   # as in the real one: under LC_ALL=C tar lists it with \303\251
 GOOD="$T/good.tgz"; ( cd "$AS" && tar -cf - talos-9.9.9 | gzip -n -9 > "$GOOD" ); GOODSHA="$(sha256f "$GOOD")"
 
 ACO="$T/aco"; TREE=""
-afresh() { rm -rf "$ACO" "$ACO.next" "$ACO.previous" "$ACO".failed.* "$ACO".discard.* "$T/result.json" "$T/victim" "$MVCOUNT" "$HASHLOG" "$HASHCOUNT" "$T"/.apply-tar.*; : > "$STUBLOG"; mkdir -p "$ACO"; echo old > "$ACO/OLD"; TREE=""; }
+afresh() { rm -rf "$ACO" "$ACO.next" "$ACO.previous" "$ACO".failed.* "$ACO".discard.* "$ACO".kept-* "$ACO".trash.* "$ACO".before-update-* "$T/code-files" "$T/previous-folder" "$T/made-folders" "$T/apply.lock" "$T/result.json" "$T/victim" "$MVCOUNT" "$HASHLOG" "$HASHCOUNT" "$T"/.apply-tar.*; : > "$STUBLOG"; mkdir -p "$ACO"; echo old > "$ACO/OLD"; TREE=""; }
 aprep() {  # aprep <tarball> <sha256> [more arguments]; sets TREE from the result. APREP_SCRIPT, APREP_NOPNPM, APREP_BUN pick the variant
   local rc script="${APREP_SCRIPT:-$APPLY_A}" a=(--pnpm "$STUBA/pnpm")
   [ -z "${APREP_NOPNPM:-}" ] || a=()
@@ -550,7 +552,7 @@ fi
 ROOTPKG="$HERE/../../package.json"
 if [ -f "$ROOTPKG" ]; then
   have="$(awk '/onlyBuiltDependencies/{f=1;next} f&&/\]/{exit} f{gsub(/[ ",]/,""); if ($0 != "") printf "%s ", $0}' "$ROOTPKG" | sed 's/ $//')"
-  mine="$(sed -n 's/^ARCHIVE_BUILD_ALLOW="\(.*\)"$/\1/p' "$APPLY_REAL")"
+  mine="$(sed -n 's/^ARCHIVE_BUILD_ALLOW="\(.*\)"$/\1/p' "${APPLY_REAL%.sh}-archive.sh")"
   [ -n "$have" ] && [ "$have" = "$mine" ] && ok "the archive install's script allowlist ($mine) is package.json's pnpm.onlyBuiltDependencies" || bad "allowlist: script '$mine', package.json '$have'"
 fi
 # a stale DIR.next is replaced
@@ -635,9 +637,13 @@ for at in 1 2; do
 done
 afresh; BUN_RC=1 APREP_SCRIPT="$APPLY_B" APREP_NOPNPM=1 APREP_BUN=1 aprep "$GOOD" "$GOODSHA"; rc=$?
 [ "$rc" = 20 ] && [ "$(res)" = '{"v":1,"ok":false,"step":"prepare-archive","why":"deps"}' ] && old_intact && ok "prepare-archive: a failing bun install refuses the same way" || bad "bun fail: exit $rc, result $(res)"
+# a real backslash stays refused, also one that looks like the code of an accent
+( cd "$AS" && cp -R talos-9.9.9 "$T/bs" && mkdir -p "$T/bsrc" && mv "$T/bs" "$T/bsrc/talos-9.9.9" && echo x > "$T/bsrc/talos-9.9.9/a\\303\\251b" && cd "$T/bsrc" && tar -cf - talos-9.9.9 | gzip -n -9 > "$T/bs.tgz" )
+afresh; aprep "$T/bs.tgz" "$(sha256f "$T/bs.tgz")"; rc=$?
+[ "$rc" = 20 ] && [ "$(res)" = '{"v":1,"ok":false,"step":"prepare-archive","why":"archive"}' ] && old_intact && ok "prepare-archive: a name with a real backslash is refused, one with an accent is not" || bad "backslash name: exit $rc, result $(res)"
 afresh; APREP_SCRIPT="$APPLY_B" APREP_NOPNPM=1 APREP_BUN=1 aprep "$GOOD" "$GOODSHA"; rc=$?
-if [ "$rc" = 0 ] && [ -n "$TREE" ] && [ "$(cat "$STUBLOG")" = "bun install --frozen-lockfile --ignore-scripts (hooks=1, in aco.next)" ] && nogit; then
-  ok "prepare-archive with no pnpm: bun install --frozen-lockfile --ignore-scripts (no script of any package runs), in DIR.next"
+if [ "$rc" = 0 ] && [ -n "$TREE" ] && [ "$(cat "$STUBLOG")" = "bun install --frozen-lockfile --ignore-scripts (hooks=1, in aco.next, home bun-home, 0 files)" ] && nogit; then
+  ok "prepare-archive with no pnpm: bun install --frozen-lockfile --ignore-scripts (no script of any package runs), in DIR.next, with an empty home of its own (no ~/.bunfig.toml, no cache)"
 else bad "bun prepare: exit $rc, result $(res), log: $(cat "$STUBLOG")"; fi
 afresh; PNPM_TERM_AT=1 aprep "$GOOD" "$GOODSHA"; rc=$?
 [ "$rc" = 21 ] && [ "$(res)" = '{"v":1,"ok":false,"step":"prepare-archive","why":"stopped"}' ] && old_intact && nosnap && ok "prepare-archive stopped by a signal: DIR.next and the private copy removed, DIR untouched" || bad "TERM: exit $rc, result $(res), ls: $(ls -A "$T" | tr '\n' ' ')"
@@ -750,13 +756,13 @@ afresh; env_attack "$GOODSHA"; rc=$?
 # the environment the tools run with: only the allowlist (and PATH, LC_ALL, LANG the script sets)
 afresh; rm -f "$T/envdump"; ENV_DUMP="$T/envdump"; wenv
 env BASH_ENV=/nonexistent ENV=/nonexistent PS4=x CDPATH=/tmp GLOBIGNORE='*' NODE_OPTIONS=--inspect npm_config_foo=1 PERL5OPT=-x PERL5LIB=/x PERLLIB=/x TAR_OPTIONS=--x GZIP=-1 \
-  TMPDIR=/nowhere FOO_OTHER=1 TALOS_JS_RUNTIME=pnpm HTTPS_PROXY=http://proxy.invalid:1 \
+  TMPDIR=/nowhere FOO_OTHER=1 TALOS_JS_RUNTIME=pnpm TALOS_PYTHON=/nowhere/python3 TALOS_APP_HOME=/nowhere HTTPS_PROXY=http://proxy.invalid:1 \
   bash -p "$APPLY_REAL" --prepare-archive --checkout "$ACO" --tarball "$GOOD" --sha256 "$GOODSHA" --commit "$B" --tag mac-v9.9.9 --version 9.9.9 --result "$T/result.json" --pnpm "$STUBA/pnpm" >"$T/out.log" 2>&1; rc=$?
 unset ENV_DUMP
 leaked="$(grep -E '^(BASH_ENV|ENV|PS4|CDPATH|GLOBIGNORE|NODE_OPTIONS|npm_config_[A-Za-z_]*|PERL5OPT|PERL5LIB|PERLLIB|TAR_OPTIONS|GZIP|TMPDIR|FOO_OTHER|IFS|SHELLOPTS|BASHOPTS)=' "$T/envdump" 2>/dev/null | tr '\n' ' ')"
 if [ "$rc" = 0 ] && [ -s "$T/envdump" ] && [ -z "$leaked" ] && grep -q '^HOME=' "$T/envdump" && grep -q '^LC_ALL=C$' "$T/envdump" && grep -q '^LANG=C$' "$T/envdump" \
-  && grep -q '^TALOS_JS_RUNTIME=pnpm$' "$T/envdump" && grep -q '^HTTPS_PROXY=' "$T/envdump" && grep -q '^PATH=/usr/bin:/bin:/usr/sbin:/sbin:' "$T/envdump"; then
-  ok "prepare-archive: the tools run with HOME, the runtime and proxy settings, LC_ALL=C, LANG=C and the system PATH only (no TAR_OPTIONS, NODE_OPTIONS, npm_config_*, PERL*, BASH_ENV, PS4, TMPDIR, ...)"
+  && grep -q '^TALOS_JS_RUNTIME=pnpm$' "$T/envdump" && grep -qx 'TALOS_PYTHON=/nowhere/python3' "$T/envdump" && grep -qx 'TALOS_APP_HOME=/nowhere' "$T/envdump" && grep -q '^HTTPS_PROXY=' "$T/envdump" && grep -q '^PATH=/usr/bin:/bin:/usr/sbin:/sbin:' "$T/envdump"; then
+  ok "prepare-archive: the tools run with HOME, the runtime, python, app home and proxy settings, LC_ALL=C, LANG=C and the system PATH only (no TAR_OPTIONS, NODE_OPTIONS, npm_config_*, PERL*, BASH_ENV, PS4, TMPDIR, ...)"
 else bad "environment: exit $rc, leaked: $leaked; $(grep -E '^(HOME|LC_ALL|LANG|PATH)=' "$T/envdump" 2>/dev/null | tr '\n' ' ')"; fi
 # every child of the archive path starts with a clean environment: an exported function (even `[`) or SHELLOPTS in the caller's environment reaches
 # neither pnpm (here a bash script) nor the new tree's install.sh (the swap runs it with bash)
@@ -861,14 +867,14 @@ if [ "$rc" = 21 ] && [ "$(res)" = '{"v":1,"ok":false,"step":"swap","why":"app_ch
   ok "swap --archive, install.sh exit 9: DIR is the old one again (the new tree removed), and the kept Talos is opened"
 else bad "archive install fail: exit $rc, result $(res), ls: $(ls -d "$ACO"* | tr '\n' ' '), log: $(cat "$STUBLOG")"; fi
 # a rename that fails: undone by stage (the second: DIR is already DIR.previous; the first: nothing moved yet)
-afresh; aprep "$GOOD" "$GOODSHA"; : > "$STUBLOG"; rm -f "$MVCOUNT"; MV_FAIL_AT=2 aswap; rc=$?
+afresh; aprep "$GOOD" "$GOODSHA"; : > "$STUBLOG"; rm -f "$MVCOUNT"; MV_FAIL_AT=3 aswap; rc=$?
 [ "$rc" = 21 ] && [ "$(res)" = '{"v":1,"ok":false,"step":"swap","why":"checkout","restored":true}' ] && [ "$(cat "$ACO/OLD")" = old ] && [ ! -e "$ACO.previous" ] && [ -d "$ACO.next" ] && [ ! -s "$STUBLOG" ] \
   && ok "swap --archive: the second rename failing (DIR is already DIR.previous) puts DIR.previous back, install.sh never runs" || bad "half-done swap: exit $rc, result $(res), ls: $(ls -d "$ACO"* | tr '\n' ' ')"
-afresh; aprep "$GOOD" "$GOODSHA"; : > "$STUBLOG"; rm -f "$MVCOUNT"; MV_FAIL_AT=1 aswap; rc=$?
+afresh; aprep "$GOOD" "$GOODSHA"; : > "$STUBLOG"; rm -f "$MVCOUNT"; MV_FAIL_AT=2 aswap; rc=$?
 [ "$rc" = 21 ] && [ "$(res)" = '{"v":1,"ok":false,"step":"swap","why":"checkout","restored":true}' ] && [ "$(cat "$ACO/OLD")" = old ] && [ ! -e "$ACO.previous" ] && [ -d "$ACO.next" ] && [ ! -s "$STUBLOG" ] \
   && ok "swap --archive: the first rename failing leaves DIR where it was" || bad "first rename failing: exit $rc, result $(res), ls: $(ls -d "$ACO"* | tr '\n' ' ')"
 # a put-back rename that lands INSIDE a recreated DIR is not success: restored false
-afresh; aprep "$GOOD" "$GOODSHA"; : > "$STUBLOG"; rm -f "$MVCOUNT"; MV_FAIL_AT=2 MV_NEST_AT=3 aswap; rc=$?
+afresh; aprep "$GOOD" "$GOODSHA"; : > "$STUBLOG"; rm -f "$MVCOUNT"; MV_FAIL_AT=3 MV_NEST_AT=4 aswap; rc=$?
 [ "$rc" = 21 ] && [ "$(res)" = '{"v":1,"ok":false,"step":"swap","why":"checkout","restored":false}' ] && ok "swap --archive: DIR.previous nested inside a recreated DIR by the put-back is restored:false, not success" || bad "nested put-back: exit $rc, result $(res), ls: $(ls -R "$ACO" | head -5 | tr '
 ' ' ')"
 # TALOS_PYTHON is not one of the variables the clean re-run keeps (R1-2): a python3 the caller names is never run by an archive swap
@@ -912,17 +918,9 @@ afresh; arestore; rc=$?
 afresh; mkdir -p "$T/victim"; echo keep > "$T/victim/KEEP"; ln -s "$T/victim" "$ACO.previous"; arestore; rc=$?
 [ "$rc" = 20 ] && [ "$(cat "$ACO/OLD")" = old ] && [ "$(cat "$T/victim/KEEP")" = keep ] && ok "restore --archive with a DIR.previous that is a symlink: refused" || bad "restore symlink: exit $rc, result $(res)"
 
-# a git install converts on its first archive update: the clone simply becomes DIR.previous
-fresh; ACO="$T/co"; rm -rf "$ACO.next" "$ACO.previous"; GITHEAD="$(git -C "$ACO" rev-parse HEAD)"; : > "$GITLOG"
-aprep "$GOOD" "$GOODSHA"; rc1=$?; : > "$STUBLOG"; aswap; rc2=$?
-if [ "$rc1" = 0 ] && [ "$rc2" = 0 ] && [ -f "$ACO/.talos-source.json" ] && [ ! -e "$ACO/.git" ] && [ -d "$ACO.previous/.git" ] \
-  && [ "$(git -C "$ACO.previous" rev-parse HEAD)" = "$GITHEAD" ] && nogit; then
-  ok "a git checkout converts on its first archive update: it becomes DIR.previous (.git and all), DIR is the release tree, and no git ran"
-else bad "git to archive: prepare $rc1, swap $rc2, result $(res), ls: $(ls -A "$ACO" | tr '\n' ' ')"; fi
-arestore; rc=$?
-[ "$rc" = 0 ] && [ -d "$ACO/.git" ] && [ "$(git -C "$ACO" rev-parse HEAD)" = "$GITHEAD" ] && ok "restore --archive after the conversion: the git clone is DIR again, on the commit it was on" || bad "restore after conversion: exit $rc"
 ACO="$T/aco"
 nogit && ok "no git process ran on any archive path above (the PATH stub git logged no call)" || bad "git was called: $(cat "$GITLOG")"
+cases "$HERE/scripts/auto-update-apply-archive-cases.sh"   # changes of its own, the folder that is kept, the guard
 
 # stopped in the middle of install.sh, after its rename: the bundle says the new version is in place, so it is rolled back
 mkdir -p "$DEST/Talos.app/Contents"; rm -f "$DEST/Talos.app/Contents/Info.plist"

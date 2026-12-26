@@ -72,6 +72,8 @@ struct MainRuntimeState {
   var fellBackStamp: String?
   /// The line for a fall-back that has been decided and not yet said: it is posted once the pane runs, never before (R1-2).
   var fellBackTell: String?
+  /// The start attempt of a give-up that was already on file when this app opened: the helper told the owner of it.
+  var stopAtOpening: String?
   /// Asks the updater whether a pending update for this very version is still waiting for its health proof (set once by the app's wiring; `setUpdateGate`).
   var updateGateOpen: @Sendable () -> Bool = { false }
   /// The environment the running pane was started with by this app (nil: no pane of ours, or one adopted from an earlier run, whose
@@ -127,6 +129,7 @@ extension Supervisor {
     mainRuntime.settingStamp = stamp
     if !mainRuntime.fellBackLoaded {
       mainRuntime.fellBackLoaded = true
+      mainRuntime.stopAtOpening = SdkMainStop.read(probe.readFile(talosAppHome + "/" + SdkMainStop.statusFile), reasons: SdkMainSwitchCheck.giveUpReasons)?.startId
       let mark = probe.readFile(fellBackPath)
       mainRuntime.fellBack = mark != nil
       mainRuntime.fellBackStamp = mark.flatMap { String(data: $0, encoding: .utf8) }.flatMap { $0 == "1" || $0.isEmpty ? nil : $0 }

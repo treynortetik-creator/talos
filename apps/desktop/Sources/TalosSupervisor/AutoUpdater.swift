@@ -60,10 +60,18 @@ public final class AutoUpdater: @unchecked Sendable {
     public var healthWait: Double = 300
     /// #1872: seconds between the launch look's re-looks (AutoUpdaterSetup.swift); the others: the quick looks (AutoUpdaterLooks.swift).
     public var launchLookEvery: Double = 5, finalLookEvery: Double = 2, settleLookEvery: Double = 2, healthySteadyFor: Double = 20
+    /// Where a release's source tarball is, for a code folder without git (first setup's own place). A test names a file:// one.
+    public var sourceBase: String = CloneProvisioner.publicReleases
+    /// This app's own copy of install.sh, which checks a release where there is no git to read the release's own.
+    public var installScript: String?
+    /// The least free space the source download and unpacking are started with.
+    public var minFreeForSource = 2_000_000_000
     /// The apply script to copy and run; nil: the checkout's own.
     public var applyScript: String?
     /// The public commit this app was built from (`TalosSourceCommit`); nil (a dev build) never catches the checkout up (`AutoUpdaterCatchup.swift`).
     public var bundledCommit: String?
+    /// The sha256 of that commit's source tarball, sealed in this app (`TalosSourceSHA256`): what a code folder without git is caught up with.
+    public var bundledSourceSHA256: String?
     public var auditLogPath: String?
     public init(talosHome: String, appPath: String, appVersion: String?, keys: [ReleaseKey]) {
       self.talosHome = talosHome
@@ -158,6 +166,8 @@ public final class AutoUpdater: @unchecked Sendable {
     public var relayBuild: @Sendable () -> String? = { nil }
     /// Tests only: what the stand-ins for open, osascript and install.sh need in the fixed environment (the app adds nothing).
     public var testScriptEnv: @Sendable () -> [String: String] = { [:] }
+    /// The app's own python (`BundledPython.current`) unless a test names one.
+    public var appPython: @Sendable () -> String? = { BundledPython.current }
     public var run: @Sendable (_ argv: [String], _ env: [String: String], _ timeout: Double) -> RunResult = { a, e, t in
       ProcessRunner.run(a, env: e, timeout: t)
     }
@@ -200,6 +210,8 @@ public final class AutoUpdater: @unchecked Sendable {
     var checkedAt: Double
     /// When it became ready: the 2-hour cap counts from here, postponements included.
     var readyAt: Double
+    /// Set for a code folder without git (AutoUpdaterArchive.swift).
+    var archive: ArchivePlan?
   }
 
   enum Phase: Equatable {
@@ -217,7 +229,7 @@ public final class AutoUpdater: @unchecked Sendable {
   let hooks: Hooks
   let queue = DispatchQueue(label: "talos.auto-update")
   var phase: Phase
-  private var timer: DispatchSourceTimer?
+  var timer: DispatchSourceTimer?
   private var saidOff = false
   /// Install this update with the setting off (#1323, `installOnce`): this release only; it ends when the updater is idle again.
   var once = false; var dirtyDetail: String?  // dirtyDetail: the first files the last --preflight named on a .dirty refusal
@@ -265,8 +277,8 @@ public final class AutoUpdater: @unchecked Sendable {
   var launchLookTimer: DispatchSourceTimer?, finalTimer: DispatchSourceTimer?, settleTimer: DispatchSourceTimer?, healthyRun: (since: Double, last: Double)?  // AutoUpdaterSetup.swift, AutoUpdaterLooks.swift
   var retryAt: Double?  // when (awake) the one quiet retry of a failed automatic check is due (AutoUpdaterRetry.swift)
   /// A check the owner asked for is queued or running: another ask while it runs is the same ask.
-  private let manualBusy = NSLock()
-  private var manualPending = false
+  let manualBusy = NSLock()  // behind it: `manualPending` (AutoUpdaterAsk.swift)
+  var manualPending = false
   /// When (awake) the relay's build was last looked at, and what it said.
   private var lastRelayLook = -Double.infinity
   private var relayBehindNow: String?
@@ -365,70 +377,6 @@ public final class AutoUpdater: @unchecked Sendable {
     setStatus(.failed(line: line, logPath: logPathForOwner, cause: why.map { AutoUpdate.cause($0, detail: detail) }))
   }
 
-  /// "Check for Updates": one check now, whatever the clock says. A second ask while one is queued or running is the same ask.
-  public func checkNow() {
-    let take = manualBusy.withLock { () -> Bool in
-      if manualPending { return false }
-      manualPending = true
-      return true
-    }
-    guard take else { return }
-    ownerAsk {
-      self.manualCheckLocked(manual: true)
-      self.manualBusy.withLock { self.manualPending = false }
-    }
-  }
-
-  /// Left by "Update now" so the new app opens the update window again and shows the restart and the end.
-  public var ownerAskedPath: String { dir + "/owner-asked" }
-
-  /// "Update now": the owner asked for the downloaded release without the 2-hour wait and the 2-minute notice. It does NOT go in while a
-  /// turn runs or the owner types: until that ends nothing moves (the code folder stays on the old commit under the old app), and then
-  /// the same 2 quiet looks in a row as the automatic path, the prepare and the swap follow together. After 2 hours of waiting it gives up
-  /// with nothing moved. The app's own health is not asked first (`ownerSkipsHealth`); the check the new app passes after the swap is not skipped.
-  public func updateNow() {
-    queue.async {
-      switch self.phase {
-      case .waiting where self.forced:
-        self.forcedThreads.byOwner = true
-        return  // already asked: a second press (the window's Install again) never restarts the thread wait
-      case .waiting(let r, _, _), .notice(let r, _, _):
-        let now = self.hooks.awake()
-        self.forced = true
-        self.forcedThreads = ForcedThreads(pressedAt: now)
-        self.forcedThreads.skip = true  // #1827: Restart now only skips the grace window
-        self.forcedThreads.byOwner = true
-        self.graceOver = true
-        self.forcedWait = QuietWait(since: now)
-        self.forcedOwner = self.hooks.ownerActivity()
-        self.forcedWhySaid = nil
-        try? FileManager.default.createDirectory(atPath: self.dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        try? Data().write(to: URL(fileURLWithPath: self.ownerAskedPath))
-        self.audit("update_now", ["version": r.manifest.version])
-        self.phase = .waiting(r, QuietWait(since: r.readyAt), notBefore: now)  // a notice that was out is withdrawn: nothing has moved
-        self.setStatus(.waitingForTurn(version: r.manifest.version))
-      case .final:
-        if !self.forced {  // the automatic path already moved the folder: it goes on with its own looks (a second press changes nothing)
-          self.forced = true
-          self.graceOver = true
-          self.forcedThreads = ForcedThreads(pressedAt: self.hooks.awake())
-          self.forcedThreads.skip = true
-        }
-        self.forcedThreads.byOwner = true
-      default:
-        return
-      }
-      if self.timer == nil, self.forcedTimer == nil {
-        let t = DispatchSource.makeTimerSource(queue: self.queue)
-        t.schedule(deadline: .now() + self.options.quietPoll, repeating: self.options.quietPoll)
-        t.setEventHandler { [weak self] in self?.forcedTimerTick() }
-        self.forcedTimer = t
-        t.resume()
-      }
-      self.tickLocked()
-    }
-  }
-
   /// `manual`: the owner clicked (`checkNow()`): a release that failed today is tried again. A request file is anyone's to write, so it
   /// runs the same check the timer would, with the same backoff.
   func manualCheckLocked(manual: Bool = false) {
@@ -444,31 +392,6 @@ public final class AutoUpdater: @unchecked Sendable {
     case .waiting(let r, let w, _): publishWaiting(r, why: hooks.look(), looked: w.looked)
     case .notice(let r, _, _), .final(let r, _, _, _): setStatus(.ready(version: r.manifest.version))
     case .applying: break
-    }
-  }
-
-  /// `talos-app update` leaves `check-now.json` in the update folder. One look: the file is claimed by renaming it (a second look, or a
-  /// second Talos, finds nothing), read only if it is a small file of the owner's own, and removed whatever it says. True: do the check.
-  private func claimCheckNow() -> Bool {
-    let path = dir + "/" + CheckNowRequest.fileName
-    var st = stat()
-    guard lstat(path, &st) == 0 else { return false }
-    let taken = dir + "/check-now.taken"
-    try? FileManager.default.removeItem(atPath: taken)
-    guard rename(path, taken) == 0 else { return false }
-    defer { try? FileManager.default.removeItem(atPath: taken) }
-    guard (st.st_mode & S_IFMT) == S_IFREG, st.st_uid == getuid(), st.st_size <= off_t(CheckNowRequest.maxBytes) else {
-      audit("check_now_ignored", ["why": "not a small file of the owner's own"])
-      return false
-    }
-    guard let d = FileManager.default.contents(atPath: taken) else { return false }
-    switch CheckNowRequest.evaluate(d, now: hooks.wall()) {
-    case .check:
-      audit("check_now")
-      return true
-    case .ignore(let why):
-      audit("check_now_ignored", ["why": why.rawValue])
-      return false
     }
   }
 
@@ -672,7 +595,7 @@ public final class AutoUpdater: @unchecked Sendable {
     switch d {
     case .install: hooks.onRelease(ReleaseNotes(version: m.version, tag: m.tag))
     case .tooOld: return refuse(m, .tooOld)
-    case .upToDate, .downgrade, .unknownRunning: return setStatus(.upToDate(version: running))
+    case .upToDate, .downgrade, .unknownRunning: return setStatus(agentCodeBehind() ? .finishUpdate(version: running) : .upToDate(version: running))
     }
     if !manual, AutoUpdate.skipped(skippedVersions(), version: m.version, now: hooks.wall()) {  // the owner's own press tries it once
       audit("skipped_version", ["version": m.version])
@@ -707,9 +630,10 @@ public final class AutoUpdater: @unchecked Sendable {
     }
     // the apply script's own look at the checkout comes before any git call of ours in it
     guard stageScript(for: co) else { return refuse(m, .install) }
-    if let why = preflight(co) { return refuse(m, why) }
+    let download = Self.route(for: co) != .clone  // an unpacked download, no git: AutoUpdaterArchive.swift
+    if let why = download ? archivePreflight(co) : preflight(co) { return refuse(m, why) }
     // the release's public commit, fetched now (nothing moves): the swap later needs no network for the code
-    guard fetchCommit(co, m.gitSha) else {
+    guard download || fetchCommit(co, m.gitSha) else {
       audit("commit_not_fetched", ["version": m.version])
       return quiet && mayFetchCommit ? clearAndRetrySoon() : refuse(m, .commit)
     }
@@ -736,33 +660,17 @@ public final class AutoUpdater: @unchecked Sendable {
       try? FileManager.default.removeItem(atPath: folder)
       return refuse(m, .sha256)
     }
-    // the checkout's own install.sh is never run: HEAD must be in the release's history, and the script that checks the zip is the
-    // RELEASE commit's (read out of the object store by a hardened `git show`), not a file an agent could have edited in the folder
-    if let why = historyProblem(co, m.gitSha) {
-      try? FileManager.default.removeItem(atPath: folder)
-      return refuse(m, why)
-    }
-    guard let install = extractInstallScript(co, m.gitSha, into: folder) else {
-      try? FileManager.default.removeItem(atPath: folder)
-      return refuse(m, .checkout)
-    }
-    // (install.sh finds dirname, tr, cat and more by name: the fixed environment keeps the login PATH's folders out of it)
-    guard let checkEnv = applyEnv(deps: false) else {
-      try? FileManager.default.removeItem(atPath: folder)
-      return refuse(m, .checkout)
-    }
-    let r = hooks.run(
-      ["/bin/bash", install, "--from-release", zip, "--sha256", m.zipSha256, "--team", m.teamId, "--check-only"], checkEnv,
-      options.checkTimeout)
-    guard r.ok else {
-      try? FileManager.default.removeItem(atPath: folder)
-      audit("app_check_failed", ["exit": "\(r.status)", "timed_out": r.timedOut ? "1" : "0", "said": String(r.err.suffix(300))])
-      return refuse(m, AutoUpdate.installFailure(exit: r.status), space: AutoUpdate.spaceDetail(fromInstallError: r.err))
+    var plan: ArchivePlan?
+    if download {
+      guard let p = archivePlan(m, zip: zip, folder: folder, quiet: quiet) else { return }
+      plan = p
+    } else if !gitReleaseChecks(m, co, zip: zip, folder: folder) {
+      return
     }
     audit("ready", ["version": m.version])
     // the 2 hours count from here, the moment it could have gone
     let at = hooks.awake()
-    let ready = Ready(manifest: m, zip: zip, checkout: co, dest: dest, checkedAt: now, readyAt: at)
+    let ready = Ready(manifest: m, zip: zip, checkout: co, dest: dest, checkedAt: now, readyAt: at, archive: plan)
     draftWatch = DraftWatch()  // a new release starts its own count
     phase = .waiting(ready, QuietWait(since: at), notBefore: at)
     lastRelayLook = -.infinity
@@ -790,15 +698,6 @@ public final class AutoUpdater: @unchecked Sendable {
     }
   }
 
-  /// A failed release: said once per version and reason, and not tried again for a day.
-  private func refuse(_ m: ReleaseManifest, _ why: AutoUpdate.Failure, space: String? = nil) {
-    audit("refused", ["version": m.version, "why": why.rawValue])
-    noteFailed(m.version)
-    let line = AutoUpdate.failedLine(m.version, why: why, old: options.appVersion ?? "this version", detail: space)
-    fail(line, why: why, detail: why == .dirty ? dirtyDetail : nil)
-    sayOnce(m.version + "|" + why.rawValue, line)
-  }
-
   /// git by full path, looked for once (`Options.gitPath` names one for a test).
   lazy var resolvedGit: String? = options.gitPath ?? HardenedGit.resolve()
 
@@ -810,6 +709,7 @@ public final class AutoUpdater: @unchecked Sendable {
     guard gateOK(r) else { return }  // before anything moves (the owner's Update now, and every other way in)
     phase = .idle(next: nextCheck(r.checkedAt))
     setStatus(.preparing(version: m.version))
+    if r.archive != nil { return prepareArchive(r, owner: owner) }
     // a copy of the script: the checkout it moves may hold the original. Its --preflight comes before any git call of ours in the checkout
     guard stageScript(for: r.checkout) else { return refuseApply(m, .install) }
     if let why = preflight(r.checkout) { return refuseApply(m, why) }
@@ -848,10 +748,12 @@ public final class AutoUpdater: @unchecked Sendable {
   /// The swap, in a session of its own (it quits this app).
   private func swap(_ r: Ready, ref: String) {
     let m = r.manifest
-    let argv = swapArgv(r, ref: ref)
-    // the checkout must be on the release's commit right now (an agent could have moved it since the prepare): else nothing starts
-    var headWhy: AutoUpdate.Failure? = preflight(r.checkout)
-    if headWhy == nil, git(r.checkout, ["rev-parse", "HEAD"])?.lowercased() != m.gitSha.lowercased() { headWhy = .checkout }
+    let argv = r.archive.map { archiveSwapArgv(r, $0) } ?? swapArgv(r, ref: ref)
+    // the checkout must be on the release's commit right now (an agent could have moved it since the prepare): else nothing starts.
+    // A download has not moved yet: it must still be unchanged (the script looks again right before it renames)
+    var headWhy: AutoUpdate.Failure? = r.archive == nil ? preflight(r.checkout) : archivePreflight(r.checkout)
+    if headWhy == nil, r.archive == nil, git(r.checkout, ["rev-parse", "HEAD"])?.lowercased() != m.gitSha.lowercased() { headWhy = .checkout }
+    let env: () -> [String: String]? = { r.archive == nil ? self.applyEnv(deps: true) : self.archiveEnv() }
     if let why = headWhy {
       // `restore` drops the pending record only when the way back worked: otherwise it stays and the next look settles it again
       restore(r, ref: ref)
@@ -863,8 +765,8 @@ public final class AutoUpdater: @unchecked Sendable {
     if forced && hooks.sdkMainUp() { hooks.post(AutoUpdate.sdkRestartLine) }  // the preflight passed: only the spawn can still refuse
     let agentDown = agentDownAtPress(forced && forcedThreads.byOwner)
     writeRestartedList(m.version)  // the background-helper threads in a turn right now; cleared if the spawn refuses
-    if let guardEnv = applyEnv(deps: true) { armGuard(argv, env: guardEnv) }  // AutoUpdaterGuard.swift
-    guard var p = readPending(), let swapEnv = applyEnv(deps: true), let pid = hooks.spawn(argv, swapEnv, dir + "/apply.log") else {
+    if let guardEnv = env() { armGuard(argv, env: guardEnv) }  // AutoUpdaterGuard.swift
+    guard var p = readPending(), let swapEnv = env(), let pid = hooks.spawn(argv, swapEnv, dir + "/apply.log") else {
       clearRestartedList()
       restore(r, ref: ref)
       hooks.draftSettled(m.version, .neverStarted)  // nothing quit: the text is still in Main's box
@@ -882,24 +784,6 @@ public final class AutoUpdater: @unchecked Sendable {
     audit("applying", ["version": m.version, "pid": "\(pid)", "from": options.appVersion ?? ""])
     setStatus(.restarting(version: m.version))
     phase = .applying(pid: pid)
-  }
-
-  /// The checkout back where it was (`--restore`), its packages installed again.
-  private func restore(_ r: Ready, ref: String) {
-    let out = runApply(
-      ["--restore", "--checkout", r.checkout, "--commit", r.manifest.gitSha, "--to", ref, "--repo-url", options.repoURL, "--release-version", r.manifest.version, "--result", dir + "/restore.json"], deps: true,
-      timeout: options.prepareTimeout)
-    audit("restore", ["ok": out.ok ? "1" : "0", "exit": "\(out.status)"])
-    // called only while this process owns the record; one that could not be put back stays, and the next look settles it
-    if out.ok { removePending() }
-  }
-
-  private func refuseApply(_ m: ReleaseManifest, _ why: AutoUpdate.Failure) {
-    audit("apply_refused", ["version": m.version, "why": why.rawValue])
-    noteFailed(m.version)
-    let line = AutoUpdate.failedLine(m.version, why: why, old: options.appVersion ?? "this version")
-    fail(line, why: why, detail: why == .dirty ? dirtyDetail : nil)
-    sayOnce(m.version + "|" + why.rawValue, line)
   }
 
   /// True when nothing is pending (any more). A pending update is settled at most once: its record goes when its line is posted.
@@ -926,6 +810,7 @@ public final class AutoUpdater: @unchecked Sendable {
       return false
     case .updated:
       audit("updated", ["version": p.version, "from": p.old_version])
+      if p.archive == true { cleanupArchive(p.checkout) }  // healthy: only now may the folder before go
       noteKitWarning(result, version: p.version)  // before the line: the warning row first (AutoUpdaterRecords.swift)
       (hooks.postKept ?? hooks.post)(AutoUpdate.updatedLine(p.version, restarted: p.restartedMain, stoppedWork: stoppedWork(p)))
       sayKitWarning(result, version: p.version)
@@ -949,7 +834,7 @@ public final class AutoUpdater: @unchecked Sendable {
         // checkout's code too, before the line, or the line says how to finish
         let wasDown = p.agent_was_down == true
         var line = wasDown ? AutoUpdate.agentStillDownLine(p.version, old: old) : AutoUpdate.unhealthyLine(p.version, old: old)
-        if readableForRestore(p.checkout), let head = git(p.checkout, ["rev-parse", "HEAD"]), hooks.bridgeNotOn(head) {
+        if p.archive == true || readableForRestore(p.checkout), let head = codeHead(p.checkout), hooks.bridgeNotOn(head) {
           let r = hooks.restartMainOnto(head)
           audit("rollback_restart_main", ["answer": "\(r)"])
           if r == .notYet {

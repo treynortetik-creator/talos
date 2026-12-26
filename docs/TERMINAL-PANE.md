@@ -1,6 +1,7 @@
 # The Terminal pane (Mac app)
 
-The Terminal pane is the owner's own shell, shown beside a thread in the Talos window of the Mac app. It is a native view
+The Terminal pane is the owner's own shell, shown beside a thread in the Talos window of the Mac app (over the chat in a
+window narrower than 1,024 points, see "In a narrow window"). It is a native view
 (SwiftTerm) laid over a slot the web app reserves. On every other device the slot shows "Terminal is available in the Talos
 Mac app".
 
@@ -51,6 +52,14 @@ older Mac app, a browser, the phone) the page sends neither message and shows it
   Smaller, and the Mac app shows nothing, so keep readable placeholder content in the slot.
 - The native view covers the slot completely and is opaque. Anything the page draws inside the slot is hidden while the
   pane shows; anything the page draws over the slot (a menu, a tooltip) is hidden too, so send `rect: null` while one is open.
+
+### In a narrow window
+
+Below 1,024 points there is no pane column. A Run in Terminal, or Show Terminal under the command it ran, lays the same slot
+over the whole chat (`TerminalOver` in `Panes.tsx`), with Back to chat above it. It is the same `shell_pane` message with
+another rect: the Mac app does nothing different. Back sends `rect: null`, so the shells keep running. A refused Run goes back
+to the chat by itself, where the line under the command says why. In a window that is made wider the terminal stands in the
+column.
 
 ### `shell_pane_close`: the owner closed the pane
 

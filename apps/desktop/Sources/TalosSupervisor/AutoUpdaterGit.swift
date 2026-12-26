@@ -8,6 +8,9 @@ extension AutoUpdater {
   /// Where the script's own answer to a `--preflight` goes.
   var preflightPath: String { dir + "/preflight.json" }
 
+  /// The archive half of the apply script, copied and run beside it.
+  var archiveScriptPath: String { dir + "/auto-update-apply-archive.sh" }
+
   /// The apply script's copy, made afresh from the app's own (`Options.applyScript`). False when there is none or it could not be
   /// made: the checkout's own copy is never used, it is a file an agent can write.
   func stageScript(for co: String) -> Bool {
@@ -16,6 +19,13 @@ extension AutoUpdater {
     try? FileManager.default.removeItem(atPath: scriptPath)
     guard (try? FileManager.default.copyItem(atPath: source, toPath: scriptPath)) != nil else { return false }
     chmod(scriptPath, 0o700)
+    // the half the archive modes read, from the same place (never the checkout's)
+    let half = (source as NSString).deletingPathExtension + "-archive.sh"
+    try? FileManager.default.removeItem(atPath: archiveScriptPath)
+    if FileManager.default.fileExists(atPath: half) {
+      guard (try? FileManager.default.copyItem(atPath: half, toPath: archiveScriptPath)) != nil else { return false }
+      chmod(archiveScriptPath, 0o700)
+    }
     return true
   }
 
@@ -30,7 +40,14 @@ extension AutoUpdater {
     guard let g = resolvedGit else { return nil }
     var base = hooks.env()
     if let p = BundledTools.appending(toPath: base["PATH"], dir: BundledTools.dir) { base["PATH"] = p }
-    return HardenedGit.scriptEnv(from: base, git: g, deps: deps).merging(hooks.testScriptEnv()) { _, new in new }
+    var env = HardenedGit.scriptEnv(from: base, git: g, deps: deps)
+    // the modes that run install.sh (--prepare, --restore) get the app's own python the way every launch does, never one the login
+    // environment merely names (`BundledPython.current` is the app's answer)
+    if deps, let py = hooks.appPython() {
+      env = BundledPython.apply(to: env, python: py)
+      env["TALOS_APP_HOME"] = options.talosHome  // the script takes the app's python only from inside <TALOS_APP_HOME>/python
+    }
+    return env.merging(hooks.testScriptEnv()) { _, new in new }
   }
 
   /// One run of the apply script with a fixed environment (`HardenedGit.scriptEnv`) and the resolved git by full path (`--git`).
@@ -46,6 +63,38 @@ extension AutoUpdater {
     if gitRun(co, ["merge-base", "--is-ancestor", "HEAD", sha], timeout: 30)?.ok == true { return nil }
     if gitRun(co, ["merge-base", "--is-ancestor", sha, "HEAD"], timeout: 30)?.ok == true { return .olderRelease }
     return .localCommits
+  }
+
+  /// The git route's look at a downloaded zip: the history, then the RELEASE commit's install.sh checks the app. False: refused, said.
+  func gitReleaseChecks(_ m: ReleaseManifest, _ co: String, zip: String, folder: String) -> Bool {
+    // the checkout's own install.sh is never run: HEAD must be in the release's history, and the script that checks the zip is the
+    // RELEASE commit's (read out of the object store by a hardened `git show`), not a file an agent could have edited in the folder
+    if let why = historyProblem(co, m.gitSha) {
+      try? FileManager.default.removeItem(atPath: folder)
+      refuse(m, why)
+      return false
+    }
+    guard let install = extractInstallScript(co, m.gitSha, into: folder) else {
+      try? FileManager.default.removeItem(atPath: folder)
+      refuse(m, .checkout)
+      return false
+    }
+    // (install.sh finds dirname, tr, cat and more by name: the fixed environment keeps the login PATH's folders out of it)
+    guard let checkEnv = applyEnv(deps: false) else {
+      try? FileManager.default.removeItem(atPath: folder)
+      refuse(m, .checkout)
+      return false
+    }
+    let r = hooks.run(
+      ["/bin/bash", install, "--from-release", zip, "--sha256", m.zipSha256, "--team", m.teamId, "--check-only"], checkEnv,
+      options.checkTimeout)
+    guard r.ok else {
+      try? FileManager.default.removeItem(atPath: folder)
+      audit("app_check_failed", ["exit": "\(r.status)", "timed_out": r.timedOut ? "1" : "0", "said": String(r.err.suffix(300))])
+      refuse(m, AutoUpdate.installFailure(exit: r.status), space: AutoUpdate.spaceDetail(fromInstallError: r.err))
+      return false
+    }
+    return true
   }
 
   /// The release commit's own install.sh, written into `folder` (the updater's, 0700) as `install-check/scripts/install.sh`; nil when
@@ -135,7 +184,7 @@ extension AutoUpdater {
     guard let build = hooks.relayBuild(), let hex = AutoUpdate.relayHex(build) else { return nil }
     let sha = r.manifest.gitSha.lowercased()
     if sha.hasPrefix(hex) || hex.hasPrefix(sha) { return nil }
-    guard preflight(r.checkout) == nil else { return nil }  // a folder that is not a plain clone is not asked anything
+    guard r.archive == nil, preflight(r.checkout) == nil else { return nil }  // a folder that is not a plain clone is not asked anything
     guard gitRun(r.checkout, ["cat-file", "-e", hex + "^{commit}"], timeout: 30)?.ok == true else { return nil }
     return gitRun(r.checkout, ["merge-base", "--is-ancestor", hex, sha], timeout: 30)?.ok == true ? build : nil
   }

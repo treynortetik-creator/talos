@@ -81,7 +81,8 @@ ROBOT_PREFIXES = ("<scheduled-task", "<scheduled-cron", "<cross-session-message"
                   "<task-notification", "<system-reminder", "<command-name", "<command-message",
                   "<local-command")
 # The fixed lines the bridge types to a session so it calls read_inbound (not the owner's words, so nothing in them names a note).
-POINTER_LINE = re.compile(r"^Talos: new message (?:for the main session|in this thread)\. Call read_inbound\.$")
+# With the second one the message follows, and the bridge has already named its notes in it.
+POINTER_LINE = re.compile(r"^Talos: new message (?:(?:for the main session|in this thread)\. Call read_inbound\.$|for the main session, already read for you: )")
 SLASH = re.compile(r"^/[A-Za-z][\w:\-]*(?:\s|$)")
 
 CONNECTORS = {"of", "the", "and", "vs", "for", "de", "van", "von", "la", "di", "da", "le", "du"}

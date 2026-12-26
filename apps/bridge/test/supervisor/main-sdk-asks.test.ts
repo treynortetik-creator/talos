@@ -97,6 +97,7 @@ async function world(o: { cards?: boolean; mode?: string; spawn?: boolean } = {}
   raiseMainWake(home)
   await host.tick()
   const child = sdk.last()
+  await eventually(() => expect(child.inputs).toHaveLength(1)) // the turn begins once the bridge was asked for the message
   const opts = child.options as {
     canUseTool: Can
     onUserDialog: (r: unknown, o: unknown) => Promise<unknown>

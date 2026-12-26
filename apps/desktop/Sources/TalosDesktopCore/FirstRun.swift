@@ -22,6 +22,8 @@ public enum FirstRun {
     public var paths: [String: String]
     /// `bun --version`, parsed. nil = not read.
     public var bunVersion: String?
+    /// The app's own python (`BundledPython.live`): nil = this app carries none, no row.
+    public var python: BundledPython.Status?
     /// Main runs on the SDK (desktop.json says so now): tmux is optional and the first start asks for no dev-channel answer.
     public var mainOnSdk: Bool
     /// On the SDK: the SDK host reports Main up.
@@ -31,7 +33,7 @@ public enum FirstRun {
       claudeVersion: String? = nil, authSignedIn: Bool? = nil, bunPath: String? = nil, tmuxVersionOutput: String? = nil,
       bridgeEnvPresent: Bool = false, agentDir: String = "~/talos-agent", agentDirTrusted: Bool? = nil, home: String,
       talosAppFound: Bool? = nil, setupDone: Bool? = nil, agentFolderProblem: String? = nil,
-      paths: [String: String] = [:], bunVersion: String? = nil, mainOnSdk: Bool = false, sdkMainUp: Bool = false
+      paths: [String: String] = [:], bunVersion: String? = nil, python: BundledPython.Status? = nil, mainOnSdk: Bool = false, sdkMainUp: Bool = false
     ) {
       self.claudeVersion = claudeVersion
       self.authSignedIn = authSignedIn
@@ -48,6 +50,7 @@ public enum FirstRun {
       self.bunVersion = bunVersion
       self.mainOnSdk = mainOnSdk
       self.sdkMainUp = sdkMainUp
+      self.python = python
     }
   }
 
@@ -84,6 +87,13 @@ public enum FirstRun {
       } else {
         r.append(Row(id: "agentfolder", title: "Agent folder: \(i.agentDir)", state: .ok))
       }
+    }
+    switch i.python {
+    case .none: break
+    case .some(.ready): r.append(Row(id: "python", title: "Talos's own python", state: .ok))
+    case .some(.working): r.append(Row(id: "python", title: "Talos's own python", state: .unknown("Being set up. Check again in a moment.")))
+    case .some(.failed(let why)):
+      r.append(Row(id: "python", title: "Talos's own python", state: .fix("Talos could not set it up: \(why). Press Try again.")))
     }
     if let v = i.claudeVersion, !v.isEmpty {
       r.append(Row(id: "claude", title: "claude \(v)", state: .ok))

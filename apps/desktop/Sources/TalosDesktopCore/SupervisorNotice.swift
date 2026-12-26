@@ -401,9 +401,12 @@ public enum TalosHomeChange {
     case restartNeeded
   }
 
-  public static func plan(built: String, wanted: String, workersMayRun: Bool) -> Plan {
+  /// `pythonBundled`: the app carries its own python, which sits in the home it was copied to at launch. A manager moved to another home
+  /// would find that python inside the old one, outside the new home's own tree, and refuse it; so the move waits for a restart (the
+  /// copy is made again for the new home at the next launch).
+  public static func plan(built: String, wanted: String, workersMayRun: Bool, pythonBundled: Bool = false) -> Plan {
     if same(built, wanted) { return .same }
-    return workersMayRun ? .restartNeeded : .move
+    return workersMayRun || pythonBundled ? .restartNeeded : .move
   }
 
   /// Two spellings of one folder (a trailing slash, `/./`) are the same home.

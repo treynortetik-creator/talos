@@ -11,7 +11,7 @@ afterEach(async () => {
 
 const B = '`'
 const FENCE = B.repeat(3)
-const NOTE = 'Commands go in a ```sh block so Run appears:'
+const NOTE = 'Already sent, so do not send it again. Next time put a command in its own ```sh block so Run appears:'
 const say = async (t: string) => {
   h ??= await startHarness()
   const res = await h.bridge.callTool('reply', { thread_id: 'general', text: t })

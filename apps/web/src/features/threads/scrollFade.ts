@@ -4,6 +4,10 @@ const SCROLLERS = 'table, pre > code'
 
 function mark(el: Element): void {
   el.toggleAttribute('data-more-right', el.scrollLeft + el.clientWidth < el.scrollWidth - 1)
+  // Wrap shows only where it does something: a line is wider than the block, or the block is wrapped now and can go back.
+  const pre = el.closest('pre')
+  const wrap = pre?.querySelector<HTMLElement>('[data-wrap-code]')
+  if (wrap) wrap.hidden = el.scrollWidth <= el.clientWidth + 1 && !pre?.hasAttribute('data-wrap')
 }
 
 /** Marks each table and code block that has more to its right, so app.css can fade that edge. */

@@ -143,7 +143,9 @@ extension Supervisor {
   func fellBackTellTick() {
     guard let line = mainRuntime.fellBackTell, phase == .running else { return }
     mainRuntime.fellBackTell = nil
-    _ = postToPhone { _ in line }
+    guard recovery.saidStopped else { _ = postToPhone { _ in line }; return }
+    recovery.saidStopped = false
+    postAsTalos(CrashPost.runsAgain + " " + line)
   }
 
   /// With Main settled on the SDK, no pane and no SDK child, a stop the helper wrote (`SdkMainSwitchCheck.giveUpReasons` in supervisor-status.json:
@@ -162,5 +164,9 @@ extension Supervisor {
     mainRuntime.desired = .cli
     audit("main_sdk_gave_up", ["reason": stop.reason])
     mainRuntime.fellBackTell = SdkMainSwitchCheck.fellBackLine(reason: stop.reason, note: stop.note)
+    // At once, and not with the line above: the pane can stand at a question of Claude Code for as long as nobody is at the Mac.
+    if stop.reason != "start_failed", stop.startId == nil || stop.startId != mainRuntime.stopAtOpening {
+      postStopLine(asTalos: true) { _ in CrashPost.stoppedInARow }
+    }
   }
 }

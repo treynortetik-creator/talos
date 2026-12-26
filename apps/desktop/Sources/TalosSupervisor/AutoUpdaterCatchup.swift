@@ -31,8 +31,13 @@ struct CatchupRun {
   var helperDone = false
   /// No Main runs (`.notNeeded`): there is no bridge to prove, only the helper.
   var noMain = false
+  /// Setup had never finished and no Main was up right before the move (`AutoUpdate.Pending.setup_unfinished`, kept in the record too).
+  var setupUnfinished = false
   /// A run that a quit or a crash cut off: the checkout is already on the commit, so the wait is followed by the restarts, not by a move.
   var resumed = false
+  /// The code folder is a download without git (AutoUpdaterCatchupArchive.swift). `tree`: the app's own code is unpacked beside it.
+  var archive = false
+  var tree: String?
   /// Why the last look was not quiet (`AutoUpdater.catchupReasons`: fixed words and thread ids only, never pane text); empty: it was quiet.
   var lastWhy: [String] = []
   /// When (awake) `catchup_waiting` was last logged: once a minute at most.
@@ -54,25 +59,35 @@ extension AutoUpdater {
   /// crash cut off, and the next launch finishes it or puts it right (`catchupResume`).
   var catchupPendingPath: String { dir + "/catchup-pending.json" }
 
-  private func catchupWritePending(_ run: CatchupRun) -> Bool {
-    let o: [String: String] = [
+  /// `moved`: a download is wholly in place (a cut before that is put back, `archiveCatchupMend`).
+  func catchupWritePending(_ run: CatchupRun, moved: Bool = false) -> Bool {
+    var o: [String: String] = [
       "commit": run.commit, "old_head": run.head, "ref": run.ref, "key": run.key, "mode": hooks.sdkMainUp() ? "sdk" : "cli",
       "at": ISOTime.string(hooks.wall()),
     ]
+    if run.archive { o["checkout"] = run.checkout }  // named: a cut between two renames leaves no folder to find it by
+    if moved { o["moved"] = "1" }
+    if run.setupUnfinished { o["setup_unfinished"] = "1" }
     guard let d = try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys]) else { return false }
     try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     return (try? AtomicFile.write(d, to: catchupPendingPath, mode: 0o600)) != nil
   }
 
+  func catchupPendingRecord() -> [String: String]? {
+    guard let d = FileManager.default.contents(atPath: catchupPendingPath), d.count < 4096 else { return nil }
+    return (try? JSONSerialization.jsonObject(with: d)) as? [String: String]
+  }
+
   /// The run that `catchup-pending.json` names, nil when there is none or it cannot be read.
   private func catchupCutOff(_ co: String) -> CatchupRun? {
-    guard let d = FileManager.default.contents(atPath: catchupPendingPath), d.count < 4096,
-      let p = (try? JSONSerialization.jsonObject(with: d)) as? [String: String],
+    guard let p = catchupPendingRecord(),
       let commit = p["commit"], let old = p["old_head"], let ref = p["ref"], let key = p["key"], Self.isCommit(commit), Self.isCommit(old)
     else { return nil }
     var run = CatchupRun(
       checkout: co, head: old, commit: commit, ref: ref, key: key, wait: QuietWait(since: hooks.awake()), owner: hooks.ownerActivity())
     run.resumed = true
+    run.archive = p["checkout"] != nil
+    run.setupUnfinished = p["setup_unfinished"] != nil
     run.since = ISOTime.parse(p["at"] ?? "") ?? hooks.wall()  // a restart the cut-off run did get to counts as proof; an older start does not
     return run
   }
@@ -91,7 +106,7 @@ extension AutoUpdater {
     return true
   }
 
-  private func catchupClearPending() { try? FileManager.default.removeItem(atPath: catchupPendingPath) }
+  func catchupClearPending() { try? FileManager.default.removeItem(atPath: catchupPendingPath) }
 
   /// A run that was cut off, by what the checkout is on now: the new commit (the move happened: restart and prove, as a live run does), the
   /// old head (it never moved: the record goes and the normal look follows), anything else (somebody moved it: the record goes, said once).
@@ -176,7 +191,7 @@ extension AutoUpdater {
   func feedKeepsOffer(_ s: UpdateStatus) -> Bool {
     guard isChecking, catchupBackoff != nil else { return false }
     switch s {
-    case .checking, .upToDate, .idle, .couldntCheck, .off, .failed: return true
+    case .checking, .upToDate, .idle, .couldntCheck, .off, .failed, .finishUpdate: return true
     default:
       catchupBackoff = nil
       return false
@@ -249,10 +264,11 @@ extension AutoUpdater {
   /// A failure that may pass (a fetch, the packages, a proof that came late, a wait that ended): counted, and tried again on the next launch
   /// until `catchupMaxTries`; then the pair stops for good and the notice is the last word. The failure is in the window every time and
   /// in the thread once per reason (`line`: other words for it).
-  private func catchupTransient(
+  func catchupTransient(
     _ key: String, _ why: AutoUpdate.Failure, line: String? = nil, say: Bool = true, clearPending: Bool = true, beforeMove: Bool = false,
     reasons: [String] = []
   ) {
+    if let r = catchup, r.archive { discardNext(r.checkout) }
     // a busy-capped pair stays open for "never quiet" and for a failure before anything moved (a fetch, the script, the checks); a failure
     // after the move (the prepare, the proof, a rollback) is counted like any other and ends the back-off, or it would be run every hour
     if catchupCurrentRecord(key)?.hasPrefix("gave_up:busy") == true, why == .busy || (beforeMove && why != .rollbackFailed) {
@@ -276,7 +292,7 @@ extension AutoUpdater {
     sayOnce("catchup|" + key + "|" + why.rawValue, words)
   }
 
-  private static func isCommit(_ s: String?) -> Bool {
+  static func isCommit(_ s: String?) -> Bool {
     guard let s, s.count == 40 else { return false }
     return s.allSatisfy { $0.isHexDigit && $0.isASCII && !$0.isUppercase }
   }
@@ -287,18 +303,20 @@ extension AutoUpdater {
     let skip = { (why: String) in self.audit("catchup_skipped", ["why": why]) }
     guard let commit = options.bundledCommit?.lowercased(), Self.isCommit(commit) else { return skip("no_bundled_commit") }
     guard let version = options.appVersion, !AutoUpdate.isTranslocated(options.appPath) else { return skip("no_version_or_translocated") }
+    guard archiveCatchupMend(version: version) else { return skip("not_put_back") }
     // the same checkout the updater uses: a recorded or stamped clone Talos manages, never an owner's own code folder
     guard let co = hooks.checkout() else { return skip("no_managed_checkout") }
+    let download = Self.route(for: co) != .clone  // no git: AutoUpdaterCatchupArchive.swift
     guard stageScript(for: co) else { return skip("no_script") }
-    guard catchupUnmix(co, version: version) else { return skip("not_put_back") }
-    if let why = preflight(co) {
+    guard download || catchupUnmix(co, version: version) else { return skip("not_put_back") }
+    if let why = download ? archivePreflight(co) : preflight(co) {
       if why == .dirty {  // the owner can fix this one: said once, not only logged
         let line = AutoUpdate.failedLine(version, why: .dirty, old: "the older agent code")
         sayOnce("catchup|dirty|" + commit, line)
       }
       return skip("checkout_" + why.rawValue)
     }
-    guard let head = git(co, ["rev-parse", "HEAD"])?.lowercased() else { return skip("no_head") }
+    guard let head = codeHead(co) else { return skip("no_head") }
     if FileManager.default.fileExists(atPath: catchupPendingPath), catchupResume(co: co, head: head, version: version, on: on) { return }
     if head == commit { return skip("same_commit") }
     let key = commit + "|" + head
@@ -308,18 +326,19 @@ extension AutoUpdater {
       if !rec.hasPrefix("tries:") { return skip(rec.hasPrefix("gave_up") ? "gave_up_after_tries" : "already_tried") }
       if catchupTries(key) >= Self.catchupMaxTries { return skip("gave_up_after_tries") }
     }
-    guard fetchCommit(co, commit) else {
+    guard download || fetchCommit(co, commit) else {
       if hooks.offline() { return skip("offline") }  // not the app's fault, and not held against the pair
       return catchupTransient(key, .commit, beforeMove: true)
     }
     // only forward: a checkout that is ahead of this app's commit is left to the normal updater (never moved back)
-    if gitRun(co, ["merge-base", "--is-ancestor", commit, "HEAD"])?.ok == true {
+    if download ? !archiveBehind(co) : gitRun(co, ["merge-base", "--is-ancestor", commit, "HEAD"])?.ok == true {
       catchupNote(key, "head_ahead")
       return skip("head_ahead")
     }
-    let ref = git(co, ["symbolic-ref", "--quiet", "--short", "HEAD"]) ?? head
-    let run = CatchupRun(
+    let ref = download ? head : git(co, ["symbolic-ref", "--quiet", "--short", "HEAD"]) ?? head
+    var run = CatchupRun(
       checkout: co, head: head, commit: commit, ref: ref, key: key, wait: QuietWait(since: hooks.awake()), owner: hooks.ownerActivity())
+    run.archive = download
     guard on, !busyCapped else {  // automatic updates are off, or its wait never ended: the owner is offered the step, and it runs on their press
       if on { catchupBackoff = run; catchupRetryAt = hooks.awake() } else { catchupOffer = run }
       audit("catchup_offered", ["commit": String(commit.prefix(12)), "head": String(head.prefix(12))])
@@ -328,13 +347,18 @@ extension AutoUpdater {
     }
     audit("catchup_waiting", ["commit": String(commit.prefix(12)), "head": String(head.prefix(12))])
     catchup = run
+    if download { setStatus(.finishUpdate(version: version)) }  // while it waits the window says what is old, with the button
   }
 
   /// The window's Finish update: the same run, with the owner's yes.
   public func finishCatchup() {
     queue.async {
-      let waiting = self.catchup.flatMap { $0.proving ? nil : $0 }
-      guard var run = self.catchupOffer ?? self.catchupBackoff ?? waiting else { return }
+      if self.catchup?.proving == true { return }  // it is going in already
+      let waiting = self.catchup
+      guard var run = self.catchupOffer ?? self.catchupBackoff ?? waiting ?? self.archiveCatchupRun() else {
+        self.setStatus(.preparing(version: self.options.appVersion ?? ""))  // the window shows this already: it must not stay
+        return self.setStatus(.idle)
+      }
       self.catchupOffer = nil
       run.byOwner = true
       run.cap = nil  // the owner's press waits the full time, and a wait that never ends is counted as before
@@ -372,6 +396,7 @@ extension AutoUpdater {
       switch run.wait.look(quiet: quiet, now: now, cap: run.cap ?? options.quietCap) {
       case .go:
         run.agentWasDown = agentDownAtPress(run.byOwner)
+        run.setupUnfinished = (!run.resumed || run.setupUnfinished) && skipsMainGates
         guard run.resumed else { return catchupMove(run, now: now) }
         run.proving = true  // already moved: only the restarts and their proof are left
         run.deadline = now + options.healthWait
@@ -387,6 +412,7 @@ extension AutoUpdater {
           sayOnce("catchup|offer|" + run.key, AutoUpdate.finishUpdateLine(options.appVersion ?? ""))
         }
         catchup = run
+        if run.byOwner, !quiet { setStatus(.finishWaiting(version: options.appVersion ?? "", why: why)) }  // never "Getting ready" while it only waits
       case .gaveUp:
         audit("gave_up_waiting", ["for": "catchup", "why": Self.catchupReasonText(run.lastWhy)])
         if run.cap != nil {  // a back-off retry: never counted, the offer stays and the next retry comes later
@@ -416,7 +442,7 @@ extension AutoUpdater {
     if !run.mainDone {
       var answer = hooks.restartMainOnto(run.commit)
       // #1872: a Main sitting at sign-in (starting, never up) on a Mac whose setup never finished is no Main to wait for: as if none ran
-      if answer == .notYet, skipsMainGates { answer = .notNeeded }
+      if answer != .started, provenWithoutMain(run.setupUnfinished) { answer = .notNeeded }
       switch answer {
       case .started:
         run.mainDone = true
@@ -439,6 +465,11 @@ extension AutoUpdater {
       case .refused: return catchupRollback(run, why: .unhealthy)
       }
     }
+    // on the SDK its helper takes the restart, and still no Main comes up before the sign-in: the ordinary update's rule (`healthyOnNewApp`)
+    if run.mainDone, !run.noMain, provenWithoutMain(run.setupUnfinished) {
+      audit("healthy_without_main", ["version": options.appVersion ?? ""])
+      run.noMain = true
+    }
     if run.mainDone, run.helperDone, run.noMain || hooks.healthyAfterUpdate(run.commit, run.since), hooks.helperStartedAfter(run.since) {
       return catchupDone(run, proof: run.noMain ? "none" : "ok")
     }
@@ -448,6 +479,7 @@ extension AutoUpdater {
 
   /// The updater's own `--prepare` (the checkout to the app's commit, packages installed), then the restarts.
   private func catchupMove(_ run: CatchupRun, now: Double) {
+    if run.archive { return archiveCatchupMove(run, now: now) }
     setStatus(.preparing(version: options.appVersion ?? ""))
     guard stageScript(for: run.checkout) else { return catchupTransient(run.key, .install, beforeMove: true) }
     if let why = preflight(run.checkout) { return catchupTransient(run.key, why, beforeMove: true) }
@@ -468,9 +500,15 @@ extension AutoUpdater {
       let back = res?.restored != false
       return catchupTransient(run.key, why, line: back ? nil : AutoUpdate.notPutBackLine(options.appVersion ?? "this version"), clearPending: back)
     }
+    catchupProve(run, now: now)
+  }
+
+  /// The code is in place: the restarts, and their proof.
+  func catchupProve(_ run: CatchupRun, now: Double) {
     audit("catchup_prepared", ["commit": String(run.commit.prefix(12))])
     var r = run
     r.proving = true
+    r.setupUnfinished = run.setupUnfinished && skipsMainGates  // a Main that came up during the move is held to the normal proof
     r.since = hooks.wall()
     r.deadline = now + options.healthWait  // for the restart to be accepted; counted again from the acceptance
     catchup = r
@@ -487,6 +525,10 @@ extension AutoUpdater {
 
   private func catchupDone(_ run: CatchupRun, proof: String) {
     audit("catchup_done", ["commit": String(run.commit.prefix(12)), "proof": proof])
+    if run.archive {  // proved: only now may the folder before go, and the note of the kit before
+      cleanupArchive(run.checkout)
+      disarmGuard()
+    }
     catchupClearPending()
     catchupNote(run.key, "done")
     (hooks.postKept ?? hooks.post)(AutoUpdate.updatedLine(options.appVersion ?? "this version", restarted: !run.noMain))
@@ -497,6 +539,10 @@ extension AutoUpdater {
 
   /// The checkout on where it was (`--restore`). True: it is.
   private func catchupRestore(_ run: CatchupRun) -> Bool {
+    if run.archive {
+      _ = catchupWritePending(run)  // no longer "moved": a cut on the way back is put back at the next start too
+      return restoreArchive(run.checkout, to: run.head)
+    }
     let out = runApply(
       applyArgs("--restore", run, extra: ["--to", run.ref, "--result", catchupRestorePath]), deps: true, timeout: options.prepareTimeout)
     audit("catchup_restore", ["ok": out.ok ? "1" : "0", "exit": "\(out.status)"])

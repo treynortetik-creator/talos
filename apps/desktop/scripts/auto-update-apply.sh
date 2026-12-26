@@ -6,8 +6,9 @@
 #   --swap ... --resume the guard (AutoUpdaterGuard.swift): the same swap, cut short; nothing is installed again
 #   --restore           puts the checkout back
 #   --preflight         only the checks; moves nothing
-#   --prepare-archive, --swap --archive, --restore --archive: the same with a sha256-pinned source tarball instead of git, run as
-#                       /bin/bash -p, with a clean environment and tools from TOOL_DIRS only
+#   --prepare-archive, --swap --archive [--resume], --restore --archive, --preflight --archive, --cleanup --archive: the same with a
+#                       sha256-pinned source tarball instead of git (auto-update-apply-archive.sh), run as /bin/bash -p, with a clean
+#                       environment and tools from TOOL_DIRS only
 # Every argument, answer, reason and exit code, and why each check is there: docs/auto-update-apply.md. Change both together.
 # In short: 0 done; 20 refused, nothing moved; 21 failed after the checkout moved; 22 rolled back or rollback_failed; 64 bad arguments.
 # The checkout is a folder an agent can write to, so every git call here runs hardened (g below).
@@ -34,14 +35,14 @@ TOOL_PATH="${TOOL_DIRS// /:}"
 # told by its first argument, --env-cleaned (why, and what is passed: docs/auto-update-apply.md).
 if [ "$ARCHIVE_ARGS" = 1 ] && [ "${1:-}" != --env-cleaned ]; then
   clean=(PATH="$TOOL_PATH" LC_ALL=C LANG=C)
-  for v in HOME USER LOGNAME TALOS_JS_RUNTIME TALOS_APPLY_MAX_BYTES TALOS_APPLY_MAX_ENTRIES HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy; do
+  for v in HOME USER LOGNAME TALOS_JS_RUNTIME TALOS_PYTHON TALOS_APP_HOME TALOS_APPLY_MAX_BYTES TALOS_APPLY_MAX_ENTRIES HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy; do
     [ -z "${!v+x}" ] || clean+=("$v=${!v}")
   done
   exec /usr/bin/env -i "${clean[@]}" "$BASH" -p "$0" --env-cleaned "$@"
 fi
 if [ "$ARCHIVE_ARGS" = 1 ]; then
   # --env-cleaned is not taken on trust: this run's environment must be exactly the kept list (plus what bash itself adds) and PATH the system folders
-  extra="$(/usr/bin/env | /usr/bin/grep -vE '^(PATH|LC_ALL|LANG|HOME|USER|LOGNAME|TALOS_JS_RUNTIME|TALOS_APPLY_MAX_(BYTES|ENTRIES)|(HTTP|HTTPS|NO)_PROXY|(http|https|no)_proxy|PWD|SHLVL|_|OLDPWD|__CF_USER_TEXT_ENCODING)=')"
+  extra="$(/usr/bin/env | /usr/bin/grep -vE '^(PATH|LC_ALL|LANG|HOME|USER|LOGNAME|TALOS_JS_RUNTIME|TALOS_PYTHON|TALOS_APP_HOME|TALOS_APPLY_MAX_(BYTES|ENTRIES)|(HTTP|HTTPS|NO)_PROXY|(http|https|no)_proxy|PWD|SHLVL|_|OLDPWD|__CF_USER_TEXT_ENCODING)=')"
   if [ -n "$extra" ] || [ "$PATH" != "$TOOL_PATH" ]; then
     echo "auto-update-apply: --env-cleaned is only for the script's own clean re-run: the environment holds more than the kept variables, or PATH is not the system folders" >&2
     exit 64
@@ -63,18 +64,19 @@ while [ $# -gt 0 ]; do
       shift 2 ;;
     --archive) ARCHIVE=1; shift ;;
     --resume) RESUME=1; shift ;;
-    --prepare|--swap|--restore|--preflight|--prepare-archive) [ -z "$MODE" ] || { echo "auto-update-apply: one mode only" >&2; exit 64; }; MODE="${1#--}"; shift ;;
+    --prepare|--swap|--restore|--preflight|--prepare-archive|--cleanup|--move-in) [ -z "$MODE" ] || { echo "auto-update-apply: one mode only" >&2; exit 64; }; MODE="${1#--}"; shift ;;
     *) echo "auto-update-apply: unknown argument $1" >&2; exit 64 ;;
   esac
 done
 [ -n "$MODE" ] && [ -n "$CHECKOUT" ] && [ -n "$RESULT" ] || { echo "auto-update-apply: a mode, --checkout and --result are required" >&2; exit 64; }
 SEMVER_RE='^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$'
-if [ "$RESUME" = 1 ] && { [ "$MODE" != swap ] || [ "$ARCHIVE" = 1 ] || [ -z "$HEALTH" ] || [ -z "$NEWV" ]; }; then
-  echo "auto-update-apply: --resume goes with a git --swap that has --health-file and --version" >&2; exit 64
+if [ "$RESUME" = 1 ] && { [ "$MODE" != swap ] || [ -z "$HEALTH" ] || [ -z "$NEWV" ]; }; then
+  echo "auto-update-apply: --resume goes with a --swap that has --health-file and --version" >&2; exit 64
 fi
 if [ "$RESUME" = 1 ] && ! [[ "$NEWV" =~ $SEMVER_RE ]]; then echo "auto-update-apply: --version is X.Y.Z" >&2; exit 64; fi
 if [ "$ARCHIVE" = 1 ]; then
-  case "$MODE" in swap|restore) ;; *) echo "auto-update-apply: --archive goes with --swap or --restore" >&2; exit 64 ;; esac
+  case "$MODE" in swap|move-in|restore|preflight|cleanup) ;; *) echo "auto-update-apply: --archive goes with --swap, --move-in, --restore, --preflight or --cleanup" >&2; exit 64 ;; esac
+elif [ "$MODE" = cleanup ] || [ "$MODE" = move-in ]; then echo "auto-update-apply: --$MODE goes with --archive" >&2; exit 64
 fi
 if [ "$ARCHIVE" = 1 ] || [ "$MODE" = prepare-archive ]; then
   while [ "${CHECKOUT%/}" != "$CHECKOUT" ]; do CHECKOUT="${CHECKOUT%/}"; done
@@ -95,11 +97,14 @@ case "$MODE" in
     [ -n "$TARBALL" ] && [[ "$PIN" =~ ^[0-9a-f]{64}$ ]] && [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] && [[ "$NEWV" =~ $SEMVER_RE ]] \
       && { [ "$TAG" = "$NEWV" ] || [ "$TAG" = "v$NEWV" ] || [ "$TAG" = "mac-v$NEWV" ]; } \
       || { echo "auto-update-apply: --prepare-archive needs --tarball, --sha256, --commit (a full id), --version (X.Y.Z) and --tag (that, v<that> or mac-v<that>)" >&2; exit 64; } ;;
+  move-in)
+    [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] && [[ "$NEWV" =~ $SEMVER_RE ]] && [[ "$TREE" =~ ^[0-9a-f]{64}$ ]] \
+      || { echo "auto-update-apply: --move-in needs --commit (a full id), --version (X.Y.Z) and --tree-sha256 (what --prepare-archive printed)" >&2; exit 64; } ;;
   swap)
     if [ "$ARCHIVE" = 1 ]; then
       [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] && [[ "$NEWV" =~ $SEMVER_RE ]] && [[ "$TREE" =~ ^[0-9a-f]{64}$ ]] \
         || { echo "auto-update-apply: --swap --archive needs --commit (a full id), --version (X.Y.Z) and --tree-sha256 (what --prepare-archive printed)" >&2; exit 64; }
-      [[ "$PIN" =~ ^[0-9a-f]{64}$ ]] && [[ "$TEAM" =~ ^[A-Z0-9]{10}$ ]] && [ -f "$ZIP" ] && [ -n "$DEST" ] \
+      [[ "$PIN" =~ ^[0-9a-f]{64}$ ]] && [[ "$TEAM" =~ ^[A-Z0-9]{10}$ ]] && { [ -f "$ZIP" ] || [ "$RESUME" = 1 ]; } && [ -n "$DEST" ] \
         || { echo "auto-update-apply: --swap --archive needs --zip, --sha256, --team and --dest" >&2; exit 64; }
     else
     [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] && [ -n "$TO" ] && [[ "$PIN" =~ ^[0-9a-f]{64}$ ]] && [[ "$TEAM" =~ ^[A-Z0-9]{10}$ ]] && { [ -f "$ZIP" ] || [ "$RESUME" = 1 ]; } && [ -n "$DEST" ] \
@@ -112,7 +117,7 @@ esac
 tool() { local d; for d in $TOOL_DIRS; do [ -x "$d/$1" ] && { printf '%s' "$d/$1"; return 0; }; done; printf '%s' "/usr/bin/$1"; }
 LS="$(tool ls)" GREP="$(tool grep)" MKTEMP="$(tool mktemp)" RM="$(tool rm)" MV="$(tool mv)" AWK="$(tool awk)" PS="$(tool ps)" SLEEP="$(tool sleep)" SEQ="$(tool seq)" BASH_BIN="$(tool bash)" OPEN="$(tool open)" OSASCRIPT="$(tool osascript)"
 TAR="$(tool tar)" SHASUM="$(tool shasum)" SHA256SUM="$(tool sha256sum)" FIND="$(tool find)" STAT="$(tool stat)" CP="$(tool cp)" GZIP="$(tool gzip)" CHMOD="$(tool chmod)" MKDIR="$(tool mkdir)"
-HEAD="$(tool head)" WC="$(tool wc)" TR="$(tool tr)" SED="$(tool sed)" SORT="$(tool sort)" DIRNAME="$(tool dirname)" PRINTF="$(tool printf)" CODESIGN="$(tool codesign)"
+DATE="$(tool date)" DF="$(tool df)" HEAD="$(tool head)" WC="$(tool wc)" TR="$(tool tr)" SED="$(tool sed)" SORT="$(tool sort)" DIRNAME="$(tool dirname)" PRINTF="$(tool printf)" CODESIGN="$(tool codesign)"
 GIT_RUN=(/usr/bin/env -i GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 GIT_OPTIONAL_LOCKS=0 GIT_NO_REPLACE_OBJECTS=1)
 for v in PATH HOME LANG LC_ALL TMPDIR http_proxy https_proxy no_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY; do
   [ -z "${!v:-}" ] || GIT_RUN+=("$v=${!v}")
@@ -311,235 +316,9 @@ move_back() {
   return 0
 }
 
-# ---- the archive checkout: no git on any of this ----
-NEXT="$CHECKOUT.next" PREV="$CHECKOUT.previous" FAILED="$CHECKOUT.failed.$$"
-# The packages whose own install scripts may run in an archive checkout: package.json's pnpm.onlyBuiltDependencies (a test keeps them equal).
-ARCHIVE_BUILD_ALLOW="better-sqlite3 esbuild"
-# pnpm must not run a .pnpmfile.cjs of the tree (it is code, and runs even with --ignore-scripts), fetch another pnpm for a packageManager pin, or
-# read ~/.npmrc (agent-writable: store-dir, script settings) or the global npmrc (userconfig and globalconfig are /dev/null).
-PNPM_SAFE=(--config.ignore-pnpmfile=true --config.manage-package-manager-versions=false --config.userconfig=/dev/null --config.globalconfig=/dev/null)
-# Caps on what an archive may unpack to (the environment may only LOWER them: a test does).
-MAX_BYTES=2147483648 MAX_ENTRIES=200000
-[[ "${TALOS_APPLY_MAX_BYTES:-}" =~ ^[0-9]{1,18}$ ]] && [ "$TALOS_APPLY_MAX_BYTES" -lt "$MAX_BYTES" ] && MAX_BYTES="$TALOS_APPLY_MAX_BYTES"
-[[ "${TALOS_APPLY_MAX_ENTRIES:-}" =~ ^[0-9]{1,18}$ ]] && [ "$TALOS_APPLY_MAX_ENTRIES" -lt "$MAX_ENTRIES" ] && MAX_ENTRIES="$TALOS_APPLY_MAX_ENTRIES"
-# The hash tool is chosen the same way every time: shasum -a 256 when the system folders have a shasum (macOS: /usr/bin/shasum; macOS 14+ also has a
-# /sbin/sha256sum, which is not preferred), else sha256sum. Both print "<hex>  <name>" ("<hex> *<name>" in binary mode); only the hex is used.
-set_sha256() { if [ -x "$SHASUM" ]; then SHA256=("$SHASUM" -a 256); else SHA256=("$SHA256SUM"); fi; }
-sha256_of() { set_sha256; "${SHA256[@]}" "$1" | "$AWK" '{print $1}'; }
-sha256_stdin() { set_sha256; "${SHA256[@]}" | "$AWK" '{print $1}'; }
-# Remove a folder, never through a link (a link is not removed, nor followed: the caller refuses it first); read-only folders first made writable.
-rm_tree() {
-  [ -L "$1" ] && return 1
-  [ -e "$1" ] || return 0
-  [ -d "$1" ] && "$CHMOD" -R u+rwX "$1" 2>/dev/null
-  "$RM" -rf -- "$1"
-}
-# The digest of a tree: sha256 over the sorted lines "d <path>" (a folder), "f <path> <sha256>" (a file), "m <path> <mode>" (the mode of
-# each file and folder) and "o <path> <type> <target>" (anything else: a symlink "l" with its target, a fifo "p", a socket "s", a device
-# "c" or "b"), for EVERY entry, node_modules included (prepare takes it after the packages are installed; the swap takes it again). The
-# stamp is IN it. find does not follow links (no -L). A path with a line break in it makes the digest fail (no forged lines).
-# Prepare prints it (tree_sha256) and the swap recomputes it on DIR.next before any rename: a tree changed in between does not go in.
-tree_digest() {
-  ( cd "$1" || exit 1
-    export LC_ALL=C
-    set_sha256
-    unset QUOTING_STYLE   # (GNU stat's %N follows it)
-    [ -z "$("$FIND" . \( -name $'*\n*' -o -lname $'*\n*' \) -print 2>/dev/null | "$HEAD" -n 1)" ] || exit 1
-    {
-      "$FIND" . -type d -print | "$SED" 's/^/d /'
-      "$FIND" . -type f -exec "${SHA256[@]}" {} + | "$SED" -E 's/^([0-9a-f]{64}) [ *](.*)$/f \2 \1/'
-      if "$STAT" -c %a . >/dev/null 2>&1; then
-        "$FIND" . \( -type f -o -type d \) -exec "$STAT" -c '%a %n' {} +
-        "$FIND" . -type l -exec "$STAT" -c 'o %n l %N' {} +
-      else
-        "$FIND" . \( -type f -o -type d \) -exec "$STAT" -f '%Lp %N' {} +
-        "$FIND" . -type l -exec "$STAT" -f 'o %N l %Y' {} +
-      fi | "$SED" -E 's/^([0-7]+) (.*)$/m \2 \1/'
-      "$FIND" . \( -type p -exec "$PRINTF" 'o %s p\n' {} + \) -o \( -type s -exec "$PRINTF" 'o %s s\n' {} + \) \
-        -o \( -type c -exec "$PRINTF" 'o %s c\n' {} + \) -o \( -type b -exec "$PRINTF" 'o %s b\n' {} + \)
-    } | "$SORT" | sha256_stdin )
-}
-# Says why (and returns 0) when the tarball must not be unpacked: judged from its listing, before anything is written. The names come from
-# `tar -tzf` (one per line) and the entry types from `tar -tzvf` (only each line's first letter is read); the two lists must have as
-# many lines (a name with a line break would not). The repo has no link of any kind, so EVERY symlink and hard link is refused, which
-# also leaves nothing for a clever link target (chains, ./ or case variants) to get past.
-archive_unsafe() {
-  local names verbose why count
-  names="$("$MKTEMP" "${TMPDIR:-/tmp}/apply-names.XXXXXX")" || { echo "no temporary file"; return 0; }
-  verbose="$names.v"
-  if ! "$TAR" -tzf "$1" >"$names" 2>/dev/null || ! "$TAR" -tzvf "$1" >"$verbose" 2>/dev/null; then
-    "$RM" -f "$names" "$verbose"; echo "not a readable gzip tar"; return 0
-  fi
-  count="$("$WC" -l <"$names" | "$TR" -d ' ')"
-  if [ "$count" = 0 ] || [ "$count" != "$("$WC" -l <"$verbose" | "$TR" -d ' ')" ]; then
-    "$RM" -f "$names" "$verbose"; echo "an empty archive, or a name with a line break in it"; return 0
-  fi
-  if [ "$count" -gt "$MAX_ENTRIES" ]; then "$RM" -f "$names" "$verbose"; echo "more than $MAX_ENTRIES entries"; return 0; fi
-  if why="$("$AWK" '
-    function bad(msg) { print msg; exit 1 }
-    NR == FNR { nm[NR] = $0; next }
-    {
-      name = nm[FNR]; t = substr($0, 1, 1)
-      if (name == "") bad("an empty name")
-      if (substr(name, 1, 1) == "/") bad("an absolute path: " name)
-      m = split(name, p, "/")
-      for (k = 1; k <= m; k++) {
-        if (p[k] == ".." || p[k] == ".") bad("a . or .. component: " name)
-        if (p[k] == "" && k < m) bad("an empty component: " name)
-      }
-      if (index(name, "\\") > 0) bad("a backslash in a name (tar escapes odd names that way): " name)
-      if (p[1] == "") bad("outside the single top folder: " name)
-      if (top == "") top = p[1]
-      if (p[1] != top) bad("outside the single top folder: " name)
-      if (m < 2 && t != "d") bad("a file outside the top folder: " name)
-      if (t == "l" || t == "h") bad("a link: " name)
-      if (t !~ /^[-d]$/) bad("an entry that is not a file or a folder: " name)
-    }' "$names" "$verbose")"; then "$RM" -f "$names" "$verbose"; return 1; fi
-  "$RM" -f "$names" "$verbose"; echo "$why"; return 0
-}
-# After unpacking, the same judged from the files themselves (a second look, in case a listing was read wrongly): nothing but files and
-# folders, no file with more than one name. 0 (and a reason) when unsafe.
-tree_unsafe() {
-  local odd
-  odd="$("$FIND" "$1" ! -type f ! -type d -print 2>/dev/null | "$HEAD" -n 1)"
-  [ -z "$odd" ] || { echo "not a plain file or folder: $odd"; return 0; }
-  odd="$("$FIND" "$1" -type f -links +1 -print 2>/dev/null | "$HEAD" -n 1)"
-  [ -z "$odd" ] || { echo "a file with more than one name: $odd"; return 0; }
-  return 1
-}
-# The packages of an archive checkout, locked down: the lockfile must match (frozen), no install script runs but the allowlist's, no
-# .pnpmfile.cjs loads and no other pnpm is fetched. pnpm: --ignore-scripts for the install (the root `prepare` would run git), then
-# `pnpm -r rebuild` of exactly the allowlist (the packages are dependencies of workspace members, not of the root, and -r runs only
-# those packages' own scripts, never the root's or a member's). bun: --frozen-lockfile --ignore-scripts, which runs no script of any package.
-archive_deps() {
-  ( cd "$NEXT" || exit 1
-    umask 022
-    if [ "${TALOS_JS_RUNTIME:-}" = bun ] || [ -z "$PNPM_BIN" ]; then
-      [ -n "$BUN_BIN" ] || exit 1   # neither given (or bun wanted and not given): no fallback to a PATH
-      TALOS_NO_HOOKS=1 "$BUN_BIN" install --frozen-lockfile --ignore-scripts </dev/null
-    else
-      # pnpm is a node script: node is looked for after the system folders, then beside pnpm itself
-      PATH="$TOOL_PATH:${PNPM_BIN%/*}"; export PATH
-      # pnpm's own global rc (~/.config/pnpm/rc, ~/Library/Preferences/pnpm/rc) is not read: pnpm looks at XDG_CONFIG_HOME first on every
-      # platform (its getConfigDir), and here that is an empty folder inside the private one
-      "$MKDIR" -p "$SNAPDIR/xdg-config" && XDG_CONFIG_HOME="$SNAPDIR/xdg-config" && export XDG_CONFIG_HOME || exit 1
-      TALOS_NO_HOOKS=1 "$PNPM_BIN" install --frozen-lockfile --ignore-scripts "${PNPM_SAFE[@]}" </dev/null || exit 1
-      # shellcheck disable=SC2086
-      TALOS_NO_HOOKS=1 "$PNPM_BIN" -r rebuild "${PNPM_SAFE[@]}" $ARCHIVE_BUILD_ALLOW </dev/null
-    fi )
-}
-# 0 when DIR holds a valid stamp (a regular file, never a link, in the shape the bridge reads: source-stamp.ts), and says the version
-# and commit given (when they are).
-stamp_ok() {
-  local f="$1/.talos-source.json" line re
-  re='^\{"v":1,"tag":"([^"]+)","version":"([^"]+)","gitSha":"([0-9a-f]{40})"\}$'
-  [ -f "$f" ] && [ ! -L "$f" ] || return 1
-  [ "$("$WC" -c <"$f" | "$TR" -d ' ')" -le 4096 ] || return 1
-  line="$("$HEAD" -n 1 "$f")"
-  [[ "$line" =~ $re ]] || return 1
-  local tag="${BASH_REMATCH[1]}" ver="${BASH_REMATCH[2]}" sha="${BASH_REMATCH[3]}"
-  [[ "$ver" =~ $SEMVER_RE ]] || return 1
-  [ "$tag" = "$ver" ] || [ "$tag" = "v$ver" ] || [ "$tag" = "mac-v$ver" ] || return 1
-  [ -z "$NEWV" ] || [ "$NEWV" = "$ver" ] || return 1
-  [ -z "$COMMIT" ] || [ "$COMMIT" = "$sha" ] || return 1
-  return 0
-}
-# STAGE says how far the swap got, and the way back follows it: 0 nothing moved, 1 DIR is DIR.previous (HAD_OLD: there was a DIR), 2 DIR.next
-# is DIR as well.
-STAGE=0 HAD_OLD=0
-# 0 moved in; 1 refused with nothing moved (why checkout); 3 refused, the tree is not the one prepare digested (why archive); 2 a rename failed or
-# did not leave what it should (archive_put_back undoes it by STAGE).
-archive_move_in() {
-  local p digest
-  for p in "$CHECKOUT" "$NEXT" "$PREV" "$FAILED"; do [ ! -L "$p" ] || return 1; done
-  [ -d "$NEXT" ] && stamp_ok "$NEXT" || return 1
-  [ ! -e "$CHECKOUT" ] || [ -d "$CHECKOUT" ] || return 1
-  [ ! -e "$PREV" ] || [ -d "$PREV" ] || return 1
-  { [ ! -e "$FAILED" ] && [ ! -L "$FAILED" ]; } || return 1
-  digest="$(tree_digest "$NEXT")" && [ "$digest" = "$TREE" ] || return 3
-  rm_tree "$PREV" || return 1
-  [ ! -e "$PREV" ] || return 2
-  if [ -e "$CHECKOUT" ]; then
-    "$MV" "$CHECKOUT" "$PREV" || return 2
-    HAD_OLD=1
-    [ ! -e "$CHECKOUT" ] && [ -d "$PREV" ] || { STAGE=1; return 2; }
-  fi
-  STAGE=1
-  "$MV" "$NEXT" "$CHECKOUT" || return 2
-  STAGE=2
-  [ ! -e "$NEXT" ] && stamp_ok "$CHECKOUT" && [ ! -e "$CHECKOUT/${NEXT##*/}" ] || return 2
-  return 0
-}
-# After a rename of DIR.previous to DIR: it is gone from where it was, DIR is a real folder, and it did not land INSIDE a DIR that was
-# recreated meanwhile.
-put_back_landed() { [ ! -e "$PREV" ] && [ ! -L "$PREV" ] && [ -d "$CHECKOUT" ] && [ ! -L "$CHECKOUT" ] && [ ! -e "$CHECKOUT/${PREV##*/}" ]; }
-# Every way out of a swap that began, by STAGE: the new tree is moved aside, DIR.previous is DIR again, and only then is the new tree
-# deleted. 0 when DIR is back (or there was none).
-archive_put_back() {
-  [ "$STAGE" != 0 ] || return 0
-  if [ "$STAGE" = 2 ]; then
-    [ ! -L "$FAILED" ] && [ ! -e "$FAILED" ] || return 1
-    "$MV" "$CHECKOUT" "$FAILED" || return 1
-    [ ! -e "$CHECKOUT" ] && [ ! -L "$CHECKOUT" ] && [ -d "$FAILED" ] && [ ! -L "$FAILED" ] || return 1
-    STAGE=1
-  fi
-  if [ "$HAD_OLD" = 1 ]; then
-    "$MV" "$PREV" "$CHECKOUT" || return 1
-    put_back_landed || return 1
-  fi
-  STAGE=0
-  [ ! -e "$FAILED" ] || rm_tree "$FAILED" || true
-  return 0
-}
 
-if [ "$MODE" = prepare-archive ]; then
-  SNAPDIR="" DONE=0
-  prep_exit() {
-    [ -z "$SNAPDIR" ] || "$RM" -rf -- "$SNAPDIR"
-    [ "$DONE" = 1 ] && return 0
-    rm_tree "$NEXT"; result false stopped; exit 21
-  }
-  # refuse <why> <text>: DIR is never touched; DIR.next is removed again when this came after it was made
-  refuse() { DONE=1; rm_tree "$NEXT"; result false "$1"; say "$2; nothing was changed" >&2; exit 20; }
-  early() { DONE=1; result false "$1"; say "$2; nothing was changed" >&2; exit 20; }
-  trap prep_exit EXIT
-  trap 'exit 143' TERM
-  trap 'exit 129' HUP
-  trap 'exit 130' INT
-  [ ! -L "$NEXT" ] || early checkout "$NEXT is a link"
-  # leftovers of a prepare that was killed: real folders of ours with that name, never through a link
-  for leftover in "$("$DIRNAME" "$CHECKOUT")"/.apply-tar.*; do
-    if [ -d "$leftover" ] && [ ! -L "$leftover" ] && [ -O "$leftover" ]; then rm_tree "$leftover" || true; fi
-  done
-  # A private copy, in a 0700 folder beside the checkout (nobody else can write there): hashed, listed and unpacked from THAT file only,
-  # so the file the app downloaded can not be swapped between the check and the unpacking.
-  SNAPDIR="$("$MKTEMP" -d "$("$DIRNAME" "$CHECKOUT")/.apply-tar.XXXXXX")" || early checkout "could not make a private folder beside $CHECKOUT"
-  SNAP="$SNAPDIR/t.tgz"
-  { [ -f "$TARBALL" ] && "$CP" "$TARBALL" "$SNAP" 2>/dev/null && "$CHMOD" 600 "$SNAP"; } || early tarball "could not read $TARBALL"
-  [ "$(sha256_of "$SNAP")" = "$PIN" ] || early sha256 "$TARBALL is not the file with sha256 $PIN; nothing was unpacked"
-  # what it unpacks to (the size of the uncompressed stream, read no further than the cap) and how many entries it has
-  USIZE="$("$GZIP" -dc <"$SNAP" 2>/dev/null | "$HEAD" -c "$((MAX_BYTES + 1))" | "$WC" -c | "$TR" -d ' ')"
-  [ "${USIZE:-0}" -le "$MAX_BYTES" ] || early archive "the archive unpacks to more than $MAX_BYTES bytes"
-  if why="$(archive_unsafe "$SNAP")"; then early archive "the archive is refused: $why"; fi
-  [ "$(sha256_of "$SNAP")" = "$PIN" ] || early sha256 "the private copy of $TARBALL changed; nothing was unpacked"
-  rm_tree "$NEXT" || refuse checkout "could not clear $NEXT"
-  "$MKDIR" -m 700 "$NEXT" || early checkout "could not make $NEXT"
-  ( umask 022; "$TAR" -xzf "$SNAP" -C "$NEXT" --strip-components 1 --no-same-owner </dev/null ) >/dev/null 2>&1 || refuse archive "the archive could not be unpacked"
-  "$CHMOD" -R u+rwX,go-w,u-s,g-s "$NEXT" 2>/dev/null
-  "$CHMOD" 755 "$NEXT"
-  if why="$(tree_unsafe "$NEXT")"; then refuse archive "the unpacked archive is refused: $why"; fi
-  "$RM" -rf -- "$NEXT/.talos-source.json"
-  stamp_tmp="$NEXT/.talos-source.json.$$.tmp"
-  ( umask 022; printf '{"v":1,"tag":"%s","version":"%s","gitSha":"%s"}\n' "$TAG" "$NEWV" "$COMMIT" >"$stamp_tmp" ) \
-    && "$CHMOD" 644 "$stamp_tmp" && "$MV" -f "$stamp_tmp" "$NEXT/.talos-source.json" || refuse archive "could not write the stamp"
-  say "unpacked $TAG into $NEXT"
-  archive_deps || refuse deps "the packages could not be installed"
-  TREE_NOW="$(tree_digest "$NEXT")" && [[ "$TREE_NOW" =~ ^[0-9a-f]{64}$ ]] || refuse archive "could not digest the tree"
-  DONE=1
-  RESULT_EXTRA=",\"tree_sha256\":\"$TREE_NOW\""
-  result true
-  exit 0
-fi
+# ---- the archive checkout (auto-update-apply-archive.sh, beside this file): only the archive modes read it ----
+if [ "$ARCHIVE" = 1 ] || [ "$MODE" = prepare-archive ]; then . "$("$DIRNAME" "$0")/auto-update-apply-archive.sh" || exit 64; fi
 # The kit's `current` link as it was before ensure_kit moved it ("none" when there was no link): fail_back and roll_back put it back, so an update that
 # does not happen leaves the kit on the release the old app runs from. Set only once ensure_kit has run; nothing here can fail the way out.
 # The same target stands in KIT_PREV_FILE, for a run that did not make the move itself: the guard, and --restore after a swap that was cut short.
@@ -632,21 +411,15 @@ kit_prev_load() {
   KIT_VENDOR="$(kit_py "$KIT_PY" -I -B "$KIT_RELINK_SCRIPT" paths 2>/dev/null </dev/null | "$SED" -n 's/^vendor=//p')"
   [ -z "$KIT_VENDOR" ] || KIT_PREV="$("$HEAD" -n 1 "$KIT_PREV_FILE")"
 }
-if [ "$ARCHIVE" = 1 ] && [ "$MODE" = restore ]; then
-  # only a release tree (a valid stamp) or a git clone (a .git folder) is put back as DIR
-  if [ -L "$CHECKOUT" ] || [ -L "$PREV" ] || [ ! -d "$PREV" ] || { ! stamp_ok "$PREV" && { [ -L "$PREV/.git" ] || [ ! -d "$PREV/.git" ]; }; }; then
-    result false checkout; say "there is no $PREV (with a release stamp or a .git) to put back, or a link is in the way; nothing was changed" >&2; exit 20
+if [ "$ARCHIVE" = 1 ]; then
+  if [ "$MODE" = preflight ]; then archive_preflight; fi
+  # a second updater never runs beside one that is at work (the guard, started by a timer, just steps back)
+  if ! take_lock; then [ "$RESUME" = 1 ] && exit 0; result false stopped; say "another update is at work; nothing was changed" >&2; exit 20; fi
+  [ "$MODE" != restore ] || archive_restore
+  if [ "$MODE" = cleanup ]; then
+    if drop_previous; then result true; exit 0; fi
+    result false checkout; exit 21
   fi
-  kit_prev_load; kit_current_back
-  aside="$CHECKOUT.discard.$$"
-  if [ -e "$CHECKOUT" ]; then "$MV" "$CHECKOUT" "$aside" || { result false checkout true; exit 21; }; fi
-  if "$MV" "$PREV" "$CHECKOUT"; then
-    if put_back_landed; then rm_tree "$aside" || true; result true; say "$PREV is $CHECKOUT again"; exit 0; fi
-    result false checkout false; say "$PREV did not land as $CHECKOUT; look at $CHECKOUT and $aside" >&2; exit 21
-  fi
-  [ ! -e "$aside" ] || "$MV" "$aside" "$CHECKOUT"
-  if [ -e "$CHECKOUT" ]; then result false checkout true; else result false checkout false; fi
-  say "could not put $PREV back" >&2; exit 21
 fi
 
 if [ "$ARCHIVE" != 1 ] && [ "$RESUME" != 1 ] && ! preflight; then
@@ -726,6 +499,7 @@ elif [ "$ARCHIVE" = 1 ]; then
   archive_move_in; rc=$?
   if [ "$rc" = 1 ]; then DONE=1; result false checkout; say "$NEXT is not a prepared release (or a link is in the way); nothing was changed" >&2; exit 20; fi
   if [ "$rc" = 3 ]; then DONE=1; result false archive; say "$NEXT is not the tree --prepare-archive digested; nothing was changed" >&2; exit 20; fi
+  if [ "$rc" = 4 ]; then DONE=1; result false dirty; say "the checkout $CHECKOUT has changes of its own: ${CLEAN_WHAT}; nothing was changed" >&2; exit 20; fi
   if [ "$rc" != 0 ]; then fail_back checkout; say "could not move $NEXT into place" >&2; exit 21; fi
   say "$NEXT is now $CHECKOUT (the one before is $PREV)"
 elif [ "$(g rev-parse HEAD 2>/dev/null)" != "$COMMIT" ] || ! clean; then
@@ -876,7 +650,7 @@ follow_folders() {
 if [ "$RESUME" = 1 ]; then
   SWAP_DIR="$("$DIRNAME" "$RESULT")"
   # started every five minutes: a swap that runs decides itself, and one guard is enough (-ww: with no terminal ps cuts long lines)
-  swap_runs() { "$PS" -axww -o pid=,command= 2>/dev/null | "$AWK" -v r="--result $RESULT" 'index($0, "auto-update-apply.sh --swap") && index($0, r) && !index($0, "--resume") { f = 1 } END { exit !f }'; }
+  swap_runs() { "$PS" -axww -o pid=,command= 2>/dev/null | "$AWK" -v r="--result $RESULT" '/auto-update-apply\.sh (--env-cleaned )?--swap/ && index($0, r) && !index($0, "--resume") { f = 1 } END { exit !f }'; }
   guard_runs() {
     local p; p="$("$HEAD" -n 1 "$SWAP_DIR/swap-guard.pid" 2>/dev/null)"
     [[ "$p" =~ ^[0-9]+$ ]] && [ "$p" != "$$" ] || return 1
@@ -947,11 +721,18 @@ if [ "$RESUME" = 1 ]; then
     follow_folders
     "$RM" -f "$KIT_PREV_FILE"
     settled || result true
+    [ "$ARCHIVE" != 1 ] || drop_previous || true
     chronos_refresh
     say "updated"
     resume_over 0
   }
   leave_settled() { if [ ! -s "$RESULT" ] && new_in_place; then after_update; fi; resume_over 0; }
+  # no code folder (cut between the two renames of a swap or of a way back): whatever the records say, one whole folder comes first, the
+  # one that fits the app that is in place
+  if [ "$ARCHIVE" = 1 ] && [ ! -e "$CHECKOUT" ] && [ ! -L "$CHECKOUT" ]; then
+    if new_in_place; then code_forward || say "could not move $NEXT into place" >&2
+    else code_back || try_later; fi
+  fi
   settled && leave_settled
   # no Talos.app (killed between the two renames of install.sh), or one whose version cannot be read (cut while it was written): a kept copy
   # takes its place, the previous version first
@@ -979,10 +760,20 @@ if [ "$RESUME" = 1 ]; then
     # the old app: it finds pending.json with no swap at work, puts the checkout back and tells the owner (AutoUpdate.settle)
     say "the update to $NEWV was cut short before the new app was in place; opening the app that is there"
     kit_prev_load; kit_current_back
+    # an archive folder is put back here too: the app that opens may find no code folder otherwise (cut between two renames)
+    if [ "$ARCHIVE" = 1 ] && { [ ! -e "$CHECKOUT" ] || [ "$(folder_commit "$CHECKOUT")" = "$COMMIT" ]; }; then code_back || try_later; fi
     [ -n "$(app_pids)" ] || "$OPEN" "$DEST/Talos.app" || true
     resume_over 0
   fi
   INSTALLED=1
+  if [ "$ARCHIVE" = 1 ]; then
+    # the new app is in place, so the folder must be the new release: moved in if the swap never got there, and what was carried over
+    # completed; STAGE tells a rollback from here what there is to undo
+    if [ ! -e "$CHECKOUT" ]; then code_forward || say "could not move $NEXT into place" >&2
+    elif [ "$(folder_commit "$CHECKOUT")" != "$COMMIT" ]; then archive_move_in || say "could not move $NEXT into place" >&2
+    elif previous_ours; then carry_over "$PREV" "$CHECKOUT" || true; fi
+    if previous_ours; then STAGE=2 HAD_OLD=1; fi
+  fi
   say "the update to $NEWV was cut short after the new app was in place; waiting for its healthy report"
   [ -n "$(app_pids)" ] || "$OPEN" "$DEST/Talos.app" || true
   waited=0
@@ -1000,6 +791,8 @@ if [ "$RESUME" = 1 ]; then
   after_update
 fi
 ensure_kit
+# the app is this version already (installed by hand): only its code was missing. The app restarts the agent and runs --cleanup or --restore.
+if [ "$MODE" = move-in ]; then DONE=1; result true; exit 0; fi
 "$BASH_BIN" "$CHECKOUT/apps/desktop/scripts/install.sh" --from-release "$ZIP" --sha256 "$PIN" --team "$TEAM" --dest "$DEST" --no-relay-wait </dev/null
 rc=$?
 if [ "$rc" = 0 ]; then
@@ -1015,9 +808,11 @@ if [ "$rc" = 0 ]; then
   KEEP_NEW=1
   follow_folders
   FOLDERS_DONE=1
-  DONE=1
   "$RM" -f "$KIT_PREV_FILE"   # the update stays: nothing may put the kit back any more
   result true
+  DONE=1
+  # the folder before this one goes only now, with the new app's healthy report in hand
+  [ "$ARCHIVE" != 1 ] || [ -z "$HEALTH" ] || drop_previous || true
   chronos_refresh
   say "updated"
   exit 0

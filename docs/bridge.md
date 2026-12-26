@@ -109,6 +109,7 @@ shows the same start time and a command containing `apps/bridge/src/server.ts`. 
 | `TALOS_APP_CHRONOS_NOW`         | unset                       | test builds only (`NODE_ENV=test`), passed to Chronos as `CHRONOS_NOW`; any other environment refuses to start                                  |
 | `TALOS_APP_APPS`                | unset                       | `1` = MCP apps on (the three app tools, the app instructions, `app.request` handling). Re-read every 2 s, so `0` takes effect without a restart |
 | `TALOS_APP_BROWSER_CHROME`      | the newest installed        | the Chrome the browser panel runs, or `off`. Unset, only a bridge in the default folder on a Mac runs one (see "The browser panel" below)       |
+| `TALOS_APP_MAIN_FEWER_REQUESTS` | on                          | main on the SDK gets your message in its first request; `off`: it fetches it. `both` also ends its turn at its last reply, a try; restart Talos |
 
 Under `TALOS_INBOX_ROOT` Talos prunes and removes only the thread folders it made (each holds a `.talos-inbox-folder`
 marker file) and never anything else, so the root may be a folder you share with other things. Folders an earlier build

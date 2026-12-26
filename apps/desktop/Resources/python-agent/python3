@@ -1,0 +1,39 @@
+#!/bin/sh
+# What an agent's `python3` and `pip3` are on a Mac without Apple's developer tools, where /usr/bin's are stubs that open an install
+# window. Scripts run on the Python beside this folder, handed over with exec: arguments, input, exit code and signals are its own.
+# Making environments and installing packages is refused with the way that works (refusal.txt): a venv made from that Python cannot
+# load compiled packages, and would fail only later, at import. Writes nothing.
+d=${0%/*}
+refuse() {
+  cat "$d/refusal.txt" >&2
+  exit 1
+}
+
+# the module a `-m` names, looking past the interpreter's own options; empty when the line runs a script, -c text or input
+module_of() {
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --check-hash-based-pycs) shift ;;
+      -- | -) return 0 ;;
+      --*) ;;
+      -?*)
+        rest=${1#-}
+        while [ -n "$rest" ]; do
+          c=${rest%"${rest#?}"}
+          rest=${rest#?}
+          case $c in
+            m) if [ -n "$rest" ]; then printf '%s' "$rest"; else printf '%s' "${2-}"; fi; return 0 ;;
+            c) return 0 ;;
+            W | X) [ -n "$rest" ] || shift; rest= ;;
+          esac
+        done
+        ;;
+      *) return 0 ;;
+    esac
+    [ $# -gt 0 ] && shift
+  done
+}
+
+case ${0##*/} in pip*) refuse ;; esac
+case $(module_of "$@") in venv | venv.* | ensurepip | ensurepip.* | pip | pip.*) refuse ;; esac
+exec "${d%/*}/bin/python3" "$@"

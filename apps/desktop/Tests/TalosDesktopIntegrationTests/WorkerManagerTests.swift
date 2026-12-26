@@ -30,13 +30,15 @@ final class WorkerRig: @unchecked Sendable {
   private let lock = NSLock()
   private var events: [WorkerManager.Event] = []
 
-  init(threads: [String] = ["trip"], maxLive: Int = 3, scenario: String = "worker.sh", extraEnv: [String: String] = [:])
-    throws
+  init(
+    threads: [String] = ["trip"], maxLive: Int = 3, scenario: String = "worker.sh", extraEnv: [String: String] = [:],
+    talosHomeUnderHome: Bool = false
+  ) throws
   {
     let base = (TestTemp.base as NSString).appendingPathComponent("talos-oc-\(UUID().uuidString.prefix(8))")
     try FileManager.default.createDirectory(atPath: base, withIntermediateDirectories: true)
     root = Rig.realPath(base)
-    talosHome = root + "/talos-home"
+    talosHome = talosHomeUnderHome ? root + "/home/.config/talos/app" : root + "/talos-home"
     agentDir = root + "/agent"
     log = root + "/fake.log"
     typed = root + "/typed.log"

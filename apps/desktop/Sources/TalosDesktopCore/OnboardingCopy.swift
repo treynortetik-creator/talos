@@ -8,8 +8,12 @@ public enum OnboardingCopy {
 
   // 1 Welcome
   public static let welcomeTitle = "Welcome to Talos"
-  public static let welcomeBody = 
-    "Talos gives you an agent: a Claude assistant that can do things for you on this Mac, not only chat. You need a paid Claude plan. Setup takes about 10 minutes, longer if your Mac first needs tools from Apple."
+  public static let welcomeBody = welcome(toolsRoute: true)
+  /// `toolsRoute`: this setup gets Talos by a route that needs Apple's tools.
+  public static func welcome(toolsRoute: Bool) -> String {
+    "Talos gives you an agent: a Claude assistant that can do things for you on this Mac, not only chat. You need a paid Claude plan. "
+      + "Setup takes about 10 minutes" + (toolsRoute ? ", longer if your Mac first needs tools from Apple." : ".")
+  }
   public static let welcomeSteps = ["Talos gets itself ready", "You sign in to Claude", "You say hello"]
   public static let getStarted = "Get started"
   /// Under the menu on Welcome, for the choice it shows.
@@ -236,7 +240,7 @@ public enum OnboardingCopy {
   /// Everything above that a screen can show, for the guard.
   public static var all: [String] {
     var s: [String] = [
-      windowTitle, welcomeTitle, welcomeBody, getStarted, robotAlt, readyTitle, readyBody, readyNotes,
+      windowTitle, welcomeTitle, welcomeBody, welcome(toolsRoute: false), getStarted, robotAlt, readyTitle, readyBody, readyNotes,
       continueButton, appleTitle, appleAsking, appleClick, appleClickRest, appleNoWindow, appleBehind, appleInstalling,
       appleInstallingLabel, appleWorking, appleWindowTitle, appleWindowText, appleWindowAgree, appleFooter, appleClosed, tryAgain, spaceTitle, spaceBody(have: 19_160_000_000), spaceHow, spaceAnyway, spaceFooter, signInTitle, signInBody,
       details, signInButton, signInNotYet, signInCouldNot, signInCodeSend, signInWaiting, signInNoBrowser, signInFooter, back, phoneTitle, phoneBody, phoneYes, phoneYesBody, phoneNo,

@@ -105,6 +105,7 @@ async function inTurn() {
   await w.host.start()
   raiseMainWake(w.home)
   await w.host.tick()
+  await flush()
   w.sdk.last().assistant('working')
   await flush()
   return w

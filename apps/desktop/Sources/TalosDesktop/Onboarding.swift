@@ -39,6 +39,13 @@ final class OnboardingModel: ObservableObject {
   func runFix(_ fix: PrereqPlan.Fix) {
     switch fix {
     case .openPage(_, let url): if let u = URL(string: url) { NSWorkspace.shared.open(u) }
+    case .retryPython:
+      // the copy runs again off the main thread; the row is read again once it has answered
+      Task.detached {
+        BundledPython.live?.retry()
+        _ = BundledPython.live?.path()
+        await MainActor.run { self.recheck() }
+      }
     case .brewInstall:
       fixing = true
       fixNote = OnboardingText.brewNeedsUser
@@ -88,7 +95,7 @@ final class OnboardingModel: ObservableObject {
           bridgeEnvPresent: FileManager.default.fileExists(atPath: appHome + "/bridge.env"), agentDir: config.agentDir,
           agentDirTrusted: FirstRun.trust(setupDone: setupDone, confirmedAt: config.session.confirmedAt), home: home,
           talosAppFound: cliFound, setupDone: setupDone, agentFolderProblem: folder.isProblem ? folder.text : nil,
-          paths: paths, bunVersion: found.bun?.version, mainOnSdk: sdk.onSdk, sdkMainUp: sdk.up))
+          paths: paths, bunVersion: found.bun?.version, python: BundledPython.live?.status(), mainOnSdk: sdk.onSdk, sdkMainUp: sdk.up))
       await MainActor.run {
         guard mine == self.generation else { return }  // a newer check already landed
         self.rows = rows

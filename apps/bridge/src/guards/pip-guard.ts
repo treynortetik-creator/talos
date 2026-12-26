@@ -11,7 +11,8 @@ import { isShim } from '../talos-python.ts'
 type Env = Record<string, string | undefined>
 
 /** The folders of the Talos home that hold the app's code, which a session may read and never write: the updater's and the python's. */
-export const appHomeDirs = (home: string): string[] => [join(home, 'auto-update'), join(home, 'python')]
+export const appHomeDirs = (home: string): string[] =>
+  ['auto-update', 'python', '.python-staging', '.python.lock'].map((n) => join(home, n))
 
 const WRAPPERS = new Set(['sudo', 'env', 'command', 'exec', 'nohup', 'time', 'nice', 'timeout', 'xargs', 'caffeinate'])
 const PIP_PROGRAM = /^(?:pip(?:\d+(?:\.\d+)?)?|ensurepip)$/
@@ -168,7 +169,7 @@ export function pipIntoApp(
   const tree = realDir(join(home, 'python'))
   const appPy = env.TALOS_PYTHON && isAbsolute(env.TALOS_PYTHON) ? realFile(env.TALOS_PYTHON) : undefined
   const isApp = (p: string | undefined) => p !== undefined && (inside(p, tree) || p === appPy)
-  const deny = `Talos guard: pip and ensurepip would install into the Talos app's own python (${join(home, 'python')}), which every hook and guard runs. A session never changes it; use a virtual environment (\`python3 -m venv .venv\`) for packages.`
+  const deny = `Talos guard: pip and ensurepip would install into the Talos app's own python (${join(home, 'python')}), which every hook and guard runs. A session never changes it; for packages use a virtual environment with its own Python (\`uv venv\`, then \`uv pip install\`).`
   const names = /(?:^|[^A-Za-z0-9_])(?:pip(?:\d+(?:\.\d+)?)?|ensurepip)(?![A-Za-z0-9_-])/.test(cmd)
   // the tree named together with pip or ensurepip anywhere (`pip install --target <tree>/lib/...`, `--prefix`, `-t`)
   if (names && (cmd.includes(join(home, 'python')) || cmd.includes(tree))) return { deny }

@@ -69,8 +69,12 @@ struct RecoveryState {
   /// Set for the cold start a recovery begins: if it stops at the dev-channel warning, the phone is told once. Cleared when it
   /// has been, or when the start moves on without that warning.
   var postColdStart = false
-  /// The crash-loop post goes out once per supervisor.
+  /// The crash-loop line goes out once per stop: set when it is posted, cleared once Main has run again for a while (`runsAgainTick`).
   var crashLoopPosted = false
+  /// The owner was told Main stopped several times in a row, and not yet that it runs again.
+  var saidStopped = false
+  /// Since when Main runs again after such a stop (the supervisor's clock).
+  var runsAgainSince: Double?
   /// `main-restart-check.json` (SupervisorRestartCheck.swift): what came of the newest request, the one still being followed, and
   /// when the file was last written.
   var restartCheck = RestartCheckState()
@@ -336,11 +340,10 @@ extension Supervisor {
   func postCrashLoopOnce() {
     guard !recovery.crashLoopPosted else { return }
     recovery.crashLoopPosted = true
-    let at = CrashPost.clockTime(Date())  // a later try still names this time
-    postStopLine { CrashPost.text(agentName: $0, at: at) }
+    postStopLine(asTalos: true) { _ in CrashPost.stoppedInARow }
   }
 
-  /// `talos-app post <default thread> <text>` (headless). `text` is built from the agent's name. Used by the crash-loop post too.
+  /// `talos-app post <default thread> <text>` (headless). `text` is built from the agent's name. The crash-loop line goes as Talos first (`postAsTalos`).
   /// With no `talos-app`, no thread (a damaged `config.json` names none), or a post that failed, the Mac posts the line itself
   /// (`postSystemRow`), so the owner is told whatever state `config.json` is in. That row is drawn as Talos's own notice, so
   /// it carries nothing the agent chose: the line is built with no agent name (`config.json` is the agent's to write), and a

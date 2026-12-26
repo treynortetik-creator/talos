@@ -36,8 +36,7 @@ public final class WorkerManager: @unchecked Sendable {
     /// Main's real launch arguments from desktop.json. Its permission mode is worked out from these (`--permission-mode X` as well as
     /// `--dangerously-skip-permissions`); empty = just `permissionFlag`.
     public var mainArgs: [String] = []
-    /// Claude Code's managed settings folder, read for the privilege ceiling (`MainManagedSettings`). The app passes the system's;
-    /// nil reads none, so a test never reads this Mac's.
+    /// Claude Code's managed settings folder, for the privilege ceiling (`MainManagedSettings`). The app passes the system's; nil reads none.
     public var managedDir: String?
     /// TESTS ONLY: the folders a session can write, for the extra lock's checks (nil: the shared temp folders), and the temp roots a recorded bridge may not sit in
     /// (nil: the real ones). A test's own folders live under the real temp folder, where no bridge could be trusted.
@@ -53,6 +52,8 @@ public final class WorkerManager: @unchecked Sendable {
     public var tmuxConf: String
     /// The owner's home folder, for the folder re-check before each start.
     public var home: String = NSHomeDirectory()
+    /// Why a thread start with this environment is held (it names no ready app python and this Mac has no developer tools), or nil.
+    public var pythonHold: @Sendable ([String: String]) -> String? = { BundledPython.live?.hold($0) }
     public var tick: Double = 1
     public var heartbeat: Double = 5
     public var callTimeout: Double = 10  // each tmux (or other) command of the tick

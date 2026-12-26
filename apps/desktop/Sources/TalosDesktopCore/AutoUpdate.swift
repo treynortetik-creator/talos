@@ -284,12 +284,21 @@ public enum AutoUpdate {
     err.range(of: "it needs about [0-9.]+ GB", options: .regularExpression).map { String(err[$0]) }
   }
 
+  /// The Talos code folder is an unpacked download: no `.git` of any kind, and a marker saying which release it is. Only such a folder
+  /// is updated from the release's source tarball; a git checkout is moved by git, always.
+  public static func isDownloadedCopy(_ checkout: String) -> Bool {
+    var st = stat()
+    if lstat(checkout + "/.git", &st) == 0 { return false }
+    return AgentFolderSetup.downloadCommit(checkout) != nil
+  }
+
   /// Why an update did not happen. The raw value is what the audit log, the apply script's result file and the
   /// once-per-version record carry.
   public enum Failure: String, Sendable, CaseIterable {
     case signature, manifest, fetch, download, sha256, notarized = "app_check", tooOld = "too_old", dirty, checkout, deps, relay, commit
     case install, notQuit = "not_quit", identity, stopped, location, busy, unhealthy, rollbackFailed = "rollback_failed"
     case checkoutConfig = "checkout-config", localCommits = "local-commits", olderRelease = "older-release", noSpace = "no_space"
+    case archive, tarball, noSource = "no_source"
     /// What the owner reads. `words` is the exact cause, for Details.
     public var plain: String {
       switch self {
@@ -297,7 +306,7 @@ public enum AutoUpdate {
       case .manifest: return "the update couldn't be read"
       case .fetch, .download: return "the download didn't finish"
       case .dirty, .localCommits, .checkoutConfig: return "Talos's own files on this Mac were changed, so it left them alone"
-      case .checkout, .deps, .install, .olderRelease: return "it couldn't be installed"
+      case .checkout, .deps, .install, .olderRelease, .archive, .tarball, .noSource: return "it couldn't be installed"
       case .commit: return "the new version isn't fully available yet"
       case .relay: return "your Talos server isn't on the new version yet"
       case .noSpace, .tooOld, .notQuit, .stopped, .location, .busy, .unhealthy, .rollbackFailed: return words
@@ -318,6 +327,9 @@ public enum AutoUpdate {
       case .checkoutConfig: return "the Talos code folder has settings of its own that Talos does not trust, so it was left alone"
       case .localCommits: return "the Talos code folder has changes of its own that are not in the new version"
       case .olderRelease: return "the new version is older than the Talos code folder"
+      case .archive: return "the downloaded code of the new version did not check out"
+      case .tarball: return "the downloaded code of the new version could not be read"
+      case .noSource: return "the new version does not say which code download belongs to it"
       case .commit: return "the new version's code is not in the public repository yet"
       case .deps: return "the new version's packages could not be installed"
       case .relay: return "the relay is not on the new version yet"
@@ -378,6 +390,8 @@ public enum AutoUpdate {
     /// The update failed and the check that the app and the code went back together did not pass: the record stays, the owner has been
     /// told, and nothing looks again until the owner presses Try again (a restart keeps it too).
     public var repair: Bool?
+    /// The code folder is an unpacked download (no git): the way back is the folder kept beside it, and `old_head` is its stamp's commit.
+    public var archive: Bool?
     /// #1871: what the OLD app saw right before the swap started: the live bridge already ran the release's commit, and the background helper
     /// already ran it (the kit had been put on that commit by hand). Such a component is not restarted by the update, so it cannot show a start
     /// after the swap; the commit it already runs is the proof instead (`healthyAfterUpdate`). nil (an older record): not on it.
@@ -423,6 +437,8 @@ public enum AutoUpdate {
     /// One line the apply script wrote when the kit step had a problem it did not let block the update (ok stays true). #1893: it was
     /// read and thrown away, so a kit that never reached the Mac went unseen.
     public var kit_warning: String?
+    /// What `--prepare-archive` digested: the swap moves in only that very tree.
+    public var tree_sha256: String?
     public init(ok: Bool, why: String? = nil, restored: Bool? = nil, kit_warning: String? = nil) {
       self.ok = ok
       self.why = why

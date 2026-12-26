@@ -962,7 +962,7 @@ def main():
                 return
         except Exception:
             pass  # if the guard itself fails, proceed rather than break startup
-
+        getattr(_session_mod(), "agent_python_path", lambda: None)()   # the Mac app's python3 for the agent's Bash commands
         refresh_index_in_background()
         getattr(_session_mod(), "time_reranker", lambda *a: None)(PROJECT_DIR, CODE_ROOT, HEADLESS, _own_code, C.contained)
         refresh_gazetteer_in_background()

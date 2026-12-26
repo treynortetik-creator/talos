@@ -36,6 +36,12 @@ const ALLOWED: Allowed[] = [
     why: 'names the in-app Open terminal button the owner asked for (11/26 06:47)',
     row: 'owner asked for it',
   },
+  {
+    file: 'apps/bridge/src/tools/send.ts',
+    line: 'the Mac app shows a button there that runs it in Terminal with one click',
+    why: 'for the agent: a button runs it, nobody types; owner 12/25',
+    row: 'owner asked for it',
+  },
   // screen text that is only matched
   {
     file: 'apps/desktop/Sources/TalosDesktopCore/DialogMatcher.swift',

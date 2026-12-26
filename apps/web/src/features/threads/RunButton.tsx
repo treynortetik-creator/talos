@@ -18,8 +18,11 @@ import { getShell } from '../../lib/native/shell.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { cn } from '../../ui/cn.ts'
 import { revealHidden } from '../cards/util.ts'
-import { openPane } from '../panes/panesStore.ts'
+import { PANE_TEXT, PANES_QUERY } from '../panes/Panes.tsx'
+import { openPane, setTerminalOver } from '../panes/panesStore.ts'
 import { shellPaneHere } from '../panes/TerminalSlot.tsx'
+import { useMediaQuery } from '../settings/useMedia.ts'
+import { STRIP_BUTTON } from './codeStrip.ts'
 import { type RunBlock, runBlocks, runText } from './runBlock.ts'
 import { useRunResults } from './runResults.ts'
 
@@ -52,13 +55,14 @@ export function useRunSlots(box: RefObject<HTMLElement | null>, html: string, te
       if (block.hidden && code) code.textContent = revealHidden(block.script)
       else if (code?.textContent !== block.script)
         b = { ...block, runnable: false, blocked: "This block doesn't match its source, so Run is off." }
-      // Nothing is cut off or scrolled away: the whole script wraps inside the block.
+      // Nothing is cut off or scrolled away: the whole script wraps inside the block, so a Wrap button would do nothing.
       pre.classList.add('run-block')
-      // The icon sits in the block's top-right corner, in the pre but never in the code element (its text is the source the
-      // check above compared); the status line and questions go under the block.
+      pre.querySelector('[data-wrap-code]')?.remove()
+      // The icon sits in the block's strip, before Copy (codeStrip.ts), never in the code element (its
+      // text is the source the check above compared); the status line and questions go under the block.
       const icon = document.createElement('div')
-      icon.className = 'run-icon-slot'
-      pre.append(icon)
+      icon.className = 'shrink-0'
+      pre.querySelector('[data-copy-code]')?.before(icon)
       const el = document.createElement('div')
       pre.after(el)
       made.push({ el, icon, block: b, index: i })
@@ -119,6 +123,8 @@ function RunControl({
   // not change under the owner), and this page inside the Mac app with its Terminal pane.
   const paneFeature = useFeature(RUN_PANE_FEATURE)
   const pane = paneFeature !== 'off' && shellPaneHere()
+  // a window with no room for the pane beside the chat shows it over the chat instead (Panes.tsx, TerminalOver)
+  const overChat = !useMediaQuery(PANES_QUERY) && pane
   const sentText = block.runnable ? runText(block.script, block.lang) : null
   const dedicated = useTalos((s) => (s.config ? threadSessionMode(s.config, run.threadId) === 'dedicated' : false))
   // This tap's own message, once there is one. Held here only: it is gone with the screen.
@@ -172,6 +178,11 @@ function RunControl({
   const [notConnected, setNotConnected] = useState(false)
   // What the Mac app said became of this tap's pane Run (by its message id).
   const macResult = useRunResults((st) => (sentId === null ? undefined : st.byId[sentId]))
+  // Refused: back to the chat, where this line says why. Show Terminal opens it again.
+  const refused = macResult?.ok === false
+  useEffect(() => {
+    if (refused) setTerminalOver(null)
+  }, [refused])
   // A pane Run the bridge refuses itself (too old, a reset history) never reaches the app, so no result comes: after
   // RUN_RESULT_WAIT_MS the line stops waiting and points at the thread, where the bridge's refusal is.
   const [noAnswerFor, setNoAnswerFor] = useState<string | null>(null)
@@ -256,6 +267,7 @@ function RunControl({
           script_sha256: hash,
         })
         if (!ok) setUnwitnessed(true)
+        else if (overChat) setTerminalOver(run.threadId) // the app waits for the pane (PaneRun.paneWaitSeconds)
       }
     } catch (e) {
       if (pane && e instanceof NotSentError) setNotConnected(true)
@@ -300,7 +312,7 @@ function RunControl({
   const showButton = !busy && !asked && !waiting
 
   const label = pane ? 'Run in Terminal' : 'Run'
-  const bad = unwitnessed || failed || (dropped && !queued) || (pane && macResult?.ok === false)
+  const bad = unwitnessed || failed || (dropped && !queued) || (pane && refused)
 
   return (
     <>
@@ -311,7 +323,7 @@ function RunControl({
             data-testid="run-button"
             aria-label={sentId !== null && !error ? 'Run again' : label}
             title={sentId !== null && !error ? 'Run again' : label}
-            className="grid h-11 w-11 place-items-center rounded-button border border-line bg-surface text-text disabled:opacity-50"
+            className={cn(STRIP_BUTTON, 'grid place-items-center text-text disabled:opacity-50')}
             disabled={!settled}
             onClick={() => (block.oneTap ? void send() : setAsked(true))}
           >
@@ -338,6 +350,18 @@ function RunControl({
               {status}
             </p>
           )}
+          {overChat && sentId !== null && !busy && (
+            <button
+              type="button"
+              className="min-h-11 self-start text-sm text-text-2 underline"
+              onClick={() => {
+                openPane(run.threadId, 'terminal')
+                setTerminalOver(run.threadId)
+              }}
+            >
+              {PANE_TEXT.show('Terminal')}
+            </button>
+          )}
           {error && !busy && (
             <p role="alert" className="m-0 text-xs text-danger">
               Couldn't send.
@@ -350,7 +374,7 @@ function RunControl({
               onKeyDown={(e) => e.key === 'Escape' && setAsked(false)}
             >
               <span className="text-sm">Run it?</span>
-              {/* Cancel first: a second quick tap on the icon's place lands on Cancel, and Yes is beside it, never under it. */}
+              {/* Cancel first; both are under the block, so a second quick tap on the icon's place lands on neither. */}
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   ref={cancelRef}

@@ -39,9 +39,9 @@ extension Supervisor {
   /// A line that says Main is not up. One that clearly failed to go out (a Mac that starts before its network is up) is sent again, waiting
   /// longer each time, until it has gone out or Main is no longer stopped (#2090; the Mac twin of the bridge's `notice-outbox.ts`). A newer
   /// one takes its place. A post that timed out may have gone through, so it is never sent again.
-  func postStopLine(_ text: @escaping (String?) -> String, done: (@Sendable () -> Void)? = nil) {
+  func postStopLine(asTalos: Bool = false, _ text: @escaping (String?) -> String, done: (@Sendable () -> Void)? = nil) {
     recovery.stopLineRun += 1
-    recovery.stopLine = StopLine(text: text)
+    recovery.stopLine = StopLine(text: text, asTalos: asTalos)
     sendStopLine(done: done)
   }
 
@@ -50,12 +50,43 @@ extension Supervisor {
     recovery.stopLine?.retryAt = nil
     let run = recovery.stopLineRun
     let me = WeakRef(self)
+    if line.asTalos { return postAsTalos(line.text(nil)) { me.value?.stopLineSettled(run, $0) } }
     postToPhone(line.text, done: done, settled: { me.value?.stopLineSettled(run, $0) })
   }
+
+  /// A fixed line as Talos's own row, signed here. `talos-app post` goes through Main's bridge, which may be down with Main, and would say
+  /// it as the agent; it is only the way out when the Mac cannot make the row (no key, no server).
+  func postAsTalos(_ line: String, settled: (@Sendable (PostOutcome) -> Void)? = nil) {
+    let env = launchEnv().merging(["TALOS_APP_HOME": talosAppHome]) { _, b in b }
+    let thread = config.notifyThread ?? CrashPost.readAppConfig(probe.readFile(talosAppHome + "/config.json")).defaultThread
+    if postSystemRow(line, thread: thread, env: env, answered: settled) { return }
+    postToPhone({ _ in line }, settled: settled)
+  }
+
+  /// Each tick: Main that stopped several times in a row has run again for `runsAgainAfter`, so the owner hears it (when the stop was
+  /// told), and the next such stop is a new one. A start that crashes at once says nothing: the stop still stands.
+  func runsAgainTick(_ now: Double) {
+    guard recovery.crashLoopPosted || recovery.saidStopped else { return }
+    guard phase == .running || (mainRuntime.active == .sdk && !mainRuntime.fellBack && mainRuntime.sdkUp) else {
+      recovery.runsAgainSince = nil
+      return
+    }
+    let since = recovery.runsAgainSince ?? now
+    recovery.runsAgainSince = since
+    guard now - since >= Self.runsAgainAfter else { return }
+    let told = recovery.saidStopped
+    recovery.crashLoopPosted = false
+    recovery.saidStopped = false
+    recovery.runsAgainSince = nil
+    if told { postAsTalos(CrashPost.runsAgain) }
+  }
+
+  static let runsAgainAfter: Double = 60
 
   private func stopLineSettled(_ run: Int, _ outcome: PostOutcome) {
     guard run == recovery.stopLineRun, var line = recovery.stopLine else { return }
     guard outcome == .failed else {
+      if line.asTalos { recovery.saidStopped = true }
       recovery.stopLine = nil
       return
     }
@@ -72,6 +103,7 @@ extension Supervisor {
     switch phase {
     case .stopped(let r) where r != .user: break
     case .starting where needsYou == .startStalled: break
+    case .starting where mainRuntime.fellBackTell != nil, .idle where mainRuntime.fellBackTell != nil: break  // the SDK gave up, its pane is not up yet
     case .starting, .cleaningUp, .waitingToRestart, .stopping: return  // on its way somewhere: decided when it has got there
     default:
       recovery.stopLine = nil
@@ -84,6 +116,8 @@ extension Supervisor {
 /// The line `postStopLine` has not got out yet.
 struct StopLine {
   let text: (String?) -> String
+  /// Sent as Talos's own row (`postAsTalos`).
+  var asTalos = false
   var tries = 0
   /// When it goes again, on the awake clock; nil while a post is under way.
   var retryAt: Double?

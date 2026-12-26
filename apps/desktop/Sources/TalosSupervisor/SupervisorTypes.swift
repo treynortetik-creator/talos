@@ -138,6 +138,11 @@ extension Supervisor {
     public var sdkFactsBeforeSeal: (@Sendable () -> Void)?
     public var sandboxWritableRoots: [String]?
     public var sandboxTmpRoots: [String]?
+    /// The app's own python (`BundledPython`): TALOS_PYTHON and its folder first on the PATH Main gets. The app's answer unless a test names one.
+    public var appPython: @Sendable () -> String? = { BundledPython.current }
+    /// Why a start with this environment is held (it does not name the app's ready python and this Mac has no developer tools), or nil. Asked
+    /// after the environment was built, of that environment. The app's answer unless a test names one.
+    public var pythonHold: @Sendable ([String: String]) -> String? = { BundledPython.live?.hold($0) }
     public init(name: String, configPath: String, home: String, talosAppHome: String? = nil, auditLogPath: String? = nil) {
       self.name = name
       self.configPath = configPath

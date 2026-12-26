@@ -130,6 +130,8 @@ public struct SetupFailure: Equatable, Sendable {
     case updateFailed
     /// Claude Code's version could not be checked or raised.
     case versionCheck
+    /// The app's own python is not ready and the Mac has no other; Try again runs the copy again.
+    case python
     /// Anything else that needs the owner.
     case needsChoice
     /// The installer answered something the app does not expect (a bad option, no terminal to ask on): a bug of the app's own. Report a bug.
@@ -187,6 +189,29 @@ public struct SetupFailure: Equatable, Sendable {
     SetupFailure(
       kind: .download, log: log, heading: "Talos couldn\u{2019}t finish downloading",
       sentence: "Nothing is lost. Press Try again. If it stops again, use Report a bug.")
+  }
+
+  /// Both parts as one line, for where there is no heading.
+  public var line: String { "\(heading). \(sentence)" }
+
+  /// The app's own python could not be set up on a Mac that has no other. It comes inside the app and is copied, never downloaded, so the
+  /// internet is never the cause. A cause the owner can do something about has its own sentence, told by the installer's words in `log`
+  /// (`PythonInstaller.ensure`, `BundledPython.holdReason`).
+  public static func python(log: String) -> SetupFailure {
+    let sentence: String
+    if log.contains(BundledPython.noSpace) {
+      sentence = "A part it needs (Python) didn\u{2019}t fit on your Mac\u{2019}s disk. Free up some space, then press Try again."
+    } else if log.contains("python did not answer within") {
+      sentence = "A part it needs (Python) didn\u{2019}t answer. Your Mac may be asking you something about it. Answer that, then press Try again."
+    } else if log.contains("it was still being set up when") {
+      sentence = "A part it needs (Python) isn\u{2019}t set up yet. Wait a minute, then press Try again."
+    } else if log.contains("The python inside this Talos") || log.contains("This copy of Talos does not pass") {
+      sentence = "A part it needs (Python) can\u{2019}t be used from this copy of Talos. Install Talos again on your Mac."
+    } else {
+      sentence = "A part it needs (Python) couldn\u{2019}t be set up. Press Try again."
+    }
+    return SetupFailure(
+      kind: .python, log: log, heading: "Talos couldn\u{2019}t finish getting ready", sentence: sentence + " If it stops again, use Report a bug.")
   }
 
   public static func versionCheck(log: String) -> SetupFailure {

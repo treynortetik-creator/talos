@@ -95,6 +95,15 @@ extension AutoUpdater {
     }
   }
 
+  /// A failed release: said once per version and reason, and not tried again for a day.
+  func refuse(_ m: ReleaseManifest, _ why: AutoUpdate.Failure, space: String? = nil) {
+    audit("refused", ["version": m.version, "why": why.rawValue])
+    noteFailed(m.version)
+    let line = AutoUpdate.failedLine(m.version, why: why, old: options.appVersion ?? "this version", detail: space)
+    fail(line, why: why, detail: why == .dirty ? dirtyDetail : nil)
+    sayOnce(m.version + "|" + why.rawValue, line)
+  }
+
   /// A line said once per key (a check runs about every hour); the log has every one.
   func sayOnce(_ key: String, _ line: String) {
     var said = (FileManager.default.contents(atPath: saidPath).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]) ?? [:]
@@ -105,5 +114,27 @@ extension AutoUpdater {
       try? AtomicFile.write(d, to: saidPath, mode: 0o600)
     }
     (hooks.postKept ?? hooks.post)(line)
+  }
+
+  /// The checkout back where it was (`--restore`), its packages installed again.
+  func restore(_ r: Ready, ref: String) {
+    if r.archive != nil {  // nothing of a downloaded folder moved yet: only the unpacked next release goes
+      discardNext(r.checkout)
+      return removePending()
+    }
+    let out = runApply(
+      ["--restore", "--checkout", r.checkout, "--commit", r.manifest.gitSha, "--to", ref, "--repo-url", options.repoURL, "--release-version", r.manifest.version, "--result", dir + "/restore.json"], deps: true,
+      timeout: options.prepareTimeout)
+    audit("restore", ["ok": out.ok ? "1" : "0", "exit": "\(out.status)"])
+    // called only while this process owns the record; one that could not be put back stays, and the next look settles it
+    if out.ok { removePending() }
+  }
+
+  func refuseApply(_ m: ReleaseManifest, _ why: AutoUpdate.Failure) {
+    audit("apply_refused", ["version": m.version, "why": why.rawValue])
+    noteFailed(m.version)
+    let line = AutoUpdate.failedLine(m.version, why: why, old: options.appVersion ?? "this version")
+    fail(line, why: why, detail: why == .dirty ? dirtyDetail : nil)
+    sayOnce(m.version + "|" + why.rawValue, line)
   }
 }

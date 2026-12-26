@@ -33,14 +33,44 @@ its arguments, what it answers and why each check is there. "Here" and "below" m
       "dirty". Exit 0 ok, 20 refused, 64 bad arguments. The app calls this before any git call of its own in the checkout.
 RUNNING THE ARCHIVE MODES: the app must start them as `/bin/bash -p /path/to/auto-update-apply.sh --prepare-archive ...` (or --swap/--restore
 --archive). Without -p (bash's privileged mode, which ignores exported functions, BASH_ENV, ENV, SHELLOPTS, PS4 and the like) they exit 64
-before doing anything. They then run themselves again through /usr/bin/env -i with only HOME, USER, LOGNAME, TALOS_JS_RUNTIME, the
-TALOS_APPLY_MAX_* caps and the proxy variables (when set), PATH=<the TOOL_DIRS folders>, LC_ALL=C and LANG=C, and use only those folders for tools. pnpm also
-ignores ~/.npmrc, the global npmrc and its own rc. NOTE (a later Swift item): an app home that is only in the environment (TALOS_APP_HOME)
-no longer reaches install.sh, which then uses the one in desktop.json or the default: the app should pass the resolved app home as an argument.
-The ARCHIVE checkout (no git anywhere on this path: no git call is made, and the git preflight above does not run). A release's
-source tarball (talos-source-mac-v<ver>.tar.gz, byte-stable, its sha256 in the signed manifest) is unpacked beside the checkout and
-swapped in; the checkout it replaces is kept as DIR.previous. DIR.next and DIR.previous are beside DIR (the same folder, so the
-renames are atomic) and are never followed when they are links (a link there is refused, why "checkout"):
+before doing anything. They then run themselves again through /usr/bin/env -i with only HOME, USER, LOGNAME, TALOS_JS_RUNTIME,
+TALOS_PYTHON and TALOS_APP_HOME (the kit step's python), the TALOS_APPLY_MAX_* caps and the proxy variables (when set), PATH=<the TOOL_DIRS folders>, LC_ALL=C and LANG=C, and use only those folders for tools. pnpm also
+ignores ~/.npmrc, the global npmrc and its own rc. TALOS_APP_HOME reaches install.sh only when the app's own
+environment names it; otherwise install.sh uses the one in desktop.json or the default.
+The ARCHIVE checkout: a Talos code folder that is an unpacked download (no `.git`, marked with `.talos-source.json` or first setup's
+`.talos-commit`). No git call is made on this route and the git preflight above does not run; a folder with a `.git` of any kind is
+refused here (it updates through git). Its code is auto-update-apply-archive.sh, a file beside this script that the app copies with it
+and that only the archive modes read; the app's side is AutoUpdaterArchive.swift. A release's source tarball
+(talos-source-mac-v<ver>.tar.gz, a release asset) is unpacked beside the checkout and swapped in. Its sha256 and commit are NOT in the
+release manifest: they are sealed in the new app's Info.plist (`TalosSourceSHA256`, `TalosSourceCommit`), which the app reads only
+after the zip's sha256 (from the signed manifest), its signature and its team passed (install.sh `--check-only --print-info`, the
+app's own copy of install.sh), and the commit must be the manifest's `git_sha`. First setup trusts the same value and downloads from
+the same address. DIR.next and DIR.previous are beside DIR (the same folder, so the renames are atomic) and are never followed when
+they are links (a link there is refused, why "checkout"). Notes of this route live beside --result: code-files/<commit> (the sha256 of
+every file of an unpacked release; first setup from the tarball writes one too), previous-folder (which DIR.previous the updater itself
+made; written beside, forced out and renamed before the folder moves), made-folders (the DIR.trash, .discard and .failed folders it
+made, by inode: only those are ever removed, and none that holds a file or a setting of a person's own) and apply.lock. With an empty
+or broken previous-folder nothing is removed; only when there is no DIR at all is the release at DIR.previous renamed back.
+
+Changes of its own, as in the git route: a released file edited or removed, or a file added that is not one Talos, a build or macOS
+writes (node_modules, dist, __pycache__, .env files, databases, keys, Claude Code's types folder and the like), refuses the update
+(why "dirty") at the check and again right before the first rename. What a person keeps there (.env, keys, databases, a local relay's
+built pages) is copied into the new folder. A folder with no list (set up before this route) can not be compared: it updates, and the
+old folder is kept as DIR.before-update-<time> instead of being deleted.
+
+The guard is the same one as the git swap's (`--swap --archive ... --resume`, armed right before the swap). A cut can leave no DIR at
+all, between two renames: the guard first makes one whole folder that fits the app that is in place, before it looks at any record.
+With the old app that is DIR.previous; with the new app it is the prepared DIR.next. Then its usual rules apply. The app does the same
+at its next start (it restores from DIR.previous while the folder is not on the version it was).
+
+  auto-update-apply.sh --preflight --archive --checkout DIR --result FILE
+      the folder is a download with no changes of its own, or why "checkout" or "dirty". Exit 0 ok, 20 refused.
+  auto-update-apply.sh --move-in --archive --checkout DIR --commit SHA --version VER --tree-sha256 HEX --result FILE
+      the folder half of --swap --archive, for an app that was installed by hand and is VER already: the prepared DIR.next goes in place of
+      DIR (now DIR.previous) with the same checks, and the kit release is made. No app is touched or restarted: the app that asked restarts the
+      agent, and then runs --cleanup (it came up) or --restore (it did not). Answers and exit codes as --swap --archive before install.sh.
+  auto-update-apply.sh --cleanup --archive --checkout DIR --result FILE
+      after a healthy update: DIR.previous goes, if the updater made it.
   auto-update-apply.sh --prepare-archive --checkout DIR --tarball FILE --sha256 HEX --commit SHA --tag TAG --version VER --result FILE
       FILE is copied into a private 0700 folder beside DIR (.apply-tar.XXXXXX, removed on every way out) and ONLY that copy is hashed,
       listed and unpacked; its sha256 must be HEX (why "sha256", checked again just before unpacking; a missing or unreadable FILE is
@@ -59,21 +89,23 @@ renames are atomic) and are never followed when they are links (a link there is 
       never touched. The result carries the digest of the tree (every file's sha256 and mode, every folder, every link,
       fifo and the like, the stamp and node_modules included, taken after the packages are installed): {"v":1,"ok":true,"step":"prepare-archive","tree_sha256":"HEX"}.
       Failures: {"v":1,"ok":false,"step":"prepare-archive","why":W} with W: tarball (FILE missing or unreadable), sha256, archive,
-      deps, checkout (DIR.next is a link, or the private folder or DIR.next could not be made). Exit 0 ok; 20 refused (nothing
+      deps, checkout (DIR.next is a link, DIR is a git checkout, or the private folder or DIR.next could not be made), stopped (another run
+      holds apply.lock), no_space. Exit 0 ok; 20 refused (nothing
       changed); 21 stopped by a signal (stopped, nothing changed: DIR.next and the private copy removed); 64 bad arguments.
   auto-update-apply.sh --swap --archive --checkout DIR --zip PATH --sha256 HEX --team TEAM --dest DIR --commit SHA --version VER
                        --tree-sha256 HEX --result FILE [--health-file FILE --health-wait SECONDS] [--to REF: ignored]
       --commit, --version and --tree-sha256 are required. Refused, nothing moved (exit 20), unless DIR.next holds a tree whose stamp
       says that commit and version (why "checkout", also for a link in the way) and whose digest, recomputed here before any rename,
       is the --tree-sha256 prepare printed (why "archive": the stamp is the script's own file and proves nothing alone). Then DIR
-      becomes DIR.previous (an older one is deleted first; a git checkout converts this way on its first archive update) and DIR.next
-      becomes DIR, and the NEW tree's install.sh --from-release runs exactly as in the git swap, with the same health gate. When it
+      becomes DIR.previous (an older one is deleted first only when the updater made it, else it is set aside as DIR.kept-<time>) and
+      DIR.next becomes DIR, and the NEW tree's install.sh --from-release runs exactly as in the git swap, with the same health gate. When it
       fails, or the new app is not healthy, or the swap is stopped, the new tree is removed and DIR.previous is DIR again, undone by how
-      far the swap got ("restored":true|false, as in the git swap). Exits as the git swap: 0, 21 failed (restored or not), 22 not
+      far the swap got ("restored":true|false, as in the git swap). DIR.previous is deleted only after the new app's healthy report. Exits as the git swap: 0, 21 failed (restored or not), 22 not
       healthy or rollback_failed.
   auto-update-apply.sh --restore --archive --checkout DIR --result FILE
-      puts DIR.previous back as DIR (the current DIR is removed): the app's way back after a crash. Refused (why "checkout", exit 20)
-      without a DIR.previous that has a valid stamp or a .git folder, or with a link in the way. 21 if a rename failed.
+      puts DIR.previous back as DIR (a release tree in the way is removed, or kept when somebody changed a file in it; anything else is set aside): the app's way back after a
+      crash. Refused (why "checkout", exit 20) unless DIR.previous is the folder a swap recorded and has a stamp, a `.talos-commit` or
+      a .git folder, with no link in the way. 21 if a rename failed.
 The health gate (--swap with --health-file): after install.sh put the new app in place and opened it, the swap waits up to
 --health-wait seconds (default 300) for the NEW app's own report that it came up healthy, the file it writes once it is (named
 for its version, removed here before the swap so no older one counts). The old app never writes it. No report in time, or the
@@ -113,7 +145,6 @@ The archive modes start over with a CLEAN environment: the script runs itself ag
 so nothing the caller exported reaches any child of the archive path (pnpm, bun, the new tree's install.sh, open, osascript, tar, ...):
 not exported functions (BASH_FUNC_x%%, which bash -p ignores for THIS shell but which stay in the environment for every child bash),
 not SHELLOPTS, TAR_OPTIONS, GZIP, NODE_OPTIONS, npm_config_*, PERL5OPT, PERL5LIB, TMPDIR, PS4, CDPATH, GLOBIGNORE, ... What is passed:
-PATH=<the TOOL_DIRS folders>, LC_ALL=C, LANG=C, and (when set) HOME, USER, LOGNAME, TALOS_JS_RUNTIME, the two TALOS_APPLY_MAX_* caps, and the proxy
-variables the packages' download may need. install.sh needs nothing else (it reads TMPDIR, defaulting to /tmp, and TALOS_APP_HOME, see
-below). The second run is told by its first argument, --env-cleaned, which only the app (whoever builds the argument list) could add.
+PATH=<the TOOL_DIRS folders>, LC_ALL=C, LANG=C, and (when set) HOME, USER, LOGNAME, TALOS_JS_RUNTIME, TALOS_PYTHON, TALOS_APP_HOME, the two TALOS_APPLY_MAX_* caps, and the proxy
+variables the packages' download may need. install.sh needs nothing else (it reads TMPDIR, defaulting to /tmp). The second run is told by its first argument, --env-cleaned, which only the app (whoever builds the argument list) could add.
 ```

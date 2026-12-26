@@ -280,10 +280,19 @@ enum OnboardingLive {
   ) async -> ProvisionOutcome {
     // Apple's installer refuses when the Mac is short of room (it asked for 19.18 GB on macOS 26, less on 15): ask the owner to make room BEFORE
     // triggering it, never after it has put its own error on screen
-    if !ignoreSpace, !CloneProvisioner.commandLineToolsInstalled(),
+    // (only the git route installs them: the release's tarball route, which a shipped app has, never triggers Apple's installer)
+    let routeNeedsTools = SourceRoute.decide(
+      expectedSourceSHA256: Bundle.main.object(forInfoDictionaryKey: "TalosSourceSHA256") as? String, safeGit: nil
+    ).needsDeveloperTools
+    if !ignoreSpace, routeNeedsTools, !CloneProvisioner.commandLineToolsInstalled(),
       let have = ToolsSpace.shortfall(available: ToolsSpace.availableBytes(home: NSHomeDirectory()))
     {
       return .needSpace(have: have)
+    }
+    // the app's own python is not ready (after waiting for it) and there is no Apple python to fall back on: said here, and Retry runs the copy again
+    if let live = BundledPython.live, let held = await live.holdAfterWaiting(cltInstalled: CloneProvisioner.commandLineToolsInstalled()) {
+      live.retry()
+      return .stopped(.python(log: held))
     }
     let ok = await agent.ensureCheckout { step, state in
       progress(ProvisionProgress.percent(step: step, state: state))

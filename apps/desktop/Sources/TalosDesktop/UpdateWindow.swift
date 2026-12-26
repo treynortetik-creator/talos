@@ -208,6 +208,9 @@ final class UpdateController: ObservableObject {
     case .upToDate(let v):
       watchdog?.cancel()
       apply(.upToDate(version: v))
+    case .agentBehind(let v):
+      watchdog?.cancel()
+      apply(.finishUpdate(version: v))
     case .problem(let p):
       watchdog?.cancel()
       apply(.couldntCheck(p))

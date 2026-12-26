@@ -20,6 +20,7 @@ import type { BridgeContext } from '../context.ts'
 import { replyFrame } from '../frames-out.ts'
 import { inlineCommandNote } from '../inline-commands.ts'
 import { confirmHanded, handedIn, mainInboxEmpty } from '../main-inbound.ts'
+import { CONFIRMED_NOTE } from '../main-wake.ts'
 import { kindFor } from '../media.ts'
 import { say } from '../owner-words.ts'
 import { sendRecorded } from '../recorded-send.ts'
@@ -98,9 +99,7 @@ export function confirmAnswered(ctx: BridgeContext, settles: UnansweredSnapshot)
 
 /** For the tool result, when this answer confirmed messages and nothing else waits. */
 export const confirmedNote = (ctx: BridgeContext, settles: UnansweredSnapshot): string[] =>
-  handed.has(settles) && mainInboxEmpty(ctx)
-    ? ['Message confirmed, nothing else is waiting: no more read_inbound until Talos tells you of a new message.']
-    : []
+  handed.has(settles) && mainInboxEmpty(ctx) ? [CONFIRMED_NOTE] : []
 
 /**
  * Settle the saved pending ids once a card or change has been accepted. The saved list is a raw store write that can throw
@@ -175,14 +174,20 @@ function choicesFrom(v: unknown): string[] | undefined {
   return choices
 }
 
+const FILE_WORDS =
+  'A file (a PDF, an image, a CSV) goes in `files` (absolute paths, up to 10, 50 MB each); a report, dashboard or other HTML in `publish_page`.'
+
 export const reply: ToolRecord = {
   name: 'reply',
   _meta: ALWAYS_LOAD,
   group: 'core',
   headless: true,
   ...OWN_THREAD,
-  instructions:
-    'A file (a PDF, an image, a CSV) goes in `files` (absolute paths, up to 10, 50 MB each); a report, dashboard or other HTML in `publish_page`.',
+  instructions: say({
+    // the button that runs a block in Terminal is the Mac app's, for an agent on that Mac (docs/TERMINAL-PANE.md)
+    mac: `${FILE_WORDS}\n\nRun what you can yourself. When only the owner can run a command (a sign-in, for example), put it alone in a \`\`\`bash block, without a prompt sign, and say in words what it does: the Mac app shows a button there that runs it in Terminal with one click.`,
+    linux: FILE_WORDS,
+  }),
   told: ['main', 'worker'],
   description:
     'Send a message to the owner in a thread. Pass thread_id back unchanged from the notification. Optional: files (absolute paths; an .html file shows as a page card), voice_text (the spoken version, made into audio), silent (no push).',
@@ -280,6 +285,22 @@ export const reply: ToolRecord = {
       ctx.session?.noteReplyRefused(str(args.thread_id) ?? str(args.chat_id)) // the text that was being written will not become a message (#1720)
       return fail((e as Error).message)
     }
+  },
+}
+
+/** `reply` for Main on the SDK while a turn may end at its last reply (supervisor/main-last-reply.ts, which reads `last` from the call). */
+export const replyWithLast: ToolRecord = {
+  ...reply,
+  inputSchema: {
+    ...reply.inputSchema,
+    properties: {
+      ...reply.inputSchema.properties,
+      last: {
+        type: 'boolean',
+        description:
+          'true only when you do nothing at all after this reply: no tool, no check, no other message, no note. Your turn then ends with it. Leave it out for "I\'m on it", for a first part, and whenever you are not sure.',
+      },
+    },
   },
 }
 

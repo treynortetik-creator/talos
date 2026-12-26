@@ -11,12 +11,10 @@ tool check-relay-image*.test.ts
 tool ci-*.test.ts
 tool companion-art.test.ts
 tool desktop-ci-steps.test.ts
-tool fleet-rollcall.test.ts
 tool gate*.test.ts
 tool heavy-*.test.ts
 tool land-broker*.test.ts
 tool lead-*.test.ts
-tool leftover-check.test.ts
 tool live-fence.test.ts
 tool live-guard.test.ts
 tool nyx-mirror.test.ts
@@ -28,10 +26,8 @@ tool release-*.test.ts
 tool silent-ci.test.ts
 tool test-*.test.ts
 tool testflight.test.ts
-tool timing-lint.test.ts
 tool tmp-sweep.test.ts
 tool typecheck.test.ts
-tool verified-trailer.test.ts
 tool verify/*.test.ts
 tool workflow-runners.test.ts
 kit chronos-*.test.ts

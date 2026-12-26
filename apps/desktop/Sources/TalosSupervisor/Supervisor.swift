@@ -450,6 +450,12 @@ public final class Supervisor: @unchecked Sendable {
   func launchLocked(kind: StartKind) {
     if mainRuntimeBlocksPane() { return }
     let env = launchEnv()
+    // decided on this very environment, after the wait for the copy: a start that would have no python of the app's is held, and its
+    // environment is not remembered (the next start builds it again)
+    if let why = options.pythonHold(env) {
+      cachedLaunchEnv = nil
+      return fail(.startFailed(why))
+    }
     guard let claude = resolveClaude(env: env) else {
       if retriesRestart(.claudeMissing) { return }
       return fail(.startFailed("claude was not found (claude_path \(config.claudePath))"))
@@ -662,7 +668,7 @@ public final class Supervisor: @unchecked Sendable {
   func launchEnv() -> [String: String] {
     if let e = cachedLaunchEnv { return e }
     let login = probe.loginShellEnv()
-    let e = Self.launchEnvironment(login: login, overrides: config.env)
+    let e = Self.launchEnvironment(login: login, overrides: config.env, appPython: options.appPython())
     // An unreadable login shell (it timed out) leaves the app's own environment, often the bare launchd PATH. desktop.json's `env` is on top
     // either way (PATH included), the fallback is not remembered (the next start tries the login shell again), and the log says so.
     if login == nil { audit("login_env_unreadable", ["path_from": config.env["PATH"] == nil ? "app" : "desktop.json"]); return e }
@@ -742,6 +748,7 @@ public final class Supervisor: @unchecked Sendable {
     }
     if giveUpIfTmuxStaysSilent() { return }  // after the looks above: a tmux that answers this tick is never given up on
     stopLineTick()
+    runsAgainTick(now)
     recoveryTick(now)
     restartCheckTick(now)
     guardHookTick(now)

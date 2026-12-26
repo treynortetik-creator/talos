@@ -280,7 +280,7 @@ APP_WHY = ("writes in a folder the Talos app's updater runs code from (~/Library
            "or auto-update and python in the Talos home). Only the app and the owner change them. You may read them; ask the user for any change.")
 APP_REL = os.path.join("Library", "Application Support", "app.talos.desktop")
 PIP_WHY = ("would install with pip into the Talos app's own python (<Talos home>/python), which every hook runs. Use a virtual "
-           "environment (python3 -m venv .venv) for packages.")
+           "environment with its own Python (uv venv, then uv pip install) for packages.")
 TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
 # verbs whose every non-option word is written, moved or removed / whose last word is the destination
 TARGET_ALL = frozenset(("rm", "rmdir", "unlink", "shred", "truncate", "chmod", "chown", "touch", "tee", "mv", "patch"))
@@ -299,13 +299,15 @@ def _home():
     return os.environ.get("HOME") or os.path.expanduser("~")
 
 
+@functools.lru_cache(maxsize=None)   # once per call of the hook: it asks the disk, and a long command names many paths
 def _app_dirs():
     """The folders the app's updater runs code from, as written and as they really are, lower-cased (a symlinked home, a
     case-insensitive disk): the app's own folder (its git checkout) and auto-update and python in the Talos home (the copied apply script,
     pending.json, check-now.json; the app's own python tree, which every hook runs), where the Talos home is $TALOS_APP_HOME or ~/.config/talos/app."""
     h = _home()
     homes = (os.environ.get("TALOS_APP_HOME") or os.path.join(h, ".config", "talos", "app"), os.path.join(h, ".config", "talos", "app"))
-    bases = [os.path.join(h, APP_REL)] + [os.path.join(a, n) for a in homes for n in ("auto-update", "python")]   # python: the app's own
+    bases = [os.path.join(h, APP_REL)] + [os.path.join(a, n) for a in homes
+                                              for n in ("auto-update", "python", ".python-staging", ".python.lock")]   # the app's own python
     out = set()
     for b in bases:
         for p in (b, os.path.realpath(b)):

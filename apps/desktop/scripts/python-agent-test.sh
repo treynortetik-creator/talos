@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Tests Resources/python-agent/python3 (the agent's python3 and pip3 on a Mac without Apple's developer tools) with a stand-in
+# interpreter, in a folder whose path has spaces: scripts pass through untouched, venv, ensurepip and pip are refused.
+set -uo pipefail
+HERE="$(cd "$(dirname "$0")/.." && pwd)"
+SRC="$HERE/Resources/python-agent"
+fail=0
+ok() { echo "  ok   $1"; }
+bad() { echo "  FAIL $1" >&2; fail=1; }
+T="$(mktemp -d "${TMPDIR:-/tmp}/talos-pyagent-test-XXXXXX")"; trap 'rm -rf "$T"' EXIT
+P="$T/Application Support/app home/python"
+mkdir -p "$P/bin" "$P/agent-bin"
+cp "$SRC/python3" "$SRC/refusal.txt" "$P/agent-bin/"
+ln -s python3 "$P/agent-bin/pip3"
+ln -s python3 "$P/agent-bin/python3.12"
+# the stand-in says what it was given and what came on its input, and ends as it is told
+cat > "$P/bin/python3" <<'PY'
+#!/bin/sh
+printf '[%s]' "$@"; echo
+cat
+exit ${STAND_IN_EXIT:-0}
+PY
+chmod +x "$P/bin/python3" "$P/agent-bin/python3"
+W="$P/agent-bin/python3"
+
+out="$(echo from-stdin | STAND_IN_EXIT=7 PATH="$P/agent-bin:/usr/bin:/bin" python3 -u 'a b.py' '' -m pip 2>&1)"; rc=$?
+[ "$rc" = 7 ] && [ "$out" = "[-u][a b.py][][-m][pip]
+from-stdin" ] && ok "a script keeps its arguments, input and exit code (found on PATH)" || bad "pass-through (exit $rc): $out"
+for line in "-m venvx" "-c pass -m pip" "-W ignore -X dev s.py" "-mjson.tool" "-- -m" "- -m pip" "-V"; do
+  out="$("$W" $line </dev/null 2>&1)"; rc=$?
+  [ "$rc" = 0 ] && case "$out" in "["*) true ;; *) false ;; esac && ok "passed on: $line" || bad "not passed on ($rc): $line: $out"
+done
+for line in "-m venv .venv" "-m ensurepip" "-m pip install x" "-mpip list" "-I -m venv .venv" "-Im venv x" "-BImpip" "-W ignore -m pip" "-Wignore -X utf8 -m venv x" "--check-hash-based-pycs never -m pip"; do
+  out="$("$W" $line </dev/null 2>&1)"; rc=$?
+  [ "$rc" = 1 ] && [ "$out" = "$(cat "$SRC/refusal.txt")" ] && ok "refused: $line" || bad "not refused ($rc): $line: $out"
+done
+out="$("$P/agent-bin/python3.12" -m venv x 2>&1)"; rc=$?
+[ "$rc" = 1 ] && ok "python3.12 is the wrapper too" || bad "python3.12 ($rc): $out"
+out="$("$P/agent-bin/pip3" install x 2>&1)"; rc=$?
+[ "$rc" = 1 ] && [ "$out" = "$(cat "$SRC/refusal.txt")" ] && ok "pip3 is refused" || bad "pip3 ($rc): $out"
+STAND_IN="$P/bin/python3"; printf '#!/bin/sh\nkill -TERM $$\n' > "$STAND_IN"
+"$W" s.py 2>/dev/null; rc=$?
+[ "$rc" = 143 ] && ok "a signal is the interpreter's own" || bad "signal exit $rc"
+# the way it names agrees with the kit's guard (download, show the user, then run) and writes only in the session's own folder, so it
+# also works with the sandbox on: no script is run at all, and nothing goes into the home folder
+TEXT="$(cat "$SRC/refusal.txt")"
+case "$TEXT" in *'install.sh'*|*'| sh'*|*'$HOME'*) bad "the refusal runs a script or writes in the home folder" ;; *) ok "no install script, nothing in the home folder" ;; esac
+case "$TEXT" in *'curl '*'show the user'*'tar -xzf'*) ok "download, show the user, then run" ;; *) bad "the refusal does not show the download before it is run" ;; esac
+case "$TEXT" in *'UV_PYTHON_INSTALL_DIR="$PWD/'*) ok "uv's python goes in the folder" ;; *) bad "uv's python would go in the home folder" ;; esac
+[ "$(wc -l < "$SRC/refusal.txt" | tr -d ' ')" = 2 ] && ok "the refusal is two lines" || bad "the refusal is not two lines"
+[ $fail = 0 ] && echo "python-agent-test: all passed" || { echo "python-agent-test: FAILED" >&2; exit 1; }

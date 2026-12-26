@@ -13,7 +13,7 @@ struct StopTextTests {
     let known = [
       "claude was not found (claude_path auto)", "the agent folder /home/alex/agent does not exist", SupervisorNotice.sessionIdInvalid,
       SupervisorNotice.anotherInstanceDetail, SupervisorNotice.configUnreadableShort, MainRuntimeChoice.earlierAgentLine,
-      Supervisor.ownPaneRunningLine, "Talos could not end the other agent (pid 42). Quit it yourself, then press Start.",
+      Supervisor.ownPaneRunningLine, "Talos could not end the other agent (pid 42). Quit it yourself, then press Start.", "\(BundledPython.heldPrefix) (x)",
     ]
     let generic = words("posix_spawn 2")
     let said = known.map(words)

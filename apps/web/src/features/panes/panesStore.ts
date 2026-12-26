@@ -107,6 +107,19 @@ export function usePaneLayout(threadId: string): PaneLayout {
   return useSyncExternalStore(subscribe, get, get)
 }
 
+/** The thread whose terminal lies over the chat, in a window with no room beside it (Panes.tsx, TerminalOver). Never stored. */
+let over: string | null = null
+export function setTerminalOver(threadId: string | null) {
+  over = threadId
+  for (const l of listeners) l()
+}
+export const useTerminalOver = (): string | null =>
+  useSyncExternalStore(
+    subscribe,
+    () => over,
+    () => over,
+  )
+
 /** Tests: forget what was read, so the next read comes from storage again. */
 export function resetPanesForTests() {
   memory = null

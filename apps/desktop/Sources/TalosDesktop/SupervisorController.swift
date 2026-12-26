@@ -291,7 +291,7 @@ final class SupervisorController: ObservableObject {
     let cfg = supervisor.currentConfig()
     let env = launchEnv
     let wanted = Self.talosHome(cfg: cfg, env: env)
-    switch TalosHomeChange.plan(built: workersHome, wanted: wanted, workersMayRun: workersMayRun(old)) {
+    switch TalosHomeChange.plan(built: workersHome, wanted: wanted, workersMayRun: workersMayRun(old), pythonBundled: BundledPython.isBundled) {
     case .same:
       if notice.hasPrefix(TalosHomeChange.restartPrefix) { notice = "" }
     case .restartNeeded:

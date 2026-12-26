@@ -41,6 +41,16 @@
       "removeBy": null
     },
     {
+      "name": "TALOS_APP_MAIN_FEWER_REQUESTS",
+      "surface": "bridge",
+      "default": "on",
+      "readers": ["apps/bridge/src/config.ts"],
+      "legacy": "on unless off, by decision after a try with a real agent: the main agent gets the owner's message with its first request. both also ends its turn at the last reply (a try: no Stop hook runs then), last does only that",
+      "owner": "bridge",
+      "added": "2026-12-24",
+      "removeBy": "2027-03-31"
+    },
+    {
       "name": "TALOS_APP_SCHEDULER",
       "surface": "bridge",
       "default": "auto",

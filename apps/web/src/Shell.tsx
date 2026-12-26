@@ -18,7 +18,8 @@ import { type ActionCtx, DIALOG_GUARDED, dialogHoldsWork, dialogOpen, runAction 
 import { paletteAllowed, togglePaletteHere } from './features/palette/allowed.ts'
 import { PaletteHost } from './features/palette/PaletteHost.tsx'
 import { usePalette } from './features/palette/store.ts'
-import { PaneColumn } from './features/panes/Panes.tsx'
+import { PaneColumn, TerminalOver } from './features/panes/Panes.tsx'
+import { useTerminalOver } from './features/panes/panesStore.ts'
 import { PHONE_QUERY, PhoneChrome } from './features/phone/PhoneChrome.tsx'
 import { usePhonePanel } from './features/phone/phoneStore.ts'
 import { UpdateReady } from './features/pwa/UpdateReady.tsx'
@@ -59,6 +60,7 @@ export function Shell() {
   const sessionThread = usePhonePanel((s) => s.thread)
   const sessionSupported = useSessionSupported()
   const dockOpen = useSessionDockOpen()
+  const terminalOver = useTerminalOver() !== null && !desktop
   const approving = useApprovalOpen() // the approval sheet owns the screen: no toast viewport over it
   const folded = useSidebarCollapsed()
   const onThread = useMatch('/t/:thread')
@@ -202,6 +204,7 @@ export function Shell() {
                 'overflow-y-auto',
               )}
               id="main"
+              inert={terminalOver}
             >
               <Suspense
                 fallback={
@@ -217,6 +220,7 @@ export function Shell() {
             </main>
             {/* a new thread has no bar either, so the message box stays put when its first message makes it a thread */}
             {!inThread && !(onNew && !neverConnected) && <BottomBar />}
+            {sessionThread && !desktop && <TerminalOver threadId={sessionThread} />}
           </div>
           {/* the thread's stacked panes (Files, Terminal, Pages), beside the reading column on a desktop (features/panes) */}
           {sessionThread && desktop && !detail && <PaneColumn threadId={sessionThread} />}

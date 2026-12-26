@@ -85,6 +85,8 @@ say() { printf '%s\n' "$*"; }
 step() { printf '\n== %s\n' "$*"; }
 
 # ---- find a python
+# the Talos app's python (no pip) cannot load compiled packages from a venv: uv brings its own
+[ -z "${TALOS_PYTHON:-}" ] || export UV_PYTHON_PREFERENCE="${UV_PYTHON_PREFERENCE:-only-managed}"
 UV_VER=0.13.8
 UVDIR="$DATA/uv/$UV_VER"        # the fetched uv lives in a Talos-owned folder and is called by its full path: never on PATH, never ~/.local/bin
 # uv prints its version as "uv 0.13.8 (<commit> <date> <target>)": the first two words are what is checked
@@ -98,7 +100,7 @@ find_python() {
     [ -n "$c" ] || continue
     case "$c" in /*) p="$c"; [ -x "$p" ] || continue ;; *) p="$(command -v "$c" 2>/dev/null || true)" ;; esac
     talos_is_shim "$p" && continue   # Apple's stub opens an install dialog when run: never run it to test it
-    [ -n "$p" ] && "$p" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null && { echo "$p"; return 0; }
+    [ -n "$p" ] && "$p" -c 'import sys, ensurepip; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null && { echo "$p"; return 0; }
   done
   talos_uv_ok && { echo "$UVDIR/uv"; return 0; }
   return 1

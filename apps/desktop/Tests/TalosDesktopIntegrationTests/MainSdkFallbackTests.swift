@@ -8,8 +8,8 @@ import TalosTestSupport
 /// and the fake claude; the status and login files are the ones the helper and the app write.
 @Suite("Main's SDK fallback and config-folder check (real pty)", .serialized)
 struct MainSdkFallbackTests {
-  private func rig(_ runtime: String) throws -> Rig {
-    let r = try Rig(.direct, scenario: "idle.sh") { $0.args = ["--dangerously-skip-permissions"] }
+  private func rig(_ runtime: String, scenario: String = "idle.sh", channels: Bool = false) throws -> Rig {
+    let r = try Rig(.direct, scenario: scenario) { if !channels { $0.args = ["--dangerously-skip-permissions"] } }
     r.tuneOptions = { $0.readsMainRuntime = true }
     r.makeSupervisor()
     try setRuntime(r, runtime)
@@ -171,6 +171,21 @@ struct MainSdkFallbackTests {
     settle(r, 6)
     #expect(r.sup.status.mainRuntime == .cli && r.starts.count == 1 && r.sup.status.mainRuntimeChange == nil, "\(r.phase()), \(r.audit)")
     #expect(told(r).count == 1)
+  }
+
+  /// Seen on a Mac: the pane stood at a question of Claude Code, and the chat said nothing until somebody answered it there.
+  @Test func aCrashLoopIsToldByTalosItselfWhileThePaneIsNotUpYet() throws {
+    let r = try rig("sdk", scenario: "dev-dialog-wait.sh", channels: true)  // never ready: it waits for this test
+    defer { r.teardown() }
+    let o = try #require((try JSONSerialization.jsonObject(with: Data(contentsOf: SystemPostFixture.url))) as? [String: Any])
+    try JSONSerialization.data(withJSONObject: try #require(o["key_file"])).write(to: URL(fileURLWithPath: r.talosHome + "/bridge.key"))
+    try "TALOS_APP_RELAY_URL=https://relay.example.com\n".write(toFile: r.talosHome + "/bridge.env", atomically: true, encoding: .utf8)
+    let said = { r.agentsProbe.sent.compactMap { $0.httpBody.flatMap { String(data: $0, encoding: .utf8) } }.filter { $0.contains(CrashPost.stoppedInARow) }.count }
+    onTheSdk(r)
+    try giveUp(r)
+    #expect(r.wait(10) { settle(r, 1); return said() == 1 }, "\(r.phase()), \(r.audit)")
+    settle(r, 3)
+    #expect(said() == 1 && !isRunning(r.phase()) && told(r).isEmpty, "once, before the pane is up: \(r.phase()), \(r.audit)")
   }
 
   /// R1-1: after a crash or relaunch the fallback is still there, though the give-up is older than the new launch.

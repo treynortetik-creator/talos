@@ -41,6 +41,16 @@ describe('the permission hook python3', () => {
     PYTHON_RULES.preferredDir = was
   })
   const findPython3 = find
+  // the real /usr/bin/python3 passes every ownership rule, so only the stub rule can turn it away; nothing here runs it
+  // skip: only macOS has Apple's stub at /usr/bin/python3
+  test.skipIf(process.platform !== 'darwin')("Apple's python3 is not taken on a Mac with no command line tools", () => {
+    const m = fakeMac()
+    PYTHON_RULES.preferredDir = '/usr/bin'
+    const env = { ...m.env, HOME: m.root, TALOS_TEST_SHIM_PYTHON: '/usr/bin/python3', PATH: join(m.root, 'bin') }
+    expect(findPython3(env)).toBeNull()
+    exe(join(m.root, 'bin', 'xcode-select'), '#!/bin/sh\nexit 0\n')
+    expect(findPython3({ ...env, PATH: `${join(m.root, 'bin')}:` })).not.toBeNull() // another PATH: the answer is cached per PATH
+  })
   test("TALOS_PYTHON is used when it is the user's own file, even under the home; a stub on PATH is not", () => {
     const m = fakeMac()
     const py = join(m.root, 'app', 'python', 'bin', 'python3')

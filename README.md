@@ -4,7 +4,7 @@
 
 <h1 align="center">Talos</h1>
 
-<p align="center"><b>Your own Claude agent, on your Mac and on your phone.</b></p>
+<p align="center"><b>An agent orchestrator for people who don't read code. On your Mac and on your phone.</b></p>
 
 <p align="center">
   <a href="https://github.com/treynortetik-creator/talos/releases/latest/download/Talos.dmg"><img src="assets/brand/download-for-mac.svg" alt="Download for Mac" width="240"></a>
@@ -30,8 +30,8 @@ paste it during setup. To run your own, follow [`SETUP.md`](SETUP.md); it takes 
 
 ## What it is
 
-- **An agent that works between conversations.** Talos wraps the Claude Code CLI in a folder on your Mac. Scheduled jobs run
-  while you are away and report to the app, and the agent keeps its context across restarts.
+- **An agent that works between conversations.** It lives in a folder on your Mac. Scheduled jobs run while you are away and
+  report to the app, and the agent keeps its context across restarts.
 - **An app to talk to it from anywhere.** A phone, web and Mac app with one thread per project, spoken replies and
   inbound webhooks. A thread can optionally get an agent session of its own.
 - **Approval cards for anything with side effects.** Your agent is told to wait for your tap before it sends, posts, deploys,
@@ -175,7 +175,9 @@ Agents and new contributors: read [`docs/AGENT-GUIDE.md`](docs/AGENT-GUIDE.md) b
 
 ## Credits
 
-Talos builds on [T3 Code](https://github.com/pingdotgg/t3code) by T3 Tools Inc. (MIT). Parts of how Talos runs Claude, handles permissions, reads usage limits and shows MCP servers were copied or adapted from it, and many features follow its design. Every file is listed, with its source, in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). Thank you to the T3 Code team.
+Talos is its own app, written from scratch. It is not a fork of T3 Code.
+
+Some parts do come from [T3 Code](https://github.com/pingdotgg/t3code) by T3 Tools Inc. (MIT): code that runs Claude, handles permissions, reads usage limits and shows MCP servers was copied or adapted from it, and many features follow its design. Every such file is listed, with its source, in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). Thank you to the T3 Code team.
 
 ## Licence
 

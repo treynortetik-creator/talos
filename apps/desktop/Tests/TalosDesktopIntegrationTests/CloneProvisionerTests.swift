@@ -201,6 +201,23 @@ struct CloneProvisionerTests {
 
   // MARK: the release's own source tarball: the primary route
 
+  /// The updater compares a folder with this list: without it the first update can't tell the person's changes apart.
+  @Test func theFirstSetupFromTheTarballListsItsFilesOutsideTheFolderAndGoesOnWhenItCant() throws {
+    let w = try AutoCloneWorld()
+    defer { w.cleanUp() }
+    let lists = w.home + "/lists"
+    let r = w.provisioner({ w.viaArchive(&$0); $0.fileLists = lists }).run()
+    #expect(r == .ok(clone: w.dest), "\(r)")
+    let listed = try String(contentsOfFile: lists + "/" + w.tagSha, encoding: .utf8).split(separator: "\n").map(String.init)
+    let sum = ProcessRunner.run(["/usr/bin/shasum", "-a", "256", w.dest + "/install.sh"], timeout: 30 * waitScale).out.split(separator: " ")[0]
+    #expect(listed.contains("\(sum) install.sh") && !listed.contains { $0.contains(".git/") }, "\(listed)")
+    let b = try AutoCloneWorld()
+    defer { b.cleanUp() }
+    try Data().write(to: URL(fileURLWithPath: b.home + "/blocked"))
+    let again = b.provisioner({ b.viaArchive(&$0); $0.fileLists = b.home + "/blocked/lists" }).run()
+    #expect(again == .ok(clone: b.dest), "\(again)")
+  }
+
   @Test func theFirstSetupDownloadsTheReleasesOwnTarballChecksItsHashAndNeverRunsGit() throws {
     let w = try AutoCloneWorld()  // git and the developer tools ARE there: the tarball is still the route
     defer { w.cleanUp() }
@@ -218,7 +235,9 @@ struct CloneProvisionerTests {
     // git archive's group-writable modes are tightened: the app's own judge accepts the copy
     let rec = AutoSetup.appFolder(home: w.home) + "/checkout"
     #expect(AgentFolderSetup.recordedCloneProblem(w.dest, recordFile: rec, unsafe: [w.home + "/.talos-app"]) == nil)
-    #expect(CloneProvisioner.Step.allCases.allSatisfy { steps.states($0).last == .done })
+    // (the tarball route has no developer tools step: it never needs Apple's tools, so the screen never shows one)
+    #expect(CloneProvisioner.Step.allCases.filter { $0 != .developerTools }.allSatisfy { steps.states($0).last == .done })
+    #expect(steps.states(.developerTools).isEmpty)
     #expect(w.leftovers().isEmpty, "\(w.leftovers())")
     #expect(w.provisioner({ w.viaArchive(&$0) }).run() == .ok(clone: w.dest), "a second run reuses it")
   }
@@ -555,7 +574,7 @@ struct AutoCloneWorld {
       work + "/install.sh",
       """
       #!/bin/bash
-      echo "$* js=${TALOS_JS_RUNTIME:-} hooks=${TALOS_NO_HOOKS:-}" >> "$HOME/installer.log"
+      echo "$* js=${TALOS_JS_RUNTIME:-} hooks=${TALOS_NO_HOOKS:-} py=${TALOS_PYTHON:-}" >> "$HOME/installer.log"
       [ -n "${STUB_PREREQ:-}" ] && { printf 'Cannot continue. Missing:\\n  - bun: install Bun 1.4.4 or newer: https://example.com/bun\\nInstall what is listed, then run ./install.sh again. Nothing was changed.\\n' >&2; exit 3; }
       exit 0
       """)
@@ -600,7 +619,7 @@ struct AutoCloneWorld {
     c.toolsTimeout = 3
     let present = home + "/clt-present", installing = home + "/clt-installing"
     c.installerRunning = { FileManager.default.fileExists(atPath: installing) && !FileManager.default.fileExists(atPath: present) }
-    c.findGit = { [wrapper = home + "/bin/git"] in wrapper }
+    c.findGit = { [wrapper = home + "/bin/git"] _ in wrapper }
     c.expectedCommit = tagSha
     c.bun = home + "/bin/bun"
     c.repoURL = url

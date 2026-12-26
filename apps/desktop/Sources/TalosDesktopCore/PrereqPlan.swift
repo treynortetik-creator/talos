@@ -8,10 +8,12 @@ public enum PrereqPlan {
     case openPage(label: String, url: String)
     /// `brew install <formula>` as the signed-in user, by Homebrew's absolute path.
     case brewInstall(label: String, brew: String, formula: String)
+    /// Runs the app's own python copy again (`BundledPython.live.retry`).
+    case retryPython(label: String)
 
     public var label: String {
       switch self {
-      case .openPage(let l, _), .brewInstall(let l, _, _): return l
+      case .openPage(let l, _), .brewInstall(let l, _, _), .retryPython(let l): return l
       }
     }
   }
@@ -27,6 +29,7 @@ public enum PrereqPlan {
     switch id {
     case "claude": return .openPage(label: OnboardingText.openClaudePage, url: claudePage)
     case "bun": return .openPage(label: OnboardingText.openBunPage, url: bunPage)
+    case "python": return .retryPython(label: "Try again")
     case "tmux":
       // tmux is optional with Main on the SDK: nothing to fix
       if onSdk { return nil }

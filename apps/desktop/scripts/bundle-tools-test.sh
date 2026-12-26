@@ -34,5 +34,11 @@ echo "a different script" > "$T/mirror/claude-install-2c5506d110560bf618bbe88f67
 TALOS_TOOLS_ONLY=claude bash "$HERE/scripts/bundle-tools.sh" --out "$T/out" --arch arm64 >"$T/log" 2>&1; rc=$?
 [ "$rc" = 9 ] && [ ! -e "$T/out" ] && ok "a changed Claude Code installer script is refused" || bad "claude pin exit $rc"
 
+# the python build is pinned too, and the tree it makes has no pip
+rm -rf "$T/cache" "$T/out"; mkdir -p "$T/cache"; rm -f "$T/mirror/"*
+echo "not a python" > "$T/mirror/cpython-3.12.16+20261110-aarch64-apple-darwin-install_only.tar.gz"
+TALOS_TOOLS_ONLY=python bash "$HERE/scripts/bundle-tools.sh" --out "$T/out" --arch arm64 >"$T/log" 2>&1; rc=$?
+[ "$rc" = 9 ] && [ ! -e "$T/out" ] && ok "a python build that does not match its pin is refused" || bad "python pin exit $rc"
+
 bash "$HERE/scripts/bundle-tools.sh" --arch sparc >/dev/null 2>&1; [ $? = 64 ] && ok "bad arguments exit 64" || bad "bad arguments"
 [ "$fail" = 0 ] && echo "bundle-tools-test.sh: green" || exit 1

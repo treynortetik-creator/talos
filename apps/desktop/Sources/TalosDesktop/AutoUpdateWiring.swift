@@ -106,7 +106,9 @@ extension SupervisorController {
       appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String, keys: ReleaseTrust.keys)
     o.auditLogPath = Self.auditPath
     o.bundledCommit = Bundle.main.object(forInfoDictionaryKey: "TalosSourceCommit") as? String
+    o.bundledSourceSHA256 = Bundle.main.object(forInfoDictionaryKey: "TalosSourceSHA256") as? String
     o.applyScript = Bundle.main.path(forResource: "auto-update-apply", ofType: "sh")
+    o.installScript = Bundle.main.path(forResource: "install", ofType: "sh")
     let configPath = Self.configPath
     // `stale`: the launch catch-up's look, where a thread session's stale hold falls through (#1484)
     let lookAll: @Sendable (Double?) -> [String] = { stale in

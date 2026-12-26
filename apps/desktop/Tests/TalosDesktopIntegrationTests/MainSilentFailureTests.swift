@@ -209,7 +209,7 @@ struct MainSilentFailureTests {
     func loopRow() throws -> (URLRequest, [String: Any])? {
       for req in r.agentsProbe.sent {
         guard let raw = req.httpBody, let body = (try JSONSerialization.jsonObject(with: raw)) as? [String: Any],
-          let m = body["message"] as? [String: Any], (m["text"] as? String)?.hasPrefix("The agent's session stopped restarting at") == true
+          let m = body["message"] as? [String: Any], m["text"] as? String == CrashPost.stoppedInARow
         else { continue }
         return (req, m)
       }
@@ -221,7 +221,7 @@ struct MainSilentFailureTests {
     let (req, message) = try #require(try loopRow())
     #expect(req.url?.absoluteString == "https://relay.example.com/bridge/post")
     #expect(message["thread_id"] as? String == "inbox" && message["author"] as? String == "system")
-    #expect((message["text"] as? String)?.hasPrefix("The agent's session stopped restarting at") == true, "\(message)")
+    #expect(message["text"] as? String == CrashPost.stoppedInARow, "\(message)")
     #expect(r.audit.contains("system_row result=sent"), "audit: \(r.audit)")
     // the damaged file is not "the lock on": no word about it reaches the phone, and the audit log says it was kept off
     let said = r.agentsProbe.sent.compactMap { $0.httpBody.flatMap { String(data: $0, encoding: .utf8) } }

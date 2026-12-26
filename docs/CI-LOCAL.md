@@ -924,8 +924,7 @@ in the failure line and left alone, since another git may own it. One that fails
 which remote and why: `ci-local: git fetch of https://github.com/<repo>.git failed (exit 128): no credential? (git may not ask
 for one here); git said: ...`, with no user or token in the link. The fetches are not required (the commit may already be
 here), so the run goes on; a PR head it cannot fetch is the run's failure, as before, and a PR head's `ls-remote` that fails
-leaves the run testing the head it was given. Tests: `scripts/ci-local-jobs.*.test.ts`
-and `scripts/ci-runner-machines.test.ts`, "git never waits for a person".
+leaves the run testing the head it was given. Tests: `scripts/ci-local-jobs.*.test.ts`.
 
 ## A Mac that slept
 

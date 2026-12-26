@@ -322,7 +322,7 @@ final class Rig: @unchecked Sendable {
   /// Every message to the owner's phone (`talos-app post`); the restore the loop brings is recorded in the same log.
   var phonePosts: [String] { posts.filter { $0.hasPrefix("post ") } }
   /// The crash-loop message to the owner's phone.
-  var crashPosts: [String] { phonePosts.filter { $0.contains("stopped restarting at") } }
+  var crashPosts: [String] { phonePosts.filter { $0.contains(CrashPost.stoppedInARow) } }
   var holders: [Int32] {
     ((try? String(contentsOfFile: holderLog, encoding: .utf8)) ?? "").split(separator: "\n").compactMap { Int32($0) }
   }

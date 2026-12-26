@@ -64,6 +64,10 @@ export class MainOwnWaits {
     this.kept = true
     return this.setSignIn(false) || !before || before.resets_at !== this.limit.resets_at
   }
+  /** The last thing known is that Claude does not answer Main: the plan's limit is reached, or it is signed out. */
+  get waiting(): boolean {
+    return this.limit !== undefined || this.signIn
+  }
   passed(nowMs: number): boolean {
     if (this.limit?.resets_at === undefined || Date.parse(this.limit.resets_at) > nowMs) return false
     this.limit = undefined

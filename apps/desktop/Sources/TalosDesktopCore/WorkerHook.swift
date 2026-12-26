@@ -235,6 +235,11 @@ public enum WorkerHook {
 
   /// The one line the thread gets when its start is refused for this.
   public static func missingLine(why raw: String) -> String {
+    if raw.hasPrefix(BundledPython.heldPrefix) {  // setup's words, with the button a thread has
+      return SetupFailure.python(log: raw).line
+        .replacingOccurrences(of: "Press Try again.", with: "Send a message or press Restart to try again.")
+        .replacingOccurrences(of: "press Try again.", with: "send a message or press Restart.")
+    }
     let why = WorkerInstructions.shown(raw)
     return "This thread's session doesn't start: \(why), and without it the session's approval prompts would wait at the terminal on the Mac and never reach your phone. Reinstall Talos on the Mac (or fix the hook), then restart this thread's session."
   }

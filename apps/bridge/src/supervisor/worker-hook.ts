@@ -29,6 +29,7 @@ import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep 
 import { fileURLToPath } from 'node:url'
 import { writeFileAtomic } from '../fsutil.ts'
 import { realFileOrNull } from '../real-file.ts'
+import { isShim } from '../talos-python.ts'
 
 /** The checkout's kit: only ever named in the command that installs a release from it, never run from. */
 export const KIT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..', 'kit')
@@ -234,6 +235,9 @@ export function findPython3(
     if (!isAbsolute(d)) continue
     const p = join(d, 'python3')
     if (!isExecutableFile(p)) continue
+    // Apple's stub opens the developer tools' install window when run. xcode-select is asked at its own place, never from a
+    // session's PATH (a test that names its own stub brings its own xcode-select)
+    if (isShim(p, env.TALOS_TEST_SHIM_PYTHON ? env : { PATH: '/usr/bin' })) continue
     const realDir = realOrNull(d)
     // on macOS the realpath of a file can report another hard-linked name; resolve files with realFileSync (real-file.ts)
     const realBin = realFileOrNull(p)

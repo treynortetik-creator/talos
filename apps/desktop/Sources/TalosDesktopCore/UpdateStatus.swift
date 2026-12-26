@@ -49,6 +49,9 @@ public enum UpdateStatus: Equatable, Sendable {
   /// This app is newer than the agent's code (a zip was put over an older Talos) and automatic updates are off (#1458): the window offers
   /// Finish update, which brings the code up to the app's own release and restarts the agent onto it. Never done on its own.
   case finishUpdate(version: String)
+  /// The owner pressed Finish update and it waits for a quiet moment; `why` as in `waitingForQuiet`. The app itself is in already, so there
+  /// is nothing to install and no button.
+  case finishWaiting(version: String, why: [String])
   /// The check itself got no answer; the window says why in plain words and offers Try again.
   case couldntCheck(CheckProblem)
 
@@ -143,7 +146,7 @@ public enum UpdateStatus: Equatable, Sendable {
   /// Still working: the window shows it is live.
   public var isBusy: Bool {
     switch self {
-    case .checking, .downloading, .verifying, .preparing, .restarting, .fetching: return true
+    case .checking, .downloading, .verifying, .preparing, .restarting, .fetching, .finishWaiting: return true
     default: return false
     }
   }
@@ -239,6 +242,12 @@ public enum UpdateStatus: Equatable, Sendable {
         headline: "Finish updating Talos",
         detail:
           "Talos \(UpdateStatus.one(v)) is installed, but your agent is still running the code of an older version. Press \(UpdateStatus.finishUpdateButton) to bring it up to date; your agent restarts once.")
+    case .finishWaiting(let v, let why):
+      let next =
+        why.contains(UpdateWaitReason.setupInUse.logToken)
+        ? "Finish setup or close its window, and the update goes on by itself." : "The update goes on by itself when nothing is going on."
+      return Words(
+        headline: "Waiting for a quiet moment", detail: "Talos \(UpdateStatus.one(v)) is installed, but \(UpdateStatus.quietReason(why)). \(next)")
     case .couldntCheck(let why):
       let headline = "Talos couldn\u{2019}t check for updates"
       switch why {

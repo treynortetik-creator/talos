@@ -261,6 +261,13 @@ QREL=(--from-release "$QZ/Talos.zip" --sha256 "$QSHA" --team "$TEAM_X")
 QADHOC="$T/fx/qadhoc/Talos.app"; mkdir -p "$(dirname "$QADHOC")"; ditto "$ADHOC" "$QADHOC"; xattr -w com.apple.quarantine "$QFLAG" "$QADHOC"
 quarantined "$QZ/Talos.zip" && quarantined "$QADHOC" || bad "the fixtures do not carry the download flag"
 
+# The updater reads a release's source pin from the plist this hands out: the checked app's own, and none from a zip that fails.
+INFO="$T/info.plist"
+pass_run "${QREL[@]}" --dest "$T/dq-info" --check-only --print-info "$INFO" >/dev/null 2>&1; rc=$?
+[ "$rc" = 0 ] && cmp -s "$INFO" "$QADHOC/Contents/Info.plist" && [ ! -e "$T/dq-info/Talos.app" ] \
+  && ok "--check-only --print-info: the checked app's Info.plist, and nothing installed" || bad "print-info: exit $rc"
+rm -f "$INFO"; pass_run --from-release "$QZ/Talos.zip" --sha256 "$(printf '0%.0s' $(seq 64))" --team "$TEAM_X" --dest "$T/dq-info" --check-only --print-info "$INFO" >/dev/null 2>&1; rc=$?
+[ "$rc" != 0 ] && [ ! -e "$INFO" ] && ok "--print-info writes nothing for a zip that is not the one named" || bad "print-info of a wrong zip: exit $rc"
 # The run sheet's command on a clean Mac: no node on PATH, never paired, no --no-relay-wait, the zip as a browser left it.
 if PATH="$NONODE" command -v node >/dev/null; then skip "clean-Mac case: a node is in /usr/bin"
 else

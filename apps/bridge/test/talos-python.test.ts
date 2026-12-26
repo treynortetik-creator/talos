@@ -4,7 +4,8 @@
 import { describe, expect, test } from 'bun:test'
 import { chmodSync, existsSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { hasRealGit, isShim, realGit, talosPython } from '../src/talos-python.ts'
+import { ChronosAdapter } from '../src/schedules/chronos-adapter.ts'
+import { appPythonLaunch, hasRealGit, isShim, realGit, talosPython } from '../src/talos-python.ts'
 import { tempHome } from './helpers.ts'
 
 function exe(path: string, body = '#!/bin/sh\nexit 0\n') {
@@ -69,5 +70,42 @@ describe('the stub is the stub by file, and a Mac with no xcode-select has no to
     exe(join(m.bin, 'xcode-select'), '#!/nonexistent/interpreter\nexit 2\n')
     expect(isShim(join(m.stubDir, 'git'), m.env, 'darwin')).toBe(false)
     expect(hasRealGit(m.env, 'darwin')).toBe(true)
+  })
+})
+
+describe('appPythonLaunch', () => {
+  const root = realpathSync(tempHome('talos-noclt-'))
+  const python = join(root, 'app home', 'python3.12')
+  const script = join(root, 'chronos')
+  const other = join(root, 'fake-chronos')
+  exe(python)
+  exe(script, '#!/usr/bin/env python3\nprint()\n')
+  exe(other)
+  const env = { PATH: '/x' }
+
+  test("an env-python3 script is run by the app's python itself, and told which one", () => {
+    expect(appPythonLaunch(script, ['api', 'due'], env, { TALOS_PYTHON: python })).toEqual({
+      cmd: python,
+      args: [script, 'api', 'due'],
+      env: { PATH: '/x', TALOS_PYTHON: python },
+    })
+  })
+
+  test('the Chronos adapter starts it that way', async () => {
+    const stand = join(root, 'stand-in-python')
+    exe(stand, '#!/bin/sh\nprintf \'{"ran":"%s","python":"%s"}\' "$1" "$TALOS_PYTHON"\n')
+    const adapter = new ChronosAdapter({ bin: script, timeoutMs: 5000, inherit: { TALOS_PYTHON: stand } })
+    expect(await adapter.raw(['version'])).toEqual({ ran: script, python: stand })
+  })
+
+  test('anything else is started as given: no app python, another kind of program, a python that is not there', () => {
+    const asGiven = (bin: string) => ({ cmd: bin, args: ['api'], env })
+    expect(appPythonLaunch(script, ['api'], env, {})).toEqual(asGiven(script))
+    expect(appPythonLaunch(other, ['api'], env, { TALOS_PYTHON: python })).toEqual(asGiven(other))
+    expect(appPythonLaunch(join(root, 'none'), ['api'], env, { TALOS_PYTHON: python })).toEqual(
+      asGiven(join(root, 'none')),
+    )
+    expect(appPythonLaunch(script, ['api'], env, { TALOS_PYTHON: join(root, 'gone') })).toEqual(asGiven(script))
+    expect(appPythonLaunch(script, ['api'], env, { TALOS_PYTHON: 'python3.12' })).toEqual(asGiven(script))
   })
 })

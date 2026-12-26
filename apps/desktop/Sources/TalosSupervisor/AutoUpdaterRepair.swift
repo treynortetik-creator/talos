@@ -9,6 +9,7 @@ extension AutoUpdater {
   /// was already, or the way back ran and said ok).
   @discardableResult
   func restoreCheckout(_ p: AutoUpdate.Pending) -> Bool {
+    if p.archive == true { return restoreArchive(p.checkout, to: p.old_head) }
     // a checkout that is not a plain clone is not read by git here: the script refuses it too, and says so
     // `packages-due`: a way back was cut short while it installed the packages, so the commit alone says nothing
     // `kit-before-swap`: the swap had moved the kit to the new release, and it is not back yet
@@ -71,8 +72,8 @@ extension AutoUpdater {
     let onDisk = plist?["CFBundleShortVersionString"] as? String
     let appBack = onDisk.map { ReleaseManifest.compare($0, p.version) != 0 } ?? true
     let codeBack: Bool
-    switch folderLook(p.checkout) {
-    case .clean, .dirty: codeBack = ran && git(p.checkout, ["rev-parse", "HEAD"])?.lowercased() == p.old_head.lowercased()
+    switch p.archive == true ? (AgentFolderSetup.downloadCommit(p.checkout) == p.old_head ? .clean : .unknown) : folderLook(p.checkout) {
+    case .clean, .dirty: codeBack = ran && codeHead(p.checkout) == p.old_head.lowercased()
     case .unreadable: codeBack = true
     case .unknown: codeBack = false
     }
@@ -82,7 +83,7 @@ extension AutoUpdater {
 
   /// Every file of a settled update goes. Called only after `checkedBack` passed (or when nothing needed putting back).
   func clearUpdateFiles(_ p: AutoUpdate.Pending) {
-    for f in [pendingPath, resultPath, preparePath, scriptPath, dir + "/packages-due", dir + "/" + p.version, healthPath(p.version)] {
+    for f in [pendingPath, resultPath, preparePath, scriptPath, archiveScriptPath, dir + "/packages-due", dir + "/" + p.version, healthPath(p.version)] {
       try? FileManager.default.removeItem(atPath: f)
     }
     disarmGuard()
@@ -124,10 +125,12 @@ extension AutoUpdater {
   /// nor the old one. Commits are compared, never branch names. A reason, or nil.
   func staleRepair(_ p: AutoUpdate.Pending, lookAtFolder: Bool) -> String? {
     if let v = options.appVersion, !p.old_version.isEmpty, ReleaseManifest.compare(v, p.old_version) != 0 {
-      if !mixStays { mixStays = leftMixed(p.checkout, old: p.old_head, commit: p.commit) && !restoreCheckout(p) }
+      // a download is never mixed (it moves by renames), but a cut between two of them leaves no folder: that one is put back first
+      let mixed = p.archive == true ? AgentFolderSetup.downloadCommit(p.checkout) == nil : leftMixed(p.checkout, old: p.old_head, commit: p.commit)
+      if !mixStays { mixStays = mixed && !restoreCheckout(p) }
       return mixStays ? nil : "app_replaced"
     }
-    guard lookAtFolder, let commit = p.commit?.lowercased(), folderLook(p.checkout) == .clean,
+    guard lookAtFolder, p.archive != true, let commit = p.commit?.lowercased(), folderLook(p.checkout) == .clean,
       let head = git(p.checkout, ["rev-parse", "HEAD"])?.lowercased()
     else { return nil }
     return head != commit && head != p.old_head.lowercased() ? "code_moved" : nil

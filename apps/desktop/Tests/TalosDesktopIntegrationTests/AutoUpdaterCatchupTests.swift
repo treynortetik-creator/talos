@@ -303,7 +303,11 @@ struct AutoUpdaterCatchupTests {
     #expect(r.posts.get() == [AutoUpdate.finishUpdateLine("1.5.0")], "one notice")
     Self.drive(r, Self.launch(r, commit: r.b))  // the next launch offers again in the window, but does not say it again
     #expect(r.posts.get().count == 1)
+    r.busy.set([UpdateWaitReason.setupInUse.logToken])
     u.finishCatchup()
+    u.tick()
+    #expect(u.status == .finishWaiting(version: "1.5.0", why: r.busy.get()) && r.head() == r.a, "it only waits, and says so: \(u.status)")
+    r.busy.set([])
     Self.drive(r, u)
     #expect(r.head() == r.b && r.restartsOnto.get() == [r.b], "the press ran the same catch-up")
     #expect(u.status == .done(version: "1.5.0"))

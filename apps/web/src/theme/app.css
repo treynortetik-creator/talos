@@ -241,19 +241,9 @@ a {
   padding-top: 2.75rem;
 }
 .prose-talos pre.run-block {
-  position: relative;
-  /* room on the right for the Run icon, and for its 2.75rem box under the Copy band: the icon adds no row */
-  padding-right: 3.5rem;
-  min-height: 5.5rem;
   /* a script that can be run is shown whole: it wraps, it never scrolls away */
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-.run-icon-slot {
-  /* the first code line's row (below the Copy band), at the block's right edge */
-  position: absolute;
-  top: 2.75rem;
-  right: 4px;
 }
 .prose-talos pre[data-wrap] {
   /* a local or device-default wrap: the unbroken token breaks at the edge, the bytes stay as they are */

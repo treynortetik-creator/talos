@@ -11,7 +11,7 @@ uniq_into() { # uniq_into <array name> <path...>: the paths, sorted, without rep
 # lines_of <text>: _LO_LINES=(the text's non-empty lines). The per-file loop in plan_suites reads a command's output this way,
 # never `done < <(cmd)`: bash 3.2 (the macOS /bin/bash) keeps each of those descriptors open until the whole planning step
 # ends, and at descriptor 256 writes one byte past its own table (subst.c add_fifo_list, fixed in bash 5), so a change of
-# about 80 files or more could abort the gate, or empty the lists it planned from (2026-11-13; gate-large-change.test.ts).
+# about 80 files or more could abort the gate, or empty the lists it planned from (2026-11-13).
 # No pipe, no temp file: nothing to leak or fail.
 lines_of() {
   local IFS=$'\n' noglob=0

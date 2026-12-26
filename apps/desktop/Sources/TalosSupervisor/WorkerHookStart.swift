@@ -17,7 +17,7 @@ extension WorkerManager {
 
   /// Where a python3 may not be, besides the start's own folders: every thread's folder and the owner's home (R1-2: thread B edits
   /// its own folder without a prompt, so a python3 there must never run thread A's hook).
-  func pythonRules(_ folders: [String]) -> WorkerHook.PythonRules { .init(folders: folders, home: options.home) }
+  func pythonRules(_ folders: [String]) -> WorkerHook.PythonRules { .init(folders: folders, home: options.home, appHome: options.talosHome) }
 
   /// Why the hook cannot be trusted in `folder`, for the config not read yet or the folder's own Claude Code files, or nil.
   func folderProblem(_ folder: String) -> String? {
@@ -57,6 +57,7 @@ extension WorkerManager {
   /// `cwd`: the thread's folder as its settings name it (the start resolves it for good). That folder and the agent folder are
   /// where neither the app nor a python3 may be (`WorkerHook.BundleSource`, `WorkerHook.findPython3`).
   func refuseWithoutHook(_ id: String, cwd: String?) -> Bool {
+    if let why = options.pythonHold(baseEnv()) { return refuseHook(id, why) }
     guard let source = options.permissionHook else { return refuseHook(id, WorkerHook.noBundledHook) }
     if let why = folderProblem(cwd ?? options.agentDir) { return refuseHook(id, why) }
     let fenced = [options.agentDir] + (cwd.map { [$0] } ?? [])

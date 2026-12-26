@@ -130,8 +130,8 @@ reported) everything stays as strict as before.
 - **Time limits are group time limits:** a command run with a limit stops as a whole process group at the limit, never just
   its first process (a bare `perl -e 'alarm N; exec ...'` or a plain `timeout` leaves its children running). Use
   `perl scripts/gate/group-run.pl <seconds> <cmd...>` (INT, then TERM, then KILL to the group; exit 142 at the limit), or the
-  one-line form in the `talos-build` skill. After any run, check for your own leftover processes by pid. Enforced by: test
-  `scripts/gate-group-run.test.ts` (the helper itself); using it: reviewer only.
+  one-line form in the `talos-build` skill. After any run, check for your own leftover processes by pid. Enforced by:
+  reviewer only.
 - **Copied text:** every string, comment and doc is your own wording; nothing from unlicensed sources. One exception: a file
   taken or ported from T3 Code (MIT, `github.com/pingdotgg/t3code`) keeps T3's wording. It starts with a one-line header naming
   the T3 file and commit (`// Ported from t3code <path>, commit <sha8> (MIT, Copyright (c) 2026 T3 Tools Inc.; licence text:

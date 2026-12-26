@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto'
 import { type MessageT, parseRun, RUN_PANE_FEATURE } from '@talos-app/protocol'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { PANE_TEXT, TerminalOver } from '../../src/features/panes/Panes.tsx'
 import { resetPanesForTests } from '../../src/features/panes/panesStore.ts'
 import { MessageView } from '../../src/features/threads/MessageView.tsx'
 import { RUN_AGAIN_SETTLE_MS, RUN_RESULT_WAIT_MS } from '../../src/features/threads/RunButton.tsx'
@@ -646,6 +647,17 @@ describe('where a pane Run runs, and its witness', () => {
     await waitFor(() => expect(pane.witness).toHaveLength(1))
     expect(spy).toHaveBeenCalledTimes(1)
     expect(parseRun(spy.mock.calls[0]?.[0].text as string)).toMatchObject({ ok: true, script: 'git status\n' })
+  })
+
+  it('in a window with no room beside the chat, the tap shows the terminal over the chat, and Back hides it', async () => {
+    pane.on = true
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} }) // biome-ignore format: a bare stand-in
+    render(<TerminalOver threadId="general" />)
+    mount(msg(fence('echo hi')), paneClient())
+    fireEvent.click(runButton() as HTMLElement)
+    await screen.findByTestId('terminal-slot')
+    fireEvent.click(screen.getByRole('button', { name: PANE_TEXT.back }))
+    expect(screen.queryByTestId('terminal-slot')).toBeNull()
   })
 
   it('a non-ASCII script still asks twice; only the confirm sends, with its witness', async () => {

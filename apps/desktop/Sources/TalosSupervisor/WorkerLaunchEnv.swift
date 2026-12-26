@@ -31,6 +31,8 @@ public final class WorkerLaunchEnv: @unchecked Sendable {
   private let overrides: @Sendable () -> [String: String]
   private let auditLogPath: String?
   private let timing: Timing
+  /// The app's own python (`BundledPython`), first on every session's PATH and named TALOS_PYTHON.
+  private let appPython: @Sendable () -> String?
   /// Seconds that do not jump with the wall clock (a refresh that falls due during sleep just runs after it).
   private let clock: @Sendable () -> Double
   private let cond = NSCondition()
@@ -41,8 +43,10 @@ public final class WorkerLaunchEnv: @unchecked Sendable {
 
   public init(
     probe: SystemProbe, appEnv: [String: String], overrides: @escaping @Sendable () -> [String: String], auditLogPath: String?,
-    timing: Timing = Timing(), clock: @escaping @Sendable () -> Double = { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 }
+    timing: Timing = Timing(), clock: @escaping @Sendable () -> Double = { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 },
+    appPython: @escaping @Sendable () -> String? = { BundledPython.current }
   ) {
+    self.appPython = appPython
     self.probe = probe
     self.appEnv = appEnv
     self.overrides = overrides
@@ -68,7 +72,7 @@ public final class WorkerLaunchEnv: @unchecked Sendable {
     }
     let shell = good
     cond.unlock()
-    return LoginShellEnv.build(shellEnv: shell ?? appEnv, overrides: overrides())
+    return LoginShellEnv.build(shellEnv: shell ?? appEnv, overrides: overrides(), appPython: appPython())
   }
 
   /// Whether a login-shell read has worked since the app opened.

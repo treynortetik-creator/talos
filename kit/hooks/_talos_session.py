@@ -1,5 +1,5 @@
-"""_talos_session.py: the IDENTITY and SETUP blocks of the session-start digest, and the first session's
-speed test of the reranker. Not a hook itself; nothing registers it.
+"""_talos_session.py: the IDENTITY and SETUP blocks of the session-start digest, the first session's
+speed test of the reranker, and the PATH line for the Mac app's own python. Not a hook itself; nothing registers it.
 
 hooks/session-start.py imports this lazily inside a try, so a missing or broken copy costs those two blocks and never the
 rest of the digest. It takes the folder root and the containment check from the caller (the project root comes from the
@@ -16,6 +16,7 @@ import calendar
 import json
 import os
 import re
+import shlex
 import stat
 import subprocess
 import time
@@ -330,5 +331,28 @@ def time_reranker(project_dir, code_root, headless, own_code, contained):
             return
         subprocess.Popen([py, script, "--probe", project_dir, "--if-wanted"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, cwd=project_dir, start_new_session=True)   # it lowers its own priority
+    except Exception:
+        pass
+
+
+def agent_python_path():
+    """On a Mac without Apple's developer tools, the Talos app runs its own python and sets TALOS_PYTHON. Its python3 for the
+    agent (agent-bin, beside that python's bin) is first on the PATH Claude Code starts with, but the Bash tool's shell puts
+    /usr/bin in front again, where python3 is Apple's install dialog. So one line goes into CLAUDE_ENV_FILE, which every Bash
+    command runs first. Once per file (resume and compact run this again). No app python, or no variable: nothing. Never throws."""
+    try:
+        python = os.environ.get("TALOS_PYTHON") or ""
+        env_file = os.environ.get("CLAUDE_ENV_FILE") or ""
+        if not (env_file and os.path.isabs(python)):
+            return
+        agent_bin = os.path.join(os.path.dirname(os.path.dirname(python)), "agent-bin")
+        if not os.access(os.path.join(agent_bin, "python3"), os.X_OK):
+            return
+        line = 'export PATH=%s:"$PATH"' % shlex.quote(agent_bin)
+        with open(env_file, "a+", encoding="utf-8", errors="surrogateescape") as fh:
+            fh.seek(0)
+            have = fh.read()
+            if line not in have.split("\n"):
+                fh.write(("\n" if have and not have.endswith("\n") else "") + line + "\n")
     except Exception:
         pass

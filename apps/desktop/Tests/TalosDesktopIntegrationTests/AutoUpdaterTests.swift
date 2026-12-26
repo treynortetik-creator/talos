@@ -244,6 +244,9 @@ struct AutoUpdaterTests {
       precondition(text.contains(line), "the apply script's TOOL_DIRS line changed; update toolDirsCopy")
       let out = text.replacingOccurrences(of: line, with: "TOOL_DIRS=\"\(spacelessStub()) /usr/bin /bin /usr/sbin /sbin\"")
       try? out.write(toFile: dst, atomically: true, encoding: .utf8)
+      try? FileManager.default.removeItem(atPath: root + "/auto-update-apply-archive.sh")
+      try? FileManager.default.copyItem(
+        atPath: AutoUpdaterTests.repo() + "/apps/desktop/scripts/auto-update-apply-archive.sh", toPath: root + "/auto-update-apply-archive.sh")
       fakesAreTheOnesResolved(in: out)
       return dst
     }
